@@ -12,7 +12,7 @@ A self-hosted low-code builder for data-driven apps. The plan is
 | `src/Ternary.Gears.Server` | ASP.NET Core host: the `/api` endpoints, cookie and access-token sign-in, the check-in loop. Serves the Studio from `wwwroot`. |
 | `studio/` | Gears Studio (Vue 3, Vite, TypeScript). Builds into the server's `wwwroot`. |
 | `tests/` | xunit.v3: Core services on SQLite (plus other providers on demand) and server integration tests. |
-| `archive/` | The old work-engine port and ROADMAP, kept for Phase 7. Not built. |
+| `archive/` | The old work-engine port and ROADMAP, kept for Phase 8. Not built. |
 
 ## Run it locally
 
@@ -123,6 +123,6 @@ MongoDB needs a replica set.
   That's why `GearsDataSources.cs` has a pair per provider next to `IGearsRecord`.
 - The Gears database is created with `IDataSourceBuilder.CreateDatabase(false)`, which every
   provider implements as "create what's missing". There are no schema migrations for the Gears
-  database yet (Phase 9).
+  database yet (Phase 10).
 - Gears records refer to each other by `Key`, never by navigation, and `Key` columns are compared
   in memory, so behavior is identical on every provider.

@@ -148,9 +148,9 @@ public enum EnvironmentKind
 {
     /// <summary>Where Studio edits and pushes land.</summary>
     Development,
-    /// <summary>Promoted from Development (Phase 5).</summary>
+    /// <summary>Promoted from Development (Phase 6).</summary>
     Testing,
-    /// <summary>Promoted from Testing (Phase 5).</summary>
+    /// <summary>Promoted from Testing (Phase 6).</summary>
     Production
 }
 
