@@ -1,0 +1,12 @@
+bin/
+obj/
+.vs/
+*.user
+
+# Studio: dependencies, and its build output in the server's wwwroot (built by `npm run build`).
+studio/node_modules/
+src/Ternary.Gears.Server/wwwroot/
+
+# Local server data: the default SQLite database, Data Protection keys, the dev license key.
+src/Ternary.Gears.Server/data/
+/artifacts/
