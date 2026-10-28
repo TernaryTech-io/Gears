@@ -6,6 +6,7 @@ using Ternary.Data;
 using Ternary.Gears.Data;
 using Ternary.Gears.Licensing;
 using Ternary.Gears.Projects;
+using Ternary.Gears.Querying;
 using Ternary.Gears.Records;
 using Ternary.Gears.Setup;
 using Ternary.Gears.Users;
@@ -64,6 +65,8 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<BuildQueue>();
         services.TryAddSingleton<EnvironmentService>();
         services.TryAddSingleton<ModelService>();
+        services.TryAddSingleton<QueryRunner>();
+        services.TryAddSingleton<QueryService>();
         return services;
     }
 }

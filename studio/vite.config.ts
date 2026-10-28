@@ -13,12 +13,19 @@ export default defineConfig({
       ui: {
         // `brand` and `ink` are defined in src/assets/main.css: primary #3673d1, darkest black #1c1d1d.
         colors: { primary: 'brand', neutral: 'ink' },
+        // Cards sit on the page in their own color (see --gears-card); the model designer's
+        // panels use the same look.
         card: {
           slots: {
-            root: 'rounded-xl bg-(--gears-card) ring ring-default shadow-xs',
+            root: 'rounded-xl shadow-xs',
             header: 'px-5 py-4 sm:px-6',
             body: 'p-5 sm:p-6',
             footer: 'px-5 py-4 sm:px-6'
+          },
+          variants: {
+            variant: {
+              outline: { root: 'bg-(--gears-card) ring ring-default divide-y divide-default' }
+            }
           }
         },
         dashboardPanel: { slots: { body: 'bg-(--gears-page)' } }
@@ -27,7 +34,9 @@ export default defineConfig({
   ],
   build: {
     outDir: '../src/Ternary.Gears.Server/wwwroot',
-    emptyOutDir: true
+    emptyOutDir: true,
+    // Monaco (src/monaco.ts) is one ~4 MB chunk, loaded only when a code editor is first shown.
+    chunkSizeWarningLimit: 4500
   },
   server: {
     port: 5173,

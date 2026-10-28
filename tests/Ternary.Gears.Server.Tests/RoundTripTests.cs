@@ -28,7 +28,7 @@ public class RoundTripTests
         var token = (await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/tokens", new { name = "cli" }, Json))).GetProperty("token").GetString()!;
 
         // The Studio saves the first model.
-        await SaveAsync(admin, id, new
+        await SaveModelAsync(admin, id, new
         {
             baseCommit = (string?)null,
             categories = new[] { new { name = "Online Shop", originalName = (string?)null, models = new[] { new
@@ -70,7 +70,7 @@ public class RoundTripTests
 
         // 2. A Studio edit comes back with gears pull.
         var document = model.GetProperty("document");
-        await SaveAsync(admin, id, AddProperty(document, "Weight"));
+        await SaveModelAsync(admin, id, AddProperty(document, "Weight"));
         Assert.Equal(0, await cli.PullAsync(clone, cancel));
         Assert.Contains("Weight", await File.ReadAllTextAsync(product, cancel));
 
@@ -94,7 +94,7 @@ public class RoundTripTests
             .Replace("public string? Color { get; set; }", "public string? Color { get; set; }\n\n    public string? Size { get; set; }"), cancel);
         await CommitAsync(clone, "Add Size in code");
         var latest = await Ok<JsonElement>(await admin.GetAsync($"/api/projects/{id}/model", cancel));
-        await SaveAsync(admin, id, AddProperty(latest.GetProperty("document"), "Height"));
+        await SaveModelAsync(admin, id, AddProperty(latest.GetProperty("document"), "Height"));
         var refused = await Assert.ThrowsAsync<CliException>(() => cli.PushAsync(clone, confirm: false, [], null, compile: false, cancel));
         Assert.Contains("changed on the server", refused.Message);
 
@@ -105,20 +105,6 @@ public class RoundTripTests
         using var client = new GearsClient(new Uri(Server), token, app.CreateClient());
         var stale = await Assert.ThrowsAsync<GearsApiException>(() => client.PushAsync(id, bundle, @base, false, [], null, cancel));
         Assert.Equal(409, stale.Status);
-    }
-
-    private static async Task SaveAsync(HttpClient admin, string id, object document)
-    {
-        var saved = await Ok<JsonElement>(await admin.PutAsJsonAsync($"/api/projects/{id}/model", new { document, confirmed = true }, Json));
-        var runId = saved.GetProperty("run").GetProperty("id").GetString();
-        JsonElement run;
-        do
-        {
-            await Task.Delay(1000);
-            run = await Ok<JsonElement>(await admin.GetAsync($"/api/projects/{id}/builds/{runId}"));
-        }
-        while (run.GetProperty("status").GetString() is "Running" or "Queued");
-        Assert.True(run.GetProperty("status").GetString() == "Succeeded", run.GetProperty("log").GetString());
     }
 
     /// <summary>The document with a nullable string property added to the first model.</summary>

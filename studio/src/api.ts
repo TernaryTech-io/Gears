@@ -96,6 +96,33 @@ export interface BuildRun { id: string; title: string; status: BuildStatus; comm
 export interface Commit { commit: string; author: string; date: string; subject: string }
 export interface EnvironmentInfo { kind: string; configured: boolean; isDefault: boolean; connectionString: string | null; appliedCommit: string | null; appliedAt: string | null }
 
+// Queries (see Ternary.Data.Query): a neutral query the server translates for the provider.
+export type FieldType = 'Key' | 'Text' | 'Integer' | 'Decimal' | 'Double' | 'Boolean' | 'DateTime' | 'Date' | 'Time' | 'Guid'
+export type FilterOperator = 'Equals' | 'NotEquals' | 'Contains' | 'NotContains' | 'StartsWith' | 'EndsWith' | 'GreaterThan'
+  | 'GreaterThanOrEqual' | 'LessThan' | 'LessThanOrEqual' | 'Between' | 'In' | 'NotIn' | 'IsEmpty' | 'IsNotEmpty'
+export interface FilterCondition { kind: 'condition'; field: string; operator: FilterOperator; value?: string | null; values?: string[] | null }
+export interface FilterGroup { kind: 'group'; logic: 'And' | 'Or'; children: (FilterGroup | FilterCondition)[] }
+export interface QueryModel {
+  source: string
+  columns: string[]
+  filter: FilterGroup | null
+  sort: { field: string; descending: boolean }[]
+  skip: number
+  take: number | null
+}
+export interface QueryField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[] }
+export interface QuerySource { category: string; name: string; fields: QueryField[] }
+export interface QuerySchema { provider: Provider; dialect: string; language: string; canWrite: boolean; sources: QuerySource[] }
+export interface Translation { dialect: string; text: string; language: string; warnings: string[]; columns: { name: string; type: FieldType }[] }
+export interface QueryResult {
+  columns: { name: string; type: FieldType | null }[]
+  rows: unknown[][]
+  total: number | null
+  affected: number | null
+  truncated: boolean
+  milliseconds: number
+}
+
 /** A failed API call: the problem's title and error code. */
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public body?: any) {
@@ -171,6 +198,12 @@ export const api = {
     request<EnvironmentInfo>('PUT', `/projects/${id}/environments/development`, { connectionString }),
   updateDevelopment: (id: string) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/development/update`),
 
+  querySchema: (id: string) => request<QuerySchema>('GET', `/projects/${id}/query/schema`),
+  translateQuery: (id: string, query: QueryModel) => request<Translation>('POST', `/projects/${id}/query/translate`, query),
+  runQuery: (id: string, query: QueryModel) => request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run`, query),
+  rawQuery: (id: string, text: string, allowWrites: boolean) => request<QueryResult>('POST', `/projects/${id}/query/raw`, { text, allowWrites }),
+  code: (id: string) => request<{ path: string; content: string }[]>('GET', `/projects/${id}/code`),
+
   license: () => request<License>('GET', '/license'),
   refreshLicense: () => request<License>('POST', '/license/refresh'),
   uploadLicense: (license: string) => request<License>('POST', '/license/file', { license })
@@ -189,7 +222,8 @@ export async function pollDevice(device: Device, poll: () => Promise<Poll>, canc
 }
 
 export function formatDate(value: string | null): string {
-  return value ? new Date(value.endsWith('Z') || value.includes('+') ? value : value + 'Z').toLocaleString() : '—'
+  // Dates without a zone (the server's UTC timestamps) are UTC; git's carry an offset such as -05:00.
+  return value ? new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(value) ? value : value + 'Z').toLocaleString() : '—'
 }
 
 /** The message of a failed call, or `fallback` for anything that isn't an API error. */

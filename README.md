@@ -50,6 +50,17 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   `data/environments/{slug}`. Other providers need a connection string, which is stored encrypted
   with Data Protection. Until one is set, saves commit code but don't update a database.
 
+- **Querying data** (the project's Data tab, `/api/projects/{id}/query/…`):
+  - The filter builder sends a neutral query. `Ternary.Data.Query` (in the Ternary.Data repo)
+    translates it for the provider, and `QueryRunner` runs it on the Development database.
+  - The editor runs SQL, a MongoDB command (JSON) or LiteDB queries as written.
+  - Every member can read. Only Owners can run queries that change data ("Allow changes"), and
+    only on Development.
+  - Reads are read-only in the database: a read-only SQLite file, read-only transactions on
+    PostgreSQL and MySQL, a rollback on SQL Server. Raw queries are also checked before they run.
+- **The Code tab** shows `Models/Generated` read-only, in the same Monaco editor
+  (`studio/src/components/CodeEditor.vue`).
+
 - **Setup:** on first start the server logs a setup link (`/setup?code=…`).
 - **Licensing:** Development uses the dev licensing stub (`Gears:Licensing:Mode = Dev`). It
   approves the Ternary sign-in by itself and licenses the Community edition. Set
@@ -104,11 +115,16 @@ gears db migrate                                # your own database; gears db up
 dotnet test Ternary.Gears.slnx
 ```
 
-Two tests are marked `Category=Integration`:
+Three tests are marked `Category=Integration`:
 - `ModelPipelineTests` runs the whole save pipeline on a SQLite project, with real builds,
   migrations and commits.
 - `RoundTripTests` runs the CLI workflows against an in-memory server: a Studio save, clone, push,
   pull, then the refused cases.
+- `QueryEndpointTests` runs Phase 5's exit criteria on a SQLite project:
+  - an Owner adds rows with a raw query;
+  - a Viewer runs a nested, two-key-sorted builder query and sees the SQL;
+  - the Viewer runs hand-written SQL;
+  - the Viewer is refused writes.
 
 Each takes about a minute and needs the local package feed. Use
 `--filter "Category!=Integration"` to skip them.

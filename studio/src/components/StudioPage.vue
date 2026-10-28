@@ -8,7 +8,8 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import { initials } from '../format'
 import { session, signOut } from '../session'
 
-defineProps<{ title?: string; description?: string; fill?: boolean; narrow?: boolean }>()
+// `wide` pages use the whole width; others are capped (`narrow` for forms such as wizards).
+defineProps<{ title?: string; description?: string; fill?: boolean; wide?: boolean; narrow?: boolean }>()
 
 const router = useRouter()
 
@@ -47,7 +48,7 @@ const userMenu = computed<DropdownMenuItem[][]>(() => [
     </template>
 
     <template #body>
-      <div :class="['flex w-full flex-col gap-6', fill ? 'min-h-0 flex-1' : narrow ? 'mx-auto max-w-3xl' : 'mx-auto max-w-7xl']">
+      <div :class="['flex w-full flex-col gap-6', fill ? 'min-h-0 flex-1' : '', narrow ? 'mx-auto max-w-3xl' : fill || wide ? '' : 'mx-auto max-w-7xl']">
         <div v-if="title || $slots.header" class="flex flex-wrap items-end justify-between gap-4">
           <slot name="header">
             <div class="min-w-0">

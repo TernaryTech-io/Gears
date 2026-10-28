@@ -70,6 +70,21 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
         return (await response.Content.ReadFromJsonAsync<T>(Json))!;
     }
 
+    /// <summary>Saves a model document (confirming risky changes) and waits for its build run to succeed.</summary>
+    public static async Task SaveModelAsync(HttpClient client, string projectId, object document)
+    {
+        var saved = await Ok<JsonElement>(await client.PutAsJsonAsync($"/api/projects/{projectId}/model", new { document, confirmed = true }, Json));
+        var runId = saved.GetProperty("run").GetProperty("id").GetString();
+        JsonElement run;
+        do
+        {
+            await Task.Delay(1000);
+            run = await Ok<JsonElement>(await client.GetAsync($"/api/projects/{projectId}/builds/{runId}"));
+        }
+        while (run.GetProperty("status").GetString() is "Running" or "Queued");
+        Assert.True(run.GetProperty("status").GetString() == "Succeeded", run.GetProperty("log").GetString());
+    }
+
     /// <summary>Asserts a problem response with this status and error code.</summary>
     public static async Task Problem(HttpResponseMessage response, int status, string error)
     {

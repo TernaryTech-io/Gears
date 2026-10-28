@@ -8,7 +8,9 @@ import {
   type BuildRun, type Commit, type DirectoryUser, type EnvironmentInfo, type Member, type Project, type ProjectRole
 } from '../api'
 import BuildLog from '../components/BuildLog.vue'
+import CodePanel from '../components/CodePanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
+import QueryPanel from '../components/QueryPanel.vue'
 import StudioPage from '../components/StudioPage.vue'
 import { loadLicense } from '../session'
 
@@ -19,6 +21,8 @@ const toast = useToast()
 
 const tabs: TabsItem[] = [
   { label: 'Model', value: 'model', icon: 'i-lucide-shapes' },
+  { label: 'Data', value: 'data', icon: 'i-lucide-table-2' },
+  { label: 'Code', value: 'code', icon: 'i-lucide-code-xml' },
   { label: 'History', value: 'history', icon: 'i-lucide-history' },
   { label: 'Members', value: 'members', icon: 'i-lucide-users' },
   { label: 'Settings', value: 'settings', icon: 'i-lucide-settings' }
@@ -113,7 +117,7 @@ async function destroy() {
 </script>
 
 <template>
-  <StudioPage :fill="tab === 'model'">
+  <StudioPage wide :fill="['model', 'data', 'code'].includes(tab)">
     <template #header>
       <div class="flex w-full flex-wrap items-center justify-between gap-4">
         <div class="min-w-0">
@@ -138,7 +142,11 @@ async function destroy() {
 
       <ModelDesigner v-if="tab === 'model'" class="min-h-0 flex-1" :project-id="id" @saved="load" />
 
-      <div v-else-if="tab === 'history'" class="flex flex-col gap-6">
+      <QueryPanel v-else-if="tab === 'data'" class="min-h-0 flex-1" :project-id="id" />
+
+      <CodePanel v-else-if="tab === 'code'" class="min-h-0 flex-1" :project-id="id" />
+
+      <div v-else-if="tab === 'history'" class="flex w-full max-w-5xl flex-col gap-6">
         <UCard :ui="{ body: 'p-0 sm:p-0' }">
           <template #header>
             <h2 class="font-semibold text-highlighted">Builds</h2>
@@ -179,7 +187,7 @@ async function destroy() {
         </UCard>
       </div>
 
-      <UCard v-else-if="tab === 'members'" :ui="{ body: 'p-0 sm:p-0' }">
+      <UCard v-else-if="tab === 'members'" class="w-full max-w-5xl" :ui="{ body: 'p-0 sm:p-0' }">
         <template #header>
           <h2 class="font-semibold text-highlighted">Members</h2>
           <p class="text-sm text-muted">Viewers are free. Editors take an editor seat; Builders, Developers and Owners take a builder seat.</p>
@@ -207,7 +215,7 @@ async function destroy() {
         </template>
       </UCard>
 
-      <div v-else class="flex flex-col gap-6">
+      <div v-else class="flex w-full max-w-5xl flex-col gap-6">
         <UCard>
           <template #header>
             <h2 class="font-semibold text-highlighted">Development database</h2>

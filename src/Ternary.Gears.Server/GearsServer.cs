@@ -46,7 +46,12 @@ public static class GearsServer
         services.AddSingleton<TernarySignIn>();
         services.AddHostedService<CheckInService>();
         services.AddProblemDetails();
-        services.Configure<JsonOptions>(json => json.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+        services.Configure<JsonOptions>(json =>
+        {
+            json.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+            // Query filters are polymorphic ("kind"); clients needn't write it first.
+            json.SerializerOptions.AllowOutOfOrderMetadataProperties = true;
+        });
 
         // Keys for the sign-in cookie: kept on disk so sessions survive restarts.
         services.AddDataProtection()
@@ -77,6 +82,7 @@ public static class GearsServer
         api.MapProjectEndpoints();
         api.MapModelEndpoints();
         api.MapRepositoryEndpoints();
+        api.MapQueryEndpoints();
         api.MapLicenseEndpoints();
         api.MapFallback(() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No such API endpoint."));
 

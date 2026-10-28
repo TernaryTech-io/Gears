@@ -278,8 +278,7 @@ const inspectorTabs = [
       </template>
     </UAlert>
 
-    <div v-if="model" :class="['grid min-h-0 flex-1 gap-4 max-md:grid-cols-1',
-      sel.member ? 'md:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)_22rem]' : 'md:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)]']">
+    <div v-if="model" class="grid min-h-0 flex-1 gap-4 max-md:grid-cols-1 md:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)_22rem]">
       <!-- Tree -->
       <aside class="panel max-md:max-h-60" aria-label="Model tree">
         <div class="panel-head">
@@ -536,6 +535,11 @@ const inspectorTabs = [
         <div v-else class="p-4">
           <p class="text-sm text-muted">Coming later: how incoming data is transformed before it's stored, such as trimming text, parsing dates in a given format, or mapping codes to values.</p>
         </div>
+      </aside>
+      <!-- On wide screens the settings column stays, so the form doesn't change width. -->
+      <aside v-else class="panel hidden xl:flex" aria-label="Property settings">
+        <UEmpty icon="i-lucide-mouse-pointer-click" title="No property selected"
+          description="Select a property to see its settings." class="m-auto" />
       </aside>
     </div>
 

@@ -23,6 +23,7 @@
     -->
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Core\Ternary.Data.Core.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Code\Ternary.Data.Code.csproj" />
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Query\Ternary.Data.Query.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.SqlLite\Ternary.Data.SqlLite.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.MsSql\Ternary.Data.MsSql.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.PgSql\Ternary.Data.PgSql.csproj" />
