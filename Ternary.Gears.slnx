@@ -1,0 +1,26 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Ternary.Gears.Cli/Ternary.Gears.Cli.csproj" />
+    <Project Path="src/Ternary.Gears.Core/Ternary.Gears.Core.csproj" />
+    <Project Path="src/Ternary.Gears.Server/Ternary.Gears.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Ternary.Gears.Core.Tests/Ternary.Gears.Core.Tests.csproj" />
+    <Project Path="tests/Ternary.Gears.Server.Tests/Ternary.Gears.Server.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Ternary.Code/">
+    <Project Path="../Ternary.Code/src/Ternary.Code.Core/Ternary.Code.Core.csproj" />
+  </Folder>
+  <Folder Name="/Ternary.Data/">
+    <Project Path="../Ternary.Data/src/Ternary.Data.Api/Ternary.Data.Api.csproj" />
+    <Project Path="../Ternary.Data/src/Ternary.Data.Code/Ternary.Data.Code.csproj" />
+    <Project Path="../Ternary.Data/src/Ternary.Data.Conversion/Ternary.Data.Conversion.csproj" />
+    <Project Path="../Ternary.Data/src/Ternary.Data.Core/Ternary.Data.Core.csproj" />
+    <Project Path="../Ternary.Data/src/Ternary.Data.LiteDb/Ternary.Data.LiteDb.csproj" />
+    <Project Path="../Ternary.Data/src/Ternary.Data.MongoDb/Ternary.Data.MongoDb.csproj" />
+    <Project Path="../Ternary.Data/src/Ternary.Data.MsSql/Ternary.Data.MsSql.csproj" />
+    <Project Path="../Ternary.Data/src/Ternary.Data.MySql/Ternary.Data.MySql.csproj" />
+    <Project Path="../Ternary.Data/src/Ternary.Data.PgSql/Ternary.Data.PgSql.csproj" />
+    <Project Path="../Ternary.Data/src/Ternary.Data.SqlLite/Ternary.Data.SqlLite.csproj" />
+  </Folder>
+</Solution>

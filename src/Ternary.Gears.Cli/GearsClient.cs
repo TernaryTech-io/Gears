@@ -1,0 +1,123 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Ternary.Gears.Cli;
+
+/// <summary>A failed call to the Gears server: its message, error code and body.</summary>
+public sealed class GearsApiException(int status, string code, string message, JsonElement? body) : Exception(message)
+{
+    public int Status { get; } = status;
+    public string Code { get; } = code;
+    public JsonElement? Body { get; } = body;
+}
+
+public sealed record Me(string Id, string Email, string Name, bool IsAdmin);
+public sealed record ProjectInfo(string Id, string Name, string Slug, string RootNamespace, string Provider, string Role);
+public sealed record RepositoryInfo(bool Exists, string? Head, string Slug, string RootNamespace, string Provider);
+public sealed record ModelIssue(string Path, string Message);
+public sealed record ModelChange(string Risk, string Target, string Description);
+public sealed record CheckResult(List<ModelIssue> Issues, List<string> Unsupported, List<ModelChange> Changes, bool NeedsConfirmation, bool CanSave);
+public sealed record BuildRun(string Id, string Title, string Status, string? Commit, string? Log);
+public sealed record SourceFile(string Path, string Content);
+
+/// <summary>What a push came back with.</summary>
+/// <param name="Run">The run it started, when accepted.</param>
+/// <param name="Changes">The changes it found.</param>
+/// <param name="NothingToPush">There were no new commits.</param>
+public sealed record PushResponse(BuildRun? Run, List<ModelChange> Changes, bool NothingToPush);
+
+/// <summary>The Gears server API the CLI uses, authenticated with a personal access token.</summary>
+public sealed class GearsClient : IDisposable
+{
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
+    private readonly HttpClient _http;
+
+    /// <summary>A client for <paramref name="server"/>. Tests pass a <paramref name="http"/> client for an in-memory server.</summary>
+    public GearsClient(Uri server, string token, HttpClient? http = null)
+    {
+        _http = http ?? new HttpClient();
+        _http.BaseAddress ??= server;
+        _http.Timeout = TimeSpan.FromMinutes(10);
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+    }
+
+    public Task<Me> MeAsync(CancellationToken token = default) => Get<Me>("api/auth/me", token);
+
+    public Task<List<ProjectInfo>> ProjectsAsync(CancellationToken token = default) => Get<List<ProjectInfo>>("api/projects", token);
+
+    public Task<RepositoryInfo> RepositoryAsync(string project, CancellationToken token = default) => Get<RepositoryInfo>($"api/projects/{project}/repository", token);
+
+    public Task<BuildRun> BuildRunAsync(string project, string run, CancellationToken token = default) => Get<BuildRun>($"api/projects/{project}/builds/{run}", token);
+
+    /// <summary>Downloads a bundle of the commits after <paramref name="since"/> (all when null) to <paramref name="file"/>.</summary>
+    /// <returns>The server's head, or <see langword="null"/> when there's nothing new.</returns>
+    public async Task<string?> DownloadBundleAsync(string project, string? since, string file, CancellationToken token = default)
+    {
+        using var response = await _http.GetAsync($"api/projects/{project}/repository/bundle{(since is null ? "" : $"?since={since}")}", HttpCompletionOption.ResponseHeadersRead, token);
+        await EnsureSuccess(response, token);
+        if (response.StatusCode == HttpStatusCode.NoContent)
+            return null;
+        await using (var target = File.Create(file))
+            await response.Content.CopyToAsync(target, token);
+        return response.Headers.TryGetValues("X-Gears-Head", out var head) ? head.First() : null;
+    }
+
+    public Task<CheckResult> CheckAsync(string project, IEnumerable<SourceFile> files, IEnumerable<string> renames, CancellationToken token = default)
+        => Send<CheckResult>(HttpMethod.Post, $"api/projects/{project}/repository/check", JsonContent.Create(new { files, renames }, options: Json), token);
+
+    /// <summary>Pushes a bundle built on <paramref name="baseCommit"/>.</summary>
+    public async Task<PushResponse> PushAsync(string project, string file, string baseCommit, bool confirmed, IEnumerable<string> renames, string? message, CancellationToken token = default)
+    {
+        var query = $"base={baseCommit}&confirmed={(confirmed ? "true" : "false")}"
+            + (string.IsNullOrWhiteSpace(message) ? "" : $"&message={Uri.EscapeDataString(message)}")
+            + string.Concat(renames.Select(r => $"&rename={Uri.EscapeDataString(r)}"));
+        await using var stream = File.OpenRead(file);
+        using var content = new StreamContent(stream);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/x-git-bundle");
+        var body = await Send<JsonElement>(HttpMethod.Post, $"api/projects/{project}/repository/push?{query}", content, token);
+        if (body.TryGetProperty("nothingToPush", out var nothing) && nothing.GetBoolean())
+            return new PushResponse(null, [], true);
+        return new PushResponse(body.GetProperty("run").Deserialize<BuildRun>(Json), body.GetProperty("changes").Deserialize<List<ModelChange>>(Json) ?? [], false);
+    }
+
+    public async Task<BuildRun> UpdateDevelopmentAsync(string project, CancellationToken token = default)
+        => (await Send<JsonElement>(HttpMethod.Post, $"api/projects/{project}/environments/development/update", null, token)).GetProperty("run").Deserialize<BuildRun>(Json)!;
+
+    private Task<T> Get<T>(string path, CancellationToken token) => Send<T>(HttpMethod.Get, path, null, token);
+
+    private async Task<T> Send<T>(HttpMethod method, string path, HttpContent? content, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(method, path) { Content = content };
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, token);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new GearsApiException(0, "unreachable", $"The Gears server at {_http.BaseAddress} can't be reached: {ex.Message}", null);
+        }
+        using (response)
+        {
+            await EnsureSuccess(response, token);
+            return (await response.Content.ReadFromJsonAsync<T>(Json, token))!;
+        }
+    }
+
+    private static async Task EnsureSuccess(HttpResponseMessage response, CancellationToken token)
+    {
+        if (response.IsSuccessStatusCode)
+            return;
+        var text = await response.Content.ReadAsStringAsync(token);
+        JsonElement? body = null;
+        try { body = JsonDocument.Parse(text).RootElement; } catch (JsonException) { }
+        var code = body is { ValueKind: JsonValueKind.Object } b && b.TryGetProperty("error", out var e) ? e.GetString() ?? "error" : "error";
+        var title = body is { ValueKind: JsonValueKind.Object } b2 && b2.TryGetProperty("title", out var t) ? t.GetString() : null;
+        throw new GearsApiException((int)response.StatusCode, code, title ?? $"The server answered {(int)response.StatusCode}.", body);
+    }
+
+    public void Dispose() => _http.Dispose();
+}

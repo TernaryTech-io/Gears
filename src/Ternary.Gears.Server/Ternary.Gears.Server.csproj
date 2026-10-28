@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>Ternary.Gears.Server</RootNamespace>
+    <Description>The Gears server: the Studio's API, sign-in, setup and licensing. It serves the built Studio from wwwroot.</Description>
+    <!-- Program and the endpoint classes are the API surface; their doc comments aren't needed for callers. -->
+    <NoWarn>$(NoWarn);1591</NoWarn>
+    <!-- data/ holds the server's database and, under repos/, every project's generated solution: never part of this build. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);data/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ternary.Gears.Core\Ternary.Gears.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ternary.Gears.Server.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The templates new projects are created from (Gears:Workspaces:TemplatesPath, default <app>/templates). -->
+    <None Include="..\Ternary.Gears.Templates\content\**\*" Exclude="..\Ternary.Gears.Templates\content\**\bin\**;..\Ternary.Gears.Templates\content\**\obj\**"
+          LinkBase="templates" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

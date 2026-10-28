@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Ternary.Gears</RootNamespace>
+    <Description>The Gears domain: the Gears database records and data sources for every supported provider, licensing, setup, users, projects and members. No ASP.NET or CLI dependencies.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CliWrap" />
+    <PackageReference Include="Microsoft.Extensions.Http" />
+    <PackageReference Include="Microsoft.Extensions.Identity.Core" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
+    <!-- Microsoft.Data.SqlClient (MsSql) brings these at 7.x; mixed IdentityModel versions fail at runtime. -->
+    <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Ternary.Data discovers a record interface's data sources only in the interface's own
+      assembly, so the Gears records and a data source for each provider live here together.
+    -->
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Core\Ternary.Data.Core.csproj" />
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Code\Ternary.Data.Code.csproj" />
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.SqlLite\Ternary.Data.SqlLite.csproj" />
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.MsSql\Ternary.Data.MsSql.csproj" />
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.PgSql\Ternary.Data.PgSql.csproj" />
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.MySql\Ternary.Data.MySql.csproj" />
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.MongoDb\Ternary.Data.MongoDb.csproj" />
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.LiteDb\Ternary.Data.LiteDb.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ternary.Gears.Core.Tests" />
+    <InternalsVisibleTo Include="Ternary.Gears.Server.Tests" />
+  </ItemGroup>
+
+</Project>

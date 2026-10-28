@@ -1,0 +1,199 @@
+using Ternary.Code.Core;
+using Ternary.Data;
+using Ternary.Data.Types;
+using Ternary.Gears.Modeling;
+
+namespace Ternary.Gears.Core.Tests;
+
+public class ModelMapperTests
+{
+    /// <summary>A new "Online Shop" document: Product, Order and OrderLine.</summary>
+    internal static ModelDocument Shop() => new()
+    {
+        Categories =
+        [
+            new CategoryModel
+            {
+                Name = "Online Shop",
+                Models =
+                [
+                    new RecordModel
+                    {
+                        Name = "Product",
+                        Properties =
+                        [
+                            new() { Name = "Name", Type = PropertyType.String, Required = true, MaxLength = 200, Label = "Product name" },
+                            new() { Name = "Price", Type = PropertyType.Decimal, Precision = 18, Scale = 2, Format = DataTypeFormat.Currency },
+                            new() { Name = "Sku", Type = PropertyType.String, Nullable = true, Unique = true },
+                            new() { Name = "Status", Type = PropertyType.String, Default = "active" }
+                        ]
+                    },
+                    new RecordModel
+                    {
+                        Name = "Order",
+                        Properties = [new() { Name = "Placed", Type = PropertyType.DateTime }],
+                        Relations = [new() { Name = "Lines", Kind = RelationKind.HasMany, Target = "OrderLine", InverseProperty = "Order" }]
+                    },
+                    new RecordModel
+                    {
+                        Name = "OrderLine",
+                        Properties = [new() { Name = "Quantity", Type = PropertyType.Int }],
+                        Relations =
+                        [
+                            new() { Name = "Order", Kind = RelationKind.HasOne, Target = "Order", InverseProperty = "Lines" },
+                            new() { Name = "Product", Kind = RelationKind.HasOne, Target = "Product" }
+                        ]
+                    }
+                ]
+            }
+        ]
+    };
+
+    private static CodeAssembly Empty() => CodeAssembly.Create("OnlineShop.Models");
+
+    private static CodeAssembly Merge(ModelDocument document, CodeAssembly? spec = null)
+        => ModelMapper.Merge(spec ?? Empty(), document, DataSourceProvider.PgSql);
+
+    [Fact]
+    public void NewDocument_MergesIntoAValidSpec_AndReadsBack()
+    {
+        var spec = Merge(Shop());
+
+        Assert.True(spec.Validate().Success, spec.Validate().ToString());
+        Assert.Contains(spec.Interfaces, i => i.Name == "IOnlineShop");
+        Assert.Contains(spec.Classes, c => c.Name == "OnlineShopDb" && c.Modifiers == CodeClassModifiers.None);
+
+        var read = ModelMapper.Read(spec);
+        var category = Assert.Single(read.Categories);
+        Assert.Equal(("Online Shop", "Online Shop"), (category.Name, category.OriginalName));
+        var product = category.Models.Single(m => m.Name == "Product");
+        var price = product.Properties.Single(p => p.Name == "Price");
+        Assert.Equal((PropertyType.Decimal, 18, 2, DataTypeFormat.Currency), (price.Type, price.Precision!.Value, price.Scale!.Value, price.Format!.Value));
+        var name = product.Properties.Single(p => p.Name == "Name");
+        Assert.Equal((true, 200, "Product name"), (name.Required, name.MaxLength!.Value, name.Label));
+        Assert.True(product.Properties.Single(p => p.Name == "Sku").Unique);
+        Assert.Equal("active", product.Properties.Single(p => p.Name == "Status").Default);
+        var lines = category.Models.Single(m => m.Name == "Order").Relations.Single();
+        Assert.Equal((RelationKind.HasMany, "OrderLine", "Order"), (lines.Kind, lines.Target, lines.InverseProperty));
+    }
+
+    [Fact]
+    public void GeneratedCode_Compiles()
+    {
+        _ = typeof(Ternary.Data.PgSql.PgSqlDataSourceFactory).Assembly;
+        _ = typeof(Microsoft.EntityFrameworkCore.DbContext).Assembly;
+        _ = typeof(Microsoft.Extensions.Logging.ILogger).Assembly;
+        _ = typeof(System.ComponentModel.DataAnnotations.RequiredAttribute).Assembly;
+
+        var result = CodeCompiler.Compile(Merge(Shop()));
+
+        Assert.True(result.Success, result.ToString());
+    }
+
+    [Fact]
+    public void RelationSettings_RoundTripAndShowInTheDiff()
+    {
+        var document = Shop();
+        var lines = document.Categories[0].Models.Single(m => m.Name == "Order").Relations.Single();
+        lines.InverseRelation = InverseKind.SingleSided;
+        lines.StoreAsCollection = true;
+
+        var read = ModelMapper.Read(Merge(document)).Categories[0].Models.Single(m => m.Name == "Order").Relations.Single();
+        Assert.Equal((InverseKind.SingleSided, true), (read.InverseRelation!.Value, read.StoreAsCollection));
+        // A relation without an explicit inverse kind gets the worked-out one, and reads back explicit.
+        var order = ModelMapper.Read(Merge(Shop())).Categories[0].Models.Single(m => m.Name == "OrderLine").Relations.Single(r => r.Name == "Order");
+        Assert.Equal(InverseKind.ToMany, order.InverseRelation);
+
+        var before = ModelMapper.Read(Merge(Shop()));
+        var after = ModelMapper.Read(Merge(Shop()));
+        after.Categories[0].Models.Single(m => m.Name == "Order").Relations[0].StoreAsCollection = true;
+        Assert.Equal(ChangeRisk.Risky, Assert.Single(ModelDiff.Compare(before, after)).Risk);
+    }
+
+    [Fact]
+    public void Renames_PinTheStoredNames_SoDataIsKept()
+    {
+        var spec = Merge(Shop());
+        var document = ModelMapper.Read(spec);
+        var product = document.Categories[0].Models.Single(m => m.Name == "Product");
+        product.Name = "Item";
+        product.Properties.Single(p => p.Name == "Name").Name = "Title";
+        // Relations name the target by its new name.
+        document.Categories[0].Models.Single(m => m.Name == "OrderLine").Relations.Single(r => r.Name == "Product").Target = "Item";
+
+        var renamed = Merge(document, spec);
+        var read = ModelMapper.Read(renamed).Categories[0].Models.Single(m => m.Name == "Item");
+
+        Assert.Equal("Product", read.StoredName);
+        Assert.Equal("Name", read.Properties.Single(p => p.Name == "Title").StoredName);
+        Assert.True(renamed.Validate().Success, renamed.Validate().ToString());
+    }
+
+    [Fact]
+    public void Merge_KeepsWhatTheDesignerDoesntManage()
+    {
+        var spec = Merge(Shop());
+        var product = spec.Classes.Single(c => c.Name == "Product");
+        product.HasMethod(m => m.WithName("OnSaving"));
+        product.HasProperty(p => p.WithName("Tags").WithType("List<string>"));
+        product.Properties.Single(p => p.Name == "Name").HasAttribute<ObsoleteAttribute>();
+
+        var document = ModelMapper.Read(spec);
+        document.Categories[0].Models.Single(m => m.Name == "Product").Properties.Single(p => p.Name == "Price").Precision = 20;
+        var merged = Merge(document, spec).Classes.Single(c => c.Name == "Product");
+
+        Assert.Single(merged.Methods);
+        Assert.Contains(merged.Properties, p => p.Name == "Tags");
+        Assert.Contains(merged.Properties.Single(p => p.Name == "Name").Attributes, a => a.Type.Name == "ObsoleteAttribute");
+    }
+
+    [Fact]
+    public void Validate_PointsAtTheField()
+    {
+        var document = Shop();
+        var product = document.Categories[0].Models[0];
+        product.Properties.Add(new() { Name = "Id", Type = PropertyType.Int });
+        product.Properties.Add(new() { Name = "Weight", Type = PropertyType.Int, MaxLength = 4 });
+        product.Properties.Add(new() { Name = "Cost", Type = PropertyType.Decimal, Default = "lots" });
+        document.Categories[0].Models[1].Relations[0].Target = "Missing";
+
+        var issues = ModelMapper.Validate(document, DataSourceProvider.PgSql);
+
+        Assert.Contains(issues, i => i.Path == "categories[0].models[0].properties[4].name");
+        Assert.Contains(issues, i => i.Path == "categories[0].models[0].properties[5].maxLength");
+        Assert.Contains(issues, i => i.Path == "categories[0].models[0].properties[6].default");
+        Assert.Contains(issues, i => i.Path == "categories[0].models[1].relations[0].target");
+    }
+
+    [Fact]
+    public void Relations_AreRefusedOnMongoDb()
+    {
+        var issues = ModelMapper.Validate(Shop(), DataSourceProvider.MongoDb);
+
+        Assert.Contains(issues, i => i.Path.EndsWith("relations[0].kind", StringComparison.Ordinal));
+        Assert.Empty(ModelMapper.Validate(Shop(), DataSourceProvider.LiteDb));
+    }
+
+    [Fact]
+    public void Diff_ClassifiesRisk()
+    {
+        var before = ModelMapper.Read(Merge(Shop()));
+        var after = ModelMapper.Read(Merge(Shop()));
+        var product = after.Categories[0].Models.Single(m => m.Name == "Product");
+        product.Properties.Single(p => p.Name == "Name").Name = "Title";                             // rename: safe
+        product.Properties.RemoveAll(p => p.Name == "Status");                                         // drop: destructive
+        product.Properties.Add(new() { Name = "Stock", Type = PropertyType.Int });                     // required, no default: risky
+        product.Properties.Add(new() { Name = "Notes", Type = PropertyType.String, Nullable = true }); // nullable: safe
+        product.Properties.Single(p => p.Name == "Price").Type = PropertyType.Double;                  // type change: risky
+
+        var changes = ModelDiff.Compare(before, after);
+
+        Assert.Equal(ChangeRisk.Destructive, changes[0].Risk);
+        Assert.Contains(changes, c => c.Risk == ChangeRisk.Destructive && c.Target.EndsWith("Status", StringComparison.Ordinal));
+        Assert.Contains(changes, c => c.Risk == ChangeRisk.Risky && c.Target.EndsWith("Stock", StringComparison.Ordinal));
+        Assert.Contains(changes, c => c.Risk == ChangeRisk.Risky && c.Target.EndsWith("Price", StringComparison.Ordinal));
+        Assert.Contains(changes, c => c.Risk == ChangeRisk.Safe && c.Target.EndsWith("Title", StringComparison.Ordinal) && c.Description.StartsWith("Renamed", StringComparison.Ordinal));
+        Assert.Contains(changes, c => c.Risk == ChangeRisk.Safe && c.Target.EndsWith("Notes", StringComparison.Ordinal));
+        Assert.Empty(ModelDiff.Compare(before, ModelMapper.Read(Merge(Shop()))));
+    }
+}

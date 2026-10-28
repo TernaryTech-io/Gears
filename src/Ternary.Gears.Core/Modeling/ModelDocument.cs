@@ -1,0 +1,188 @@
+using System.Text.Json.Serialization;
+using Ternary.Data.Types;
+
+namespace Ternary.Gears.Modeling;
+
+/// <summary>
+/// What the model designer edits: a project's categories, models, properties and relations.
+/// It's a view of the spec (<c>.gears/model.json</c>), not a second source of truth: reading
+/// builds it from the spec, and saving merges it back, keeping whatever the designer doesn't
+/// show (developers' attributes, methods).
+/// </summary>
+/// <remarks>
+/// Every item carries <c>OriginalName</c>: its name in the spec it was read from, or
+/// <see langword="null"/> when it's new. That's how a rename is told apart from a delete plus an
+/// add, which would lose data.
+/// </remarks>
+public sealed class ModelDocument
+{
+    /// <summary>The commit the document was read at. Saving is refused if the project has moved on.</summary>
+    public string? BaseCommit { get; set; }
+
+    /// <summary>The categories (record interfaces).</summary>
+    public List<CategoryModel> Categories { get; set; } = [];
+}
+
+/// <summary>A category: a group of models sharing a record interface (and a data source).</summary>
+public sealed class CategoryModel
+{
+    /// <summary>The display name, e.g. "Online Shop" (interface <c>IOnlineShop</c>).</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The name it had when read; <see langword="null"/> when new.</summary>
+    public string? OriginalName { get; set; }
+
+    /// <summary>What it's for.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>The models in it.</summary>
+    public List<RecordModel> Models { get; set; } = [];
+}
+
+/// <summary>A model: one record type and its table or collection.</summary>
+public sealed class RecordModel
+{
+    /// <summary>The C# class name.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The name it had when read; <see langword="null"/> when new.</summary>
+    public string? OriginalName { get; set; }
+
+    /// <summary>What it's for.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>The stored table name when it differs from <see cref="Name"/> (kept by renames). Read-only.</summary>
+    public string? StoredName { get; set; }
+
+    /// <summary>The scalar properties.</summary>
+    public List<PropertyModel> Properties { get; set; } = [];
+
+    /// <summary>The relations to other models.</summary>
+    public List<RelationModel> Relations { get; set; } = [];
+}
+
+/// <summary>A property's value type.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<PropertyType>))]
+public enum PropertyType
+{
+    /// <summary><c>string</c>.</summary>
+    String,
+    /// <summary><c>int</c>.</summary>
+    Int,
+    /// <summary><c>long</c>.</summary>
+    Long,
+    /// <summary><c>decimal</c>: money and exact amounts.</summary>
+    Decimal,
+    /// <summary><c>double</c>.</summary>
+    Double,
+    /// <summary><c>bool</c>.</summary>
+    Bool,
+    /// <summary><c>DateTime</c>.</summary>
+    DateTime,
+    /// <summary><c>DateOnly</c>.</summary>
+    Date,
+    /// <summary><c>TimeOnly</c>.</summary>
+    Time,
+    /// <summary><c>Guid</c>.</summary>
+    Guid
+}
+
+/// <summary>A scalar property and the settings the designer manages.</summary>
+public sealed class PropertyModel
+{
+    /// <summary>The C# property name.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The name it had when read; <see langword="null"/> when new.</summary>
+    public string? OriginalName { get; set; }
+
+    /// <summary>The value type.</summary>
+    public PropertyType Type { get; set; } = PropertyType.String;
+
+    /// <summary>Whether it can be empty (null).</summary>
+    public bool Nullable { get; set; }
+
+    /// <summary><c>[Required]</c>: must have a value (for strings, not empty).</summary>
+    public bool Required { get; set; }
+
+    /// <summary><c>[MaxLength]</c>, strings only.</summary>
+    public int? MaxLength { get; set; }
+
+    /// <summary>Total digits, decimals only.</summary>
+    public int? Precision { get; set; }
+
+    /// <summary>Digits after the point, decimals only.</summary>
+    public int? Scale { get; set; }
+
+    /// <summary>The database default, written as text (<c>"0"</c>, <c>"true"</c>, <c>"active"</c>).</summary>
+    public string? Default { get; set; }
+
+    /// <summary>The label UIs show (<c>[Display(Name)]</c>).</summary>
+    public string? Label { get; set; }
+
+    /// <summary>What it's for (also the XML doc comment).</summary>
+    public string? Description { get; set; }
+
+    /// <summary>How UIs display it (<c>[DbFormat]</c>).</summary>
+    public DataTypeFormat? Format { get; set; }
+
+    /// <summary>Indexed (<c>[DbIndex]</c>).</summary>
+    public bool Indexed { get; set; }
+
+    /// <summary>Indexed and unique.</summary>
+    public bool Unique { get; set; }
+
+    /// <summary>The stored column name when it differs from <see cref="Name"/> (kept by renames). Read-only.</summary>
+    public string? StoredName { get; set; }
+}
+
+/// <summary>How a relation's property holds the target.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<RelationKind>))]
+public enum RelationKind
+{
+    /// <summary>One target record (<c>[DbHasOne]</c>).</summary>
+    HasOne,
+    /// <summary>A list of target records (<c>[DbHasMany]</c>).</summary>
+    HasMany
+}
+
+/// <summary>A relation to another model.</summary>
+public sealed class RelationModel
+{
+    /// <summary>The C# property name.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The name it had when read; <see langword="null"/> when new.</summary>
+    public string? OriginalName { get; set; }
+
+    /// <summary>One or many.</summary>
+    public RelationKind Kind { get; set; }
+
+    /// <summary>The target model's name.</summary>
+    public string Target { get; set; } = string.Empty;
+
+    /// <summary>The property on the target that points back, if any.</summary>
+    public string? InverseProperty { get; set; }
+
+    /// <summary>
+    /// What the other side holds (<c>DbRelationAttribute.InverseRelation</c>). <see langword="null"/>:
+    /// worked out from <see cref="Kind"/>: one-sided without an inverse property, otherwise the
+    /// inverse of a has-many is one (each order line points to one order) and of a has-one is many.
+    /// </summary>
+    public InverseKind? InverseRelation { get; set; }
+
+    /// <summary>Has-many only: store the targets inline with the record instead of as linked rows (<c>DbHasMany.StoreAsCollection</c>).</summary>
+    public bool StoreAsCollection { get; set; }
+}
+
+/// <summary>What the other side of a relation holds (mirrors Ternary.Data's <c>DbRelationType</c>).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<InverseKind>))]
+public enum InverseKind
+{
+    /// <summary>The target has a list pointing back.</summary>
+    ToMany,
+    /// <summary>The target points back to one.</summary>
+    ToOne,
+    /// <summary>The target doesn't point back.</summary>
+    SingleSided
+}

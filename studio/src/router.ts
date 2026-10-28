@@ -1,0 +1,50 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { api, hooks } from './api'
+import { loadLicense, loadSession, session } from './session'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/setup', name: 'setup', component: () => import('./views/SetupView.vue'), meta: { public: true, bare: true } },
+    { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true, bare: true } },
+    { path: '/change-password', name: 'change-password', component: () => import('./views/ChangePasswordView.vue'), meta: { bare: true } },
+    { path: '/', redirect: '/projects' },
+    { path: '/projects', name: 'projects', component: () => import('./views/ProjectsView.vue') },
+    { path: '/projects/:id', name: 'project', component: () => import('./views/ProjectView.vue'), props: true, meta: { wide: true } },
+    { path: '/users', name: 'users', component: () => import('./views/UsersView.vue'), meta: { admin: true } },
+    { path: '/license', name: 'license', component: () => import('./views/LicenseView.vue') },
+    { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },
+    { path: '/tokens', redirect: '/account' },
+    { path: '/:pathMatch(.*)*', redirect: '/projects' }
+  ]
+})
+
+router.beforeEach(async to => {
+  if (session.setupComplete !== true) {
+    session.setupComplete = (await api.setupState().catch(() => ({ complete: true }))).complete
+  }
+  if (!session.setupComplete) return to.name === 'setup' ? true : { name: 'setup', query: to.query }
+  if (to.name === 'setup') return { name: 'projects' }
+
+  if (!session.user) await loadSession()
+  if (to.meta.public) return session.user ? { name: 'projects' } : true
+  if (!session.user) return { name: 'login', query: { next: to.fullPath } }
+  if (session.user.mustChangePassword && to.name !== 'change-password') return { name: 'change-password' }
+  if (to.meta.admin && !session.user.isAdmin) return { name: 'projects' }
+  if (!session.license) await loadLicense()
+  return true
+})
+
+hooks.onAuthError = error => {
+  if (error.code === 'setup_required') {
+    session.setupComplete = false
+    router.push({ name: 'setup' })
+  } else if (error.code === 'password_change_required') {
+    router.push({ name: 'change-password' })
+  } else if (error.code === 'unauthorized' && router.currentRoute.value.meta.public !== true) {
+    session.user = null
+    router.push({ name: 'login', query: { next: router.currentRoute.value.fullPath } })
+  }
+}
+
+export default router

@@ -1,0 +1,69 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Ternary.Data;
+using Ternary.Gears.Data;
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Projects;
+using Ternary.Gears.Records;
+using Ternary.Gears.Setup;
+using Ternary.Gears.Users;
+using Ternary.Gears.Modeling;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears;
+
+/// <summary>Registers the Gears domain services.</summary>
+public static class GearsServiceCollectionExtensions
+{
+    /// <summary>The <c>TernaryData:DataSources</c> entry that configures the Gears database.</summary>
+    public const string DatabaseName = "Gears";
+
+    /// <summary>
+    /// Registers the Gears database (<c>TernaryData:DataSources:Gears</c>), licensing
+    /// (<c>Gears:Licensing</c>) and the domain services.
+    /// </summary>
+    public static IServiceCollection AddGearsCore(this IServiceCollection services, IConfiguration configuration)
+        => services.AddGearsCore(DependenctInjectionExtentions.ReadSettings(configuration, DatabaseName),
+            configuration.GetSection(LicensingOptions.Section), configuration.GetSection(WorkspaceOptions.Section));
+
+    /// <summary>
+    /// Registers the Gears database on <paramref name="database"/>, licensing from <paramref name="licensing"/>,
+    /// project workspaces from <paramref name="workspaces"/>, and the domain services. The host registers
+    /// <see cref="ISecretProtector"/>.
+    /// </summary>
+    public static IServiceCollection AddGearsCore(this IServiceCollection services, DatabaseSettings database, IConfiguration licensing, IConfiguration? workspaces = null)
+    {
+        services.AddGearsDatabase(database);
+        services.AddOptions<LicensingOptions>().Bind(licensing);
+        var workspaceOptions = services.AddOptions<WorkspaceOptions>();
+        if (workspaces is not null)
+            workspaceOptions.Bind(workspaces);
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IPasswordHasher<GearsUser>, PasswordHasher<GearsUser>>();
+
+        var mode = licensing.GetValue<LicensingMode?>(nameof(LicensingOptions.Mode)) ?? LicensingMode.Platform;
+        if (mode == LicensingMode.Dev)
+        {
+            services.TryAddSingleton(_ => new DevLicenseKey(licensing.GetValue<string?>(nameof(LicensingOptions.DevKeyPath))));
+            services.TryAddSingleton<DevLicensingClient>();
+            services.TryAddSingleton<ILicensingClient>(sp => sp.GetRequiredService<DevLicensingClient>());
+        }
+        else
+        {
+            services.AddHttpClient<ILicensingClient, PlatformLicensingClient>();
+        }
+
+        services.TryAddSingleton<LicenseService>();
+        services.TryAddSingleton<SetupService>();
+        services.TryAddSingleton<UserService>();
+        services.TryAddSingleton<AccessTokenService>();
+        services.TryAddSingleton<ProjectService>();
+        services.TryAddSingleton<ProjectWorkspace>();
+        services.TryAddSingleton<BuildQueue>();
+        services.TryAddSingleton<EnvironmentService>();
+        services.TryAddSingleton<ModelService>();
+        return services;
+    }
+}

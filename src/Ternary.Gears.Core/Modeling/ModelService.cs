@@ -1,0 +1,324 @@
+using Ternary.Code.Core;
+using Ternary.Data;
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Records;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Modeling;
+
+/// <summary>A project's model as the designer reads it.</summary>
+/// <param name="Document">The document, at <see cref="ModelDocument.BaseCommit"/>.</param>
+/// <param name="Provider">The project's provider, and what it supports.</param>
+public sealed record ProjectModel(ModelDocument Document, DataSourceProvider Provider);
+
+/// <summary>What saving would do, or why it can't.</summary>
+/// <param name="Issues">Problems in the document; when any, nothing is saved.</param>
+/// <param name="Changes">The changes, most severe first.</param>
+/// <param name="NeedsConfirmation">Whether a change is risky or destructive and must be confirmed.</param>
+/// <param name="Run">The started run, when saving went ahead.</param>
+public sealed record SaveResult(List<ModelIssue> Issues, List<ModelChange> Changes, bool NeedsConfirmation, BuildRun? Run = null);
+
+/// <summary>What a push did: why it was refused, or the run it started.</summary>
+/// <param name="Ingest">The check of the pushed generated code.</param>
+/// <param name="Run">The started run, when the push was accepted.</param>
+/// <param name="NothingToPush">The bundle had no new commits.</param>
+public sealed record PushResult(IngestResult Ingest, BuildRun? Run, bool NothingToPush = false);
+
+/// <summary>
+/// The model designer's operations: read the model, preview a change, and save it. Saving
+/// regenerates the code, builds, adds a migration, commits, and updates the Development database.
+/// </summary>
+public sealed class ModelService(
+    ProjectWorkspace workspace,
+    BuildQueue queue,
+    EnvironmentService environments,
+    IDataSourceProvider<IGearsRecord, Key> db,
+    LicenseService licenses)
+{
+    /// <summary>The model at the head commit; an empty document before the first save.</summary>
+    public async Task<ProjectModel> ReadAsync(GearsProject project, CancellationToken token = default)
+    {
+        if (!workspace.Exists(project))
+            return new ProjectModel(new ModelDocument(), project.Provider);
+        using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
+        {
+            var head = await workspace.HeadAsync(project, token);
+            return new ProjectModel(ModelMapper.Read(workspace.ReadSpec(project), head), project.Provider);
+        }
+    }
+
+    /// <summary>What saving <paramref name="document"/> would change, without saving.</summary>
+    public async Task<SaveResult> PreviewAsync(GearsProject project, ModelDocument document, CancellationToken token = default)
+    {
+        using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
+            return (await CheckAsync(project, document, token)).Result;
+    }
+
+    /// <summary>
+    /// Saves <paramref name="document"/>: checks it, then starts a run that writes the spec and
+    /// code, builds, adds a migration, commits and updates the Development database. Risky or
+    /// destructive changes need <paramref name="confirmed"/>.
+    /// </summary>
+    /// <exception cref="GearsException">The project changed since the document was read (<see cref="GearsError.Conflict"/>), or a build is running.</exception>
+    public async Task<SaveResult> SaveAsync(GearsProject project, GearsUser user, ModelDocument document, bool confirmed, string? message, CancellationToken token = default)
+    {
+        licenses.EnsureWritable();
+        // An invalid document changes nothing, not even creating the repository.
+        var issues = ModelMapper.Validate(document, project.Provider);
+        if (issues.Count > 0)
+            return new SaveResult(issues, [], false);
+
+        var projectLock = await queue.LockAsync(project);
+        try
+        {
+            var existed = workspace.Exists(project);
+            await workspace.EnsureCreatedAsync(project, user, null, token);
+            var (result, spec) = await CheckAsync(project, document, token, requireBase: existed);
+            if (result.Issues.Count > 0 || (result.NeedsConfirmation && !confirmed))
+            {
+                projectLock.Dispose();
+                return result;
+            }
+            if (result.Changes.Count == 0 && existed)
+            {
+                projectLock.Dispose();
+                return result;
+            }
+
+            var title = string.IsNullOrWhiteSpace(message) ? Summary(result.Changes) : message.Trim();
+            var run = queue.Start(project, user, "Save model", projectLock, context => RunSaveAsync(project, user, spec!, title, result.Changes, context));
+            return result with { Run = run };
+        }
+        catch
+        {
+            projectLock.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// What pushing these generated files would change (<c>gears build</c>), checked against the
+    /// head without touching the repository.
+    /// </summary>
+    public async Task<IngestResult> CheckCodeAsync(GearsProject project, IReadOnlyList<CodeSourceFile> sources, IReadOnlyList<CodeRename> renames, CancellationToken token = default)
+    {
+        if (!workspace.Exists(project))
+            throw new GearsException(GearsError.Conflict, "The project has no repository yet. Save its model in the Studio first.");
+        var head = await workspace.HeadAsync(project, token);
+        return CodeIngest.Check(await workspace.ReadSpecAtAsync(project, head, token), sources, project.Provider, renames);
+    }
+
+    /// <summary>
+    /// Takes a pushed bundle (D1): it must build on the head (<paramref name="baseCommit"/>). The
+    /// generated files are read back (D2); unsupported code or unconfirmed risky changes refuse
+    /// the push. Otherwise a run regenerates, builds, migrates, commits and updates the
+    /// Development database, and rolls the push back if any step fails.
+    /// </summary>
+    /// <exception cref="GearsException">The project moved on (pull first), the bundle doesn't apply, or a build is running.</exception>
+    public async Task<PushResult> PushAsync(GearsProject project, GearsUser user, string bundleFile, string baseCommit,
+        bool confirmed, IReadOnlyList<CodeRename> renames, string? message, CancellationToken token = default)
+    {
+        licenses.EnsureWritable();
+        if (!workspace.Exists(project))
+            throw new GearsException(GearsError.Conflict, "The project has no repository yet. Save its model in the Studio first.");
+        var projectLock = await queue.LockAsync(project);
+        string? head = null;
+        var moved = false;
+        try
+        {
+            head = await workspace.HeadAsync(project, token);
+            if (baseCommit != head)
+                throw new GearsException(GearsError.Conflict, "The project changed since you last pulled. Run gears pull, then push again.");
+            var incoming = await workspace.FetchBundleAsync(project, bundleFile, token);
+            if (incoming == head)
+            {
+                projectLock.Dispose();
+                return new PushResult(new IngestResult([], [], [], false, null), null, NothingToPush: true);
+            }
+            if (!await workspace.IsAncestorAsync(project, head, incoming, token))
+                throw new GearsException(GearsError.Conflict, "The pushed commits don't build on the project's head. Run gears pull, then push again.");
+
+            await workspace.FastForwardAsync(project, incoming, token);
+            moved = true;
+            var result = CodeIngest.Check(await workspace.ReadSpecAtAsync(project, head, token), workspace.GeneratedSources(project), project.Provider, renames);
+            if (!result.CanSave || (result.NeedsConfirmation && !confirmed))
+            {
+                await workspace.ResetAsync(project, null, token, head);
+                projectLock.Dispose();
+                return new PushResult(result, null);
+            }
+
+            var title = string.IsNullOrWhiteSpace(message)
+                ? result.Changes.Count == 0 ? "Regenerate after a push" : $"Regenerate after a push: {Summary(result.Changes)}"
+                : message.Trim();
+            var pushedFrom = head;
+            var run = queue.Start(project, user, "Push", projectLock,
+                context => RunSaveAsync(project, user, result.Spec!, title, result.Changes, context, "cli", pushedFrom));
+            return new PushResult(result, run);
+        }
+        catch
+        {
+            if (moved && head is not null)
+                await workspace.ResetAsync(project, null, CancellationToken.None, head);
+            projectLock.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Starts a run that builds the head and updates the Development database.</summary>
+    public async Task<BuildRun> UpdateDevelopmentAsync(GearsProject project, GearsUser user, CancellationToken token = default)
+    {
+        licenses.EnsureWritable();
+        var projectLock = await queue.LockAsync(project);
+        try
+        {
+            await workspace.EnsureCreatedAsync(project, user, null, token);
+            return queue.Start(project, user, "Update Development database", projectLock, async context =>
+            {
+                if (!await BuildAsync(project, context))
+                    return new BuildOutcome(BuildStatus.Failed);
+                var head = await workspace.HeadAsync(project, context.Token);
+                return await ApplyAsync(project, head, context);
+            });
+        }
+        catch
+        {
+            projectLock.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Validates, diffs and merges under the project lock (which the caller holds). When
+    /// <paramref name="requireBase"/>, the document must have been read at the head commit.
+    /// </summary>
+    private async Task<(SaveResult Result, CodeAssembly? Spec)> CheckAsync(GearsProject project, ModelDocument document, CancellationToken token, bool requireBase = true)
+    {
+        var exists = workspace.Exists(project);
+        var head = exists ? await workspace.HeadAsync(project, token) : null;
+        if (exists && requireBase && document.BaseCommit != head)
+            throw new GearsException(GearsError.Conflict, "The model changed since you opened it (someone saved or pushed). Reload it, then make your change again.");
+
+        var issues = ModelMapper.Validate(document, project.Provider);
+        if (issues.Count > 0)
+            return (new SaveResult(issues, [], false), null);
+
+        var baseSpec = exists ? workspace.ReadSpec(project) : CodeAssembly.Create(ProjectWorkspace.AssemblyName(project));
+        var changes = ModelDiff.Compare(ModelMapper.Read(baseSpec), document);
+        var spec = ModelMapper.Merge(baseSpec, document, project.Provider);
+        var validation = spec.Validate();
+        if (!validation.Success)
+            issues.AddRange(validation.Errors.Select(e => new ModelIssue(e.SpecPath ?? "", e.Message)));
+        var needsConfirmation = changes.Any(c => c.Risk != ChangeRisk.Safe);
+        return (new SaveResult(issues, changes, needsConfirmation), spec);
+    }
+
+    /// <summary>
+    /// Writes the spec and code, builds, adds a migration, commits and updates the Development
+    /// database. On failure the working copy goes back to <paramref name="resetTo"/>: the head for
+    /// Studio saves, the commit before the push for pushes.
+    /// </summary>
+    private async Task<BuildOutcome> RunSaveAsync(GearsProject project, GearsUser user, CodeAssembly spec, string message, List<ModelChange> changes, BuildContext context,
+        string origin = "studio", string resetTo = "HEAD")
+    {
+        try
+        {
+            context.Log("Writing .gears/model.json and the generated code.");
+            workspace.WriteSpec(project, spec);
+            var written = workspace.WriteCode(project, spec);
+            context.Log($"  {written.Written.Count} written, {written.Deleted.Count} deleted, {written.Scaffolded.Count} new partial class files.");
+
+            if (!await BuildAsync(project, context))
+                return await FailAsync(project, context, null, resetTo);
+
+            if (project.Provider.SupportsMigrations())
+            {
+                var name = $"Gears{DateTime.UtcNow:yyyyMMddHHmmss}";
+                context.Log($"Adding migration {name}.");
+                var connection = environments.ConnectionString(project, EnvironmentKind.Development) ?? PlaceholderConnection(project.Provider);
+                var (result, steps) = await workspace.DatabaseAsync(project, "add-migration", connection, context.Log, context.Token, name);
+                if (!result.Succeeded)
+                    return await FailAsync(project, context, "Adding the migration failed.", resetTo);
+                if (steps.Any(s => s.Changed))
+                {
+                    context.Log($"  Migrations added for: {string.Join(", ", steps.Where(s => s.Changed).Select(s => s.Category))}.");
+                    if (!await BuildAsync(project, context))
+                        return await FailAsync(project, context, null, resetTo);
+                }
+                else
+                {
+                    context.Log("  No database changes.");
+                }
+            }
+
+            context.Log("Committing.");
+            var body = string.Join("\n", changes.Select(c => $"- [{c.Risk}] {c.Target}: {c.Description}"));
+            var commit = await workspace.CommitAsync(project, user, body.Length > 0 ? $"{message}\n\n{body}" : message, context.Log, context.Token);
+            db.Insert(new ProjectSpec { ProjectId = project.Id, Commit = commit, Spec = CodeSpecJson.Serialize(spec), Origin = origin, AuthorId = user.Id, Message = message });
+            context.Log($"  {commit[..Math.Min(10, commit.Length)]} {message}");
+
+            var applied = await ApplyAsync(project, commit, context);
+            return applied with { Commit = commit };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            context.Log(ex.Message);
+            return await FailAsync(project, context, null, resetTo);
+        }
+    }
+
+    private async Task<bool> BuildAsync(GearsProject project, BuildContext context)
+    {
+        context.Log("Building.");
+        var result = await workspace.BuildAsync(project, context.Log, context.Token);
+        if (!result.Succeeded)
+            context.Log("The build failed.");
+        return result.Succeeded;
+    }
+
+    /// <summary>Updates the Development database, if it's configured.</summary>
+    private async Task<BuildOutcome> ApplyAsync(GearsProject project, string commit, BuildContext context)
+    {
+        var connection = environments.ConnectionString(project, EnvironmentKind.Development);
+        if (connection is null)
+        {
+            context.Log("The Development database isn't configured, so it wasn't updated. Set its connection string in the project's settings.");
+            return new BuildOutcome(BuildStatus.Succeeded, commit);
+        }
+        context.Log("Updating the Development database.");
+        var (result, _) = await workspace.DatabaseAsync(project, "migrate", connection, context.Log, context.Token);
+        if (!result.Succeeded)
+        {
+            context.Log("The Development database couldn't be updated; the change is committed. Fix the problem above, then update the database from the project's settings.");
+            return new BuildOutcome(BuildStatus.Warning, commit);
+        }
+        environments.MarkApplied(project, EnvironmentKind.Development, commit);
+        context.Log("  Up to date.");
+        return new BuildOutcome(BuildStatus.Succeeded, commit);
+    }
+
+    private async Task<BuildOutcome> FailAsync(GearsProject project, BuildContext context, string? message = null, string resetTo = "HEAD")
+    {
+        if (message is not null)
+            context.Log(message);
+        context.Log(resetTo == "HEAD" ? "Nothing was committed; the working copy was reset." : "The push was rolled back; the project is as it was before it.");
+        await workspace.ResetAsync(project, null, CancellationToken.None, resetTo);
+        return new BuildOutcome(BuildStatus.Failed);
+    }
+
+    /// <summary>Scaffolding migrations doesn't connect, but the provider wants a well-formed connection string.</summary>
+    private static string PlaceholderConnection(DataSourceProvider provider) => provider switch
+    {
+        DataSourceProvider.MsSql => "Server=localhost;Database=gears;Trusted_Connection=True;TrustServerCertificate=True",
+        DataSourceProvider.MySql => "Server=localhost;Database=gears;User=gears;Password=gears",
+        _ => "Host=localhost;Database=gears;Username=gears;Password=gears"
+    };
+
+    private static string Summary(List<ModelChange> changes)
+        => changes.Count switch
+        {
+            0 => "Regenerate the model",
+            1 => $"{changes[0].Target}: {changes[0].Description.TrimEnd('.')}",
+            _ => $"Update the model ({changes.Count} changes)"
+        };
+}

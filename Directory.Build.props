@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- CS1591: missing XML comments. Public members are still expected to have them. -->
+    <NoWarn>$(NoWarn);1591</NoWarn>
+    <Authors>Jacob Dahlke</Authors>
+    <Copyright>Copyright 2026-present Ternary Technology, LLC</Copyright>
+  </PropertyGroup>
+</Project>

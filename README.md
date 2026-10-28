@@ -1,0 +1,128 @@
+# Ternary.Gears
+
+A self-hosted low-code builder for data-driven apps. The plan is
+[../Gears-Plan.md](../Gears-Plan.md); licensing comes from the Ternary platform
+([../Ternary-Platform-Plan.md](../Ternary-Platform-Plan.md)).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/Ternary.Gears.Core` | The Gears database: records and a data source per provider. Also licensing (token verification, the platform client, the dev stub), setup, users, access tokens, projects and members. No ASP.NET or CLI dependencies. |
+| `src/Ternary.Gears.Server` | ASP.NET Core host: the `/api` endpoints, cookie and access-token sign-in, the check-in loop. Serves the Studio from `wwwroot`. |
+| `studio/` | Gears Studio (Vue 3, Vite, TypeScript). Builds into the server's `wwwroot`. |
+| `tests/` | xunit.v3: Core services on SQLite (plus other providers on demand) and server integration tests. |
+| `archive/` | The old work-engine port and ROADMAP, kept for Phase 7. Not built. |
+
+## Run it locally
+
+Needs the .NET 10 SDK, git and Node 20.
+
+```
+./build/pack-local.ps1                         # Ternary.Data packages for generated projects (artifacts/packages)
+cd studio && npm install && npm run build      # builds the Studio into the server's wwwroot
+cd ../src/Ternary.Gears.Server && dotnet run   # http://localhost:5180, Development environment
+```
+
+Rerun `pack-local.ps1` after changing Ternary.Data. New projects pick up the newest version in
+the feed; existing ones keep theirs (`Directory.Packages.props` in their repository).
+
+## Projects, models and builds
+
+- **The repository:** each project is a git repository under `data/repos/{slug}`, created from
+  `src/Ternary.Gears.Templates/content/gears-solution` on its first save. It contains:
+  - `.gears/model.json`: the spec, which is the source of truth;
+  - `src/{Root}.Models`: the generated `Models/Generated/*.g.cs`, the developer's partial classes
+    in `Models/`, and `Migrations/{Category}`;
+  - `src/{Root}.Api`: the API host, with a `gears-db` mode for database commands.
+- **Saving the model** (`ModelService`):
+  1. Validates the document and diffs it, with a risk per change. Risky and destructive changes
+     need confirmation.
+  2. Merges the document into the spec, keeping whatever the designer doesn't manage.
+  3. Writes the code and builds.
+  4. Adds a migration for relational providers, then commits.
+  5. Updates the Development database.
+
+  Steps 3 and 4 run as a `BuildRun`, one per project at a time.
+- **Renames keep data on every provider** by pinning the stored name (`[DbTable("Old")]`,
+  `[DbColumn("Old")]`), so nothing is renamed in the database.
+- **The Development database:** SQLite and LiteDB projects default to a file under
+  `data/environments/{slug}`. Other providers need a connection string, which is stored encrypted
+  with Data Protection. Until one is set, saves commit code but don't update a database.
+
+- **Setup:** on first start the server logs a setup link (`/setup?code=…`).
+- **Licensing:** Development uses the dev licensing stub (`Gears:Licensing:Mode = Dev`). It
+  approves the Ternary sign-in by itself and licenses the Community edition. Set
+  `Gears:Licensing:DevEdition` to try another edition.
+- **Data:** the default database is SQLite at `src/Ternary.Gears.Server/data/gears.db`. Change
+  `TernaryData:DataSources:Gears` for PgSql, MsSql, MySql, MongoDb or LiteDb. Delete `data/` to
+  start over.
+- **Studio development:** for hot reload, run `npm run dev` in `studio/` (port 5173, proxying
+  `/api` to the server).
+
+## The gears CLI
+
+Run it from source with `dotnet run --project src/Ternary.Gears.Cli -- <command>`, or install it
+as a tool:
+
+```
+dotnet pack src/Ternary.Gears.Cli -o artifacts/packages
+dotnet tool install -g Ternary.Gears.Cli --add-source artifacts/packages --prerelease
+```
+
+```
+gears login --server http://localhost:5180      # paste a token from the Studio's Account page
+gears projects
+gears clone online-shop                         # your role on the project must be Developer or Owner
+cd online-shop
+# edit Models/Generated/*.g.cs (declarations) or Models/*.cs (behavior), then commit
+gears build                                     # local build + what the push would change
+gears push                                      # --confirm for risky changes, --rename Product.Name=Title
+gears pull                                      # the Studio's and others' changes
+gears status
+gears db migrate                                # your own database; gears db update for the server's
+```
+
+- **Transport:** git goes through the server as bundles. A clone's server, project and last-synced
+  commit are in its local git config (`gears.server`, `gears.project`, `gears.base`).
+- **Pushing:** the server reads `Models/Generated/*.g.cs` back into the model. Code the model can't
+  express (method bodies, fields, …) refuses the push; put it in the partial class files.
+- **Renames:** a renamed property keeps its data when you add `[DbColumn("OldName")]` or pass
+  `--rename Model.OldName=NewName`.
+- **After a push:** the server regenerates, adds a migration and commits, and `gears push` pulls
+  that commit back down. A failed run rolls the push back.
+- **Tokens:** they're stored in `~/.gears/credentials.json` (or `GEARS_CONFIG_DIR`).
+
+## Tests
+
+```
+dotnet test Ternary.Gears.slnx
+```
+
+Two tests are marked `Category=Integration`:
+- `ModelPipelineTests` runs the whole save pipeline on a SQLite project, with real builds,
+  migrations and commits.
+- `RoundTripTests` runs the CLI workflows against an in-memory server: a Studio save, clone, push,
+  pull, then the refused cases.
+
+Each takes about a minute and needs the local package feed. Use
+`--filter "Category!=Integration"` to skip them.
+
+`ProviderTests` also runs the core flow against database servers when these hold a connection
+string with a `{db}` placeholder:
+- `GEARS_TEST_PGSQL`, e.g. `Host=localhost;Port=5432;Username=postgres;Password=…;Database={db}`
+- `GEARS_TEST_MONGODB`, e.g. `mongodb://localhost:27017/{db}?directConnection=true`
+- `GEARS_TEST_MSSQL`
+- `GEARS_TEST_MYSQL`
+
+MongoDB needs a replica set.
+
+## Notes
+
+- Ternary.Data finds a record interface's data sources only in the interface's own assembly.
+  That's why `GearsDataSources.cs` has a pair per provider next to `IGearsRecord`.
+- The Gears database is created with `IDataSourceBuilder.CreateDatabase(false)`, which every
+  provider implements as "create what's missing". There are no schema migrations for the Gears
+  database yet (Phase 9).
+- Gears records refer to each other by `Key`, never by navigation, and `Key` columns are compared
+  in memory, so behavior is identical on every provider.

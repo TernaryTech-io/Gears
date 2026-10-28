@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The model library. Gears writes Models/Generated (from .gears/model.json) and Migrations;
+    Models/*.cs partial classes are yours. Ternary.Data finds each category's data source and
+    provider in this assembly, so they live here too (Models/Generated/Data).
+  -->
+
+  <ItemGroup>
+    <PackageReference Include="Ternary.Data.Core" />
+    <PackageReference Include="Ternary.Data.GearsProvider" />
+  </ItemGroup>
+
+</Project>

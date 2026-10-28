@@ -1,0 +1,30 @@
+<#
+.SYNOPSIS
+  Packs the libraries generated Gears projects depend on into a local NuGet feed.
+
+.DESCRIPTION
+  Generated projects reference Ternary.Data as packages, and Ternary.Data isn't on nuget.org
+  yet. This packs it from the sibling repository into artifacts/packages with a fresh
+  pre-release version, so NuGet never serves a stale cached build of the same version. The Gears
+  server uses the newest version it finds in the feed (Gears:Packages:Feed).
+
+.EXAMPLE
+  ./build/pack-local.ps1
+#>
+param(
+    [string]$Version = "1.0.0-dev.$(Get-Date -Format 'yyyyMMddHHmmss')",
+    [string]$Output = (Join-Path $PSScriptRoot '..\artifacts\packages')
+)
+$ErrorActionPreference = 'Stop'
+$data = Join-Path $PSScriptRoot '..\..\Ternary.Data\src'
+$projects = 'Ternary.Data.Conversion', 'Ternary.Data.Core', 'Ternary.Data.Api',
+    'Ternary.Data.SqlLite', 'Ternary.Data.MsSql', 'Ternary.Data.PgSql',
+    'Ternary.Data.MySql', 'Ternary.Data.MongoDb', 'Ternary.Data.LiteDb'
+
+New-Item -ItemType Directory -Force $Output | Out-Null
+foreach ($project in $projects) {
+    Write-Host "Packing $project $Version"
+    dotnet pack (Join-Path $data $project) -c Release -o $Output -p:Version=$Version --nologo -v quiet
+    if ($LASTEXITCODE -ne 0) { throw "Packing $project failed." }
+}
+Write-Host "Packed $($projects.Count) packages at $Version into $((Resolve-Path $Output).Path)"

@@ -1,0 +1,203 @@
+using System.Text;
+using Ternary.Data;
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Records;
+
+namespace Ternary.Gears.Projects;
+
+/// <summary>A project and the caller's role on it.</summary>
+public sealed record ProjectAccess(GearsProject Project, ProjectRole Role);
+
+/// <summary>Projects and their members, within the license's project and seat limits.</summary>
+/// <remarks>Instance admins act as Owner on every project.</remarks>
+public sealed class ProjectService(
+    IDataSourceProvider<IGearsRecord, Key> db,
+    LicenseService licenses,
+    Workspaces.ProjectWorkspace workspace,
+    Workspaces.EnvironmentService environments)
+{
+    /// <summary>The projects <paramref name="user"/> can see, with their role on each.</summary>
+    public IReadOnlyList<ProjectAccess> List(GearsUser user)
+    {
+        var members = Members();
+        return [.. Projects()
+            .Select(p => (Project: p, Role: RoleOf(user, p.Id, members)))
+            .Where(a => a.Role is not null)
+            .Select(a => new ProjectAccess(a.Project, a.Role!.Value))
+            .OrderBy(a => a.Project.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>A project, if <paramref name="user"/> has at least <paramref name="minimum"/> on it.</summary>
+    /// <exception cref="GearsException">Not found (also when the user can't see it), or not allowed.</exception>
+    public ProjectAccess Get(GearsUser user, Key projectId, ProjectRole minimum = ProjectRole.Viewer)
+    {
+        var project = Projects().FirstOrDefault(p => p.Id == projectId);
+        var role = project is null ? null : RoleOf(user, project.Id, Members());
+        if (project is null || role is null)
+            throw new GearsException(GearsError.NotFound, "No such project.");
+        if (role < minimum)
+            throw new GearsException(GearsError.Forbidden, $"This needs the {minimum} role on {project.Name}.");
+        return new ProjectAccess(project, role.Value);
+    }
+
+    /// <summary>Creates a project, making <paramref name="creator"/> its Owner.</summary>
+    /// <exception cref="GearsException">Invalid input, or the license allows no more projects or seats.</exception>
+    public GearsProject Create(GearsUser creator, string name, string? description, DataSourceProvider provider = DataSourceProvider.PgSql)
+    {
+        licenses.EnsureWritable();
+        if (string.IsNullOrWhiteSpace(name))
+            throw new GearsException(GearsError.Validation, "Name the project.");
+        if (!ProjectProviders.Contains(provider))
+            throw new GearsException(GearsError.Validation, $"Projects can use {string.Join(", ", ProjectProviders)}.");
+        licenses.EnsureCanAddProject();
+        var members = Members();
+        licenses.EnsureSeatChange(LicenseService.SeatOf(creator, members), SeatKind.Builder);
+
+        var slug = UniqueSlug(name);
+        var project = db.Insert(new GearsProject
+        {
+            Name = name.Trim(),
+            Slug = slug,
+            Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
+            RootNamespace = RootNamespace(name),
+            Provider = provider
+        });
+        db.Insert(new ProjectMember { ProjectId = project.Id, UserId = creator.Id, Role = ProjectRole.Owner });
+        return project;
+    }
+
+    /// <summary>The providers a project's database can use. PgSql is the default.</summary>
+    public static IReadOnlyList<DataSourceProvider> ProjectProviders { get; } =
+    [
+        DataSourceProvider.PgSql, DataSourceProvider.MsSql, DataSourceProvider.MySql,
+        DataSourceProvider.MongoDb, DataSourceProvider.LiteDb, DataSourceProvider.SqlLite
+    ];
+
+    /// <summary>Renames or redescribes a project. Owners only.</summary>
+    public GearsProject Update(GearsUser user, Key projectId, string? name, string? description)
+    {
+        licenses.EnsureWritable();
+        var project = Get(user, projectId, ProjectRole.Owner).Project;
+        if (name is not null)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                throw new GearsException(GearsError.Validation, "Name the project.");
+            project.Name = name.Trim();
+        }
+        if (description is not null)
+            project.Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+        return db.Update(project);
+    }
+
+    /// <summary>Deletes a project and its memberships. Owners only.</summary>
+    /// <remarks>The repository is moved to the repositories folder's <c>.deleted/</c>, not deleted; environment databases are left as they are.</remarks>
+    public void Delete(GearsUser user, Key projectId)
+    {
+        licenses.EnsureWritable();
+        var project = Get(user, projectId, ProjectRole.Owner).Project;
+        workspace.Archive(project);
+        environments.DeleteAll(project);
+        var memberships = Members().Where(m => m.ProjectId == project.Id).ToList();
+        if (memberships.Count > 0)
+            db.Delete<ProjectMember>(memberships);
+        db.Delete(project);
+    }
+
+    /// <summary>A project's members. Anyone on the project can see them.</summary>
+    public IReadOnlyList<ProjectMember> ListMembers(GearsUser user, Key projectId)
+    {
+        var project = Get(user, projectId).Project;
+        return [.. Members().Where(m => m.ProjectId == project.Id)];
+    }
+
+    /// <summary>
+    /// Adds a member or changes their role. Owners only. A user who gains a seat needs a free one,
+    /// and the project keeps at least one Owner.
+    /// </summary>
+    /// <exception cref="GearsException">Not allowed, no free seat, or it would leave no Owner.</exception>
+    public ProjectMember SetMember(GearsUser caller, Key projectId, Key userId, ProjectRole role)
+    {
+        licenses.EnsureWritable();
+        var project = Get(caller, projectId, ProjectRole.Owner).Project;
+        var target = db.Find<GearsUser>(q => q.ToList()).FirstOrDefault(u => u.Id == userId)
+            ?? throw new GearsException(GearsError.NotFound, "No such user.");
+        var members = Members();
+        var existing = members.FirstOrDefault(m => m.ProjectId == project.Id && m.UserId == userId);
+        var before = LicenseService.SeatOf(target, members);
+        var after = LicenseService.SeatOf(target, [.. members.Where(m => m != existing), new ProjectMember { ProjectId = project.Id, UserId = userId, Role = role }]);
+        licenses.EnsureSeatChange(before, after);
+        if (existing?.Role == ProjectRole.Owner && role != ProjectRole.Owner)
+            EnsureAnotherOwner(project.Id, userId, members);
+
+        if (existing is null)
+            return db.Insert(new ProjectMember { ProjectId = project.Id, UserId = userId, Role = role });
+        existing.Role = role;
+        return db.Update(existing);
+    }
+
+    /// <summary>Removes a member. Owners only, keeping at least one Owner.</summary>
+    public void RemoveMember(GearsUser caller, Key projectId, Key userId)
+    {
+        licenses.EnsureWritable();
+        var project = Get(caller, projectId, ProjectRole.Owner).Project;
+        var members = Members();
+        var existing = members.FirstOrDefault(m => m.ProjectId == project.Id && m.UserId == userId)
+            ?? throw new GearsException(GearsError.NotFound, "That user isn't a member of this project.");
+        if (existing.Role == ProjectRole.Owner)
+            EnsureAnotherOwner(project.Id, userId, members);
+        db.Delete(existing);
+    }
+
+    private static void EnsureAnotherOwner(Key projectId, Key leaving, List<ProjectMember> members)
+    {
+        if (!members.Any(m => m.ProjectId == projectId && m.UserId != leaving && m.Role == ProjectRole.Owner))
+            throw new GearsException(GearsError.Conflict, "A project needs at least one Owner. Make someone else Owner first.");
+    }
+
+    /// <summary>The user's role on a project: Owner for admins, else their membership, else none.</summary>
+    private static ProjectRole? RoleOf(GearsUser user, Key projectId, List<ProjectMember> members)
+        => user.IsAdmin ? ProjectRole.Owner : members.FirstOrDefault(m => m.ProjectId == projectId && m.UserId == user.Id)?.Role;
+
+    private List<GearsProject> Projects() => [.. db.Find<GearsProject>(q => q.ToList())];
+
+    private List<ProjectMember> Members() => [.. db.Find<ProjectMember>(q => q.ToList())];
+
+    private string UniqueSlug(string name)
+    {
+        var builder = new StringBuilder();
+        foreach (var c in name.Trim().ToLowerInvariant())
+        {
+            if (char.IsAsciiLetterOrDigit(c))
+                builder.Append(c);
+            else if (builder.Length > 0 && builder[^1] != '-')
+                builder.Append('-');
+        }
+        var slug = builder.ToString().Trim('-');
+        if (slug.Length == 0)
+            slug = "project";
+        var taken = Projects().Select(p => p.Slug).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var candidate = slug;
+        for (var i = 2; taken.Contains(candidate); i++)
+            candidate = $"{slug}-{i}";
+        return candidate;
+    }
+
+    /// <summary>A C# namespace from the name: PascalCase words, letters and digits only, never starting with a digit.</summary>
+    internal static string RootNamespace(string name)
+    {
+        var builder = new StringBuilder();
+        var upper = true;
+        foreach (var c in name)
+        {
+            if (char.IsAsciiLetterOrDigit(c))
+            {
+                builder.Append(upper ? char.ToUpperInvariant(c) : c);
+                upper = false;
+            }
+            else
+                upper = true;
+        }
+        var result = builder.ToString();
+        return result.Length == 0 ? "GearsApp" : char.IsAsciiDigit(result[0]) ? $"App{result}" : result;
+    }
+}

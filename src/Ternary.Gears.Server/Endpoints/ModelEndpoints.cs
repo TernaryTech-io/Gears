@@ -1,0 +1,104 @@
+using Ternary.Data;
+using Ternary.Gears.Modeling;
+using Ternary.Gears.Projects;
+using Ternary.Gears.Records;
+using Ternary.Gears.Server.Auth;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Server.Endpoints;
+
+public sealed record SaveModelRequest(ModelDocument Document, bool Confirmed, string? Message);
+public sealed record ConnectionRequest(string? ConnectionString);
+
+public sealed record BuildRunDto(string Id, string Title, BuildStatus Status, string? Commit, DateTime? Started, DateTime? Finished, string? Log)
+{
+    public static BuildRunDto From(BuildRun run, bool withLog)
+        => new(run.Id.ToString(), run.Title, run.Status, run.Commit, run.Started, run.Finished, withLog ? run.Log : null);
+}
+
+internal static class ModelEndpoints
+{
+    /// <summary>
+    /// <c>/api/projects/{id}/…</c>: the model (read, preview, save), build runs, commits and the
+    /// Development database. Reading needs Viewer, saving and updating Builder, database settings Owner.
+    /// </summary>
+    public static RouteGroupBuilder MapModelEndpoints(this RouteGroupBuilder api)
+    {
+        var project = api.MapGroup("/projects/{id}").RequireAuthorization();
+
+        project.MapGet("/model", async (string id, ProjectService projects, ModelService models, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            var model = await models.ReadAsync(access.Project, token);
+            var provider = model.Provider;
+            return Results.Ok(new
+            {
+                document = model.Document,
+                provider,
+                navigations = provider.SupportsNavigations(),
+                references = provider.SupportsReferences(),
+                migrations = provider.SupportsMigrations(),
+                canEdit = access.Role >= ProjectRole.Builder
+            });
+        });
+
+        project.MapPost("/model/preview", async (string id, ModelDocument document, ProjectService projects, ModelService models, HttpContext context, CancellationToken token) =>
+            Results.Ok(await models.PreviewAsync(Access(projects, context, id, ProjectRole.Builder).Project, document, token)));
+
+        project.MapPut("/model", async (string id, SaveModelRequest request, ProjectService projects, ModelService models, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var result = await models.SaveAsync(access.Project, context.CurrentUser(), request.Document, request.Confirmed, request.Message, token);
+            if (result.Issues.Count > 0)
+                return Results.Json(new { error = "invalid_model", title = "The model has problems.", result.Issues, result.Changes }, statusCode: StatusCodes.Status400BadRequest);
+            if (result.NeedsConfirmation && result.Run is null)
+                return Results.Json(new { error = "confirmation_required", title = "Some changes affect existing data. Confirm to save them.", result.Changes }, statusCode: StatusCodes.Status409Conflict);
+            return result.Run is null
+                ? Results.Ok(new { run = (BuildRunDto?)null, result.Changes })
+                : Results.Accepted($"/api/projects/{id}/builds/{result.Run.Id}", new { run = BuildRunDto.From(result.Run, false), result.Changes });
+        });
+
+        project.MapGet("/builds", (string id, ProjectService projects, BuildQueue queue, HttpContext context) =>
+            Results.Ok(queue.List(Access(projects, context, id, ProjectRole.Viewer).Project).Select(r => BuildRunDto.From(r, false))));
+
+        project.MapGet("/builds/{runId}", (string id, string runId, ProjectService projects, BuildQueue queue, HttpContext context) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            var run = queue.Get(ParseKey(runId, "build run"));
+            return run.ProjectId == access.Project.Id
+                ? Results.Ok(BuildRunDto.From(run, true))
+                : throw new GearsException(GearsError.NotFound, "No such build run.");
+        });
+
+        project.MapGet("/commits", async (string id, ProjectService projects, ProjectWorkspace workspace, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            if (!workspace.Exists(access.Project))
+                return Results.Ok(Array.Empty<object>());
+            var log = await workspace.LogAsync(access.Project, 30, token);
+            return Results.Ok(log.Select(c => new { commit = c.Commit, c.Author, c.Date, c.Subject }));
+        });
+
+        var development = project.MapGroup("/environments/development");
+
+        development.MapGet("", (string id, ProjectService projects, EnvironmentService environments, HttpContext context) =>
+            Results.Ok(environments.Info(Access(projects, context, id, ProjectRole.Viewer).Project, EnvironmentKind.Development)));
+
+        development.MapPut("", (string id, ConnectionRequest request, ProjectService projects, EnvironmentService environments, HttpContext context) =>
+            Results.Ok(environments.SetConnectionString(Access(projects, context, id, ProjectRole.Owner).Project, EnvironmentKind.Development, request.ConnectionString)));
+
+        development.MapPost("/update", async (string id, ProjectService projects, ModelService models, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var run = await models.UpdateDevelopmentAsync(access.Project, context.CurrentUser(), token);
+            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
+        });
+        return api;
+    }
+
+    private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
+        => projects.Get(context.CurrentUser(), ParseKey(id, "project"), minimum);
+
+    private static Key ParseKey(string id, string what)
+        => Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, $"No such {what}.");
+}

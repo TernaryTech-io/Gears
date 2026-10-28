@@ -1,0 +1,34 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Ternary Technology",
+  "classifications": [ "Gears", "Solution" ],
+  "identity": "Ternary.Gears.Solution",
+  "name": "Gears solution: model library and API host",
+  "shortName": "gears-solution",
+  "sourceName": "GearsApp",
+  "preferNameDirectory": false,
+  "tags": { "language": "C#", "type": "solution" },
+  "symbols": {
+    "provider": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "The Ternary.Data provider: SqlLite, MsSql, PgSql, MySql, MongoDb or LiteDb.",
+      "defaultValue": "PgSql",
+      "replaces": "GearsProvider"
+    },
+    "ternaryDataVersion": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "The version of the Ternary.Data packages.",
+      "defaultValue": "1.0.0",
+      "replaces": "GEARS_TERNARY_DATA_VERSION"
+    },
+    "packageFeed": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "A NuGet feed with the Ternary.Data packages (a folder or URL).",
+      "defaultValue": "https://api.nuget.org/v3/index.json",
+      "replaces": "GEARS_PACKAGE_FEED"
+    }
+  }
+}

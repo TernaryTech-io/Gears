@@ -1,0 +1,67 @@
+using Ternary.Data;
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Projects;
+using Ternary.Gears.Records;
+
+namespace Ternary.Gears.Server.Endpoints;
+
+// What the API sends. Ids are the record keys as hex strings.
+
+public sealed record UserDto(string Id, string Email, string Name, bool IsAdmin, bool Disabled, bool MustChangePassword, bool HasPassword, string[] ExternalLogins, SeatKind Seat)
+{
+    public static UserDto From(GearsUser user, Users.UserService users)
+        => new(user.Id.ToString(), user.Email, user.Name, user.IsAdmin, user.Disabled, user.MustChangePassword,
+            user.PasswordHash is not null, [.. users.LoginsOf(user.Id)], users.SeatOf(user));
+}
+
+public sealed record ProjectDto(string Id, string Name, string Slug, string? Description, string RootNamespace, DataSourceProvider Provider, ProjectRole Role, DateTime Created)
+{
+    public static ProjectDto From(ProjectAccess access)
+        => new(access.Project.Id.ToString(), access.Project.Name, access.Project.Slug, access.Project.Description,
+            access.Project.RootNamespace, access.Project.Provider, access.Role, access.Project.Version.CreatedAt);
+}
+
+public sealed record MemberDto(string UserId, string Email, string Name, ProjectRole Role);
+
+public sealed record TokenDto(string Id, string Name, string Prefix, DateTime Created, DateTime? Expires, DateTime? LastUsed)
+{
+    public static TokenDto From(AccessToken token)
+        => new(token.Id.ToString(), token.Name, token.Prefix, token.Version.CreatedAt, token.Expires, token.LastUsed);
+}
+
+public sealed record LicenseDto(
+    LicenseState State, bool ReadOnly, bool GrowthBlocked, Edition? Edition, string? Organization,
+    EditionLimits? Limits, LicenseUsage Usage, bool Offline, DateTimeOffset? Expires, DateTime? LastCheckIn,
+    string? Error, LicensingMode Mode, string? InstanceName, Guid? InstanceId)
+{
+    public static LicenseDto From(LicenseStatus status, GearsInstance? instance, LicensingMode mode)
+        => new(status.State, status.ReadOnly, status.GrowthBlocked, status.Claims?.Edition, status.Claims?.OrganizationName,
+            status.Claims?.Limits, status.Usage, status.Claims?.Offline ?? false, status.Claims?.Expires, instance?.LastCheckIn,
+            status.Error, mode, instance?.Name, instance?.InstanceId);
+}
+
+public sealed record DeviceDto(string DeviceCode, string UserCode, string VerificationUri, string? VerificationUriComplete, int ExpiresIn, int Interval)
+{
+    public static DeviceDto From(DeviceAuthorization authorization)
+        => new(authorization.DeviceCode, authorization.UserCode, authorization.VerificationUri,
+            authorization.VerificationUriComplete, authorization.ExpiresIn, authorization.Interval);
+}
+
+public sealed record PollDto(DeviceTokenStatus Status, UserDto? User);
+
+// What the API accepts.
+
+public sealed record StartActivationRequest(string SetupCode, string InstanceName);
+public sealed record CompleteActivationRequest(string SetupCode, string DeviceCode);
+public sealed record OfflineSetupRequest(string SetupCode, string License, string InstanceName, string Email, string Name, string Password);
+public sealed record LoginRequest(string Email, string Password);
+public sealed record DeviceCodeRequest(string DeviceCode);
+public sealed record ChangePasswordRequest(string? CurrentPassword, string NewPassword);
+public sealed record UpdateMeRequest(string Name);
+public sealed record CreateUserRequest(string Email, string Name, string? Password, bool IsAdmin);
+public sealed record UpdateUserRequest(string? Name, bool? IsAdmin, bool? Disabled);
+public sealed record CreateTokenRequest(string Name, int? ExpiresInDays);
+public sealed record CreateProjectRequest(string Name, string? Description, DataSourceProvider? Provider);
+public sealed record UpdateProjectRequest(string? Name, string? Description);
+public sealed record SetMemberRequest(ProjectRole Role);
+public sealed record LicenseFileRequest(string License);

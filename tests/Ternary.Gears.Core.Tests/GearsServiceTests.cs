@@ -1,0 +1,226 @@
+using Microsoft.Extensions.DependencyInjection;
+using Ternary.Data;
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Records;
+
+namespace Ternary.Gears.Core.Tests;
+
+public class GearsServiceTests
+{
+    [Fact]
+    public async Task Setup_ActivatesAndCreatesTheFirstAdmin_LinkedToTheTernaryAccount()
+    {
+        using var host = new GearsHost();
+        Assert.False(host.Setup.IsComplete);
+        Assert.Equal(LicenseState.Missing, host.Licenses.Status().State);
+
+        var admin = await host.ActivateAsync();
+
+        Assert.True(host.Setup.IsComplete);
+        Assert.True(admin.IsAdmin);
+        Assert.Null(admin.PasswordHash);
+        Assert.Equal(["ternary"], host.Users.LoginsOf(admin.Id));
+        Assert.Equal(admin.Id, host.Users.FindByExternalLogin(GearsUser.TernaryProvider, "dev-account")!.Id);
+        var status = host.Licenses.Status();
+        Assert.Equal((LicenseState.Valid, Edition.Community), (status.State, status.Claims!.Edition));
+        Assert.Equal(new LicenseUsage(0, 1, 0, 0), status.Usage);
+    }
+
+    [Fact]
+    public async Task Setup_NeedsTheSetupCode_AndRunsOnce()
+    {
+        using var host = new GearsHost();
+        var wrong = await Assert.ThrowsAsync<GearsException>(() => host.Setup.StartActivationAsync("not-the-code", "x"));
+        Assert.Equal(GearsError.Forbidden, wrong.Error);
+
+        await host.ActivateAsync();
+
+        var again = await Assert.ThrowsAsync<GearsException>(() => host.Setup.StartActivationAsync(host.Setup.SetupCode, "x"));
+        Assert.Equal(GearsError.Conflict, again.Error);
+    }
+
+    [Fact]
+    public void OfflineSetup_UsesTheLicenseFileAndALocalPassword()
+    {
+        using var host = new GearsHost();
+        var instanceId = Guid.NewGuid();
+        var file = host.DevClient.Issue(instanceId, offline: true);
+
+        var admin = host.Setup.ActivateOffline(host.Setup.SetupCode, file, "Air-gapped", "Admin@Example.com", "Admin", "correct horse battery");
+
+        Assert.Equal("admin@example.com", admin.Email);
+        Assert.Equal(instanceId, host.Licenses.Instance()!.InstanceId);
+        Assert.NotNull(host.Users.VerifyPassword("admin@example.com", "correct horse battery"));
+        Assert.Null(host.Users.VerifyPassword("admin@example.com", "wrong password!!"));
+    }
+
+    [Fact]
+    public void OfflineSetup_RefusesAnActivationLicense()
+    {
+        using var host = new GearsHost();
+        var online = host.DevClient.Issue(Guid.NewGuid(), offline: false);
+
+        var error = Assert.Throws<GearsException>(() =>
+            host.Setup.ActivateOffline(host.Setup.SetupCode, online, "x", "a@b.co", "A", "correct horse battery"));
+        Assert.Equal(GearsError.Validation, error.Error);
+    }
+
+    [Fact]
+    public async Task Community_AllowsOneProject()
+    {
+        using var host = new GearsHost(Edition.Community);
+        var admin = await host.ActivateAsync();
+
+        var project = host.Projects.Create(admin, "Online Shop!", "Sells things");
+        var error = Assert.Throws<GearsException>(() => host.Projects.Create(admin, "Second", null));
+
+        Assert.Equal(("online-shop", "OnlineShop"), (project.Slug, project.RootNamespace));
+        Assert.Equal(GearsError.LicenseLimit, error.Error);
+    }
+
+    [Fact]
+    public async Task Community_AllowsFiveSeats_ButViewersAreFree()
+    {
+        using var host = new GearsHost(Edition.Community);
+        var admin = await host.ActivateAsync();
+        var project = host.Projects.Create(admin, "Shop", null);
+
+        // The admin holds one seat; four more fill the edition.
+        for (var i = 1; i <= 4; i++)
+        {
+            var user = host.Users.Create($"editor{i}@example.com", $"Editor {i}", "correct horse battery");
+            host.Projects.SetMember(admin, project.Id, user.Id, ProjectRole.Editor);
+        }
+        var sixth = host.Users.Create("sixth@example.com", "Sixth", "correct horse battery");
+
+        var error = Assert.Throws<GearsException>(() => host.Projects.SetMember(admin, project.Id, sixth.Id, ProjectRole.Builder));
+        Assert.Equal(GearsError.LicenseLimit, error.Error);
+
+        host.Projects.SetMember(admin, project.Id, sixth.Id, ProjectRole.Viewer);
+        Assert.Equal(new LicenseUsage(1, 1, 4, 1), host.Licenses.Usage());
+    }
+
+    [Fact]
+    public async Task ChangingAnExistingSeatHolder_NeedsNoFreeSeat()
+    {
+        using var host = new GearsHost(Edition.Community);
+        var admin = await host.ActivateAsync();
+        var project = host.Projects.Create(admin, "Shop", null);
+        List<GearsUser> editors = [];
+        for (var i = 1; i <= 4; i++)
+        {
+            var user = host.Users.Create($"e{i}@example.com", $"E{i}", "correct horse battery");
+            host.Projects.SetMember(admin, project.Id, user.Id, ProjectRole.Editor);
+            editors.Add(user);
+        }
+
+        host.Projects.SetMember(admin, project.Id, editors[0].Id, ProjectRole.Developer);
+
+        Assert.Equal(new LicenseUsage(1, 2, 3, 0), host.Licenses.Usage());
+    }
+
+    [Fact]
+    public async Task Projects_KeepAnOwner_AndHideFromNonMembers()
+    {
+        using var host = new GearsHost(Edition.Enterprise);
+        var admin = await host.ActivateAsync();
+        var owner = host.Users.Create("owner@example.com", "Owner", "correct horse battery");
+        var stranger = host.Users.Create("stranger@example.com", "Stranger", "correct horse battery");
+        var project = host.Projects.Create(owner, "Shop", null);
+
+        Assert.Single(host.Projects.List(owner));
+        Assert.Empty(host.Projects.List(stranger));
+        Assert.Single(host.Projects.List(admin));
+        Assert.Equal(GearsError.NotFound, Assert.Throws<GearsException>(() => host.Projects.Get(stranger, project.Id)).Error);
+        Assert.Equal(GearsError.Conflict, Assert.Throws<GearsException>(() =>
+            host.Projects.SetMember(owner, project.Id, owner.Id, ProjectRole.Builder)).Error);
+
+        host.Projects.SetMember(owner, project.Id, stranger.Id, ProjectRole.Viewer);
+        Assert.Equal(GearsError.Forbidden, Assert.Throws<GearsException>(() =>
+            host.Projects.SetMember(stranger, project.Id, stranger.Id, ProjectRole.Owner)).Error);
+    }
+
+    [Fact]
+    public async Task Users_KeepAnEnabledAdmin()
+    {
+        using var host = new GearsHost();
+        var admin = await host.ActivateAsync();
+
+        Assert.Equal(GearsError.Conflict, Assert.Throws<GearsException>(() => host.Users.Update(admin.Id, null, isAdmin: false, null)).Error);
+        Assert.Equal(GearsError.Conflict, Assert.Throws<GearsException>(() => host.Users.Update(admin.Id, null, null, disabled: true)).Error);
+    }
+
+    [Fact]
+    public async Task Passwords_MustBeLongEnough_AndTemporaryOnesMustChange()
+    {
+        using var host = new GearsHost(Edition.Enterprise);
+        await host.ActivateAsync();
+        Assert.Equal(GearsError.Validation, Assert.Throws<GearsException>(() => host.Users.Create("a@example.com", "A", "short")).Error);
+
+        var user = host.Users.Create("a@example.com", "A", "correct horse battery");
+        Assert.True(user.MustChangePassword);
+        var temporary = host.Users.ResetPassword(user.Id);
+        Assert.NotNull(host.Users.VerifyPassword("a@example.com", temporary));
+
+        host.Users.ChangePassword(user.Id, temporary, "a much better passphrase");
+        Assert.False(host.Users.Get(user.Id).MustChangePassword);
+        Assert.Null(host.Users.VerifyPassword("a@example.com", temporary));
+    }
+
+    [Fact]
+    public async Task AccessTokens_AreShownOnce_AndRevocable()
+    {
+        using var host = new GearsHost();
+        var admin = await host.ActivateAsync();
+
+        var (record, token) = host.Tokens.Create(admin.Id, "laptop");
+
+        Assert.StartsWith("gears_", token);
+        Assert.DoesNotContain(token, record.TokenHash);
+        Assert.Equal(record.Id, host.Tokens.Validate(token)!.Id);
+        Assert.Null(host.Tokens.Validate(token + "x"));
+        host.Tokens.Revoke(admin.Id, record.Id);
+        Assert.Null(host.Tokens.Validate(token));
+    }
+
+    [Fact]
+    public async Task ExpiredPaidLicense_IsReadOnly_ButCommunityOnlyStopsGrowing()
+    {
+        using var paid = new GearsHost(Edition.Department);
+        var admin = await paid.ActivateAsync();
+        Expire(paid);
+        Assert.True(paid.Licenses.Status().ReadOnly);
+        Assert.Equal(GearsError.LicenseExpired, Assert.Throws<GearsException>(() => paid.Projects.Create(admin, "Shop", null)).Error);
+
+        using var community = new GearsHost(Edition.Community);
+        var communityAdmin = await community.ActivateAsync();
+        var project = community.Projects.Create(communityAdmin, "Shop", null);
+        Expire(community);
+        var status = community.Licenses.Status();
+        Assert.Equal(LicenseState.Expired, status.State);
+        Assert.False(status.ReadOnly);
+        Assert.True(status.GrowthBlocked);
+        community.Projects.Update(communityAdmin, project.Id, "Renamed shop", null);
+    }
+
+    [Fact]
+    public async Task CheckIn_RefreshesTheLicense()
+    {
+        using var host = new GearsHost();
+        await host.ActivateAsync();
+        Expire(host);
+
+        var status = await host.Licenses.CheckInAsync(throwOnError: true);
+
+        Assert.Equal(LicenseState.Valid, status.State);
+        Assert.NotNull(host.Licenses.Instance()!.LastCheckIn);
+    }
+
+    /// <summary>Replaces the license with one that expired yesterday.</summary>
+    private static void Expire(GearsHost host)
+    {
+        var instance = host.Licenses.Instance()!;
+        instance.License = host.DevClient.Issue(instance.InstanceId, offline: false, lifetime: TimeSpan.FromDays(-1));
+        host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Update(instance);
+    }
+}

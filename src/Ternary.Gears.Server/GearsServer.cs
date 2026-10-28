@@ -1,0 +1,168 @@
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http.Json;
+using Ternary.Gears.Data;
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Server.Auth;
+using Ternary.Gears.Server.Endpoints;
+using Ternary.Gears.Setup;
+
+namespace Ternary.Gears.Server;
+
+/// <summary>Server settings, section <c>Gears</c>.</summary>
+public sealed class GearsServerOptions
+{
+    /// <summary>The configuration section.</summary>
+    public const string Section = "Gears";
+
+    /// <summary>Where the server keeps its files (Data Protection keys; the default SQLite database and dev key live here too).</summary>
+    public string DataPath { get; set; } = "data";
+}
+
+/// <summary>Builds the Gears server.</summary>
+public static class GearsServer
+{
+    /// <summary>Registers Gears, sign-in, licensing check-ins and JSON settings.</summary>
+    public static WebApplicationBuilder AddGearsServer(this WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        var options = builder.Configuration.GetSection(GearsServerOptions.Section).Get<GearsServerOptions>() ?? new GearsServerOptions();
+        services.Configure<GearsServerOptions>(builder.Configuration.GetSection(GearsServerOptions.Section));
+
+        services.AddGearsCore(builder.Configuration);
+        services.AddSingleton<Workspaces.ISecretProtector, DataProtectionSecretProtector>();
+        // Workspace folders default to the data folder.
+        services.PostConfigure<Workspaces.WorkspaceOptions>(workspaces =>
+        {
+            var section = builder.Configuration.GetSection(Workspaces.WorkspaceOptions.Section);
+            if (section[nameof(Workspaces.WorkspaceOptions.RepositoriesPath)] is null)
+                workspaces.RepositoriesPath = Path.Combine(options.DataPath, "repos");
+            if (section[nameof(Workspaces.WorkspaceOptions.EnvironmentsPath)] is null)
+                workspaces.EnvironmentsPath = Path.Combine(options.DataPath, "environments");
+        });
+        services.AddGearsAuth();
+        services.AddSingleton<TernarySignIn>();
+        services.AddHostedService<CheckInService>();
+        services.AddProblemDetails();
+        services.Configure<JsonOptions>(json => json.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+
+        // Keys for the sign-in cookie: kept on disk so sessions survive restarts.
+        services.AddDataProtection()
+            .SetApplicationName("Ternary.Gears")
+            .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(options.DataPath, "keys")));
+        return builder;
+    }
+
+    /// <summary>Creates the Gears database, then maps the API and the Studio.</summary>
+    public static WebApplication UseGearsServer(this WebApplication app)
+    {
+        app.Services.GetRequiredService<GearsDatabaseBuilder>().EnsureCreated();
+
+        app.UseExceptionHandler(error => error.Run(ErrorHandling.WriteProblemAsync));
+        app.UseStatusCodePages();
+        app.UseDefaultFiles();
+        app.UseStaticFiles();
+        app.UseAuthentication();
+        app.UseMiddleware<SetupGate>();
+        app.UseAuthorization();
+        app.UseMiddleware<PasswordChangeGate>();
+
+        var api = app.MapGroup("/api");
+        api.MapSetupEndpoints();
+        api.MapAuthEndpoints();
+        api.MapUserEndpoints();
+        api.MapTokenEndpoints();
+        api.MapProjectEndpoints();
+        api.MapModelEndpoints();
+        api.MapRepositoryEndpoints();
+        api.MapLicenseEndpoints();
+        api.MapFallback(() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No such API endpoint."));
+
+        // Everything else is the Studio (a single-page app).
+        app.MapFallbackToFile("index.html");
+
+        app.Lifetime.ApplicationStarted.Register(() =>
+        {
+            var address = app.Services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault();
+            app.Services.GetRequiredService<SetupService>().AnnounceIfNeeded(address);
+        });
+        return app;
+    }
+}
+
+/// <summary>Until setup has run, only the setup endpoints (and the Studio) answer.</summary>
+internal sealed class SetupGate(RequestDelegate next, SetupService setup)
+{
+    public async Task InvokeAsync(HttpContext context)
+    {
+        var path = context.Request.Path;
+        if (path.StartsWithSegments("/api") && !path.StartsWithSegments("/api/setup") && !setup.IsComplete)
+        {
+            await ErrorHandling.WriteAsync(context, new GearsException(GearsError.SetupRequired, "Gears isn't set up yet. Open the setup link from the server's log."));
+            return;
+        }
+        await next(context);
+    }
+}
+
+/// <summary>A user with a temporary password can only change it (or sign out, or see who they are).</summary>
+internal sealed class PasswordChangeGate(RequestDelegate next)
+{
+    private static readonly string[] Allowed = ["/api/auth/me", "/api/auth/password", "/api/auth/logout", "/api/setup"];
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        var path = context.Request.Path;
+        if (context.User.Identity?.IsAuthenticated == true
+            && path.StartsWithSegments("/api")
+            && !Allowed.Any(a => path.StartsWithSegments(a)))
+        {
+            try
+            {
+                if (context.CurrentUser().MustChangePassword)
+                {
+                    await ErrorHandling.WriteAsync(context, new GearsException(GearsError.Forbidden, "Change your temporary password first."), "password_change_required");
+                    return;
+                }
+            }
+            catch (GearsException)
+            {
+                // A stale cookie for a deleted or disabled user: let the endpoint answer 401.
+            }
+        }
+        await next(context);
+    }
+}
+
+/// <summary>Checks in with the Ternary platform on <see cref="LicensingOptions.CheckInInterval"/>.</summary>
+internal sealed class CheckInService(LicenseService licenses, SetupService setup, Microsoft.Extensions.Options.IOptions<LicensingOptions> options, ILogger<CheckInService> logger)
+    : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // Give the server a moment to start; then check in when due, and on every interval.
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                if (setup.IsComplete && IsDue())
+                    await licenses.CheckInAsync(token: stoppingToken);
+                await Task.Delay(TimeSpan.FromHours(1), stoppingToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The license check-in loop stopped.");
+        }
+    }
+
+    private bool IsDue()
+        => licenses.Instance()?.LastCheckIn is not { } last
+           || DateTime.UtcNow - DateTime.SpecifyKind(last, DateTimeKind.Utc) >= options.Value.CheckInInterval;
+}
