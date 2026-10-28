@@ -2,65 +2,75 @@
 // The signed-in user's own account: profile, password and access tokens. More to come
 // (linked sign-ins, sessions, preferences).
 import { ref } from 'vue'
-import { api, ApiError } from '../api'
+import { useToast } from '@nuxt/ui/composables'
+import { api, errorText } from '../api'
+import StudioPage from '../components/StudioPage.vue'
 import TokensPanel from '../components/TokensPanel.vue'
+import { initials } from '../format'
 import { session } from '../session'
 
+const toast = useToast()
 const name = ref(session.user?.name ?? '')
-const notice = ref('')
 const error = ref('')
 const seatLabel = { None: 'Viewer (no seat)', Editor: 'Editor seat', Builder: 'Builder seat' } as const
 
 async function saveName() {
   error.value = ''
-  notice.value = ''
   try {
     session.user = await api.updateMe(name.value)
-    notice.value = 'Saved.'
+    toast.add({ title: 'Saved.', color: 'success', icon: 'i-lucide-check' })
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : 'Your name could not be saved.'
+    error.value = errorText(e, 'Your name could not be saved.')
   }
 }
 </script>
 
 <template>
-  <div class="page-header">
-    <div>
-      <h1>Account</h1>
-      <p class="muted">Your profile, password and access tokens.</p>
+  <StudioPage title="Account" description="Your profile, password and access tokens.">
+    <div class="grid gap-6 lg:grid-cols-[2fr_1fr]">
+      <UCard v-if="session.user">
+        <template #header>
+          <div class="flex items-center gap-3">
+            <UAvatar :text="initials(session.user.name)" size="lg" class="bg-primary/15 text-primary" />
+            <div>
+              <h2 class="font-semibold text-highlighted">{{ session.user.name }}</h2>
+              <p class="text-sm text-muted">{{ session.user.email }}</p>
+            </div>
+          </div>
+        </template>
+        <div class="flex flex-col gap-5">
+          <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
+          <form class="flex items-end gap-2" @submit.prevent="saveName">
+            <UFormField label="Name" required class="flex-1">
+              <UInput v-model="name" autocomplete="name" required class="w-full" />
+            </UFormField>
+            <UButton type="submit" :disabled="name.trim() === session.user.name">Save</UButton>
+          </form>
+          <dl class="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-2 text-sm">
+            <dt class="text-muted">Seat</dt>
+            <dd class="flex items-center gap-2">
+              {{ seatLabel[session.user.seat] }}
+              <UBadge v-if="session.user.isAdmin" variant="subtle" size="sm">Instance admin</UBadge>
+            </dd>
+            <dt class="text-muted">Sign-in</dt>
+            <dd>{{ [session.user.hasPassword ? 'Password' : null, ...session.user.externalLogins.map(l => l === 'ternary' ? 'Ternary account' : l)].filter(Boolean).join(', ') }}</dd>
+          </dl>
+        </div>
+      </UCard>
+
+      <UCard>
+        <template #header>
+          <h2 class="font-semibold text-highlighted">Password</h2>
+        </template>
+        <div class="flex flex-col items-start gap-3">
+          <p class="text-sm text-muted">{{ session.user?.hasPassword ? 'Change the password you sign in with.' : 'You sign in with your Ternary account. You can also set a password.' }}</p>
+          <UButton color="neutral" variant="outline" icon="i-lucide-key-round" to="/change-password">
+            {{ session.user?.hasPassword ? 'Change password' : 'Set a password' }}
+          </UButton>
+        </div>
+      </UCard>
     </div>
-  </div>
-
-  <div class="stack">
-    <section v-if="session.user" class="card stack">
-      <h2>Profile</h2>
-      <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-      <div v-if="notice" class="alert success" role="status">{{ notice }}</div>
-      <form class="row end" @submit.prevent="saveName">
-        <label class="field grow"><span>Name</span><input v-model="name" autocomplete="name" required /></label>
-        <button class="btn primary" type="submit" :disabled="name.trim() === session.user.name">Save</button>
-      </form>
-      <dl class="details">
-        <dt>Email</dt><dd>{{ session.user.email }}</dd>
-        <dt>Seat</dt><dd>{{ seatLabel[session.user.seat] }}<span v-if="session.user.isAdmin" class="badge primary">Instance admin</span></dd>
-        <dt>Sign-in</dt><dd>{{ [session.user.hasPassword ? 'Password' : null, ...session.user.externalLogins.map(l => l === 'ternary' ? 'Ternary account' : l)].filter(Boolean).join(', ') }}</dd>
-      </dl>
-    </section>
-
-    <section class="card stack">
-      <h2>Password</h2>
-      <p class="muted">{{ session.user?.hasPassword ? 'Change the password you sign in with.' : 'You sign in with your Ternary account. You can also set a password.' }}</p>
-      <div><RouterLink class="btn" to="/change-password">{{ session.user?.hasPassword ? 'Change password' : 'Set a password' }}</RouterLink></div>
-    </section>
 
     <TokensPanel />
-  </div>
+  </StudioPage>
 </template>
-
-<style scoped>
-.end { align-items: flex-end; }
-.grow { flex: 1 1 260px; }
-.details { display: grid; grid-template-columns: 120px 1fr; gap: 6px 16px; margin: 0; }
-.details dt { color: var(--text-muted); }
-.details dd { margin: 0; display: flex; gap: 8px; align-items: center; }
-</style>

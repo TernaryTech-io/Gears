@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Shows a device sign-in's code and link, and polls until it finishes.
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { ApiError, pollDevice, type Device, type Poll } from '../api'
+import { errorText, pollDevice, type Device, type Poll } from '../api'
 
 const props = defineProps<{ device: Device; poll: () => Promise<Poll>; devMode?: boolean }>()
 const emit = defineEmits<{ done: [result: Poll]; failed: [message: string] }>()
@@ -19,22 +19,27 @@ onMounted(async () => {
     else emit('failed', result.status === 'Denied' ? 'The sign-in was declined.' : 'The code expired. Start again.')
   } catch (e) {
     waiting.value = false
-    emit('failed', e instanceof ApiError ? e.message : 'The sign-in failed.')
+    emit('failed', errorText(e, 'The sign-in failed.'))
   }
 })
 onBeforeUnmount(() => { cancelled = true })
 </script>
 
 <template>
-  <div class="stack device">
-    <p v-if="devMode" class="alert info">Dev licensing stub: the sign-in approves itself.</p>
+  <div class="flex flex-col gap-4">
+    <UAlert v-if="devMode" color="info" variant="subtle" icon="i-lucide-flask-conical"
+      title="Dev licensing stub" description="The sign-in approves itself." />
     <template v-else>
-      <p>Open the link, sign in with your Ternary account, and enter this code:</p>
-      <div class="code-display">{{ device.userCode }}</div>
-      <a class="btn primary" :href="device.verificationUriComplete ?? device.verificationUri" target="_blank" rel="noopener">
+      <p class="text-sm">Open the link, sign in with your Ternary account, and enter this code:</p>
+      <div class="rounded-lg bg-elevated py-4 text-center font-mono text-3xl font-semibold tracking-[0.15em] text-highlighted">
+        {{ device.userCode }}
+      </div>
+      <UButton :to="device.verificationUriComplete ?? device.verificationUri" target="_blank" block trailing-icon="i-lucide-external-link">
         Open {{ host }}
-      </a>
+      </UButton>
     </template>
-    <p v-if="waiting" class="muted">Waiting for approval…</p>
+    <p v-if="waiting" class="flex items-center gap-2 text-sm text-muted">
+      <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" /> Waiting for approval…
+    </p>
   </div>
 </template>

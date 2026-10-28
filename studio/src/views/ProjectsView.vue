@@ -1,116 +1,72 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { api, ApiError, type Project, type Provider, type ProviderInfo } from '../api'
-import Icon from '../components/Icon.vue'
-import { loadLicense, session } from '../session'
+import { api, errorText, type Project } from '../api'
+import StatCard from '../components/StatCard.vue'
+import StudioPage from '../components/StudioPage.vue'
+import { session } from '../session'
 
-const router = useRouter()
 const projects = ref<Project[] | null>(null)
-const providers = ref<ProviderInfo[]>([])
 const error = ref('')
-const dialog = ref<HTMLDialogElement>()
-const form = ref({ name: '', description: '', provider: 'PgSql' as Provider })
-const formError = ref('')
-const busy = ref(false)
 
-const selected = computed(() => providers.value.find(p => p.provider === form.value.provider))
+const license = computed(() => session.license)
 const atLimit = computed(() => {
-  const license = session.license
-  const max = license?.limits?.maxProjects ?? -1
-  return license?.growthBlocked || (max !== -1 && (license?.usage.projects ?? 0) >= max)
+  const max = license.value?.limits?.maxProjects ?? -1
+  return license.value?.growthBlocked || (max !== -1 && (license.value?.usage.projects ?? 0) >= max)
 })
+const limit = (max: number | undefined) => max === undefined || max === -1 ? 'unlimited' : `of ${max}`
 
 onMounted(async () => {
   try {
-    ;[projects.value, providers.value] = await Promise.all([api.projects(), api.providers()])
+    projects.value = await api.projects()
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : 'Projects could not be loaded.'
+    error.value = errorText(e, 'Projects could not be loaded.')
   }
 })
-
-function open() {
-  form.value = { name: '', description: '', provider: 'PgSql' }
-  formError.value = ''
-  dialog.value?.showModal()
-}
-
-async function create() {
-  formError.value = ''
-  busy.value = true
-  try {
-    const project = await api.createProject({ name: form.value.name, description: form.value.description || null, provider: form.value.provider })
-    dialog.value?.close()
-    await loadLicense()
-    router.push({ name: 'project', params: { id: project.id } })
-  } catch (e) {
-    formError.value = e instanceof ApiError ? e.message : 'The project could not be created.'
-  } finally {
-    busy.value = false
-  }
-}
 </script>
 
 <template>
-  <div class="page-header">
-    <div>
-      <h1>Projects</h1>
-      <p class="muted">Each project is a model library, its git repository and its environments.</p>
+  <StudioPage title="Projects" description="Each project is a model library, its git repository and its environments.">
+    <template #actions>
+      <UButton icon="i-lucide-plus" to="/projects/new" :disabled="atLimit">New project</UButton>
+    </template>
+
+    <div v-if="license?.usage" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <StatCard label="Projects" :value="license.usage.projects" :detail="limit(license.limits?.maxProjects)" icon="i-lucide-boxes" />
+      <StatCard label="Builder seats" :value="license.usage.builderSeats" detail="Builder roles and admins" icon="i-lucide-hammer" color="info" />
+      <StatCard label="Editor seats" :value="license.usage.editorSeats" :detail="`${license.usage.seats} seat${license.usage.seats === 1 ? '' : 's'} ${limit(license.limits?.maxSeats)}`" icon="i-lucide-pencil" color="success" />
+      <StatCard label="Viewers" :value="license.usage.viewers" :detail="limit(license.limits?.maxViewers)" icon="i-lucide-eye" color="warning" />
     </div>
-    <button class="btn primary" type="button" :disabled="atLimit" :title="atLimit ? 'The license allows no more projects.' : undefined" @click="open">
-      <Icon name="plus" /> New project
-    </button>
-  </div>
 
-  <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-  <p v-else-if="projects === null" class="muted">Loading…</p>
-  <div v-else-if="projects.length === 0" class="card empty">
-    <h2>No projects yet</h2>
-    <p class="muted">Create a project to start designing its data models.</p>
-    <button class="btn primary" type="button" :disabled="atLimit" @click="open">Create a project</button>
-  </div>
-  <div v-else class="grid">
-    <RouterLink v-for="project in projects" :key="project.id" :to="{ name: 'project', params: { id: project.id } }" class="card project">
-      <div class="row between">
-        <h2>{{ project.name }}</h2>
-        <span class="badge primary">{{ project.role }}</span>
-      </div>
-      <p class="muted desc">{{ project.description || 'No description.' }}</p>
-      <div class="row small muted"><span class="mono">{{ project.rootNamespace }}</span><span>·</span><span>{{ project.provider }}</span></div>
-    </RouterLink>
-  </div>
-
-  <dialog ref="dialog" aria-labelledby="new-project-title">
-    <form class="stack" @submit.prevent="create">
-      <h2 id="new-project-title">New project</h2>
-      <div v-if="formError" class="alert error" role="alert">{{ formError }}</div>
-      <label class="field"><span>Name</span><input v-model="form.name" required autofocus /></label>
-      <label class="field"><span>Description</span><input v-model="form.description" /></label>
-      <label class="field">
-        <span>Database</span>
-        <select v-model="form.provider">
-          <option v-for="p in providers" :key="p.provider" :value="p.provider">{{ p.provider }}{{ p.isDefault ? ' (recommended)' : '' }}</option>
-        </select>
-        <div v-if="selected" class="hint">
-          <template v-if="selected.navigations">Relations between records, and schema migrations.</template>
-          <template v-else-if="selected.references">References between records (no joins or cascade delete); owned values.</template>
-          <template v-else>Owned values only: no relations between records.</template>
-        </div>
-      </label>
-      <div class="row">
-        <button class="btn primary" type="submit" :disabled="busy">Create</button>
-        <button class="btn" type="button" @click="dialog?.close()">Cancel</button>
-      </div>
-    </form>
-  </dialog>
+    <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
+    <div v-else-if="projects === null" class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <USkeleton v-for="i in 3" :key="i" class="h-36 rounded-xl" />
+    </div>
+    <UCard v-else-if="projects.length === 0">
+      <UEmpty icon="i-lucide-boxes" title="No projects yet" description="Create a project to start designing its data models."
+        :actions="[{ label: 'Create a project', icon: 'i-lucide-plus', to: '/projects/new', disabled: atLimit }]" />
+    </UCard>
+    <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <RouterLink v-for="project in projects" :key="project.id" :to="{ name: 'project', params: { id: project.id } }"
+        class="group rounded-xl focus-visible:outline-2 focus-visible:outline-primary">
+        <UCard class="h-full transition group-hover:ring-primary/60">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex min-w-0 items-center gap-3">
+              <div class="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <UIcon name="i-lucide-box" class="size-5" />
+              </div>
+              <div class="min-w-0">
+                <h2 class="truncate font-semibold text-highlighted">{{ project.name }}</h2>
+                <p class="truncate font-mono text-xs text-muted">{{ project.rootNamespace }}</p>
+              </div>
+            </div>
+            <UBadge variant="subtle">{{ project.role }}</UBadge>
+          </div>
+          <p class="mt-4 line-clamp-2 min-h-10 text-sm text-muted">{{ project.description || 'No description.' }}</p>
+          <div class="mt-4 flex items-center gap-1.5 text-xs text-muted">
+            <UIcon name="i-lucide-database" class="size-3.5" /> {{ project.provider }}
+          </div>
+        </UCard>
+      </RouterLink>
+    </div>
+  </StudioPage>
 </template>
-
-<style scoped>
-.project { display: block; text-decoration: none; color: inherit; transition: border-color 0.12s; }
-.project:hover { border-color: var(--primary); }
-.project h2 { margin: 0; }
-.between { justify-content: space-between; }
-.desc { margin: 8px 0; min-height: 21px; }
-.small { font-size: 12px; gap: 6px; }
-.empty { text-align: center; padding: 40px 20px; }
-</style>

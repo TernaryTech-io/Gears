@@ -1,18 +1,33 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { api, ApiError, formatDate, type Token } from '../api'
+import type { TableColumn } from '@nuxt/ui'
+import { api, errorText, formatDate, type Token } from '../api'
 import { session } from '../session'
 
 const tokens = ref<Token[]>([])
 const error = ref('')
 const created = ref('')
+const copied = ref(false)
 const form = ref({ name: '', days: '90' })
+
+// Select items can't have an empty value, so "never" is its own value.
+const expiries = [
+  { label: '30 days', value: '30' }, { label: '90 days', value: '90' }, { label: '1 year', value: '365' }, { label: 'Never', value: 'never' }
+]
+const columns: TableColumn<Token>[] = [
+  { accessorKey: 'name', header: 'Name' },
+  { accessorKey: 'prefix', header: 'Token' },
+  { accessorKey: 'created', header: 'Created' },
+  { accessorKey: 'expires', header: 'Expires' },
+  { accessorKey: 'lastUsed', header: 'Last used' },
+  { id: 'actions', header: '' }
+]
 
 async function load() {
   try {
     tokens.value = await api.tokens()
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : 'Tokens could not be loaded.'
+    error.value = errorText(e, 'Tokens could not be loaded.')
   }
 }
 onMounted(load)
@@ -20,12 +35,13 @@ onMounted(load)
 async function create() {
   error.value = ''
   try {
-    const result = await api.createToken(form.value.name, form.value.days ? Number(form.value.days) : null)
+    const result = await api.createToken(form.value.name, form.value.days === 'never' ? null : Number(form.value.days))
     created.value = result.token
+    copied.value = false
     form.value = { name: '', days: '90' }
     await load()
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : 'The token could not be created.'
+    error.value = errorText(e, 'The token could not be created.')
   }
 }
 
@@ -35,62 +51,56 @@ async function revoke(token: Token) {
     await api.revokeToken(token.id)
     await load()
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : 'The token could not be revoked.'
+    error.value = errorText(e, 'The token could not be revoked.')
   }
 }
 
 async function copy() {
-  await navigator.clipboard?.writeText(created.value).catch(() => {})
+  await navigator.clipboard?.writeText(created.value).then(() => { copied.value = true }).catch(() => {})
 }
 </script>
 
 <template>
-  <section class="card stack">
-    <div>
-      <h2>Access tokens</h2>
-      <p class="muted">For the <code>gears</code> CLI. Tokens act as you ({{ session.user?.email }}).</p>
-    </div>
-    <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-    <div v-if="created" class="alert success stack" role="status">
-      <div>Copy this token now. It won't be shown again.</div>
-      <div class="row"><code class="token">{{ created }}</code><button class="btn small" type="button" @click="copy">Copy</button></div>
-    </div>
+  <UCard :ui="{ body: 'p-0 sm:p-0' }">
+    <template #header>
+      <h2 class="font-semibold text-highlighted">Access tokens</h2>
+      <p class="text-sm text-muted">For the <code>gears</code> CLI. Tokens act as you ({{ session.user?.email }}).</p>
+      <div class="mt-4 flex flex-col gap-4">
+        <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
+        <UAlert v-if="created" color="success" variant="subtle" icon="i-lucide-key-round" title="Copy this token now. It won't be shown again."
+          :close="true" @update:open="created = ''">
+          <template #description>
+            <div class="mt-2 flex flex-wrap items-center gap-2">
+              <code class="break-all">{{ created }}</code>
+              <UButton size="xs" color="success" variant="outline" :icon="copied ? 'i-lucide-check' : 'i-lucide-copy'" @click="copy">
+                {{ copied ? 'Copied' : 'Copy' }}
+              </UButton>
+            </div>
+          </template>
+        </UAlert>
+        <form class="flex flex-wrap items-end gap-2" @submit.prevent="create">
+          <UFormField label="Name" required class="min-w-60 flex-1">
+            <UInput v-model="form.name" placeholder="e.g. work laptop" required class="w-full" />
+          </UFormField>
+          <UFormField label="Expires">
+            <USelect v-model="form.days" :items="expiries" class="w-36" />
+          </UFormField>
+          <UButton type="submit" icon="i-lucide-plus">Create token</UButton>
+        </form>
+      </div>
+    </template>
 
-    <form class="row" @submit.prevent="create">
-      <label class="field grow"><span>Name</span><input v-model="form.name" placeholder="e.g. work laptop" required /></label>
-      <label class="field">
-        <span>Expires</span>
-        <select v-model="form.days">
-          <option value="30">30 days</option>
-          <option value="90">90 days</option>
-          <option value="365">1 year</option>
-          <option value="">Never</option>
-        </select>
-      </label>
-      <button class="btn primary" type="submit">Create token</button>
-    </form>
-
-    <div class="table-wrap">
-      <p v-if="tokens.length === 0" class="muted">No tokens yet.</p>
-      <table v-else>
-        <thead><tr><th>Name</th><th>Token</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="token in tokens" :key="token.id">
-            <td>{{ token.name }}</td>
-            <td class="mono muted">{{ token.prefix }}…</td>
-            <td>{{ formatDate(token.created) }}</td>
-            <td>{{ token.expires ? formatDate(token.expires) : 'Never' }}</td>
-            <td>{{ formatDate(token.lastUsed) }}</td>
-            <td><button class="btn small danger" type="button" @click="revoke(token)">Revoke</button></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
+    <UTable :data="tokens" :columns="columns" empty="No tokens yet.">
+      <template #name-cell="{ row }"><span class="font-medium text-highlighted">{{ row.original.name }}</span></template>
+      <template #prefix-cell="{ row }"><code class="text-muted">{{ row.original.prefix }}…</code></template>
+      <template #created-cell="{ row }">{{ formatDate(row.original.created) }}</template>
+      <template #expires-cell="{ row }">{{ row.original.expires ? formatDate(row.original.expires) : 'Never' }}</template>
+      <template #lastUsed-cell="{ row }">{{ formatDate(row.original.lastUsed) }}</template>
+      <template #actions-cell="{ row }">
+        <div class="text-right">
+          <UButton size="xs" color="error" variant="ghost" icon="i-lucide-trash-2" @click="revoke(row.original)">Revoke</UButton>
+        </div>
+      </template>
+    </UTable>
+  </UCard>
 </template>
-
-<style scoped>
-form.row { align-items: flex-end; }
-.grow { flex: 1 1 240px; }
-.token { word-break: break-all; }
-</style>

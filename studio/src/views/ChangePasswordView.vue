@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, ApiError } from '../api'
+import { api, errorText } from '../api'
 import AuthCard from '../components/AuthCard.vue'
 import { loadSession, session, signOut } from '../session'
 
@@ -26,7 +26,7 @@ async function save() {
     await loadSession()
     router.push({ name: 'projects' })
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : 'The password could not be changed.'
+    error.value = errorText(e, 'The password could not be changed.')
   } finally {
     busy.value = false
   }
@@ -45,21 +45,20 @@ async function cancel() {
 <template>
   <AuthCard title="Change your password"
     :subtitle="forced ? 'Your password is temporary. Choose your own to continue.' : undefined">
-    <form class="stack" @submit.prevent="save">
-      <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-      <label v-if="needsCurrent" class="field">
-        <span>Current password</span>
-        <input v-model="current" type="password" autocomplete="current-password" required />
-      </label>
-      <label class="field">
-        <span>New password</span>
-        <input v-model="next" type="password" autocomplete="new-password" minlength="12" required />
-        <div class="hint">At least 12 characters.</div>
-      </label>
-      <label class="field"><span>Confirm</span><input v-model="confirm" type="password" autocomplete="new-password" required /></label>
-      <div class="row">
-        <button class="btn primary" type="submit" :disabled="busy">Save</button>
-        <button class="btn" type="button" @click="cancel">{{ forced ? 'Sign out' : 'Cancel' }}</button>
+    <form class="flex flex-col gap-4" @submit.prevent="save">
+      <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
+      <UFormField v-if="needsCurrent" label="Current password" required>
+        <UInput v-model="current" type="password" autocomplete="current-password" required class="w-full" />
+      </UFormField>
+      <UFormField label="New password" help="At least 12 characters." required>
+        <UInput v-model="next" type="password" autocomplete="new-password" minlength="12" required class="w-full" />
+      </UFormField>
+      <UFormField label="Confirm" required>
+        <UInput v-model="confirm" type="password" autocomplete="new-password" required class="w-full" />
+      </UFormField>
+      <div class="flex gap-2">
+        <UButton type="submit" :loading="busy">Save</UButton>
+        <UButton color="neutral" variant="outline" @click="cancel">{{ forced ? 'Sign out' : 'Cancel' }}</UButton>
       </div>
     </form>
   </AuthCard>

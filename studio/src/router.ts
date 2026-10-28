@@ -10,7 +10,8 @@ const router = createRouter({
     { path: '/change-password', name: 'change-password', component: () => import('./views/ChangePasswordView.vue'), meta: { bare: true } },
     { path: '/', redirect: '/projects' },
     { path: '/projects', name: 'projects', component: () => import('./views/ProjectsView.vue') },
-    { path: '/projects/:id', name: 'project', component: () => import('./views/ProjectView.vue'), props: true, meta: { wide: true } },
+    { path: '/projects/new', name: 'new-project', component: () => import('./views/NewProjectView.vue') },
+    { path: '/projects/:id', name: 'project', component: () => import('./views/ProjectView.vue'), props: true },
     { path: '/users', name: 'users', component: () => import('./views/UsersView.vue'), meta: { admin: true } },
     { path: '/license', name: 'license', component: () => import('./views/LicenseView.vue') },
     { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },
@@ -41,7 +42,9 @@ hooks.onAuthError = error => {
     router.push({ name: 'setup' })
   } else if (error.code === 'password_change_required') {
     router.push({ name: 'change-password' })
-  } else if (error.code === 'unauthorized' && router.currentRoute.value.meta.public !== true) {
+  } else if (error.code === 'unauthorized' && session.user && router.currentRoute.value.meta.public !== true) {
+    // Only an expired session redirects here; when nobody is signed in, the guard sends them to
+    // sign in (redirecting from here too would restart the guard's own navigation, endlessly).
     session.user = null
     router.push({ name: 'login', query: { next: router.currentRoute.value.fullPath } })
   }

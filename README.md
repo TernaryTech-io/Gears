@@ -10,13 +10,13 @@ A self-hosted low-code builder for data-driven apps. The plan is
 |---|---|
 | `src/Ternary.Gears.Core` | The Gears database: records and a data source per provider. Also licensing (token verification, the platform client, the dev stub), setup, users, access tokens, projects and members. No ASP.NET or CLI dependencies. |
 | `src/Ternary.Gears.Server` | ASP.NET Core host: the `/api` endpoints, cookie and access-token sign-in, the check-in loop. Serves the Studio from `wwwroot`. |
-| `studio/` | Gears Studio (Vue 3, Vite, TypeScript). Builds into the server's `wwwroot`. |
+| `studio/` | Gears Studio (Vue 3, Vite, TypeScript, Nuxt UI and Tailwind). Builds into the server's `wwwroot`. |
 | `tests/` | xunit.v3: Core services on SQLite (plus other providers on demand) and server integration tests. |
 | `archive/` | The old work-engine port and ROADMAP, kept for Phase 8. Not built. |
 
 ## Run it locally
 
-Needs the .NET 10 SDK, git and Node 20.
+Needs the .NET 10 SDK, git and Node 22 (20.19 at least, for Nuxt UI).
 
 ```
 ./build/pack-local.ps1                         # Ternary.Data packages for generated projects (artifacts/packages)
@@ -59,6 +59,11 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   start over.
 - **Studio development:** for hot reload, run `npm run dev` in `studio/` (port 5173, proxying
   `/api` to the server).
+- **Studio look:** components come from [Nuxt UI](https://ui.nuxt.com) (used in plain Vue, not Nuxt).
+  The palette is in `studio/src/assets/main.css`: `brand` (primary #3673d1) and `ink` (neutrals,
+  darkest #1c1d1d). Component defaults are in `studio/vite.config.ts`. Lucide icons
+  (`i-lucide-*`) are bundled at build time. The Vite plugin regenerates `components.d.ts` and
+  `auto-imports.d.ts`; commit them, since the type check reads them.
 
 ## The gears CLI
 

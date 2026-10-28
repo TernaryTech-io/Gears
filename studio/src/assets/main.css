@@ -1,0 +1,51 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+
+@source "../";
+
+/* The Studio's palette. Primary #3673d1 (brand-500); darkest black #1c1d1d (ink-900 and 950). */
+@theme static {
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+
+  --color-brand-50: #eef4fc;
+  --color-brand-100: #d9e6f8;
+  --color-brand-200: #b8d0f2;
+  --color-brand-300: #8bb2e9;
+  --color-brand-400: #5c90de;
+  --color-brand-500: #3673d1;
+  --color-brand-600: #2b5fae;
+  --color-brand-700: #244d8d;
+  --color-brand-800: #213f72;
+  --color-brand-900: #1f365e;
+  --color-brand-950: #15223c;
+
+  --color-ink-50: #f6f7f9;
+  --color-ink-100: #eef0f3;
+  --color-ink-200: #dde1e7;
+  --color-ink-300: #c4c9d1;
+  --color-ink-400: #a2a8b1;
+  --color-ink-500: #7b818b;
+  --color-ink-600: #5d6470;
+  --color-ink-700: #3a3d3e;
+  --color-ink-800: #2c2f2f;
+  --color-ink-900: #1c1d1d;
+  --color-ink-950: #1c1d1d;
+}
+
+:root {
+  --ui-radius: 0.5rem;
+  /* Pages are a shade off white; cards sit on them in white. */
+  --gears-page: var(--ui-color-neutral-50);
+  --gears-card: #fff;
+}
+
+.dark {
+  --ui-border: #2f3232;
+  --gears-page: var(--ui-color-neutral-900);
+  --gears-card: #232525;
+}
+
+body {
+  background: var(--gears-page);
+}

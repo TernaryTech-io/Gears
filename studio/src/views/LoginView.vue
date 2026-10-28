@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, ApiError, type Device, type Poll } from '../api'
+import { api, errorText, type Device, type Poll } from '../api'
 import AuthCard from '../components/AuthCard.vue'
 import DeviceSignIn from '../components/DeviceSignIn.vue'
 import { loadLicense, session } from '../session'
@@ -28,7 +28,7 @@ async function login() {
     session.user = await api.login(email.value, password.value)
     await signedIn()
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : 'Sign-in failed.'
+    error.value = errorText(e, 'Sign-in failed.')
   } finally {
     busy.value = false
   }
@@ -39,8 +39,15 @@ async function ternary() {
   try {
     device.value = await api.startTernarySignIn()
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : 'Sign-in failed to start.'
+    error.value = errorText(e, 'Sign-in failed to start.')
   }
+}
+
+const poll = () => api.completeTernarySignIn(device.value!.deviceCode)
+
+function ternaryFailed(message: string) {
+  error.value = message
+  device.value = null
 }
 
 async function ternaryDone(result: Poll) {
@@ -50,18 +57,23 @@ async function ternaryDone(result: Poll) {
 </script>
 
 <template>
-  <AuthCard title="Sign in">
-    <div class="stack">
-      <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-      <form v-if="!device" class="stack" @submit.prevent="login">
-        <label class="field"><span>Email</span><input v-model="email" type="email" autocomplete="username" required autofocus /></label>
-        <label class="field"><span>Password</span><input v-model="password" type="password" autocomplete="current-password" required /></label>
-        <button class="btn primary" type="submit" :disabled="busy">Sign in</button>
-        <button class="btn" type="button" @click="ternary">Sign in with Ternary</button>
+  <AuthCard title="Sign in" subtitle="Welcome back. Sign in to design and build your apps.">
+    <div class="flex flex-col gap-4">
+      <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
+      <form v-if="!device" class="flex flex-col gap-4" @submit.prevent="login">
+        <UFormField label="Email" required>
+          <UInput v-model="email" type="email" autocomplete="username" required autofocus class="w-full" />
+        </UFormField>
+        <UFormField label="Password" required>
+          <UInput v-model="password" type="password" autocomplete="current-password" required class="w-full" />
+        </UFormField>
+        <UButton type="submit" block :loading="busy">Sign in</UButton>
+        <USeparator label="or" />
+        <UButton color="neutral" variant="outline" block icon="i-lucide-key-round" @click="ternary">Sign in with Ternary</UButton>
       </form>
       <DeviceSignIn v-else :device="device" :dev-mode="device.verificationUri.startsWith('about:')"
-        :poll="() => api.completeTernarySignIn(device!.deviceCode)"
-        @done="ternaryDone" @failed="message => { error = message; device = null }" />
+        :poll="poll"
+        @done="ternaryDone" @failed="ternaryFailed" />
     </div>
   </AuthCard>
 </template>

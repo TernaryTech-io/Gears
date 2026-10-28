@@ -1,26 +1,60 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+// The Studio frame: the sidebar (dark in both themes), the ⌘K search, and the current page.
+// Sign-in, setup and password pages render bare.
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import Icon from './components/Icon.vue'
-import { cycleTheme, preferences, session, signOut, toggleSidebar } from './session'
+import type { CommandPaletteGroup, CommandPaletteItem, NavigationMenuItem } from '@nuxt/ui'
+import { api, type Project } from './api'
+import { initials } from './format'
+import { session, signOut } from './session'
 
 const route = useRoute()
 const router = useRouter()
 
 const bare = computed(() => route.meta.bare === true)
-const nav = computed(() => [
-  { to: '/projects', label: 'Projects', icon: 'projects' },
-  ...(session.user?.isAdmin ? [{ to: '/users', label: 'Users', icon: 'users' }] : []),
-  { to: '/license', label: 'License', icon: 'license' }
-])
-const themeLabel = computed(() => ({ system: 'System theme', light: 'Light theme', dark: 'Dark theme' })[preferences.theme])
+const menuOpen = ref(false)
+const searchOpen = ref(false)
+const projects = ref<Project[]>([])
+
 const licenseWarning = computed(() => {
   const license = session.license
   if (!license) return null
-  if (license.readOnly) return 'License expired: read-only'
-  if (license.state === 'Expired' || license.state === 'Invalid') return 'License expired'
-  if (license.state === 'Warning') return 'License check-ins failing'
+  if (license.readOnly) return 'Expired: read-only'
+  if (license.state === 'Expired' || license.state === 'Invalid') return 'Expired'
+  if (license.state === 'Warning') return 'Check-ins failing'
   return null
+})
+
+const nav = computed<NavigationMenuItem[][]>(() => [[
+  { label: 'Workspace', type: 'label' },
+  { label: 'Projects', icon: 'i-lucide-boxes', to: '/projects' },
+  { label: 'Administration', type: 'label', class: 'mt-4' },
+  ...(session.user?.isAdmin ? [{ label: 'Users', icon: 'i-lucide-users', to: '/users' }] : []),
+  {
+    label: 'License', icon: 'i-lucide-badge-check', to: '/license',
+    badge: licenseWarning.value ? { label: '!', color: 'warning' as const, variant: 'subtle' as const } : undefined,
+    tooltip: licenseWarning.value ? { text: `License: ${licenseWarning.value}` } : undefined
+  }
+], [
+  { label: 'Account', icon: 'i-lucide-circle-user', to: '/account' }
+]])
+
+const searchGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => [
+  {
+    id: 'pages',
+    label: 'Go to',
+    items: nav.value.flat().filter(item => item.to).map(item => ({ label: item.label, icon: item.icon, to: item.to }))
+  },
+  {
+    id: 'projects',
+    label: 'Projects',
+    items: projects.value.map(p => ({ label: p.name, suffix: p.rootNamespace, icon: 'i-lucide-box', to: `/projects/${p.id}` }))
+  }
+])
+
+// The project list for the search is loaded when it opens, so it's never stale.
+watch(searchOpen, async open => {
+  if (open) projects.value = await api.projects().catch(() => projects.value)
 })
 
 async function logout() {
@@ -30,77 +64,52 @@ async function logout() {
 </script>
 
 <template>
-  <RouterView v-if="bare" />
-  <div v-else class="shell" :class="{ collapsed: preferences.collapsed }">
-    <aside class="sidebar">
-      <div class="brand">
-        <img src="/gears-logo.png" alt="" width="28" height="28" />
-        <span class="label">Gears</span>
-      </div>
-      <nav>
-        <RouterLink v-for="item in nav" :key="item.to" :to="item.to" class="nav-item" :title="item.label">
-          <Icon :name="item.icon" />
-          <span class="label">{{ item.label }}</span>
-        </RouterLink>
-      </nav>
-      <div class="sidebar-foot">
-        <RouterLink to="/account" class="nav-item" :title="`Account: ${session.user?.email ?? ''}`">
-          <Icon name="user" />
-          <span class="label">Account<br /><small class="muted">{{ session.user?.name }}</small></span>
-        </RouterLink>
-        <RouterLink v-if="licenseWarning" to="/license" class="nav-item warn" :title="licenseWarning">
-          <Icon name="warning" />
-          <span class="label">{{ licenseWarning }}</span>
-        </RouterLink>
-        <button class="nav-item" type="button" :title="themeLabel" @click="cycleTheme">
-          <Icon :name="preferences.theme === 'dark' ? 'moon' : preferences.theme === 'light' ? 'sun' : 'monitor'" />
-          <span class="label">{{ themeLabel }}</span>
-        </button>
-        <button class="nav-item" type="button" title="Sign out" @click="logout">
-          <Icon name="logout" />
-          <span class="label">Sign out</span>
-        </button>
-        <button class="nav-item" type="button" :title="preferences.collapsed ? 'Expand menu' : 'Collapse menu'"
-          :aria-expanded="!preferences.collapsed" @click="toggleSidebar">
-          <Icon :name="preferences.collapsed ? 'expand' : 'collapse'" />
-          <span class="label">Collapse</span>
-        </button>
-      </div>
-    </aside>
-    <main class="content" :class="{ wide: route.meta.wide === true }">
+  <UApp :tooltip="{ delayDuration: 150 }">
+    <RouterView v-if="bare" />
+    <UDashboardGroup v-else unit="rem" storage="local" storage-key="gears-studio">
+      <UDashboardSidebar id="studio" v-model:open="menuOpen" collapsible :default-size="16" :min-size="14" :max-size="20"
+        class="dark bg-default text-default border-default"
+        :ui="{ header: 'border-b border-default', footer: 'border-t border-default py-3', body: 'gap-6 py-4' }">
+        <template #header="{ collapsed, collapse }">
+          <RouterLink to="/projects" class="flex min-w-0 items-center gap-2.5" :class="{ 'mx-auto': collapsed }">
+            <img src="/gears-logo.png" alt="" class="size-8 shrink-0">
+            <span v-if="!collapsed" class="min-w-0 leading-tight">
+              <span class="block font-semibold text-highlighted">Gears</span>
+              <span class="block text-[10px] font-medium tracking-[0.18em] text-muted uppercase">Studio</span>
+            </span>
+          </RouterLink>
+          <!-- The round toggle on the sidebar's edge, as in the Apex layout. -->
+          <UButton :icon="collapsed ? 'i-lucide-chevron-right' : 'i-lucide-chevron-left'" color="neutral" variant="outline" size="xs"
+            class="absolute top-[4.6rem] -right-3 z-10 hidden rounded-full bg-default shadow-sm lg:flex"
+            :aria-label="collapsed ? 'Expand menu' : 'Collapse menu'" @click="collapse(!collapsed)" />
+        </template>
+
+        <template #default="{ collapsed }">
+          <UNavigationMenu :collapsed="collapsed" :items="nav[0]" orientation="vertical" tooltip
+            :ui="{ label: 'text-[11px] font-semibold tracking-wider text-dimmed uppercase', link: 'py-2' }" />
+          <UNavigationMenu :collapsed="collapsed" :items="nav[1]" orientation="vertical" tooltip class="mt-auto"
+            :ui="{ link: 'py-2' }" />
+        </template>
+
+        <template #footer="{ collapsed }">
+          <div v-if="session.user" class="flex w-full items-center gap-2.5" :class="{ 'flex-col': collapsed }">
+            <RouterLink to="/account" class="flex min-w-0 flex-1 items-center gap-2.5" :title="session.user.email">
+              <UAvatar :text="initials(session.user.name)" size="md" class="shrink-0 bg-primary/20 text-primary" />
+              <span v-if="!collapsed" class="min-w-0 leading-tight">
+                <span class="block truncate text-sm font-medium text-highlighted">{{ session.user.name }}</span>
+                <span class="block truncate text-xs text-muted">{{ session.user.isAdmin ? 'Admin' : session.user.email }}</span>
+              </span>
+            </RouterLink>
+            <UTooltip text="Sign out">
+              <UButton icon="i-lucide-log-out" color="neutral" variant="ghost" aria-label="Sign out" @click="logout" />
+            </UTooltip>
+          </div>
+        </template>
+      </UDashboardSidebar>
+
+      <UDashboardSearch v-model:open="searchOpen" :groups="searchGroups" placeholder="Search pages and projects…" />
+
       <RouterView />
-    </main>
-  </div>
+    </UDashboardGroup>
+  </UApp>
 </template>
-
-<style scoped>
-.shell { display: grid; grid-template-columns: var(--sidebar) 1fr; min-height: 100vh; transition: grid-template-columns 0.15s ease; }
-.shell.collapsed { grid-template-columns: var(--sidebar-collapsed) 1fr; }
-.sidebar {
-  position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 8px;
-  background: var(--surface); border-right: 1px solid var(--border); padding: 14px 10px; overflow: hidden;
-}
-.brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; font-weight: 700; font-size: 17px; }
-nav { display: flex; flex-direction: column; gap: 2px; }
-.sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--border); padding-top: 8px; }
-.nav-item {
-  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 38px; padding: 6px 10px;
-  border: 0; border-radius: 6px; background: none; color: var(--text-muted); font: inherit; text-align: left;
-  text-decoration: none; cursor: pointer; white-space: nowrap;
-}
-.nav-item:hover { background: var(--surface-2); color: var(--text); }
-.nav-item.router-link-active { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
-.nav-item.warn { color: var(--warning); }
-.nav-item small { font-size: 11px; }
-.collapsed .label { display: none; }
-.collapsed .brand { padding-left: 9px; }
-.content { padding: 28px 32px; min-width: 0; max-width: 1200px; }
-/* Work surfaces (the project page) use the whole width and height. */
-.content.wide { max-width: none; height: 100vh; padding: 20px 24px; display: flex; flex-direction: column; overflow: hidden; }
-
-@media (max-width: 720px) {
-  .shell, .shell.collapsed { grid-template-columns: var(--sidebar-collapsed) 1fr; }
-  .label { display: none; }
-  .content { padding: 20px 16px; }
-}
-</style>

@@ -8,15 +8,17 @@
     <link rel="icon" type="image/png" href="/gears-logo.png" />
     <title>Gears Studio</title>
     <script>
-      // Apply the saved theme before the first paint, so dark mode doesn't flash light.
+      // Apply the saved theme before the first paint, so dark mode doesn't flash light. The key and
+      // values are VueUse's useColorMode, which Nuxt UI uses: auto, light or dark.
       try {
-        const theme = localStorage.getItem('gears.theme')
-        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
+        const theme = localStorage.getItem('vueuse-color-scheme') || 'auto'
+        const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.classList.add(dark ? 'dark' : 'light')
       } catch {}
     </script>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app" class="isolate"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

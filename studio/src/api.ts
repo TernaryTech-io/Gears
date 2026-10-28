@@ -191,3 +191,13 @@ export async function pollDevice(device: Device, poll: () => Promise<Poll>, canc
 export function formatDate(value: string | null): string {
   return value ? new Date(value.endsWith('Z') || value.includes('+') ? value : value + 'Z').toLocaleString() : '—'
 }
+
+/** The message of a failed call, or `fallback` for anything that isn't an API error. */
+export function errorText(error: unknown, fallback: string): string {
+  return error instanceof ApiError ? error.message : fallback
+}
+
+/** The badge color of a build status. */
+export const buildColor = {
+  Queued: 'neutral', Running: 'primary', Succeeded: 'success', Warning: 'warning', Failed: 'error'
+} as const satisfies Record<BuildStatus, string>

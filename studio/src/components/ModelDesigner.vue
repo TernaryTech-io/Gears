@@ -2,7 +2,7 @@
 // The model designer: a tree (categories › models › properties), the selected model as a
 // one-column form with a try-out field per property, and an inspector for the selected
 // property. Save actions go in the project page's header.
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
   api, ApiError, formats, propertyTypes,
   type BuildRun, type CategoryModel, type ModelChange, type ModelDocument, type ModelIssue,
@@ -10,7 +10,6 @@ import {
 } from '../api'
 import { checkValue, example, inputType, typeLabel } from '../values'
 import BuildLog from './BuildLog.vue'
-import Icon from './Icon.vue'
 
 const props = defineProps<{ projectId: string }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -30,8 +29,8 @@ const changes = ref<ModelChange[]>([])
 const needsConfirmation = ref(false)
 const acknowledged = ref(false)
 const message = ref('')
-const reviewDialog = ref<HTMLDialogElement>()
-const buildDialog = ref<HTMLDialogElement>()
+const reviewOpen = ref(false)
+const buildOpen = ref(false)
 const runId = ref<string | null>(null)
 const runDone = ref(false)
 const busy = ref(false)
@@ -194,7 +193,7 @@ async function review() {
     needsConfirmation.value = result.needsConfirmation
     acknowledged.value = false
     message.value = ''
-    reviewDialog.value?.showModal()
+    reviewOpen.value = true
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : 'The change could not be checked.'
   } finally {
@@ -206,14 +205,14 @@ async function save() {
   busy.value = true
   try {
     const result = await api.saveModel(props.projectId, doc.value, needsConfirmation.value, text(message.value))
-    reviewDialog.value?.close()
+    reviewOpen.value = false
     if (result.run) {
       runId.value = result.run.id
       runDone.value = false
-      buildDialog.value?.showModal()
+      buildOpen.value = true
     }
   } catch (e) {
-    reviewDialog.value?.close()
+    reviewOpen.value = false
     if (e instanceof ApiError && e.code === 'invalid_model') issues.value = e.body?.issues ?? []
     error.value = e instanceof ApiError ? e.message : 'The model could not be saved.'
   } finally {
@@ -229,10 +228,10 @@ async function finished(run: BuildRun) {
   }
 }
 
-function closeBuild() {
-  buildDialog.value?.close()
-  if (runDone.value) runId.value = null
-}
+// Closing the build window keeps the run going; once it's done, closing forgets it.
+watch(buildOpen, open => {
+  if (!open && runDone.value) runId.value = null
+})
 
 function discard() {
   doc.value = JSON.parse(saved.value)
@@ -240,125 +239,158 @@ function discard() {
   select(Math.min(sel.value.c, Math.max(doc.value.categories.length - 1, 0)), null)
 }
 
-const riskClass = { Safe: 'success', Risky: 'warning', Destructive: 'danger' } as const
+const riskColor = { Safe: 'success', Risky: 'warning', Destructive: 'error' } as const
+const typeItems = propertyTypes.map(t => ({ label: t, value: t }))
+const presenceItems = [{ label: 'Required', value: 'required' }, { label: 'Not null', value: 'notnull' }, { label: 'Optional', value: 'optional' }]
+// Select items can't have an empty value, so "nothing chosen" has a name of its own.
+const formatItems = [{ label: 'Default', value: 'default' }, ...formats.map(f => ({ label: f, value: f }))]
+const inverseItems = [
+  { label: 'Automatic', value: 'auto' },
+  { label: 'To one: the target points back to one', value: 'ToOne' },
+  { label: 'To many: the target has a list back', value: 'ToMany' },
+  { label: 'Single-sided: no way back', value: 'SingleSided' }
+]
+const inspectorTabs = [
+  { label: 'Properties', value: 'properties' }, { label: 'Relations', value: 'relations' }, { label: 'Conversions', value: 'conversions' }
+]
 </script>
 
 <template>
-  <div class="designer-wrap">
+  <div class="flex min-h-0 flex-col gap-3">
     <Teleport defer to="#project-actions">
       <template v-if="model?.canEdit">
-        <span class="muted status">{{ dirty ? 'Unsaved changes' : doc.baseCommit ? `Saved · ${doc.baseCommit.slice(0, 7)}` : 'Nothing saved yet' }}</span>
-        <button v-if="runId && !runDone" class="btn" type="button" @click="buildDialog?.showModal()">Building…</button>
-        <button class="btn" type="button" :disabled="!dirty || busy || !canEdit" @click="discard">Discard</button>
-        <button class="btn primary" type="button" :disabled="!dirty || busy || !canEdit" @click="review">Review and save</button>
+        <span class="text-sm text-muted">{{ dirty ? 'Unsaved changes' : doc.baseCommit ? `Saved · ${doc.baseCommit.slice(0, 7)}` : 'Nothing saved yet' }}</span>
+        <UButton v-if="runId && !runDone" color="neutral" variant="outline" loading @click="buildOpen = true">Building…</UButton>
+        <UButton color="neutral" variant="outline" icon="i-lucide-undo-2" :disabled="!dirty || busy || !canEdit" @click="discard">Discard</UButton>
+        <UButton icon="i-lucide-save" :loading="busy" :disabled="!dirty || !canEdit" @click="review">Review and save</UButton>
       </template>
     </Teleport>
 
-    <div v-if="error" class="alert error" role="alert">
-      {{ error }} <button v-if="error.includes('Reload')" class="btn small" type="button" @click="load">Reload</button>
-    </div>
-    <div v-if="issues.length" class="alert error issues" role="alert">
-      <strong>Fix these before saving:</strong>
-      <ul><li v-for="i in issues" :key="i.path + i.message"><a href="#" @click.prevent="go(i.path)">{{ i.message }}</a></li></ul>
-    </div>
+    <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" class="shrink-0"
+      :actions="error.includes('Reload') ? [{ label: 'Reload', color: 'error', variant: 'outline', onClick: load }] : undefined" />
+    <UAlert v-if="issues.length" color="error" variant="subtle" icon="i-lucide-circle-alert" title="Fix these before saving:" class="shrink-0">
+      <template #description>
+        <ul class="mt-1 list-disc ps-5">
+          <li v-for="i in issues" :key="i.path + i.message">
+            <a href="#" class="underline underline-offset-2" @click.prevent="go(i.path)">{{ i.message }}</a>
+          </li>
+        </ul>
+      </template>
+    </UAlert>
 
-    <div v-if="model" class="designer" :class="{ inspecting: !!sel.member }">
+    <div v-if="model" :class="['grid min-h-0 flex-1 gap-4 max-md:grid-cols-1',
+      sel.member ? 'md:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)_22rem]' : 'md:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)]']">
       <!-- Tree -->
-      <aside class="panel tree" aria-label="Model tree">
+      <aside class="panel max-md:max-h-60" aria-label="Model tree">
         <div class="panel-head">
-          <h2>Model</h2>
-          <button v-if="canEdit" class="btn small" type="button" title="Add a category" @click="addCategory"><Icon name="plus" /> Category</button>
+          <h2 class="font-semibold text-highlighted">Model</h2>
+          <UButton v-if="canEdit" size="xs" color="neutral" variant="outline" icon="i-lucide-plus" title="Add a category" @click="addCategory">Category</UButton>
         </div>
-        <p v-if="!doc.categories.length" class="muted pad">Start with a category: a group of related models, such as "Online Shop".</p>
-        <ul class="nodes" role="tree">
+        <p v-if="!doc.categories.length" class="p-4 text-sm text-muted">Start with a category: a group of related models, such as "Online Shop".</p>
+        <ul class="p-2 text-sm" role="tree">
           <li v-for="(c, ci) in doc.categories" :key="ci" role="treeitem" :aria-expanded="!collapsed.has(`c${ci}`)">
-            <div class="node category" :class="{ active: isSelected(ci, null), invalid: hasIssueUnder(`categories[${ci}]`) }">
-              <button type="button" class="twisty" :class="{ open: !collapsed.has(`c${ci}`) }" :aria-label="collapsed.has(`c${ci}`) ? 'Expand' : 'Collapse'" @click="toggle(`c${ci}`)"><Icon name="chevron" /></button>
-              <button type="button" class="label" @click="select(ci, null)">{{ c.name || 'Unnamed category' }}</button>
+            <div class="node" :class="{ active: isSelected(ci, null), invalid: hasIssueUnder(`categories[${ci}]`) }">
+              <button type="button" class="twisty" :aria-label="collapsed.has(`c${ci}`) ? 'Expand' : 'Collapse'" @click="toggle(`c${ci}`)">
+                <UIcon name="i-lucide-chevron-right" class="size-3.5 transition-transform" :class="{ 'rotate-90': !collapsed.has(`c${ci}`) }" />
+              </button>
+              <UIcon name="i-lucide-folder" class="size-4 shrink-0 text-muted" />
+              <button type="button" class="label font-semibold" @click="select(ci, null)">{{ c.name || 'Unnamed category' }}</button>
             </div>
-            <ul v-if="!collapsed.has(`c${ci}`)" role="group">
+            <ul v-if="!collapsed.has(`c${ci}`)" role="group" class="ps-3.5">
               <li v-for="(m, mi) in c.models" :key="mi" role="treeitem" :aria-expanded="!collapsed.has(`c${ci}m${mi}`)">
-                <div class="node model" :class="{ active: isSelected(ci, mi), invalid: hasIssueUnder(`categories[${ci}].models[${mi}]`) }">
-                  <button type="button" class="twisty" :class="{ open: !collapsed.has(`c${ci}m${mi}`) }" :aria-label="collapsed.has(`c${ci}m${mi}`) ? 'Expand' : 'Collapse'" @click="toggle(`c${ci}m${mi}`)"><Icon name="chevron" /></button>
+                <div class="node" :class="{ active: isSelected(ci, mi), invalid: hasIssueUnder(`categories[${ci}].models[${mi}]`) }">
+                  <button type="button" class="twisty" :aria-label="collapsed.has(`c${ci}m${mi}`) ? 'Expand' : 'Collapse'" @click="toggle(`c${ci}m${mi}`)">
+                    <UIcon name="i-lucide-chevron-right" class="size-3.5 transition-transform" :class="{ 'rotate-90': !collapsed.has(`c${ci}m${mi}`) }" />
+                  </button>
+                  <UIcon name="i-lucide-table-2" class="size-4 shrink-0 text-muted" />
                   <button type="button" class="label" @click="select(ci, mi)">{{ m.name || 'Unnamed model' }}</button>
                 </div>
                 <ul v-if="!collapsed.has(`c${ci}m${mi}`)" role="group">
                   <li v-for="(p, pi) in m.properties" :key="`p${pi}`" role="treeitem">
                     <button type="button" class="node member" :class="{ active: isSelected(ci, mi, { kind: 'property', index: pi }), invalid: hasIssueUnder(`categories[${ci}].models[${mi}].properties[${pi}]`) }"
                       @click="select(ci, mi, { kind: 'property', index: pi })">
-                      <span>{{ p.name || 'Unnamed' }}</span><span class="type">{{ typeLabel(p) }}</span>
+                      <span class="truncate">{{ p.name || 'Unnamed' }}</span><span class="type">{{ typeLabel(p) }}</span>
                     </button>
                   </li>
                   <li v-for="(r, ri) in m.relations" :key="`r${ri}`" role="treeitem">
                     <button type="button" class="node member" :class="{ active: isSelected(ci, mi, { kind: 'relation', index: ri }), invalid: hasIssueUnder(`categories[${ci}].models[${mi}].relations[${ri}]`) }"
                       @click="select(ci, mi, { kind: 'relation', index: ri })">
-                      <span>{{ r.name || 'Unnamed' }}</span><span class="type">→ {{ r.target }}{{ r.kind === 'HasMany' ? '[]' : '' }}</span>
+                      <span class="truncate">{{ r.name || 'Unnamed' }}</span><span class="type">→ {{ r.target }}{{ r.kind === 'HasMany' ? '[]' : '' }}</span>
                     </button>
                   </li>
                 </ul>
               </li>
-              <li v-if="canEdit"><button type="button" class="node add" @click="addModel(ci)">+ Model</button></li>
+              <li v-if="canEdit">
+                <button type="button" class="node member text-muted" @click="addModel(ci)">
+                  <span class="flex items-center gap-1"><UIcon name="i-lucide-plus" class="size-3.5" /> Model</span>
+                </button>
+              </li>
             </ul>
           </li>
         </ul>
       </aside>
 
       <!-- Main: category or model -->
-      <section class="panel main">
-        <div v-if="category && !record" class="stack pad">
-          <h2>Category</h2>
-          <label class="field">
-            <span>Name</span>
-            <input v-model="category.name" :disabled="!canEdit" :class="{ invalid: issue(`${modelPath}.name`) }" />
-            <div class="hint">{{ issue(`${modelPath}.name`) ?? 'Becomes the record interface (e.g. "Online Shop" → IOnlineShop) and the API route.' }}</div>
-          </label>
-          <label class="field"><span>Description</span><input v-model="category.description" :disabled="!canEdit" /></label>
+      <section class="panel flex flex-col">
+        <div v-if="category && !record" class="flex flex-col gap-5 p-5">
+          <h2 class="font-semibold text-highlighted">Category</h2>
+          <UFormField label="Name" :error="issue(`${modelPath}.name`)"
+            :help="issue(`${modelPath}.name`) ? undefined : 'Becomes the record interface (e.g. &quot;Online Shop&quot; → IOnlineShop) and the API route.'">
+            <UInput v-model="category.name" :disabled="!canEdit" class="w-full" />
+          </UFormField>
+          <UFormField label="Description">
+            <UInput :model-value="category.description ?? ''" :disabled="!canEdit" class="w-full" @update:model-value="v => category!.description = text(String(v))" />
+          </UFormField>
           <div>
-            <h2>Models</h2>
-            <p v-if="!category.models.length" class="muted">No models yet.</p>
-            <div class="model-list">
-              <button v-for="(m, mi) in category.models" :key="mi" type="button" class="model-card" @click="select(sel.c, mi)">
-                <strong>{{ m.name }}</strong><span class="muted">{{ m.properties.length }} properties · {{ m.relations.length }} relations</span>
+            <h3 class="mb-2 font-semibold text-highlighted">Models</h3>
+            <p v-if="!category.models.length" class="text-sm text-muted">No models yet.</p>
+            <div class="grid gap-2 sm:grid-cols-[repeat(auto-fill,minmax(12rem,1fr))]">
+              <button v-for="(m, mi) in category.models" :key="mi" type="button"
+                class="flex flex-col gap-0.5 rounded-lg border border-default p-3 text-left text-sm transition hover:border-primary"
+                @click="select(sel.c, mi)">
+                <strong class="text-highlighted">{{ m.name }}</strong>
+                <span class="text-muted">{{ m.properties.length }} properties · {{ m.relations.length }} relations</span>
               </button>
             </div>
           </div>
-          <div class="row">
-            <button v-if="canEdit" class="btn" type="button" @click="addModel(sel.c)"><Icon name="plus" /> Add model</button>
-            <button v-if="canEdit" class="btn danger" type="button" @click="removeCategory">Remove category</button>
+          <div class="flex gap-2">
+            <UButton v-if="canEdit" color="neutral" variant="outline" icon="i-lucide-plus" @click="addModel(sel.c)">Add model</UButton>
+            <UButton v-if="canEdit" color="error" variant="ghost" icon="i-lucide-trash-2" @click="removeCategory">Remove category</UButton>
           </div>
         </div>
 
-        <div v-else-if="record" class="model-form">
-          <div class="model-head pad">
-            <label class="field">
-              <span>Model name</span>
-              <input v-model="record.name" :disabled="!canEdit" :class="{ invalid: issue(`${modelPath}.name`) }" />
-              <div class="hint">{{ issue(`${modelPath}.name`) ?? (record.storedName ? `Stored as ${record.storedName} (kept from a rename).` : 'A C# class name, e.g. Product.') }}</div>
-            </label>
-            <label class="field"><span>Description</span><input v-model="record.description" :disabled="!canEdit" placeholder="What this model holds" /></label>
+        <div v-else-if="record" class="flex min-h-full flex-col">
+          <div class="grid gap-4 border-b border-default p-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <UFormField label="Model name" :error="issue(`${modelPath}.name`)"
+              :help="issue(`${modelPath}.name`) ? undefined : record.storedName ? `Stored as ${record.storedName} (kept from a rename).` : 'A C# class name, e.g. Product.'">
+              <UInput v-model="record.name" :disabled="!canEdit" class="w-full" />
+            </UFormField>
+            <UFormField label="Description">
+              <UInput :model-value="record.description ?? ''" :disabled="!canEdit" placeholder="What this model holds" class="w-full"
+                @update:model-value="v => record!.description = text(String(v))" />
+            </UFormField>
           </div>
 
-          <div class="rows" role="list">
+          <div role="list">
             <div v-for="(p, pi) in record.properties" :key="`p${pi}`" role="listitem" class="form-row"
               :class="{ selected: isSelected(sel.c, sel.m, { kind: 'property', index: pi }), invalid: hasIssueUnder(`${modelPath}.properties[${pi}]`) }"
               @click="select(sel.c, sel.m, { kind: 'property', index: pi })">
-              <div class="row-label">
-                <strong>{{ p.label || p.name || 'Unnamed' }}<span v-if="p.required" class="req" title="Required">*</span></strong>
-                <span class="caption">{{ p.name }} · {{ typeLabel(p) }} · {{ presenceLabel(p) }}<template v-if="p.unique"> · unique</template><template v-if="p.default"> · default {{ p.default }}</template></span>
+              <div class="flex min-w-0 flex-col gap-0.5 pt-1.5">
+                <strong class="truncate text-highlighted">{{ p.label || p.name || 'Unnamed' }}<span v-if="p.required" class="ms-0.5 text-error" title="Required">*</span></strong>
+                <span class="truncate font-mono text-xs text-muted">{{ p.name }} · {{ typeLabel(p) }} · {{ presenceLabel(p) }}<template v-if="p.unique"> · unique</template><template v-if="p.default"> · default {{ p.default }}</template></span>
               </div>
-              <div class="row-input" @click.stop="select(sel.c, sel.m, { kind: 'property', index: pi })">
-                <label v-if="p.type === 'Bool'" class="row inline">
-                  <input type="checkbox" class="check" :checked="tryValues[tryKey(pi)] === true" :aria-label="`Try a value for ${p.name}`"
-                    @change="tryValues[tryKey(pi)] = ($event.target as HTMLInputElement).checked" />
-                  <span class="muted">{{ tryValues[tryKey(pi)] === true ? 'true' : 'false' }}</span>
-                </label>
+              <div class="min-w-0" @click.stop="select(sel.c, sel.m, { kind: 'property', index: pi })">
+                <USwitch v-if="p.type === 'Bool'" :model-value="tryValues[tryKey(pi)] === true" :label="tryValues[tryKey(pi)] === true ? 'true' : 'false'"
+                  :aria-label="`Try a value for ${p.name}`" class="pt-1.5" @update:model-value="tryValues[tryKey(pi)] = $event" />
                 <template v-else>
-                  <input :type="inputType(p.type)" :placeholder="example(p)" :value="tryValues[tryKey(pi)] ?? ''" :aria-label="`Try a value for ${p.name}`"
-                    :class="{ invalid: tryValues[tryKey(pi)] !== undefined && !checkValue(p, tryValues[tryKey(pi)]).ok }"
-                    @input="tryValues[tryKey(pi)] = ($event.target as HTMLInputElement).value" />
-                  <div v-if="tryValues[tryKey(pi)] !== undefined" class="hint" :class="{ bad: !checkValue(p, tryValues[tryKey(pi)]).ok }">
+                  <UInput :type="inputType(p.type)" :placeholder="example(p)" :model-value="String(tryValues[tryKey(pi)] ?? '')" :aria-label="`Try a value for ${p.name}`"
+                    :color="tryValues[tryKey(pi)] !== undefined && !checkValue(p, tryValues[tryKey(pi)]).ok ? 'error' : undefined"
+                    :highlight="tryValues[tryKey(pi)] !== undefined && !checkValue(p, tryValues[tryKey(pi)]).ok" class="w-full"
+                    @update:model-value="v => tryValues[tryKey(pi)] = String(v)" />
+                  <p v-if="tryValues[tryKey(pi)] !== undefined" class="mt-1 text-xs"
+                    :class="checkValue(p, tryValues[tryKey(pi)]).ok ? 'text-muted' : 'text-error'">
                     {{ checkValue(p, tryValues[tryKey(pi)]).message }}
-                  </div>
+                  </p>
                 </template>
               </div>
             </div>
@@ -366,283 +398,207 @@ const riskClass = { Safe: 'success', Risky: 'warning', Destructive: 'danger' } a
             <div v-for="(r, ri) in record.relations" :key="`r${ri}`" role="listitem" class="form-row"
               :class="{ selected: isSelected(sel.c, sel.m, { kind: 'relation', index: ri }), invalid: hasIssueUnder(`${modelPath}.relations[${ri}]`) }"
               @click="select(sel.c, sel.m, { kind: 'relation', index: ri })">
-              <div class="row-label">
-                <strong>{{ r.name || 'Unnamed' }}</strong>
-                <span class="caption">{{ r.kind === 'HasMany' ? 'Has many' : 'Has one' }} {{ r.target }}<template v-if="r.inverseProperty"> · ↔ {{ r.target }}.{{ r.inverseProperty }}</template></span>
+              <div class="flex min-w-0 flex-col gap-0.5 pt-1.5">
+                <strong class="truncate text-highlighted">{{ r.name || 'Unnamed' }}</strong>
+                <span class="truncate font-mono text-xs text-muted">{{ r.kind === 'HasMany' ? 'Has many' : 'Has one' }} {{ r.target }}<template v-if="r.inverseProperty"> · ↔ {{ r.target }}.{{ r.inverseProperty }}</template></span>
               </div>
-              <div class="row-input relation-preview">
-                <Icon name="relation" />
-                <span class="muted">{{ r.kind === 'HasMany' ? `A list of ${r.target} records` : `One ${r.target} record` }}</span>
+              <div class="flex min-w-0 items-center gap-2 pt-1.5 text-sm text-muted">
+                <UIcon name="i-lucide-link-2" class="size-4" />
+                {{ r.kind === 'HasMany' ? `A list of ${r.target} records` : `One ${r.target} record` }}
               </div>
             </div>
 
-            <p v-if="!record.properties.length && !record.relations.length" class="muted pad">No properties yet.</p>
+            <p v-if="!record.properties.length && !record.relations.length" class="p-5 text-sm text-muted">No properties yet.</p>
           </div>
 
-          <div v-if="canEdit" class="row pad add-bar">
-            <button class="btn small" type="button" @click="addProperty"><Icon name="plus" /> Property</button>
-            <button v-if="model.references" class="btn small" type="button" :disabled="!allModels.length" @click="addRelation"><Icon name="plus" /> Relation</button>
-            <button class="btn small danger push" type="button" @click="removeModel">Remove model</button>
+          <div v-if="canEdit" class="sticky bottom-0 mt-auto flex gap-2 border-t border-default bg-(--gears-card) p-3">
+            <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" @click="addProperty">Property</UButton>
+            <UButton v-if="model.references" size="sm" color="neutral" variant="outline" icon="i-lucide-link-2" :disabled="!allModels.length" @click="addRelation">Relation</UButton>
+            <UButton size="sm" color="error" variant="ghost" icon="i-lucide-trash-2" class="ms-auto" @click="removeModel">Remove model</UButton>
           </div>
         </div>
 
-        <p v-else class="muted pad">Add a category to start designing the model.</p>
+        <UEmpty v-else icon="i-lucide-shapes" title="No categories yet" description="Add a category to start designing the model." class="m-auto" />
       </section>
 
       <!-- Inspector -->
-      <aside v-if="sel.member && (property || relation)" class="panel inspector" aria-label="Property settings">
+      <aside v-if="sel.member && (property || relation)" class="panel max-xl:col-span-full max-xl:max-h-[50vh]" aria-label="Property settings">
         <div class="panel-head">
-          <h2>{{ property?.name || relation?.name || 'Property' }}</h2>
-          <button class="btn small" type="button" title="Close" aria-label="Close settings" @click="select(sel.c, sel.m)">✕</button>
+          <h2 class="truncate font-semibold text-highlighted">{{ property?.name || relation?.name || 'Property' }}</h2>
+          <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="Close settings" @click="select(sel.c, sel.m)" />
         </div>
-        <div class="tabs" role="tablist">
-          <button v-for="t in (['properties', 'relations', 'conversions'] as const)" :key="t" type="button" role="tab" class="tab"
-            :class="{ active: inspectorTab === t }" :aria-selected="inspectorTab === t" @click="inspectorTab = t">
-            {{ t[0].toUpperCase() + t.slice(1) }}
-          </button>
-        </div>
+        <UTabs :model-value="inspectorTab" :items="inspectorTabs" :content="false" variant="link" size="sm" class="px-3"
+          @update:model-value="v => inspectorTab = v as typeof inspectorTab" />
 
         <!-- Properties -->
-        <div v-if="inspectorTab === 'properties'" class="stack pad">
+        <div v-if="inspectorTab === 'properties'" class="flex flex-col gap-4 p-4">
           <template v-if="property">
-            <label class="field">
-              <span>Name</span>
-              <input v-model="property.name" :disabled="!canEdit" :class="{ invalid: issue(`${memberPath}.name`) }" />
-              <div class="hint">{{ issue(`${memberPath}.name`) ?? (property.storedName ? `Stored as ${property.storedName} (kept from a rename).` : 'A C# property name.') }}</div>
-            </label>
-            <div class="pair">
-              <label class="field">
-                <span>Type</span>
-                <select :value="property.type" :disabled="!canEdit" @change="setType(property, ($event.target as HTMLSelectElement).value as PropertyType)">
-                  <option v-for="t in propertyTypes" :key="t" :value="t">{{ t }}</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>Value</span>
-                <select :value="presence(property)" :disabled="!canEdit" @change="setPresence(property, ($event.target as HTMLSelectElement).value)">
-                  <option value="required">Required</option>
-                  <option value="notnull">Not null</option>
-                  <option value="optional">Optional</option>
-                </select>
-              </label>
+            <UFormField label="Name" :error="issue(`${memberPath}.name`)"
+              :help="issue(`${memberPath}.name`) ? undefined : property.storedName ? `Stored as ${property.storedName} (kept from a rename).` : 'A C# property name.'">
+              <UInput v-model="property.name" :disabled="!canEdit" class="w-full" />
+            </UFormField>
+            <div class="grid grid-cols-2 gap-3">
+              <UFormField label="Type">
+                <USelect :model-value="property.type" :items="typeItems" :disabled="!canEdit" class="w-full"
+                  @update:model-value="setType(property!, $event as PropertyType)" />
+              </UFormField>
+              <UFormField label="Value">
+                <USelect :model-value="presence(property)" :items="presenceItems" :disabled="!canEdit" class="w-full"
+                  @update:model-value="setPresence(property!, String($event))" />
+              </UFormField>
             </div>
-            <label v-if="property.type === 'String'" class="field">
-              <span>Max length</span>
-              <input type="number" min="1" :value="property.maxLength ?? ''" :disabled="!canEdit" placeholder="Unlimited"
-                :class="{ invalid: issue(`${memberPath}.maxLength`) }" @input="property.maxLength = num(($event.target as HTMLInputElement).value)" />
-            </label>
-            <div v-if="property.type === 'Decimal'" class="pair">
-              <label class="field">
-                <span>Precision</span>
-                <input type="number" min="1" max="38" :value="property.precision ?? ''" :disabled="!canEdit" placeholder="Provider default"
-                  :class="{ invalid: issue(`${memberPath}.precision`) }" @input="property.precision = num(($event.target as HTMLInputElement).value)" />
-              </label>
-              <label class="field">
-                <span>Scale</span>
-                <input type="number" min="0" :value="property.scale ?? ''" :disabled="!canEdit" placeholder="0"
-                  :class="{ invalid: issue(`${memberPath}.scale`) }" @input="property.scale = num(($event.target as HTMLInputElement).value)" />
-              </label>
+            <UFormField v-if="property.type === 'String'" label="Max length" :error="issue(`${memberPath}.maxLength`)">
+              <UInput type="number" min="1" :model-value="property.maxLength ?? undefined" :disabled="!canEdit" placeholder="Unlimited" class="w-full"
+                @update:model-value="v => property!.maxLength = num(String(v))" />
+            </UFormField>
+            <div v-if="property.type === 'Decimal'" class="grid grid-cols-2 gap-3">
+              <UFormField label="Precision" :error="issue(`${memberPath}.precision`)">
+                <UInput type="number" min="1" max="38" :model-value="property.precision ?? undefined" :disabled="!canEdit" placeholder="Provider default" class="w-full"
+                  @update:model-value="v => property!.precision = num(String(v))" />
+              </UFormField>
+              <UFormField label="Scale" :error="issue(`${memberPath}.scale`)">
+                <UInput type="number" min="0" :model-value="property.scale ?? undefined" :disabled="!canEdit" placeholder="0" class="w-full"
+                  @update:model-value="v => property!.scale = num(String(v))" />
+              </UFormField>
+              <p class="col-span-2 text-xs text-muted">Precision is the total digits; scale the digits after the point. 18 and 2 fit money.</p>
             </div>
-            <div v-if="property.type === 'Decimal'" class="hint">Precision is the total digits; scale the digits after the point. 18 and 2 fit money.</div>
-            <label class="field">
-              <span>Default value</span>
-              <input :value="property.default ?? ''" :disabled="!canEdit" placeholder="None" :class="{ invalid: property.default && !checkValue(property, property.default, true).ok }"
-                @input="property.default = text(($event.target as HTMLInputElement).value)" />
-              <div class="hint" :class="{ bad: property.default && !checkValue(property, property.default, true).ok }">
-                {{ issue(`${memberPath}.default`) ?? (property.default ? checkValue(property, property.default, true).message : 'Stored by the database when a new record has no value.') }}
-              </div>
-            </label>
-            <label class="field"><span>Label</span><input :value="property.label ?? ''" :disabled="!canEdit" placeholder="Shown in forms and tables" @input="property.label = text(($event.target as HTMLInputElement).value)" /></label>
-            <label class="field"><span>Description</span><textarea class="plain" :value="property.description ?? ''" :disabled="!canEdit" rows="2" @input="property.description = text(($event.target as HTMLTextAreaElement).value)" /></label>
-            <label class="field">
-              <span>Display format</span>
-              <select :value="property.format ?? ''" :disabled="!canEdit" @change="property.format = text(($event.target as HTMLSelectElement).value)">
-                <option value="">Default</option>
-                <option v-for="f in formats" :key="f" :value="f">{{ f }}</option>
-              </select>
-            </label>
-            <div class="row">
-              <label class="row inline"><input v-model="property.unique" type="checkbox" class="check" :disabled="!canEdit" /> Unique</label>
-              <label class="row inline"><input v-model="property.indexed" type="checkbox" class="check" :disabled="!canEdit || property.unique" /> Indexed</label>
+            <UFormField label="Default value"
+              :error="issue(`${memberPath}.default`) ?? (property.default && !checkValue(property, property.default, true).ok ? checkValue(property, property.default, true).message : undefined)"
+              :help="property.default ? checkValue(property, property.default, true).message : 'Stored by the database when a new record has no value.'">
+              <UInput :model-value="property.default ?? ''" :disabled="!canEdit" placeholder="None" class="w-full"
+                @update:model-value="v => property!.default = text(String(v))" />
+            </UFormField>
+            <UFormField label="Label">
+              <UInput :model-value="property.label ?? ''" :disabled="!canEdit" placeholder="Shown in forms and tables" class="w-full"
+                @update:model-value="v => property!.label = text(String(v))" />
+            </UFormField>
+            <UFormField label="Description">
+              <UTextarea :model-value="property.description ?? ''" :disabled="!canEdit" :rows="2" autoresize class="w-full"
+                @update:model-value="v => property!.description = text(String(v))" />
+            </UFormField>
+            <UFormField label="Display format">
+              <USelect :model-value="property.format ?? 'default'" :items="formatItems" :disabled="!canEdit" class="w-full"
+                @update:model-value="property!.format = $event === 'default' ? null : String($event)" />
+            </UFormField>
+            <div class="flex gap-6">
+              <UCheckbox v-model="property.unique" label="Unique" :disabled="!canEdit" />
+              <UCheckbox v-model="property.indexed" label="Indexed" :disabled="!canEdit || property.unique" />
             </div>
           </template>
           <template v-else-if="relation">
-            <label class="field">
-              <span>Name</span>
-              <input v-model="relation.name" :disabled="!canEdit" :class="{ invalid: issue(`${memberPath}.name`) }" />
-              <div class="hint">{{ issue(`${memberPath}.name`) ?? 'A C# property name.' }}</div>
-            </label>
-            <p class="muted">This property links to other records; its settings are on the Relations tab.</p>
+            <UFormField label="Name" :error="issue(`${memberPath}.name`)" :help="issue(`${memberPath}.name`) ? undefined : 'A C# property name.'">
+              <UInput v-model="relation.name" :disabled="!canEdit" class="w-full" />
+            </UFormField>
+            <p class="text-sm text-muted">This property links to other records; its settings are on the Relations tab.</p>
           </template>
-          <div v-if="canEdit" class="row"><button class="btn small danger" type="button" @click="removeMember">Remove property</button></div>
+          <div v-if="canEdit">
+            <UButton size="sm" color="error" variant="ghost" icon="i-lucide-trash-2" @click="removeMember">Remove property</UButton>
+          </div>
         </div>
 
         <!-- Relations -->
-        <div v-else-if="inspectorTab === 'relations'" class="stack pad">
+        <div v-else-if="inspectorTab === 'relations'" class="flex flex-col gap-4 p-4">
           <template v-if="relation">
-            <label class="field">
-              <span>Kind</span>
-              <select v-model="relation.kind" :disabled="!canEdit">
-                <option value="HasOne">Has one (DbHasOne)</option>
-                <option value="HasMany" :disabled="!model.navigations && model.provider !== 'LiteDb'">Has many (DbHasMany)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Target model</span>
-              <select v-model="relation.target" :disabled="!canEdit" :class="{ invalid: issue(`${memberPath}.target`) }">
-                <option v-for="name in allModels" :key="name" :value="name">{{ name }}</option>
-              </select>
-              <div v-if="issue(`${memberPath}.target`)" class="hint bad">{{ issue(`${memberPath}.target`) }}</div>
-            </label>
-            <label class="field">
-              <span>Inverse property</span>
-              <input :value="relation.inverseProperty ?? ''" :disabled="!canEdit" list="inverse-options" placeholder="None (one-sided)"
-                @input="relation.inverseProperty = text(($event.target as HTMLInputElement).value)" />
+            <UFormField label="Kind">
+              <USelect v-model="relation.kind" :disabled="!canEdit" class="w-full" :items="[
+                { label: 'Has one (DbHasOne)', value: 'HasOne' },
+                { label: 'Has many (DbHasMany)', value: 'HasMany', disabled: !model.navigations && model.provider !== 'LiteDb' }
+              ]" />
+            </UFormField>
+            <UFormField label="Target model" :error="issue(`${memberPath}.target`)">
+              <USelect v-model="relation.target" :items="allModels" :disabled="!canEdit" class="w-full" />
+            </UFormField>
+            <UFormField label="Inverse property" :help="`The property on ${relation.target || 'the target'} that points back here (InverseProperty).`">
+              <UInput :model-value="relation.inverseProperty ?? ''" :disabled="!canEdit" list="inverse-options" placeholder="None (one-sided)" class="w-full"
+                @update:model-value="v => relation!.inverseProperty = text(String(v))" />
               <datalist id="inverse-options"><option v-for="n in targetRelations" :key="n" :value="n" /></datalist>
-              <div class="hint">The property on {{ relation.target || 'the target' }} that points back here (InverseProperty).</div>
-            </label>
-            <label class="field">
-              <span>Inverse relation</span>
-              <select :value="relation.inverseRelation ?? ''" :disabled="!canEdit"
-                @change="relation.inverseRelation = (text(($event.target as HTMLSelectElement).value) as RelationModel['inverseRelation'])">
-                <option value="">Automatic</option>
-                <option value="ToOne">To one: the target points back to one</option>
-                <option value="ToMany">To many: the target has a list back</option>
-                <option value="SingleSided">Single-sided: no way back</option>
-              </select>
-              <div class="hint">InverseRelation. Automatic: single-sided without an inverse property, otherwise the opposite of the kind.</div>
-            </label>
-            <label v-if="relation.kind === 'HasMany'" class="row inline">
-              <input v-model="relation.storeAsCollection" type="checkbox" class="check" :disabled="!canEdit" />
-              Store as collection (inline with the record, not as linked rows)
-            </label>
-            <div v-if="canEdit" class="row"><button class="btn small" type="button" @click="convertToValue">Make it a value property</button></div>
+            </UFormField>
+            <UFormField label="Inverse relation" help="InverseRelation. Automatic: single-sided without an inverse property, otherwise the opposite of the kind.">
+              <USelect :model-value="relation.inverseRelation ?? 'auto'" :items="inverseItems" :disabled="!canEdit" class="w-full"
+                @update:model-value="relation!.inverseRelation = $event === 'auto' ? null : $event as RelationModel['inverseRelation']" />
+            </UFormField>
+            <UCheckbox v-if="relation.kind === 'HasMany'" v-model="relation.storeAsCollection" :disabled="!canEdit"
+              label="Store as collection" description="Inline with the record, not as linked rows." />
+            <div v-if="canEdit">
+              <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-arrow-left-right" @click="convertToValue">Make it a value property</UButton>
+            </div>
           </template>
           <template v-else>
-            <p class="muted">{{ property?.name }} holds a value. A relation links this model to other records instead.</p>
-            <p v-if="!model.references" class="muted">{{ model.provider }} can't store relations between records.</p>
-            <div v-else-if="canEdit"><button class="btn small" type="button" @click="convertToRelation">Make it a relation</button></div>
+            <p class="text-sm text-muted">{{ property?.name }} holds a value. A relation links this model to other records instead.</p>
+            <p v-if="!model.references" class="text-sm text-muted">{{ model.provider }} can't store relations between records.</p>
+            <div v-else-if="canEdit">
+              <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-link-2" @click="convertToRelation">Make it a relation</UButton>
+            </div>
           </template>
         </div>
 
         <!-- Conversions -->
-        <div v-else class="stack pad">
-          <p class="muted">Coming later: how incoming data is transformed before it's stored, such as trimming text, parsing dates in a given format, or mapping codes to values.</p>
+        <div v-else class="p-4">
+          <p class="text-sm text-muted">Coming later: how incoming data is transformed before it's stored, such as trimming text, parsing dates in a given format, or mapping codes to values.</p>
         </div>
       </aside>
     </div>
 
-    <dialog ref="reviewDialog" aria-labelledby="review-title" class="wide">
-      <form class="stack" @submit.prevent="save">
-        <h2 id="review-title">Review changes</h2>
-        <p v-if="!changes.length" class="muted">No changes to existing models. Saving regenerates the code.</p>
-        <ul v-else class="changes">
-          <li v-for="(c, i) in changes" :key="i">
-            <span class="badge" :class="riskClass[c.risk]">{{ c.risk }}</span>
-            <strong>{{ c.target }}</strong>: {{ c.description }}
-          </li>
-        </ul>
-        <label v-if="needsConfirmation" class="row inline alert warning">
-          <input v-model="acknowledged" type="checkbox" class="check" /> I understand these changes affect existing data.
-        </label>
-        <label class="field"><span>Commit message (optional)</span><input v-model="message" placeholder="Describes the change in the project's history" /></label>
-        <div class="row">
-          <button class="btn primary" type="submit" :disabled="busy || (needsConfirmation && !acknowledged)">Save, build and migrate</button>
-          <button class="btn" type="button" @click="reviewDialog?.close()">Cancel</button>
+    <UModal v-model:open="reviewOpen" title="Review changes" :ui="{ content: 'sm:max-w-2xl' }">
+      <template #body>
+        <form id="review-form" class="flex flex-col gap-4" @submit.prevent="save">
+          <p v-if="!changes.length" class="text-sm text-muted">No changes to existing models. Saving regenerates the code.</p>
+          <ul v-else class="flex max-h-80 flex-col gap-2 overflow-auto text-sm">
+            <li v-for="(c, i) in changes" :key="i" class="flex items-baseline gap-2">
+              <UBadge :color="riskColor[c.risk]" variant="subtle" size="sm" class="shrink-0">{{ c.risk }}</UBadge>
+              <span><strong class="text-highlighted">{{ c.target }}</strong>: {{ c.description }}</span>
+            </li>
+          </ul>
+          <UAlert v-if="needsConfirmation" color="warning" variant="subtle" icon="i-lucide-triangle-alert">
+            <template #title>
+              <UCheckbox v-model="acknowledged" label="I understand these changes affect existing data." />
+            </template>
+          </UAlert>
+          <UFormField label="Commit message" hint="Optional">
+            <UInput v-model="message" placeholder="Describes the change in the project's history" class="w-full" />
+          </UFormField>
+        </form>
+      </template>
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton color="neutral" variant="outline" @click="reviewOpen = false">Cancel</UButton>
+          <UButton type="submit" form="review-form" :loading="busy" :disabled="needsConfirmation && !acknowledged">Save, build and migrate</UButton>
         </div>
-      </form>
-    </dialog>
+      </template>
+    </UModal>
 
-    <dialog ref="buildDialog" aria-labelledby="build-title" class="wide" @close="runDone && (runId = null)">
-      <div class="stack build">
-        <h2 id="build-title" class="sr-only">Build</h2>
+    <UModal v-model:open="buildOpen" title="Build" :ui="{ content: 'sm:max-w-2xl' }">
+      <template #body>
         <BuildLog v-if="runId" :project-id="projectId" :run-id="runId" @finished="finished" />
-        <div class="row end">
-          <button class="btn" type="button" @click="closeBuild">{{ runDone ? 'Close' : 'Hide (keeps running)' }}</button>
+      </template>
+      <template #footer>
+        <div class="flex w-full justify-end">
+          <UButton color="neutral" variant="outline" @click="buildOpen = false">{{ runDone ? 'Close' : 'Hide (keeps running)' }}</UButton>
         </div>
-      </div>
-    </dialog>
+      </template>
+    </UModal>
   </div>
 </template>
 
 <style scoped>
-.designer-wrap { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.designer { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; }
-.designer.inspecting { grid-template-columns: 260px minmax(0, 1fr) 360px; }
-.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: auto; min-height: 0; }
-.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface); z-index: 1; }
-.panel-head h2 { margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pad { padding: 16px; }
-.status { margin-right: 4px; }
+@reference "../assets/main.css";
 
-/* Tree */
-.nodes, .nodes ul { list-style: none; margin: 0; padding: 0; }
-.nodes { padding: 8px; }
-.nodes ul { padding-left: 14px; }
-.node { display: flex; align-items: center; gap: 2px; width: 100%; border-radius: 6px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
-.node:hover { background: var(--surface-2); }
-.node.active { background: var(--primary-soft); color: var(--primary); }
-.node.invalid, .node.invalid .label { color: var(--danger); }
-.node .label { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 5px 6px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.node.category .label { font-weight: 600; }
-.twisty { border: 0; background: none; color: var(--text-muted); padding: 2px; cursor: pointer; display: inline-flex; border-radius: 4px; }
-.twisty :deep(svg) { width: 14px; height: 14px; transition: transform 0.12s; }
-.twisty.open :deep(svg) { transform: rotate(90deg); }
-.node.member { justify-content: space-between; gap: 8px; padding: 4px 8px 4px 24px; cursor: pointer; font-size: 13px; }
-.node.member span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.node .type { color: var(--text-muted); font-size: 11px; font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
-.node.active .type { color: inherit; }
-.node.add { padding: 4px 8px 4px 24px; color: var(--text-muted); font-size: 13px; cursor: pointer; }
+.panel { @apply min-h-0 overflow-auto rounded-xl bg-(--gears-card) ring ring-default shadow-xs; }
+.panel-head { @apply sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-default bg-(--gears-card) px-4 py-3; }
 
-/* Main */
-.main { display: flex; flex-direction: column; }
-.model-form { display: flex; flex-direction: column; min-height: 0; }
-.model-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; border-bottom: 1px solid var(--border); }
-.rows { display: flex; flex-direction: column; }
+.node { @apply flex w-full items-center gap-1 rounded-md text-left text-default hover:bg-elevated; }
+.node.active { @apply bg-primary/10 text-primary; }
+.node.invalid, .node.invalid .label { @apply text-error; }
+.node .label { @apply min-w-0 flex-1 cursor-pointer truncate px-1.5 py-1.5 text-left; }
+.twisty { @apply inline-flex cursor-pointer rounded p-0.5 text-muted; }
+.node.member { @apply cursor-pointer justify-between gap-2 py-1 ps-9 pe-2 text-[13px]; }
+.type { @apply font-mono text-[11px] whitespace-nowrap text-muted; }
+.node.active .type { @apply text-primary; }
+
 .form-row {
-  display: grid; grid-template-columns: minmax(180px, 2fr) minmax(0, 3fr); gap: 16px; align-items: start;
-  padding: 12px 16px; border-bottom: 1px solid var(--border); cursor: pointer; border-left: 3px solid transparent;
+  @apply grid cursor-pointer grid-cols-1 items-start gap-2 border-b border-s-[3px] border-default border-s-transparent px-5 py-3 hover:bg-elevated/50
+    sm:grid-cols-[minmax(11rem,2fr)_minmax(0,3fr)] sm:gap-4;
 }
-.form-row:hover { background: var(--surface-2); }
-.form-row.selected { background: var(--primary-soft); border-left-color: var(--primary); }
-.form-row.invalid { border-left-color: var(--danger); }
-.row-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 6px; }
-.row-label strong { overflow: hidden; text-overflow: ellipsis; }
-.req { color: var(--danger); margin-left: 2px; }
-.caption { font-size: 12px; color: var(--text-muted); font-family: ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; }
-.row-input { min-width: 0; }
-.relation-preview { display: flex; align-items: center; gap: 8px; padding-top: 6px; color: var(--text-muted); }
-.hint.bad { color: var(--danger); }
-.add-bar { border-top: 1px solid var(--border); position: sticky; bottom: 0; background: var(--surface); margin-top: auto; }
-.push { margin-left: auto; }
-.model-list { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
-.model-card { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
-.model-card:hover { border-color: var(--primary); }
-
-/* Inspector */
-.inspector .tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--border); }
-.inspector .tab { border: 0; background: none; color: var(--text-muted); font: inherit; font-weight: 500; padding: 8px 10px; cursor: pointer; }
-.inspector .tab.active { color: var(--primary); box-shadow: inset 0 -2px 0 var(--primary); }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-textarea.plain { font: inherit; font-size: 14px; min-height: 60px; }
-
-input.invalid, select.invalid { border-color: var(--danger); }
-.check { width: auto; }
-.inline { gap: 8px; }
-.issues ul { margin: 6px 0 0; padding-left: 18px; }
-.changes { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; max-height: 320px; overflow: auto; }
-dialog.wide { width: min(680px, calc(100vw - 32px)); }
-.build { padding: 20px; }
-.end { justify-content: flex-end; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-
-@media (max-width: 1100px) {
-  .designer.inspecting { grid-template-columns: 220px minmax(0, 1fr); }
-  .designer.inspecting .inspector { grid-column: 1 / -1; max-height: 50vh; }
-}
-@media (max-width: 760px) {
-  .designer, .designer.inspecting { grid-template-columns: 1fr; }
-  .tree { max-height: 240px; }
-  .model-head, .form-row { grid-template-columns: 1fr; }
-}
+.form-row.selected { @apply border-s-primary bg-primary/5; }
+.form-row.invalid { @apply border-s-error; }
 </style>

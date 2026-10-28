@@ -31,33 +31,3 @@ export async function signOut(): Promise<void> {
   session.user = null
   session.license = null
 }
-
-type Theme = 'system' | 'light' | 'dark'
-
-function readTheme(): Theme {
-  try {
-    const value = localStorage.getItem('gears.theme')
-    return value === 'light' || value === 'dark' ? value : 'system'
-  } catch {
-    return 'system'
-  }
-}
-
-export const preferences = reactive({ theme: readTheme(), collapsed: readCollapsed() })
-
-/** Cycles system → light → dark and applies it. */
-export function cycleTheme(): void {
-  preferences.theme = preferences.theme === 'system' ? 'light' : preferences.theme === 'light' ? 'dark' : 'system'
-  if (preferences.theme === 'system') delete document.documentElement.dataset.theme
-  else document.documentElement.dataset.theme = preferences.theme
-  try { localStorage.setItem('gears.theme', preferences.theme) } catch {}
-}
-
-function readCollapsed(): boolean {
-  try { return localStorage.getItem('gears.sidebar') === 'collapsed' } catch { return false }
-}
-
-export function toggleSidebar(): void {
-  preferences.collapsed = !preferences.collapsed
-  try { localStorage.setItem('gears.sidebar', preferences.collapsed ? 'collapsed' : 'expanded') } catch {}
-}
