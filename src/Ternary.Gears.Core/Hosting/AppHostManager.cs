@@ -1,0 +1,549 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Ternary.Data;
+using Ternary.Gears.Records;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Hosting;
+
+/// <summary>Where an environment's app stands.</summary>
+public enum AppStatus
+{
+    /// <summary>Not running.</summary>
+    Stopped,
+    /// <summary>Building and starting.</summary>
+    Starting,
+    /// <summary>Answering requests through the proxy.</summary>
+    Running,
+    /// <summary>The start failed, or the app stopped on its own.</summary>
+    Failed
+}
+
+/// <summary>A line the app wrote. <paramref name="Id"/>s increase, so a viewer asks for those after the last it has.</summary>
+public sealed record AppLogLine(long Id, DateTime Time, bool Error, string Text);
+
+/// <summary>An environment's app, as the Studio shows it.</summary>
+/// <param name="Kind">The environment.</param>
+/// <param name="Status">Where it stands.</param>
+/// <param name="Commit">The commit it runs (or was starting).</param>
+/// <param name="Started">When it started answering.</param>
+/// <param name="Message">Why it failed, if it did.</param>
+public sealed record AppInfo(EnvironmentKind Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message);
+
+/// <summary>Where the proxy sends a running app's requests, and the key the app wants on them.</summary>
+public sealed record AppTarget(Uri Address, string Key);
+
+/// <summary>
+/// Runs each environment's app (the generated API host) as a child process on a local port
+/// (D5). A start is a build run: it checks the environment's commit out (Development runs the
+/// working copy), builds it, copies the API host's output under <see cref="WorkspaceOptions.HostsPath"/>
+/// and runs the copy, so later builds aren't blocked by the running app. The app only answers
+/// requests that carry its host key (<c>GearsHost.cs</c>), which only the proxy adds.
+/// </summary>
+/// <remarks>
+/// Apps that were started stay wanted: when their environment gets a new commit they restart on
+/// it, and when Gears restarts they're started again (<see cref="ResumeAsync"/>).
+/// </remarks>
+public sealed class AppHostManager : IDisposable
+{
+    /// <summary>The header the app checks (<c>GearsHost.KeyHeader</c> in the template).</summary>
+    public const string KeyHeader = "X-Gears-Host-Key";
+
+    private const int LogCapacity = 2000;
+    private static readonly HttpClient Probe = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
+
+    private readonly ConcurrentDictionary<(Key Project, EnvironmentKind Kind), AppHost> _hosts = new();
+    private readonly ProjectWorkspace _workspace;
+    private readonly EnvironmentService _environments;
+    private readonly BuildQueue _queue;
+    private readonly IDataSourceProvider<IGearsRecord, Key> _db;
+    private readonly WorkspaceOptions _options;
+    private readonly ILogger<AppHostManager> _logger;
+
+    /// <summary>Creates the manager; it restarts wanted apps when their environment is updated.</summary>
+    public AppHostManager(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue,
+        IDataSourceProvider<IGearsRecord, Key> db, IOptions<WorkspaceOptions> options, ILogger<AppHostManager> logger)
+    {
+        _workspace = workspace;
+        _environments = environments;
+        _queue = queue;
+        _db = db;
+        _options = options.Value;
+        _logger = logger;
+        _environments.Applied += OnApplied;
+    }
+
+    /// <summary>The app's status.</summary>
+    public AppInfo Info(GearsProject project, EnvironmentKind kind)
+        => Find(project, kind)?.Info(kind) ?? new AppInfo(kind, AppStatus.Stopped, null, null, null);
+
+    /// <summary>The app's output after line <paramref name="after"/> (the last <c>2000</c> lines are kept).</summary>
+    public IReadOnlyList<AppLogLine> Logs(GearsProject project, EnvironmentKind kind, long after = 0)
+        => Find(project, kind)?.Lines(after) ?? [];
+
+    /// <summary>Where to send the app's requests, or <see langword="null"/> when it isn't running.</summary>
+    public AppTarget? Target(GearsProject project, EnvironmentKind kind)
+        => Find(project, kind) is { Status: AppStatus.Running, Address: { } address } host ? new AppTarget(address, host.Key) : null;
+
+    /// <summary>Whether the app is wanted: started and not stopped since.</summary>
+    public bool IsWanted(GearsProject project, EnvironmentKind kind) => Wanted(project, kind) is not null;
+
+    /// <summary>
+    /// Starts (or restarts) the environment's app on its commit, as a build run.
+    /// </summary>
+    /// <param name="project">The project.</param>
+    /// <param name="user">Who starts it.</param>
+    /// <param name="kind">The environment.</param>
+    /// <param name="wait">How long to wait for a running build; by default, refuse when one is running.</param>
+    /// <exception cref="GearsException">Nothing is deployed, the database isn't configured, or a build is running.</exception>
+    public async Task<BuildRun> StartAsync(GearsProject project, GearsUser user, EnvironmentKind kind, TimeSpan? wait = null)
+    {
+        var info = _environments.Info(project, kind);
+        if (info.AppliedCommit is null)
+            throw new GearsException(GearsError.Conflict, kind == EnvironmentKind.Development
+                ? "Save the model first: Development runs once its database has been updated."
+                : $"{kind} has nothing deployed yet. Promote to it first.");
+        var connection = _environments.ConnectionString(project, kind)
+            ?? throw new GearsException(GearsError.Validation, $"The {kind} database isn't configured. An owner can set its connection on the Environments page.");
+        var projectLock = await _queue.LockAsync(project, wait);
+        try
+        {
+            return _queue.Start(project, user, $"Start the {kind} app", projectLock,
+                context => RunAsync(project, user, kind, info.AppliedCommit, connection, context));
+        }
+        catch
+        {
+            projectLock.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Stops the app; it stays stopped (also across Gears restarts) until it's started again.</summary>
+    /// <exception cref="GearsException">A build is running for the project.</exception>
+    public async Task StopAsync(GearsProject project, EnvironmentKind kind)
+    {
+        using var _ = await _queue.LockAsync(project);
+        Forget(project, kind);
+        Find(project, kind)?.Kill("Stopped.");
+    }
+
+    /// <summary>Stops a deleted project's apps and removes their files.</summary>
+    public void Remove(GearsProject project)
+    {
+        foreach (var kind in Enum.GetValues<EnvironmentKind>())
+            if (_hosts.TryRemove((project.Id, kind), out var host))
+                host.Kill("The project was deleted.");
+        TryDelete(Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug)));
+    }
+
+    /// <summary>Starts the apps that were running when Gears last stopped.</summary>
+    public async Task ResumeAsync(CancellationToken token = default)
+    {
+        var projects = _db.Find<GearsProject>(q => q.ToList()).ToList();
+        var users = _db.Find<GearsUser>(q => q.ToList()).ToDictionary(u => u.Id.ToString());
+        foreach (var project in projects)
+            foreach (var kind in Enum.GetValues<EnvironmentKind>())
+            {
+                if (token.IsCancellationRequested || Wanted(project, kind) is not { } userId || !users.TryGetValue(userId, out var user))
+                    continue;
+                try
+                {
+                    await StartAsync(project, user, kind, TimeSpan.FromMinutes(10));
+                }
+                catch (GearsException ex)
+                {
+                    _logger.LogWarning("The {Environment} app of {Project} wasn't started again: {Reason}", kind, project.Slug, ex.Message);
+                }
+            }
+    }
+
+    /// <summary>Stops every app (Gears is shutting down); wanted apps start again with Gears.</summary>
+    public void Dispose()
+    {
+        _environments.Applied -= OnApplied;
+        foreach (var host in _hosts.Values)
+            host.Kill("Gears stopped.");
+    }
+
+    private async Task<BuildOutcome> RunAsync(GearsProject project, GearsUser user, EnvironmentKind kind, string applied, string connection, BuildContext context)
+    {
+        var host = _hosts.GetOrAdd((project.Id, kind), _ => new AppHost());
+        host.Kill(null);
+        host.Begin(applied);
+        try
+        {
+            string folder;
+            string commit;
+            if (kind == EnvironmentKind.Development)
+            {
+                folder = _workspace.Root(project);
+                commit = await _workspace.HeadAsync(project, context.Token);
+            }
+            else
+            {
+                context.Log($"Checking out {Short(applied)} for {kind}.");
+                folder = await _workspace.CheckoutAsync(project, kind, applied, context.Log, context.Token);
+                commit = applied;
+            }
+            host.Commit = commit;
+
+            var api = Path.Combine(folder, "src", $"{project.RootNamespace}.Api");
+            if (!File.Exists(Path.Combine(api, "GearsHost.cs")))
+                return host.Fail(context, kind == EnvironmentKind.Development
+                    ? "This project is older than app hosting. Run Update database on Development (it adds GearsHost.cs), then start the app."
+                    : $"This commit is older than app hosting. Run Update database on Development (it adds GearsHost.cs), then promote it to {kind}.");
+
+            context.Log("Building.");
+            if (!(await _workspace.BuildAsync(project, folder, context.Log, context.Token)).Succeeded)
+                return host.Fail(context, "The build failed.");
+            var dll = $"{project.RootNamespace}.Api.dll";
+            var output = new DirectoryInfo(Path.Combine(api, "bin")).EnumerateFiles(dll, SearchOption.AllDirectories)
+                .Where(f => f.Directory?.Name is not ("ref" or "refint"))
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .FirstOrDefault();
+            if (output is null)
+                return host.Fail(context, $"The build didn't produce {dll}.");
+
+            var hosts = Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug, kind.ToString().ToLowerInvariant()));
+            var copy = Path.Combine(hosts, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}");
+            CopyFolder(output.Directory!.FullName, copy);
+
+            var port = FreePort();
+            var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+            context.Log($"Starting the {kind} app on {Short(commit)}.");
+            host.Launch(StartInfo(project, kind, Path.Combine(copy, dll), copy, port, key, connection), new Uri($"http://127.0.0.1:{port}/"), key, context.Log);
+
+            if (await WaitUntilReadyAsync(host, context) is { } problem)
+                return host.Fail(context, problem);
+            host.Ready();
+            Remember(project, kind, user);
+            context.Log($"  The {kind} app is running.");
+            foreach (var old in Directory.EnumerateDirectories(hosts).Where(d => !string.Equals(d, copy, StringComparison.OrdinalIgnoreCase)))
+                TryDelete(old);
+            return new BuildOutcome(BuildStatus.Succeeded, commit);
+        }
+        catch (OperationCanceledException)
+        {
+            host.Kill("Gears stopped.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (ex is not GearsException)
+                _logger.LogError(ex, "The {Environment} app of {Project} couldn't start.", kind, project.Slug);
+            return host.Fail(context, ex is GearsException ? ex.Message : $"The app couldn't start: {ex.Message}");
+        }
+    }
+
+    private ProcessStartInfo StartInfo(GearsProject project, EnvironmentKind kind, string dll, string folder, int port, string key, string connection)
+    {
+        var start = new ProcessStartInfo(_options.Dotnet)
+        {
+            WorkingDirectory = folder,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        start.ArgumentList.Add(dll);
+        // Gears' own settings must not leak into the app.
+        foreach (var name in start.Environment.Keys.Where(k =>
+            k.StartsWith("ASPNETCORE_", StringComparison.OrdinalIgnoreCase)
+            || k.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase)
+            || k.StartsWith("Gears__", StringComparison.OrdinalIgnoreCase)
+            || k.StartsWith("TernaryData__", StringComparison.OrdinalIgnoreCase)).ToList())
+            start.Environment.Remove(name);
+        start.Environment["DOTNET_NOLOGO"] = "1";
+        start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+        start.Environment["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}";
+        start.Environment["ASPNETCORE_ENVIRONMENT"] = kind.ToString();
+        start.Environment["TernaryData__DataSources__Database__Provider"] = project.Provider.ToString();
+        start.Environment["TernaryData__DataSources__Database__ConnectionString"] = connection;
+        start.Environment["Gears__HostKey"] = key;
+        return start;
+    }
+
+    /// <summary>
+    /// Waits until the app answers. A request without the key must be refused (403), which also
+    /// proves the app checks it. Returns why it isn't ready, or <see langword="null"/>.
+    /// </summary>
+    private async Task<string?> WaitUntilReadyAsync(AppHost host, BuildContext context)
+    {
+        var deadline = DateTime.UtcNow + _options.AppStartTimeout;
+        while (true)
+        {
+            if (host.ExitCode is { } code)
+                return $"The app stopped while starting (exit code {code}). Its output is above.";
+            try
+            {
+                using var response = await Probe.GetAsync(host.Address, context.Token);
+                return response.StatusCode == HttpStatusCode.Forbidden
+                    ? null
+                    : $"The app answered without its Gears host key ({(int)response.StatusCode}), so it isn't protected. Check that GearsHost.cs is in the API project.";
+            }
+            catch (HttpRequestException)
+            {
+                // Not listening yet.
+            }
+            catch (TaskCanceledException) when (!context.Token.IsCancellationRequested)
+            {
+                // The probe timed out.
+            }
+            if (DateTime.UtcNow > deadline)
+                return $"The app didn't answer within {_options.AppStartTimeout.TotalSeconds:0} seconds.";
+            await Task.Delay(250, context.Token);
+        }
+    }
+
+    /// <summary>A new commit reached the environment: a wanted app restarts on it, once the current run ends.</summary>
+    private void OnApplied(GearsProject project, EnvironmentKind kind)
+    {
+        if (Wanted(project, kind) is not { } userId)
+            return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                // Views are read by the runtime, not the app: a running app keeps going past them.
+                if (Find(project, kind) is { Status: AppStatus.Running, Commit: { } running } host
+                    && _environments.Info(project, kind).AppliedCommit is { } applied
+                    && (await _workspace.ChangedFilesAsync(project, running, applied)).All(f => f.StartsWith(Views.ViewRules.Folder + "/", StringComparison.Ordinal)))
+                {
+                    host.Commit = applied;
+                    return;
+                }
+                var user = _db.Find<GearsUser>(q => q.ToList()).FirstOrDefault(u => u.Id.ToString() == userId);
+                if (user is not null)
+                    await StartAsync(project, user, kind, TimeSpan.FromMinutes(10));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "The {Environment} app of {Project} didn't restart on the new commit.", kind, project.Slug);
+            }
+        });
+    }
+
+    private AppHost? Find(GearsProject project, EnvironmentKind kind) => _hosts.GetValueOrDefault((project.Id, kind));
+
+    // Whether an app is wanted is kept next to its copies (app.json), so it survives restarts
+    // without a Gears database change.
+    private string WantedFile(GearsProject project, EnvironmentKind kind)
+        => Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug, kind.ToString().ToLowerInvariant(), "app.json"));
+
+    private string? Wanted(GearsProject project, EnvironmentKind kind)
+    {
+        try
+        {
+            var file = WantedFile(project, kind);
+            return File.Exists(file) ? JsonSerializer.Deserialize<WantedApp>(File.ReadAllText(file))?.UserId : null;
+        }
+        catch (Exception e) when (e is IOException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private void Remember(GearsProject project, EnvironmentKind kind, GearsUser user)
+    {
+        var file = WantedFile(project, kind);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, JsonSerializer.Serialize(new WantedApp(user.Id.ToString())));
+    }
+
+    private void Forget(GearsProject project, EnvironmentKind kind)
+    {
+        var file = WantedFile(project, kind);
+        if (File.Exists(file))
+            File.Delete(file);
+    }
+
+    private sealed record WantedApp(string UserId);
+
+    private static int FreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private static void CopyFolder(string from, string to)
+    {
+        foreach (var dir in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories))
+            Directory.CreateDirectory(Path.Combine(to, Path.GetRelativePath(from, dir)));
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+            File.Copy(file, Path.Combine(to, Path.GetRelativePath(from, file)), overwrite: true);
+    }
+
+    private static void TryDelete(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Still in use (an app that hasn't exited yet); the next start cleans it up.
+        }
+    }
+
+    private static string Short(string? commit) => commit is null ? "nothing" : commit[..Math.Min(7, commit.Length)];
+
+    /// <summary>One environment's app process and its recent output.</summary>
+    private sealed class AppHost
+    {
+        private readonly Lock _sync = new();
+        private readonly Queue<AppLogLine> _lines = new();
+        private long _next = 1;
+        private Process? _process;
+        private Action<string>? _echo;
+
+        public AppStatus Status { get; private set; }
+        public string? Commit { get; set; }
+        public DateTime? Started { get; private set; }
+        public string? Message { get; private set; }
+        public Uri? Address { get; private set; }
+        public string Key { get; private set; } = string.Empty;
+        public int? ExitCode { get; private set; }
+
+        public AppInfo Info(EnvironmentKind kind) => new(kind, Status, Commit, Started, Message);
+
+        public IReadOnlyList<AppLogLine> Lines(long after)
+        {
+            lock (_sync)
+                return [.. _lines.Where(l => l.Id > after)];
+        }
+
+        public void Begin(string commit)
+        {
+            Status = AppStatus.Starting;
+            Commit = commit;
+            Started = null;
+            Message = null;
+            ExitCode = null;
+            Append($"--- Starting on {Short(commit)} ---", false);
+        }
+
+        public void Launch(ProcessStartInfo start, Uri address, string key, Action<string> echo)
+        {
+            var process = new Process { StartInfo = start, EnableRaisingEvents = true };
+            process.OutputDataReceived += (_, e) => { if (e.Data is not null) Append(e.Data, false); };
+            process.ErrorDataReceived += (_, e) => { if (e.Data is not null) Append(e.Data, true); };
+            process.Exited += (_, _) => Exited(process);
+            lock (_sync)
+            {
+                _process = process;
+                _echo = echo;
+                Address = address;
+                Key = key;
+            }
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+        }
+
+        public void Ready()
+        {
+            lock (_sync)
+            {
+                _echo = null;
+                Status = AppStatus.Running;
+                Started = DateTime.UtcNow;
+            }
+        }
+
+        public BuildOutcome Fail(BuildContext context, string message)
+        {
+            Kill(null);
+            Status = AppStatus.Failed;
+            Message = message;
+            Append(message, true);
+            context.Log(message);
+            return new BuildOutcome(BuildStatus.Failed);
+        }
+
+        /// <summary>Ends the process, if any; <paramref name="reason"/> goes to the log.</summary>
+        public void Kill(string? reason)
+        {
+            Process? process;
+            lock (_sync)
+            {
+                process = _process;
+                _process = null;
+                _echo = null;
+                Address = null;
+                Status = AppStatus.Stopped;
+                Started = null;
+            }
+            if (process is null)
+                return;
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    process.WaitForExit(10_000);
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // It had already exited.
+            }
+            finally
+            {
+                process.Dispose();
+            }
+            if (reason is not null)
+                Append($"--- {reason} ---", false);
+        }
+
+        private void Exited(Process process)
+        {
+            int code;
+            try
+            {
+                code = process.ExitCode;
+            }
+            catch (InvalidOperationException)
+            {
+                return;
+            }
+            lock (_sync)
+            {
+                // A process that was stopped on purpose (or replaced) isn't news.
+                if (!ReferenceEquals(process, _process))
+                    return;
+                ExitCode = code;
+                _process = null;
+                Address = null;
+                if (Status == AppStatus.Running)
+                {
+                    Status = AppStatus.Failed;
+                    Message = $"The app stopped on its own (exit code {code}).";
+                }
+            }
+            if (Message is not null && Status == AppStatus.Failed)
+                Append($"--- {Message} ---", true);
+        }
+
+        private void Append(string text, bool error)
+        {
+            Action<string>? echo;
+            lock (_sync)
+            {
+                _lines.Enqueue(new AppLogLine(_next++, DateTime.UtcNow, error, text));
+                while (_lines.Count > LogCapacity)
+                    _lines.Dequeue();
+                echo = _echo;
+            }
+            echo?.Invoke(text);
+        }
+    }
+}

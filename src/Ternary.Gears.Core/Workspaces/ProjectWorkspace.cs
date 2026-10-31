@@ -8,7 +8,7 @@ using Ternary.Gears.Records;
 namespace Ternary.Gears.Workspaces;
 
 /// <summary>The result of one <c>gears-db</c> category line.</summary>
-public sealed record DatabaseStep(string Category, string Operation, bool Succeeded, bool Changed);
+public sealed record DatabaseStep(string Category, string Operation, bool Succeeded, bool Changed, string? Message = null, string[]? Pending = null, string? Script = null);
 
 /// <summary>
 /// A project's git repository on the server: the generated solution, <c>.gears/model.json</c>
@@ -16,7 +16,7 @@ public sealed record DatabaseStep(string Category, string Operation, bool Succee
 /// writes generated code, builds, runs database commands in the generated app, and commits.
 /// </summary>
 /// <remarks>Not thread-safe per project: <see cref="BuildQueue"/> runs one job per project at a time.</remarks>
-public sealed class ProjectWorkspace(IOptions<WorkspaceOptions> options)
+public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
 {
     /// <summary>The spec's path in the repository.</summary>
     public const string SpecPath = ".gears/model.json";
@@ -30,7 +30,13 @@ public sealed class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     public string Root(GearsProject project) => Path.GetFullPath(Path.Combine(Options.RepositoriesPath, project.Slug));
 
     /// <summary>The model library's folder.</summary>
-    public string ModelsFolder(GearsProject project) => Path.Combine(Root(project), "src", $"{project.RootNamespace}.Models");
+    public string ModelsFolder(GearsProject project) => ModelsFolder(project, Root(project));
+
+    private static string ModelsFolder(GearsProject project, string root) => Path.Combine(root, "src", $"{project.RootNamespace}.Models");
+
+    /// <summary>Where <paramref name="kind"/>'s checkout of its pinned commit lives (Testing and Production).</summary>
+    public string DeploymentFolder(GearsProject project, EnvironmentKind kind)
+        => Path.GetFullPath(Path.Combine(Options.DeploymentsPath, project.Slug, kind.ToString().ToLowerInvariant()));
 
     /// <summary>The spec's assembly name, matching the model library project.</summary>
     public static string AssemblyName(GearsProject project) => $"{project.RootNamespace}.Models";
@@ -67,11 +73,65 @@ public sealed class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     }
 
     /// <summary>
+    /// Brings the files Gears runs itself up to the current template, so older projects get new
+    /// commands: the API host's <c>GearsDb.cs</c> (which the save, update and promote runs call)
+    /// and <c>GearsHost.cs</c> (which lets only Gears' proxy reach a hosted app). Also adds the
+    /// template's <c>.gitattributes</c> (LF line endings for generated files) when the project has
+    /// none. Returns whether anything changed.
+    /// </summary>
+    public bool RefreshInfrastructure(GearsProject project)
+    {
+        string[] owned = ["GearsDb.cs", "GearsHost.cs"];
+        var api = Path.Combine(Root(project), "src", $"{project.RootNamespace}.Api");
+        var attributes = Path.Combine(Root(project), ".gitattributes");
+        string? Read(string file) => File.Exists(file) ? File.ReadAllText(file) : null;
+        var before = owned.Select(f => Read(Path.Combine(api, f))).ToList();
+        var addAttributes = !File.Exists(attributes);
+        TemplateEngine.Instantiate(Path.Combine(Options.TemplatesPath, "gears-solution"), Root(project), project.RootNamespace,
+            new Dictionary<string, string>(),
+            path => owned.Any(f => path == $"src/GearsApp.Api/{f}") || addAttributes && path == ".gitattributes");
+        return !owned.Select(f => Read(Path.Combine(api, f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
+    }
+
+    /// <summary>
+    /// Moves the project's Ternary.Data packages (in <c>Directory.Packages.props</c>) to the version
+    /// new projects get, so older projects get its features, such as the query route the app
+    /// runtime uses. Returns the new version, or <see langword="null"/> when it was current.
+    /// </summary>
+    public string? UpdatePackages(GearsProject project)
+    {
+        var file = Path.Combine(Root(project), "Directory.Packages.props");
+        if (!File.Exists(file))
+            return null;
+        var version = TernaryDataVersion();
+        var text = File.ReadAllText(file);
+        var updated = TernaryDataPackage().Replace(text, m => $"{m.Groups[1].Value}{version}{m.Groups[2].Value}");
+        if (updated == text)
+            return null;
+        File.WriteAllText(file, updated);
+        return version;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(<PackageVersion\s+Include=""Ternary\.Data\.[^""]+""\s+Version="")[^""]*("")")]
+    private static partial System.Text.RegularExpressions.Regex TernaryDataPackage();
+
+    /// <summary>
     /// Moves a deleted project's repository to <c>.deleted/</c> under the repositories folder, so
     /// it can be recovered and its slug reused.
     /// </summary>
     public void Archive(GearsProject project)
     {
+        // Deployments are checkouts of the repository; they're rebuilt when needed.
+        var deployments = Path.GetFullPath(Path.Combine(Options.DeploymentsPath, project.Slug));
+        try
+        {
+            if (Directory.Exists(deployments))
+                Directory.Delete(deployments, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A file is still in use; the folder is left for an administrator.
+        }
         var root = Root(project);
         if (!Directory.Exists(root))
             return;
@@ -115,30 +175,69 @@ public sealed class ProjectWorkspace(IOptions<WorkspaceOptions> options)
 
     /// <summary><c>dotnet build</c> of the solution.</summary>
     public Task<ProcessResult> BuildAsync(GearsProject project, Action<string>? log, CancellationToken token = default)
-        => DotnetAsync(project, ["build", $"{project.RootNamespace}.slnx", "-nologo", "-v", "quiet", "-clp:NoSummary", "-nodeReuse:false", "-p:UseSharedCompilation=false"], null, log, token);
+        => BuildAsync(project, Root(project), log, token);
+
+    /// <summary><c>dotnet build</c> of the solution checked out in <paramref name="folder"/>.</summary>
+    public Task<ProcessResult> BuildAsync(GearsProject project, string folder, Action<string>? log, CancellationToken token = default)
+        => DotnetAsync(folder, ["build", $"{project.RootNamespace}.slnx", "-nologo", "-v", "quiet", "-clp:NoSummary", "-nodeReuse:false", "-p:UseSharedCompilation=false"], null, log, token);
+
+    /// <summary>
+    /// Checks <paramref name="commit"/> out in <paramref name="kind"/>'s deployment folder: a git
+    /// worktree of the project's repository, detached at the commit. Build output is kept between
+    /// checkouts, so rebuilds are incremental.
+    /// </summary>
+    /// <returns>The folder.</returns>
+    public async Task<string> CheckoutAsync(GearsProject project, EnvironmentKind kind, string commit, Action<string>? log, CancellationToken token = default)
+    {
+        var folder = DeploymentFolder(project, kind);
+        if (!File.Exists(Path.Combine(folder, ".git")))
+        {
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, recursive: true);
+            Directory.CreateDirectory(Path.GetDirectoryName(folder)!);
+            await GitAsync(project, ["worktree", "prune"], null, token);
+            await GitAsync(project, ["worktree", "add", "-q", "--detach", folder, commit], log, token);
+            return folder;
+        }
+        await GitAsync(folder, ["checkout", "-q", "--force", "--detach", commit], log, token);
+        await GitAsync(folder, ["clean", "-q", "-fd"], log, token);
+        return folder;
+    }
 
     /// <summary>
     /// Runs <c>gears-db <paramref name="command"/></c> in the generated API host against
     /// <paramref name="connectionString"/>. The solution must be built.
     /// </summary>
-    public async Task<(ProcessResult Result, List<DatabaseStep> Steps)> DatabaseAsync(
+    public Task<(ProcessResult Result, List<DatabaseStep> Steps)> DatabaseAsync(
         GearsProject project, string command, string? connectionString, Action<string>? log, CancellationToken token = default, params string[] arguments)
+        => DatabaseInAsync(project, Root(project), command, connectionString, log, token, arguments);
+
+    /// <summary>
+    /// Runs <c>gears-db <paramref name="command"/></c> in the API host checked out in
+    /// <paramref name="folder"/> (see <see cref="CheckoutAsync"/>). The solution must be built there.
+    /// </summary>
+    public async Task<(ProcessResult Result, List<DatabaseStep> Steps)> DatabaseInAsync(
+        GearsProject project, string folder, string command, string? connectionString, Action<string>? log, CancellationToken token = default, params string[] arguments)
     {
-        var migrations = Path.Combine(ModelsFolder(project), "Migrations").Replace('\\', '/');
+        var migrations = Path.Combine(ModelsFolder(project, folder), "Migrations").Replace('\\', '/');
         string[] args = ["run", "--project", Path.Combine("src", $"{project.RootNamespace}.Api"), "--no-build", "--", "gears-db", command, .. arguments, "--migrations-root", migrations];
         var environment = new Dictionary<string, string?>
         {
             ["TernaryData__DataSources__Database__Provider"] = project.Provider.ToString(),
             ["TernaryData__DataSources__Database__ConnectionString"] = connectionString ?? string.Empty
         };
-        var result = await DotnetAsync(project, args, environment, log, token);
+        var result = await DotnetAsync(folder, args, environment, log, token);
         List<DatabaseStep> steps = [];
         foreach (var line in result.Output.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith('{')))
         {
             try
             {
                 if (JsonSerializer.Deserialize<DatabaseStep>(line, new JsonSerializerOptions(JsonSerializerDefaults.Web)) is { } step)
+                {
                     steps.Add(step);
+                    if (!step.Succeeded && step.Message is { } message)
+                        log?.Invoke($"  {step.Category}: {message}");
+                }
             }
             catch (JsonException)
             {
@@ -176,6 +275,22 @@ public sealed class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         var json = (await GitAsync(project, ["show", $"{commit}:{SpecPath}"], null, token)).Output;
         return CodeSpecJson.Deserialize(json).GetValueOrThrow();
     }
+
+    /// <summary>The files under <paramref name="folder"/> (relative to the repository) at <paramref name="commit"/>, by path; empty when there's none.</summary>
+    public async Task<IReadOnlyList<(string Path, string Text)>> ReadFilesAtAsync(GearsProject project, string commit, string folder, CancellationToken token = default)
+    {
+        var paths = (await GitAsync(project, ["ls-tree", "-r", "--name-only", commit, "--", folder], null, token)).Output
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        List<(string, string)> files = [];
+        foreach (var path in paths)
+            files.Add((path, (await GitAsync(project, ["show", $"{commit}:{path}"], null, token)).Output));
+        return files;
+    }
+
+    /// <summary>The paths that differ between two commits, relative to the repository.</summary>
+    public async Task<IReadOnlyList<string>> ChangedFilesAsync(GearsProject project, string from, string to, CancellationToken token = default)
+        => (await GitAsync(project, ["diff", "--name-only", from, to], null, token)).Output
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     /// <summary>
     /// Writes a bundle of <c>main</c> to <paramref name="file"/>: everything, or only the commits
@@ -226,25 +341,37 @@ public sealed class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     }
 
     /// <summary>The recent commits: id, author, date and subject.</summary>
-    public async Task<IReadOnlyList<(string Commit, string Author, DateTimeOffset Date, string Subject)>> LogAsync(GearsProject project, int count, CancellationToken token = default)
+    public Task<IReadOnlyList<(string Commit, string Author, DateTimeOffset Date, string Subject)>> LogAsync(GearsProject project, int count, CancellationToken token = default)
+        => LogAsync(project, null, "HEAD", count, token);
+
+    /// <summary>
+    /// The commits up to <paramref name="to"/>, newest first: those after <paramref name="from"/>,
+    /// or all of them when it's <see langword="null"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<(string Commit, string Author, DateTimeOffset Date, string Subject)>> LogAsync(
+        GearsProject project, string? from, string to, int count, CancellationToken token = default)
     {
-        var output = (await GitAsync(project, ["log", $"-{count}", "--format=%H%x1f%an%x1f%aI%x1f%s"], null, token)).Output;
+        var range = from is null ? to : $"{from}..{to}";
+        var output = (await GitAsync(project, ["log", $"-{count}", "--format=%H%x1f%an%x1f%aI%x1f%s", range], null, token)).Output;
         return [.. output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.TrimEnd('\r').Split('\x1f'))
             .Where(parts => parts.Length == 4)
             .Select(parts => (parts[0], parts[1], DateTimeOffset.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture), parts[3]))];
     }
 
-    private async Task<ProcessResult> GitAsync(GearsProject project, string[] args, Action<string>? log, CancellationToken token)
+    private Task<ProcessResult> GitAsync(GearsProject project, string[] args, Action<string>? log, CancellationToken token)
+        => GitAsync(Root(project), args, log, token);
+
+    private async Task<ProcessResult> GitAsync(string folder, string[] args, Action<string>? log, CancellationToken token)
     {
-        var result = await ProcessRunner.RunAsync(Options.Git, args, Root(project), null, Options.CommandTimeout, log, token);
+        var result = await ProcessRunner.RunAsync(Options.Git, args, folder, null, Options.CommandTimeout, log, token);
         if (!result.Succeeded)
             throw new GearsException(GearsError.Conflict, $"git {args[0]} failed: {result.Output.Trim()}");
         return result;
     }
 
-    private Task<ProcessResult> DotnetAsync(GearsProject project, string[] args, IReadOnlyDictionary<string, string?>? environment, Action<string>? log, CancellationToken token)
-        => ProcessRunner.RunAsync(Options.Dotnet, args, Root(project), environment, Options.CommandTimeout, log, token);
+    private Task<ProcessResult> DotnetAsync(string folder, string[] args, IReadOnlyDictionary<string, string?>? environment, Action<string>? log, CancellationToken token)
+        => ProcessRunner.RunAsync(Options.Dotnet, args, folder, environment, Options.CommandTimeout, log, token);
 
     /// <summary>The feed for generated <c>nuget.config</c> files: a folder as an absolute path with forward slashes.</summary>
     private string Feed()

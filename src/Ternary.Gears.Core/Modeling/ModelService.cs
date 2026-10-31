@@ -2,6 +2,7 @@ using Ternary.Code.Core;
 using Ternary.Data;
 using Ternary.Gears.Licensing;
 using Ternary.Gears.Records;
+using Ternary.Gears.Views;
 using Ternary.Gears.Workspaces;
 
 namespace Ternary.Gears.Modeling;
@@ -27,13 +28,15 @@ public sealed record PushResult(IngestResult Ingest, BuildRun? Run, bool Nothing
 /// <summary>
 /// The model designer's operations: read the model, preview a change, and save it. Saving
 /// regenerates the code, builds, adds a migration, commits, and updates the Development database.
+/// New models get their default views.
 /// </summary>
 public sealed class ModelService(
     ProjectWorkspace workspace,
     BuildQueue queue,
     EnvironmentService environments,
     IDataSourceProvider<IGearsRecord, Key> db,
-    LicenseService licenses)
+    LicenseService licenses,
+    ViewService views)
 {
     /// <summary>The model at the head commit; an empty document before the first save.</summary>
     public async Task<ProjectModel> ReadAsync(GearsProject project, CancellationToken token = default)
@@ -79,14 +82,16 @@ public sealed class ModelService(
                 projectLock.Dispose();
                 return result;
             }
-            if (result.Changes.Count == 0 && existed)
+            // Without changes, a save still regenerates code an older Gears wrote differently.
+            if (result.Changes.Count == 0 && existed && CodeSpecJson.Serialize(spec!) == CodeSpecJson.Serialize(workspace.ReadSpec(project)))
             {
                 projectLock.Dispose();
                 return result;
             }
 
             var title = string.IsNullOrWhiteSpace(message) ? Summary(result.Changes) : message.Trim();
-            var run = queue.Start(project, user, "Save model", projectLock, context => RunSaveAsync(project, user, spec!, title, result.Changes, context));
+            var added = document.Categories.SelectMany(c => c.Models).Where(m => m.OriginalName is null).ToList();
+            var run = queue.Start(project, user, "Save model", projectLock, context => RunSaveAsync(project, user, spec!, title, result.Changes, context, newModels: (added, document)));
             return result with { Run = run };
         }
         catch
@@ -165,7 +170,10 @@ public sealed class ModelService(
         }
     }
 
-    /// <summary>Starts a run that builds the head and updates the Development database.</summary>
+    /// <summary>
+    /// Starts a run that brings the Gears files and Ternary.Data packages up to date (committing
+    /// them), builds the head and updates the Development database.
+    /// </summary>
     public async Task<BuildRun> UpdateDevelopmentAsync(GearsProject project, GearsUser user, CancellationToken token = default)
     {
         licenses.EnsureWritable();
@@ -175,9 +183,20 @@ public sealed class ModelService(
             await workspace.EnsureCreatedAsync(project, user, null, token);
             return queue.Start(project, user, "Update Development database", projectLock, async context =>
             {
+                // Older projects get the current Gears files here too, committed, so they can be promoted and hosted.
+                var refreshed = workspace.RefreshInfrastructure(project);
+                if (refreshed)
+                    context.Log("Updated the Gears files (GearsDb.cs, GearsHost.cs, .gitattributes) to the current template.");
+                if (workspace.UpdatePackages(project) is { } version)
+                {
+                    context.Log($"Updated Ternary.Data to {version}.");
+                    refreshed = true;
+                }
                 if (!await BuildAsync(project, context))
-                    return new BuildOutcome(BuildStatus.Failed);
-                var head = await workspace.HeadAsync(project, context.Token);
+                    return refreshed ? await FailAsync(project, context) : new BuildOutcome(BuildStatus.Failed);
+                var head = refreshed
+                    ? await workspace.CommitAsync(project, user, "Update the Gears files and Ternary.Data to the current versions", context.Log, context.Token)
+                    : await workspace.HeadAsync(project, context.Token);
                 return await ApplyAsync(project, head, context);
             });
         }
@@ -219,7 +238,7 @@ public sealed class ModelService(
     /// Studio saves, the commit before the push for pushes.
     /// </summary>
     private async Task<BuildOutcome> RunSaveAsync(GearsProject project, GearsUser user, CodeAssembly spec, string message, List<ModelChange> changes, BuildContext context,
-        string origin = "studio", string resetTo = "HEAD")
+        string origin = "studio", string resetTo = "HEAD", (List<RecordModel> Models, ModelDocument Document)? newModels = null)
     {
         try
         {
@@ -227,6 +246,19 @@ public sealed class ModelService(
             workspace.WriteSpec(project, spec);
             var written = workspace.WriteCode(project, spec);
             context.Log($"  {written.Written.Count} written, {written.Deleted.Count} deleted, {written.Scaffolded.Count} new partial class files.");
+            if (workspace.RefreshInfrastructure(project))
+            {
+                context.Log("  Updated the Gears files (GearsDb.cs, GearsHost.cs, .gitattributes) to the current template.");
+                // They're written against the current Ternary.Data, so its packages move with them.
+                if (workspace.UpdatePackages(project) is { } version)
+                    context.Log($"  Updated Ternary.Data to {version}.");
+            }
+            if (newModels is { Models.Count: > 0 } created)
+            {
+                var defaults = views.AddDefaults(project, created.Models, created.Document);
+                if (defaults.Count > 0)
+                    context.Log($"  Added views: {string.Join(", ", defaults.Select(v => v.Name))}.");
+            }
 
             if (!await BuildAsync(project, context))
                 return await FailAsync(project, context, null, resetTo);
@@ -256,6 +288,13 @@ public sealed class ModelService(
             var commit = await workspace.CommitAsync(project, user, body.Length > 0 ? $"{message}\n\n{body}" : message, context.Log, context.Token);
             db.Insert(new ProjectSpec { ProjectId = project.Id, Commit = commit, Spec = CodeSpecJson.Serialize(spec), Origin = origin, AuthorId = user.Id, Message = message });
             context.Log($"  {commit[..Math.Min(10, commit.Length)]} {message}");
+            var broken = await views.CheckAsync(project, commit, context.Token);
+            if (broken.Count > 0)
+            {
+                context.Log("Views that no longer fit the model; fix them in the view builder:");
+                foreach (var issue in broken)
+                    context.Log($"  {issue.View}: {issue.Message}");
+            }
 
             var applied = await ApplyAsync(project, commit, context);
             return applied with { Commit = commit };

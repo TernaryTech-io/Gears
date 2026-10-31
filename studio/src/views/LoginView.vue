@@ -58,18 +58,18 @@ async function ternaryDone(result: Poll) {
 
 <template>
   <AuthCard title="Sign in" subtitle="Welcome back. Sign in to design and build your apps.">
-    <div class="flex flex-col gap-4">
-      <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
-      <form v-if="!device" class="flex flex-col gap-4" @submit.prevent="login">
-        <UFormField label="Email" required>
-          <UInput v-model="email" type="email" autocomplete="username" required autofocus class="w-full" />
-        </UFormField>
-        <UFormField label="Password" required>
-          <UInput v-model="password" type="password" autocomplete="current-password" required class="w-full" />
-        </UFormField>
-        <UButton type="submit" block :loading="busy">Sign in</UButton>
-        <USeparator label="or" />
-        <UButton color="neutral" variant="outline" block icon="i-lucide-key-round" @click="ternary">Sign in with Ternary</UButton>
+    <div class="vstack gap-3">
+      <TAlert v-if="error" color="error" :title="error" class="mb-0" />
+      <form v-if="!device" class="vstack gap-3" @submit.prevent="login">
+        <TFormField label="Email" required>
+          <TInput v-model="email" type="email" autocomplete="username" required autofocus />
+        </TFormField>
+        <TFormField label="Password" required>
+          <TInput v-model="password" type="password" autocomplete="current-password" required />
+        </TFormField>
+        <TButton type="submit" block :loading="busy" label="Sign in" />
+        <TSeparator label="or" />
+        <TButton color="neutral" block icon="key" label="Sign in with Ternary" @click="ternary" />
       </form>
       <DeviceSignIn v-else :device="device" :dev-mode="device.verificationUri.startsWith('about:')"
         :poll="poll"

@@ -20,7 +20,9 @@ public enum GearsError
     /// <summary>Setup hasn't run yet.</summary>
     SetupRequired,
     /// <summary>The Ternary platform couldn't be reached or refused.</summary>
-    Platform
+    Platform,
+    /// <summary>Something it needs isn't running (a project's app).</summary>
+    Unavailable
 }
 
 /// <summary>An expected failure of a Gears operation, with a message safe to show users.</summary>

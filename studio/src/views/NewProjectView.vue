@@ -2,17 +2,17 @@
 // Creating a project, as a wizard: details, database, review.
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import type { StepperItem } from '@nuxt/ui'
+import type { StepItem } from '@gears/ui'
 import { api, errorText, type Provider, type ProviderInfo } from '../api'
 import StudioPage from '../components/StudioPage.vue'
 import { loadLicense } from '../session'
 
 const router = useRouter()
 
-const steps: StepperItem[] = [
-  { title: 'Project details', icon: 'i-lucide-file-text' },
-  { title: 'Database', icon: 'i-lucide-database' },
-  { title: 'Review', icon: 'i-lucide-check' }
+const steps: StepItem[] = [
+  { title: 'Project details' },
+  { title: 'Database' },
+  { title: 'Review' }
 ]
 const step = ref(0)
 const providers = ref<ProviderInfo[]>([])
@@ -30,6 +30,9 @@ function capabilities(p: ProviderInfo) {
   if (p.references) return 'References between records (no joins or cascade delete); owned values.'
   return 'Owned values only: no relations between records.'
 }
+const providerItems = computed(() => providers.value.map(p => ({
+  value: p.provider, label: providerNames[p.provider] + (p.isDefault ? ' (recommended)' : ''), description: capabilities(p)
+})))
 
 onMounted(async () => {
   try {
@@ -57,59 +60,57 @@ async function create() {
 
 <template>
   <StudioPage narrow title="New project" description="Create a project in a few steps.">
-    <UCard>
-      <UStepper v-model="step" :items="steps" disabled class="w-full" />
-    </UCard>
+    <TCard>
+      <TSteps v-model="step" :items="steps" />
+    </TCard>
 
-    <UCard>
-      <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" class="mb-5" />
+    <TCard>
+      <TAlert v-if="error" color="error" :title="error" class="mb-4" />
 
-      <form v-if="step === 0" class="flex flex-col gap-5" @submit.prevent="step = 1">
+      <form v-if="step === 0" class="vstack gap-3" @submit.prevent="step = 1">
         <div>
-          <h2 class="text-lg font-semibold text-highlighted">Project details</h2>
-          <p class="text-sm text-muted">Tell us about your project.</p>
+          <h3 class="mb-1">Project details</h3>
+          <p class="text-secondary mb-0">Tell us about your project.</p>
         </div>
-        <UFormField label="Project name" help="Also becomes the root namespace of the generated code." required>
-          <UInput v-model="form.name" placeholder="Online Shop" required autofocus class="w-full" />
-        </UFormField>
-        <UFormField label="Description">
-          <UTextarea v-model="form.description" placeholder="Describe what this project is about…" :rows="4" class="w-full" />
-        </UFormField>
-        <div class="flex justify-end">
-          <UButton type="submit" trailing-icon="i-lucide-arrow-right" :disabled="!form.name.trim()">Next</UButton>
+        <TFormField label="Project name" description="Also becomes the root namespace of the generated code." required>
+          <TInput v-model="form.name" placeholder="Online Shop" required autofocus />
+        </TFormField>
+        <TFormField label="Description">
+          <TTextarea v-model="form.description" placeholder="Describe what this project is about…" :rows="4" />
+        </TFormField>
+        <div class="d-flex justify-content-end">
+          <TButton type="submit" trailing-icon="arrow-right" :disabled="!form.name.trim()" label="Next" />
         </div>
       </form>
 
-      <div v-else-if="step === 1" class="flex flex-col gap-5">
+      <div v-else-if="step === 1" class="vstack gap-3">
         <div>
-          <h2 class="text-lg font-semibold text-highlighted">Database</h2>
-          <p class="text-sm text-muted">Every environment of the project uses this database type.</p>
+          <h3 class="mb-1">Database</h3>
+          <p class="text-secondary mb-0">Every environment of the project uses this database type.</p>
         </div>
-        <URadioGroup v-model="form.provider" variant="card" value-key="provider" :items="providers.map(p => ({
-          provider: p.provider, label: providerNames[p.provider] + (p.isDefault ? ' (recommended)' : ''), description: capabilities(p)
-        }))" :ui="{ fieldset: 'grid gap-3 sm:grid-cols-2' }" />
-        <div class="flex justify-between">
-          <UButton color="neutral" variant="outline" icon="i-lucide-arrow-left" @click="step = 0">Back</UButton>
-          <UButton trailing-icon="i-lucide-arrow-right" @click="step = 2">Next</UButton>
+        <TRadioGroup v-model="form.provider" :items="providerItems" variant="cards" legend="Database type" />
+        <div class="d-flex justify-content-between">
+          <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 0" />
+          <TButton trailing-icon="arrow-right" label="Next" @click="step = 2" />
         </div>
       </div>
 
-      <div v-else class="flex flex-col gap-5">
+      <div v-else class="vstack gap-3">
         <div>
-          <h2 class="text-lg font-semibold text-highlighted">Review</h2>
-          <p class="text-sm text-muted">The repository is created with the first model save.</p>
+          <h3 class="mb-1">Review</h3>
+          <p class="text-secondary mb-0">The repository is created with the first model save.</p>
         </div>
-        <dl class="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-sm">
-          <dt class="text-muted">Name</dt><dd class="text-highlighted">{{ form.name }}</dd>
-          <dt class="text-muted">Description</dt><dd>{{ form.description || '—' }}</dd>
-          <dt class="text-muted">Database</dt><dd>{{ providerNames[form.provider] }}</dd>
-          <dt v-if="selected" class="text-muted">Supports</dt><dd v-if="selected">{{ capabilities(selected) }}</dd>
-        </dl>
-        <div class="flex justify-between">
-          <UButton color="neutral" variant="outline" icon="i-lucide-arrow-left" @click="step = 1">Back</UButton>
-          <UButton icon="i-lucide-check" :loading="busy" @click="create">Create project</UButton>
+        <div class="datagrid">
+          <div class="datagrid-item"><div class="datagrid-title">Name</div><div class="datagrid-content">{{ form.name }}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Description</div><div class="datagrid-content">{{ form.description || '—' }}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Database</div><div class="datagrid-content">{{ providerNames[form.provider] }}</div></div>
+          <div v-if="selected" class="datagrid-item"><div class="datagrid-title">Supports</div><div class="datagrid-content">{{ capabilities(selected) }}</div></div>
+        </div>
+        <div class="d-flex justify-content-between">
+          <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 1" />
+          <TButton icon="check" :loading="busy" label="Create project" @click="create" />
         </div>
       </div>
-    </UCard>
+    </TCard>
   </StudioPage>
 </template>

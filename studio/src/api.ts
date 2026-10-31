@@ -56,11 +56,19 @@ export interface License {
 export type PropertyType = 'String' | 'Int' | 'Long' | 'Decimal' | 'Double' | 'Bool' | 'DateTime' | 'Date' | 'Time' | 'Guid'
 export const propertyTypes: PropertyType[] = ['String', 'Int', 'Long', 'Decimal', 'Double', 'Bool', 'DateTime', 'Date', 'Time', 'Guid']
 export const formats = ['Number', 'Currency', 'Decimal', 'Percent', 'FloatingPoint', 'String', 'Bool', 'Date'] as const
+/** What a long text holds: plain text, Markdown (a rich text editor), code or JSON (a code editor). */
+export type TextFormat = 'Plain' | 'Markdown' | 'Code' | 'Json'
 
 export interface PropertyModel {
   name: string
   originalName: string | null
   type: PropertyType
+  /** A list of values of `type`, stored with the record. */
+  array: boolean
+  /** Long text, and what it holds; null for short text and other types. */
+  textFormat: TextFormat | null
+  /** Where it's listed among the model's properties and relations; null lists it last. */
+  position: number | null
   nullable: boolean
   required: boolean
   maxLength: number | null
@@ -83,6 +91,8 @@ export interface RelationModel {
   inverseProperty: string | null
   inverseRelation: InverseKind | null
   storeAsCollection: boolean
+  /** Where it's listed among the model's properties and relations; null lists it last. */
+  position: number | null
 }
 export interface RecordModel { name: string; originalName: string | null; description: string | null; storedName: string | null; properties: PropertyModel[]; relations: RelationModel[] }
 export interface CategoryModel { name: string; originalName: string | null; description: string | null; models: RecordModel[] }
@@ -94,7 +104,25 @@ export interface SaveResult { issues: ModelIssue[]; changes: ModelChange[]; need
 export type BuildStatus = 'Queued' | 'Running' | 'Succeeded' | 'Warning' | 'Failed'
 export interface BuildRun { id: string; title: string; status: BuildStatus; commit: string | null; started: string | null; finished: string | null; log: string | null }
 export interface Commit { commit: string; author: string; date: string; subject: string }
-export interface EnvironmentInfo { kind: string; configured: boolean; isDefault: boolean; connectionString: string | null; appliedCommit: string | null; appliedAt: string | null }
+export type EnvironmentKind = 'Development' | 'Testing' | 'Production'
+export const environmentKinds: EnvironmentKind[] = ['Development', 'Testing', 'Production']
+export interface EnvironmentInfo { kind: EnvironmentKind; configured: boolean; isDefault: boolean; connectionString: string | null; appliedCommit: string | null; appliedAt: string | null }
+export type AppStatus = 'Stopped' | 'Starting' | 'Running' | 'Failed'
+/** An environment's app; `address` is the proxy's base path (`/apps/{project}/{environment}/`). */
+export interface AppInfo { kind: EnvironmentKind; status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean; address: string }
+export interface AppLogLine { id: number; time: string; error: boolean; text: string }
+export interface MigrationStep { category: string; operation: string; succeeded: boolean; changed: boolean; pending: string[] | null; script: string | null }
+export interface PromotionPlan {
+  target: EnvironmentKind
+  source: EnvironmentKind
+  commit: string | null
+  current: string | null
+  commits: Commit[]
+  migrations: MigrationStep[] | null
+  configured: boolean
+  upToDate: boolean
+  changesDatabase: boolean
+}
 
 // Queries (see Ternary.Data.Query): a neutral query the server translates for the provider.
 export type FieldType = 'Key' | 'Text' | 'Integer' | 'Decimal' | 'Double' | 'Boolean' | 'DateTime' | 'Date' | 'Time' | 'Guid'
@@ -123,6 +151,40 @@ export interface QueryResult {
   milliseconds: number
 }
 
+export interface SavedQueryInput { name: string; shared: boolean; mode: 'Builder' | 'Editor'; environment: EnvironmentKind; definition: string }
+export interface SavedQuery extends SavedQueryInput { id: string; ownerName: string; mine: boolean; canEdit: boolean; updated: string }
+
+// The view builder's views and pages (see ViewDefinition.cs), stored in .gears/views/{name}.json.
+export interface QuerySort { field: string; descending: boolean }
+export interface ViewColumn { field: string; label?: string | null }
+export interface ViewField { field: string; label?: string | null; readOnly?: boolean }
+export interface ViewSection { title?: string | null; columns: number; fields: ViewField[] }
+export interface RelatedList { relation: string; view: string }
+export interface PageItem { view: string; master?: string | null; link?: string | null }
+interface ViewBase { name: string; title?: string | null }
+export interface TableView extends ViewBase {
+  kind: 'table'; model: string; columns: ViewColumn[]; sort: QuerySort[]; filter: FilterGroup | null; pageSize: number
+  form: string | null; detail: string | null; allowCreate: boolean; allowEdit: boolean; allowDelete: boolean
+}
+export interface FormView extends ViewBase { kind: 'form'; model: string; sections: ViewSection[] }
+export interface DetailView extends ViewBase { kind: 'detail'; model: string; sections: ViewSection[]; related: RelatedList[]; form: string | null }
+export interface PageView extends ViewBase { kind: 'page'; icon?: string | null; order: number; items: PageItem[] }
+export type ModelViewDefinition = TableView | FormView | DetailView
+export type ViewDefinition = ModelViewDefinition | PageView
+export interface ViewIssue { view: string; path: string; message: string }
+export interface ViewSet { commit: string | null; views: ViewDefinition[]; issues: ViewIssue[] }
+
+// What the app runtime renders for an environment (see ViewEndpoints.cs).
+export interface RuntimeRelation { name: string; kind: 'HasOne' | 'HasMany'; target: string; inverseProperty: string | null; foreignKey: string | null; inverseKey: string | null }
+export interface RuntimeModel { name: string; category: string; route: string; display: string; properties: PropertyModel[]; relations: RuntimeRelation[] }
+export interface Runtime {
+  environment: EnvironmentKind; commit: string | null; role: ProjectRole; app: AppInfo
+  models: RuntimeModel[]; views: ViewDefinition[]; issues: ViewIssue[]
+}
+/** A record as the app's API returns it: camelCase properties, plus id. */
+export type AppRecord = Record<string, unknown> & { id: string }
+export interface RecordQuery { filter: FilterGroup | null; sort: QuerySort[]; skip: number; take: number }
+
 /** A failed API call: the problem's title and error code. */
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public body?: any) {
@@ -149,6 +211,48 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw error
   }
   return data as T
+}
+
+/**
+ * A call to an environment's app through the Gears proxy (/apps/{project}/{environment}/…). Its
+ * errors are Gears problems (no access, not running) or the app's own `{ detail }`.
+ */
+async function appRequest<T>(projectId: string, environment: EnvironmentKind, path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await fetch(`/apps/${projectId}/${environment.toLowerCase()}/${path}`, {
+    method,
+    credentials: 'same-origin',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  })
+  if (response.status === 204) return undefined as T
+  const text = await response.text()
+  let data: any
+  try { data = text ? JSON.parse(text) : undefined } catch { data = undefined }
+  if (!response.ok) {
+    const message = response.status === 405 && path.endsWith('/query')
+      ? "This app's Ternary.Data is older than the app runtime. A Builder can update it with Update database on the Environments page."
+      : data?.title ?? data?.detail ?? `The app answered ${response.status}.`
+    const error = new ApiError(response.status, data?.error ?? 'error', message, data)
+    if (['unauthorized', 'password_change_required'].includes(error.code)) hooks.onAuthError(error)
+    throw error
+  }
+  return data as T
+}
+
+/** The records of one model in an environment's app. */
+export const appData = {
+  query: (projectId: string, environment: EnvironmentKind, route: string, query: RecordQuery) =>
+    appRequest<{ items: AppRecord[]; total: number }>(projectId, environment, `${route}/query`, 'POST', query),
+  fetch: (projectId: string, environment: EnvironmentKind, route: string, id: string) =>
+    appRequest<AppRecord>(projectId, environment, `${route}/${id}`),
+  fetchMany: (projectId: string, environment: EnvironmentKind, route: string, ids: string[]) =>
+    ids.length ? appRequest<AppRecord[]>(projectId, environment, `${route}?${ids.map(i => `id=${encodeURIComponent(i)}`).join('&')}`) : Promise.resolve([]),
+  insert: (projectId: string, environment: EnvironmentKind, route: string, record: Record<string, unknown>) =>
+    appRequest<AppRecord>(projectId, environment, route, 'POST', record),
+  update: (projectId: string, environment: EnvironmentKind, route: string, id: string, record: Record<string, unknown>) =>
+    appRequest<AppRecord>(projectId, environment, `${route}/${id}`, 'PUT', record),
+  remove: (projectId: string, environment: EnvironmentKind, route: string, id: string) =>
+    appRequest<void>(projectId, environment, `${route}/${id}`, 'DELETE')
 }
 
 export const api = {
@@ -193,16 +297,38 @@ export const api = {
   builds: (id: string) => request<BuildRun[]>('GET', `/projects/${id}/builds`),
   build: (id: string, runId: string) => request<BuildRun>('GET', `/projects/${id}/builds/${runId}`),
   commits: (id: string) => request<Commit[]>('GET', `/projects/${id}/commits`),
-  development: (id: string) => request<EnvironmentInfo>('GET', `/projects/${id}/environments/development`),
-  setDevelopment: (id: string, connectionString: string | null) =>
-    request<EnvironmentInfo>('PUT', `/projects/${id}/environments/development`, { connectionString }),
+  environments: (id: string) => request<EnvironmentInfo[]>('GET', `/projects/${id}/environments`),
+  setConnection: (id: string, kind: EnvironmentKind, connectionString: string | null) =>
+    request<EnvironmentInfo>('PUT', `/projects/${id}/environments/${kind}`, { connectionString }),
+  promotion: (id: string, kind: EnvironmentKind) => request<PromotionPlan>('GET', `/projects/${id}/environments/${kind}/promotion`),
+  previewPromotion: (id: string, kind: EnvironmentKind) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/promotion/preview`),
+  promote: (id: string, kind: EnvironmentKind, commit: string, confirmed: boolean) =>
+    request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/promotion`, { commit, confirmed }),
   updateDevelopment: (id: string) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/development/update`),
+  app: (id: string, kind: EnvironmentKind) => request<AppInfo>('GET', `/projects/${id}/environments/${kind}/app`),
+  startApp: (id: string, kind: EnvironmentKind) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/app/start`),
+  stopApp: (id: string, kind: EnvironmentKind) => request<AppInfo>('POST', `/projects/${id}/environments/${kind}/app/stop`),
+  appLogs: (id: string, kind: EnvironmentKind, after: number) =>
+    request<{ lines: AppLogLine[] }>('GET', `/projects/${id}/environments/${kind}/app/logs?after=${after}`),
 
-  querySchema: (id: string) => request<QuerySchema>('GET', `/projects/${id}/query/schema`),
-  translateQuery: (id: string, query: QueryModel) => request<Translation>('POST', `/projects/${id}/query/translate`, query),
-  runQuery: (id: string, query: QueryModel) => request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run`, query),
-  rawQuery: (id: string, text: string, allowWrites: boolean) => request<QueryResult>('POST', `/projects/${id}/query/raw`, { text, allowWrites }),
+  querySchema: (id: string, environment: EnvironmentKind) => request<QuerySchema>('GET', `/projects/${id}/query/schema?environment=${environment}`),
+  translateQuery: (id: string, environment: EnvironmentKind, query: QueryModel) =>
+    request<Translation>('POST', `/projects/${id}/query/translate?environment=${environment}`, query),
+  runQuery: (id: string, environment: EnvironmentKind, query: QueryModel) =>
+    request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run?environment=${environment}`, query),
+  rawQuery: (id: string, environment: EnvironmentKind, text: string, allowWrites: boolean) =>
+    request<QueryResult>('POST', `/projects/${id}/query/raw`, { text, allowWrites, environment }),
+  views: (id: string) => request<ViewSet>('GET', `/projects/${id}/views`),
+  saveView: (id: string, view: ViewDefinition, originalName: string | null) =>
+    request<ViewSet>('PUT', `/projects/${id}/views/${encodeURIComponent(originalName ?? view.name)}`, { view, originalName }),
+  deleteView: (id: string, name: string) => request<ViewSet>('DELETE', `/projects/${id}/views/${encodeURIComponent(name)}`),
+  addDefaultViews: (id: string, model: string) => request<ViewSet>('POST', `/projects/${id}/views/defaults`, { model }),
+  runtime: (id: string, kind: EnvironmentKind) => request<Runtime>('GET', `/projects/${id}/environments/${kind}/runtime`),
   code: (id: string) => request<{ path: string; content: string }[]>('GET', `/projects/${id}/code`),
+  savedQueries: (id: string) => request<SavedQuery[]>('GET', `/projects/${id}/queries`),
+  createQuery: (id: string, query: SavedQueryInput) => request<SavedQuery>('POST', `/projects/${id}/queries`, query),
+  updateQuery: (id: string, queryId: string, query: SavedQueryInput) => request<SavedQuery>('PUT', `/projects/${id}/queries/${queryId}`, query),
+  deleteQuery: (id: string, queryId: string) => request<void>('DELETE', `/projects/${id}/queries/${queryId}`),
 
   license: () => request<License>('GET', '/license'),
   refreshLicense: () => request<License>('POST', '/license/refresh'),

@@ -1,28 +1,42 @@
 <script setup lang="ts">
-// The model designer: a tree (categories › models › properties), the selected model as a
-// one-column form with a try-out field per property, and an inspector for the selected
-// property. Save actions go in the project page's header.
+// The model builder: the categories and their models in the section's panel (a category picker,
+// then its models), the selected model's properties and relations as one list you can reorder,
+// each with its kind (Text, Number, …, Has many) and the main choice for that kind, and an inspector
+// for the selected one (the same kind and choice, with the rest of its settings), docked beside the
+// list or as a slide-over. Save actions go in the project
+// page's header. Edits are a draft, kept in the browser across tabs and reloads, until they're saved
+// (which builds and commits).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { createReusableTemplate, useLocalStorage } from '@vueuse/core'
+import type { DropdownItem, PanelListItem, TabItem } from '@gears/ui'
+import TAdvancedSelect from '@gears/ui/components/TAdvancedSelect.vue'
+import TSortable from '@gears/ui/components/TSortable.vue'
 import {
-  api, ApiError, formats, propertyTypes,
+  api, ApiError, formats,
   type BuildRun, type CategoryModel, type ModelChange, type ModelDocument, type ModelIssue,
-  type ProjectModel, type PropertyModel, type PropertyType, type RecordModel, type RelationModel
+  type ProjectModel, type PropertyModel, type PropertyType, type RecordModel, type RelationModel, type TextFormat
 } from '../api'
-import { checkValue, example, inputType, typeLabel } from '../values'
+import { checkValue, typeLabel } from '../values'
+import { identifierProblem, toIdentifier } from '../casing'
+import {
+  applyKind, arrayTypes, dateTypes, defaultTextLength, kindItems, kindOf, numberTypes, textFormats,
+  type PropertyKind, type ValueKind
+} from '../propertyKinds'
 import BuildLog from './BuildLog.vue'
 
 const props = defineProps<{ projectId: string }>()
 const emit = defineEmits<{ saved: [] }>()
 
 type Member = { kind: 'property'; index: number } | { kind: 'relation'; index: number }
+/** A line of the list: a property or relation, by its place in its own list. */
+interface Row { key: string; kind: 'property' | 'relation'; index: number }
 
 const model = ref<ProjectModel | null>(null)
 const doc = ref<ModelDocument>({ baseCommit: null, categories: [] })
 const saved = ref('')
 const sel = ref<{ c: number; m: number | null; member: Member | null }>({ c: 0, m: null, member: null })
-const collapsed = reactive(new Set<string>())
-const inspectorTab = ref<'properties' | 'relations' | 'conversions'>('properties')
-const tryValues = reactive<Record<string, string | boolean>>({})
+const modelSearch = ref('')
+const inspectorTab = ref<'properties' | 'conversions'>('properties')
 const issues = ref<ModelIssue[]>([])
 const error = ref('')
 const changes = ref<ModelChange[]>([])
@@ -34,6 +48,10 @@ const buildOpen = ref(false)
 const runId = ref<string | null>(null)
 const runDone = ref(false)
 const busy = ref(false)
+/** Rows with their advanced number settings open, by row key. */
+const advanced = reactive(new Set<string>())
+/** The inspector beside the list, or sliding over the page (remembered per browser). */
+const inspectorMode = useLocalStorage<'docked' | 'slideover'>('gears.model-inspector', 'docked')
 
 const dirty = computed(() => JSON.stringify(doc.value) !== saved.value)
 const canEdit = computed(() => model.value?.canEdit === true && !(runId.value && !runDone.value))
@@ -41,22 +59,55 @@ const category = computed<CategoryModel | undefined>(() => doc.value.categories[
 const record = computed<RecordModel | undefined>(() => sel.value.m === null ? undefined : category.value?.models[sel.value.m])
 const property = computed<PropertyModel | undefined>(() => sel.value.member?.kind === 'property' ? record.value?.properties[sel.value.member.index] : undefined)
 const relation = computed<RelationModel | undefined>(() => sel.value.member?.kind === 'relation' ? record.value?.relations[sel.value.member.index] : undefined)
+/** The selected property or relation's line. */
+const selectedRow = computed<Row | null>(() => {
+  const member = sel.value.member
+  return member && (property.value || relation.value) ? { key: `${member.kind}:${member.index}`, ...member } : null
+})
 const allModels = computed(() => doc.value.categories.flatMap(c => c.models.map(m => m.name)).filter(Boolean))
 const modelPath = computed(() => `categories[${sel.value.c}]` + (sel.value.m === null ? '' : `.models[${sel.value.m}]`))
 const memberPath = computed(() => sel.value.member
   ? `${modelPath.value}.${sel.value.member.kind === 'property' ? 'properties' : 'relations'}[${sel.value.member.index}]` : '')
-const targetRelations = computed(() => {
-  const target = doc.value.categories.flatMap(c => c.models).find(m => m.name === relation.value?.target)
-  return target ? [...target.relations.map(r => r.name), ...target.properties.map(p => p.name)] : []
-})
+const models = computed(() => doc.value.categories.flatMap(c => c.models))
+
+// ---- Drafts: unsaved edits survive tab switches and reloads ----
+interface Draft { baseCommit: string | null; document: ModelDocument; at: string }
+const draftKey = () => `gears.model-draft.${props.projectId}`
+/** A draft made on an older commit than the server's: offered, not applied. */
+const staleDraft = ref<Draft | null>(null)
+const restored = ref<string | null>(null)
+function readDraft(): Draft | null {
+  try { return JSON.parse(localStorage.getItem(draftKey()) ?? 'null') } catch { return null }
+}
+function writeDraft() {
+  // A stale draft stays stored until it's restored or discarded.
+  if (!dirty.value && staleDraft.value) return
+  try {
+    if (dirty.value) localStorage.setItem(draftKey(), JSON.stringify({ baseCommit: saved.value ? JSON.parse(saved.value).baseCommit : null, document: doc.value, at: new Date().toISOString() }))
+    else localStorage.removeItem(draftKey())
+  } catch { /* storage unavailable: the draft lives only in memory */ }
+}
+function clearDraft() {
+  try { localStorage.removeItem(draftKey()) } catch { /* nothing to clear */ }
+  staleDraft.value = null
+  restored.value = null
+}
+watch(doc, writeDraft, { deep: true })
 
 async function load() {
   error.value = ''
   issues.value = []
   try {
     model.value = await api.model(props.projectId)
-    doc.value = model.value.document
-    saved.value = JSON.stringify(doc.value)
+    saved.value = JSON.stringify(model.value.document)
+    const draft = readDraft()
+    if (draft && draft.baseCommit === model.value.document.baseCommit && JSON.stringify(draft.document) !== saved.value) {
+      doc.value = draft.document
+      restored.value = draft.at
+    } else {
+      doc.value = model.value.document
+      staleDraft.value = draft && JSON.stringify(draft.document) !== saved.value ? draft : null
+    }
     if (sel.value.c >= doc.value.categories.length) select(0, null)
     else if (sel.value.m === null && doc.value.categories[0]?.models.length) select(sel.value.c, 0)
   } catch (e) {
@@ -68,22 +119,75 @@ onMounted(load)
 // ---- Selection and tree ----
 function select(c: number, m: number | null, member: Member | null = null) {
   sel.value = { c, m, member }
-  if (member?.kind === 'relation' && inspectorTab.value === 'properties') inspectorTab.value = 'relations'
-  if (member?.kind === 'property' && inspectorTab.value === 'relations') inspectorTab.value = 'properties'
 }
-function isSelected(c: number, m: number | null, member: Member | null = null) {
-  const s = sel.value
-  return s.c === c && s.m === m && (member === null ? s.member === null : s.member?.kind === member.kind && s.member.index === member.index)
+function selectRow(row: Row) {
+  select(sel.value.c, sel.value.m, { kind: row.kind, index: row.index })
 }
-function toggle(key: string) {
-  if (collapsed.has(key)) collapsed.delete(key)
-  else collapsed.add(key)
+function isSelected(row: Row) {
+  const member = sel.value.member
+  return member?.kind === row.kind && member.index === row.index
+}
+/** Shows a category: its first model, or its settings when it has none. */
+function pickCategory(c: number) {
+  modelSearch.value = ''
+  select(c, doc.value.categories[c]?.models.length ? 0 : null)
+}
+/** The selected category's models matching the search, with their positions. */
+const visibleModels = computed(() => (category.value?.models ?? [])
+  .map((m, index) => ({ m, index }))
+  .filter(({ m }) => m.name.toLowerCase().includes(modelSearch.value.trim().toLowerCase())))
+const modelItems = computed<PanelListItem<number>[]>(() => visibleModels.value.map(({ m, index }) => ({
+  value: index, label: m.name || 'Unnamed model', icon: 'table', trailing: String(m.properties.length + m.relations.length),
+  invalid: hasIssueUnder(`categories[${sel.value.c}].models[${index}]`)
+})))
+const categoryItems = computed(() => doc.value.categories.map((c, i) => ({ label: c.name || 'Unnamed category', value: i })))
+const categoryMenu = computed<DropdownItem[][]>(() => [
+  [{ label: 'Category settings', icon: 'adjustments', disabled: !category.value, onSelect: () => select(sel.value.c, null) }],
+  ...(canEdit.value ? [
+    [{ label: 'New category', icon: 'folder-plus', onSelect: addCategory }],
+    [{ label: 'Remove category', icon: 'trash', color: 'error' as const, disabled: !category.value, onSelect: removeCategory }]
+  ] : [])
+])
+
+// ---- The list: properties and relations in one order ----
+function memberOf(row: Row): PropertyModel | RelationModel {
+  return row.kind === 'property' ? record.value!.properties[row.index] : record.value!.relations[row.index]
+}
+/** The model's properties and relations by position; reordering the list renumbers them. */
+const rows = computed<Row[]>({
+  get: () => {
+    const r = record.value
+    if (!r) return []
+    return [
+      ...r.properties.map((p, index) => ({ key: `property:${index}`, kind: 'property' as const, index, position: p.position })),
+      ...r.relations.map((x, index) => ({ key: `relation:${index}`, kind: 'relation' as const, index, position: x.position }))
+    ]
+      .map((row, order) => ({ ...row, order }))
+      .sort((a, b) => (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER) || a.order - b.order)
+      .map(({ key, kind, index }) => ({ key, kind, index }))
+  },
+  set: ordered => { ordered.forEach((row, i) => { memberOf(row).position = i }) }
+})
+/** The position after the last member. */
+function nextPosition(r: RecordModel) {
+  return Math.max(-1, ...r.properties.map(p => p.position ?? -1), ...r.relations.map(x => x.position ?? -1)) + 1
+}
+function rowKind(row: Row): PropertyKind {
+  return row.kind === 'relation' ? record.value!.relations[row.index].kind : kindOf(record.value!.properties[row.index])
+}
+function rowInvalid(row: Row) {
+  return hasIssueUnder(`${modelPath.value}.${row.kind === 'property' ? 'properties' : 'relations'}[${row.index}]`)
 }
 
 // ---- Editing ----
-function newProperty(name: string): PropertyModel {
-  return { name, originalName: null, type: 'String', nullable: true, required: false, maxLength: null, precision: null, scale: null,
-    default: null, label: null, description: null, format: null, indexed: false, unique: false, storedName: null }
+function newProperty(name: string, position: number | null = null): PropertyModel {
+  return { name, originalName: null, type: 'String', array: false, textFormat: null, position, nullable: true, required: false,
+    maxLength: defaultTextLength, precision: null, scale: null, default: null, label: null, description: null, format: null,
+    indexed: false, unique: false, storedName: null }
+}
+function newRelation(name: string, kind: RelationModel['kind'], owner: string, position: number | null): RelationModel {
+  return { name, originalName: null, kind, target: allModels.value.find(n => n !== owner) ?? allModels.value[0] ?? '',
+    inverseProperty: null, inverseRelation: null, storeAsCollection: false, position }
 }
 function uniqueName(base: string, taken: string[]) {
   let name = base
@@ -97,29 +201,30 @@ function addCategory() {
 function addModel(c: number) {
   const models = doc.value.categories[c].models
   models.push({ name: uniqueName('NewModel', allModels.value), originalName: null, description: null, storedName: null, properties: [], relations: [] })
-  collapsed.delete(`c${c}`)
   select(c, models.length - 1)
 }
 function memberNames(r: RecordModel) { return [...r.properties.map(p => p.name), ...r.relations.map(x => x.name)] }
 function addProperty() {
   if (!record.value) return
-  record.value.properties.push(newProperty(uniqueName('NewProperty', memberNames(record.value))))
-  select(sel.value.c, sel.value.m, { kind: 'property', index: record.value.properties.length - 1 })
+  record.value.properties.push(newProperty(uniqueName('NewProperty', memberNames(record.value)), nextPosition(record.value)))
+  const index = record.value.properties.length - 1
+  select(sel.value.c, sel.value.m, { kind: 'property', index })
   inspectorTab.value = 'properties'
+  startRename({ key: `property:${index}`, kind: 'property', index })
 }
 function addRelation() {
   if (!record.value) return
-  record.value.relations.push({ name: uniqueName('Related', memberNames(record.value)), originalName: null,
-    kind: model.value?.navigations ? 'HasMany' : 'HasOne', target: allModels.value.find(n => n !== record.value!.name) ?? allModels.value[0] ?? '',
-    inverseProperty: null, inverseRelation: null, storeAsCollection: false })
+  record.value.relations.push(newRelation(uniqueName('Related', memberNames(record.value)),
+    model.value?.navigations ? 'HasMany' : 'HasOne', record.value.name, nextPosition(record.value)))
   select(sel.value.c, sel.value.m, { kind: 'relation', index: record.value.relations.length - 1 })
-  inspectorTab.value = 'relations'
+  inspectorTab.value = 'properties'
 }
 function removeMember() {
   if (!record.value || !sel.value.member) return
   const list = sel.value.member.kind === 'property' ? record.value.properties : record.value.relations
   const item = list[sel.value.member.index]
   if (item.originalName && !confirm(`Remove ${item.name}? Its stored values are dropped when you save.`)) return
+  if (sel.value.member.kind === 'relation') unpair(record.value, record.value.relations[sel.value.member.index])
   list.splice(sel.value.member.index, 1)
   select(sel.value.c, sel.value.m)
 }
@@ -134,22 +239,36 @@ function removeCategory() {
   doc.value.categories.splice(sel.value.c, 1)
   select(0, null)
 }
-/** A value property becomes a relation (or back); it's a new member, so the old one is dropped on save. */
-function convertToRelation() {
-  if (!record.value || !property.value) return
-  const name = property.value.name
-  record.value.properties.splice((sel.value.member as Member).index, 1)
-  record.value.relations.push({ name, originalName: null, kind: 'HasOne', target: allModels.value.find(n => n !== record.value!.name) ?? '',
-    inverseProperty: null, inverseRelation: null, storeAsCollection: false })
-  select(sel.value.c, sel.value.m, { kind: 'relation', index: record.value.relations.length - 1 })
-}
-function convertToValue() {
-  if (!record.value || !relation.value) return
-  const name = relation.value.name
-  record.value.relations.splice((sel.value.member as Member).index, 1)
-  record.value.properties.push(newProperty(name))
-  select(sel.value.c, sel.value.m, { kind: 'property', index: record.value.properties.length - 1 })
-  inspectorTab.value = 'properties'
+
+/**
+ * Gives a line a new kind. A value kind changes the property's type; Has one and Has many make
+ * it a relation. Switching between a value and a relation makes a new member (the old one is
+ * dropped on save), in the same place in the list.
+ */
+function setRowKind(row: Row, kind: PropertyKind) {
+  const owner = record.value
+  if (!owner || kind === rowKind(row)) return
+  const relationKind = kind === 'HasOne' || kind === 'HasMany'
+  if (row.kind === 'property' && relationKind) {
+    const p = owner.properties[row.index]
+    owner.properties.splice(row.index, 1)
+    owner.relations.push(newRelation(p.name, kind, owner.name, p.position))
+    select(sel.value.c, sel.value.m, { kind: 'relation', index: owner.relations.length - 1 })
+  } else if (row.kind === 'relation' && relationKind) {
+    setKind(owner, owner.relations[row.index], kind)
+    selectRow(row)
+  } else if (row.kind === 'relation') {
+    const r = owner.relations[row.index]
+    unpair(owner, r)
+    owner.relations.splice(row.index, 1)
+    const p = newProperty(r.name, r.position)
+    applyKind(p, kind as ValueKind)
+    owner.properties.push(p)
+    select(sel.value.c, sel.value.m, { kind: 'property', index: owner.properties.length - 1 })
+  } else {
+    applyKind(owner.properties[row.index], kind as ValueKind)
+    selectRow(row)
+  }
 }
 
 /** Required / not null / optional, mapped onto nullable and [Required]. */
@@ -158,15 +277,182 @@ function setPresence(p: PropertyModel, value: string) {
   p.nullable = value === 'optional'
   p.required = value === 'required'
 }
-function setType(p: PropertyModel, type: PropertyType) {
+function setNumberType(p: PropertyModel, type: PropertyType) {
   p.type = type
-  if (type !== 'String') p.maxLength = null
   if (type !== 'Decimal') { p.precision = null; p.scale = null }
 }
-function num(value: string) { return value === '' ? null : Number(value) }
 function text(value: string) { return value.trim() === '' ? null : value }
-function presenceLabel(p: PropertyModel) { return { required: 'Required', notnull: 'Not null', optional: 'Optional' }[presence(p)] }
-function tryKey(i: number) { return `${modelPath.value}.${i}` }
+function presenceLabel(p: PropertyModel) {
+  return p.array ? 'List' : { required: 'Required', notnull: 'Not null', optional: 'Optional' }[presence(p)]
+}
+/** The label of a kind's main choice. */
+function choiceLabel(row: Row) {
+  return ({ HasOne: 'Target model', HasMany: 'Target model', Text: 'Max length', Number: 'Number type', Date: 'Date type', Array: 'Item type', LongText: 'Format' } as Partial<Record<PropertyKind, string>>)[rowKind(row)]
+}
+/** Number rows with Double or Decimal have advanced settings. */
+function hasAdvanced(p: PropertyModel) { return !p.array && (p.type === 'Double' || p.type === 'Decimal') }
+function toggleAdvanced(row: Row) {
+  if (advanced.has(row.key)) advanced.delete(row.key)
+  else advanced.add(row.key)
+}
+/** The JSON column type of the project's database, if it has one. */
+const jsonColumn = computed(() => ({ PgSql: 'jsonb', MySql: 'json' } as Record<string, string>)[model.value?.provider ?? ''])
+
+// ---- Names: a property is renamed by its label; its code name follows ----
+function nameProblem(name: string) { return identifierProblem(name) }
+function nameHelp(kind: 'model' | 'member', storedName: string | null) {
+  return storedName ? `Stored as ${storedName} (kept from a rename).`
+    : kind === 'model' ? 'Type it any way: "order line" becomes OrderLine.' : 'Filled in from the label: "first name" becomes FirstName. Change it to choose another.'
+}
+const renaming = ref<Row | null>(null)
+const nameDraft = ref('')
+let nameBefore = ''
+function startRename(row: Row) {
+  if (!record.value) return
+  renaming.value = row
+  const member = memberOf(row)
+  nameDraft.value = row.kind === 'property' ? ((member as PropertyModel).label || member.name) : member.name
+}
+function isRenaming(row: Row) { return renaming.value?.key === row.key }
+function finishRename() {
+  const row = renaming.value
+  renaming.value = null
+  if (!row || !record.value) return
+  if (row.kind === 'property') relabel(record.value.properties[row.index], nameDraft.value)
+  else renameRelation(record.value, record.value.relations[row.index], nameDraft.value)
+}
+/**
+ * Sets a property's label from what was typed on its line. The code name follows ("first name" →
+ * FirstName) while it still matches the label; once it's been changed by hand, it stays.
+ */
+function relabel(p: PropertyModel, typed: string) {
+  const label = typed.trim()
+  if (!label) return
+  const follows = p.name === toIdentifier(p.label || p.name)
+  if (follows) p.name = toIdentifier(label) || p.name
+  p.label = label === p.name ? null : label
+}
+/** The label typed in the inspector: the same as on the line, except that clearing it keeps the name. */
+function setLabel(p: PropertyModel, typed: string) {
+  if (typed.trim()) relabel(p, typed)
+  else p.label = null
+}
+/** Remembers the name an inspector field started with, so a rename can follow it. */
+function noteName(name: string) { nameBefore = name }
+function renameProperty(p: PropertyModel, typed: string) {
+  p.name = toIdentifier(typed) || p.name
+}
+function renameRelation(owner: RecordModel, r: RelationModel, typed: string, before = r.name) {
+  r.name = toIdentifier(typed) || r.name
+  // The other side names this one: keep it pointing here.
+  const partner = models.value.find(m => m.name === r.target)?.relations.find(x => x.name === r.inverseProperty && x.target === owner.name)
+  if (partner && partner.inverseProperty === before) partner.inverseProperty = r.name
+}
+function renameModel(m: RecordModel, typed: string, before = nameBefore) {
+  m.name = toIdentifier(typed) || m.name
+  if (before && before !== m.name)
+    for (const r of models.value.flatMap(x => x.relations)) if (r.target === before) r.target = m.name
+}
+
+// ---- Relations: only the shapes Ternary.Data builds ----
+/** The relation on the other model that names `r` back, if any. */
+function partnerOf(owner: RecordModel, r: RelationModel) {
+  if (!r.inverseProperty) return undefined
+  return models.value.find(m => m.name === r.target)?.relations.find(x => x.name === r.inverseProperty && x.target === owner.name)
+}
+/** Whether a `kind` relation can pair with an `other` relation back: one-to-many either way, or many-to-many. */
+function canPair(kind: RelationModel['kind'], other: RelationModel['kind']) {
+  if (kind === 'HasOne') return other === 'HasMany'
+  return other === 'HasOne' || !!model.value?.navigations
+}
+function pair(owner: RecordModel, r: RelationModel, other: RelationModel) {
+  unpair(owner, r)
+  r.inverseProperty = other.name
+  r.inverseRelation = other.kind === 'HasMany' ? 'ToMany' : 'ToOne'
+  other.inverseProperty = r.name
+  other.inverseRelation = r.kind === 'HasMany' ? 'ToMany' : 'ToOne'
+}
+function unpair(owner: RecordModel, r: RelationModel) {
+  const partner = partnerOf(owner, r)
+  if (partner && partner.inverseProperty === r.name) {
+    partner.inverseProperty = null
+    partner.inverseRelation = null
+  }
+  r.inverseProperty = null
+  r.inverseRelation = null
+}
+interface SideOption { label: string; value: string; description?: string }
+/** The other side's choices: none, a compatible relation on the target that's free or names this one, or a new one. */
+const otherSideItems = computed<SideOption[]>(() => {
+  const owner = record.value
+  const r = relation.value
+  if (!owner || !r) return []
+  const target = models.value.find(m => m.name === r.target)
+  if (!target) return [{ label: 'None (one-sided)', value: 'none' }]
+  const items: SideOption[] = [{ label: 'None (one-sided)', value: 'none' }]
+  for (const x of target.relations)
+    if (x.target === owner.name && canPair(r.kind, x.kind) && (!x.inverseProperty || x.inverseProperty === r.name))
+      items.push({ label: `${target.name}.${x.name}`, value: `use:${x.name}`, description: x.kind === 'HasMany' ? 'has many' : 'has one' })
+  const taken = memberNames(target)
+  const plural = uniqueName(owner.name.endsWith('s') ? owner.name : `${owner.name}s`, taken)
+  if (r.kind === 'HasMany') {
+    items.push({ label: `New: ${target.name}.${uniqueName(owner.name, taken)}`, value: 'new:HasOne', description: `each ${target.name} has one ${owner.name}` })
+    if (model.value?.navigations)
+      items.push({ label: `New: ${target.name}.${plural}`, value: 'new:HasMany', description: 'many-to-many' })
+  } else {
+    items.push({ label: `New: ${target.name}.${plural}`, value: 'new:HasMany', description: `each ${target.name} has many ${owner.name}` })
+  }
+  return items
+})
+const otherSide = computed(() => {
+  const owner = record.value
+  const r = relation.value
+  if (!owner || !r || !r.inverseProperty) return 'none'
+  return partnerOf(owner, r) ? `use:${r.inverseProperty}` : 'none'
+})
+function setOtherSide(value: string) {
+  const owner = record.value
+  const r = relation.value
+  if (!owner || !r) return
+  if (value === 'none') return unpair(owner, r)
+  const target = models.value.find(m => m.name === r.target)
+  if (!target) return
+  if (value.startsWith('use:')) {
+    const other = target.relations.find(x => x.name === value.slice(4))
+    if (other) pair(owner, r, other)
+    return
+  }
+  const kind = value.slice(4) as RelationModel['kind']
+  const taken = memberNames(target)
+  const name = kind === 'HasOne' ? uniqueName(owner.name, taken) : uniqueName(owner.name.endsWith('s') ? owner.name : `${owner.name}s`, taken)
+  const other: RelationModel = { name, originalName: null, kind, target: owner.name, inverseProperty: null, inverseRelation: null, storeAsCollection: false, position: nextPosition(target) }
+  target.relations.push(other)
+  pair(owner, r, other)
+}
+function setKind(owner: RecordModel, r: RelationModel, kind: RelationModel['kind']) {
+  if (r.kind === kind) return
+  unpair(owner, r)
+  r.kind = kind
+}
+function setTarget(owner: RecordModel, r: RelationModel, target: string) {
+  if (r.target === target) return
+  unpair(owner, r)
+  r.target = target
+}
+/** The relationship in words. */
+const shape = computed(() => {
+  const owner = record.value
+  const r = relation.value
+  if (!owner || !r) return ''
+  const partner = partnerOf(owner, r)
+  if (!partner) return r.kind === 'HasMany'
+    ? `One-to-many, one-sided: each ${owner.name} has many ${r.target}. ${r.target} doesn't refer back.`
+    : `Many-to-one, one-sided: each ${owner.name} refers to one ${r.target}. ${r.target} doesn't list them.`
+  if (r.kind === 'HasMany' && partner.kind === 'HasMany') return `Many-to-many: each ${owner.name} has many ${r.target}, and each ${r.target} has many ${owner.name}.`
+  return r.kind === 'HasMany'
+    ? `One-to-many: each ${owner.name} has many ${r.target}; each ${r.target} has one ${owner.name} (${r.target}.${partner.name}).`
+    : `Many-to-one: each ${owner.name} has one ${r.target}; each ${r.target} has many ${owner.name} (${r.target}.${partner.name}).`
+})
 
 // ---- Issues ----
 function issue(path: string) { return issues.value.find(i => i.path === path)?.message }
@@ -206,6 +492,7 @@ async function save() {
   try {
     const result = await api.saveModel(props.projectId, doc.value, needsConfirmation.value, text(message.value))
     reviewOpen.value = false
+    clearDraft()
     if (result.run) {
       runId.value = result.run.id
       runDone.value = false
@@ -234,375 +521,510 @@ watch(buildOpen, open => {
 })
 
 function discard() {
+  clearDraft()
   doc.value = JSON.parse(saved.value)
   issues.value = []
   select(Math.min(sel.value.c, Math.max(doc.value.categories.length - 1, 0)), null)
 }
 
 const riskColor = { Safe: 'success', Risky: 'warning', Destructive: 'error' } as const
-const typeItems = propertyTypes.map(t => ({ label: t, value: t }))
 const presenceItems = [{ label: 'Required', value: 'required' }, { label: 'Not null', value: 'notnull' }, { label: 'Optional', value: 'optional' }]
-// Select items can't have an empty value, so "nothing chosen" has a name of its own.
+// "Nothing chosen" has a name of its own, so every choice is a string.
 const formatItems = [{ label: 'Default', value: 'default' }, ...formats.map(f => ({ label: f, value: f }))]
-const inverseItems = [
-  { label: 'Automatic', value: 'auto' },
-  { label: 'To one: the target points back to one', value: 'ToOne' },
-  { label: 'To many: the target has a list back', value: 'ToMany' },
-  { label: 'Single-sided: no way back', value: 'SingleSided' }
-]
-const inspectorTabs = [
-  { label: 'Properties', value: 'properties' }, { label: 'Relations', value: 'relations' }, { label: 'Conversions', value: 'conversions' }
-]
+function restoreStale() {
+  if (!staleDraft.value) return
+  doc.value = staleDraft.value.document
+  restored.value = staleDraft.value.at
+  staleDraft.value = null
+}
+const inspectorTabs: TabItem[] = [{ label: 'Properties', value: 'properties' }, { label: 'Conversions', value: 'conversions' }]
+
+// The inspector is the same whether it's docked or slides over the page.
+const [DefineInspector, Inspector] = createReusableTemplate()
+// A kind's main choice, on the line and in the inspector.
+const [DefineChoice, Choice] = createReusableTemplate<{ row: Row; size: 'sm' | 'md' }>()
+const inspecting = computed(() => !!sel.value.member && !!(property.value || relation.value))
+const slideoverOpen = computed({
+  get: () => inspectorMode.value === 'slideover' && inspecting.value,
+  set: open => { if (!open) select(sel.value.c, sel.value.m) }
+})
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-col gap-3">
+  <TSectionLayout title="Model builder">
+    <template #panel-header>
+      <div class="d-flex flex-column gap-2 p-3 border-bottom">
+        <div v-if="doc.categories.length" class="t-panel-list-heading p-0">Category</div>
+        <div class="d-flex align-items-center gap-1">
+          <TSelect v-if="doc.categories.length" :model-value="sel.c" :items="categoryItems" size="sm" class="flex-fill" style="min-width: 0"
+            aria-label="Category" @update:model-value="pickCategory(Number($event))" />
+          <span v-else class="flex-fill small text-secondary">No categories yet</span>
+          <TDropdown :items="categoryMenu" align="end">
+            <TButton icon="dots" size="sm" color="neutral" variant="ghost" aria-label="Category actions" />
+          </TDropdown>
+        </div>
+        <TButton v-if="canEdit && category" block size="sm" color="neutral" icon="plus" label="New model" @click="addModel(sel.c)" />
+        <TButton v-else-if="canEdit" block size="sm" icon="folder-plus" label="New category" @click="addCategory" />
+        <TInput v-if="category?.models.length" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
+      </div>
+    </template>
+    <template #panel>
+      <p v-if="!doc.categories.length" class="p-3 small text-secondary mb-0">Start with a category: a group of related models, such as "Online Shop".</p>
+      <p v-else-if="category && !category.models.length" class="p-3 small text-secondary mb-0">No models in {{ category.name || 'this category' }} yet.</p>
+      <TPanelList v-else :model-value="sel.m ?? undefined" :items="modelItems" @update:model-value="m => m !== undefined && select(sel.c, m)" />
+    </template>
+
     <Teleport defer to="#project-actions">
       <template v-if="model?.canEdit">
-        <span class="text-sm text-muted">{{ dirty ? 'Unsaved changes' : doc.baseCommit ? `Saved · ${doc.baseCommit.slice(0, 7)}` : 'Nothing saved yet' }}</span>
-        <UButton v-if="runId && !runDone" color="neutral" variant="outline" loading @click="buildOpen = true">Building…</UButton>
-        <UButton color="neutral" variant="outline" icon="i-lucide-undo-2" :disabled="!dirty || busy || !canEdit" @click="discard">Discard</UButton>
-        <UButton icon="i-lucide-save" :loading="busy" :disabled="!dirty || !canEdit" @click="review">Review and save</UButton>
+        <span class="small text-secondary text-nowrap">{{ dirty ? 'Draft · not built yet' : doc.baseCommit ? `Saved · ${doc.baseCommit.slice(0, 7)}` : 'Nothing saved yet' }}</span>
+        <TButton v-if="runId && !runDone" color="neutral" loading label="Building…" @click="buildOpen = true" />
+        <TButton color="neutral" icon="arrow-back-up" :disabled="!dirty || busy || !canEdit" label="Discard" @click="discard" />
+        <TButton icon="device-floppy" :loading="busy" :disabled="!dirty || !canEdit" label="Save and build" @click="review" />
       </template>
     </Teleport>
 
-    <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" class="shrink-0"
-      :actions="error.includes('Reload') ? [{ label: 'Reload', color: 'error', variant: 'outline', onClick: load }] : undefined" />
-    <UAlert v-if="issues.length" color="error" variant="subtle" icon="i-lucide-circle-alert" title="Fix these before saving:" class="shrink-0">
-      <template #description>
-        <ul class="mt-1 list-disc ps-5">
-          <li v-for="i in issues" :key="i.path + i.message">
-            <a href="#" class="underline underline-offset-2" @click.prevent="go(i.path)">{{ i.message }}</a>
-          </li>
-        </ul>
+    <TAlert v-if="error" color="error" :title="error" class="mb-0 flex-shrink-0">
+      <template v-if="error.includes('Reload')" #actions>
+        <TButton size="sm" color="error" variant="outline" label="Reload" @click="load" />
       </template>
-    </UAlert>
+    </TAlert>
+    <TAlert v-if="restored && dirty" color="info" icon="history" dismissible class="mb-0 flex-shrink-0"
+      :title="`Your unsaved changes from ${new Date(restored).toLocaleString()} are back.`"
+      description="They're a draft until you save and build." @close="restored = null" />
+    <TAlert v-if="staleDraft" color="warning" icon="history" class="mb-0 flex-shrink-0"
+      title="You have unsaved changes made before the model was last saved.">
+      <template #actions>
+        <TButton size="sm" color="warning" variant="outline" label="Restore them" @click="restoreStale" />
+        <TButton size="sm" color="neutral" variant="ghost" label="Discard them" @click="clearDraft" />
+      </template>
+    </TAlert>
+    <TAlert v-if="issues.length" color="error" title="Fix these before saving:" class="mb-0 flex-shrink-0">
+      <ul class="mb-0 mt-1 ps-3">
+        <li v-for="i in issues" :key="i.path + i.message">
+          <a href="#" class="link-danger" @click.prevent="go(i.path)">{{ i.message }}</a>
+        </li>
+      </ul>
+    </TAlert>
 
-    <div v-if="model" class="grid min-h-0 flex-1 gap-4 max-md:grid-cols-1 md:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[16rem_minmax(0,1fr)_22rem]">
-      <!-- Tree -->
-      <aside class="panel max-md:max-h-60" aria-label="Model tree">
-        <div class="panel-head">
-          <h2 class="font-semibold text-highlighted">Model</h2>
-          <UButton v-if="canEdit" size="xs" color="neutral" variant="outline" icon="i-lucide-plus" title="Add a category" @click="addCategory">Category</UButton>
-        </div>
-        <p v-if="!doc.categories.length" class="p-4 text-sm text-muted">Start with a category: a group of related models, such as "Online Shop".</p>
-        <ul class="p-2 text-sm" role="tree">
-          <li v-for="(c, ci) in doc.categories" :key="ci" role="treeitem" :aria-expanded="!collapsed.has(`c${ci}`)">
-            <div class="node" :class="{ active: isSelected(ci, null), invalid: hasIssueUnder(`categories[${ci}]`) }">
-              <button type="button" class="twisty" :aria-label="collapsed.has(`c${ci}`) ? 'Expand' : 'Collapse'" @click="toggle(`c${ci}`)">
-                <UIcon name="i-lucide-chevron-right" class="size-3.5 transition-transform" :class="{ 'rotate-90': !collapsed.has(`c${ci}`) }" />
-              </button>
-              <UIcon name="i-lucide-folder" class="size-4 shrink-0 text-muted" />
-              <button type="button" class="label font-semibold" @click="select(ci, null)">{{ c.name || 'Unnamed category' }}</button>
+    <!-- A kind's main choice: what a relation links to, a text's length, a number's or date's type, an array's items, a long text's format. -->
+    <DefineChoice v-slot="{ row, size }">
+      <template v-if="record">
+        <TSelect v-if="row.kind === 'relation'" :model-value="record.relations[row.index].target" :items="allModels" :size="size" :disabled="!canEdit" aria-label="Target model"
+          :invalid="!!issue(`${modelPath}.relations[${row.index}].target`)" @update:model-value="setTarget(record!, record!.relations[row.index], String($event))" />
+        <TInput v-else-if="kindOf(record.properties[row.index]) === 'Text'" type="number" min="1" :size="size" :model-value="record.properties[row.index].maxLength" placeholder="No limit"
+          :disabled="!canEdit" :invalid="!!issue(`${modelPath}.properties[${row.index}].maxLength`)" aria-label="Max length" class="option-length"
+          @update:model-value="v => record!.properties[row.index].maxLength = v == null ? null : Number(v)">
+          <template #trailing><span class="small text-secondary">chars</span></template>
+        </TInput>
+        <TSelect v-else-if="kindOf(record.properties[row.index]) === 'Number'" :model-value="record.properties[row.index].type" :items="numberTypes" :size="size"
+          :disabled="!canEdit" aria-label="Number type" @update:model-value="setNumberType(record!.properties[row.index], $event as PropertyType)" />
+        <TSelect v-else-if="kindOf(record.properties[row.index]) === 'Date'" :model-value="record.properties[row.index].type" :items="dateTypes" :size="size"
+          :disabled="!canEdit" aria-label="Date type" @update:model-value="record!.properties[row.index].type = $event as PropertyType" />
+        <TSelect v-else-if="kindOf(record.properties[row.index]) === 'Array'" :model-value="record.properties[row.index].type" :items="arrayTypes" :size="size"
+          :disabled="!canEdit" aria-label="Item type" @update:model-value="setNumberType(record!.properties[row.index], $event as PropertyType)" />
+        <TSelect v-else-if="kindOf(record.properties[row.index]) === 'LongText'" :model-value="record.properties[row.index].textFormat" :items="textFormats" :size="size"
+          :disabled="!canEdit" aria-label="Format" @update:model-value="record!.properties[row.index].textFormat = $event as TextFormat" />
+      </template>
+    </DefineChoice>
+
+    <!-- The selected property's settings: docked beside the list, or in a slide-over. -->
+    <DefineInspector>
+      <TTabs :model-value="inspectorTab" :items="inspectorTabs" class="px-3 pt-2" @update:model-value="v => inspectorTab = v as typeof inspectorTab" />
+
+      <!-- Properties -->
+      <div v-if="inspectorTab === 'properties'" class="vstack gap-3 p-3">
+        <template v-if="selectedRow">
+          <TFormField label="Kind">
+            <TAdvancedSelect :model-value="rowKind(selectedRow)" :items="model?.references ? kindItems : kindItems.filter(k => k.group === 'Values')"
+              :disabled="!canEdit" aria-label="Kind" @update:model-value="kind => kind && setRowKind(selectedRow!, kind as PropertyKind)" />
+          </TFormField>
+          <TFormField v-if="choiceLabel(selectedRow)" :label="choiceLabel(selectedRow)"
+            :description="property?.textFormat === 'Json' && jsonColumn ? `Stored in a ${jsonColumn} column.` : undefined">
+            <Choice :row="selectedRow" size="md" />
+          </TFormField>
+        </template>
+        <template v-if="property">
+          <div v-if="hasAdvanced(property) && property.type === 'Decimal'" class="row g-2">
+            <div class="col-6">
+              <TFormField label="Precision" :error="issue(`${memberPath}.precision`)" description="Total digits">
+                <TInput type="number" min="1" max="38" :model-value="property.precision" placeholder="Default" :disabled="!canEdit"
+                  @update:model-value="v => property!.precision = v == null ? null : Number(v)" />
+              </TFormField>
             </div>
-            <ul v-if="!collapsed.has(`c${ci}`)" role="group" class="ps-3.5">
-              <li v-for="(m, mi) in c.models" :key="mi" role="treeitem" :aria-expanded="!collapsed.has(`c${ci}m${mi}`)">
-                <div class="node" :class="{ active: isSelected(ci, mi), invalid: hasIssueUnder(`categories[${ci}].models[${mi}]`) }">
-                  <button type="button" class="twisty" :aria-label="collapsed.has(`c${ci}m${mi}`) ? 'Expand' : 'Collapse'" @click="toggle(`c${ci}m${mi}`)">
-                    <UIcon name="i-lucide-chevron-right" class="size-3.5 transition-transform" :class="{ 'rotate-90': !collapsed.has(`c${ci}m${mi}`) }" />
-                  </button>
-                  <UIcon name="i-lucide-table-2" class="size-4 shrink-0 text-muted" />
-                  <button type="button" class="label" @click="select(ci, mi)">{{ m.name || 'Unnamed model' }}</button>
-                </div>
-                <ul v-if="!collapsed.has(`c${ci}m${mi}`)" role="group">
-                  <li v-for="(p, pi) in m.properties" :key="`p${pi}`" role="treeitem">
-                    <button type="button" class="node member" :class="{ active: isSelected(ci, mi, { kind: 'property', index: pi }), invalid: hasIssueUnder(`categories[${ci}].models[${mi}].properties[${pi}]`) }"
-                      @click="select(ci, mi, { kind: 'property', index: pi })">
-                      <span class="truncate">{{ p.name || 'Unnamed' }}</span><span class="type">{{ typeLabel(p) }}</span>
-                    </button>
-                  </li>
-                  <li v-for="(r, ri) in m.relations" :key="`r${ri}`" role="treeitem">
-                    <button type="button" class="node member" :class="{ active: isSelected(ci, mi, { kind: 'relation', index: ri }), invalid: hasIssueUnder(`categories[${ci}].models[${mi}].relations[${ri}]`) }"
-                      @click="select(ci, mi, { kind: 'relation', index: ri })">
-                      <span class="truncate">{{ r.name || 'Unnamed' }}</span><span class="type">→ {{ r.target }}{{ r.kind === 'HasMany' ? '[]' : '' }}</span>
-                    </button>
-                  </li>
-                </ul>
-              </li>
-              <li v-if="canEdit">
-                <button type="button" class="node member text-muted" @click="addModel(ci)">
-                  <span class="flex items-center gap-1"><UIcon name="i-lucide-plus" class="size-3.5" /> Model</span>
-                </button>
-              </li>
-            </ul>
-          </li>
-        </ul>
-      </aside>
+            <div class="col-6">
+              <TFormField label="Scale" :error="issue(`${memberPath}.scale`)" description="Digits after the point">
+                <TInput type="number" min="0" :model-value="property.scale" placeholder="0" :disabled="!canEdit"
+                  @update:model-value="v => property!.scale = v == null ? null : Number(v)" />
+              </TFormField>
+            </div>
+          </div>
+          <TFormField label="Label" description="Shown in forms and tables, and on the line in the list.">
+            <TInput :model-value="property.label || property.name" :disabled="!canEdit"
+              @update:model-value="v => setLabel(property!, String(v ?? ''))" />
+          </TFormField>
+          <TFormField label="Name" :error="issue(`${memberPath}.name`) ?? nameProblem(property.name) ?? undefined"
+            :description="nameHelp('member', property.storedName)">
+            <TInput v-model="property.name" :disabled="!canEdit" class="font-monospace" @blur="renameProperty(property!, property!.name)" />
+          </TFormField>
+          <TFormField v-if="!property.array" label="Value">
+            <TSelect :model-value="presence(property)" :items="presenceItems" :disabled="!canEdit" @update:model-value="setPresence(property!, String($event))" />
+          </TFormField>
+          <TFormField v-if="!property.array" label="Default value"
+            :error="issue(`${memberPath}.default`) ?? (property.default && !checkValue(property, property.default, true).ok ? checkValue(property, property.default, true).message : undefined)"
+            :description="property.default ? checkValue(property, property.default, true).message : 'Stored by the database when a new record has no value.'">
+            <TInput :model-value="property.default ?? ''" :disabled="!canEdit" placeholder="None" @update:model-value="v => property!.default = text(String(v ?? ''))" />
+          </TFormField>
+          <TFormField label="Description">
+            <TTextarea :model-value="property.description ?? ''" :disabled="!canEdit" :rows="2" autoresize @update:model-value="v => property!.description = text(v ?? '')" />
+          </TFormField>
+          <TFormField v-if="!property.array && !property.textFormat" label="Display format">
+            <TSelect :model-value="property.format ?? 'default'" :items="formatItems" :disabled="!canEdit"
+              @update:model-value="property!.format = $event === 'default' ? null : String($event)" />
+          </TFormField>
+          <div v-if="!property.array" class="d-flex gap-4">
+            <TCheckbox v-model="property.unique" label="Unique" :disabled="!canEdit" class="mb-0" />
+            <TCheckbox v-model="property.indexed" label="Indexed" :disabled="!canEdit || property.unique" class="mb-0" />
+          </div>
+          <TAlert v-if="issue(`${memberPath}.array`) || issue(`${memberPath}.textFormat`) || issue(`${memberPath}.maxLength`)" color="error" class="mb-0"
+            :title="issue(`${memberPath}.array`) ?? issue(`${memberPath}.textFormat`) ?? issue(`${memberPath}.maxLength`)" />
+        </template>
+        <template v-else-if="relation">
+          <TFormField label="Name" :error="issue(`${memberPath}.name`) ?? nameProblem(relation.name) ?? undefined" description='Type it any way: "first name" becomes FirstName.'>
+            <TInput v-model="relation.name" :disabled="!canEdit" @focus="noteName(relation.name)" @blur="renameRelation(record!, relation!, relation!.name, nameBefore)" />
+          </TFormField>
+          <TFormField label="Other side" :error="issue(`${memberPath}.inverseProperty`) ?? issue(`${memberPath}.inverseRelation`) ?? issue(`${memberPath}.kind`)"
+            :description="`The relation on ${relation.target || 'the target'} that refers back here, if any.`">
+            <TSelect :model-value="otherSide" :items="otherSideItems" :disabled="!canEdit || !relation.target" @update:model-value="setOtherSide(String($event))" />
+          </TFormField>
+          <p class="small text-secondary bg-surface-secondary rounded p-3 mb-0">{{ shape }}</p>
+          <TAlert v-if="relation.storeAsCollection" color="warning" title="Stored inline: records can't be stored that way." class="mb-0">
+            <template #actions>
+              <TButton size="sm" color="warning" variant="outline" label="Store as linked rows" @click="relation!.storeAsCollection = false" />
+            </template>
+          </TAlert>
+        </template>
+        <div v-if="canEdit">
+          <TButton size="sm" color="error" variant="ghost" icon="trash" label="Remove property" @click="removeMember" />
+        </div>
+      </div>
 
+      <!-- Conversions -->
+      <div v-else class="p-3">
+        <p class="small text-secondary mb-0">Coming later: how incoming data is transformed before it's stored, such as trimming text, parsing dates in a given format, or mapping codes to values.</p>
+      </div>
+    </DefineInspector>
+
+    <div v-if="model" :class="['designer', { 'designer-docked': inspectorMode === 'docked' }]">
       <!-- Main: category or model -->
-      <section class="panel flex flex-col">
-        <div v-if="category && !record" class="flex flex-col gap-5 p-5">
-          <h2 class="font-semibold text-highlighted">Category</h2>
-          <UFormField label="Name" :error="issue(`${modelPath}.name`)"
-            :help="issue(`${modelPath}.name`) ? undefined : 'Becomes the record interface (e.g. &quot;Online Shop&quot; → IOnlineShop) and the API route.'">
-            <UInput v-model="category.name" :disabled="!canEdit" class="w-full" />
-          </UFormField>
-          <UFormField label="Description">
-            <UInput :model-value="category.description ?? ''" :disabled="!canEdit" class="w-full" @update:model-value="v => category!.description = text(String(v))" />
-          </UFormField>
+      <section class="card mb-0 designer-panel d-flex flex-column">
+        <div v-if="category && !record" class="vstack gap-3 p-4">
+          <h3 class="mb-0">Category</h3>
+          <TFormField label="Name" :error="issue(`${modelPath}.name`)"
+            :description="issue(`${modelPath}.name`) ? undefined : 'Becomes the record interface (e.g. &quot;Online Shop&quot; → IOnlineShop) and the API route.'">
+            <TInput v-model="category.name" :disabled="!canEdit" />
+          </TFormField>
+          <TFormField label="Description">
+            <TInput :model-value="category.description ?? ''" :disabled="!canEdit" @update:model-value="v => category!.description = text(String(v))" />
+          </TFormField>
           <div>
-            <h3 class="mb-2 font-semibold text-highlighted">Models</h3>
-            <p v-if="!category.models.length" class="text-sm text-muted">No models yet.</p>
-            <div class="grid gap-2 sm:grid-cols-[repeat(auto-fill,minmax(12rem,1fr))]">
-              <button v-for="(m, mi) in category.models" :key="mi" type="button"
-                class="flex flex-col gap-0.5 rounded-lg border border-default p-3 text-left text-sm transition hover:border-primary"
-                @click="select(sel.c, mi)">
-                <strong class="text-highlighted">{{ m.name }}</strong>
-                <span class="text-muted">{{ m.properties.length }} properties · {{ m.relations.length }} relations</span>
+            <h4 class="mb-2">Models</h4>
+            <p v-if="!category.models.length" class="small text-secondary mb-0">No models yet.</p>
+            <div class="model-tiles">
+              <button v-for="(m, mi) in category.models" :key="mi" type="button" class="model-tile" @click="select(sel.c, mi)">
+                <strong>{{ m.name }}</strong>
+                <span class="small text-secondary">{{ m.properties.length }} properties · {{ m.relations.length }} relations</span>
               </button>
             </div>
           </div>
-          <div class="flex gap-2">
-            <UButton v-if="canEdit" color="neutral" variant="outline" icon="i-lucide-plus" @click="addModel(sel.c)">Add model</UButton>
-            <UButton v-if="canEdit" color="error" variant="ghost" icon="i-lucide-trash-2" @click="removeCategory">Remove category</UButton>
+          <div class="btn-list">
+            <TButton v-if="canEdit" color="neutral" icon="plus" label="Add model" @click="addModel(sel.c)" />
+            <TButton v-if="canEdit" color="error" variant="ghost" icon="trash" label="Remove category" @click="removeCategory" />
           </div>
         </div>
 
-        <div v-else-if="record" class="flex min-h-full flex-col">
-          <div class="grid gap-4 border-b border-default p-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-            <UFormField label="Model name" :error="issue(`${modelPath}.name`)"
-              :help="issue(`${modelPath}.name`) ? undefined : record.storedName ? `Stored as ${record.storedName} (kept from a rename).` : 'A C# class name, e.g. Product.'">
-              <UInput v-model="record.name" :disabled="!canEdit" class="w-full" />
-            </UFormField>
-            <UFormField label="Description">
-              <UInput :model-value="record.description ?? ''" :disabled="!canEdit" placeholder="What this model holds" class="w-full"
+        <div v-else-if="record" class="d-flex flex-column" style="min-height: 100%">
+          <div class="model-head">
+            <TFormField label="Model name" :error="issue(`${modelPath}.name`) ?? nameProblem(record.name) ?? undefined"
+              :description="nameHelp('model', record.storedName)">
+              <TInput v-model="record.name" :disabled="!canEdit" @focus="noteName(record.name)" @blur="renameModel(record!, record!.name)" />
+            </TFormField>
+            <TFormField label="Description">
+              <TInput :model-value="record.description ?? ''" :disabled="!canEdit" placeholder="What this model holds"
                 @update:model-value="v => record!.description = text(String(v))" />
-            </UFormField>
+            </TFormField>
           </div>
 
-          <div role="list">
-            <div v-for="(p, pi) in record.properties" :key="`p${pi}`" role="listitem" class="form-row"
-              :class="{ selected: isSelected(sel.c, sel.m, { kind: 'property', index: pi }), invalid: hasIssueUnder(`${modelPath}.properties[${pi}]`) }"
-              @click="select(sel.c, sel.m, { kind: 'property', index: pi })">
-              <div class="flex min-w-0 flex-col gap-0.5 pt-1.5">
-                <strong class="truncate text-highlighted">{{ p.label || p.name || 'Unnamed' }}<span v-if="p.required" class="ms-0.5 text-error" title="Required">*</span></strong>
-                <span class="truncate font-mono text-xs text-muted">{{ p.name }} · {{ typeLabel(p) }} · {{ presenceLabel(p) }}<template v-if="p.unique"> · unique</template><template v-if="p.default"> · default {{ p.default }}</template></span>
-              </div>
-              <div class="min-w-0" @click.stop="select(sel.c, sel.m, { kind: 'property', index: pi })">
-                <USwitch v-if="p.type === 'Bool'" :model-value="tryValues[tryKey(pi)] === true" :label="tryValues[tryKey(pi)] === true ? 'true' : 'false'"
-                  :aria-label="`Try a value for ${p.name}`" class="pt-1.5" @update:model-value="tryValues[tryKey(pi)] = $event" />
-                <template v-else>
-                  <UInput :type="inputType(p.type)" :placeholder="example(p)" :model-value="String(tryValues[tryKey(pi)] ?? '')" :aria-label="`Try a value for ${p.name}`"
-                    :color="tryValues[tryKey(pi)] !== undefined && !checkValue(p, tryValues[tryKey(pi)]).ok ? 'error' : undefined"
-                    :highlight="tryValues[tryKey(pi)] !== undefined && !checkValue(p, tryValues[tryKey(pi)]).ok" class="w-full"
-                    @update:model-value="v => tryValues[tryKey(pi)] = String(v)" />
-                  <p v-if="tryValues[tryKey(pi)] !== undefined" class="mt-1 text-xs"
-                    :class="checkValue(p, tryValues[tryKey(pi)]).ok ? 'text-muted' : 'text-error'">
-                    {{ checkValue(p, tryValues[tryKey(pi)]).message }}
-                  </p>
-                </template>
-              </div>
-            </div>
+          <TSortable v-model="rows" item-key="key" handle :disabled="!canEdit" role="list">
+            <template #item="{ item: row }">
+              <div role="listitem" :class="['member', { selected: isSelected(row), invalid: rowInvalid(row) }]" @click="selectRow(row)">
+                <div class="member-line">
+                  <TIcon name="grip-vertical" :class="['grip text-secondary', { 'sortable-handle': canEdit }]" :aria-label="canEdit ? 'Drag to reorder' : undefined" />
 
-            <div v-for="(r, ri) in record.relations" :key="`r${ri}`" role="listitem" class="form-row"
-              :class="{ selected: isSelected(sel.c, sel.m, { kind: 'relation', index: ri }), invalid: hasIssueUnder(`${modelPath}.relations[${ri}]`) }"
-              @click="select(sel.c, sel.m, { kind: 'relation', index: ri })">
-              <div class="flex min-w-0 flex-col gap-0.5 pt-1.5">
-                <strong class="truncate text-highlighted">{{ r.name || 'Unnamed' }}</strong>
-                <span class="truncate font-mono text-xs text-muted">{{ r.kind === 'HasMany' ? 'Has many' : 'Has one' }} {{ r.target }}<template v-if="r.inverseProperty"> · ↔ {{ r.target }}.{{ r.inverseProperty }}</template></span>
-              </div>
-              <div class="flex min-w-0 items-center gap-2 pt-1.5 text-sm text-muted">
-                <UIcon name="i-lucide-link-2" class="size-4" />
-                {{ r.kind === 'HasMany' ? `A list of ${r.target} records` : `One ${r.target} record` }}
-              </div>
-            </div>
+                  <!-- The label (or name) and the code name and type under it -->
+                  <div class="member-title">
+                    <TInput v-if="isRenaming(row)" v-model="nameDraft" size="sm" autofocus :placeholder="row.kind === 'property' ? 'Label' : 'Relation name'"
+                      :aria-label="row.kind === 'property' ? 'Label' : 'Relation name'"
+                      @click.stop @focus="($event.target as HTMLInputElement).select()" @keydown.enter="finishRename" @keydown.esc="renaming = null" @blur="finishRename" />
+                    <template v-else-if="row.kind === 'property'">
+                      <div class="row-title d-flex align-items-center gap-1">
+                        <strong class="text-truncate">{{ record.properties[row.index].label || record.properties[row.index].name || 'Unnamed' }}<span v-if="record.properties[row.index].required" class="ms-1 text-danger" title="Required">*</span></strong>
+                        <TButton v-if="canEdit" size="xs" color="neutral" variant="ghost" icon="pencil" aria-label="Rename" class="rename" @click.stop="startRename(row)" />
+                      </div>
+                      <span class="text-truncate font-monospace small text-secondary">{{ record.properties[row.index].name }} · {{ typeLabel(record.properties[row.index]) }} · {{ presenceLabel(record.properties[row.index]) }}<template v-if="record.properties[row.index].unique"> · unique</template></span>
+                    </template>
+                    <template v-else>
+                      <div class="row-title d-flex align-items-center gap-1">
+                        <strong class="text-truncate">{{ record.relations[row.index].name || 'Unnamed' }}</strong>
+                        <TButton v-if="canEdit" size="xs" color="neutral" variant="ghost" icon="pencil" aria-label="Rename" class="rename" @click.stop="startRename(row)" />
+                      </div>
+                      <span class="text-truncate font-monospace small text-secondary">{{ record.relations[row.index].kind === 'HasMany' ? 'Has many' : 'Has one' }} {{ record.relations[row.index].target }}<template v-if="record.relations[row.index].inverseProperty"> · ↔ {{ record.relations[row.index].target }}.{{ record.relations[row.index].inverseProperty }}</template></span>
+                    </template>
+                  </div>
 
-            <p v-if="!record.properties.length && !record.relations.length" class="p-5 text-sm text-muted">No properties yet.</p>
-          </div>
+                  <!-- Number types with more settings open them under the line. -->
+                  <div class="member-extra" @click.stop>
+                    <TButton v-if="row.kind === 'property' && hasAdvanced(record.properties[row.index])" size="sm" color="neutral" variant="ghost"
+                      :trailing-icon="advanced.has(row.key) ? 'chevron-up' : 'chevron-down'" label="Advanced" @click.stop="toggleAdvanced(row)" />
+                  </div>
 
-          <div v-if="canEdit" class="sticky bottom-0 mt-auto flex gap-2 border-t border-default bg-(--gears-card) p-3">
-            <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" @click="addProperty">Property</UButton>
-            <UButton v-if="model.references" size="sm" color="neutral" variant="outline" icon="i-lucide-link-2" :disabled="!allModels.length" @click="addRelation">Relation</UButton>
-            <UButton size="sm" color="error" variant="ghost" icon="i-lucide-trash-2" class="ms-auto" @click="removeModel">Remove model</UButton>
+                  <!-- The kind, and its main choice -->
+                  <div class="member-kind" @click.stop="selectRow(row)">
+                    <TAdvancedSelect :model-value="rowKind(row)" :items="model.references ? kindItems : kindItems.filter(k => k.group === 'Values')"
+                      size="sm" :disabled="!canEdit" :aria-label="`Kind of ${memberOf(row).name}`"
+                      @update:model-value="kind => kind && setRowKind(row, kind as PropertyKind)" />
+                  </div>
+                  <div class="member-choice" @click.stop="selectRow(row)">
+                    <Choice :row="row" size="sm" />
+                  </div>
+                </div>
+
+                <!-- Advanced number settings -->
+                <div v-if="row.kind === 'property' && hasAdvanced(record.properties[row.index]) && advanced.has(row.key)" class="member-advanced" @click.stop>
+                  <div class="row g-2">
+                    <div class="col-6 col-lg-3">
+                      <TFormField label="Precision" :error="issue(`${modelPath}.properties[${row.index}].precision`)"
+                        :description="record.properties[row.index].type === 'Double' ? 'Decimal only' : 'Total digits'">
+                        <TInput type="number" min="1" max="38" size="sm" :model-value="record.properties[row.index].precision" placeholder="Default"
+                          :disabled="!canEdit || record.properties[row.index].type !== 'Decimal'"
+                          @update:model-value="v => record!.properties[row.index].precision = v == null ? null : Number(v)" />
+                      </TFormField>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                      <TFormField label="Scale" :error="issue(`${modelPath}.properties[${row.index}].scale`)"
+                        :description="record.properties[row.index].type === 'Double' ? 'Decimal only' : 'Digits after the point'">
+                        <TInput type="number" min="0" size="sm" :model-value="record.properties[row.index].scale" placeholder="0"
+                          :disabled="!canEdit || record.properties[row.index].type !== 'Decimal'"
+                          @update:model-value="v => record!.properties[row.index].scale = v == null ? null : Number(v)" />
+                      </TFormField>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                      <TFormField label="Min value" description="Coming soon">
+                        <TInput type="number" size="sm" placeholder="None" disabled />
+                      </TFormField>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                      <TFormField label="Max value" description="Coming soon">
+                        <TInput type="number" size="sm" placeholder="None" disabled />
+                      </TFormField>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </TSortable>
+          <p v-if="!record.properties.length && !record.relations.length" class="p-4 small text-secondary mb-0">No properties yet.</p>
+
+          <div v-if="canEdit" class="model-actions">
+            <TButton size="sm" color="neutral" icon="plus" label="Property" @click="addProperty" />
+            <TButton v-if="model.references" size="sm" color="neutral" icon="link" :disabled="!allModels.length" label="Relation" @click="addRelation" />
+            <TButton size="sm" color="error" variant="ghost" icon="trash" class="ms-auto" label="Remove model" @click="removeModel" />
           </div>
         </div>
 
-        <UEmpty v-else icon="i-lucide-shapes" title="No categories yet" description="Add a category to start designing the model." class="m-auto" />
+        <TEmpty v-else icon="triangle-square-circle" title="No categories yet" description="Add a category to start designing the model." class="m-auto" />
       </section>
 
-      <!-- Inspector -->
-      <aside v-if="sel.member && (property || relation)" class="panel max-xl:col-span-full max-xl:max-h-[50vh]" aria-label="Property settings">
-        <div class="panel-head">
-          <h2 class="truncate font-semibold text-highlighted">{{ property?.name || relation?.name || 'Property' }}</h2>
-          <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="Close settings" @click="select(sel.c, sel.m)" />
-        </div>
-        <UTabs :model-value="inspectorTab" :items="inspectorTabs" :content="false" variant="link" size="sm" class="px-3"
-          @update:model-value="v => inspectorTab = v as typeof inspectorTab" />
-
-        <!-- Properties -->
-        <div v-if="inspectorTab === 'properties'" class="flex flex-col gap-4 p-4">
-          <template v-if="property">
-            <UFormField label="Name" :error="issue(`${memberPath}.name`)"
-              :help="issue(`${memberPath}.name`) ? undefined : property.storedName ? `Stored as ${property.storedName} (kept from a rename).` : 'A C# property name.'">
-              <UInput v-model="property.name" :disabled="!canEdit" class="w-full" />
-            </UFormField>
-            <div class="grid grid-cols-2 gap-3">
-              <UFormField label="Type">
-                <USelect :model-value="property.type" :items="typeItems" :disabled="!canEdit" class="w-full"
-                  @update:model-value="setType(property!, $event as PropertyType)" />
-              </UFormField>
-              <UFormField label="Value">
-                <USelect :model-value="presence(property)" :items="presenceItems" :disabled="!canEdit" class="w-full"
-                  @update:model-value="setPresence(property!, String($event))" />
-              </UFormField>
+      <!-- Inspector, docked -->
+      <template v-if="inspectorMode === 'docked'">
+        <aside v-if="inspecting" class="card mb-0 designer-panel inspector" aria-label="Property settings">
+          <div class="inspector-head">
+            <h3 class="card-title text-truncate">{{ property?.label || property?.name || relation?.name || 'Property' }}</h3>
+            <div class="d-flex">
+              <TTooltip text="Open as a side panel">
+                <TButton size="sm" color="neutral" variant="ghost" icon="layout-sidebar-right-expand" aria-label="Open the settings as a side panel"
+                  @click="inspectorMode = 'slideover'" />
+              </TTooltip>
+              <TButton size="sm" color="neutral" variant="ghost" icon="x" aria-label="Close settings" @click="select(sel.c, sel.m)" />
             </div>
-            <UFormField v-if="property.type === 'String'" label="Max length" :error="issue(`${memberPath}.maxLength`)">
-              <UInput type="number" min="1" :model-value="property.maxLength ?? undefined" :disabled="!canEdit" placeholder="Unlimited" class="w-full"
-                @update:model-value="v => property!.maxLength = num(String(v))" />
-            </UFormField>
-            <div v-if="property.type === 'Decimal'" class="grid grid-cols-2 gap-3">
-              <UFormField label="Precision" :error="issue(`${memberPath}.precision`)">
-                <UInput type="number" min="1" max="38" :model-value="property.precision ?? undefined" :disabled="!canEdit" placeholder="Provider default" class="w-full"
-                  @update:model-value="v => property!.precision = num(String(v))" />
-              </UFormField>
-              <UFormField label="Scale" :error="issue(`${memberPath}.scale`)">
-                <UInput type="number" min="0" :model-value="property.scale ?? undefined" :disabled="!canEdit" placeholder="0" class="w-full"
-                  @update:model-value="v => property!.scale = num(String(v))" />
-              </UFormField>
-              <p class="col-span-2 text-xs text-muted">Precision is the total digits; scale the digits after the point. 18 and 2 fit money.</p>
-            </div>
-            <UFormField label="Default value"
-              :error="issue(`${memberPath}.default`) ?? (property.default && !checkValue(property, property.default, true).ok ? checkValue(property, property.default, true).message : undefined)"
-              :help="property.default ? checkValue(property, property.default, true).message : 'Stored by the database when a new record has no value.'">
-              <UInput :model-value="property.default ?? ''" :disabled="!canEdit" placeholder="None" class="w-full"
-                @update:model-value="v => property!.default = text(String(v))" />
-            </UFormField>
-            <UFormField label="Label">
-              <UInput :model-value="property.label ?? ''" :disabled="!canEdit" placeholder="Shown in forms and tables" class="w-full"
-                @update:model-value="v => property!.label = text(String(v))" />
-            </UFormField>
-            <UFormField label="Description">
-              <UTextarea :model-value="property.description ?? ''" :disabled="!canEdit" :rows="2" autoresize class="w-full"
-                @update:model-value="v => property!.description = text(String(v))" />
-            </UFormField>
-            <UFormField label="Display format">
-              <USelect :model-value="property.format ?? 'default'" :items="formatItems" :disabled="!canEdit" class="w-full"
-                @update:model-value="property!.format = $event === 'default' ? null : String($event)" />
-            </UFormField>
-            <div class="flex gap-6">
-              <UCheckbox v-model="property.unique" label="Unique" :disabled="!canEdit" />
-              <UCheckbox v-model="property.indexed" label="Indexed" :disabled="!canEdit || property.unique" />
-            </div>
-          </template>
-          <template v-else-if="relation">
-            <UFormField label="Name" :error="issue(`${memberPath}.name`)" :help="issue(`${memberPath}.name`) ? undefined : 'A C# property name.'">
-              <UInput v-model="relation.name" :disabled="!canEdit" class="w-full" />
-            </UFormField>
-            <p class="text-sm text-muted">This property links to other records; its settings are on the Relations tab.</p>
-          </template>
-          <div v-if="canEdit">
-            <UButton size="sm" color="error" variant="ghost" icon="i-lucide-trash-2" @click="removeMember">Remove property</UButton>
           </div>
-        </div>
-
-        <!-- Relations -->
-        <div v-else-if="inspectorTab === 'relations'" class="flex flex-col gap-4 p-4">
-          <template v-if="relation">
-            <UFormField label="Kind">
-              <USelect v-model="relation.kind" :disabled="!canEdit" class="w-full" :items="[
-                { label: 'Has one (DbHasOne)', value: 'HasOne' },
-                { label: 'Has many (DbHasMany)', value: 'HasMany', disabled: !model.navigations && model.provider !== 'LiteDb' }
-              ]" />
-            </UFormField>
-            <UFormField label="Target model" :error="issue(`${memberPath}.target`)">
-              <USelect v-model="relation.target" :items="allModels" :disabled="!canEdit" class="w-full" />
-            </UFormField>
-            <UFormField label="Inverse property" :help="`The property on ${relation.target || 'the target'} that points back here (InverseProperty).`">
-              <UInput :model-value="relation.inverseProperty ?? ''" :disabled="!canEdit" list="inverse-options" placeholder="None (one-sided)" class="w-full"
-                @update:model-value="v => relation!.inverseProperty = text(String(v))" />
-              <datalist id="inverse-options"><option v-for="n in targetRelations" :key="n" :value="n" /></datalist>
-            </UFormField>
-            <UFormField label="Inverse relation" help="InverseRelation. Automatic: single-sided without an inverse property, otherwise the opposite of the kind.">
-              <USelect :model-value="relation.inverseRelation ?? 'auto'" :items="inverseItems" :disabled="!canEdit" class="w-full"
-                @update:model-value="relation!.inverseRelation = $event === 'auto' ? null : $event as RelationModel['inverseRelation']" />
-            </UFormField>
-            <UCheckbox v-if="relation.kind === 'HasMany'" v-model="relation.storeAsCollection" :disabled="!canEdit"
-              label="Store as collection" description="Inline with the record, not as linked rows." />
-            <div v-if="canEdit">
-              <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-arrow-left-right" @click="convertToValue">Make it a value property</UButton>
-            </div>
-          </template>
-          <template v-else>
-            <p class="text-sm text-muted">{{ property?.name }} holds a value. A relation links this model to other records instead.</p>
-            <p v-if="!model.references" class="text-sm text-muted">{{ model.provider }} can't store relations between records.</p>
-            <div v-else-if="canEdit">
-              <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-link-2" @click="convertToRelation">Make it a relation</UButton>
-            </div>
-          </template>
-        </div>
-
-        <!-- Conversions -->
-        <div v-else class="p-4">
-          <p class="text-sm text-muted">Coming later: how incoming data is transformed before it's stored, such as trimming text, parsing dates in a given format, or mapping codes to values.</p>
-        </div>
-      </aside>
-      <!-- On wide screens the settings column stays, so the form doesn't change width. -->
-      <aside v-else class="panel hidden xl:flex" aria-label="Property settings">
-        <UEmpty icon="i-lucide-mouse-pointer-click" title="No property selected"
-          description="Select a property to see its settings." class="m-auto" />
-      </aside>
+          <Inspector />
+        </aside>
+        <!-- On wide screens the settings column stays, so the list doesn't change width. -->
+        <aside v-else class="card mb-0 designer-panel inspector inspector-empty" aria-label="Property settings">
+          <TEmpty icon="click" title="No property selected" description="Select a property to see its settings." class="m-auto" />
+        </aside>
+      </template>
     </div>
 
-    <UModal v-model:open="reviewOpen" title="Review changes" :ui="{ content: 'sm:max-w-2xl' }">
-      <template #body>
-        <form id="review-form" class="flex flex-col gap-4" @submit.prevent="save">
-          <p v-if="!changes.length" class="text-sm text-muted">No changes to existing models. Saving regenerates the code.</p>
-          <ul v-else class="flex max-h-80 flex-col gap-2 overflow-auto text-sm">
-            <li v-for="(c, i) in changes" :key="i" class="flex items-baseline gap-2">
-              <UBadge :color="riskColor[c.risk]" variant="subtle" size="sm" class="shrink-0">{{ c.risk }}</UBadge>
-              <span><strong class="text-highlighted">{{ c.target }}</strong>: {{ c.description }}</span>
-            </li>
-          </ul>
-          <UAlert v-if="needsConfirmation" color="warning" variant="subtle" icon="i-lucide-triangle-alert">
-            <template #title>
-              <UCheckbox v-model="acknowledged" label="I understand these changes affect existing data." />
-            </template>
-          </UAlert>
-          <UFormField label="Commit message" hint="Optional">
-            <UInput v-model="message" placeholder="Describes the change in the project's history" class="w-full" />
-          </UFormField>
-        </form>
-      </template>
-      <template #footer>
-        <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="outline" @click="reviewOpen = false">Cancel</UButton>
-          <UButton type="submit" form="review-form" :loading="busy" :disabled="needsConfirmation && !acknowledged">Save, build and migrate</UButton>
+    <!-- Inspector, as a slide-over -->
+    <TSlideover v-model:open="slideoverOpen" side="end">
+      <template #header>
+        <div class="d-flex align-items-center gap-2 flex-fill min-w-0">
+          <h2 class="offcanvas-title text-truncate flex-fill">{{ property?.label || property?.name || relation?.name || 'Property' }}</h2>
+          <TTooltip text="Dock beside the list">
+            <TButton size="sm" color="neutral" variant="ghost" icon="layout-sidebar-right-collapse" aria-label="Dock the settings beside the list"
+              @click="inspectorMode = 'docked'" />
+          </TTooltip>
         </div>
       </template>
-    </UModal>
+      <div class="mx-n3 mt-n3">
+        <Inspector />
+      </div>
+    </TSlideover>
 
-    <UModal v-model:open="buildOpen" title="Build" :ui="{ content: 'sm:max-w-2xl' }">
-      <template #body>
-        <BuildLog v-if="runId" :project-id="projectId" :run-id="runId" @finished="finished" />
-      </template>
+    <TModal v-model:open="reviewOpen" title="Review changes" size="lg">
+      <form id="review-form" class="vstack gap-3" @submit.prevent="save">
+        <p v-if="!changes.length" class="small text-secondary mb-0">No changes to existing models. Saving regenerates the code.</p>
+        <ul v-else class="list-unstyled vstack gap-2 mb-0 overflow-auto" style="max-height: 20rem">
+          <li v-for="(c, i) in changes" :key="i" class="d-flex align-items-baseline gap-2">
+            <TBadge :color="riskColor[c.risk]" :label="c.risk" class="flex-shrink-0" />
+            <span><strong>{{ c.target }}</strong>: {{ c.description }}</span>
+          </li>
+        </ul>
+        <TAlert v-if="needsConfirmation" color="warning" class="mb-0">
+          <TCheckbox v-model="acknowledged" label="I understand these changes affect existing data." class="mb-0" />
+        </TAlert>
+        <TFormField label="Commit message" hint="Optional">
+          <TInput v-model="message" placeholder="Describes the change in the project's history" />
+        </TFormField>
+      </form>
       <template #footer>
-        <div class="flex w-full justify-end">
-          <UButton color="neutral" variant="outline" @click="buildOpen = false">{{ runDone ? 'Close' : 'Hide (keeps running)' }}</UButton>
-        </div>
+        <TButton color="neutral" variant="ghost" label="Cancel" @click="reviewOpen = false" />
+        <TButton type="submit" form="review-form" :loading="busy" :disabled="needsConfirmation && !acknowledged" label="Save, build and migrate" />
       </template>
-    </UModal>
-  </div>
+    </TModal>
+
+    <TModal v-model:open="buildOpen" title="Build" size="lg">
+      <BuildLog v-if="runId" :project-id="projectId" :run-id="runId" @finished="finished" />
+      <template #footer>
+        <TButton color="neutral" :label="runDone ? 'Close' : 'Hide (keeps running)'" @click="buildOpen = false" />
+      </template>
+    </TModal>
+  </TSectionLayout>
 </template>
 
 <style scoped>
-@reference "../assets/main.css";
-
-.panel { @apply min-h-0 overflow-auto rounded-xl bg-(--gears-card) ring ring-default shadow-xs; }
-.panel-head { @apply sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-default bg-(--gears-card) px-4 py-3; }
-
-.node { @apply flex w-full items-center gap-1 rounded-md text-left text-default hover:bg-elevated; }
-.node.active { @apply bg-primary/10 text-primary; }
-.node.invalid, .node.invalid .label { @apply text-error; }
-.node .label { @apply min-w-0 flex-1 cursor-pointer truncate px-1.5 py-1.5 text-left; }
-.twisty { @apply inline-flex cursor-pointer rounded p-0.5 text-muted; }
-.node.member { @apply cursor-pointer justify-between gap-2 py-1 ps-9 pe-2 text-[13px]; }
-.type { @apply font-mono text-[11px] whitespace-nowrap text-muted; }
-.node.active .type { @apply text-primary; }
-
-.form-row {
-  @apply grid cursor-pointer grid-cols-1 items-start gap-2 border-b border-s-[3px] border-default border-s-transparent px-5 py-3 hover:bg-elevated/50
-    sm:grid-cols-[minmax(11rem,2fr)_minmax(0,3fr)] sm:gap-4;
+/* The list, and with the inspector docked, the settings beside it on wide screens. */
+.designer {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 1rem;
+  min-height: 0;
 }
-.form-row.selected { @apply border-s-primary bg-primary/5; }
-.form-row.invalid { @apply border-s-error; }
+@media (min-width: 1200px) {
+  .designer-docked { grid-template-columns: minmax(0, 1fr) 22rem; }
+}
+@media (max-width: 1199.98px) {
+  .inspector { max-height: 50vh; }
+  .inspector-empty { display: none; }
+}
+.designer-panel { min-height: 0; overflow: auto; container-type: inline-size; }
+
+.inspector-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  background: var(--tblr-bg-surface);
+  border-bottom: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.model-head {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  border-bottom: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+@media (min-width: 576px) {
+  .model-head { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+}
+
+.model-tiles { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
+.model-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 0.75rem;
+  color: inherit;
+  text-align: start;
+  background: transparent;
+  border: var(--tblr-border-width) solid var(--tblr-border-color);
+  border-radius: var(--tblr-border-radius);
+}
+.model-tile:hover { border-color: var(--tblr-primary); }
+
+/* A line of the list: drag handle, label and type, kind, and the kind's choices. */
+.member {
+  cursor: pointer;
+  border-bottom: var(--tblr-border-width) solid var(--tblr-border-color);
+  border-inline-start: 3px solid transparent;
+  background: var(--tblr-bg-surface);
+}
+.member:hover { background: color-mix(in oklab, var(--tblr-body-color) 3%, var(--tblr-bg-surface)); }
+.member.selected { border-inline-start-color: var(--tblr-primary); background: color-mix(in oklab, var(--tblr-primary) 5%, var(--tblr-bg-surface)); }
+.member.invalid { border-inline-start-color: var(--tblr-danger); }
+/*
+ * The kind and its main choice are the same width and line up at the right on every line. A narrow
+ * list puts them on a line under the title (sharing it when it's very narrow); a wide one beside it.
+ */
+.member-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas: "grip title title" ". kind choice" ". extra extra";
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  padding: 0.625rem 1rem 0.625rem 0.5rem;
+}
+@container (min-width: 26rem) {
+  .member-line {
+    grid-template-columns: auto minmax(0, 1fr) auto 10rem 10rem;
+    grid-template-areas: "grip title title title title" ". . extra kind choice";
+  }
+}
+@container (min-width: 36rem) {
+  .member-line {
+    grid-template-columns: auto minmax(0, 1fr) auto 10rem 10rem;
+    grid-template-areas: "grip title extra kind choice";
+  }
+}
+.grip { grid-area: grip; }
+.member-title { grid-area: title; display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; }
+.member-extra { grid-area: extra; display: flex; justify-content: flex-end; }
+.member-extra:empty { display: none; }
+.member-kind { grid-area: kind; min-width: 0; }
+.member-choice { grid-area: choice; min-width: 0; }
+/* Room for "chars" at the end, without the number arrows. */
+:deep(.option-length) { padding-inline-end: 3.25rem; appearance: textfield; -moz-appearance: textfield; }
+:deep(.option-length::-webkit-inner-spin-button), :deep(.option-length::-webkit-outer-spin-button) { appearance: none; margin: 0; }
+.member-advanced { padding: 0 1rem 0.75rem 2.75rem; }
+.grip { font-size: 1.125rem; }
+.member-extra :deep(.btn) { white-space: nowrap; }
+.grip.sortable-handle { cursor: grab; }
+.row-title .rename { opacity: 0; }
+.row-title:hover .rename, .row-title .rename:focus-visible { opacity: 1; }
+
+.model-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 0.5rem;
+  margin-top: auto;
+  padding: 0.75rem;
+  background: var(--tblr-bg-surface);
+  border-top: var(--tblr-border-width) solid var(--tblr-border-color);
+}
 </style>

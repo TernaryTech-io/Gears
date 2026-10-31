@@ -1,0 +1,171 @@
+using System.Net;
+using Ternary.Data;
+using Ternary.Gears.Hosting;
+using Ternary.Gears.Projects;
+using Ternary.Gears.Records;
+using Ternary.Gears.Server.Auth;
+using Yarp.ReverseProxy.Forwarder;
+
+namespace Ternary.Gears.Server.Endpoints;
+
+/// <summary>An environment's app, with where to reach it.</summary>
+public sealed record AppDto(EnvironmentKind Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message, bool Wanted, string Address)
+{
+    public static AppDto From(string projectId, AppInfo info, bool wanted)
+        => new(info.Kind, info.Status, info.Commit, info.Started, info.Message, wanted, $"/apps/{projectId}/{info.Kind.ToString().ToLowerInvariant()}/");
+}
+
+/// <summary>An app's output after a line.</summary>
+public sealed record AppLogDto(IReadOnlyList<AppLogLine> Lines);
+
+internal static class HostingEndpoints
+{
+    /// <summary>
+    /// <c>/api/projects/{id}/environments/{kind}/app</c>: the environment's app. Anyone on the
+    /// project sees its status; Builders start and stop it and read its output.
+    /// </summary>
+    public static RouteGroupBuilder MapHostingEndpoints(this RouteGroupBuilder api)
+    {
+        var app = api.MapGroup("/projects/{id}/environments/{kind}/app").RequireAuthorization();
+
+        app.MapGet("", (string id, string kind, ProjectService projects, AppHostManager hosts, HttpContext context) =>
+        {
+            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
+            var environment = Kind(kind);
+            return Results.Ok(AppDto.From(id, hosts.Info(project, environment), hosts.IsWanted(project, environment)));
+        });
+
+        app.MapPost("/start", async (string id, string kind, ProjectService projects, AppHostManager hosts, HttpContext context) =>
+        {
+            var project = Access(projects, context, id, ProjectRole.Builder).Project;
+            var run = await hosts.StartAsync(project, context.CurrentUser(), Kind(kind));
+            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
+        });
+
+        app.MapPost("/stop", async (string id, string kind, ProjectService projects, AppHostManager hosts, HttpContext context) =>
+        {
+            var project = Access(projects, context, id, ProjectRole.Builder).Project;
+            var environment = Kind(kind);
+            await hosts.StopAsync(project, environment);
+            return Results.Ok(AppDto.From(id, hosts.Info(project, environment), false));
+        });
+
+        app.MapGet("/logs", (string id, string kind, long? after, ProjectService projects, AppHostManager hosts, HttpContext context) =>
+            Results.Ok(new AppLogDto(hosts.Logs(Access(projects, context, id, ProjectRole.Builder).Project, Kind(kind), after ?? 0))));
+
+        return api;
+    }
+
+    private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
+        => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum);
+
+    internal static EnvironmentKind Kind(string kind)
+        => Enum.TryParse<EnvironmentKind>(kind, ignoreCase: true, out var value) && Enum.IsDefined(value)
+            ? value
+            : throw new GearsException(GearsError.NotFound, $"No environment {kind}.");
+}
+
+/// <summary>
+/// <c>/apps/{project}/{environment}/…</c>: forwards to the environment's app (D5), as the
+/// signed-in user (cookie or access token). Reading (GET, HEAD, OPTIONS, and finding records with
+/// <c>POST api/{category}/{model}/query</c>) needs Viewer; anything else Editor. The app's builder routes (<c>api/{category}/builder</c>: create and drop the
+/// database, tables and migrations) aren't forwarded: Gears manages the database.
+/// </summary>
+internal static class AppProxy
+{
+    private static readonly HttpMessageInvoker Client = new(new SocketsHttpHandler
+    {
+        UseProxy = false,
+        AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.None,
+        UseCookies = false,
+        ConnectTimeout = TimeSpan.FromSeconds(10)
+    });
+
+    private static readonly string[] Reads = [HttpMethods.Get, HttpMethods.Head, HttpMethods.Options];
+
+    public static WebApplication MapAppProxy(this WebApplication app)
+    {
+        app.Map("/apps/{id}/{kind}/{**path}", async (string id, string kind, string? path, HttpContext context,
+            ProjectService projects, AppHostManager hosts, IHttpForwarder forwarder) =>
+        {
+            var user = context.CurrentUser();
+            var segments = (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var read = Reads.Contains(context.Request.Method, StringComparer.OrdinalIgnoreCase) || IsQuery(context.Request.Method, segments);
+            var access = projects.Get(user, Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."),
+                read ? ProjectRole.Viewer : ProjectRole.Editor);
+            var environment = HostingEndpoints.Kind(kind);
+
+            if (segments.Length >= 3 && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase) && segments[2].Equals("builder", StringComparison.OrdinalIgnoreCase))
+                throw new GearsException(GearsError.Forbidden, "Gears manages the database, so the app's builder routes aren't available.");
+
+            var target = hosts.Target(access.Project, environment)
+                ?? throw new GearsException(GearsError.Unavailable, $"The {environment} app isn't running. A Builder can start it on the Environments page.");
+
+            context.Request.Path = "/" + string.Join('/', segments);
+            context.Request.PathBase = default;
+            var error = await forwarder.SendAsync(context, target.Address.ToString(), Client, ForwarderRequestConfig.Empty,
+                new Transformer(target, user, access.Role));
+            if (error != ForwarderError.None && !context.Response.HasStarted)
+                throw new GearsException(GearsError.Unavailable, $"The {environment} app didn't answer.");
+        }).RequireAuthorization();
+        return app;
+    }
+
+    /// <summary>Ternary.Data.Api's query route, which only reads: <c>POST api/{category}/{model}/query</c>.</summary>
+    private static bool IsQuery(string method, string[] segments)
+        => HttpMethods.IsPost(method) && segments.Length == 4
+            && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase) && segments[3].Equals("query", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Swaps the caller's credentials for the app's host key and who's asking; keeps the app from
+    /// setting cookies or serving active content on the Studio's origin.
+    /// </summary>
+    private sealed class Transformer(AppTarget target, GearsUser user, ProjectRole role) : HttpTransformer
+    {
+        private static readonly string[] Removed = ["Cookie", "Authorization", AppHostManager.KeyHeader, "X-Gears-User", "X-Gears-Role"];
+
+        public override async ValueTask TransformRequestAsync(HttpContext httpContext, HttpRequestMessage proxyRequest, string destinationPrefix, CancellationToken cancellationToken)
+        {
+            await base.TransformRequestAsync(httpContext, proxyRequest, destinationPrefix, cancellationToken);
+            foreach (var header in Removed)
+                proxyRequest.Headers.Remove(header);
+            proxyRequest.Headers.TryAddWithoutValidation(AppHostManager.KeyHeader, target.Key);
+            proxyRequest.Headers.TryAddWithoutValidation("X-Gears-User", user.Id.ToString());
+            proxyRequest.Headers.TryAddWithoutValidation("X-Gears-Role", role.ToString());
+        }
+
+        public override async ValueTask<bool> TransformResponseAsync(HttpContext httpContext, HttpResponseMessage? proxyResponse, CancellationToken cancellationToken)
+        {
+            var result = await base.TransformResponseAsync(httpContext, proxyResponse, cancellationToken);
+            var headers = httpContext.Response.Headers;
+            headers.Remove("Set-Cookie");
+            headers.ContentSecurityPolicy = "sandbox; default-src 'none'";
+            headers.XContentTypeOptions = "nosniff";
+            return result;
+        }
+    }
+}
+
+/// <summary>Starts the apps that were running when Gears last stopped, once the server is up.</summary>
+internal sealed class AppResumeService(AppHostManager hosts, Setup.SetupService setup, IHostApplicationLifetime lifetime, ILogger<AppResumeService> logger) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (setup.IsComplete)
+                    await hosts.ResumeAsync(lifetime.ApplicationStopping);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Starting the apps again failed.");
+            }
+        }));
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}

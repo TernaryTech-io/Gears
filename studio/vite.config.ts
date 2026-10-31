@@ -32,16 +32,21 @@ export default defineConfig({
       }
     })
   ],
+  // Gears UI ships its sources (.vue and .ts); Vite compiles them with the app instead of
+  // pre-bundling them.
+  optimizeDeps: { exclude: ['@gears/ui'] },
   build: {
     outDir: '../src/Ternary.Gears.Server/wwwroot',
     emptyOutDir: true,
-    // Monaco (src/monaco.ts) is one ~4 MB chunk, loaded only when a code editor is first shown.
+    // Monaco is one ~4 MB chunk, loaded only when a code editor is first shown.
     chunkSizeWarningLimit: 4500
   },
   server: {
     port: 5173,
+    // The Gears server answers both: its API, and the environments' apps it forwards to.
     proxy: {
-      '/api': 'http://localhost:5180'
+      '/api': 'http://localhost:5180',
+      '/apps': 'http://localhost:5180'
     }
   }
 })

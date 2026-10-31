@@ -41,10 +41,16 @@ public static class GearsServer
                 workspaces.RepositoriesPath = Path.Combine(options.DataPath, "repos");
             if (section[nameof(Workspaces.WorkspaceOptions.EnvironmentsPath)] is null)
                 workspaces.EnvironmentsPath = Path.Combine(options.DataPath, "environments");
+            if (section[nameof(Workspaces.WorkspaceOptions.DeploymentsPath)] is null)
+                workspaces.DeploymentsPath = Path.Combine(options.DataPath, "deployments");
+            if (section[nameof(Workspaces.WorkspaceOptions.HostsPath)] is null)
+                workspaces.HostsPath = Path.Combine(options.DataPath, "hosts");
         });
         services.AddGearsAuth();
         services.AddSingleton<TernarySignIn>();
         services.AddHostedService<CheckInService>();
+        services.AddHostedService<AppResumeService>();
+        services.AddHttpForwarder();
         services.AddProblemDetails();
         services.Configure<JsonOptions>(json =>
         {
@@ -83,8 +89,13 @@ public static class GearsServer
         api.MapModelEndpoints();
         api.MapRepositoryEndpoints();
         api.MapQueryEndpoints();
+        api.MapHostingEndpoints();
+        api.MapViewEndpoints();
         api.MapLicenseEndpoints();
         api.MapFallback(() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No such API endpoint."));
+
+        // The projects' apps, through the role-checking proxy.
+        app.MapAppProxy();
 
         // Everything else is the Studio (a single-page app).
         app.MapFallbackToFile("index.html");
@@ -104,7 +115,7 @@ internal sealed class SetupGate(RequestDelegate next, SetupService setup)
     public async Task InvokeAsync(HttpContext context)
     {
         var path = context.Request.Path;
-        if (path.StartsWithSegments("/api") && !path.StartsWithSegments("/api/setup") && !setup.IsComplete)
+        if ((path.StartsWithSegments("/api") || path.StartsWithSegments("/apps")) && !path.StartsWithSegments("/api/setup") && !setup.IsComplete)
         {
             await ErrorHandling.WriteAsync(context, new GearsException(GearsError.SetupRequired, "Gears isn't set up yet. Open the setup link from the server's log."));
             return;
@@ -122,7 +133,7 @@ internal sealed class PasswordChangeGate(RequestDelegate next)
     {
         var path = context.Request.Path;
         if (context.User.Identity?.IsAuthenticated == true
-            && path.StartsWithSegments("/api")
+            && (path.StartsWithSegments("/api") || path.StartsWithSegments("/apps"))
             && !Allowed.Any(a => path.StartsWithSegments(a)))
         {
             try

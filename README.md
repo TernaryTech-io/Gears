@@ -43,22 +43,80 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   4. Adds a migration for relational providers, then commits.
   5. Updates the Development database.
 
-  Steps 3 and 4 run as a `BuildRun`, one per project at a time.
+  Steps 3 and 4 run as a `BuildRun`, one per project at a time. New models get their default
+  views in the same commit.
+- **Relations' keys:** each has-one relation (other than one-to-one) gets a generated foreign key
+  property beside it (`public Key? OrderId`), which EF pairs with the navigation. Apps and views
+  read, filter and set relations through it, without loading the related record.
 - **Renames keep data on every provider** by pinning the stored name (`[DbTable("Old")]`,
   `[DbColumn("Old")]`), so nothing is renamed in the database.
 - **The Development database:** SQLite and LiteDB projects default to a file under
   `data/environments/{slug}`. Other providers need a connection string, which is stored encrypted
   with Data Protection. Until one is set, saves commit code but don't update a database.
 
-- **Querying data** (the project's Data tab, `/api/projects/{id}/query/…`):
+- **Environments** (the project's Environments section):
+  - Every project has Development, Testing and Production, each with its own database and pinned
+    commit. Studio saves and CLI pushes land on Development.
+  - Promote moves Development's commit to Testing, and Testing's to Production. Each promotion is
+    a preview run, then a promote run:
+    - the preview checks the commit out in the environment's worktree
+      (`data/deployments/{slug}/{environment}`), builds it, and shows the pending migrations'
+      SQL (`gears-db script`);
+    - the promote run applies those migrations to the target database and pins the commit.
+  - `GearsDb.cs` and `GearsHost.cs` in the API host are Gears-owned: saves and "Update database"
+    refresh them from the template.
+- **Apps** (`AppHostManager`; the App card on each environment):
+  - A Builder starts an environment's app (the generated API host). The start is a build run: it
+    checks the environment's commit out (Development runs the working copy), builds it, copies
+    the API host's output to `data/hosts/{slug}/{environment}/{timestamp}`, and runs the copy on
+    a free local port. Running a copy keeps later builds from being blocked by the app.
+  - Users reach it through the server at `/apps/{project}/{environment}/…`, signed in as
+    themselves (cookie or access token). Reads (GET, HEAD, OPTIONS) need Viewer, anything else
+    Editor. The app's builder routes (`api/{category}/builder`) are refused, since Gears manages
+    the database.
+  - The proxy adds a per-start host key, and `GearsHost.cs` (a hosting startup, so `Program.cs`
+    needn't call it) refuses requests without it. It also signs in the user the proxy names
+    (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work. Responses can't set
+    cookies or run scripts on the Studio's origin.
+  - A started app stays wanted (`app.json` next to its copies): it restarts when its environment
+    gets a new commit (a save, an update, a promotion), and starts again with Gears. Stop ends that.
+  - Builders see the app's output (the last 2000 lines) live under it.
+- **History** lists every run (saves, updates, promotions, app starts) with its full log.
+- **Update database** (Development) also brings the Gears files and the project's Ternary.Data
+  packages up to the current versions, and commits them. Older projects need it once for the app
+  runtime, whose tables use Ternary.Data.Api's query route.
+- **Views and pages** (the View builder section, `ViewService`, `/api/projects/{id}/views`):
+  - Stored as `.gears/views/{name}.json` (`ViewDefinition`, by `kind`): tables (columns, default
+    sort and filter, page size, the form and detail view their actions use), forms and detail
+    views (sections of one or two columns; detail views add related lists), and pages (views top
+    to bottom, in the app's menu). A view on a page can follow a table above it: by a foreign key
+    to the table's model, or by `Id` for the selected record itself.
+  - Saving commits to Development without a build, and keeps Development applied when it was.
+    A running app isn't restarted for a commit that only changes views.
+  - Views are checked against the model when saved (a broken one is refused), and model saves and
+    pushes log the views they broke. Deleting a view another one uses is refused.
+  - Each new model gets a table, a form, a detail view and a page; older models get them from
+    "Add default views".
+- **The app runtime** (`/projects/{id}/app/{environment}/{page}`, `GET …/environments/{kind}/runtime`):
+  the pages at the environment's commit, in their own frame with the pages as the menu.
+  - Data goes through the proxy to the environment's app: lists through
+    `POST api/{category}/{model}/query` (the proxy treats it as a read), forms through the
+    insert and update routes.
+  - Has-one fields are pickers over the related model (searched by its name-like property); has-one
+    columns show the related record.
+  - Viewers get no create, edit or delete actions, and the proxy refuses their writes anyway.
+  - The view builder's preview renders the unsaved view with the Development app.
+- **Querying data** (the project's Query builder section, `/api/projects/{id}/query/…`):
   - The filter builder sends a neutral query. `Ternary.Data.Query` (in the Ternary.Data repo)
     translates it for the provider, and `QueryRunner` runs it on the Development database.
   - The editor runs SQL, a MongoDB command (JSON) or LiteDB queries as written.
   - Every member can read. Only Owners can run queries that change data ("Allow changes"), and
     only on Development.
+  - Queries can be saved (`/api/projects/{id}/queries`). Each is its author's until it's shared
+    with the project; only its author or a project Owner can change a shared one.
   - Reads are read-only in the database: a read-only SQLite file, read-only transactions on
     PostgreSQL and MySQL, a rollback on SQL Server. Raw queries are also checked before they run.
-- **The Code tab** shows `Models/Generated` read-only, in the same Monaco editor
+- **The Code section** shows `Models/Generated` read-only, in the same Monaco editor
   (`studio/src/components/CodeEditor.vue`).
 
 - **Setup:** on first start the server logs a setup link (`/setup?code=…`).
@@ -115,11 +173,27 @@ gears db migrate                                # your own database; gears db up
 dotnet test Ternary.Gears.slnx
 ```
 
-Three tests are marked `Category=Integration`:
+Six tests are marked `Category=Integration`:
 - `ModelPipelineTests` runs the whole save pipeline on a SQLite project, with real builds,
   migrations and commits.
 - `RoundTripTests` runs the CLI workflows against an in-memory server: a Studio save, clone, push,
   pull, then the refused cases.
+- `PromotionTests` promotes a SQLite project through Testing and Production:
+  - the preview's migration SQL and the confirmation;
+  - Testing's data stays out of Development;
+  - a later model change migrates Testing without losing its rows.
+- `AppHostingTests` runs the apps behind the proxy:
+  - an Editor creates a record and a Viewer reads it but can't write;
+  - builder routes, strangers and anonymous callers are refused;
+  - Testing runs its own app on its own database;
+  - a saved change restarts the running Development app on the new commit.
+- `ViewRuntimeTests` runs Phase 6's view exit criteria (except renames):
+  - new models get default views; a Builder saves an order page whose lines follow the selected
+    order, and a two-column form;
+  - saving a view doesn't restart the running app;
+  - in Testing, an Editor creates an order and a line through the app, and a Viewer finds the
+    order's lines with the query route but can't write;
+  - Development's data stays apart.
 - `QueryEndpointTests` runs Phase 5's exit criteria on a SQLite project:
   - an Owner adds rows with a raw query;
   - a Viewer runs a nested, two-key-sorted builder query and sees the SQL;

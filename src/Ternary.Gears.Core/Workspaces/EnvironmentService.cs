@@ -49,6 +49,12 @@ public sealed class EnvironmentService(
         return Info(project, kind);
     }
 
+    /// <summary>
+    /// Raised when an environment's database was updated to a commit (a save, an update or a
+    /// promotion), from inside the run that did it.
+    /// </summary>
+    public event Action<GearsProject, EnvironmentKind>? Applied;
+
     /// <summary>Records that <paramref name="commit"/> was applied.</summary>
     public void MarkApplied(GearsProject project, EnvironmentKind kind, string commit)
     {
@@ -56,6 +62,7 @@ public sealed class EnvironmentService(
         record.AppliedCommit = commit;
         record.AppliedAt = DateTime.UtcNow;
         db.Update(record);
+        Applied?.Invoke(project, kind);
     }
 
     /// <summary>Removes a deleted project's environments.</summary>

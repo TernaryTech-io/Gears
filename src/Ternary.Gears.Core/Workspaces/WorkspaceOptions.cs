@@ -12,6 +12,21 @@ public sealed class WorkspaceOptions
     /// <summary>The folder for file-based environment databases (SQLite, LiteDB), by project slug.</summary>
     public string EnvironmentsPath { get; set; } = Path.Combine("data", "environments");
 
+    /// <summary>
+    /// The folder for each environment's checkout of its pinned commit (a git worktree), by project
+    /// slug and environment: what Testing and Production build and run from.
+    /// </summary>
+    public string DeploymentsPath { get; set; } = Path.Combine("data", "deployments");
+
+    /// <summary>
+    /// The folder for the apps Gears runs, by project slug and environment: each start copies the
+    /// built API host here and runs the copy, so later builds aren't blocked by a running app.
+    /// </summary>
+    public string HostsPath { get; set; } = Path.Combine("data", "hosts");
+
+    /// <summary>How long a starting app may take to answer before the start fails.</summary>
+    public TimeSpan AppStartTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
     /// <summary>The folder holding the <c>dotnet new</c> templates (<c>gears-solution</c>, …).</summary>
     public string TemplatesPath { get; set; } = Path.Combine(AppContext.BaseDirectory, "templates");
 

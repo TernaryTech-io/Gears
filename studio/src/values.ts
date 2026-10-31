@@ -103,6 +103,8 @@ function emptyValue(type: PropertyType): string {
 
 /** "Decimal(18,2)", "String(200)", "Int". */
 export function typeLabel(p: PropertyModel): string {
+  if (p.array) return `${p.type}[]`
+  if (p.textFormat) return p.textFormat === 'Plain' ? 'Long text' : `Long text (${p.textFormat})`
   if (p.type === 'String' && p.maxLength) return `String(${p.maxLength})`
   if (p.type === 'Decimal' && p.precision) return `Decimal(${p.precision},${p.scale ?? 0})`
   return p.type

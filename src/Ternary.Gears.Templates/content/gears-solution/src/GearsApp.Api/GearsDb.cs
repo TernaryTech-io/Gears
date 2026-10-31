@@ -1,5 +1,8 @@
 using System.Text.Json;
 using GearsApp.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Ternary.Data;
 
 namespace GearsApp.Api;
@@ -11,9 +14,10 @@ namespace GearsApp.Api;
 /// <item><c>gears-db create</c>: creates the database and any missing tables.</item>
 /// <item><c>gears-db add-migration &lt;name&gt; --migrations-root &lt;dir&gt;</c>: scaffolds a migration per changed category.</item>
 /// <item><c>gears-db migrate</c>: applies pending migrations.</item>
+/// <item><c>gears-db script</c>: the SQL <c>migrate</c> would run: the pending migrations and their script.</item>
 /// </list>
-/// Each prints one JSON line per category (<c>{"category","operation","succeeded","changed"}</c>)
-/// and exits non-zero if any failed.
+/// Each prints one JSON line per category (<c>{"category","operation","succeeded","changed","message"}</c>,
+/// plus <c>"pending"</c> and <c>"script"</c> for <c>script</c>) and exits non-zero if any failed.
 /// </summary>
 internal static class GearsDb
 {
@@ -37,34 +41,71 @@ internal static class GearsDb
                 continue;
             var builder = (IDataSourceBuilder)services.GetRequiredService(config.BuilderType);
             var name = ModelLibrary.CategoryName(category);
-            bool succeeded, changed = true;
+            BuildResult result;
+            string[]? pending = null;
+            string? script = null;
             switch (command)
             {
                 case "create":
-                    succeeded = builder.CreateDatabase(dropIfExists: false);
+                    result = builder.CreateDatabase(dropIfExists: false);
                     break;
                 case "add-migration" when args.Length > 2 && builder is IEntityFrameworkDataSourceBuilder ef:
-                    // false also means "no model changes"; a real failure is logged by the builder.
-                    changed = ef.CreateMigration($"{name}_{args[2]}");
-                    succeeded = true;
+                    result = ef.CreateMigration($"{name}_{args[2]}");
                     break;
                 case "migrate" when builder is IEntityFrameworkDataSourceBuilder ef:
-                    succeeded = ef.ApplyMigrations();
+                    result = ef.ApplyMigrations();
                     break;
                 case "migrate":
-                    succeeded = builder.CreateDatabase(dropIfExists: false);
+                    result = builder.CreateDatabase(dropIfExists: false);
+                    break;
+                case "script" when builder is IEntityFrameworkDataSourceBuilder:
+                    (pending, script) = Script(builder);
+                    result = pending.Length > 0
+                        ? BuildResult.Success($"{pending.Length} pending migrations.")
+                        : BuildResult.NoChanges("No pending migrations.");
+                    break;
+                case "script":
+                    // Document databases have no migrations: `migrate` creates what's missing.
+                    pending = [];
+                    result = BuildResult.NoChanges("Document databases have no migrations; migrate creates what's missing.");
                     break;
                 case "add-migration":
-                    changed = false;
-                    succeeded = true;
+                    result = BuildResult.NoChanges("Document databases have no migrations.");
                     break;
                 default:
-                    Console.Error.WriteLine($"Unknown gears-db command '{command}'. Use create, add-migration <name> or migrate.");
+                    Console.Error.WriteLine($"Unknown gears-db command '{command}'. Use create, add-migration <name>, migrate or script.");
                     return 2;
             }
+            var succeeded = result.IsSuccess;
+            var changed = result.Status != BuildResultStatus.NoChanges;
+            var message = result.Message;
             failed |= !succeeded;
-            Console.WriteLine(JsonSerializer.Serialize(new { category = name, operation = command, succeeded, changed }));
+            Console.WriteLine(command == "script"
+                ? JsonSerializer.Serialize(new { category = name, operation = command, succeeded, changed, message, pending, script })
+                : JsonSerializer.Serialize(new { category = name, operation = command, succeeded, changed, message }));
         }
         return failed ? 1 : 0;
+    }
+
+    /// <summary>The migrations the database hasn't applied, and the SQL that applies them.</summary>
+    private static (string[] Pending, string? Script) Script(IDataSourceBuilder builder)
+    {
+        using var source = builder.OpenDataSource();
+        var context = (DbContext)source;
+        IReadOnlyList<string> applied;
+        try
+        {
+            applied = context.Database.GetAppliedMigrations().ToList();
+        }
+        catch (Exception)
+        {
+            // The database doesn't exist yet: everything is pending.
+            applied = [];
+        }
+        var pending = context.Database.GetMigrations().Except(applied).ToArray();
+        if (pending.Length == 0)
+            return ([], null);
+        var migrator = context.GetService<IMigrator>();
+        return (pending, migrator.GenerateScript(applied.Count == 0 ? Migration.InitialDatabase : applied[^1], pending[^1]));
     }
 }

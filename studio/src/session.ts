@@ -1,9 +1,10 @@
 import { reactive } from 'vue'
-import { api, type License, type User } from './api'
+import { api, type License, type Project, type User } from './api'
 
-/** Who is signed in, and the license (for the nav's warnings). */
+/** Who is signed in, the license (for the nav's warnings), and the project open now (for the nav and switcher). */
 export const session = reactive({
   user: null as User | null,
+  project: null as Project | null,
   license: null as License | null,
   setupComplete: null as boolean | null
 })

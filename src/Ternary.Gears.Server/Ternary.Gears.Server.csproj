@@ -14,6 +14,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Forwards /apps/{project}/{environment}/… to the environment's app (IHttpForwarder only). -->
+    <PackageReference Include="Yarp.ReverseProxy" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Ternary.Gears.Server.Tests" />
   </ItemGroup>
 

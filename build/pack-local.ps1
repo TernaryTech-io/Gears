@@ -17,7 +17,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $data = Join-Path $PSScriptRoot '..\..\Ternary.Data\src'
-$projects = 'Ternary.Data.Conversion', 'Ternary.Data.Core', 'Ternary.Data.Api',
+$projects = 'Ternary.Data.Conversion', 'Ternary.Data.Core', 'Ternary.Data.Query', 'Ternary.Data.Api',
     'Ternary.Data.SqlLite', 'Ternary.Data.MsSql', 'Ternary.Data.PgSql',
     'Ternary.Data.MySql', 'Ternary.Data.MongoDb', 'Ternary.Data.LiteDb'
 

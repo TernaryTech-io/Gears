@@ -54,11 +54,25 @@ public sealed class RecordModel
     /// <summary>The stored table name when it differs from <see cref="Name"/> (kept by renames). Read-only.</summary>
     public string? StoredName { get; set; }
 
-    /// <summary>The scalar properties.</summary>
+    /// <summary>The scalar and array properties.</summary>
     public List<PropertyModel> Properties { get; set; } = [];
 
     /// <summary>The relations to other models.</summary>
     public List<RelationModel> Relations { get; set; } = [];
+}
+
+/// <summary>What a long text holds, which decides how apps edit and show it (<c>[DataType]</c>).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<TextFormat>))]
+public enum TextFormat
+{
+    /// <summary>Plain text over several lines (<c>[DataType(DataType.MultilineText)]</c>).</summary>
+    Plain,
+    /// <summary>Markdown, edited with a rich text editor (<c>[DataType("Markdown")]</c>).</summary>
+    Markdown,
+    /// <summary>Source code, edited with a code editor (<c>[DataType("Code")]</c>).</summary>
+    Code,
+    /// <summary>JSON, edited with a code editor and stored in a JSON column where the database has one (<c>[DataType("Json")]</c>).</summary>
+    Json
 }
 
 /// <summary>A property's value type.</summary>
@@ -96,8 +110,23 @@ public sealed class PropertyModel
     /// <summary>The name it had when read; <see langword="null"/> when new.</summary>
     public string? OriginalName { get; set; }
 
-    /// <summary>The value type.</summary>
+    /// <summary>The value type; for an array, the type of each item.</summary>
     public PropertyType Type { get; set; } = PropertyType.String;
+
+    /// <summary>
+    /// A list of values (<c>List&lt;T&gt;</c>) stored with the record (<c>[DbHasMany(StoreAsCollection = true)]</c>)
+    /// rather than one value. Arrays are never null, and take no length, precision or default.
+    /// </summary>
+    public bool Array { get; set; }
+
+    /// <summary>Long text: unlimited text and what it holds. <see langword="null"/> for short text and other types.</summary>
+    public TextFormat? TextFormat { get; set; }
+
+    /// <summary>
+    /// Where it's listed among the model's properties and relations (the class's member order).
+    /// <see langword="null"/>: after the others, in list order.
+    /// </summary>
+    public int? Position { get; set; }
 
     /// <summary>Whether it can be empty (null).</summary>
     public bool Nullable { get; set; }
@@ -173,6 +202,9 @@ public sealed class RelationModel
 
     /// <summary>Has-many only: store the targets inline with the record instead of as linked rows (<c>DbHasMany.StoreAsCollection</c>).</summary>
     public bool StoreAsCollection { get; set; }
+
+    /// <summary>Where it's listed among the model's properties and relations; see <see cref="PropertyModel.Position"/>.</summary>
+    public int? Position { get; set; }
 }
 
 /// <summary>What the other side of a relation holds (mirrors Ternary.Data's <c>DbRelationType</c>).</summary>

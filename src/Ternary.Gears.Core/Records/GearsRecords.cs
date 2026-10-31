@@ -264,3 +264,41 @@ public class AccessToken : RecordBase, IGearsRecord
     /// <summary>When it was last used.</summary>
     public DateTime? LastUsed { get; set; }
 }
+
+/// <summary>Where a saved query came from in the query page.</summary>
+public enum SavedQueryMode
+{
+    /// <summary>The filter builder: <see cref="SavedQuery.Definition"/> is a <c>QueryModel</c> as JSON.</summary>
+    Builder,
+    /// <summary>The editor: <see cref="SavedQuery.Definition"/> is the query text.</summary>
+    Editor
+}
+
+/// <summary>A query saved on a project's query page: its author's, or shared with every member.</summary>
+[DbTable("gears_saved_queries")]
+public class SavedQuery : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>Who saved it.</summary>
+    public Key OwnerId { get; set; } = Key.NewKey();
+
+    /// <summary>Its name in the list.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Whether every member of the project sees it, not just its author.</summary>
+    public bool Shared { get; set; }
+
+    /// <summary>The builder or the editor.</summary>
+    public SavedQueryMode Mode { get; set; }
+
+    /// <summary>The environment it was written against.</summary>
+    public EnvironmentKind Environment { get; set; }
+
+    /// <summary>The query: builder JSON or editor text (see <see cref="Mode"/>).</summary>
+    public string Definition { get; set; } = string.Empty;
+
+    /// <summary>When it was last saved.</summary>
+    public DateTime Updated { get; set; }
+}

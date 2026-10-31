@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import type { DropdownMenuItem, TableColumn } from '@nuxt/ui'
+import type { DropdownItem, TableColumn } from '@gears/ui'
 import { api, errorText, type User } from '../api'
 import StudioPage from '../components/StudioPage.vue'
 import { initials } from '../format'
@@ -17,10 +17,10 @@ const seatLabel = { None: 'Viewer', Editor: 'Editor seat', Builder: 'Builder sea
 const seatColor = { None: 'neutral', Editor: 'success', Builder: 'info' } as const
 
 const columns: TableColumn<User>[] = [
-  { accessorKey: 'name', header: 'User' },
-  { accessorKey: 'seat', header: 'Seat' },
-  { id: 'signIn', header: 'Sign-in' },
-  { id: 'actions', header: '' }
+  { key: 'name', label: 'User' },
+  { key: 'seat', label: 'Seat' },
+  { key: 'signIn', label: 'Sign-in' },
+  { key: 'actions', label: '', align: 'end' }
 ]
 const counts = computed(() => ({
   admins: users.value.filter(u => u.isAdmin).length,
@@ -67,11 +67,11 @@ async function create() {
   }
 }
 
-function actions(user: User): DropdownMenuItem[][] {
+function actions(user: User): DropdownItem[][] {
   return [[
-    { label: user.isAdmin ? 'Remove admin' : 'Make admin', icon: 'i-lucide-shield', onSelect: () => run(() => api.updateUser(user.id, { isAdmin: !user.isAdmin })) },
+    { label: user.isAdmin ? 'Remove admin' : 'Make admin', icon: 'shield', onSelect: () => run(() => api.updateUser(user.id, { isAdmin: !user.isAdmin })) },
     {
-      label: 'Reset password', icon: 'i-lucide-key-round',
+      label: 'Reset password', icon: 'key',
       onSelect: () => run(async () => {
         const { temporaryPassword } = await api.resetPassword(user.id)
         notice.value = `Temporary password for ${user.email}: ${temporaryPassword}. Share it securely; they must change it at sign-in.`
@@ -79,7 +79,7 @@ function actions(user: User): DropdownMenuItem[][] {
     }
   ], [
     {
-      label: user.disabled ? 'Enable' : 'Disable', icon: user.disabled ? 'i-lucide-user-check' : 'i-lucide-user-x',
+      label: user.disabled ? 'Enable' : 'Disable', icon: user.disabled ? 'user-check' : 'user-x',
       color: user.disabled ? undefined : 'error',
       onSelect: () => run(() => api.updateUser(user.id, { disabled: !user.disabled }))
     }
@@ -90,71 +90,64 @@ function actions(user: User): DropdownMenuItem[][] {
 <template>
   <StudioPage title="Users" description="Seats are counted from project roles. Admins always take a builder seat.">
     <template #actions>
-      <UButton icon="i-lucide-user-plus" @click="open">New user</UButton>
+      <TButton icon="user-plus" label="New user" @click="open" />
     </template>
 
-    <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
-    <UAlert v-if="notice" color="success" variant="subtle" icon="i-lucide-circle-check" :title="notice"
-      :close="true" @update:open="notice = ''" />
+    <TAlert v-if="error" color="error" :title="error" class="mb-0" />
+    <TAlert v-if="notice" color="success" :title="notice" dismissible class="mb-0" @close="notice = ''" />
 
-    <UCard :ui="{ body: 'p-0 sm:p-0' }">
+    <TCard flush>
       <template #header>
-        <div class="flex flex-wrap items-center gap-2">
-          <h2 class="font-semibold text-highlighted">All users</h2>
-          <UBadge color="neutral" variant="subtle">{{ users.length }}</UBadge>
-          <span class="text-sm text-muted">· {{ counts.admins }} admin{{ counts.admins === 1 ? '' : 's' }}<template v-if="counts.disabled"> · {{ counts.disabled }} disabled</template></span>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <h3 class="card-title">All users</h3>
+          <TBadge color="neutral" :label="users.length" />
+          <span class="small text-secondary">· {{ counts.admins }} admin{{ counts.admins === 1 ? '' : 's' }}<template v-if="counts.disabled"> · {{ counts.disabled }} disabled</template></span>
         </div>
       </template>
-      <UTable :data="users" :columns="columns">
+      <TTable card :rows="users" :columns="columns">
         <template #name-cell="{ row }">
-          <div class="flex items-center gap-3" :class="{ 'opacity-60': row.original.disabled }">
-            <UAvatar :text="initials(row.original.name)" size="sm" class="bg-primary/15 text-primary" />
+          <div :class="['d-flex align-items-center gap-3', { 'opacity-50': row.disabled }]">
+            <TAvatar :text="initials(row.name)" size="sm" />
             <div class="min-w-0">
-              <div class="flex items-center gap-1.5">
-                <span class="font-medium text-highlighted">{{ row.original.name }}</span>
-                <UBadge v-if="row.original.isAdmin" size="sm" variant="subtle">Admin</UBadge>
-                <UBadge v-if="row.original.disabled" size="sm" color="error" variant="subtle">Disabled</UBadge>
+              <div class="d-flex align-items-center gap-1">
+                <span class="fw-medium">{{ row.name }}</span>
+                <TBadge v-if="row.isAdmin" label="Admin" />
+                <TBadge v-if="row.disabled" color="error" label="Disabled" />
               </div>
-              <div class="text-xs text-muted">{{ row.original.email }}</div>
+              <div class="small text-secondary">{{ row.email }}</div>
             </div>
           </div>
         </template>
         <template #seat-cell="{ row }">
-          <UBadge :color="seatColor[(row.original as User).seat]" variant="subtle">{{ seatLabel[(row.original as User).seat] }}</UBadge>
+          <TBadge :color="seatColor[row.seat]" :label="seatLabel[row.seat]" />
         </template>
         <template #signIn-cell="{ row }">
-          <span class="text-muted">{{ [row.original.hasPassword ? 'password' : null, ...row.original.externalLogins].filter(Boolean).join(', ') }}</span>
+          <span class="text-secondary">{{ [row.hasPassword ? 'password' : null, ...row.externalLogins].filter(Boolean).join(', ') }}</span>
         </template>
         <template #actions-cell="{ row }">
-          <div class="text-right">
-            <span v-if="row.original.id === session.user?.id" class="text-sm text-muted">You</span>
-            <UDropdownMenu v-else :items="actions(row.original)" :content="{ align: 'end' }">
-              <UButton icon="i-lucide-ellipsis-vertical" color="neutral" variant="ghost" :aria-label="`Actions for ${row.original.name}`" />
-            </UDropdownMenu>
-          </div>
+          <span v-if="row.id === session.user?.id" class="small text-secondary">You</span>
+          <TDropdown v-else :items="actions(row)" align="end">
+            <TButton icon="dots-vertical" color="neutral" variant="ghost" :aria-label="`Actions for ${row.name}`" />
+          </TDropdown>
         </template>
-      </UTable>
-    </UCard>
+      </TTable>
+    </TCard>
 
-    <UModal v-model:open="creating" title="New user" description="They sign in with a password or a Ternary account.">
-      <template #body>
-        <form id="new-user" class="flex flex-col gap-4" @submit.prevent="create">
-          <UAlert v-if="formError" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="formError" />
-          <UFormField label="Email" required><UInput v-model="form.email" type="email" required autofocus class="w-full" /></UFormField>
-          <UFormField label="Name" required><UInput v-model="form.name" required class="w-full" /></UFormField>
-          <UFormField label="Temporary password"
-            help="At least 12 characters; they change it at first sign-in. Leave empty for a user who signs in with a Ternary account.">
-            <UInput v-model="form.password" minlength="12" autocomplete="off" class="w-full" />
-          </UFormField>
-          <UCheckbox v-model="form.isAdmin" label="Instance admin" description="Manages users and the license. Takes a builder seat." />
-        </form>
-      </template>
+    <TModal v-model:open="creating" title="New user" description="They sign in with a password or a Ternary account.">
+      <form id="new-user" class="vstack gap-3" @submit.prevent="create">
+        <TAlert v-if="formError" color="error" :title="formError" class="mb-0" />
+        <TFormField label="Email" required><TInput v-model="form.email" type="email" required autofocus /></TFormField>
+        <TFormField label="Name" required><TInput v-model="form.name" required /></TFormField>
+        <TFormField label="Temporary password"
+          description="At least 12 characters; they change it at first sign-in. Leave empty for a user who signs in with a Ternary account.">
+          <TInput v-model="form.password" minlength="12" autocomplete="off" />
+        </TFormField>
+        <TCheckbox v-model="form.isAdmin" label="Instance admin" description="Manages users and the license. Takes a builder seat." />
+      </form>
       <template #footer>
-        <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="outline" @click="creating = false">Cancel</UButton>
-          <UButton type="submit" form="new-user">Create</UButton>
-        </div>
+        <TButton color="neutral" variant="ghost" label="Cancel" @click="creating = false" />
+        <TButton type="submit" form="new-user" label="Create" />
       </template>
-    </UModal>
+    </TModal>
   </StudioPage>
 </template>

@@ -26,20 +26,16 @@ onBeforeUnmount(() => { cancelled = true })
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
-    <UAlert v-if="devMode" color="info" variant="subtle" icon="i-lucide-flask-conical"
-      title="Dev licensing stub" description="The sign-in approves itself." />
+  <div class="vstack gap-3">
+    <TAlert v-if="devMode" color="info" icon="flask" title="Dev licensing stub" description="The sign-in approves itself." class="mb-0" />
     <template v-else>
-      <p class="text-sm">Open the link, sign in with your Ternary account, and enter this code:</p>
-      <div class="rounded-lg bg-elevated py-4 text-center font-mono text-3xl font-semibold tracking-[0.15em] text-highlighted">
+      <p class="mb-0">Open the link, sign in with your Ternary account, and enter this code:</p>
+      <div class="py-3 text-center font-monospace fs-1 fw-semibold bg-surface-secondary rounded" style="letter-spacing: 0.15em">
         {{ device.userCode }}
       </div>
-      <UButton :to="device.verificationUriComplete ?? device.verificationUri" target="_blank" block trailing-icon="i-lucide-external-link">
-        Open {{ host }}
-      </UButton>
+      <TButton :href="device.verificationUriComplete ?? device.verificationUri" target="_blank" block trailing-icon="external-link"
+        :label="`Open ${host}`" />
     </template>
-    <p v-if="waiting" class="flex items-center gap-2 text-sm text-muted">
-      <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" /> Waiting for approval…
-    </p>
+    <TSpinner v-if="waiting" size="sm" show-label label="Waiting for approval…" />
   </div>
 </template>

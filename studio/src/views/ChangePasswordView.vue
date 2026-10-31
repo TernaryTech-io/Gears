@@ -45,20 +45,20 @@ async function cancel() {
 <template>
   <AuthCard title="Change your password"
     :subtitle="forced ? 'Your password is temporary. Choose your own to continue.' : undefined">
-    <form class="flex flex-col gap-4" @submit.prevent="save">
-      <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
-      <UFormField v-if="needsCurrent" label="Current password" required>
-        <UInput v-model="current" type="password" autocomplete="current-password" required class="w-full" />
-      </UFormField>
-      <UFormField label="New password" help="At least 12 characters." required>
-        <UInput v-model="next" type="password" autocomplete="new-password" minlength="12" required class="w-full" />
-      </UFormField>
-      <UFormField label="Confirm" required>
-        <UInput v-model="confirm" type="password" autocomplete="new-password" required class="w-full" />
-      </UFormField>
-      <div class="flex gap-2">
-        <UButton type="submit" :loading="busy">Save</UButton>
-        <UButton color="neutral" variant="outline" @click="cancel">{{ forced ? 'Sign out' : 'Cancel' }}</UButton>
+    <form class="vstack gap-3" @submit.prevent="save">
+      <TAlert v-if="error" color="error" :title="error" class="mb-0" />
+      <TFormField v-if="needsCurrent" label="Current password" required>
+        <TInput v-model="current" type="password" autocomplete="current-password" required />
+      </TFormField>
+      <TFormField label="New password" description="At least 12 characters." required>
+        <TInput v-model="next" type="password" autocomplete="new-password" minlength="12" required />
+      </TFormField>
+      <TFormField label="Confirm" required>
+        <TInput v-model="confirm" type="password" autocomplete="new-password" required />
+      </TFormField>
+      <div class="btn-list">
+        <TButton type="submit" :loading="busy" label="Save" />
+        <TButton color="neutral" :label="forced ? 'Sign out' : 'Cancel'" @click="cancel" />
       </div>
     </form>
   </AuthCard>

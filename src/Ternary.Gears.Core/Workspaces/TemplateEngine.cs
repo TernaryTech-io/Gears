@@ -17,10 +17,13 @@ public static class TemplateEngine
     /// Copies <paramref name="templateFolder"/> into <paramref name="output"/>, with
     /// <paramref name="name"/> for the template's <c>sourceName</c> and <paramref name="parameters"/>
     /// (symbol name → value) for its parameter symbols. Symbols left out use their defaults.
+    /// <paramref name="include"/>, when given, picks the files by their path in the template
+    /// (with <c>/</c> separators).
     /// </summary>
     /// <returns>The files written, relative to <paramref name="output"/>.</returns>
     /// <exception cref="InvalidOperationException">The template has no <c>.template.config/template.json</c>.</exception>
-    public static IReadOnlyList<string> Instantiate(string templateFolder, string output, string name, IReadOnlyDictionary<string, string> parameters)
+    public static IReadOnlyList<string> Instantiate(string templateFolder, string output, string name, IReadOnlyDictionary<string, string> parameters,
+        Func<string, bool>? include = null)
     {
         var configPath = Path.Combine(templateFolder, ".template.config", "template.json");
         if (!File.Exists(configPath))
@@ -54,6 +57,8 @@ public static class TemplateEngine
             // Skip the template's config, and build output from tools that opened the template's projects.
             if (segments[0].Equals(".template.config", StringComparison.OrdinalIgnoreCase)
                 || segments.Any(s => s.Equals("bin", StringComparison.OrdinalIgnoreCase) || s.Equals("obj", StringComparison.OrdinalIgnoreCase)))
+                continue;
+            if (include is not null && !include(string.Join('/', segments)))
                 continue;
             var target = Path.Combine(output, Replace(relative, replacements));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);

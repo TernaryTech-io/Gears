@@ -14,7 +14,8 @@ public sealed class ProjectService(
     IDataSourceProvider<IGearsRecord, Key> db,
     LicenseService licenses,
     Workspaces.ProjectWorkspace workspace,
-    Workspaces.EnvironmentService environments)
+    Workspaces.EnvironmentService environments,
+    Hosting.AppHostManager hosts)
 {
     /// <summary>The projects <paramref name="user"/> can see, with their role on each.</summary>
     public IReadOnlyList<ProjectAccess> List(GearsUser user)
@@ -89,17 +90,21 @@ public sealed class ProjectService(
         return db.Update(project);
     }
 
-    /// <summary>Deletes a project and its memberships. Owners only.</summary>
+    /// <summary>Deletes a project, its memberships and its saved queries. Owners only.</summary>
     /// <remarks>The repository is moved to the repositories folder's <c>.deleted/</c>, not deleted; environment databases are left as they are.</remarks>
     public void Delete(GearsUser user, Key projectId)
     {
         licenses.EnsureWritable();
         var project = Get(user, projectId, ProjectRole.Owner).Project;
+        hosts.Remove(project);
         workspace.Archive(project);
         environments.DeleteAll(project);
         var memberships = Members().Where(m => m.ProjectId == project.Id).ToList();
         if (memberships.Count > 0)
             db.Delete<ProjectMember>(memberships);
+        var queries = db.Find<SavedQuery>(q => q.ToList()).Where(q => q.ProjectId == project.Id).ToList();
+        if (queries.Count > 0)
+            db.Delete<SavedQuery>(queries);
         db.Delete(project);
     }
 

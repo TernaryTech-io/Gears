@@ -13,8 +13,8 @@ public sealed record QuerySourceInfo(string Category, QuerySource Source);
 public static class QuerySchema
 {
     /// <summary>
-    /// Every model of <paramref name="document"/>: its <c>Id</c> and value properties, under their
-    /// stored names. Relations aren't queryable yet.
+    /// Every model of <paramref name="document"/>: its <c>Id</c>, value properties and has-one
+    /// relations' foreign keys (<c>OrderId</c>), under their stored names.
     /// </summary>
     public static IReadOnlyList<QuerySourceInfo> Build(ModelDocument document, DataSourceProvider provider)
     {
@@ -27,7 +27,9 @@ public static class QuerySchema
                    [
                        new QueryField("Id", idName, QueryFieldType.Key, Nullable: false),
                        .. record.Properties.Where(p => p.Name.Length > 0)
-                           .Select(p => new QueryField(p.Name, p.StoredName ?? p.Name, FieldType(p.Type), p.Nullable))
+                           .Select(p => new QueryField(p.Name, p.StoredName ?? p.Name, FieldType(p.Type), p.Nullable)),
+                       .. record.Relations.Select(ModelMapper.ForeignKeyOf).OfType<string>()
+                           .Select(key => new QueryField(key, key, QueryFieldType.Key))
                    ]))];
     }
 

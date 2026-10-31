@@ -63,6 +63,29 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
         return client;
     }
 
+    /// <summary>A new user signed in (with their own password), on the project with <paramref name="role"/> unless it's null.</summary>
+    public static async Task<HttpClient> MemberAsync(GearsApp app, HttpClient owner, string? projectId, string email, string? role)
+    {
+        var user = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/users", new { email, name = email.Split('@')[0], password = "temporary password" }, Json));
+        if (projectId is not null)
+            await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{projectId}/members/{user.GetProperty("id").GetString()}", new { role }, Json));
+        var client = await app.LoginAsync(email, "temporary password");
+        Assert.True((await client.PostAsJsonAsync("/api/auth/password", new { currentPassword = "temporary password", newPassword = "their own passphrase" }, Json)).IsSuccessStatusCode);
+        return client;
+    }
+
+    /// <summary>Waits up to three minutes for <paramref name="condition"/>.</summary>
+    public static async Task WaitForAsync(Func<Task<bool>> condition)
+    {
+        for (var i = 0; i < 180; i++)
+        {
+            if (await condition())
+                return;
+            await Task.Delay(1000);
+        }
+        Assert.Fail("Timed out.");
+    }
+
     /// <summary>Asserts success and reads the body.</summary>
     public static async Task<T> Ok<T>(HttpResponseMessage response)
     {
@@ -74,7 +97,13 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
     public static async Task SaveModelAsync(HttpClient client, string projectId, object document)
     {
         var saved = await Ok<JsonElement>(await client.PutAsJsonAsync($"/api/projects/{projectId}/model", new { document, confirmed = true }, Json));
-        var runId = saved.GetProperty("run").GetProperty("id").GetString();
+        await RunSucceedsAsync(client, projectId, saved);
+    }
+
+    /// <summary>Waits for the run in a <c>{ run: { id } }</c> response to finish, and asserts it succeeded.</summary>
+    public static async Task<JsonElement> RunSucceedsAsync(HttpClient client, string projectId, JsonElement started)
+    {
+        var runId = started.GetProperty("run").GetProperty("id").GetString();
         JsonElement run;
         do
         {
@@ -83,6 +112,7 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
         }
         while (run.GetProperty("status").GetString() is "Running" or "Queued");
         Assert.True(run.GetProperty("status").GetString() == "Succeeded", run.GetProperty("log").GetString());
+        return run;
     }
 
     /// <summary>Asserts a problem response with this status and error code.</summary>

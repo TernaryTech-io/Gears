@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // First-run setup as a two-step wizard: name the instance, then activate it with a Ternary account
 // (which becomes the first admin) or an offline license file.
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { StepperItem, TabsItem } from '@nuxt/ui'
+import type { StepItem, TabItem } from '@gears/ui'
 import { api, errorText, type Device, type Poll } from '../api'
 import AuthCard from '../components/AuthCard.vue'
 import DeviceSignIn from '../components/DeviceSignIn.vue'
@@ -12,25 +12,26 @@ import { loadLicense, session } from '../session'
 const route = useRoute()
 const router = useRouter()
 
-const steps: StepperItem[] = [
-  { title: 'Instance', description: 'Setup code and name', icon: 'i-lucide-server' },
-  { title: 'Activate', description: 'License and first admin', icon: 'i-lucide-badge-check' }
+const steps: StepItem[] = [
+  { title: 'Instance', description: 'Setup code and name' },
+  { title: 'Activate', description: 'License and first admin' }
 ]
 const step = ref(0)
-const modes: TabsItem[] = [
-  { label: 'Ternary account', value: 'ternary', icon: 'i-lucide-key-round' },
-  { label: 'Offline license', value: 'offline', icon: 'i-lucide-file-badge' }
+const modes: TabItem[] = [
+  { label: 'Ternary account', value: 'ternary', icon: 'key' },
+  { label: 'Offline license', value: 'offline', icon: 'file-certificate' }
 ]
 
 const setupCode = ref(typeof route.query.code === 'string' ? route.query.code : '')
 const instanceName = ref('Gears')
-const mode = ref<string>('ternary')
+const mode = ref('ternary')
 const devMode = ref(false)
 const device = ref<Device | null>(null)
 const error = ref('')
 const busy = ref(false)
 
 const offline = ref({ license: '', email: '', name: '', password: '' })
+const licenseFile = ref<File | null>(null)
 
 onMounted(async () => {
   const state = await api.setupState()
@@ -63,10 +64,10 @@ async function finished(result: Poll) {
   router.push({ name: 'projects' })
 }
 
-async function readFile(files: File | File[] | null | undefined) {
-  const file = Array.isArray(files) ? files[0] : files
+// A chosen license file fills in the text box.
+watch(licenseFile, async file => {
   if (file) offline.value.license = (await file.text()).trim()
-}
+})
 
 async function activateOffline() {
   error.value = ''
@@ -87,61 +88,64 @@ async function activateOffline() {
 <template>
   <AuthCard wide title="Set up Gears" subtitle="Activate this instance and create the first admin.">
     <template #above>
-      <UCard class="mb-4">
-        <UStepper v-model="step" :items="steps" disabled class="w-full" />
-      </UCard>
+      <TCard class="mb-3">
+        <TSteps :model-value="step" :items="steps" @update:model-value="value => { if (!device) step = value }" />
+      </TCard>
     </template>
 
-    <div class="flex flex-col gap-5">
-      <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
+    <div class="vstack gap-4">
+      <TAlert v-if="error" color="error" :title="error" class="mb-0" />
 
-      <form v-if="step === 0" class="flex flex-col gap-5" @submit.prevent="step = 1">
-        <UFormField label="Setup code" help="Printed in the server's log with the setup link." required>
-          <UInput v-model="setupCode" autocomplete="off" required class="w-full" :ui="{ base: 'font-mono' }" />
-        </UFormField>
-        <UFormField label="Instance name" help="Shown in the Studio and on your Ternary account." required>
-          <UInput v-model="instanceName" required class="w-full" />
-        </UFormField>
-        <div class="flex justify-end">
-          <UButton type="submit" trailing-icon="i-lucide-arrow-right" :disabled="!setupCode || !instanceName">Next</UButton>
+      <form v-if="step === 0" class="vstack gap-3" @submit.prevent="step = 1">
+        <TFormField label="Setup code" description="Printed in the server's log with the setup link." required>
+          <TInput v-model="setupCode" autocomplete="off" required class="font-monospace" />
+        </TFormField>
+        <TFormField label="Instance name" description="Shown in the Studio and on your Ternary account." required>
+          <TInput v-model="instanceName" required />
+        </TFormField>
+        <div class="d-flex justify-content-end">
+          <TButton type="submit" trailing-icon="arrow-right" :disabled="!setupCode || !instanceName" label="Next" />
         </div>
       </form>
 
       <template v-else-if="!device">
-        <UTabs v-model="mode" :items="modes" :content="false" class="w-full" />
+        <TTabs v-model="mode" :items="modes" variant="segmented" />
 
-        <div v-if="mode === 'ternary'" class="flex flex-col gap-4">
-          <p class="text-sm text-muted">Sign in with your Ternary account. Its organization's license activates this instance, and you become its first admin.</p>
-          <div class="flex justify-between">
-            <UButton color="neutral" variant="outline" icon="i-lucide-arrow-left" @click="step = 0">Back</UButton>
-            <UButton icon="i-lucide-key-round" :loading="busy" @click="start">Sign in with Ternary</UButton>
+        <div v-if="mode === 'ternary'" class="vstack gap-3">
+          <p class="text-secondary mb-0">Sign in with your Ternary account. Its organization's license activates this instance, and you become its first admin.</p>
+          <div class="d-flex justify-content-between">
+            <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 0" />
+            <TButton icon="key" :loading="busy" label="Sign in with Ternary" @click="start" />
           </div>
         </div>
 
-        <form v-else class="flex flex-col gap-4" @submit.prevent="activateOffline">
-          <p class="text-sm text-muted">For servers without internet access. Download an offline license from the Ternary portal.</p>
-          <UFormField label="License file" required>
-            <div class="flex flex-col gap-2">
-              <UFileUpload accept=".ternary-license,.txt" label="Drop the license file here" layout="list" class="w-full"
-                @update:model-value="readFile" />
-              <UTextarea v-model="offline.license" placeholder="…or paste the license here" :rows="3" required class="w-full"
-                :ui="{ base: 'font-mono text-xs' }" />
+        <form v-else class="vstack gap-3" @submit.prevent="activateOffline">
+          <p class="text-secondary mb-0">For servers without internet access. Download an offline license from the Ternary portal.</p>
+          <TFormField label="License file" required>
+            <div class="vstack gap-2">
+              <TFileUpload v-model="licenseFile" accept=".ternary-license,.txt" label="Drop the license file here" />
+              <TTextarea v-model="offline.license" placeholder="…or paste the license here" :rows="3" required class="font-monospace small"
+                aria-label="License text" />
             </div>
-          </UFormField>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <UFormField label="Admin email" required>
-              <UInput v-model="offline.email" type="email" autocomplete="email" required class="w-full" />
-            </UFormField>
-            <UFormField label="Admin name" required>
-              <UInput v-model="offline.name" autocomplete="name" required class="w-full" />
-            </UFormField>
+          </TFormField>
+          <div class="row g-3">
+            <div class="col-sm-6">
+              <TFormField label="Admin email" required>
+                <TInput v-model="offline.email" type="email" autocomplete="email" required />
+              </TFormField>
+            </div>
+            <div class="col-sm-6">
+              <TFormField label="Admin name" required>
+                <TInput v-model="offline.name" autocomplete="name" required />
+              </TFormField>
+            </div>
           </div>
-          <UFormField label="Password" help="At least 12 characters." required>
-            <UInput v-model="offline.password" type="password" autocomplete="new-password" minlength="12" required class="w-full" />
-          </UFormField>
-          <div class="flex justify-between">
-            <UButton color="neutral" variant="outline" icon="i-lucide-arrow-left" @click="step = 0">Back</UButton>
-            <UButton type="submit" :loading="busy">Activate</UButton>
+          <TFormField label="Password" description="At least 12 characters." required>
+            <TInput v-model="offline.password" type="password" autocomplete="new-password" minlength="12" required />
+          </TFormField>
+          <div class="d-flex justify-content-between">
+            <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 0" />
+            <TButton type="submit" :loading="busy" label="Activate" />
           </div>
         </form>
       </template>

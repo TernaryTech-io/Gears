@@ -1,21 +1,28 @@
 <script setup lang="ts">
-// The Data tab: query the Development database with the filter builder, see the query in the
-// provider's own language, or write it directly in the editor. The query sits above the results,
-// with a handle between them to resize; the results can also fill the tab.
-import { computed, h, onMounted, ref, watch } from 'vue'
-import { createReusableTemplate } from '@vueuse/core'
-import type { TableColumn, TabsItem } from '@nuxt/ui'
-import { api, errorText, type FilterGroup, type QueryModel, type QueryResult, type QuerySchema, type Translation } from '../api'
-import CodeEditor, { type Completion } from './CodeEditor.vue'
+// The query builder: query an environment's database with the filter builder, or write the query
+// in the provider's own language in the editor. The builder's query can be copied, or opened in the
+// editor. Saved queries (yours, and those shared with the project) are in the section's panel. The
+// query sits above the results, with a handle between them to resize; the results can also fill
+// the section.
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import type { CodeCompletion, DropdownItem, PanelListItem, SelectItem, TabItem } from '@gears/ui'
+import { TCodeEditor } from '@gears/ui/code-editor'
+import {
+  api, environmentKinds, errorText,
+  type EnvironmentKind, type FilterGroup, type QueryModel, type QueryResult, type QuerySchema, type SavedQuery, type Translation
+} from '../api'
+import { completeFilter } from '../filters'
 import FilterGroupEditor from './FilterGroupEditor.vue'
+import QueryResults from './QueryResults.vue'
 
 const props = defineProps<{ projectId: string }>()
 
-const modes: TabsItem[] = [
-  { label: 'Builder', value: 'builder', icon: 'i-lucide-list-filter' },
-  { label: 'Editor', value: 'editor', icon: 'i-lucide-square-code' }
+const modes: TabItem[] = [
+  { label: 'Builder', value: 'builder', icon: 'filter' },
+  { label: 'Editor', value: 'editor', icon: 'code' }
 ]
-const mode = ref<string>('builder')
+const mode = ref('builder')
+const environment = ref<EnvironmentKind>('Development')
 const schema = ref<QuerySchema | null>(null)
 const sourceName = ref<string | undefined>()
 const columns = ref<string[]>([])
@@ -31,36 +38,29 @@ const busy = ref(false)
 const raw = ref('')
 const allowWrites = ref(false)
 const maximized = ref(false)
-// The results card shows in the splitter or, maximized, alone; it's written once.
-const [DefineResults, Results] = createReusableTemplate()
-// The query pane on top, the results below. Sizes are percentages, remembered per browser.
-const panes = [{ defaultSize: 45, minSize: 20, slot: 'query' }, { defaultSize: 55, minSize: 15, slot: 'results' }]
 
 const source = computed(() => schema.value?.sources.find(s => s.name === sourceName.value))
 const dialectNames: Record<string, string> = {
   PostgreSql: 'PostgreSQL', SqlServer: 'SQL Server', MySql: 'MySQL', Sqlite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB'
 }
 const dialect = computed(() => dialectNames[schema.value?.dialect ?? ''] ?? schema.value?.dialect ?? '')
-const sourceItems = computed(() => {
-  const groups = new Map<string, { label: string; value: string }[]>()
-  for (const s of schema.value?.sources ?? []) {
-    if (!groups.has(s.category)) groups.set(s.category, [])
-    groups.get(s.category)!.push({ label: s.name, value: s.name })
-  }
-  return [...groups.entries()].map(([category, items]) => [{ type: 'label' as const, label: category }, ...items])
-})
-const fieldItems = computed(() => source.value?.fields.map(f => ({ label: f.name, value: f.name })) ?? [])
+const languageName = computed(() => schema.value?.language === 'json' ? 'JSON' : 'SQL')
+// Models, listed under their categories.
+const sourceItems = computed<SelectItem<string>[]>(() =>
+  (schema.value?.sources ?? []).map(s => ({ label: s.name, value: s.name, group: s.category })))
+const fieldItems = computed(() => source.value?.fields.map(f => f.name) ?? [])
 const query = computed<QueryModel | null>(() => sourceName.value ? {
   source: sourceName.value,
   columns: columns.value,
-  filter: filter.value,
+  // Conditions without their value yet are left out (the filter builder marks them).
+  filter: completeFilter(filter.value),
   sort: sort.value.filter(s => s.field),
   skip: (page.value - 1) * pageSize.value,
   take: pageSize.value
 } : null)
 
 // Suggestions for the editor: the models and fields (by name; stored names can differ after renames).
-const completions = computed<Completion[]>(() => [
+const completions = computed<CodeCompletion[]>(() => [
   ...(schema.value?.sources ?? []).map(s => ({ label: s.name, kind: 'table' as const, detail: s.category })),
   ...(source.value?.fields ?? []).map(f => ({ label: f.name, kind: 'field' as const, detail: f.type })),
   ...(schema.value?.language === 'sql'
@@ -68,17 +68,32 @@ const completions = computed<Completion[]>(() => [
     : ['find', 'filter', 'projection', 'sort', 'limit', 'aggregate', 'pipeline', '$match', '$group'].map(k => ({ label: k, kind: 'keyword' as const })))
 ])
 
-onMounted(async () => {
+// Testing and Production are queried with the model at their pinned commit.
+async function loadSchema() {
+  error.value = ''
   try {
-    schema.value = await api.querySchema(props.projectId)
-    sourceName.value = schema.value.sources[0]?.name
+    const previous = sourceName.value
+    schema.value = await api.querySchema(props.projectId, environment.value)
+    sourceName.value = schema.value.sources.find(s => s.name === previous)?.name ?? schema.value.sources[0]?.name
   } catch (e) {
+    schema.value = null
     error.value = errorText(e, 'The models could not be loaded.')
   }
+}
+onMounted(() => {
+  loadSchema()
+  loadSaved()
+})
+watch(environment, () => {
+  allowWrites.value = false
+  result.value = null
+  loadSchema()
 })
 
-// A new model starts a new query.
+// A new model starts a new query (unless a saved query is being opened).
+let opening = false
 watch(sourceName, () => {
+  if (opening) return
   columns.value = []
   filter.value = { kind: 'group', logic: 'And', children: [] }
   sort.value = []
@@ -86,16 +101,18 @@ watch(sourceName, () => {
   result.value = null
 })
 
-// The native query follows the builder as it changes.
+// The native query follows the builder as it changes; it's what Copy and the editor take.
 let timer: ReturnType<typeof setTimeout> | undefined
 watch(query, value => {
   clearTimeout(timer)
   if (!value) return
   timer = setTimeout(async () => {
     try {
-      translation.value = await api.translateQuery(props.projectId, value)
+      translation.value = await api.translateQuery(props.projectId, environment.value, value)
       translateError.value = ''
     } catch (e) {
+      // Nothing to copy or edit until the builder makes a query again (a condition without a value).
+      translation.value = null
       translateError.value = errorText(e, 'The query could not be translated.')
     }
   }, 300)
@@ -106,7 +123,7 @@ async function run() {
   error.value = ''
   busy.value = true
   try {
-    const response = await api.runQuery(props.projectId, query.value)
+    const response = await api.runQuery(props.projectId, environment.value, query.value)
     translation.value = response.query
     result.value = response.result
   } catch (e) {
@@ -120,7 +137,7 @@ async function runRaw() {
   error.value = ''
   busy.value = true
   try {
-    result.value = await api.rawQuery(props.projectId, raw.value, allowWrites.value)
+    result.value = await api.rawQuery(props.projectId, environment.value, raw.value, allowWrites.value)
   } catch (e) {
     error.value = errorText(e, 'The query failed.')
   } finally {
@@ -133,12 +150,140 @@ function setPage(value: number) {
   run()
 }
 
+// ---- The builder's query in the editor ----
+/** The editor's text when it last came from the builder. */
+let fromBuilder = ''
+function takeTranslation() {
+  if (!translation.value) return
+  raw.value = fromBuilder = translation.value.text
+  result.value = null
+}
 /** Opens the editor with the builder's query in the provider's language. */
 function editTranslation() {
-  if (translation.value) raw.value = translation.value.text
-  result.value = null
+  takeTranslation()
   mode.value = 'editor'
 }
+// Switching to the editor does the same, unless the editor holds a query of its own (typed there,
+// or a saved editor query); that stays.
+watch(mode, value => {
+  if (value === 'editor' && (!raw.value.trim() || raw.value === fromBuilder)) takeTranslation()
+})
+
+// ---- Saved queries ----
+const saved = ref<SavedQuery[]>([])
+const current = ref<SavedQuery | null>(null)
+const queryName = ref('Untitled query')
+const savedSearch = ref('')
+const saving = ref(false)
+
+const matching = computed(() => saved.value.filter(q => q.name.toLowerCase().includes(savedSearch.value.trim().toLowerCase())))
+const listItem = (q: SavedQuery): PanelListItem => ({
+  value: q.id, label: q.name, icon: q.mode === 'Editor' ? 'code' : 'filter',
+  trailing: q.environment !== 'Development' ? q.environment.slice(0, 4) : undefined,
+  title: q.shared && !q.mine ? `By ${q.ownerName}` : undefined
+})
+const privateQueries = computed(() => matching.value.filter(q => !q.shared).map(listItem))
+const sharedQueries = computed(() => matching.value.filter(q => q.shared).map(listItem))
+const canSave = computed(() => mode.value === 'builder' ? !!sourceName.value : raw.value.trim().length > 0)
+
+async function loadSaved() {
+  try {
+    saved.value = await api.savedQueries(props.projectId)
+  } catch (e) {
+    error.value = errorText(e, 'Saved queries could not be loaded.')
+  }
+}
+
+/** Starts a new, unsaved query. */
+function newQuery() {
+  current.value = null
+  queryName.value = 'Untitled query'
+  raw.value = fromBuilder = ''
+  columns.value = []
+  filter.value = { kind: 'group', logic: 'And', children: [] }
+  sort.value = []
+  page.value = 1
+  result.value = null
+}
+
+async function openQuery(id: string) {
+  const q = saved.value.find(s => s.id === id)
+  if (!q) return
+  current.value = q
+  queryName.value = q.name
+  result.value = null
+  page.value = 1
+  if (environment.value !== q.environment) {
+    environment.value = q.environment
+    await loadSchema()
+  }
+  if (q.mode === 'Editor') {
+    mode.value = 'editor'
+    raw.value = q.definition
+    return
+  }
+  mode.value = 'builder'
+  try {
+    const definition = JSON.parse(q.definition) as Partial<QueryModel>
+    opening = true
+    sourceName.value = definition.source
+    columns.value = definition.columns ?? []
+    filter.value = definition.filter ?? { kind: 'group', logic: 'And', children: [] }
+    sort.value = definition.sort ?? []
+    pageSize.value = definition.take ?? 25
+    await nextTick()
+  } catch {
+    error.value = `${q.name} couldn't be read.`
+  } finally {
+    opening = false
+  }
+}
+
+/** Saves the query: over the open one when it's yours to change, else as a new one. */
+async function saveQuery(asNew = false, shared?: boolean) {
+  if (!canSave.value) return
+  saving.value = true
+  error.value = ''
+  const input = {
+    name: queryName.value.trim() || 'Untitled query',
+    shared: shared ?? current.value?.shared ?? false,
+    mode: mode.value === 'editor' ? 'Editor' as const : 'Builder' as const,
+    environment: environment.value,
+    definition: mode.value === 'editor' ? raw.value : JSON.stringify({ source: sourceName.value, columns: columns.value, filter: filter.value, sort: sort.value, take: pageSize.value })
+  }
+  try {
+    current.value = current.value && current.value.canEdit && !asNew
+      ? await api.updateQuery(props.projectId, current.value.id, input)
+      : await api.createQuery(props.projectId, asNew && current.value ? { ...input, name: `${input.name} (copy)`, shared: false } : input)
+    queryName.value = current.value.name
+    await loadSaved()
+  } catch (e) {
+    error.value = errorText(e, 'The query could not be saved.')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function deleteQuery(q: SavedQuery) {
+  if (!confirm(`Delete ${q.name}?`)) return
+  try {
+    await api.deleteQuery(props.projectId, q.id)
+    if (current.value?.id === q.id) newQuery()
+    await loadSaved()
+  } catch (e) {
+    error.value = errorText(e, 'The query could not be deleted.')
+  }
+}
+
+const saveMenu = computed<DropdownItem[][]>(() => [[
+  { label: 'Save as a copy', icon: 'copy-plus', disabled: !current.value || !canSave.value, onSelect: () => saveQuery(true) },
+  {
+    label: current.value?.shared ? 'Make it private' : 'Share with the project', icon: current.value?.shared ? 'lock' : 'users',
+    disabled: !current.value?.canEdit, onSelect: () => saveQuery(false, !current.value?.shared)
+  }
+], [
+  { label: 'Delete', icon: 'trash', color: 'error', disabled: !current.value?.canEdit, onSelect: () => current.value && deleteQuery(current.value) }
+]])
 
 function addSort() {
   const used = new Set(sort.value.map(s => s.field))
@@ -146,153 +291,131 @@ function addSort() {
   const next = fields.find(f => f.name !== 'Id' && !used.has(f.name)) ?? fields.find(f => !used.has(f.name))
   sort.value.push({ field: next?.name ?? '', descending: false })
 }
-
-// The table shows any columns: rows become objects keyed by position.
-const tableColumns = computed<TableColumn<Record<string, unknown>>[]>(() => (result.value?.columns ?? []).map((c, i) => ({
-  accessorKey: `c${i}`,
-  header: c.name,
-  cell: ({ row }) => display(row.getValue(`c${i}`))
-})))
-const tableRows = computed(() => (result.value?.rows ?? []).map(r => Object.fromEntries(r.map((v, i) => [`c${i}`, v]))))
-
-function display(value: unknown) {
-  if (value === null || value === undefined) return h('span', { class: 'text-dimmed italic' }, 'null')
-  if (typeof value === 'boolean') return h('span', { class: value ? 'text-success' : 'text-muted' }, String(value))
-  const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
-  return h('span', { class: 'block max-w-80 truncate', title: text }, text)
-}
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-col gap-3">
-    <DefineResults>
-      <UCard class="flex min-h-0 w-full flex-1 flex-col"
-        :ui="{ header: 'py-3', body: 'min-h-0 flex-1 overflow-auto p-0 sm:p-0', footer: 'py-2' }">
-        <template #header>
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="font-semibold text-highlighted">Results</h2>
-            <div class="flex items-center gap-3">
-              <p v-if="result" class="text-sm text-muted">
-                <template v-if="result.affected !== null">{{ result.affected }} changed · </template>
-                <template v-if="result.total !== null">{{ result.total }} matching · </template>
-                <template v-else>{{ result.rows.length }} rows{{ result.truncated ? ' (more not shown)' : '' }} · </template>
-                {{ result.milliseconds }} ms
-              </p>
-              <UTooltip :text="maximized ? 'Restore' : 'Fill the tab'">
-                <UButton size="xs" color="neutral" variant="ghost" :icon="maximized ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
-                  :aria-label="maximized ? 'Restore results' : 'Fill the tab with the results'" @click="maximized = !maximized" />
-              </UTooltip>
-            </div>
-          </div>
-        </template>
-        <UTable v-if="result" :data="tableRows" :columns="tableColumns" sticky
-          :empty="result.affected !== null ? 'The query changed data and returned no rows.' : 'No rows match.'" />
-        <UEmpty v-else icon="i-lucide-table" title="Run a query" description="Results show here." class="py-8" />
-        <template v-if="mode === 'builder' && result?.total" #footer>
-          <div class="flex justify-end">
-            <UPagination :page="page" :items-per-page="pageSize" :total="result.total" size="sm" @update:page="setPage" />
-          </div>
-        </template>
-      </UCard>
-    </DefineResults>
+  <TSectionLayout title="Query builder">
+    <template #panel-header>
+      <div class="d-flex flex-column gap-2 p-3 border-bottom">
+        <TButton block size="sm" color="neutral" icon="plus" label="New query" @click="newQuery" />
+        <TInput v-model="savedSearch" icon="search" size="sm" placeholder="Search queries…" aria-label="Search queries" />
+      </div>
+    </template>
+    <template #panel>
+      <TPanelList :model-value="current?.id" heading="Private" :items="privateQueries" empty="Queries you save show here."
+        @update:model-value="id => id && openQuery(id)" />
+      <TPanelList :model-value="current?.id" heading="Shared" :items="sharedQueries" empty="Share a query to show it to the whole project."
+        @update:model-value="id => id && openQuery(id)" />
+    </template>
 
-    <div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
-      <UTabs v-model="mode" :items="modes" :content="false" size="sm" class="w-auto" />
-      <p class="text-sm text-muted">
-        Development database<template v-if="schema"> · {{ dialect }}</template>
-      </p>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 flex-shrink-0">
+      <div class="d-flex align-items-center gap-3" style="flex: 1 1 14rem; min-width: 0">
+        <TTabs v-model="mode" :items="modes" variant="segmented" size="sm" class="flex-shrink-0" />
+        <TInput v-model="queryName" size="sm" class="form-control-flush fw-medium" style="max-width: 18rem" aria-label="Query name" />
+        <TBadge v-if="current?.shared" color="neutral" icon="users" label="Shared" />
+      </div>
+      <div class="d-flex align-items-center gap-2 small text-secondary text-nowrap flex-shrink-0">
+        <!-- The query the builder makes, in the provider's language -->
+        <template v-if="mode === 'builder' && schema?.sources.length">
+          <TButton size="sm" color="neutral" variant="outline" icon="code" :disabled="!translation" :label="`Edit as ${languageName}`" class="flex-shrink-0" @click="editTranslation" />
+          <TCopyButton size="sm" variant="outline" :text="translation?.text ?? ''" :disabled="!translation" label="Copy query" class="flex-shrink-0 me-2" />
+        </template>
+        <TSelect v-model="environment" :items="environmentKinds" size="sm" style="width: 9rem" aria-label="Environment" />
+        <span class="d-none d-xl-inline text-nowrap">database<template v-if="schema"> · {{ dialect }}</template></span>
+        <TFieldGroup size="sm">
+          <TButton size="sm" color="neutral" icon="device-floppy" label="Save" :loading="saving" :disabled="!canSave" @click="saveQuery()" />
+          <TDropdown :items="saveMenu" align="end">
+            <TButton size="sm" color="neutral" icon="chevron-down" aria-label="More save options" />
+          </TDropdown>
+        </TFieldGroup>
+      </div>
     </div>
 
-    <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" class="shrink-0" :close="true" @update:open="error = ''" />
-    <UAlert v-if="schema && !schema.sources.length" color="info" variant="subtle" icon="i-lucide-info" class="shrink-0"
-      title="No models yet" description="Design and save a model on the Model tab, then query its data here." />
+    <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0 flex-shrink-0" @close="error = ''" />
+    <TAlert v-if="schema && !schema.sources.length" color="info" class="mb-0 flex-shrink-0"
+      :title="environment === 'Development' ? 'No models yet' : `Nothing in ${environment} yet`"
+      :description="environment === 'Development' ? 'Design and save a model on the Model tab, then query its data here.' : `Promote to ${environment} on the Environments tab, then query its data here.`" />
 
-    <Results v-if="schema?.sources.length && maximized" />
-    <USplitter v-else-if="schema?.sources.length" id="gears-query" auto-save-id="gears-query" orientation="vertical" :items="panes"
-      class="min-h-0 flex-1" :ui="{ panel: 'flex min-h-0' }">
-      <template #query>
-        <!-- Builder: the query's parts across the top, with the translation beside them -->
-        <UCard v-if="mode === 'builder'" class="flex min-h-0 w-full flex-1 flex-col"
-          :ui="{ header: 'py-3', body: 'grid min-h-0 flex-1 gap-5 overflow-auto lg:grid-cols-[minmax(0,1fr)_17rem_minmax(0,1fr)]' }">
+    <QueryResults v-if="schema?.sources.length && maximized" v-model:maximized="maximized" :result="result" :paged="mode === 'builder'"
+      :page="page" :page-size="pageSize" @update:page="setPage" />
+    <TSplitter v-else-if="schema?.sources.length" orientation="vertical" storage-key="gears-query" :default-size="45" :min-start="20" :min-end="15">
+      <template #start>
+        <!-- Builder: the query's parts across the top, then the filter and the sort -->
+        <TCard v-if="mode === 'builder'" flush class="flex-fill mb-0 d-flex flex-column" style="min-height: 0">
           <template #header>
-            <div class="flex flex-wrap items-end gap-3">
-              <UFormField label="Model" class="w-56">
-                <USelect v-model="sourceName" :items="sourceItems" size="sm" class="w-full" />
-              </UFormField>
-              <UFormField label="Columns" class="min-w-56 flex-1">
-                <USelectMenu v-model="columns" :items="fieldItems" value-key="value" multiple placeholder="All columns" size="sm" class="w-full" />
-              </UFormField>
-              <UFormField label="Rows per page">
-                <USelect v-model="pageSize" :items="[10, 25, 50, 100, 250]" size="sm" class="w-24" @update:model-value="page = 1" />
-              </UFormField>
-              <UButton icon="i-lucide-play" :loading="busy" @click="page = 1; run()">Run</UButton>
+            <div class="d-flex flex-wrap align-items-end gap-3 w-100">
+              <TFormField label="Model" style="width: 13rem">
+                <TSelect v-model="sourceName" :items="sourceItems" size="sm" />
+              </TFormField>
+              <TFormField label="Columns" class="flex-fill" style="min-width: 13rem">
+                <TSelectMenu v-model="columns" :items="fieldItems" multiple placeholder="All columns" size="sm" />
+              </TFormField>
+              <TFormField label="Rows per page">
+                <TSelect v-model="pageSize" :items="[10, 25, 50, 100, 250]" size="sm" style="width: 6rem" @update:model-value="page = 1" />
+              </TFormField>
+              <TButton size="sm" icon="player-play" label="Run" :loading="busy" @click="page = 1; run()" />
             </div>
           </template>
 
-          <div v-if="source" class="min-w-0">
-            <p class="mb-2 text-sm font-medium text-highlighted">Filter</p>
-            <FilterGroupEditor :group="filter" :fields="source.fields" />
-          </div>
-
-          <div class="min-w-0">
-            <p class="mb-2 text-sm font-medium text-highlighted">Sort</p>
-            <div class="flex flex-col gap-1.5">
-              <div v-for="(s, i) in sort" :key="i" class="flex items-center gap-1">
-                <USelect v-model="s.field" :items="fieldItems" size="sm" class="min-w-0 flex-1" aria-label="Sort field" />
-                <UTooltip :text="s.descending ? 'Descending' : 'Ascending'">
-                  <UButton size="sm" color="neutral" variant="outline" :icon="s.descending ? 'i-lucide-arrow-down-wide-narrow' : 'i-lucide-arrow-up-narrow-wide'"
-                    :aria-label="s.descending ? 'Descending' : 'Ascending'" @click="s.descending = !s.descending" />
-                </UTooltip>
-                <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="Remove sort" @click="sort.splice(i, 1)" />
+          <div class="card-body query-body">
+            <TAlert v-if="translateError" color="warning" :title="translateError" class="mb-3" />
+            <TAlert v-for="w in translation?.warnings ?? []" :key="w" color="info" :description="w" class="mb-3" />
+            <div class="query-grid">
+              <div v-if="source" style="min-width: 0">
+                <div class="fw-medium small mb-2">Filter</div>
+                <FilterGroupEditor :group="filter" :fields="source.fields" />
               </div>
-              <div><UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" @click="addSort">Sort by</UButton></div>
-            </div>
-          </div>
 
-          <div class="flex min-h-48 min-w-0 flex-col gap-2">
-            <div class="flex items-center justify-between gap-2">
-              <UTooltip text="What runs on the database. Values show inline; the server sends them as parameters.">
-                <p class="text-sm font-medium text-highlighted">{{ dialect }} query</p>
-              </UTooltip>
-              <UButton size="xs" color="neutral" variant="outline" icon="i-lucide-square-code" :disabled="!translation" @click="editTranslation">
-                Edit as {{ schema.language === 'json' ? 'JSON' : 'SQL' }}
-              </UButton>
+              <div style="min-width: 0">
+                <div class="fw-medium small mb-2">Sort</div>
+                <div class="d-flex flex-column gap-1">
+                  <div v-for="(s, i) in sort" :key="i" class="d-flex align-items-center gap-1">
+                    <TSelect v-model="s.field" :items="fieldItems" size="sm" class="flex-fill" aria-label="Sort field" />
+                    <TTooltip :text="s.descending ? 'Descending' : 'Ascending'">
+                      <TButton size="sm" color="neutral" variant="outline" :icon="s.descending ? 'sort-descending' : 'sort-ascending'"
+                        :aria-label="s.descending ? 'Descending' : 'Ascending'" @click="s.descending = !s.descending" />
+                    </TTooltip>
+                    <TButton size="sm" color="neutral" variant="ghost" icon="x" aria-label="Remove sort" @click="sort.splice(i, 1)" />
+                  </div>
+                  <div><TButton size="xs" color="neutral" variant="ghost" icon="plus" label="Sort by" @click="addSort" /></div>
+                </div>
+              </div>
             </div>
-            <UAlert v-if="translateError" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="translateError" />
-            <UAlert v-for="w in translation?.warnings ?? []" :key="w" color="info" variant="subtle" icon="i-lucide-info" :title="w" />
-            <CodeEditor :model-value="translation?.text ?? ''" :language="translation?.language ?? schema.language" read-only label="Translated query"
-              class="min-h-40 flex-1" />
           </div>
-        </UCard>
+        </TCard>
 
         <!-- Editor: the query in the provider's language replaces the builder -->
-        <UCard v-else class="flex min-h-0 w-full flex-1 flex-col" :ui="{ header: 'py-3', body: 'flex min-h-0 flex-1 p-3 sm:p-3' }">
+        <TCard v-else flush class="flex-fill mb-0 d-flex flex-column" style="min-height: 0">
           <template #header>
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <p class="text-sm text-muted">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 w-100">
+              <span class="small text-secondary">
                 {{ schema.language === 'json' ? 'A MongoDB command document, such as find or aggregate.' : `${dialect} SQL.` }}
                 Ctrl+Enter runs it.
-              </p>
-              <div class="flex items-center gap-4">
-                <USwitch v-if="schema.canWrite" v-model="allowWrites" label="Allow changes" size="sm" />
-                <span v-else class="text-xs text-muted">Read-only. Only project owners can change data.</span>
-                <UButton icon="i-lucide-play" :loading="busy" :disabled="!raw.trim()" @click="runRaw">Run</UButton>
+              </span>
+              <div class="d-flex align-items-center gap-3">
+                <TSwitch v-if="schema.canWrite && environment === 'Development'" v-model="allowWrites" label="Allow changes" class="mb-0" />
+                <span v-else-if="environment !== 'Development'" class="small text-secondary">Read-only. {{ environment }} changes through its app.</span>
+                <span v-else class="small text-secondary">Read-only. Only project owners can change data.</span>
+                <TButton size="sm" icon="player-play" label="Run" :loading="busy" :disabled="!raw.trim()" @click="runRaw" />
               </div>
             </div>
           </template>
-          <CodeEditor v-model="raw" :language="schema.language" :completions="completions" label="Query" class="min-h-0 w-full flex-1" @run="runRaw" />
-        </UCard>
+          <TCodeEditor v-model="raw" :language="schema.language" :completions="completions" label="Query" flush class="flex-fill" @run="runRaw" />
+        </TCard>
       </template>
 
-      <template #resize-handle>
-        <div class="group flex h-3 shrink-0 cursor-row-resize items-center justify-center" aria-label="Resize">
-          <div class="h-1 w-12 rounded-full bg-accented transition-colors group-hover:bg-primary group-data-[resize-handle-state=drag]:bg-primary" />
-        </div>
+      <template #end>
+        <QueryResults v-model:maximized="maximized" :result="result" :paged="mode === 'builder'" :page="page" :page-size="pageSize" @update:page="setPage" />
       </template>
-
-      <template #results>
-        <Results />
-      </template>
-    </USplitter>
-  </div>
+    </TSplitter>
+  </TSectionLayout>
 </template>
+
+<style scoped>
+.query-body { flex: 1 1 auto; min-height: 0; overflow: auto; container-type: inline-size; }
+/* The filter takes two columns and the sort one, side by side when there's room. */
+.query-grid { display: grid; gap: 1.25rem; }
+@container (min-width: 44rem) {
+  .query-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+}
+</style>

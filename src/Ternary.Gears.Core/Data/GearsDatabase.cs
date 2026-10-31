@@ -18,14 +18,14 @@ public sealed class GearsDatabaseBuilder(IDataSourceBuilder builder)
 
     /// <summary>
     /// Creates the database and any missing tables. Safe to call on every start.
-    /// <c>CreateDatabase(false)</c> rather than <c>UpdateDatabase()</c>: it's the call every
-    /// provider implements as "create what's missing" (SQLite's <c>UpdateDatabase</c> isn't implemented).
+    /// <c>CreateDatabase(false)</c>: every provider implements it as "create what's missing".
     /// </summary>
-    /// <exception cref="InvalidOperationException">The builder reported a failure (see its log).</exception>
+    /// <exception cref="InvalidOperationException">The builder reported a failure; its exception is the inner exception.</exception>
     public void EnsureCreated()
     {
-        if (!Builder.CreateDatabase(dropIfExists: false))
-            throw new InvalidOperationException("The Gears database couldn't be created or updated. See the log for the builder's error.");
+        var result = Builder.CreateDatabase(dropIfExists: false);
+        if (!result.IsSuccess)
+            throw new InvalidOperationException($"The Gears database couldn't be created or updated: {result.Message}", result.Exception);
     }
 }
 

@@ -9,6 +9,7 @@ namespace Ternary.Gears.Server.Endpoints;
 
 public sealed record SaveModelRequest(ModelDocument Document, bool Confirmed, string? Message);
 public sealed record ConnectionRequest(string? ConnectionString);
+public sealed record PromoteRequest(string Commit, bool Confirmed);
 
 public sealed record BuildRunDto(string Id, string Title, BuildStatus Status, string? Commit, DateTime? Started, DateTime? Finished, string? Log)
 {
@@ -19,8 +20,9 @@ public sealed record BuildRunDto(string Id, string Title, BuildStatus Status, st
 internal static class ModelEndpoints
 {
     /// <summary>
-    /// <c>/api/projects/{id}/…</c>: the model (read, preview, save), build runs, commits and the
-    /// Development database. Reading needs Viewer, saving and updating Builder, database settings Owner.
+    /// <c>/api/projects/{id}/…</c>: the model (read, preview, save), build runs, commits, and the
+    /// environments (databases and promotion). Reading needs Viewer; saving, updating and promoting
+    /// Builder; database settings Owner.
     /// </summary>
     public static RouteGroupBuilder MapModelEndpoints(this RouteGroupBuilder api)
     {
@@ -79,15 +81,38 @@ internal static class ModelEndpoints
             return Results.Ok(log.Select(c => new { commit = c.Commit, c.Author, c.Date, c.Subject }));
         });
 
-        var development = project.MapGroup("/environments/development");
+        project.MapGet("/environments", (string id, ProjectService projects, EnvironmentService environments, HttpContext context) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            return Results.Ok(Enum.GetValues<EnvironmentKind>().Select(kind => environments.Info(access.Project, kind)));
+        });
 
-        development.MapGet("", (string id, ProjectService projects, EnvironmentService environments, HttpContext context) =>
-            Results.Ok(environments.Info(Access(projects, context, id, ProjectRole.Viewer).Project, EnvironmentKind.Development)));
+        var environment = project.MapGroup("/environments/{kind}");
 
-        development.MapPut("", (string id, ConnectionRequest request, ProjectService projects, EnvironmentService environments, HttpContext context) =>
-            Results.Ok(environments.SetConnectionString(Access(projects, context, id, ProjectRole.Owner).Project, EnvironmentKind.Development, request.ConnectionString)));
+        environment.MapGet("", (string id, string kind, ProjectService projects, EnvironmentService environments, HttpContext context) =>
+            Results.Ok(environments.Info(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(kind))));
 
-        development.MapPost("/update", async (string id, ProjectService projects, ModelService models, HttpContext context, CancellationToken token) =>
+        environment.MapPut("", (string id, string kind, ConnectionRequest request, ProjectService projects, EnvironmentService environments, HttpContext context) =>
+            Results.Ok(environments.SetConnectionString(Access(projects, context, id, ProjectRole.Owner).Project, Kind(kind), request.ConnectionString)));
+
+        environment.MapGet("/promotion", async (string id, string kind, ProjectService projects, PromotionService promotions, HttpContext context, CancellationToken token) =>
+            Results.Ok(await promotions.PlanAsync(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(kind), token)));
+
+        environment.MapPost("/promotion/preview", async (string id, string kind, ProjectService projects, PromotionService promotions, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var run = await promotions.PreviewAsync(access.Project, context.CurrentUser(), Kind(kind), token);
+            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
+        });
+
+        environment.MapPost("/promotion", async (string id, string kind, PromoteRequest request, ProjectService projects, PromotionService promotions, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var run = await promotions.PromoteAsync(access.Project, context.CurrentUser(), Kind(kind), request.Commit, request.Confirmed, token);
+            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
+        });
+
+        project.MapPost("/environments/development/update", async (string id, ProjectService projects, ModelService models, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
             var run = await models.UpdateDevelopmentAsync(access.Project, context.CurrentUser(), token);
@@ -98,6 +123,11 @@ internal static class ModelEndpoints
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
         => projects.Get(context.CurrentUser(), ParseKey(id, "project"), minimum);
+
+    private static EnvironmentKind Kind(string kind)
+        => Enum.TryParse<EnvironmentKind>(kind, ignoreCase: true, out var value) && Enum.IsDefined(value)
+            ? value
+            : throw new GearsException(GearsError.NotFound, $"No environment {kind}.");
 
     private static Key ParseKey(string id, string what)
         => Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, $"No such {what}.");

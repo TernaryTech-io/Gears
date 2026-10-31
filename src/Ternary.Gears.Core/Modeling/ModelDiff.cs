@@ -79,7 +79,9 @@ public static class ModelDiff
             var target = $"{model} › {property.Name}";
             if (property.OriginalName is not { } name || !old.TryGetValue(name, out var previous))
             {
-                changes.Add(property.Nullable || !string.IsNullOrEmpty(property.Default)
+                changes.Add(property.Array
+                    ? new(ChangeRisk.Safe, target, $"New {Describe(property)} property. Existing rows start with an empty list.")
+                    : property.Nullable || !string.IsNullOrEmpty(property.Default)
                     ? new(ChangeRisk.Safe, target, $"New {Describe(property)} property.")
                     : new(ChangeRisk.Risky, target, $"New required {Describe(property)} property. Existing rows get an empty value ({EmptyValue(property)}); give it a default to choose another."));
                 continue;
@@ -87,8 +89,14 @@ public static class ModelDiff
             matched.Add(name);
             if (name != property.Name)
                 changes.Add(new(ChangeRisk.Safe, target, $"Renamed from {name}. The stored column keeps its name, so data is kept."));
-            if (previous.Type != property.Type)
+            if (previous.Array != property.Array)
+                changes.Add(new(ChangeRisk.Risky, target, property.Array
+                    ? "Becomes an array. Existing single values aren't carried over."
+                    : "No longer an array. Existing lists aren't carried over."));
+            else if (previous.Type != property.Type)
                 changes.Add(new(ChangeRisk.Risky, target, $"Type changes from {previous.Type} to {property.Type}. Values that don't convert are lost or fail the update."));
+            if (previous.TextFormat != TextFormat.Json && property.TextFormat == TextFormat.Json)
+                changes.Add(new(ChangeRisk.Risky, target, "Becomes JSON. Where the database has a JSON column type, existing values must be valid JSON."));
             if (previous.Nullable && !property.Nullable)
                 changes.Add(new(ChangeRisk.Risky, target, "No longer nullable. Empty values in existing rows fail the update unless it has a default."));
             if (property.MaxLength is { } max && (previous.MaxLength is null || max < previous.MaxLength))
@@ -103,6 +111,7 @@ public static class ModelDiff
                 || previous.Label != property.Label
                 || previous.Default != property.Default
                 || previous.Format != property.Format
+                || previous.TextFormat != property.TextFormat && property.TextFormat != TextFormat.Json
                 || previous.Description != property.Description
                 || previous.Indexed != property.Indexed
                 || previous.Unique && !property.Unique;
@@ -140,7 +149,8 @@ public static class ModelDiff
             changes.Add(new(ChangeRisk.Destructive, $"{model} › {name}", "Relation removed. The links it stored are dropped."));
     }
 
-    private static string Describe(PropertyModel property) => property.Type.ToString().ToLowerInvariant();
+    private static string Describe(PropertyModel property)
+        => property.Array ? $"{property.Type.ToString().ToLowerInvariant()} array" : property.Type.ToString().ToLowerInvariant();
 
     private static string EmptyValue(PropertyModel property) => property.Type switch
     {

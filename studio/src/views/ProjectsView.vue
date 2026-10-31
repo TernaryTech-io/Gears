@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { api, errorText, type Project } from '../api'
-import StatCard from '../components/StatCard.vue'
 import StudioPage from '../components/StudioPage.vue'
 import { session } from '../session'
 
@@ -27,46 +26,57 @@ onMounted(async () => {
 <template>
   <StudioPage title="Projects" description="Each project is a model library, its git repository and its environments.">
     <template #actions>
-      <UButton icon="i-lucide-plus" to="/projects/new" :disabled="atLimit">New project</UButton>
+      <TButton icon="plus" to="/projects/new" :disabled="atLimit" label="New project" />
     </template>
 
-    <div v-if="license?.usage" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <StatCard label="Projects" :value="license.usage.projects" :detail="limit(license.limits?.maxProjects)" icon="i-lucide-boxes" />
-      <StatCard label="Builder seats" :value="license.usage.builderSeats" detail="Builder roles and admins" icon="i-lucide-hammer" color="info" />
-      <StatCard label="Editor seats" :value="license.usage.editorSeats" :detail="`${license.usage.seats} seat${license.usage.seats === 1 ? '' : 's'} ${limit(license.limits?.maxSeats)}`" icon="i-lucide-pencil" color="success" />
-      <StatCard label="Viewers" :value="license.usage.viewers" :detail="limit(license.limits?.maxViewers)" icon="i-lucide-eye" color="warning" />
+    <div v-if="license?.usage" class="row row-cards">
+      <div class="col-sm-6 col-xl-3">
+        <TStatCard label="Projects" :value="license.usage.projects" :detail="limit(license.limits?.maxProjects)" icon="packages" />
+      </div>
+      <div class="col-sm-6 col-xl-3">
+        <TStatCard label="Builder seats" :value="license.usage.builderSeats" detail="Builder roles and admins" icon="hammer" color="info" />
+      </div>
+      <div class="col-sm-6 col-xl-3">
+        <TStatCard label="Editor seats" :value="license.usage.editorSeats"
+          :detail="`${license.usage.seats} seat${license.usage.seats === 1 ? '' : 's'} ${limit(license.limits?.maxSeats)}`" icon="pencil" color="success" />
+      </div>
+      <div class="col-sm-6 col-xl-3">
+        <TStatCard label="Viewers" :value="license.usage.viewers" :detail="limit(license.limits?.maxViewers)" icon="eye" color="warning" />
+      </div>
     </div>
 
-    <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
-    <div v-else-if="projects === null" class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-      <USkeleton v-for="i in 3" :key="i" class="h-36 rounded-xl" />
+    <TAlert v-if="error" color="error" :title="error" class="mb-0" />
+    <div v-else-if="projects === null" class="row row-cards">
+      <div v-for="i in 3" :key="i" class="col-md-6 col-xl-4">
+        <TCard><TSkeleton avatar :lines="3" /></TCard>
+      </div>
     </div>
-    <UCard v-else-if="projects.length === 0">
-      <UEmpty icon="i-lucide-boxes" title="No projects yet" description="Create a project to start designing its data models."
-        :actions="[{ label: 'Create a project', icon: 'i-lucide-plus', to: '/projects/new', disabled: atLimit }]" />
-    </UCard>
-    <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-      <RouterLink v-for="project in projects" :key="project.id" :to="{ name: 'project', params: { id: project.id } }"
-        class="group rounded-xl focus-visible:outline-2 focus-visible:outline-primary">
-        <UCard class="h-full transition group-hover:ring-primary/60">
-          <div class="flex items-start justify-between gap-3">
-            <div class="flex min-w-0 items-center gap-3">
-              <div class="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-                <UIcon name="i-lucide-box" class="size-5" />
+    <TCard v-else-if="projects.length === 0">
+      <TEmpty icon="packages" title="No projects yet" description="Create a project to start designing its data models.">
+        <TButton icon="plus" to="/projects/new" :disabled="atLimit" label="Create a project" />
+      </TEmpty>
+    </TCard>
+    <div v-else class="row row-cards">
+      <div v-for="project in projects" :key="project.id" class="col-md-6 col-xl-4">
+        <RouterLink :to="{ name: 'project', params: { id: project.id } }" class="card card-link h-100 text-reset text-decoration-none">
+          <div class="card-body">
+            <div class="d-flex align-items-start justify-content-between gap-3">
+              <div class="d-flex align-items-center gap-3 min-w-0">
+                <span class="t-stat-icon bg-primary-lt"><TIcon name="box" /></span>
+                <div class="min-w-0">
+                  <h3 class="card-title text-truncate mb-0">{{ project.name }}</h3>
+                  <div class="font-monospace small text-secondary text-truncate">{{ project.rootNamespace }}</div>
+                </div>
               </div>
-              <div class="min-w-0">
-                <h2 class="truncate font-semibold text-highlighted">{{ project.name }}</h2>
-                <p class="truncate font-mono text-xs text-muted">{{ project.rootNamespace }}</p>
-              </div>
+              <TBadge :label="project.role" />
             </div>
-            <UBadge variant="subtle">{{ project.role }}</UBadge>
+            <p class="text-secondary mt-3 mb-3" style="min-height: 2.5rem">{{ project.description || 'No description.' }}</p>
+            <div class="d-flex align-items-center gap-1 small text-secondary">
+              <TIcon name="database" /> {{ project.provider }}
+            </div>
           </div>
-          <p class="mt-4 line-clamp-2 min-h-10 text-sm text-muted">{{ project.description || 'No description.' }}</p>
-          <div class="mt-4 flex items-center gap-1.5 text-xs text-muted">
-            <UIcon name="i-lucide-database" class="size-3.5" /> {{ project.provider }}
-          </div>
-        </UCard>
-      </RouterLink>
+        </RouterLink>
+      </div>
     </div>
   </StudioPage>
 </template>

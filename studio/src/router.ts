@@ -11,7 +11,15 @@ const router = createRouter({
     { path: '/', redirect: '/projects' },
     { path: '/projects', name: 'projects', component: () => import('./views/ProjectsView.vue') },
     { path: '/projects/new', name: 'new-project', component: () => import('./views/NewProjectView.vue') },
-    { path: '/projects/:id', name: 'project', component: () => import('./views/ProjectView.vue'), props: true },
+    // The app runtime: a project's pages in an environment, in their own frame.
+    { path: '/projects/:id/app/:environment?/:page?', name: 'app', component: () => import('./views/AppView.vue'), props: true, meta: { bare: true } },
+    // A project's sections: /projects/{id}/model, /data, … Older ?tab= links go to the section.
+    {
+      path: '/projects/:id/:section?', name: 'project', component: () => import('./views/ProjectView.vue'), props: true,
+      beforeEnter: to => typeof to.query.tab === 'string' && !to.params.section
+        ? { name: 'project', params: { id: to.params.id, section: to.query.tab }, query: {} }
+        : true
+    },
     { path: '/users', name: 'users', component: () => import('./views/UsersView.vue'), meta: { admin: true } },
     { path: '/license', name: 'license', component: () => import('./views/LicenseView.vue') },
     { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },

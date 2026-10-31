@@ -196,4 +196,118 @@ public class ModelMapperTests
         Assert.Contains(changes, c => c.Risk == ChangeRisk.Safe && c.Target.EndsWith("Notes", StringComparison.Ordinal));
         Assert.Empty(ModelDiff.Compare(before, ModelMapper.Read(Merge(Shop()))));
     }
+
+    /// <summary>Product with an array, long texts and a relation listed between properties.</summary>
+    private static ModelDocument Kinds()
+    {
+        var document = Shop();
+        var product = document.Categories[0].Models.Single(m => m.Name == "Product");
+        product.Properties.Add(new() { Name = "Tags", Type = PropertyType.String, Array = true });
+        product.Properties.Add(new() { Name = "Notes", Type = PropertyType.String, Nullable = true, TextFormat = TextFormat.Markdown });
+        product.Properties.Add(new() { Name = "Specs", Type = PropertyType.String, Nullable = true, TextFormat = TextFormat.Json });
+        product.Properties.Add(new() { Name = "Summary", Type = PropertyType.String, Nullable = true, TextFormat = TextFormat.Plain });
+        product.Relations.Add(new() { Name = "Brand", Kind = RelationKind.HasOne, Target = "OrderLine" });
+        // Brand between Name and Price; Tags first.
+        string[] order = ["Tags", "Name", "Brand", "Price", "Sku", "Status", "Notes", "Specs", "Summary"];
+        foreach (var p in product.Properties)
+            p.Position = Array.IndexOf(order, p.Name);
+        product.Relations.Single().Position = Array.IndexOf(order, "Brand");
+        return document;
+    }
+
+    [Fact]
+    public void Arrays_LongText_AndOrder_RoundTrip()
+    {
+        var spec = Merge(Kinds());
+        Assert.True(spec.Validate().Success, spec.Validate().ToString());
+        Assert.Empty(ModelMapper.Validate(Kinds(), DataSourceProvider.PgSql));
+
+        var product = ModelMapper.Read(spec).Categories[0].Models.Single(m => m.Name == "Product");
+        var tags = product.Properties.Single(p => p.Name == "Tags");
+        Assert.Equal((true, PropertyType.String, false), (tags.Array, tags.Type, tags.Nullable));
+        Assert.Equal(TextFormat.Markdown, product.Properties.Single(p => p.Name == "Notes").TextFormat);
+        Assert.Equal(TextFormat.Json, product.Properties.Single(p => p.Name == "Specs").TextFormat);
+        Assert.Equal(TextFormat.Plain, product.Properties.Single(p => p.Name == "Summary").TextFormat);
+        Assert.DoesNotContain(product.Relations, r => r.Name == "Tags");
+
+        // The class lists the members in the designer's order, with Brand's key just before it.
+        var code = spec.Classes.Single(c => c.Name == "Product");
+        Assert.Equal(["Tags", "Name", "BrandId", "Brand", "Price", "Sku", "Status", "Notes", "Specs", "Summary"], code.Properties.Select(p => p.Name));
+        var members = product.Properties.Select(p => (p.Name, p.Position)).Concat(product.Relations.Select(r => (r.Name, r.Position)))
+            .OrderBy(m => m.Position).Select(m => m.Name);
+        Assert.Equal(["Tags", "Name", "Brand", "Price", "Sku", "Status", "Notes", "Specs", "Summary"], members);
+
+        // JSON goes in the database's JSON column where there is one.
+        var specs = code.Properties.Single(p => p.Name == "Specs");
+        Assert.Contains(specs.Attributes.Single(a => a.Type.Name.StartsWith("DbColumn", StringComparison.Ordinal)).Arguments, a => a.Value == "jsonb");
+        var sqlite = ModelMapper.Merge(Empty(), Kinds(), DataSourceProvider.SqlLite).Classes.Single(c => c.Name == "Product");
+        Assert.DoesNotContain(sqlite.Properties.Single(p => p.Name == "Specs").Attributes, a => a.Type.Name.StartsWith("DbColumn", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Arrays_AndLongText_Compile()
+    {
+        _ = typeof(Ternary.Data.PgSql.PgSqlDataSourceFactory).Assembly;
+        _ = typeof(Microsoft.EntityFrameworkCore.DbContext).Assembly;
+        _ = typeof(Microsoft.Extensions.Logging.ILogger).Assembly;
+        _ = typeof(System.ComponentModel.DataAnnotations.RequiredAttribute).Assembly;
+
+        var result = CodeCompiler.Compile(Merge(Kinds()));
+
+        Assert.True(result.Success, result.ToString());
+    }
+
+    [Fact]
+    public void LongText_KeepsADevelopersOwnDataType()
+    {
+        var spec = Merge(Shop());
+        spec.Classes.Single(c => c.Name == "Product").Properties.Single(p => p.Name == "Sku")
+            .HasAttribute<System.ComponentModel.DataAnnotations.DataTypeAttribute>().HasPositionalArgument(System.ComponentModel.DataAnnotations.DataType.EmailAddress);
+
+        var document = ModelMapper.Read(spec);
+        Assert.Null(document.Categories[0].Models.Single(m => m.Name == "Product").Properties.Single(p => p.Name == "Sku").TextFormat);
+        var merged = Merge(document, spec).Classes.Single(c => c.Name == "Product").Properties.Single(p => p.Name == "Sku");
+
+        Assert.Contains(merged.Attributes, a => a.Type.Name.StartsWith("DataType", StringComparison.Ordinal) && a.Arguments.Any(x => x.Value!.EndsWith("EmailAddress", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Validate_ArraysAndLongText()
+    {
+        var document = Shop();
+        var product = document.Categories[0].Models[0];
+        product.Properties.Add(new() { Name = "Sizes", Type = PropertyType.String, Array = true, MaxLength = 10 });
+        product.Properties.Add(new() { Name = "Counts", Type = PropertyType.Int, Array = true, Default = "1" });
+        product.Properties.Add(new() { Name = "Body", Type = PropertyType.String, TextFormat = TextFormat.Markdown, MaxLength = 100 });
+        product.Properties.Add(new() { Name = "Score", Type = PropertyType.Int, TextFormat = TextFormat.Plain });
+
+        var issues = ModelMapper.Validate(document, DataSourceProvider.PgSql);
+
+        Assert.Contains(issues, i => i.Path == "categories[0].models[0].properties[4].array");
+        Assert.Contains(issues, i => i.Path == "categories[0].models[0].properties[5].default");
+        Assert.Contains(issues, i => i.Path == "categories[0].models[0].properties[6].maxLength");
+        Assert.Contains(issues, i => i.Path == "categories[0].models[0].properties[7].textFormat");
+    }
+
+    [Fact]
+    public void Diff_ArraysAndJson_AreRisky()
+    {
+        var before = ModelMapper.Read(Merge(Kinds()));
+        var after = ModelMapper.Read(Merge(Kinds()));
+        var product = after.Categories[0].Models.Single(m => m.Name == "Product");
+        product.Properties.Single(p => p.Name == "Sku").Array = true;
+        product.Properties.Single(p => p.Name == "Sku").Nullable = false;
+        product.Properties.Single(p => p.Name == "Notes").TextFormat = TextFormat.Json;
+        product.Properties.Single(p => p.Name == "Summary").TextFormat = TextFormat.Code;
+
+        var changes = ModelDiff.Compare(before, after);
+
+        Assert.Contains(changes, c => c.Risk == ChangeRisk.Risky && c.Target.EndsWith("Sku", StringComparison.Ordinal) && c.Description.StartsWith("Becomes an array", StringComparison.Ordinal));
+        Assert.Contains(changes, c => c.Risk == ChangeRisk.Risky && c.Target.EndsWith("Notes", StringComparison.Ordinal) && c.Description.StartsWith("Becomes JSON", StringComparison.Ordinal));
+        Assert.Contains(changes, c => c.Risk == ChangeRisk.Safe && c.Target.EndsWith("Summary", StringComparison.Ordinal));
+
+        // A new array starts empty in existing rows, so it's safe.
+        product.Properties.Add(new() { Name = "Sizes", Type = PropertyType.String, Array = true });
+        Assert.Contains(ModelDiff.Compare(before, after), c => c.Risk == ChangeRisk.Safe && c.Target.EndsWith("Sizes", StringComparison.Ordinal));
+    }
 }

@@ -61,9 +61,15 @@ public static class ModelMapper
             Description = record.Description,
             StoredName = Find(record.Attributes, "DbTable") is { } table ? Positional(table) : null
         };
+        // Positions follow the class's member order; developers' members and relation keys don't count.
+        var position = 0;
         foreach (var property in record.Properties)
         {
-            if (RelationAttribute(property) is { } relation)
+            if (ArrayElementType(property) is { } element)
+            {
+                model.Properties.Add(ReadProperty(property, element, array: true, position++));
+            }
+            else if (RelationAttribute(property) is { } relation)
             {
                 var target = property.Type.TypeArguments.FirstOrDefault()?.Name ?? property.Type.Name ?? string.Empty;
                 model.Relations.Add(new RelationModel
@@ -74,18 +80,19 @@ public static class ModelMapper
                     Target = target,
                     InverseProperty = Named(relation, nameof(DbRelationAttribute.InverseProperty)),
                     InverseRelation = Enum.TryParse<InverseKind>(LastSegment(Named(relation, nameof(DbRelationAttribute.InverseRelation))), out var inverse) ? inverse : null,
-                    StoreAsCollection = Named(relation, nameof(DbHasManyAttribute.StoreAsCollection)) == "true"
+                    StoreAsCollection = Named(relation, nameof(DbHasManyAttribute.StoreAsCollection)) == "true",
+                    Position = position++
                 });
             }
             else if (TypeOf(property.Type) is { } type)
             {
-                model.Properties.Add(ReadProperty(property, type));
+                model.Properties.Add(ReadProperty(property, type, array: false, position++));
             }
         }
         return model;
     }
 
-    private static PropertyModel ReadProperty(CodeProperty property, PropertyType type)
+    private static PropertyModel ReadProperty(CodeProperty property, PropertyType type, bool array, int position)
     {
         var column = Find(property.Attributes, "DbColumn");
         var index = Find(property.Attributes, "DbIndex");
@@ -96,7 +103,10 @@ public static class ModelMapper
             Name = property.Name,
             OriginalName = property.Name,
             Type = type,
-            Nullable = property.Type.Nullable,
+            Array = array,
+            TextFormat = TextFormatOf(property),
+            Position = position,
+            Nullable = !array && property.Type.Nullable,
             Required = Find(property.Attributes, "Required") is not null,
             MaxLength = Find(property.Attributes, "MaxLength") is { } max && int.TryParse(Positional(max), out var length) ? length : null,
             Precision = column is not null && int.TryParse(Named(column, nameof(DbColumnAttribute.Precision)), out var precision) ? precision : null,
@@ -110,6 +120,19 @@ public static class ModelMapper
             StoredName = column is null ? null : Positional(column)
         };
     }
+
+    /// <summary>The long-text format a <c>[DataType]</c> attribute names, if it's one the designer manages.</summary>
+    private static TextFormat? TextFormatOf(CodeProperty property)
+        => Find(property.Attributes, "DataType") is { } dataType ? TextFormatOf(LastSegment(Positional(dataType))) : null;
+
+    private static TextFormat? TextFormatOf(string? dataType) => dataType switch
+    {
+        nameof(DataType.MultilineText) => TextFormat.Plain,
+        nameof(TextFormat.Markdown) => TextFormat.Markdown,
+        nameof(TextFormat.Code) => TextFormat.Code,
+        nameof(TextFormat.Json) => TextFormat.Json,
+        _ => null
+    };
 
     #endregion
 
@@ -155,15 +178,76 @@ public static class ModelMapper
                         issues.Add(new($"{relationPath}.target", $"There's no model named {relation.Target}."));
                     if (!provider.SupportsReferences())
                         issues.Add(new($"{relationPath}.kind", $"{provider} can't store relations between records. Use separate lookups, or pick a relational database for the project."));
+                    else
+                        ValidateRelation(document, model, relation, relationPath, provider, issues);
+                    if (ForeignKeyOf(relation) is { } key && model.Properties.Any(p => p.Name == key))
+                        issues.Add(new($"{relationPath}.name", $"{key} holds the key of {relation.Name}, so a property can't use that name."));
                 }
             }
         }
         return issues;
     }
 
+    /// <summary>
+    /// The relation shapes Ternary.Data builds and its relationship tests cover: a single-sided has
+    /// one or has many; one-to-many (a has many paired with a has one back); and many-to-many (a
+    /// has many on each side). Both ends of a pair name each other.
+    /// </summary>
+    private static void ValidateRelation(ModelDocument document, RecordModel model, RelationModel relation, string path, DataSourceProvider provider, List<ModelIssue> issues)
+    {
+        if (relation.StoreAsCollection)
+            issues.Add(new($"{path}.storeAsCollection", "A list of records can't be stored inline: that needs a JSON column. Store it as a relation."));
+        if (relation.Kind == RelationKind.HasMany && !provider.SupportsNavigations() && provider != DataSourceProvider.LiteDb)
+            issues.Add(new($"{path}.kind", $"{provider} can't store has-many relations."));
+
+        if (string.IsNullOrWhiteSpace(relation.InverseProperty))
+        {
+            if (relation.InverseRelation is not (null or InverseKind.SingleSided))
+                issues.Add(new($"{path}.inverseRelation", $"{relation.Name} has no other side, so it's single-sided."));
+            return;
+        }
+        var target = document.Categories.SelectMany(c => c.Models).FirstOrDefault(m => m.Name == relation.Target);
+        var inverse = target?.Relations.FirstOrDefault(r => r.Name == relation.InverseProperty);
+        if (target is null)
+            return;
+        if (inverse is null || inverse.Target != model.Name)
+        {
+            issues.Add(new($"{path}.inverseProperty", $"{relation.Target} has no relation {relation.InverseProperty} back to {model.Name}."));
+            return;
+        }
+        if (inverse.InverseProperty != relation.Name)
+            issues.Add(new($"{path}.inverseProperty", $"{relation.Target}.{inverse.Name} must name {relation.Name} as its other side too."));
+        if (relation.Kind == RelationKind.HasOne && inverse.Kind == RelationKind.HasOne)
+            issues.Add(new($"{path}.inverseProperty", "One-to-one relations aren't supported yet. Make one side a has many, or leave the other side out."));
+        if (relation.Kind == RelationKind.HasMany && inverse.Kind == RelationKind.HasMany && !provider.SupportsNavigations())
+            issues.Add(new($"{path}.inverseProperty", $"{provider} can't store many-to-many relations."));
+        var expected = inverse.Kind == RelationKind.HasMany ? InverseKind.ToMany : InverseKind.ToOne;
+        if (relation.InverseRelation is { } kind && kind != expected)
+            issues.Add(new($"{path}.inverseRelation", $"{relation.Target}.{inverse.Name} is a {(inverse.Kind == RelationKind.HasMany ? "has many" : "has one")}, so the inverse relation is {expected}."));
+    }
+
     private static void ValidateProperty(PropertyModel property, string path, string model, HashSet<string> members, List<ModelIssue> issues)
     {
         ValidateMemberName(property.Name, $"{path}.name", model, members, issues);
+        if (property.Array)
+        {
+            // A list of values: each item has the type; the list itself takes no other settings.
+            if (property.MaxLength is not null || property.Precision is not null || property.Scale is not null)
+                issues.Add(new($"{path}.array", "An array's items take no max length, precision or scale yet."));
+            if (!string.IsNullOrEmpty(property.Default))
+                issues.Add(new($"{path}.default", "An array can't have a default value."));
+            if (property.Required || property.Nullable)
+                issues.Add(new($"{path}.required", "An array is never empty or missing: it starts as an empty list."));
+            if (property.TextFormat is not null)
+                issues.Add(new($"{path}.textFormat", "An array's items can't be long text."));
+            if (property.Unique || property.Indexed)
+                issues.Add(new($"{path}.indexed", "An array can't be indexed."));
+            return;
+        }
+        if (property.TextFormat is not null && property.Type != PropertyType.String)
+            issues.Add(new($"{path}.textFormat", "Only text can be long text."));
+        if (property.TextFormat is not null && property.MaxLength is not null)
+            issues.Add(new($"{path}.maxLength", "Long text has no max length."));
         if (property.MaxLength is { } max && (property.Type != PropertyType.String || max <= 0))
             issues.Add(new($"{path}.maxLength", "Max length applies to text, and must be above 0."));
         if (property.Precision is not null || property.Scale is not null)
@@ -252,8 +336,9 @@ public static class ModelMapper
                     record.BaseInterfaces.Add(new CodeTypeRef(codeInterface.Name, codeInterface.Namespace));
                 }
                 record.Description = Blank(model.Description);
-                MergeProperties(record, model);
+                MergeProperties(record, model, provider);
                 MergeRelations(record, model);
+                Order(record, model);
                 keptRecords.Add(record);
             }
         }
@@ -276,10 +361,10 @@ public static class ModelMapper
         spec.Link();
     }
 
-    private static void MergeProperties(CodeClass record, RecordModel model)
+    private static void MergeProperties(CodeClass record, RecordModel model, DataSourceProvider provider)
     {
         // Only properties the designer can show are managed; the rest belong to developers.
-        var managed = record.Properties.Where(p => RelationAttribute(p) is null && TypeOf(p.Type) is not null).ToList();
+        var managed = record.Properties.Where(p => ArrayElementType(p) is not null || RelationAttribute(p) is null && TypeOf(p.Type) is not null).ToList();
         HashSet<CodeProperty> kept = [];
         foreach (var property in model.Properties)
         {
@@ -296,17 +381,43 @@ public static class ModelMapper
                     column.HasPositionalArgument(existing.Name);
                 existing.Name = property.Name;
             }
-            ApplyProperty(existing, property);
+            ApplyProperty(existing, property, provider);
             kept.Add(existing);
         }
         record.Properties.RemoveAll(p => managed.Contains(p) && !kept.Contains(p));
     }
 
-    private static void ApplyProperty(CodeProperty target, PropertyModel property)
+    private static void ApplyProperty(CodeProperty target, PropertyModel property, DataSourceProvider provider)
     {
-        target.Type = TypeRef(property.Type, property.Nullable);
         target.Description = Blank(property.Description);
-        target.DefaultValue = property.Type == PropertyType.String && !property.Nullable ? "\"\"" : null;
+        target.Attributes.RemoveAll(RelationAttribute);
+        if (property.Array)
+        {
+            // A list of values stored with the record: Ternary.Data's inline collection.
+            target.Type = CodeTypeRef.ListOf(TypeRef(property.Type, false));
+            target.DefaultValue = "[]";
+            var collection = target.HasAttribute<DbHasManyAttribute>();
+            collection.HasNamedArgument(nameof(DbRelationAttribute.InverseRelation), DbRelationType.SingleSided);
+            collection.HasNamedArgument(nameof(DbHasManyAttribute.StoreAsCollection), true);
+        }
+        else
+        {
+            target.Type = TypeRef(property.Type, property.Nullable);
+            target.DefaultValue = property.Type == PropertyType.String && !property.Nullable ? "\"\"" : null;
+        }
+
+        // [DataType] for long text. Only the designer's own values are replaced: a developer's
+        // [DataType(DataType.EmailAddress)] stays unless the property becomes long text.
+        target.Attributes.RemoveAll(a => IsAttribute(a, "DataType") && TextFormatOf(LastSegment(Positional(a))) is not null);
+        if (property.TextFormat is { } format)
+        {
+            target.Attributes.RemoveAll(a => IsAttribute(a, "DataType"));
+            var dataType = target.HasAttribute<DataTypeAttribute>();
+            if (format == TextFormat.Plain)
+                dataType.HasPositionalArgument(DataType.MultilineText);
+            else
+                dataType.HasPositionalArgument(format.ToString());
+        }
 
         Set<RequiredAttribute>(target, property.Required);
         Set<MaxLengthAttribute>(target, property.MaxLength is not null, a => a.HasPositionalArgument(property.MaxLength!.Value));
@@ -315,15 +426,24 @@ public static class ModelMapper
         Set<DisplayAttribute>(target, !string.IsNullOrWhiteSpace(property.Label), a => a.HasNamedArgument(nameof(DisplayAttribute.Name), property.Label!.Trim()));
         Set<DbIndexAttribute>(target, property.Indexed || property.Unique, a => { if (property.Unique) a.HasNamedArgument(nameof(DbIndexAttribute.Unique), true); });
 
-        // [DbColumn] carries the pinned stored name (positional) and precision/scale (named).
+        // [DbColumn] carries the pinned stored name (positional), precision/scale and the column
+        // type (named). The type is the database's JSON type for JSON text; a developer's own type
+        // name stays otherwise.
         var column = Find(target.Attributes, "DbColumn");
         var stored = column is null ? null : Positional(column);
+        var typeName = column is null ? null : Named(column, nameof(DbColumnAttribute.TypeName));
+        if (typeName is not null && JsonColumnTypes.Contains(typeName))
+            typeName = null;
+        if (property.TextFormat == TextFormat.Json && JsonColumnType(provider) is { } json)
+            typeName = json;
         target.Attributes.RemoveAll(a => IsAttribute(a, "DbColumn"));
-        if (stored is not null || property.Precision is not null)
+        if (stored is not null || property.Precision is not null || typeName is not null)
         {
             var attribute = target.HasAttribute<DbColumnAttribute>();
             if (stored is not null)
                 attribute.HasPositionalArgument(stored);
+            if (typeName is not null)
+                attribute.HasNamedArgument(nameof(DbColumnAttribute.TypeName), typeName);
             if (property.Precision is { } precision)
                 attribute.HasNamedArgument(nameof(DbColumnAttribute.Precision), precision);
             if (property.Scale is { } scale && property.Precision is not null)
@@ -333,7 +453,10 @@ public static class ModelMapper
 
     private static void MergeRelations(CodeClass record, RecordModel model)
     {
-        var managed = record.Properties.Where(p => RelationAttribute(p) is not null).ToList();
+        var managed = record.Properties.Where(p => RelationAttribute(p) is not null && ArrayElementType(p) is null).ToList();
+        // The has-ones' foreign keys are written again below, next to their relations.
+        var keys = managed.Where(p => IsAttribute(RelationAttribute(p)!, "DbHasOne")).Select(p => p.Name + "Id").ToHashSet(StringComparer.Ordinal);
+        record.Properties.RemoveAll(p => keys.Contains(p.Name) && p.Type.Name == nameof(Key));
         HashSet<CodeProperty> kept = [];
         foreach (var relation in model.Relations)
         {
@@ -369,6 +492,55 @@ public static class ModelMapper
         }
         record.Properties.RemoveAll(p => managed.Contains(p) && !kept.Contains(p));
     }
+
+    /// <summary>
+    /// Puts the model's properties and relations in the order of their positions, in the places
+    /// the class gives them (developers' own members stay where they are), then writes each
+    /// has-one's key property just before it.
+    /// </summary>
+    private static void Order(CodeClass record, RecordModel model)
+    {
+        var members = model.Properties.Select((p, i) => (p.Name, p.Position, Index: i))
+            .Concat(model.Relations.Select((r, i) => (r.Name, r.Position, Index: model.Properties.Count + i)))
+            .OrderBy(m => m.Position ?? int.MaxValue).ThenBy(m => m.Index)
+            .Select(m => record.Properties.First(p => p.Name == m.Name))
+            .ToList();
+        var slots = record.Properties.Select((p, i) => (p, i)).Where(x => members.Contains(x.p)).Select(x => x.i).ToList();
+        for (var i = 0; i < slots.Count; i++)
+            record.Properties[slots[i]] = members[i];
+
+        foreach (var relation in model.Relations)
+        {
+            if (ForeignKeyOf(relation) is not { } key)
+                continue;
+            var navigation = record.Properties.First(p => p.Name == relation.Name);
+            record.Properties.Insert(record.Properties.IndexOf(navigation), new CodeProperty
+            {
+                Name = key,
+                Type = new CodeTypeRef(nameof(Key), typeof(Key).Namespace) { Nullable = true },
+                Description = $"The key of {relation.Name}. Set it to relate a record without loading it."
+            });
+        }
+    }
+
+    /// <summary>The database's JSON column type, for providers that have one (others store JSON as text).</summary>
+    public static string? JsonColumnType(DataSourceProvider provider) => provider switch
+    {
+        DataSourceProvider.PgSql => "jsonb",
+        DataSourceProvider.MySql => "json",
+        _ => null
+    };
+
+    private static readonly HashSet<string> JsonColumnTypes = new(StringComparer.OrdinalIgnoreCase) { "jsonb", "json" };
+
+    /// <summary>
+    /// The foreign key property a relation gets on its own record: <c>{Name}Id</c> for a has-one
+    /// that isn't one-to-one. EF's conventions pair it with the navigation, so apps read and set
+    /// the relation through it without loading the target. <see langword="null"/> for the others:
+    /// a has-many's key is on its targets, and a one-to-one's side is EF's choice.
+    /// </summary>
+    public static string? ForeignKeyOf(RelationModel relation)
+        => relation.Kind == RelationKind.HasOne && InverseOf(relation) != DbRelationType.ToOne ? relation.Name + "Id" : null;
 
     /// <summary>
     /// The relation's <c>InverseRelation</c>: as set, or worked out. Without an inverse property
@@ -488,6 +660,19 @@ public static class ModelMapper
 
     private static CodeAttribute? RelationAttribute(CodeProperty property)
         => property.Attributes.FirstOrDefault(RelationAttribute);
+
+    /// <summary>
+    /// The item type of an array property: a <c>List&lt;T&gt;</c> of a designer type stored with the
+    /// record (<c>[DbHasMany(StoreAsCollection = true)]</c>). <see langword="null"/> for anything else.
+    /// </summary>
+    private static PropertyType? ArrayElementType(CodeProperty property)
+    {
+        if (RelationAttribute(property) is not { } relation || !IsAttribute(relation, "DbHasMany")
+            || Named(relation, nameof(DbHasManyAttribute.StoreAsCollection)) != "true"
+            || property.Type.TypeArguments.Count != 1)
+            return null;
+        return TypeOf(property.Type.TypeArguments[0]);
+    }
 
     private static bool RelationAttribute(CodeAttribute attribute)
         => IsAttribute(attribute, "DbHasOne") || IsAttribute(attribute, "DbHasMany");

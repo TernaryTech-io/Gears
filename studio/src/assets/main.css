@@ -1,7 +1,50 @@
+/* The Studio is moving from Nuxt UI (Tailwind) to Gears UI (Tabler), a few pages at a time. Until
+   the move is done both are loaded. Gears UI sits in a cascade layer between Tailwind's reset and its
+   utilities: Tabler wins over the reset, so ported pages look right, and Tailwind's utilities win over
+   Tabler's element styles, so pages not yet ported keep their look. */
+@layer theme, base, gears, components, utilities;
+@import "@gears/ui/styles.css" layer(gears);
+/* The plugin components the Studio uses: Tom Select's styles, then Tabler's restyling of them. */
+@import "tom-select/dist/css/tom-select.bootstrap5.min.css" layer(gears);
+@import "@tabler/core/dist/css/tabler-vendors.min.css" layer(gears);
+
 @import "tailwindcss";
 @import "@nuxt/ui";
 
+/* Tailwind generates classes for the pages not yet ported. Ported files use Tabler's classes, some of
+   which share a name with a Tailwind utility (collapse, border, rounded, table), so they're left out. */
 @source "../";
+@source not "../src/App.vue";
+@source not "../src/components/StudioPage.vue";
+@source not "../src/components/ProjectSwitcher.vue";
+@source not "../src/components/AuthCard.vue";
+@source not "../src/components/DeviceSignIn.vue";
+@source not "../src/components/TokensPanel.vue";
+@source not "../src/views/LoginView.vue";
+@source not "../src/views/SetupView.vue";
+@source not "../src/views/ChangePasswordView.vue";
+@source not "../src/views/AccountView.vue";
+@source not "../src/views/ProjectsView.vue";
+@source not "../src/views/NewProjectView.vue";
+@source not "../src/views/UsersView.vue";
+@source not "../src/views/LicenseView.vue";
+@source not "../src/components/ModelDesigner.vue";
+@source not "../src/components/BuildLog.vue";
+@source not "../src/components/QueryPanel.vue";
+@source not "../src/components/QueryResults.vue";
+@source not "../src/components/FilterGroupEditor.vue";
+@source not "../src/components/ViewBuilder.vue";
+@source not "../src/components/views";
+@source not "../src/components/runtime";
+@source not "../src/components/CodePanel.vue";
+@source not "../src/components/EnvironmentsPanel.vue";
+@source not "../src/components/PromoteDialog.vue";
+@source not "../src/components/AppLog.vue";
+@source not "../src/components/HistoryPanel.vue";
+@source not "../src/views/ProjectView.vue";
+/* Words Tailwind finds in other files would still make these utilities, which break Tabler's classes
+   of the same name: `collapse` hides the sidebar's menu, `container` undoes Tabler's container widths. */
+@source not inline("collapse container");
 
 /* The Studio's palette. Primary #3673d1 (brand-500); darkest black #1c1d1d (ink-900 and 950). */
 @theme static {

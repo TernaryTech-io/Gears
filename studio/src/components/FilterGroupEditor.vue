@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // One group of the filter builder: its conditions and nested groups, matching all or any of them.
-// Edits the group in place.
+// Each condition is one line: field, comparison, value; a value still to fill in is marked
+// required. Edits the group in place.
 import type { FieldType, FilterCondition, FilterGroup, FilterOperator, QueryField } from '../api'
+import { needsValue } from '../filters'
 
 const props = withDefaults(defineProps<{ group: FilterGroup; fields: QueryField[]; depth?: number }>(), { depth: 0 })
 const emit = defineEmits<{ remove: [] }>()
@@ -12,7 +14,7 @@ const operatorLabels: Record<FilterOperator, string> = {
   EndsWith: 'ends with', GreaterThan: 'greater than', GreaterThanOrEqual: 'at least', LessThan: 'less than',
   LessThanOrEqual: 'at most', Between: 'between', In: 'is any of', NotIn: 'is none of', IsEmpty: 'is empty', IsNotEmpty: 'is not empty'
 }
-const logicItems = [{ label: 'all', value: 'And' }, { label: 'any', value: 'Or' }]
+const logicItems = [{ label: 'all', value: 'And' as const }, { label: 'any', value: 'Or' as const }]
 
 function field(name: string) { return props.fields.find(f => f.name === name) }
 function operators(c: FilterCondition) {
@@ -70,42 +72,70 @@ function setBetween(c: FilterCondition, index: number, value: string) {
 </script>
 
 <template>
-  <div :class="['flex flex-col gap-2', depth > 0 ? 'rounded-lg border border-default bg-elevated/30 p-3' : '']">
-    <div class="flex items-center gap-2 text-sm">
-      <span class="text-muted">Match</span>
-      <USelect v-model="group.logic" :items="logicItems" size="sm" class="w-20" aria-label="Match all or any" />
-      <span class="text-muted">of these</span>
-      <UButton v-if="depth > 0" size="xs" color="neutral" variant="ghost" icon="i-lucide-x" class="ms-auto" aria-label="Remove group" @click="emit('remove')" />
+  <div :class="['d-flex flex-column gap-2', { 'border rounded p-3 bg-surface-secondary': depth > 0 }]">
+    <div class="d-flex align-items-center gap-2 small">
+      <span class="text-secondary">Match</span>
+      <TSelect v-model="group.logic" :items="logicItems" size="sm" style="width: 5rem" aria-label="Match all or any" />
+      <span class="text-secondary">of these</span>
+      <TButton v-if="depth > 0" size="xs" color="neutral" variant="ghost" icon="x" class="ms-auto" aria-label="Remove group" @click="emit('remove')" />
     </div>
 
     <template v-for="(child, index) in group.children" :key="index">
       <FilterGroupEditor v-if="child.kind === 'group'" :group="child" :fields="fields" :depth="depth + 1" @remove="removeAt(index)" />
-      <div v-else class="flex flex-wrap items-start gap-1.5">
-        <USelect :model-value="child.field" :items="fields.map(f => ({ label: f.name, value: f.name }))" size="sm" class="w-32"
-          aria-label="Field" @update:model-value="setField(child, String($event))" />
-        <USelect :model-value="child.operator" :items="operators(child)" size="sm" class="w-36" aria-label="Comparison"
+      <div v-else class="condition">
+        <TSelect :model-value="child.field" :items="fields.map(f => f.name)" size="sm" aria-label="Field"
+          @update:model-value="setField(child, String($event))" />
+        <TSelect :model-value="child.operator" :items="operators(child)" size="sm" aria-label="Comparison"
           @update:model-value="setOperator(child, $event as FilterOperator)" />
+        <div :class="['value', { missing: needsValue(child) }]" :title="needsValue(child) ? 'Needs a value: left out of the query until it has one' : undefined">
         <template v-if="kind(child) === 'one'">
-          <USelect v-if="field(child.field)?.type === 'Boolean'" :model-value="child.value ?? 'true'" @update:model-value="child.value = String($event)" :items="['true', 'false']" size="sm" class="w-24" aria-label="Value" />
-          <UInput v-else :model-value="child.value ?? ''" @update:model-value="child.value = String($event)" :type="inputType(field(child.field)?.type)" :placeholder="placeholder(field(child.field)?.type)"
-            size="sm" class="min-w-32 flex-1" aria-label="Value" />
+          <TSelect v-if="field(child.field)?.type === 'Boolean'" :model-value="child.value ?? 'true'" :items="['true', 'false']" size="sm"
+            aria-label="Value" @update:model-value="child.value = String($event)" />
+          <TInput v-else :model-value="child.value ?? ''" :type="inputType(field(child.field)?.type)" :placeholder="placeholder(field(child.field)?.type)"
+            size="sm" aria-label="Value" @update:model-value="child.value = String($event)" />
         </template>
-        <div v-else-if="kind(child) === 'two'" class="flex min-w-48 flex-1 items-center gap-1.5">
-          <UInput :model-value="child.values?.[0] ?? ''" :type="inputType(field(child.field)?.type)" size="sm" class="flex-1" aria-label="From"
+        <span v-else-if="kind(child) === 'none'" />
+        <div v-else-if="kind(child) === 'two'" class="d-flex align-items-center gap-1" style="min-width: 0">
+          <TInput :model-value="child.values?.[0] ?? ''" :type="inputType(field(child.field)?.type)" size="sm" class="flex-fill" aria-label="From"
             @update:model-value="setBetween(child, 0, String($event))" />
-          <span class="text-xs text-muted">and</span>
-          <UInput :model-value="child.values?.[1] ?? ''" :type="inputType(field(child.field)?.type)" size="sm" class="flex-1" aria-label="To"
+          <span class="small text-secondary">and</span>
+          <TInput :model-value="child.values?.[1] ?? ''" :type="inputType(field(child.field)?.type)" size="sm" class="flex-fill" aria-label="To"
             @update:model-value="setBetween(child, 1, String($event))" />
         </div>
-        <UInputTags v-else-if="kind(child) === 'many'" :model-value="child.values ?? []" size="sm" class="min-w-40 flex-1"
-          placeholder="Type, then Enter" aria-label="Values" @update:model-value="child.values = $event.map(String)" />
-        <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="Remove condition" @click="removeAt(index)" />
+        <TInputTags v-else-if="kind(child) === 'many'" :model-value="child.values ?? []" size="sm"
+          placeholder="Type, then Enter" aria-label="Values" @update:model-value="child.values = $event" />
+        </div>
+        <TButton size="sm" color="neutral" variant="ghost" icon="x" aria-label="Remove condition" @click="removeAt(index)" />
       </div>
     </template>
 
-    <div class="flex gap-1">
-      <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" @click="addCondition">Condition</UButton>
-      <UButton v-if="depth + 1 < MaxDepth" size="xs" color="neutral" variant="ghost" icon="i-lucide-brackets" @click="addGroup">Group</UButton>
+    <div class="d-flex gap-1">
+      <TButton size="xs" color="neutral" variant="ghost" icon="plus" label="Condition" @click="addCondition" />
+      <TButton v-if="depth + 1 < MaxDepth" size="xs" color="neutral" variant="ghost" icon="brackets" label="Group" @click="addGroup" />
     </div>
   </div>
 </template>
+
+<style scoped>
+/* A condition on one line: field, comparison, then the value taking the rest. */
+.condition {
+  display: grid;
+  grid-template-columns: minmax(6rem, 8rem) minmax(7rem, 9rem) minmax(6rem, 1fr) auto;
+  align-items: start;
+  gap: 0.25rem;
+}
+.condition > :deep(*) { min-width: 0; }
+.value > .d-flex > :deep(*) { flex: 1 1 0; min-width: 0; }
+/* A value still to fill in gets the required mark, as a required field's label does. */
+.value { position: relative; min-width: 0; }
+.value.missing::after {
+  content: "*";
+  position: absolute;
+  top: 0.25rem;
+  inset-inline-end: 0.5rem;
+  color: var(--tblr-danger);
+  font-weight: var(--tblr-font-weight-bold);
+  pointer-events: none;
+}
+.value.missing :deep(.form-control) { padding-inline-end: 1.5rem; }
+</style>
