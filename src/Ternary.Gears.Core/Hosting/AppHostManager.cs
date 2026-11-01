@@ -34,7 +34,7 @@ public sealed record AppLogLine(long Id, DateTime Time, bool Error, string Text)
 /// <param name="Commit">The commit it runs (or was starting).</param>
 /// <param name="Started">When it started answering.</param>
 /// <param name="Message">Why it failed, if it did.</param>
-public sealed record AppInfo(EnvironmentKind Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message);
+public sealed record AppInfo(EnvironmentSlug Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message);
 
 /// <summary>Where the proxy sends a running app's requests, and the key the app wants on them.</summary>
 public sealed record AppTarget(Uri Address, string Key);
@@ -58,7 +58,7 @@ public sealed class AppHostManager : IDisposable
     private const int LogCapacity = 2000;
     private static readonly HttpClient Probe = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
 
-    private readonly ConcurrentDictionary<(Key Project, EnvironmentKind Kind), AppHost> _hosts = new();
+    private readonly ConcurrentDictionary<(Key Project, EnvironmentSlug Kind), AppHost> _hosts = new();
     private readonly ProjectWorkspace _workspace;
     private readonly EnvironmentService _environments;
     private readonly BuildQueue _queue;
@@ -80,19 +80,19 @@ public sealed class AppHostManager : IDisposable
     }
 
     /// <summary>The app's status.</summary>
-    public AppInfo Info(GearsProject project, EnvironmentKind kind)
+    public AppInfo Info(GearsProject project, EnvironmentSlug kind)
         => Find(project, kind)?.Info(kind) ?? new AppInfo(kind, AppStatus.Stopped, null, null, null);
 
     /// <summary>The app's output after line <paramref name="after"/> (the last <c>2000</c> lines are kept).</summary>
-    public IReadOnlyList<AppLogLine> Logs(GearsProject project, EnvironmentKind kind, long after = 0)
+    public IReadOnlyList<AppLogLine> Logs(GearsProject project, EnvironmentSlug kind, long after = 0)
         => Find(project, kind)?.Lines(after) ?? [];
 
     /// <summary>Where to send the app's requests, or <see langword="null"/> when it isn't running.</summary>
-    public AppTarget? Target(GearsProject project, EnvironmentKind kind)
+    public AppTarget? Target(GearsProject project, EnvironmentSlug kind)
         => Find(project, kind) is { Status: AppStatus.Running, Address: { } address } host ? new AppTarget(address, host.Key) : null;
 
     /// <summary>Whether the app is wanted: started and not stopped since.</summary>
-    public bool IsWanted(GearsProject project, EnvironmentKind kind) => Wanted(project, kind) is not null;
+    public bool IsWanted(GearsProject project, EnvironmentSlug kind) => Wanted(project, kind) is not null;
 
     /// <summary>
     /// Starts (or restarts) the environment's app on its commit, as a build run.
@@ -102,19 +102,19 @@ public sealed class AppHostManager : IDisposable
     /// <param name="kind">The environment.</param>
     /// <param name="wait">How long to wait for a running build; by default, refuse when one is running.</param>
     /// <exception cref="GearsException">Nothing is deployed, the database isn't configured, or a build is running.</exception>
-    public async Task<BuildRun> StartAsync(GearsProject project, GearsUser user, EnvironmentKind kind, TimeSpan? wait = null)
+    public async Task<BuildRun> StartAsync(GearsProject project, GearsUser user, EnvironmentSlug kind, TimeSpan? wait = null)
     {
         var info = _environments.Info(project, kind);
         if (info.AppliedCommit is null)
-            throw new GearsException(GearsError.Conflict, kind == EnvironmentKind.Development
+            throw new GearsException(GearsError.Conflict, kind == EnvironmentSlug.Development
                 ? "Save the model first: Development runs once its database has been updated."
-                : $"{kind} has nothing deployed yet. Promote to it first.");
+                : $"{Name(project, kind)} has nothing deployed yet. Promote to it first.");
         var connection = _environments.ConnectionString(project, kind)
-            ?? throw new GearsException(GearsError.Validation, $"The {kind} database isn't configured. An owner can set its connection on the Environments page.");
+            ?? throw new GearsException(GearsError.Validation, $"The {Name(project, kind)} database isn't configured. An owner can set its connection on the environment's Overview.");
         var projectLock = await _queue.LockAsync(project, wait);
         try
         {
-            return _queue.Start(project, user, $"Start the {kind} app", projectLock,
+            return _queue.Start(project, user, $"Start the {Name(project, kind)} app", projectLock,
                 context => RunAsync(project, user, kind, info.AppliedCommit, connection, context));
         }
         catch
@@ -126,7 +126,7 @@ public sealed class AppHostManager : IDisposable
 
     /// <summary>Stops the app; it stays stopped (also across Gears restarts) until it's started again.</summary>
     /// <exception cref="GearsException">A build is running for the project.</exception>
-    public async Task StopAsync(GearsProject project, EnvironmentKind kind)
+    public async Task StopAsync(GearsProject project, EnvironmentSlug kind)
     {
         using var _ = await _queue.LockAsync(project);
         Forget(project, kind);
@@ -136,8 +136,8 @@ public sealed class AppHostManager : IDisposable
     /// <summary>Stops a deleted project's apps and removes their files.</summary>
     public void Remove(GearsProject project)
     {
-        foreach (var kind in Enum.GetValues<EnvironmentKind>())
-            if (_hosts.TryRemove((project.Id, kind), out var host))
+        foreach (var key in _hosts.Keys.Where(k => k.Item1 == project.Id).ToList())
+            if (_hosts.TryRemove(key, out var host))
                 host.Kill("The project was deleted.");
         TryDelete(Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug)));
     }
@@ -148,7 +148,7 @@ public sealed class AppHostManager : IDisposable
         var projects = _db.Find<GearsProject>(q => q.ToList()).ToList();
         var users = _db.Find<GearsUser>(q => q.ToList()).ToDictionary(u => u.Id.ToString());
         foreach (var project in projects)
-            foreach (var kind in Enum.GetValues<EnvironmentKind>())
+            foreach (var kind in _environments.List(project).Select(e => e.Slug))
             {
                 if (token.IsCancellationRequested || Wanted(project, kind) is not { } userId || !users.TryGetValue(userId, out var user))
                     continue;
@@ -171,7 +171,7 @@ public sealed class AppHostManager : IDisposable
             host.Kill("Gears stopped.");
     }
 
-    private async Task<BuildOutcome> RunAsync(GearsProject project, GearsUser user, EnvironmentKind kind, string applied, string connection, BuildContext context)
+    private async Task<BuildOutcome> RunAsync(GearsProject project, GearsUser user, EnvironmentSlug kind, string applied, string connection, BuildContext context)
     {
         var host = _hosts.GetOrAdd((project.Id, kind), _ => new AppHost());
         host.Kill(null);
@@ -180,14 +180,14 @@ public sealed class AppHostManager : IDisposable
         {
             string folder;
             string commit;
-            if (kind == EnvironmentKind.Development)
+            if (kind == EnvironmentSlug.Development)
             {
                 folder = _workspace.Root(project);
                 commit = await _workspace.HeadAsync(project, context.Token);
             }
             else
             {
-                context.Log($"Checking out {Short(applied)} for {kind}.");
+                context.Log($"Checking out {Short(applied)} for {Name(project, kind)}.");
                 folder = await _workspace.CheckoutAsync(project, kind, applied, context.Log, context.Token);
                 commit = applied;
             }
@@ -195,9 +195,9 @@ public sealed class AppHostManager : IDisposable
 
             var api = Path.Combine(folder, "src", $"{project.RootNamespace}.Api");
             if (!File.Exists(Path.Combine(api, "GearsHost.cs")))
-                return host.Fail(context, kind == EnvironmentKind.Development
+                return host.Fail(context, kind == EnvironmentSlug.Development
                     ? "This project is older than app hosting. Run Update database on Development (it adds GearsHost.cs), then start the app."
-                    : $"This commit is older than app hosting. Run Update database on Development (it adds GearsHost.cs), then promote it to {kind}.");
+                    : $"This commit is older than app hosting. Run Update database on Development (it adds GearsHost.cs), then promote it to {Name(project, kind)}.");
 
             context.Log("Building.");
             if (!(await _workspace.BuildAsync(project, folder, context.Log, context.Token)).Succeeded)
@@ -210,20 +210,20 @@ public sealed class AppHostManager : IDisposable
             if (output is null)
                 return host.Fail(context, $"The build didn't produce {dll}.");
 
-            var hosts = Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug, kind.ToString().ToLowerInvariant()));
+            var hosts = Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug, kind.Value));
             var copy = Path.Combine(hosts, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}");
             CopyFolder(output.Directory!.FullName, copy);
 
             var port = FreePort();
             var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-            context.Log($"Starting the {kind} app on {Short(commit)}.");
+            context.Log($"Starting the {Name(project, kind)} app on {Short(commit)}.");
             host.Launch(StartInfo(project, kind, Path.Combine(copy, dll), copy, port, key, connection), new Uri($"http://127.0.0.1:{port}/"), key, context.Log);
 
             if (await WaitUntilReadyAsync(host, context) is { } problem)
                 return host.Fail(context, problem);
             host.Ready();
             Remember(project, kind, user);
-            context.Log($"  The {kind} app is running.");
+            context.Log($"  The {Name(project, kind)} app is running.");
             foreach (var old in Directory.EnumerateDirectories(hosts).Where(d => !string.Equals(d, copy, StringComparison.OrdinalIgnoreCase)))
                 TryDelete(old);
             return new BuildOutcome(BuildStatus.Succeeded, commit);
@@ -241,7 +241,7 @@ public sealed class AppHostManager : IDisposable
         }
     }
 
-    private ProcessStartInfo StartInfo(GearsProject project, EnvironmentKind kind, string dll, string folder, int port, string key, string connection)
+    private ProcessStartInfo StartInfo(GearsProject project, EnvironmentSlug kind, string dll, string folder, int port, string key, string connection)
     {
         var start = new ProcessStartInfo(_options.Dotnet)
         {
@@ -262,7 +262,8 @@ public sealed class AppHostManager : IDisposable
         start.Environment["DOTNET_NOLOGO"] = "1";
         start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         start.Environment["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}";
-        start.Environment["ASPNETCORE_ENVIRONMENT"] = kind.ToString();
+        // ASP.NET's environment name (appsettings.{Name}.json): Development, or the environment's name.
+        start.Environment["ASPNETCORE_ENVIRONMENT"] = kind.IsDevelopment ? "Development" : Name(project, kind).Replace(" ", "");
         start.Environment["TernaryData__DataSources__Database__Provider"] = project.Provider.ToString();
         start.Environment["TernaryData__DataSources__Database__ConnectionString"] = connection;
         start.Environment["Gears__HostKey"] = key;
@@ -302,7 +303,7 @@ public sealed class AppHostManager : IDisposable
     }
 
     /// <summary>A new commit reached the environment: a wanted app restarts on it, once the current run ends.</summary>
-    private void OnApplied(GearsProject project, EnvironmentKind kind)
+    private void OnApplied(GearsProject project, EnvironmentSlug kind)
     {
         if (Wanted(project, kind) is not { } userId)
             return;
@@ -329,14 +330,17 @@ public sealed class AppHostManager : IDisposable
         });
     }
 
-    private AppHost? Find(GearsProject project, EnvironmentKind kind) => _hosts.GetValueOrDefault((project.Id, kind));
+    private AppHost? Find(GearsProject project, EnvironmentSlug kind) => _hosts.GetValueOrDefault((project.Id, kind));
 
     // Whether an app is wanted is kept next to its copies (app.json), so it survives restarts
     // without a Gears database change.
-    private string WantedFile(GearsProject project, EnvironmentKind kind)
-        => Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug, kind.ToString().ToLowerInvariant(), "app.json"));
+    // An environment's name, for messages and logs.
+    private string Name(GearsProject project, EnvironmentSlug kind) => _environments.Info(project, kind).Name;
 
-    private string? Wanted(GearsProject project, EnvironmentKind kind)
+    private string WantedFile(GearsProject project, EnvironmentSlug kind)
+        => Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug, kind.Value, "app.json"));
+
+    private string? Wanted(GearsProject project, EnvironmentSlug kind)
     {
         try
         {
@@ -349,14 +353,14 @@ public sealed class AppHostManager : IDisposable
         }
     }
 
-    private void Remember(GearsProject project, EnvironmentKind kind, GearsUser user)
+    private void Remember(GearsProject project, EnvironmentSlug kind, GearsUser user)
     {
         var file = WantedFile(project, kind);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllText(file, JsonSerializer.Serialize(new WantedApp(user.Id.ToString())));
     }
 
-    private void Forget(GearsProject project, EnvironmentKind kind)
+    private void Forget(GearsProject project, EnvironmentSlug kind)
     {
         var file = WantedFile(project, kind);
         if (File.Exists(file))
@@ -413,7 +417,7 @@ public sealed class AppHostManager : IDisposable
         public string Key { get; private set; } = string.Empty;
         public int? ExitCode { get; private set; }
 
-        public AppInfo Info(EnvironmentKind kind) => new(kind, Status, Commit, Started, Message);
+        public AppInfo Info(EnvironmentSlug kind) => new(kind, Status, Commit, Started, Message);
 
         public IReadOnlyList<AppLogLine> Lines(long after)
         {

@@ -26,13 +26,14 @@ public class AppHostingTests
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
         var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        await AddEnvironmentsAsync(owner, id, "Testing", "Production");
         await SaveModelAsync(owner, id, new
         {
-            categories = new[] { new { name = "Online Shop", models = new[] { new
+            models = new[] { new
             {
                 name = "Product", relations = Array.Empty<object>(),
                 properties = new object[] { new { name = "Name", type = "String", nullable = false, required = true, maxLength = 200 } }
-            } } } }
+            } }
         });
         var editor = await MemberAsync(app, owner, id, "editor@example.com", "Editor");
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
@@ -79,7 +80,7 @@ public class AppHostingTests
         // A saved change restarts the running Development app on the new commit.
         var model = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"));
         var document = JsonNode.Parse(model.GetProperty("document").GetRawText())!;
-        document["categories"]![0]!["models"]![0]!["properties"]!.AsArray().Add(new JsonObject { ["name"] = "Color", ["type"] = "String", ["nullable"] = true });
+        document["models"]![0]!["properties"]!.AsArray().Add(new JsonObject { ["name"] = "Color", ["type"] = "String", ["nullable"] = true });
         await SaveModelAsync(owner, id, JsonDocument.Parse(document.ToJsonString()).RootElement);
         var head = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development"))).GetProperty("appliedCommit").GetString();
         await WaitForAsync(async () =>

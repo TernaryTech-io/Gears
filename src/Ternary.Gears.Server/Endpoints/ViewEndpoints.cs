@@ -23,16 +23,16 @@ public sealed record RuntimeRelation(string Name, RelationKind Kind, string Targ
 
 /// <summary>A model as the runtime renders it.</summary>
 /// <param name="Name">The model's name.</param>
-/// <param name="Category">Its category.</param>
-/// <param name="Route">Its records in the app: <c>api/{category}/{model}</c>.</param>
+/// <param name="Route">Its records in the app: <c>api/{project}/{model}</c>, from the base interface it implements.</param>
 /// <param name="Display">The property that names a record (in pickers and related columns); <c>Id</c> when none is text.</param>
 /// <param name="Properties">Its properties.</param>
 /// <param name="Relations">Its relations.</param>
-public sealed record RuntimeModel(string Name, string Category, string Route, string Display, IReadOnlyList<PropertyModel> Properties, IReadOnlyList<RuntimeRelation> Relations);
+public sealed record RuntimeModel(string Name, string Route, string Display, IReadOnlyList<PropertyModel> Properties, IReadOnlyList<RuntimeRelation> Relations);
 
 /// <summary>What the app runtime needs for an environment: its models and views at its commit, the caller's role, and the app.</summary>
-public sealed record RuntimeDto(EnvironmentKind Environment, string? Commit, ProjectRole Role, AppDto App,
-    IReadOnlyList<RuntimeModel> Models, IReadOnlyList<ViewDefinition> Views, IReadOnlyList<ViewIssue> Issues);
+/// <param name="Builder">The App Builder's settings at that commit: the theme, logo and menu.</param>
+public sealed record RuntimeDto(EnvironmentSlug Environment, string? Commit, ProjectRole Role, AppDto App,
+    IReadOnlyList<RuntimeModel> Models, IReadOnlyList<ViewDefinition> Views, IReadOnlyList<ViewIssue> Issues, AppBuilderDto? Builder = null);
 
 internal static class ViewEndpoints
 {
@@ -63,8 +63,8 @@ internal static class ViewEndpoints
         project.MapPost("/views/defaults", async (string id, DefaultViewsRequest request, ProjectService projects, ViewService views, HttpContext context, CancellationToken token) =>
             Results.Ok(ViewSetDto.From(await views.AddDefaultsAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), request.Model, token))));
 
-        project.MapGet("/environments/{kind}/runtime", async (string id, string kind, ProjectService projects, ViewService views, AppHostManager hosts,
-            HttpContext context, CancellationToken token) =>
+        project.MapGet("/environments/{kind}/runtime", async (string id, string kind, ProjectService projects, ViewService views, AppBuilderService builder,
+            AppHostManager hosts, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Viewer);
             var environment = HostingEndpoints.Kind(kind);
@@ -72,8 +72,11 @@ internal static class ViewEndpoints
             var found = await views.ForEnvironmentAsync(access.Project, environment, token);
             if (found is not { } runtime)
                 return Results.Ok(new RuntimeDto(environment, null, access.Role, app, [], [], []));
+            var settings = environment == EnvironmentSlug.Development || runtime.Views.Commit is null
+                ? await builder.GetAsync(access.Project, token)
+                : await builder.GetAtAsync(access.Project, runtime.Views.Commit, token);
             return Results.Ok(new RuntimeDto(environment, runtime.Views.Commit, access.Role, app,
-                Models(runtime.Model), runtime.Views.Views, runtime.Views.Issues));
+                Models(runtime.Model), runtime.Views.Views, runtime.Views.Issues, AppBuilderDto.From(settings)));
         });
 
         return api;
@@ -81,11 +84,11 @@ internal static class ViewEndpoints
 
     private static List<RuntimeModel> Models(ModelDocument document)
     {
-        var models = document.Categories.SelectMany(c => c.Models).ToDictionary(m => m.Name);
-        return [.. from category in document.Categories
-                   from model in category.Models
-                   select new RuntimeModel(model.Name, category.Name,
-                       $"api/{RecordSpecExtensions.CategoryInterfaceName(category.Name)[1..].ToKebabCase()}/{model.Name.ToKebabCase()}",
+        var models = document.Models.ToDictionary(m => m.Name);
+        return [.. from model in document.Models
+                   let recordInterface = model.Interface ?? document.Interface ?? "I"
+                   select new RuntimeModel(model.Name,
+                       $"api/{recordInterface[1..].ToKebabCase()}/{model.Name.ToKebabCase()}",
                        Display(model), model.Properties,
                        [.. model.Relations.Select(r => new RuntimeRelation(r.Name, r.Kind, r.Target, r.InverseProperty, ModelMapper.ForeignKeyOf(r),
                            r.Kind == RelationKind.HasMany && models.TryGetValue(r.Target, out var target)

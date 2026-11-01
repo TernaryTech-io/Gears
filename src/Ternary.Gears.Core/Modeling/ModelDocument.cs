@@ -4,7 +4,8 @@ using Ternary.Data.Types;
 namespace Ternary.Gears.Modeling;
 
 /// <summary>
-/// What the model designer edits: a project's categories, models, properties and relations.
+/// What the model designer edits: a project's models, properties and relations. Every model
+/// implements the project's base interface (<c>IOnlineShop</c> for "Online Shop").
 /// It's a view of the spec (<c>.gears/model.json</c>), not a second source of truth: reading
 /// builds it from the spec, and saving merges it back, keeping whatever the designer doesn't
 /// show (developers' attributes, methods).
@@ -19,23 +20,14 @@ public sealed class ModelDocument
     /// <summary>The commit the document was read at. Saving is refused if the project has moved on.</summary>
     public string? BaseCommit { get; set; }
 
-    /// <summary>The categories (record interfaces).</summary>
-    public List<CategoryModel> Categories { get; set; } = [];
-}
+    /// <summary>
+    /// The project's base interface, which every model implements (<c>IOnlineShop</c>). The server
+    /// sets it from the project; read from a spec, it's the spec's record interface when it has
+    /// exactly one.
+    /// </summary>
+    public string? Interface { get; set; }
 
-/// <summary>A category: a group of models sharing a record interface (and a data source).</summary>
-public sealed class CategoryModel
-{
-    /// <summary>The display name, e.g. "Online Shop" (interface <c>IOnlineShop</c>).</summary>
-    public string Name { get; set; } = string.Empty;
-
-    /// <summary>The name it had when read; <see langword="null"/> when new.</summary>
-    public string? OriginalName { get; set; }
-
-    /// <summary>What it's for.</summary>
-    public string? Description { get; set; }
-
-    /// <summary>The models in it.</summary>
+    /// <summary>The models.</summary>
     public List<RecordModel> Models { get; set; } = [];
 }
 
@@ -53,6 +45,13 @@ public sealed class RecordModel
 
     /// <summary>The stored table name when it differs from <see cref="Name"/> (kept by renames). Read-only.</summary>
     public string? StoredName { get; set; }
+
+    /// <summary>
+    /// The record interface it implemented when read (<c>IOnlineShop</c>); <see langword="null"/>
+    /// when new. Read-only: projects from before categories were removed can have several, which
+    /// saving merges into the project's base interface.
+    /// </summary>
+    public string? Interface { get; set; }
 
     /// <summary>The scalar and array properties.</summary>
     public List<PropertyModel> Properties { get; set; } = [];

@@ -1,14 +1,14 @@
 <script setup lang="ts">
-// The Studio frame: the sidebar (dark in both themes; inside a project, an accordion of the
-// project's sections), the Ctrl+K search, toasts, and the current page. Sign-in, setup and
-// password pages render bare.
+// The Studio frame: the sidebar (dark in both themes; inside a project, its menu groups: Schema,
+// Query Builder, External Data Sources, App Builder, Project and Environment), the Ctrl+K search,
+// toasts, and the current page. Sign-in, setup and password pages render bare.
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useColorMode as useNuxtColorMode } from '@vueuse/core'
-import { useColorMode, useCommandPalette, type CommandGroup, type NavItem } from '@gears/ui'
+import { useColorMode, useCommandPalette, type CommandGroup, type NavItem } from '@ternarytech-io/gears-ui'
 import { api, type Project } from './api'
 import { initials } from './format'
-import { projectSections } from './projectSections'
+import { sectionGroups } from './projectSections'
 import { session, signOut } from './session'
 
 const route = useRoute()
@@ -35,14 +35,20 @@ const licenseWarning = computed(() => {
 // The project open now, from the route; its name comes from the project page once it's loaded.
 const projectId = computed(() => route.name === 'project' ? String(route.params.id) : null)
 
+// Inside a project, its menu groups; a group of one section is a plain link. The App Builder shows
+// only when the project has an Application.
+const projectNav = computed<NavItem[]>(() => {
+  const id = projectId.value
+  if (!id) return []
+  const link = (section: { id: string; label: string; icon: string }) => ({ label: section.label, icon: section.icon, to: `/projects/${id}/${section.id}` })
+  return sectionGroups
+    .filter(g => !g.application || session.hasApplication)
+    .map(g => g.sections.length === 1 ? link(g.sections[0]) : { label: g.label, icon: g.icon, children: g.sections.map(link) })
+})
+
 const nav = computed<NavItem[]>(() => [
   { label: 'All projects', icon: 'packages', to: '/projects', exact: true },
-  ...(projectId.value ? [{
-    label: session.project?.id === projectId.value ? session.project.name : 'Project',
-    icon: 'box',
-    defaultOpen: true,
-    children: projectSections.map(s => ({ label: s.label, icon: s.icon, to: `/projects/${projectId.value}/${s.id}` }))
-  }] : []),
+  ...projectNav.value,
   {
     label: 'Administration',
     icon: 'shield',

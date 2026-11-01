@@ -8,15 +8,15 @@ using Ternary.Gears.Workspaces;
 
 namespace Ternary.Gears.Server.Endpoints;
 
-public sealed record SavedQueryDto(string Id, string Name, bool Shared, SavedQueryMode Mode, EnvironmentKind Environment, string Definition,
+public sealed record SavedQueryDto(string Id, string Name, bool Shared, SavedQueryMode Mode, string Definition,
     string OwnerName, bool Mine, bool CanEdit, DateTime Updated)
 {
     public static SavedQueryDto From(SavedQueryView view)
-        => new(view.Query.Id.ToString(), view.Query.Name, view.Query.Shared, view.Query.Mode, view.Query.Environment, view.Query.Definition,
+        => new(view.Query.Id.ToString(), view.Query.Name, view.Query.Shared, view.Query.Mode, view.Query.Definition,
             view.OwnerName, view.Mine, view.CanEdit, view.Query.Updated);
 }
 
-public sealed record RawQueryRequest(string Text, bool AllowWrites, EnvironmentKind Environment = EnvironmentKind.Development);
+public sealed record RawQueryRequest(string Text, bool AllowWrites, EnvironmentSlug? Environment = null);
 
 internal static class QueryEndpoints
 {
@@ -31,11 +31,11 @@ internal static class QueryEndpoints
         var project = api.MapGroup("/projects/{id}").RequireAuthorization();
         var query = project.MapGroup("/query");
 
-        query.MapGet("/schema", async (string id, EnvironmentKind? environment, ProjectService projects, QueryService queries, HttpContext context, CancellationToken token) =>
+        query.MapGet("/schema", async (string id, EnvironmentSlug? environment, ProjectService projects, QueryService queries, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id);
             var dialect = QuerySchema.DialectOf(access.Project.Provider);
-            var sources = await queries.SchemaAsync(access.Project, environment ?? EnvironmentKind.Development, token);
+            var sources = await queries.SchemaAsync(access.Project, environment ?? EnvironmentSlug.Development, token);
             return Results.Ok(new
             {
                 provider = access.Project.Provider,
@@ -44,19 +44,18 @@ internal static class QueryEndpoints
                 canWrite = access.Role == ProjectRole.Owner,
                 sources = sources.Select(s => new
                 {
-                    s.Category,
                     s.Source.Name,
                     fields = s.Source.Fields.Select(f => new { f.Name, f.Type, f.Nullable, operators = QueryValues.OperatorsFor(f.Type) })
                 })
             });
         });
 
-        query.MapPost("/translate", async (string id, EnvironmentKind? environment, QueryModel model, ProjectService projects, QueryService queries, HttpContext context, CancellationToken token) =>
-            Results.Ok(Translation(await queries.TranslateAsync(Access(projects, context, id).Project, model, environment ?? EnvironmentKind.Development, token))));
+        query.MapPost("/translate", async (string id, EnvironmentSlug? environment, QueryModel model, ProjectService projects, QueryService queries, HttpContext context, CancellationToken token) =>
+            Results.Ok(Translation(await queries.TranslateAsync(Access(projects, context, id).Project, model, environment ?? EnvironmentSlug.Development, token))));
 
-        query.MapPost("/run", async (string id, EnvironmentKind? environment, QueryModel model, ProjectService projects, QueryService queries, HttpContext context, CancellationToken token) =>
+        query.MapPost("/run", async (string id, EnvironmentSlug? environment, QueryModel model, ProjectService projects, QueryService queries, HttpContext context, CancellationToken token) =>
         {
-            var (translated, result) = await queries.RunAsync(Access(projects, context, id).Project, model, environment ?? EnvironmentKind.Development, token);
+            var (translated, result) = await queries.RunAsync(Access(projects, context, id).Project, model, environment ?? EnvironmentSlug.Development, token);
             return Results.Ok(new { query = Translation(translated), result });
         });
 

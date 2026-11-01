@@ -8,7 +8,7 @@ using Ternary.Data.Types;
 
 namespace Ternary.Gears.Modeling;
 
-/// <summary>A problem with a model document, at a path the Studio can point to (<c>categories[0].models[1].properties[2].name</c>).</summary>
+/// <summary>A problem with a model document, at a path the Studio can point to (<c>models[1].properties[2].name</c>).</summary>
 public sealed record ModelIssue(string Path, string Message);
 
 /// <summary>
@@ -37,28 +37,36 @@ public static class ModelMapper
 
     #region Reading
 
-    /// <summary>The document for <paramref name="spec"/>, with every <c>OriginalName</c> set to the current name.</summary>
+    /// <summary>
+    /// The base interface every model of a project implements: <c>I</c> plus the last segment of
+    /// its root namespace ("OnlineShop" → <c>IOnlineShop</c>). It doesn't follow later renames of
+    /// the project, so the data source and its tables stay put.
+    /// </summary>
+    public static string BaseInterfaceName(string rootNamespace)
+        => RecordSpecExtensions.CategoryInterfaceName(rootNamespace.Split('.', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? rootNamespace);
+
+    /// <summary>
+    /// The document for <paramref name="spec"/>, with every <c>OriginalName</c> set to the current
+    /// name. Models are listed by name, whatever record interface they implement.
+    /// </summary>
     public static ModelDocument Read(CodeAssembly spec, string? commit = null)
     {
-        var document = new ModelDocument { BaseCommit = commit };
-        foreach (var category in spec.Interfaces.Where(DataSourceSpecExtensions.IsCategory).OrderBy(i => i.Name, StringComparer.Ordinal))
-        {
-            var name = DisplayName(RecordSpecExtensions.CategoryBaseName(category));
-            var categoryModel = new CategoryModel { Name = name, OriginalName = name, Description = category.Description };
-            foreach (var record in Records(spec, category))
-                categoryModel.Models.Add(ReadRecord(record));
-            document.Categories.Add(categoryModel);
-        }
+        var interfaces = spec.Interfaces.Where(DataSourceSpecExtensions.IsCategory).ToList();
+        var document = new ModelDocument { BaseCommit = commit, Interface = interfaces.Count == 1 ? interfaces[0].Name : null };
+        document.Models.AddRange(interfaces
+            .SelectMany(i => Records(spec, i).Select(record => ReadRecord(record, i.Name)))
+            .OrderBy(m => m.Name, StringComparer.Ordinal));
         return document;
     }
 
-    private static RecordModel ReadRecord(CodeClass record)
+    private static RecordModel ReadRecord(CodeClass record, string recordInterface)
     {
         var model = new RecordModel
         {
             Name = record.Name,
             OriginalName = record.Name,
             Description = record.Description,
+            Interface = recordInterface,
             StoredName = Find(record.Attributes, "DbTable") is { } table ? Positional(table) : null
         };
         // Positions follow the class's member order; developers' members and relation keys don't count.
@@ -138,51 +146,46 @@ public static class ModelMapper
 
     #region Validation
 
-    /// <summary>Everything wrong with <paramref name="document"/> for <paramref name="provider"/>; empty when it can be saved.</summary>
+    /// <summary>
+    /// Everything wrong with <paramref name="document"/> for <paramref name="provider"/>; empty when
+    /// it can be saved. Set the document's <see cref="ModelDocument.Interface"/> first.
+    /// </summary>
     public static List<ModelIssue> Validate(ModelDocument document, DataSourceProvider provider)
     {
         List<ModelIssue> issues = [];
-        var categoryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var modelNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var allModels = document.Categories.SelectMany(c => c.Models).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+        var allModels = document.Models.Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+        // The names the base interface and its generated classes take (IOnlineShop, OnlineShopDb, OnlineShopProvider).
+        var baseName = document.Interface is { Length: > 1 } i && i[0] == 'I' ? i[1..] : document.Interface;
+        HashSet<string> generated = baseName is null ? [] : [document.Interface!, baseName, $"{baseName}Db", $"{baseName}Provider"];
 
-        for (var c = 0; c < document.Categories.Count; c++)
+        for (var m = 0; m < document.Models.Count; m++)
         {
-            var category = document.Categories[c];
-            var path = $"categories[{c}]";
-            if (string.IsNullOrWhiteSpace(category.Name) || !IdentifierRules.TryToPascalCase(category.Name, out _))
-                issues.Add(new($"{path}.name", "Name the category with letters or digits."));
-            else if (!categoryNames.Add(RecordSpecExtensions.CategoryInterfaceName(category.Name)))
-                issues.Add(new($"{path}.name", $"There's already a category named {category.Name}."));
+            var model = document.Models[m];
+            var modelPath = $"models[{m}]";
+            if (!IsIdentifier(model.Name))
+                issues.Add(new($"{modelPath}.name", "A model name must be a C# identifier: a letter first, then letters, digits or _."));
+            else if (!modelNames.Add(model.Name))
+                issues.Add(new($"{modelPath}.name", $"There's already a model named {model.Name}."));
+            else if (generated.Contains(model.Name))
+                issues.Add(new($"{modelPath}.name", $"{model.Name} is taken by the project's generated classes."));
 
-            for (var m = 0; m < category.Models.Count; m++)
+            var members = new HashSet<string>(StringComparer.Ordinal);
+            for (var p = 0; p < model.Properties.Count; p++)
+                ValidateProperty(model.Properties[p], $"{modelPath}.properties[{p}]", model.Name, members, issues);
+            for (var r = 0; r < model.Relations.Count; r++)
             {
-                var model = category.Models[m];
-                var modelPath = $"{path}.models[{m}]";
-                if (!IsIdentifier(model.Name))
-                    issues.Add(new($"{modelPath}.name", "A model name must be a C# identifier: a letter first, then letters, digits or _."));
-                else if (!modelNames.Add(model.Name))
-                    issues.Add(new($"{modelPath}.name", $"There's already a model named {model.Name}."));
-                else if (category.Name.Length > 0 && IdentifierRules.TryToPascalCase(category.Name, out var cat) && (model.Name == cat || model.Name == $"{cat}Db" || model.Name == $"{cat}Provider"))
-                    issues.Add(new($"{modelPath}.name", $"{model.Name} is taken by the category's generated classes."));
-
-                var members = new HashSet<string>(StringComparer.Ordinal);
-                for (var p = 0; p < model.Properties.Count; p++)
-                    ValidateProperty(model.Properties[p], $"{modelPath}.properties[{p}]", model.Name, members, issues);
-                for (var r = 0; r < model.Relations.Count; r++)
-                {
-                    var relation = model.Relations[r];
-                    var relationPath = $"{modelPath}.relations[{r}]";
-                    ValidateMemberName(relation.Name, $"{relationPath}.name", model.Name, members, issues);
-                    if (!allModels.Contains(relation.Target))
-                        issues.Add(new($"{relationPath}.target", $"There's no model named {relation.Target}."));
-                    if (!provider.SupportsReferences())
-                        issues.Add(new($"{relationPath}.kind", $"{provider} can't store relations between records. Use separate lookups, or pick a relational database for the project."));
-                    else
-                        ValidateRelation(document, model, relation, relationPath, provider, issues);
-                    if (ForeignKeyOf(relation) is { } key && model.Properties.Any(p => p.Name == key))
-                        issues.Add(new($"{relationPath}.name", $"{key} holds the key of {relation.Name}, so a property can't use that name."));
-                }
+                var relation = model.Relations[r];
+                var relationPath = $"{modelPath}.relations[{r}]";
+                ValidateMemberName(relation.Name, $"{relationPath}.name", model.Name, members, issues);
+                if (!allModels.Contains(relation.Target))
+                    issues.Add(new($"{relationPath}.target", $"There's no model named {relation.Target}."));
+                if (!provider.SupportsReferences())
+                    issues.Add(new($"{relationPath}.kind", $"{provider} can't store relations between records. Use separate lookups, or pick a relational database for the project."));
+                else
+                    ValidateRelation(document, model, relation, relationPath, provider, issues);
+                if (ForeignKeyOf(relation) is { } key && model.Properties.Any(p => p.Name == key))
+                    issues.Add(new($"{relationPath}.name", $"{key} holds the key of {relation.Name}, so a property can't use that name."));
             }
         }
         return issues;
@@ -206,7 +209,7 @@ public static class ModelMapper
                 issues.Add(new($"{path}.inverseRelation", $"{relation.Name} has no other side, so it's single-sided."));
             return;
         }
-        var target = document.Categories.SelectMany(c => c.Models).FirstOrDefault(m => m.Name == relation.Target);
+        var target = document.Models.FirstOrDefault(m => m.Name == relation.Target);
         var inverse = target?.Relations.FirstOrDefault(r => r.Name == relation.InverseProperty);
         if (target is null)
             return;
@@ -283,64 +286,58 @@ public static class ModelMapper
 
     /// <summary>
     /// Merges <paramref name="document"/> into a copy of <paramref name="spec"/> and regenerates
-    /// the categories' data sources for <paramref name="provider"/>. Validate the document first.
+    /// the base interface's data source for <paramref name="provider"/>. Validate the document
+    /// first; its <see cref="ModelDocument.Interface"/> must be set.
     /// </summary>
+    /// <remarks>
+    /// The spec ends up with one record interface, the document's. A spec with exactly one under
+    /// another name has it renamed. A spec from before categories were removed, with several, has
+    /// its models moved onto the base interface and the others dropped.
+    /// </remarks>
     public static CodeAssembly Merge(CodeAssembly spec, ModelDocument document, DataSourceProvider provider)
     {
+        var name = document.Interface is { Length: > 0 } set ? set : throw new ArgumentException("The document has no base interface.", nameof(document));
         var result = CodeSpecJson.Deserialize(CodeSpecJson.Serialize(spec)).GetValueOrThrow();
         result.AsRecordLibrary();
 
-        // Categories: match by original name, rename or add; drop the rest.
-        Dictionary<CategoryModel, CodeInterface> categories = [];
-        foreach (var category in document.Categories)
+        var existing = result.Interfaces.Where(DataSourceSpecExtensions.IsCategory).ToList();
+        var interfaceNames = existing.Select(i => i.Name).ToHashSet(StringComparer.Ordinal);
+        var baseInterface = existing.FirstOrDefault(i => i.Name == name);
+        if (baseInterface is null && existing.Count == 1)
         {
-            var name = RecordSpecExtensions.CategoryInterfaceName(category.Name);
-            var existing = category.OriginalName is { } original
-                ? result.Interfaces.FirstOrDefault(i => i.Name == RecordSpecExtensions.CategoryInterfaceName(original))
-                : null;
-            if (existing is null)
-                existing = result.HasCategory(category.Name);
-            else if (existing.Name != name)
-            {
-                foreach (var reference in result.Classes.SelectMany(c => c.BaseInterfaces).Where(i => i.Name == existing.Name))
-                    reference.Name = name;
-                existing.Name = name;
-            }
-            existing.Description = Blank(category.Description);
-            categories[category] = existing;
+            baseInterface = existing[0];
+            foreach (var reference in result.Classes.SelectMany(c => c.BaseInterfaces).Where(i => i.Name == baseInterface.Name))
+                reference.Name = name;
+            baseInterface.Name = name;
         }
-        var keptCategories = categories.Values.ToHashSet();
-        var categoryNames = result.Interfaces.Where(DataSourceSpecExtensions.IsCategory).Select(i => i.Name).ToHashSet(StringComparer.Ordinal);
-        result.Interfaces.RemoveAll(i => DataSourceSpecExtensions.IsCategory(i) && !keptCategories.Contains(i));
+        baseInterface ??= result.HasCategory(name);
+        result.Interfaces.RemoveAll(i => DataSourceSpecExtensions.IsCategory(i) && i != baseInterface);
 
         // Models: match by original name among record classes.
         var records = result.Classes.Where(IsRecord).ToList();
         HashSet<CodeClass> keptRecords = [];
-        foreach (var (category, codeInterface) in categories)
+        foreach (var model in document.Models)
         {
-            foreach (var model in category.Models)
+            var record = model.OriginalName is { } original ? records.FirstOrDefault(r => r.Name == original) : null;
+            if (record is null)
+                record = result.HasRecord(baseInterface, model.Name);
+            else
             {
-                var record = model.OriginalName is { } original ? records.FirstOrDefault(r => r.Name == original) : null;
-                if (record is null)
-                    record = result.HasRecord(codeInterface, model.Name);
-                else
+                if (record.Name != model.Name)
                 {
-                    if (record.Name != model.Name)
-                    {
-                        if (Find(record.Attributes, "DbTable") is null)
-                            record.HasAttribute<DbTableAttribute>().HasPositionalArgument(record.Name);
-                        record.Name = model.Name;
-                    }
-                    // Move it to its (possibly new) category; developers' own interfaces stay.
-                    record.BaseInterfaces.RemoveAll(i => i.Name is { } n && categoryNames.Contains(n));
-                    record.BaseInterfaces.Add(new CodeTypeRef(codeInterface.Name, codeInterface.Namespace));
+                    if (Find(record.Attributes, "DbTable") is null)
+                        record.HasAttribute<DbTableAttribute>().HasPositionalArgument(record.Name);
+                    record.Name = model.Name;
                 }
-                record.Description = Blank(model.Description);
-                MergeProperties(record, model, provider);
-                MergeRelations(record, model);
-                Order(record, model);
-                keptRecords.Add(record);
+                // Onto the base interface; developers' own interfaces stay.
+                record.BaseInterfaces.RemoveAll(i => i.Name is { } n && (interfaceNames.Contains(n) || n == name));
+                record.BaseInterfaces.Add(new CodeTypeRef(baseInterface.Name, baseInterface.Namespace));
             }
+            record.Description = Blank(model.Description);
+            MergeProperties(record, model, provider);
+            MergeRelations(record, model);
+            Order(record, model);
+            keptRecords.Add(record);
         }
         result.Classes.RemoveAll(c => IsRecord(c) && !keptRecords.Contains(c));
 
@@ -349,8 +346,8 @@ public static class ModelMapper
     }
 
     /// <summary>
-    /// Replaces the data source and provider classes with fresh ones for the spec's current
-    /// categories and <paramref name="provider"/>. They're not partial: they need no developer file.
+    /// Replaces the data source and provider classes with fresh ones for the spec's record
+    /// interface and <paramref name="provider"/>. They're not partial: they need no developer file.
     /// </summary>
     public static void RegenerateDataSources(CodeAssembly spec, DataSourceProvider provider)
     {

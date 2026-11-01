@@ -22,7 +22,7 @@ public class QueryEndpointTests
         var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new
         {
-            categories = new[] { new { name = "Online Shop", models = new[] { new
+            models = new[] { new
             {
                 name = "Product", relations = Array.Empty<object>(),
                 properties = new object[]
@@ -31,7 +31,7 @@ public class QueryEndpointTests
                     new { name = "Price", type = "Decimal", nullable = false, precision = 18, scale = 2 },
                     new { name = "InStock", type = "Bool", nullable = true }
                 }
-            } } } }
+            } }
         });
 
         // The owner adds products with a query that changes data.

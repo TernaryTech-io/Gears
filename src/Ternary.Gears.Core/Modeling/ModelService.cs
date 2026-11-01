@@ -42,13 +42,18 @@ public sealed class ModelService(
     public async Task<ProjectModel> ReadAsync(GearsProject project, CancellationToken token = default)
     {
         if (!workspace.Exists(project))
-            return new ProjectModel(new ModelDocument(), project.Provider);
+            return new ProjectModel(new ModelDocument { Interface = BaseInterface(project) }, project.Provider);
         using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
         {
             var head = await workspace.HeadAsync(project, token);
-            return new ProjectModel(ModelMapper.Read(workspace.ReadSpec(project), head), project.Provider);
+            var document = ModelMapper.Read(workspace.ReadSpec(project), head);
+            document.Interface = BaseInterface(project);
+            return new ProjectModel(document, project.Provider);
         }
     }
+
+    /// <summary>The interface every model of <paramref name="project"/> implements, from its root namespace.</summary>
+    public static string BaseInterface(GearsProject project) => ModelMapper.BaseInterfaceName(project.RootNamespace);
 
     /// <summary>What saving <paramref name="document"/> would change, without saving.</summary>
     public async Task<SaveResult> PreviewAsync(GearsProject project, ModelDocument document, CancellationToken token = default)
@@ -66,6 +71,7 @@ public sealed class ModelService(
     public async Task<SaveResult> SaveAsync(GearsProject project, GearsUser user, ModelDocument document, bool confirmed, string? message, CancellationToken token = default)
     {
         licenses.EnsureWritable();
+        document.Interface = BaseInterface(project);
         // An invalid document changes nothing, not even creating the repository.
         var issues = ModelMapper.Validate(document, project.Provider);
         if (issues.Count > 0)
@@ -90,7 +96,7 @@ public sealed class ModelService(
             }
 
             var title = string.IsNullOrWhiteSpace(message) ? Summary(result.Changes) : message.Trim();
-            var added = document.Categories.SelectMany(c => c.Models).Where(m => m.OriginalName is null).ToList();
+            var added = document.Models.Where(m => m.OriginalName is null).ToList();
             var run = queue.Start(project, user, "Save model", projectLock, context => RunSaveAsync(project, user, spec!, title, result.Changes, context, newModels: (added, document)));
             return result with { Run = run };
         }
@@ -110,7 +116,7 @@ public sealed class ModelService(
         if (!workspace.Exists(project))
             throw new GearsException(GearsError.Conflict, "The project has no repository yet. Save its model in the Studio first.");
         var head = await workspace.HeadAsync(project, token);
-        return CodeIngest.Check(await workspace.ReadSpecAtAsync(project, head, token), sources, project.Provider, renames);
+        return CodeIngest.Check(await workspace.ReadSpecAtAsync(project, head, token), sources, project.Provider, renames, BaseInterface(project));
     }
 
     /// <summary>
@@ -145,7 +151,7 @@ public sealed class ModelService(
 
             await workspace.FastForwardAsync(project, incoming, token);
             moved = true;
-            var result = CodeIngest.Check(await workspace.ReadSpecAtAsync(project, head, token), workspace.GeneratedSources(project), project.Provider, renames);
+            var result = CodeIngest.Check(await workspace.ReadSpecAtAsync(project, head, token), workspace.GeneratedSources(project), project.Provider, renames, BaseInterface(project));
             if (!result.CanSave || (result.NeedsConfirmation && !confirmed))
             {
                 await workspace.ResetAsync(project, null, token, head);
@@ -218,6 +224,7 @@ public sealed class ModelService(
         if (exists && requireBase && document.BaseCommit != head)
             throw new GearsException(GearsError.Conflict, "The model changed since you opened it (someone saved or pushed). Reload it, then make your change again.");
 
+        document.Interface = BaseInterface(project);
         var issues = ModelMapper.Validate(document, project.Provider);
         if (issues.Count > 0)
             return (new SaveResult(issues, [], false), null);
@@ -267,7 +274,7 @@ public sealed class ModelService(
             {
                 var name = $"Gears{DateTime.UtcNow:yyyyMMddHHmmss}";
                 context.Log($"Adding migration {name}.");
-                var connection = environments.ConnectionString(project, EnvironmentKind.Development) ?? PlaceholderConnection(project.Provider);
+                var connection = environments.ConnectionString(project, EnvironmentSlug.Development) ?? PlaceholderConnection(project.Provider);
                 var (result, steps) = await workspace.DatabaseAsync(project, "add-migration", connection, context.Log, context.Token, name);
                 if (!result.Succeeded)
                     return await FailAsync(project, context, "Adding the migration failed.", resetTo);
@@ -318,7 +325,7 @@ public sealed class ModelService(
     /// <summary>Updates the Development database, if it's configured.</summary>
     private async Task<BuildOutcome> ApplyAsync(GearsProject project, string commit, BuildContext context)
     {
-        var connection = environments.ConnectionString(project, EnvironmentKind.Development);
+        var connection = environments.ConnectionString(project, EnvironmentSlug.Development);
         if (connection is null)
         {
             context.Log("The Development database isn't configured, so it wasn't updated. Set its connection string in the project's settings.");
@@ -331,7 +338,7 @@ public sealed class ModelService(
             context.Log("The Development database couldn't be updated; the change is committed. Fix the problem above, then update the database from the project's settings.");
             return new BuildOutcome(BuildStatus.Warning, commit);
         }
-        environments.MarkApplied(project, EnvironmentKind.Development, commit);
+        environments.MarkApplied(project, EnvironmentSlug.Development, commit);
         context.Log("  Up to date.");
         return new BuildOutcome(BuildStatus.Succeeded, commit);
     }

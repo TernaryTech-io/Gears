@@ -9,6 +9,10 @@ namespace Ternary.Gears.Server.Endpoints;
 
 public sealed record SaveModelRequest(ModelDocument Document, bool Confirmed, string? Message);
 public sealed record ConnectionRequest(string? ConnectionString);
+
+/// <summary>A new environment: its name and what it's for.</summary>
+public sealed record CreateEnvironmentRequest(string? Name, string? Description);
+
 public sealed record PromoteRequest(string Commit, bool Confirmed);
 
 public sealed record BuildRunDto(string Id, string Title, BuildStatus Status, string? Commit, DateTime? Started, DateTime? Finished, string? Log)
@@ -82,9 +86,13 @@ internal static class ModelEndpoints
         });
 
         project.MapGet("/environments", (string id, ProjectService projects, EnvironmentService environments, HttpContext context) =>
+            Results.Ok(environments.List(Access(projects, context, id, ProjectRole.Viewer).Project)));
+
+        // A new environment goes last in the promote order (Owners; at most five per project).
+        project.MapPost("/environments", (string id, CreateEnvironmentRequest request, ProjectService projects, EnvironmentService environments, HttpContext context) =>
         {
-            var access = Access(projects, context, id, ProjectRole.Viewer);
-            return Results.Ok(Enum.GetValues<EnvironmentKind>().Select(kind => environments.Info(access.Project, kind)));
+            var created = environments.Create(Access(projects, context, id, ProjectRole.Owner).Project, request.Name ?? string.Empty, request.Description);
+            return Results.Created($"/api/projects/{id}/environments/{created.Slug}", created);
         });
 
         var environment = project.MapGroup("/environments/{kind}");
@@ -124,8 +132,8 @@ internal static class ModelEndpoints
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
         => projects.Get(context.CurrentUser(), ParseKey(id, "project"), minimum);
 
-    private static EnvironmentKind Kind(string kind)
-        => Enum.TryParse<EnvironmentKind>(kind, ignoreCase: true, out var value) && Enum.IsDefined(value)
+    private static EnvironmentSlug Kind(string kind)
+        => EnvironmentSlug.TryParse(kind, out var value)
             ? value
             : throw new GearsException(GearsError.NotFound, $"No environment {kind}.");
 

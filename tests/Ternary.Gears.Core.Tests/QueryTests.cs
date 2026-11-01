@@ -223,19 +223,13 @@ public sealed class QueryTests : IDisposable
     {
         var document = new Modeling.ModelDocument
         {
-            Categories =
+            Interface = "IShop",
+            Models =
             [
-                new Modeling.CategoryModel
+                new Modeling.RecordModel
                 {
-                    Name = "Shop",
-                    Models =
-                    [
-                        new Modeling.RecordModel
-                        {
-                            Name = "Product", StoredName = "Item",
-                            Properties = [new Modeling.PropertyModel { Name = "Title", StoredName = "Name", Type = Modeling.PropertyType.String }]
-                        }
-                    ]
+                    Name = "Product", StoredName = "Item",
+                    Properties = [new Modeling.PropertyModel { Name = "Title", StoredName = "Name", Type = Modeling.PropertyType.String }]
                 }
             ]
         };
@@ -243,7 +237,7 @@ public sealed class QueryTests : IDisposable
         var sql = Assert.Single(QuerySchema.Build(document, DataSourceProvider.PgSql));
         var mongo = Assert.Single(QuerySchema.Build(document, DataSourceProvider.MongoDb));
 
-        Assert.Equal(("Shop", "Product", "Item"), (sql.Category, sql.Source.Name, sql.Source.StoredName));
+        Assert.Equal(("Product", "Item"), (sql.Source.Name, sql.Source.StoredName));
         Assert.Equal(["Id:Id", "Title:Name"], sql.Source.Fields.Select(f => $"{f.Name}:{f.StoredName}"));
         Assert.Equal("_id", mongo.Source.Fields[0].StoredName);
     }

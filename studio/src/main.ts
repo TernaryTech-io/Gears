@@ -2,7 +2,7 @@ import './assets/main.css'
 
 import { createApp } from 'vue'
 import ui from '@nuxt/ui/vue-plugin'
-import GearsUI, { useColorMode } from '@gears/ui'
+import GearsUI, { useColorMode } from '@ternarytech-io/gears-ui'
 import App from './App.vue'
 import router from './router'
 

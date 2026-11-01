@@ -2,10 +2,10 @@
 // An environment app's output, live: polls for the lines after the last one it has. It follows the
 // end unless the reader scrolls up (or turns following off); errors (stderr) are red.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { LogLine } from '@gears/ui'
-import { api, type AppLogLine, type EnvironmentKind } from '../api'
+import type { LogLine } from '@ternarytech-io/gears-ui'
+import { api, type AppLogLine, type EnvironmentSlug } from '../api'
 
-const props = defineProps<{ projectId: string; kind: EnvironmentKind }>()
+const props = defineProps<{ projectId: string; kind: EnvironmentSlug }>()
 
 const lines = ref<AppLogLine[]>([])
 const follow = ref(true)

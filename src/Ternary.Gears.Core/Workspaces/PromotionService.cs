@@ -24,7 +24,7 @@ public sealed record CommitInfo(string Commit, string Author, DateTimeOffset Dat
 /// </param>
 /// <param name="Configured">Whether the target's database is configured.</param>
 public sealed record PromotionPlan(
-    EnvironmentKind Target, EnvironmentKind Source, string? Commit, string? Current, IReadOnlyList<CommitInfo> Commits,
+    EnvironmentSlug Target, EnvironmentSlug Source, string? Commit, string? Current, IReadOnlyList<CommitInfo> Commits,
     IReadOnlyList<DatabaseStep>? Migrations, bool Configured)
 {
     /// <summary>Whether there's anything to promote.</summary>
@@ -35,7 +35,8 @@ public sealed record PromotionPlan(
 }
 
 /// <summary>
-/// Moves an already-built commit to the next environment (D4): Development → Testing → Production.
+/// Moves an already-built commit to the next environment in the promote order (D4): Development,
+/// then each environment the project adds (Testing, Production, Staging, …).
 /// Each environment has its own checkout (<see cref="ProjectWorkspace.CheckoutAsync"/>) and database.
 /// A preview builds the commit there and shows the migration script; promoting runs the same
 /// migrations against the target database, then pins the commit.
@@ -43,21 +44,21 @@ public sealed record PromotionPlan(
 public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, LicenseService licenses)
 {
     // The last preview per project and target: the commit it was for, and its migrations.
-    private readonly ConcurrentDictionary<(Key Project, EnvironmentKind Target), (string Commit, IReadOnlyList<DatabaseStep> Steps)> _previews = new();
+    private readonly ConcurrentDictionary<(Key Project, EnvironmentSlug Target), (string Commit, IReadOnlyList<DatabaseStep> Steps)> _previews = new();
 
-    /// <summary>The environment <paramref name="target"/> is promoted from.</summary>
-    /// <exception cref="GearsException">Development isn't promoted to; Studio saves and pushes land there.</exception>
-    public static EnvironmentKind SourceOf(EnvironmentKind target) => target switch
-    {
-        EnvironmentKind.Testing => EnvironmentKind.Development,
-        EnvironmentKind.Production => EnvironmentKind.Testing,
-        _ => throw new GearsException(GearsError.Validation, "Development isn't promoted to: saves and pushes land there.")
-    };
+    /// <summary>The environment <paramref name="target"/> is promoted from: the one before it in the promote order.</summary>
+    /// <exception cref="GearsException">Development isn't promoted to (Studio saves and pushes land there), or there's no such environment.</exception>
+    public EnvironmentSlug SourceOf(GearsProject project, EnvironmentSlug target)
+        => environments.SourceOf(project, target)
+            ?? throw new GearsException(GearsError.Validation, "Development isn't promoted to: saves and pushes land there.");
+
+    // An environment's name, for messages and logs.
+    private string Name(GearsProject project, EnvironmentSlug slug) => environments.Info(project, slug).Name;
 
     /// <summary>What promoting to <paramref name="target"/> would do now.</summary>
-    public async Task<PromotionPlan> PlanAsync(GearsProject project, EnvironmentKind target, CancellationToken token = default)
+    public async Task<PromotionPlan> PlanAsync(GearsProject project, EnvironmentSlug target, CancellationToken token = default)
     {
-        var source = SourceOf(target);
+        var source = SourceOf(project, target);
         var commit = environments.Info(project, source).AppliedCommit;
         var current = environments.Info(project, target).AppliedCommit;
         var configured = environments.ConnectionString(project, target) is not null;
@@ -74,10 +75,10 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
     /// Starts a run that checks out and builds the commit for <paramref name="target"/> and works
     /// out the migrations its database would run. <see cref="PlanAsync"/> shows them afterwards.
     /// </summary>
-    public async Task<BuildRun> PreviewAsync(GearsProject project, GearsUser user, EnvironmentKind target, CancellationToken token = default)
+    public async Task<BuildRun> PreviewAsync(GearsProject project, GearsUser user, EnvironmentSlug target, CancellationToken token = default)
     {
         var (commit, connection) = await ReadyAsync(project, target, token);
-        return await StartAsync(project, user, $"Preview promotion to {target}", async context =>
+        return await StartAsync(project, user, $"Preview promotion to {Name(project, target)}", async context =>
         {
             var folder = await PrepareAsync(project, target, commit, context);
             if (folder is null)
@@ -100,46 +101,46 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
     /// <param name="commit">The commit the caller reviewed; refused if the source has moved on since.</param>
     /// <param name="confirmed">Whether the caller saw the preview's migrations; needed when the database changes.</param>
     /// <param name="token">Cancels the checks before the run starts.</param>
-    public async Task<BuildRun> PromoteAsync(GearsProject project, GearsUser user, EnvironmentKind target, string commit, bool confirmed, CancellationToken token = default)
+    public async Task<BuildRun> PromoteAsync(GearsProject project, GearsUser user, EnvironmentSlug target, string commit, bool confirmed, CancellationToken token = default)
     {
         var (ready, connection) = await ReadyAsync(project, target, token);
         if (ready != commit)
-            throw new GearsException(GearsError.Conflict, $"{SourceOf(target)} has moved on since this was reviewed. Review the promotion again.");
+            throw new GearsException(GearsError.Conflict, $"{Name(project, SourceOf(project, target))} has moved on since this was reviewed. Review the promotion again.");
         if (!_previews.TryGetValue((project.Id, target), out var preview) || preview.Commit != commit)
             throw new GearsException(GearsError.Conflict, "Preview the promotion first, to see what it changes in the database.");
         if (preview.Steps.Any(s => s.Changed) && !confirmed)
-            throw new GearsException(GearsError.Conflict, $"Promoting changes the {target} database. Review the migrations, then confirm.");
+            throw new GearsException(GearsError.Conflict, $"Promoting changes the {Name(project, target)} database. Review the migrations, then confirm.");
 
-        return await StartAsync(project, user, $"Promote to {target}", async context =>
+        return await StartAsync(project, user, $"Promote to {Name(project, target)}", async context =>
         {
             var folder = await PrepareAsync(project, target, commit, context);
             if (folder is null)
                 return new BuildOutcome(BuildStatus.Failed);
-            context.Log($"Updating the {target} database.");
+            context.Log($"Updating the {Name(project, target)} database.");
             var (result, _) = await workspace.DatabaseInAsync(project, folder, "migrate", connection, context.Log, context.Token);
             if (!result.Succeeded)
             {
-                context.Log($"The {target} database couldn't be updated, so {target} stays on {Short(environments.Info(project, target).AppliedCommit)}.");
+                context.Log($"The {Name(project, target)} database couldn't be updated, so {Name(project, target)} stays on {Short(environments.Info(project, target).AppliedCommit)}.");
                 return new BuildOutcome(BuildStatus.Failed);
             }
             environments.MarkApplied(project, target, commit);
             _previews.TryRemove((project.Id, target), out _);
-            context.Log($"  {target} is on {Short(commit)}.");
+            context.Log($"  {Name(project, target)} is on {Short(commit)}.");
             return new BuildOutcome(BuildStatus.Succeeded, commit);
         });
     }
 
     /// <summary>The commit to promote and the target's connection, or why promoting can't start.</summary>
-    private async Task<(string Commit, string Connection)> ReadyAsync(GearsProject project, EnvironmentKind target, CancellationToken token)
+    private async Task<(string Commit, string Connection)> ReadyAsync(GearsProject project, EnvironmentSlug target, CancellationToken token)
     {
         licenses.EnsureWritable();
         var plan = await PlanAsync(project, target, token);
         if (plan.Commit is null)
             throw new GearsException(GearsError.Conflict, $"{plan.Source} has nothing to promote yet. Its database is updated when a change is saved (or applied, for Testing).");
         if (plan.UpToDate)
-            throw new GearsException(GearsError.Conflict, $"{target} is already on {Short(plan.Commit)}.");
+            throw new GearsException(GearsError.Conflict, $"{Name(project, target)} is already on {Short(plan.Commit)}.");
         var connection = environments.ConnectionString(project, target)
-            ?? throw new GearsException(GearsError.Validation, $"The {target} database isn't configured. An owner can set its connection on the Environments tab.");
+            ?? throw new GearsException(GearsError.Validation, $"The {Name(project, target)} database isn't configured. An owner can set its connection on the environment's Overview.");
         return (plan.Commit, connection);
     }
 
@@ -158,9 +159,9 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
     }
 
     /// <summary>Checks the commit out in the target's folder and builds it there.</summary>
-    private async Task<string?> PrepareAsync(GearsProject project, EnvironmentKind target, string commit, BuildContext context)
+    private async Task<string?> PrepareAsync(GearsProject project, EnvironmentSlug target, string commit, BuildContext context)
     {
-        context.Log($"Checking out {Short(commit)} for {target}.");
+        context.Log($"Checking out {Short(commit)} for {Name(project, target)}.");
         var folder = await workspace.CheckoutAsync(project, target, commit, context.Log, context.Token);
         context.Log("Building.");
         var build = await workspace.BuildAsync(project, folder, context.Log, context.Token);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import type { DropdownItem, TableColumn } from '@gears/ui'
+import type { DropdownItem, TableColumn } from '@ternarytech-io/gears-ui'
 import { api, errorText, type User } from '../api'
 import StudioPage from '../components/StudioPage.vue'
 import { initials } from '../format'

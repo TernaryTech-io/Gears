@@ -3,7 +3,7 @@
    utilities: Tabler wins over the reset, so ported pages look right, and Tailwind's utilities win over
    Tabler's element styles, so pages not yet ported keep their look. */
 @layer theme, base, gears, components, utilities;
-@import "@gears/ui/styles.css" layer(gears);
+@import "@ternarytech-io/gears-ui/styles.css" layer(gears);
 /* The plugin components the Studio uses: Tom Select's styles, then Tabler's restyling of them. */
 @import "tom-select/dist/css/tom-select.bootstrap5.min.css" layer(gears);
 @import "@tabler/core/dist/css/tabler-vendors.min.css" layer(gears);
@@ -17,6 +17,11 @@
 @source not "../src/App.vue";
 @source not "../src/components/StudioPage.vue";
 @source not "../src/components/ProjectSwitcher.vue";
+@source not "../src/components/EnvironmentSwitcher.vue";
+@source not "../src/components/NewEnvironmentWizard.vue";
+@source not "../src/components/PlannedSection.vue";
+@source not "../src/components/ThemeDesigner.vue";
+@source not "../src/components/NavigationBuilder.vue";
 @source not "../src/components/AuthCard.vue";
 @source not "../src/components/DeviceSignIn.vue";
 @source not "../src/components/TokensPanel.vue";

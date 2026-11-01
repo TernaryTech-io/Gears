@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// A project: the section the route names (/projects/{id}/{section}). The sidebar and the top bar's
-// switcher navigate between sections and projects.
+// A project: the section the route names (/projects/{id}/{section}), in the environment selected in
+// the top bar. The sidebar and the top bar's switchers navigate between sections, projects and
+// environments. Sections the back end can't serve yet show what's planned.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { useToast, type TableColumn } from '@gears/ui'
+import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
 import {
   api, errorText, projectRoles,
   type DirectoryUser, type Member, type Project, type ProjectRole
@@ -12,18 +13,25 @@ import CodePanel from '../components/CodePanel.vue'
 import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
 import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
+import NavigationBuilder from '../components/NavigationBuilder.vue'
+import PlannedSection from '../components/PlannedSection.vue'
 import QueryPanel from '../components/QueryPanel.vue'
 import StudioPage from '../components/StudioPage.vue'
+import ThemeDesigner from '../components/ThemeDesigner.vue'
 import ViewBuilder from '../components/ViewBuilder.vue'
 import { initials } from '../format'
 import { sectionOf } from '../projectSections'
-import { loadLicense, session } from '../session'
+import { loadEnvironments, loadLicense, session, setHasApplication } from '../session'
 
 const props = defineProps<{ id: string; section?: string }>()
 const router = useRouter()
 const toast = useToast()
 
 const current = computed(() => sectionOf(props.section))
+// An earlier section id (such as views) moves to the current one, so the menu shows it.
+watch(() => props.section, section => {
+  if (section && current.value.id !== section && current.value !== sectionOf(undefined)) router.replace(`/projects/${props.id}/${current.value.id}`)
+}, { immediate: true })
 
 const project = ref<Project | null>(null)
 const members = ref<Member[]>([])
@@ -33,6 +41,9 @@ const edit = ref({ name: '', description: '' })
 const adding = ref({ userId: undefined as string | undefined, role: 'Viewer' as ProjectRole })
 
 const isOwner = computed(() => project.value?.role === 'Owner')
+// "Launch" opens the selected environment's Application in a new tab (for now, the Studio's preview
+// of it).
+const launchHref = computed(() => router.resolve({ name: 'app', params: { id: props.id, environment: session.environment.toLowerCase() } }).href)
 const candidates = computed(() => directory.value
   .filter(u => !members.value.some(m => m.userId === u.id))
   .map(u => ({ label: u.name, description: u.email, value: u.id })))
@@ -52,6 +63,7 @@ async function load() {
   try {
     project.value = await api.project(props.id)
     session.project = project.value
+    await loadEnvironments(props.id)
     edit.value = { name: project.value.name, description: project.value.description ?? '' }
     members.value = await api.members(props.id)
     if (isOwner.value) directory.value = await api.directory()
@@ -96,7 +108,7 @@ async function destroy() {
     <!-- The work sections put their actions here (the model builder's save and build). -->
     <template #actions>
       <div v-if="current.workspace" id="project-actions" class="d-flex align-items-center gap-2" />
-      <TButton :to="{ name: 'app', params: { id } }" color="neutral" icon="app-window" label="Open app" />
+      <TButton v-if="session.hasApplication" :href="launchHref" target="_blank" color="neutral" icon="external-link" label="Launch" />
     </template>
 
     <TAlert v-if="error" color="error" :title="error" class="mb-0 flex-shrink-0" />
@@ -106,7 +118,13 @@ async function destroy() {
 
       <QueryPanel v-else-if="current.id === 'data'" :key="`data-${id}`" :project-id="id" />
 
-      <ViewBuilder v-else-if="current.id === 'views'" :key="`views-${id}`" :project="project" />
+      <ViewBuilder v-else-if="current.id === 'pages'" :key="`pages-${id}`" :project="project" />
+
+      <NavigationBuilder v-else-if="current.id === 'navigation'" :key="`navigation-${id}`" :project="project" />
+
+      <ThemeDesigner v-else-if="current.id === 'theme'" :key="`theme-${id}`" :project="project" />
+
+      <PlannedSection v-else-if="current.planned" :section="current" />
 
       <CodePanel v-else-if="current.id === 'code'" :key="`code-${id}`" :project-id="id" />
 
@@ -163,6 +181,20 @@ async function destroy() {
               <div class="datagrid-title">Your role</div>
               <div class="datagrid-content"><TBadge :label="project.role" /></div>
             </div>
+          </div>
+        </TCard>
+
+        <TCard title="Options" class="mb-0">
+          <TSwitch :model-value="session.hasApplication" :disabled="!isOwner" label="Has Application"
+            description="The project has a front-end Application. When it's off, the App Builder is hidden. Saved with the project's files, so it's promoted like them."
+            class="mb-0" @update:model-value="v => run(() => setHasApplication(v), v ? 'The Application is on.' : 'The Application is off.')" />
+          <TSeparator class="my-3" />
+          <div class="d-flex align-items-start justify-content-between gap-3">
+            <div>
+              <div class="fw-medium">API keys <TBadge color="neutral" label="Coming soon" class="ms-1" /></div>
+              <div class="small text-secondary">Keys for services that call the project's API, with Read, Write and Delete access per model.</div>
+            </div>
+            <TButton color="neutral" variant="outline" icon="key" label="New API key" disabled />
           </div>
         </TCard>
 

@@ -1,0 +1,114 @@
+using Ternary.Gears.Views;
+
+namespace Ternary.Gears.Core.Tests;
+
+public class AppBuilderRulesTests
+{
+    [Fact]
+    public void Theme_takes_Tablers_choices_and_custom_colors()
+    {
+        Assert.Empty(AppBuilderRules.Validate(new AppTheme { Accent = "green", Font = "serif", Base = "stone", Radius = "1.5", Density = "compact", Nav = "top", Container = "boxed" }));
+        Assert.Empty(AppBuilderRules.Validate(new AppTheme { Accent = "#e8590c" }));
+        Assert.Empty(AppBuilderRules.Validate(new AppTheme()));
+
+        var issues = AppBuilderRules.Validate(new AppTheme { Accent = "chartreuse", Radius = "3", Nav = "right" });
+        Assert.Equal(3, issues.Count);
+    }
+
+    [Fact]
+    public void Menu_names_pages_once_two_levels_deep()
+    {
+        string[] pages = ["Orders", "Open orders", "Customers", "Settings"];
+        var good = new AppNavigation
+        {
+            Menu = [new() { Name = "Orders", Children = [new() { Name = "Open orders" }] }, new() { Name = "Customers" }],
+            Hidden = ["Settings"],
+            Access = new() { ["Customers"] = ["Sales"] }
+        };
+        Assert.Empty(AppBuilderRules.Validate(good, pages));
+
+        var bad = new AppNavigation
+        {
+            Menu =
+            [
+                new() { Name = "Orders", Children = [new() { Name = "Open orders", Children = [new() { Name = "Customers" }] }] },
+                new() { Name = "Orders" },
+                new() { Name = "Gone" }
+            ],
+            Hidden = ["Missing"]
+        };
+        var issues = AppBuilderRules.Validate(bad, pages);
+        Assert.Contains(issues, i => i.Contains("can't have sub-pages", StringComparison.Ordinal));
+        Assert.Contains(issues, i => i.Contains("more than once", StringComparison.Ordinal));
+        Assert.Contains(issues, i => i.Contains("no page named Gone", StringComparison.Ordinal));
+        Assert.Contains(issues, i => i.Contains("Missing", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Renamed_and_deleted_pages_follow_in_the_menu()
+    {
+        var navigation = new AppNavigation
+        {
+            Menu = [new() { Name = "Orders", Children = [new() { Name = "Open orders" }, new() { Name = "Returns" }] }, new() { Name = "Settings" }],
+            Hidden = ["Returns"],
+            Access = new() { ["Returns"] = ["Sales"] }
+        };
+
+        AppBuilderRules.RenamePage(navigation, "Returns", "Refunds");
+        Assert.Equal("Refunds", navigation.Menu[0].Children[1].Name);
+        Assert.Equal(["Refunds"], navigation.Hidden);
+        Assert.True(navigation.Access.ContainsKey("Refunds"));
+
+        // Deleting a page with sub-pages moves them up to its place.
+        AppBuilderRules.RemovePage(navigation, "Orders");
+        Assert.Equal(["Open orders", "Refunds", "Settings"], navigation.Menu.Select(i => i.Name));
+    }
+
+    [Theory]
+    [InlineData("png", 256, 256)]
+    [InlineData("jpg", 300, 300)]
+    [InlineData("webp", 200, 200)]
+    public void Image_sizes_are_read_from_their_headers(string format, int width, int height)
+    {
+        var info = AppBuilderRules.ReadImage(Image(format, width, height));
+        Assert.Equal((format, width, height), (info?.Extension, info?.Width, info?.Height));
+    }
+
+    [Fact]
+    public void Logos_must_be_square_and_the_right_size()
+    {
+        Assert.Equal("png", AppBuilderRules.CheckLogo(Image("png", 512, 512)).Extension);
+        Assert.Contains("square", Assert.Throws<GearsException>(() => AppBuilderRules.CheckLogo(Image("png", 512, 256))).Message);
+        Assert.Contains("128", Assert.Throws<GearsException>(() => AppBuilderRules.CheckLogo(Image("png", 64, 64))).Message);
+        Assert.Contains("768", Assert.Throws<GearsException>(() => AppBuilderRules.CheckLogo(Image("jpg", 1024, 1024))).Message);
+        Assert.Contains("PNG", Assert.Throws<GearsException>(() => AppBuilderRules.CheckLogo("GIF89a........"u8.ToArray())).Message);
+    }
+
+    /// <summary>The header of an image: enough of the file for its format and size to be read.</summary>
+    internal static byte[] Image(string format, int width, int height)
+    {
+        var bytes = new List<byte>();
+        switch (format)
+        {
+            case "png":
+                bytes.AddRange([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R']);
+                bytes.AddRange(BigEndian(width)); bytes.AddRange(BigEndian(height));
+                bytes.AddRange([8, 6, 0, 0, 0]);
+                break;
+            case "jpg":
+                // SOI, an APP0 segment to step over, then a baseline frame (SOF0).
+                bytes.AddRange([0xFF, 0xD8, 0xFF, 0xE0, 0, 16, .. new byte[14]]);
+                bytes.AddRange([0xFF, 0xC0, 0, 17, 8, (byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width, 3, .. new byte[9]]);
+                break;
+            case "webp":
+                // VP8X: the canvas size, minus one, in three bytes each.
+                bytes.AddRange("RIFF"u8.ToArray()); bytes.AddRange([0, 0, 0, 0]); bytes.AddRange("WEBPVP8X"u8.ToArray());
+                bytes.AddRange([10, 0, 0, 0, 0, 0, 0, 0]);
+                bytes.AddRange([(byte)(width - 1), (byte)((width - 1) >> 8), 0, (byte)(height - 1), (byte)((height - 1) >> 8), 0]);
+                break;
+        }
+        return [.. bytes];
+    }
+
+    private static byte[] BigEndian(int value) => [(byte)(value >> 24), (byte)(value >> 16), (byte)(value >> 8), (byte)value];
+}

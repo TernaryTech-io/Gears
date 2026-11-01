@@ -163,12 +163,12 @@ public class ModelEndpointTests
         var id = project.GetProperty("id").GetString();
 
         var model = await Ok<JsonElement>(await admin.GetAsync($"/api/projects/{id}/model"));
-        Assert.Empty(model.GetProperty("document").GetProperty("categories").EnumerateArray());
+        Assert.Empty(model.GetProperty("document").GetProperty("models").EnumerateArray());
         Assert.True(model.GetProperty("canEdit").GetBoolean());
 
-        var invalid = new { categories = new[] { new { name = "Shop", models = new[] { new { name = "1Bad", properties = Array.Empty<object>(), relations = Array.Empty<object>() } } } } };
+        var invalid = new { models = new[] { new { name = "1Bad", properties = Array.Empty<object>(), relations = Array.Empty<object>() } } };
         var preview = await Ok<JsonElement>(await admin.PostAsJsonAsync($"/api/projects/{id}/model/preview", invalid, Json));
-        Assert.Equal("categories[0].models[0].name", preview.GetProperty("issues")[0].GetProperty("path").GetString());
+        Assert.Equal("models[0].name", preview.GetProperty("issues")[0].GetProperty("path").GetString());
 
         var save = await admin.PutAsJsonAsync($"/api/projects/{id}/model", new { document = invalid, confirmed = false }, Json);
         await Problem(save, 400, "invalid_model");

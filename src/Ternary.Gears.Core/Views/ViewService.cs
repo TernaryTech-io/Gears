@@ -31,11 +31,11 @@ public sealed class ViewService(ProjectWorkspace workspace, BuildQueue queue, En
     /// The model and views an environment's app runs: Development's head, or the commit applied to
     /// Testing or Production. <see langword="null"/> when nothing is deployed there.
     /// </summary>
-    public async Task<(ModelDocument Model, ViewSet Views)?> ForEnvironmentAsync(GearsProject project, EnvironmentKind environment, CancellationToken token = default)
+    public async Task<(ModelDocument Model, ViewSet Views)?> ForEnvironmentAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token = default)
     {
         if (!workspace.Exists(project))
             return null;
-        if (environment == EnvironmentKind.Development)
+        if (environment == EnvironmentSlug.Development)
         {
             using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
             {
@@ -71,9 +71,15 @@ public sealed class ViewService(ProjectWorkspace workspace, BuildQueue queue, En
                 views[index] = view;
             else
                 views.Add(view);
+            Action<string>? then = null;
             if (originalName is not null && !string.Equals(originalName, view.Name, StringComparison.Ordinal))
+            {
                 Rename(views, originalName, view.Name);
-            return ([view.Name], $"Save {Describe(view)} {view.Name}");
+                // A renamed page keeps its place in the Application's menu.
+                if (view is PageView)
+                    then = root => AppBuilderService.UpdateMenu(root, menu => AppBuilderRules.RenamePage(menu, originalName, view.Name));
+            }
+            return ([view.Name], $"Save {Describe(view)} {view.Name}", then);
         }, token);
     }
 
@@ -90,7 +96,9 @@ public sealed class ViewService(ProjectWorkspace workspace, BuildQueue queue, En
             if (users.Count > 0)
                 throw new GearsException(GearsError.Conflict, $"{string.Join(", ", users)} use{(users.Count == 1 ? "s" : "")} {view.Name}. Change {(users.Count == 1 ? "it" : "them")} first.");
             views.Remove(view);
-            return ([], $"Delete {Describe(view)} {view.Name}");
+            // A deleted page leaves the Application's menu; its sub-pages move up.
+            Action<string>? then = view is PageView ? root => AppBuilderService.UpdateMenu(root, menu => AppBuilderRules.RemovePage(menu, view.Name)) : null;
+            return ([], $"Delete {Describe(view)} {view.Name}", then);
         }, token);
     }
 
@@ -102,12 +110,12 @@ public sealed class ViewService(ProjectWorkspace workspace, BuildQueue queue, En
         return await ChangeAsync(project, user, views =>
         {
             var document = ModelMapper.Read(workspace.ReadSpec(project));
-            var record = document.Categories.SelectMany(c => c.Models).FirstOrDefault(m => m.Name == model)
+            var record = document.Models.FirstOrDefault(m => m.Name == model)
                 ?? throw new GearsException(GearsError.NotFound, $"There's no model {model}.");
             var added = WithDefaults(views, [record], document);
             if (added.Count == 0)
                 throw new GearsException(GearsError.Conflict, $"{model}'s default views exist already.");
-            return ([.. added.Select(v => v.Name)], $"Add the default views of {model}");
+            return ([.. added.Select(v => v.Name)], $"Add the default views of {model}", null);
         }, token);
     }
 
@@ -167,10 +175,11 @@ public sealed class ViewService(ProjectWorkspace workspace, BuildQueue queue, En
 
     /// <summary>
     /// Changes the views under the project lock: <paramref name="change"/> edits the list and
-    /// returns the names it saved (checked against the model) and the commit message. The result
+    /// returns the names it saved (checked against the model), the commit message, and anything
+    /// else to write once the views are (the Application's menu, after a page rename). The result
     /// is written, committed and, when Development was up to date, applied to it.
     /// </summary>
-    private async Task<ViewSet> ChangeAsync(GearsProject project, GearsUser user, Func<List<ViewDefinition>, (string[] Saved, string Message)> change, CancellationToken token)
+    private async Task<ViewSet> ChangeAsync(GearsProject project, GearsUser user, Func<List<ViewDefinition>, (string[] Saved, string Message, Action<string>? Then)> change, CancellationToken token)
     {
         if (!workspace.Exists(project))
             throw new GearsException(GearsError.Conflict, "The project has no repository yet. Save its model first.");
@@ -179,7 +188,7 @@ public sealed class ViewService(ProjectWorkspace workspace, BuildQueue queue, En
             var before = await workspace.HeadAsync(project, token);
             var views = ReadWorkingCopy(project);
             var names = views.Select(v => v.Name).ToList();
-            var (saved, message) = change(views);
+            var (saved, message, then) = change(views);
 
             var model = ModelMapper.Read(workspace.ReadSpec(project), before);
             var issues = ViewRules.Validate(views, model, project.Provider).Where(i => saved.Contains(i.View, StringComparer.OrdinalIgnoreCase)).ToList();
@@ -187,10 +196,11 @@ public sealed class ViewService(ProjectWorkspace workspace, BuildQueue queue, En
                 throw new GearsException(GearsError.Validation, string.Join(" ", issues.Select(i => $"{i.View}: {i.Message}")));
 
             Write(project, views, names);
+            then?.Invoke(workspace.Root(project));
             var commit = await workspace.CommitAsync(project, user, message, null, token);
             // Views need no database change, so Development stays applied if it was.
-            if (commit != before && environments.Info(project, EnvironmentKind.Development).AppliedCommit == before)
-                environments.MarkApplied(project, EnvironmentKind.Development, commit);
+            if (commit != before && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == before)
+                environments.MarkApplied(project, EnvironmentSlug.Development, commit);
             return await HeadAsync(project, token);
         }
     }

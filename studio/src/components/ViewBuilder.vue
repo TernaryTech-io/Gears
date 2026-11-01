@@ -5,7 +5,7 @@
 // each environment's commit, so they're promoted with the model.
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useToast, type DropdownItem, type PanelListItem } from '@gears/ui'
+import { useToast, type DropdownItem, type PanelListItem } from '@ternarytech-io/gears-ui'
 import {
   api, errorText, type DetailView, type FormView, type PageView, type Project, type QueryField, type Runtime,
   type TableView, type ViewDefinition, type ViewIssue
@@ -48,8 +48,8 @@ async function load() {
   try {
     const [set, rt, schema] = await Promise.all([
       api.views(props.project.id),
-      api.runtime(props.project.id, 'Development'),
-      api.querySchema(props.project.id, 'Development').catch(() => null)
+      api.runtime(props.project.id, 'development'),
+      api.querySchema(props.project.id, 'development').catch(() => null)
     ])
     views.value = set.views
     issues.value = set.issues
@@ -62,7 +62,11 @@ async function load() {
 }
 onMounted(async () => {
   await load()
-  open(typeof route.query.view === 'string' ? route.query.view : null)
+  // ?new=page starts a new page (the Navigation Builder's New page); ?view= opens one.
+  if (route.query.new === 'page') {
+    create('page')
+    router.replace({ query: { ...route.query, new: undefined } })
+  } else open(typeof route.query.view === 'string' ? route.query.view : null)
 })
 
 function open(name: string | null) {
@@ -213,7 +217,7 @@ function relatedTables(relation: string) {
 </script>
 
 <template>
-  <TSectionLayout title="View builder">
+  <TSectionLayout title="Page Builder">
     <template #panel-actions>
       <TDropdown v-if="canEdit" :items="newItems">
         <TButton icon="plus" size="sm" color="neutral" variant="ghost" aria-label="New page or view" />
@@ -337,7 +341,7 @@ function relatedTables(relation: string) {
           <div class="preview">
             <p v-if="!appRunning" class="text-secondary mb-0">
               The Development app isn't running. Start it on the
-              <RouterLink :to="`/projects/${project.id}/environments`">Environments</RouterLink> page to preview with data.
+              <RouterLink :to="`/projects/${project.id}/environments`">Overview</RouterLink> page (Environment) to preview with data.
             </p>
             <p v-else-if="preview?.needsMaster" class="text-secondary mb-0">Detail views show a selected record: preview them on a page, under the table they follow.</p>
             <RuntimePage v-else-if="preview" :key="previewKey" :context="preview.context" :page="preview.page" />

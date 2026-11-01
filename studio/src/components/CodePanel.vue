@@ -2,8 +2,8 @@
 // The Code section: the C# the model generates (Models/Generated), read-only. Developers edit it
 // through a clone (`gears clone`); the Studio shows what the last save wrote.
 import { computed, onMounted, ref } from 'vue'
-import type { PanelListItem } from '@gears/ui'
-import { TCodeEditor } from '@gears/ui/code-editor'
+import type { PanelListItem } from '@ternarytech-io/gears-ui'
+import { TCodeEditor } from '@ternarytech-io/gears-ui/code-editor'
 import { api, errorText } from '../api'
 
 const props = defineProps<{ projectId: string }>()

@@ -31,7 +31,7 @@ public class RoundTripTests
         await SaveModelAsync(admin, id, new
         {
             baseCommit = (string?)null,
-            categories = new[] { new { name = "Online Shop", originalName = (string?)null, models = new[] { new
+            models = new[] { new
             {
                 name = "Product", originalName = (string?)null, relations = Array.Empty<object>(),
                 properties = new object[]
@@ -39,7 +39,7 @@ public class RoundTripTests
                     new { name = "Name", type = "String", nullable = false, required = true, maxLength = 200 },
                     new { name = "Price", type = "Decimal", nullable = false, precision = 18, scale = 2 }
                 }
-            } } } }
+            } }
         });
 
         var output = new StringWriter();
@@ -61,7 +61,7 @@ public class RoundTripTests
 
         // The Studio sees it, and the server committed a migration for it.
         var model = await Ok<JsonElement>(await admin.GetAsync($"/api/projects/{id}/model", cancel));
-        var properties = model.GetProperty("document").GetProperty("categories")[0].GetProperty("models")[0].GetProperty("properties");
+        var properties = model.GetProperty("document").GetProperty("models")[0].GetProperty("properties");
         Assert.Contains(properties.EnumerateArray(), p => p.GetProperty("name").GetString() == "Color");
         var migrations = Directory.GetFiles(Path.Combine(clone, "src", "OnlineShop.Models", "Migrations", "OnlineShop"), "*_OnlineShop_Gears*.cs")
             .Where(f => !f.EndsWith(".Designer.cs", StringComparison.Ordinal)).ToList();
@@ -111,7 +111,7 @@ public class RoundTripTests
     private static JsonElement AddProperty(JsonElement document, string name)
     {
         var node = System.Text.Json.Nodes.JsonNode.Parse(document.GetRawText())!;
-        node["categories"]![0]!["models"]![0]!["properties"]!.AsArray()
+        node["models"]![0]!["properties"]!.AsArray()
             .Add(new System.Text.Json.Nodes.JsonObject { ["name"] = name, ["type"] = "String", ["nullable"] = true });
         return JsonDocument.Parse(node.ToJsonString()).RootElement;
     }

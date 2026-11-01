@@ -23,12 +23,12 @@ public class SavedQueryTests
         var asEditor = host.Projects.Get(editor, project.Id);
         var asOwner = host.Projects.Get(admin, project.Id);
 
-        var mine = queries.Create(asViewer, viewer, new SavedQueryInput("Cheap products", false, SavedQueryMode.Editor, EnvironmentKind.Development, "SELECT 1"));
+        var mine = queries.Create(asViewer, viewer, new SavedQueryInput("Cheap products", false, SavedQueryMode.Editor, "SELECT 1"));
         Assert.True(mine.Mine && mine.CanEdit);
         Assert.Empty(queries.List(asEditor, editor));
 
         // Shared: everyone sees it; another member can't change it, its author and an Owner can.
-        queries.Update(asViewer, viewer, mine.Query.Id, new SavedQueryInput("Cheap products", true, SavedQueryMode.Editor, EnvironmentKind.Development, "SELECT 2"));
+        queries.Update(asViewer, viewer, mine.Query.Id, new SavedQueryInput("Cheap products", true, SavedQueryMode.Editor, "SELECT 2"));
         var seen = Assert.Single(queries.List(asEditor, editor));
         Assert.Equal(("Viewer", false, false), (seen.OwnerName, seen.Mine, seen.CanEdit));
         var refused = Assert.Throws<GearsException>(() => queries.Delete(asEditor, editor, mine.Query.Id));

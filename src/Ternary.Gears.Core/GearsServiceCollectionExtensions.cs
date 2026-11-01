@@ -66,6 +66,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<EnvironmentService>();
         services.TryAddSingleton<ModelService>();
         services.TryAddSingleton<Views.ViewService>();
+        services.TryAddSingleton<Views.AppBuilderService>();
         services.TryAddSingleton<PromotionService>();
         services.TryAddSingleton<Hosting.AppHostManager>();
         services.TryAddSingleton<QueryRunner>();

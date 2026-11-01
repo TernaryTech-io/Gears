@@ -15,9 +15,8 @@ public sealed record SavedQueryView(SavedQuery Query, string OwnerName, bool Min
 /// <param name="Name">Its name.</param>
 /// <param name="Shared">Whether every member sees it.</param>
 /// <param name="Mode">The builder or the editor.</param>
-/// <param name="Environment">The environment it's written against.</param>
 /// <param name="Definition">Builder JSON or editor text.</param>
-public sealed record SavedQueryInput(string Name, bool Shared, SavedQueryMode Mode, EnvironmentKind Environment, string Definition);
+public sealed record SavedQueryInput(string Name, bool Shared, SavedQueryMode Mode, string Definition);
 
 /// <summary>
 /// Queries saved on a project's query page. Each is its author's until shared; any member sees a
@@ -74,7 +73,6 @@ public sealed class SavedQueryService(IDataSourceProvider<IGearsRecord, Key> db,
         record.Name = input.Name.Trim();
         record.Shared = input.Shared;
         record.Mode = input.Mode;
-        record.Environment = input.Environment;
         record.Definition = input.Definition;
         record.Updated = clock.GetUtcNow().UtcDateTime;
         return record;

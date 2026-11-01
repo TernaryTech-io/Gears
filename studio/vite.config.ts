@@ -34,7 +34,7 @@ export default defineConfig({
   ],
   // Gears UI ships its sources (.vue and .ts); Vite compiles them with the app instead of
   // pre-bundling them.
-  optimizeDeps: { exclude: ['@gears/ui'] },
+  optimizeDeps: { exclude: ['@ternarytech-io/gears-ui'] },
   build: {
     outDir: '../src/Ternary.Gears.Server/wwwroot',
     emptyOutDir: true,

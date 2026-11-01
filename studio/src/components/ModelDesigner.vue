@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The model builder: the categories and their models in the section's panel (a category picker,
-// then its models), the selected model's properties and relations as one list you can reorder,
+// The Model Builder: the project's models in the section's panel (every one implements the
+// project's base interface, such as IOnlineShop), the selected model's properties and relations as one list you can reorder,
 // each with its kind (Text, Number, …, Has many) and the main choice for that kind, and an inspector
 // for the selected one (the same kind and choice, with the rest of its settings), docked beside the
 // list or as a slide-over. Save actions go in the project
@@ -8,16 +8,16 @@
 // (which builds and commits).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { createReusableTemplate, useLocalStorage } from '@vueuse/core'
-import type { DropdownItem, PanelListItem, TabItem } from '@gears/ui'
-import TAdvancedSelect from '@gears/ui/components/TAdvancedSelect.vue'
-import TSortable from '@gears/ui/components/TSortable.vue'
+import type { PanelListItem, TabItem } from '@ternarytech-io/gears-ui'
+import TAdvancedSelect from '@ternarytech-io/gears-ui/components/TAdvancedSelect.vue'
+import TSortable from '@ternarytech-io/gears-ui/components/TSortable.vue'
 import {
   api, ApiError, formats,
-  type BuildRun, type CategoryModel, type ModelChange, type ModelDocument, type ModelIssue,
+  type BuildRun, type ModelChange, type ModelDocument, type ModelIssue,
   type ProjectModel, type PropertyModel, type PropertyType, type RecordModel, type RelationModel, type TextFormat
 } from '../api'
 import { checkValue, typeLabel } from '../values'
-import { identifierProblem, toIdentifier } from '../casing'
+import { identifierProblem, toIdentifier, toKebabCase } from '../casing'
 import {
   applyKind, arrayTypes, dateTypes, defaultTextLength, kindItems, kindOf, numberTypes, textFormats,
   type PropertyKind, type ValueKind
@@ -32,9 +32,9 @@ type Member = { kind: 'property'; index: number } | { kind: 'relation'; index: n
 interface Row { key: string; kind: 'property' | 'relation'; index: number }
 
 const model = ref<ProjectModel | null>(null)
-const doc = ref<ModelDocument>({ baseCommit: null, categories: [] })
+const doc = ref<ModelDocument>({ baseCommit: null, interface: null, models: [] })
 const saved = ref('')
-const sel = ref<{ c: number; m: number | null; member: Member | null }>({ c: 0, m: null, member: null })
+const sel = ref<{ m: number | null; member: Member | null }>({ m: null, member: null })
 const modelSearch = ref('')
 const inspectorTab = ref<'properties' | 'conversions'>('properties')
 const issues = ref<ModelIssue[]>([])
@@ -55,8 +55,9 @@ const inspectorMode = useLocalStorage<'docked' | 'slideover'>('gears.model-inspe
 
 const dirty = computed(() => JSON.stringify(doc.value) !== saved.value)
 const canEdit = computed(() => model.value?.canEdit === true && !(runId.value && !runDone.value))
-const category = computed<CategoryModel | undefined>(() => doc.value.categories[sel.value.c])
-const record = computed<RecordModel | undefined>(() => sel.value.m === null ? undefined : category.value?.models[sel.value.m])
+const record = computed<RecordModel | undefined>(() => sel.value.m === null ? undefined : doc.value.models[sel.value.m])
+/** Where the API serves the models: api/{project}/{model}, from the base interface (IOnlineShop → online-shop). */
+const apiRoute = computed(() => doc.value.interface ? `api/${toKebabCase(doc.value.interface.slice(1))}` : 'api')
 const property = computed<PropertyModel | undefined>(() => sel.value.member?.kind === 'property' ? record.value?.properties[sel.value.member.index] : undefined)
 const relation = computed<RelationModel | undefined>(() => sel.value.member?.kind === 'relation' ? record.value?.relations[sel.value.member.index] : undefined)
 /** The selected property or relation's line. */
@@ -64,11 +65,11 @@ const selectedRow = computed<Row | null>(() => {
   const member = sel.value.member
   return member && (property.value || relation.value) ? { key: `${member.kind}:${member.index}`, ...member } : null
 })
-const allModels = computed(() => doc.value.categories.flatMap(c => c.models.map(m => m.name)).filter(Boolean))
-const modelPath = computed(() => `categories[${sel.value.c}]` + (sel.value.m === null ? '' : `.models[${sel.value.m}]`))
+const allModels = computed(() => doc.value.models.map(m => m.name).filter(Boolean))
+const modelPath = computed(() => sel.value.m === null ? '' : `models[${sel.value.m}]`)
 const memberPath = computed(() => sel.value.member
   ? `${modelPath.value}.${sel.value.member.kind === 'property' ? 'properties' : 'relations'}[${sel.value.member.index}]` : '')
-const models = computed(() => doc.value.categories.flatMap(c => c.models))
+const models = computed(() => doc.value.models)
 
 // ---- Drafts: unsaved edits survive tab switches and reloads ----
 interface Draft { baseCommit: string | null; document: ModelDocument; at: string }
@@ -77,7 +78,14 @@ const draftKey = () => `gears.model-draft.${props.projectId}`
 const staleDraft = ref<Draft | null>(null)
 const restored = ref<string | null>(null)
 function readDraft(): Draft | null {
-  try { return JSON.parse(localStorage.getItem(draftKey()) ?? 'null') } catch { return null }
+  try {
+    const draft = JSON.parse(localStorage.getItem(draftKey()) ?? 'null')
+    // Drafts from before categories were removed list their models under categories.
+    const legacy = draft?.document as { categories?: { models: RecordModel[] }[] } | undefined
+    if (draft && !Array.isArray(draft.document?.models))
+      draft.document = { baseCommit: draft.document?.baseCommit ?? null, interface: null, models: legacy?.categories?.flatMap(c => c.models ?? []) ?? [] }
+    return draft
+  } catch { return null }
 }
 function writeDraft() {
   // A stale draft stays stored until it's restored or discarded.
@@ -102,14 +110,14 @@ async function load() {
     saved.value = JSON.stringify(model.value.document)
     const draft = readDraft()
     if (draft && draft.baseCommit === model.value.document.baseCommit && JSON.stringify(draft.document) !== saved.value) {
-      doc.value = draft.document
+      doc.value = { ...draft.document, interface: model.value.document.interface }
       restored.value = draft.at
     } else {
       doc.value = model.value.document
       staleDraft.value = draft && JSON.stringify(draft.document) !== saved.value ? draft : null
     }
-    if (sel.value.c >= doc.value.categories.length) select(0, null)
-    else if (sel.value.m === null && doc.value.categories[0]?.models.length) select(sel.value.c, 0)
+    if (sel.value.m !== null && sel.value.m >= doc.value.models.length) select(null)
+    if (sel.value.m === null && doc.value.models.length) select(0)
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : 'The model could not be loaded.'
   }
@@ -117,37 +125,24 @@ async function load() {
 onMounted(load)
 
 // ---- Selection and tree ----
-function select(c: number, m: number | null, member: Member | null = null) {
-  sel.value = { c, m, member }
+function select(m: number | null, member: Member | null = null) {
+  sel.value = { m, member }
 }
 function selectRow(row: Row) {
-  select(sel.value.c, sel.value.m, { kind: row.kind, index: row.index })
+  select(sel.value.m, { kind: row.kind, index: row.index })
 }
 function isSelected(row: Row) {
   const member = sel.value.member
   return member?.kind === row.kind && member.index === row.index
 }
-/** Shows a category: its first model, or its settings when it has none. */
-function pickCategory(c: number) {
-  modelSearch.value = ''
-  select(c, doc.value.categories[c]?.models.length ? 0 : null)
-}
-/** The selected category's models matching the search, with their positions. */
-const visibleModels = computed(() => (category.value?.models ?? [])
+/** The models matching the search, with their positions. */
+const visibleModels = computed(() => doc.value.models
   .map((m, index) => ({ m, index }))
   .filter(({ m }) => m.name.toLowerCase().includes(modelSearch.value.trim().toLowerCase())))
 const modelItems = computed<PanelListItem<number>[]>(() => visibleModels.value.map(({ m, index }) => ({
   value: index, label: m.name || 'Unnamed model', icon: 'table', trailing: String(m.properties.length + m.relations.length),
-  invalid: hasIssueUnder(`categories[${sel.value.c}].models[${index}]`)
+  invalid: hasIssueUnder(`models[${index}]`)
 })))
-const categoryItems = computed(() => doc.value.categories.map((c, i) => ({ label: c.name || 'Unnamed category', value: i })))
-const categoryMenu = computed<DropdownItem[][]>(() => [
-  [{ label: 'Category settings', icon: 'adjustments', disabled: !category.value, onSelect: () => select(sel.value.c, null) }],
-  ...(canEdit.value ? [
-    [{ label: 'New category', icon: 'folder-plus', onSelect: addCategory }],
-    [{ label: 'Remove category', icon: 'trash', color: 'error' as const, disabled: !category.value, onSelect: removeCategory }]
-  ] : [])
-])
 
 // ---- The list: properties and relations in one order ----
 function memberOf(row: Row): PropertyModel | RelationModel {
@@ -194,21 +189,17 @@ function uniqueName(base: string, taken: string[]) {
   for (let i = 2; taken.includes(name); i++) name = `${base}${i}`
   return name
 }
-function addCategory() {
-  doc.value.categories.push({ name: uniqueName('New Category', doc.value.categories.map(c => c.name)), originalName: null, description: null, models: [] })
-  select(doc.value.categories.length - 1, null)
-}
-function addModel(c: number) {
-  const models = doc.value.categories[c].models
-  models.push({ name: uniqueName('NewModel', allModels.value), originalName: null, description: null, storedName: null, properties: [], relations: [] })
-  select(c, models.length - 1)
+function addModel() {
+  modelSearch.value = ''
+  doc.value.models.push({ name: uniqueName('NewModel', allModels.value), originalName: null, description: null, storedName: null, properties: [], relations: [] })
+  select(doc.value.models.length - 1)
 }
 function memberNames(r: RecordModel) { return [...r.properties.map(p => p.name), ...r.relations.map(x => x.name)] }
 function addProperty() {
   if (!record.value) return
   record.value.properties.push(newProperty(uniqueName('NewProperty', memberNames(record.value)), nextPosition(record.value)))
   const index = record.value.properties.length - 1
-  select(sel.value.c, sel.value.m, { kind: 'property', index })
+  select(sel.value.m, { kind: 'property', index })
   inspectorTab.value = 'properties'
   startRename({ key: `property:${index}`, kind: 'property', index })
 }
@@ -216,7 +207,7 @@ function addRelation() {
   if (!record.value) return
   record.value.relations.push(newRelation(uniqueName('Related', memberNames(record.value)),
     model.value?.navigations ? 'HasMany' : 'HasOne', record.value.name, nextPosition(record.value)))
-  select(sel.value.c, sel.value.m, { kind: 'relation', index: record.value.relations.length - 1 })
+  select(sel.value.m, { kind: 'relation', index: record.value.relations.length - 1 })
   inspectorTab.value = 'properties'
 }
 function removeMember() {
@@ -226,18 +217,13 @@ function removeMember() {
   if (item.originalName && !confirm(`Remove ${item.name}? Its stored values are dropped when you save.`)) return
   if (sel.value.member.kind === 'relation') unpair(record.value, record.value.relations[sel.value.member.index])
   list.splice(sel.value.member.index, 1)
-  select(sel.value.c, sel.value.m)
+  select(sel.value.m)
 }
 function removeModel() {
   if (!record.value || sel.value.m === null) return
   if (record.value.originalName && !confirm(`Remove ${record.value.name}? Its table and data are dropped when you save.`)) return
-  category.value!.models.splice(sel.value.m, 1)
-  select(sel.value.c, null)
-}
-function removeCategory() {
-  if (!category.value || !confirm(`Remove ${category.value.name} and its ${category.value.models.length} model(s)?`)) return
-  doc.value.categories.splice(sel.value.c, 1)
-  select(0, null)
+  doc.value.models.splice(sel.value.m, 1)
+  select(null)
 }
 
 /**
@@ -253,7 +239,7 @@ function setRowKind(row: Row, kind: PropertyKind) {
     const p = owner.properties[row.index]
     owner.properties.splice(row.index, 1)
     owner.relations.push(newRelation(p.name, kind, owner.name, p.position))
-    select(sel.value.c, sel.value.m, { kind: 'relation', index: owner.relations.length - 1 })
+    select(sel.value.m, { kind: 'relation', index: owner.relations.length - 1 })
   } else if (row.kind === 'relation' && relationKind) {
     setKind(owner, owner.relations[row.index], kind)
     selectRow(row)
@@ -264,7 +250,7 @@ function setRowKind(row: Row, kind: PropertyKind) {
     const p = newProperty(r.name, r.position)
     applyKind(p, kind as ValueKind)
     owner.properties.push(p)
-    select(sel.value.c, sel.value.m, { kind: 'property', index: owner.properties.length - 1 })
+    select(sel.value.m, { kind: 'property', index: owner.properties.length - 1 })
   } else {
     applyKind(owner.properties[row.index], kind as ValueKind)
     selectRow(row)
@@ -458,10 +444,10 @@ const shape = computed(() => {
 function issue(path: string) { return issues.value.find(i => i.path === path)?.message }
 function hasIssueUnder(path: string) { return issues.value.some(i => i.path.startsWith(path)) }
 function go(path: string) {
-  const match = /^categories\[(\d+)\](?:\.models\[(\d+)\](?:\.(properties|relations)\[(\d+)\])?)?/.exec(path)
+  const match = /^models\[(\d+)\](?:\.(properties|relations)\[(\d+)\])?/.exec(path)
   if (!match) return
-  const member: Member | null = match[3] ? { kind: match[3] === 'properties' ? 'property' : 'relation', index: Number(match[4]) } : null
-  select(Number(match[1]), match[2] === undefined ? null : Number(match[2]), member)
+  const member: Member | null = match[2] ? { kind: match[2] === 'properties' ? 'property' : 'relation', index: Number(match[3]) } : null
+  select(Number(match[1]), member)
 }
 
 // ---- Saving ----
@@ -524,7 +510,7 @@ function discard() {
   clearDraft()
   doc.value = JSON.parse(saved.value)
   issues.value = []
-  select(Math.min(sel.value.c, Math.max(doc.value.categories.length - 1, 0)), null)
+  select(doc.value.models.length ? Math.min(sel.value.m ?? 0, doc.value.models.length - 1) : null)
 }
 
 const riskColor = { Safe: 'success', Risky: 'warning', Destructive: 'error' } as const
@@ -546,32 +532,25 @@ const [DefineChoice, Choice] = createReusableTemplate<{ row: Row; size: 'sm' | '
 const inspecting = computed(() => !!sel.value.member && !!(property.value || relation.value))
 const slideoverOpen = computed({
   get: () => inspectorMode.value === 'slideover' && inspecting.value,
-  set: open => { if (!open) select(sel.value.c, sel.value.m) }
+  set: open => { if (!open) select(sel.value.m) }
 })
 </script>
 
 <template>
-  <TSectionLayout title="Model builder">
+  <TSectionLayout title="Model Builder">
     <template #panel-header>
       <div class="d-flex flex-column gap-2 p-3 border-bottom">
-        <div v-if="doc.categories.length" class="t-panel-list-heading p-0">Category</div>
-        <div class="d-flex align-items-center gap-1">
-          <TSelect v-if="doc.categories.length" :model-value="sel.c" :items="categoryItems" size="sm" class="flex-fill" style="min-width: 0"
-            aria-label="Category" @update:model-value="pickCategory(Number($event))" />
-          <span v-else class="flex-fill small text-secondary">No categories yet</span>
-          <TDropdown :items="categoryMenu" align="end">
-            <TButton icon="dots" size="sm" color="neutral" variant="ghost" aria-label="Category actions" />
-          </TDropdown>
-        </div>
-        <TButton v-if="canEdit && category" block size="sm" color="neutral" icon="plus" label="New model" @click="addModel(sel.c)" />
-        <TButton v-else-if="canEdit" block size="sm" icon="folder-plus" label="New category" @click="addCategory" />
-        <TInput v-if="category?.models.length" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
+        <TButton block size="sm" :disabled="!canEdit" :color="doc.models.length ? 'neutral' : 'primary'" icon="plus" label="New model" @click="addModel" />
+        <TInput v-if="doc.models.length" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
       </div>
     </template>
     <template #panel>
-      <p v-if="!doc.categories.length" class="p-3 small text-secondary mb-0">Start with a category: a group of related models, such as "Online Shop".</p>
-      <p v-else-if="category && !category.models.length" class="p-3 small text-secondary mb-0">No models in {{ category.name || 'this category' }} yet.</p>
-      <TPanelList v-else :model-value="sel.m ?? undefined" :items="modelItems" @update:model-value="m => m !== undefined && select(sel.c, m)" />
+      <p v-if="!doc.models.length" class="p-3 small text-secondary mb-0">No models yet. A model is one kind of record, such as Product or Ticket.</p>
+      <p v-else-if="!modelItems.length" class="p-3 small text-secondary mb-0">No models match.</p>
+      <TPanelList v-else :model-value="sel.m ?? undefined" :items="modelItems" @update:model-value="m => m !== undefined && select(m)" />
+      <p v-if="doc.interface" class="px-3 pb-3 small text-secondary mb-0">
+        Every model implements <code>{{ doc.interface }}</code>; the API serves them at <code>{{ apiRoute }}/{model}</code>.
+      </p>
     </template>
 
     <Teleport defer to="#project-actions">
@@ -715,30 +694,18 @@ const slideoverOpen = computed({
     </DefineInspector>
 
     <div v-if="model" :class="['designer', { 'designer-docked': inspectorMode === 'docked' }]">
-      <!-- Main: category or model -->
+      <!-- Main: the models, or the selected model -->
       <section class="card mb-0 designer-panel d-flex flex-column">
-        <div v-if="category && !record" class="vstack gap-3 p-4">
-          <h3 class="mb-0">Category</h3>
-          <TFormField label="Name" :error="issue(`${modelPath}.name`)"
-            :description="issue(`${modelPath}.name`) ? undefined : 'Becomes the record interface (e.g. &quot;Online Shop&quot; → IOnlineShop) and the API route.'">
-            <TInput v-model="category.name" :disabled="!canEdit" />
-          </TFormField>
-          <TFormField label="Description">
-            <TInput :model-value="category.description ?? ''" :disabled="!canEdit" @update:model-value="v => category!.description = text(String(v))" />
-          </TFormField>
-          <div>
-            <h4 class="mb-2">Models</h4>
-            <p v-if="!category.models.length" class="small text-secondary mb-0">No models yet.</p>
-            <div class="model-tiles">
-              <button v-for="(m, mi) in category.models" :key="mi" type="button" class="model-tile" @click="select(sel.c, mi)">
-                <strong>{{ m.name }}</strong>
-                <span class="small text-secondary">{{ m.properties.length }} properties · {{ m.relations.length }} relations</span>
-              </button>
-            </div>
+        <div v-if="!record && doc.models.length" class="vstack gap-3 p-4">
+          <h3 class="mb-0">Models</h3>
+          <div class="model-tiles">
+            <button v-for="(m, mi) in doc.models" :key="mi" type="button" class="model-tile" @click="select(mi)">
+              <strong>{{ m.name }}</strong>
+              <span class="small text-secondary">{{ m.properties.length }} properties · {{ m.relations.length }} relations</span>
+            </button>
           </div>
-          <div class="btn-list">
-            <TButton v-if="canEdit" color="neutral" icon="plus" label="Add model" @click="addModel(sel.c)" />
-            <TButton v-if="canEdit" color="error" variant="ghost" icon="trash" label="Remove category" @click="removeCategory" />
+          <div v-if="canEdit">
+            <TButton color="neutral" icon="plus" label="Add model" @click="addModel" />
           </div>
         </div>
 
@@ -841,7 +808,10 @@ const slideoverOpen = computed({
           </div>
         </div>
 
-        <TEmpty v-else icon="triangle-square-circle" title="No categories yet" description="Add a category to start designing the model." class="m-auto" />
+        <TEmpty v-else icon="triangle-square-circle" title="No models yet" class="m-auto"
+          :description="doc.interface ? `Add a model to start the schema. Every model implements ${doc.interface}.` : 'Add a model to start the schema.'">
+          <TButton v-if="canEdit" icon="plus" label="Add model" @click="addModel" />
+        </TEmpty>
       </section>
 
       <!-- Inspector, docked -->
@@ -854,7 +824,7 @@ const slideoverOpen = computed({
                 <TButton size="sm" color="neutral" variant="ghost" icon="layout-sidebar-right-expand" aria-label="Open the settings as a side panel"
                   @click="inspectorMode = 'slideover'" />
               </TTooltip>
-              <TButton size="sm" color="neutral" variant="ghost" icon="x" aria-label="Close settings" @click="select(sel.c, sel.m)" />
+              <TButton size="sm" color="neutral" variant="ghost" icon="x" aria-label="Close settings" @click="select(sel.m)" />
             </div>
           </div>
           <Inspector />

@@ -1,18 +1,20 @@
 <script setup lang="ts">
-// The Environments section: Development → Testing → Production listed in the side panel, the one
-// selected filling the work area: its app (start, stop, output), database, deployed commit and
-// what promoting would bring. Saves land on Development; Builders promote a commit to the next
-// environment, and start and stop the apps Gears runs for each.
+// The Environment section's overview: the project's environments in promote order in the side
+// panel (Development first, then each one promoted from the one before), the one selected (in the
+// top bar or the panel) filling the work area: its app (start, stop, output), database, deployed
+// commit and what promoting would bring. Saves land on Development; Builders promote a commit to
+// the next environment, and start and stop the apps Gears runs for each.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useToast } from '@gears/ui'
+import { useToast } from '@ternarytech-io/gears-ui'
 import {
-  api, environmentKinds, errorText, formatDate,
-  type AppInfo, type AppStatus, type EnvironmentInfo, type EnvironmentKind, type Project, type PromotionPlan
+  api, errorText, formatDate,
+  type AppInfo, type AppStatus, type EnvironmentInfo, type EnvironmentSlug, type Project, type PromotionPlan
 } from '../api'
 import AppLog from './AppLog.vue'
 import BuildLog from './BuildLog.vue'
 import PromoteDialog from './PromoteDialog.vue'
+import { environmentIcon, selectEnvironment, session } from '../session'
 
 const props = defineProps<{ project: Project }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -21,55 +23,61 @@ const router = useRouter()
 const toast = useToast()
 
 const environments = ref<EnvironmentInfo[]>([])
-const plans = ref<Partial<Record<EnvironmentKind, PromotionPlan>>>({})
+const plans = ref<Partial<Record<EnvironmentSlug, PromotionPlan>>>({})
 const error = ref('')
 const editing = ref(false)
 const connection = ref('')
 const promoteOpen = ref(false)
 const updateRun = ref<string | null>(null)
-const apps = ref<Partial<Record<EnvironmentKind, AppInfo>>>({})
-const appRun = ref<{ kind: EnvironmentKind; id: string } | null>(null)
+const apps = ref<Partial<Record<EnvironmentSlug, AppInfo>>>({})
+const appRun = ref<{ kind: EnvironmentSlug; id: string } | null>(null)
 
-// The selected environment is in the address (?env=Testing), so it survives a reload.
-const selected = computed<EnvironmentKind>(() =>
-  environmentKinds.find(k => k.toLowerCase() === String(route.query.env ?? '').toLowerCase()) ?? 'Development')
-function select(kind: EnvironmentKind) {
-  router.replace({ query: { ...route.query, env: kind.toLowerCase() } })
+// The environment selected in the top bar; the side panel selects too. Old links with ?env= still
+// select theirs.
+const selected = computed<EnvironmentSlug>(() => session.environment)
+const select = selectEnvironment
+const linked = String(route.query.env ?? '').toLowerCase()
+if (linked && session.environments.some(e => e.slug === linked)) {
+  selectEnvironment(linked)
+  router.replace({ query: { ...route.query, env: undefined } })
 }
 watch(selected, () => { editing.value = false })
 
 const isOwner = computed(() => props.project.role === 'Owner')
 const canBuild = computed(() => ['Builder', 'Developer', 'Owner'].includes(props.project.role))
 const fileProvider = computed(() => ['SqlLite', 'LiteDb'].includes(props.project.provider))
-const icons: Record<EnvironmentKind, string> = { Development: 'code', Testing: 'flask', Production: 'rocket' }
-const blurbs: Record<EnvironmentKind, string> = {
-  Development: 'Studio saves and CLI pushes land here, and its database is migrated with each one.',
-  Testing: 'Promoted from Development. Check changes here with real-looking data.',
-  Production: 'Promoted from Testing. What your users work with.'
+// What an environment is for: its description, else what promoting it means.
+function blurb(slug: EnvironmentSlug) {
+  const e = info(slug)
+  if (e?.description) return e.description
+  if (!e || e.order === 0) return 'Studio saves and CLI pushes land here, and its database is migrated with each one.'
+  const source = environments.value.find(o => o.order < e.order && !environments.value.some(m => m.order > o.order && m.order < e.order))
+  return `Promoted from ${source?.name ?? 'the environment before it'}.`
 }
 
 async function load() {
   error.value = ''
   try {
-    const [list, testing, production] = await Promise.all([
-      api.environments(props.project.id),
-      api.promotion(props.project.id, 'Testing'),
-      api.promotion(props.project.id, 'Production')
-    ])
+    const list = await api.environments(props.project.id)
     environments.value = list
-    plans.value = { Testing: testing, Production: production }
+    // Every environment after Development is promoted to; one plan failing leaves the others.
+    const promoted = await Promise.allSettled(list.filter(e => e.order > 0).map(e => api.promotion(props.project.id, e.slug)))
+    plans.value = Object.fromEntries(promoted.flatMap(r => r.status === 'fulfilled' ? [[r.value.target, r.value]] : []))
   } catch (e) {
     error.value = errorText(e, 'The environments could not be loaded.')
   }
 }
 onMounted(load)
+// A new environment (made from the top bar's switcher) joins the list.
+watch(() => session.environments.length, load)
 
 // The apps' status, polled: starts take a while, and saves and promotions restart running apps.
 let appTimer: ReturnType<typeof setTimeout> | undefined
 let unmounted = false
 async function loadApps() {
   try {
-    const list = await Promise.all(environmentKinds.map(k => api.app(props.project.id, k)))
+    const slugs = (environments.value.length ? environments.value : session.environments).map(e => e.slug)
+    const list = await Promise.all(slugs.map(slug => api.app(props.project.id, slug)))
     apps.value = Object.fromEntries(list.map(a => [a.kind, a]))
   } catch {
     // Keep polling through brief errors.
@@ -102,7 +110,7 @@ async function stopApp() {
   error.value = ''
   try {
     await api.stopApp(props.project.id, selected.value)
-    toast.add({ title: `Stopped the ${selected.value} app.`, color: 'neutral', icon: 'player-stop' })
+    toast.add({ title: `Stopped the ${env.value?.name ?? selected.value} app.`, color: 'neutral', icon: 'player-stop' })
     clearTimeout(appTimer)
     await loadApps()
   } catch (e) {
@@ -110,13 +118,15 @@ async function stopApp() {
   }
 }
 
-function info(kind: EnvironmentKind) { return environments.value.find(e => e.kind === kind) }
+function info(slug: EnvironmentSlug) { return environments.value.find(e => e.slug === slug) }
 const env = computed(() => info(selected.value))
-const plan = computed(() => selected.value === 'Development' ? undefined : plans.value[selected.value])
+const isDevelopment = computed(() => env.value ? env.value.order === 0 : selected.value === 'development')
+const plan = computed(() => isDevelopment.value ? undefined : plans.value[selected.value])
+const sourceName = computed(() => plan.value ? info(plan.value.source)?.name ?? plan.value.source : '')
 
-function status(kind: EnvironmentKind): { label: string; color: 'success' | 'warning' | 'neutral' } {
+function status(kind: EnvironmentSlug): { label: string; color: 'success' | 'warning' | 'neutral' } {
   if (!info(kind)?.appliedCommit) return { label: 'Not deployed', color: 'neutral' }
-  if (kind === 'Development') return { label: 'Current', color: 'success' }
+  if (info(kind)?.order === 0) return { label: 'Current', color: 'success' }
   const p = plans.value[kind]
   if (!p || p.upToDate) return { label: 'Up to date', color: 'success' }
   return { label: `${p.commits.length} commit${p.commits.length === 1 ? '' : 's'} behind`, color: 'warning' }
@@ -159,13 +169,13 @@ async function promoted() {
   <TSectionLayout title="Environments">
     <template #panel>
       <div class="t-panel-list">
-        <button v-for="kind in environmentKinds" :key="kind" type="button" :class="['t-panel-list-item', { active: kind === selected }]"
-          :aria-current="kind === selected || undefined" @click="select(kind)">
-          <TIcon :name="icons[kind]" class="t-panel-list-icon" />
-          <span class="text-truncate flex-fill">{{ kind }}</span>
-          <span v-if="apps[kind] && apps[kind]!.status !== 'Stopped'" :class="['status-dot', appDot[apps[kind]!.status]]"
-            :title="`App: ${apps[kind]!.status.toLowerCase()}`" />
-          <TBadge :color="status(kind).color" :label="status(kind).label" />
+        <button v-for="e in environments" :key="e.slug" type="button" :class="['t-panel-list-item', { active: e.slug === selected }]"
+          :aria-current="e.slug === selected || undefined" @click="select(e.slug)">
+          <TIcon :name="environmentIcon(e.slug)" class="t-panel-list-icon" />
+          <span class="text-truncate flex-fill">{{ e.name }}</span>
+          <span v-if="apps[e.slug] && apps[e.slug]!.status !== 'Stopped'" :class="['status-dot', appDot[apps[e.slug]!.status]]"
+            :title="`App: ${apps[e.slug]!.status.toLowerCase()}`" />
+          <TBadge :color="status(e.slug).color" :label="status(e.slug).label" />
         </button>
       </div>
     </template>
@@ -175,24 +185,24 @@ async function promoted() {
 
       <div class="d-flex flex-wrap align-items-start justify-content-between gap-3">
         <div class="d-flex align-items-center gap-3">
-          <span class="avatar bg-primary-lt"><TIcon :name="icons[selected]" /></span>
+          <span class="avatar bg-primary-lt"><TIcon :name="environmentIcon(selected)" /></span>
           <div>
             <div class="d-flex align-items-center gap-2">
-              <h2 class="mb-0">{{ selected }}</h2>
+              <h2 class="mb-0">{{ env?.name ?? selected }}</h2>
               <TBadge :color="status(selected).color" :label="status(selected).label" />
             </div>
-            <div class="text-secondary">{{ blurbs[selected] }}</div>
+            <div class="text-secondary">{{ blurb(selected) }}</div>
           </div>
         </div>
         <div class="d-flex flex-wrap gap-2">
-          <TTooltip v-if="selected === 'Development' && canBuild" text="Brings the Gears files and Ternary.Data up to date, builds, and migrates the database">
+          <TTooltip v-if="isDevelopment && canBuild" text="Brings the Gears files and Ternary.Data up to date, builds, and migrates the database">
             <TButton color="neutral" icon="database-cog" label="Update database" :disabled="!env?.configured" @click="updateDevelopment" />
           </TTooltip>
-          <TButton v-if="plan && canBuild" icon="rocket" :label="`Promote from ${plan.source}`" :disabled="!plan.commit || plan.upToDate" @click="promoteOpen = true" />
+          <TButton v-if="plan && canBuild" icon="rocket" :label="`Promote from ${sourceName}`" :disabled="!plan.commit || plan.upToDate" @click="promoteOpen = true" />
         </div>
       </div>
 
-      <BuildLog v-if="selected === 'Development' && updateRun" :key="updateRun" :project-id="project.id" :run-id="updateRun" @finished="load" />
+      <BuildLog v-if="isDevelopment && updateRun" :key="updateRun" :project-id="project.id" :run-id="updateRun" @finished="load" />
 
       <TCard class="mb-0">
         <template #header>
@@ -216,7 +226,7 @@ async function promoted() {
               <TCopyButton :text="appAddress" size="sm" variant="ghost" icon-only label="Copy the address" />
             </div>
             <div class="small text-secondary mt-1">
-              Add <code>api/{category}/{model}</code>, such as <code>api/online-shop/product</code>. Gears signs requests in as you:
+              Add <code>api/{project}/{model}</code>, such as <code>api/online-shop/product</code>. Gears signs requests in as you:
               Viewers can read, Editors and up can also write.
             </div>
           </div>
@@ -224,10 +234,10 @@ async function promoted() {
           <div>
             <template v-if="app?.commit && app.status !== 'Stopped'"><code>{{ app.commit.slice(0, 7) }}</code>
               <span v-if="app.started" class="ms-1 small text-secondary">since {{ formatDate(app.started) }}</span></template>
-            <span v-else class="text-secondary">{{ env?.appliedCommit ? 'Not running' : `Nothing deployed to ${selected} yet` }}</span>
+            <span v-else class="text-secondary">{{ env?.appliedCommit ? 'Not running' : `Nothing deployed to ${env?.name ?? selected} yet` }}</span>
           </div>
           <div class="text-secondary">Restarts</div>
-          <div class="text-secondary">{{ app?.wanted ? `On each new commit ${selected === 'Development' ? 'saved' : 'promoted'}, and when Gears restarts.` : 'Only when started.' }}</div>
+          <div class="text-secondary">{{ app?.wanted ? `On each new commit ${isDevelopment ? 'saved' : 'promoted'}, and when Gears restarts.` : 'Only when started.' }}</div>
         </div>
 
         <BuildLog v-if="appRun?.kind === selected" :key="appRun.id" class="mt-3" :project-id="project.id" :run-id="appRun.id" @finished="loadApps" />
@@ -273,9 +283,9 @@ async function promoted() {
         </div>
       </TCard>
 
-      <TCard v-if="plan" :title="`Waiting in ${plan.source}`" subtitle="What promoting would bring" flush class="mb-0">
-        <p v-if="!plan.commit" class="card-body text-secondary mb-0">{{ plan.source }} has nothing deployed yet.</p>
-        <p v-else-if="plan.upToDate" class="card-body text-secondary mb-0">{{ selected }} has everything {{ plan.source }} has.</p>
+      <TCard v-if="plan" :title="`Waiting in ${sourceName}`" subtitle="What promoting would bring" flush class="mb-0">
+        <p v-if="!plan.commit" class="card-body text-secondary mb-0">{{ sourceName }} has nothing deployed yet.</p>
+        <p v-else-if="plan.upToDate" class="card-body text-secondary mb-0">{{ env?.name ?? selected }} has everything {{ sourceName }} has.</p>
         <div v-else class="list-group list-group-flush">
           <div v-for="c in plan.commits" :key="c.commit" class="list-group-item d-flex align-items-center gap-3 py-2">
             <code class="small flex-shrink-0">{{ c.commit.slice(0, 7) }}</code>
@@ -285,7 +295,7 @@ async function promoted() {
         </div>
       </TCard>
 
-      <TCard v-if="canBuild" title="Output" :subtitle="`What the ${selected} app writes while it runs: requests, SQL warnings, errors.`"
+      <TCard v-if="canBuild" title="Output" :subtitle="`What the ${env?.name ?? selected} app writes while it runs: requests, SQL warnings, errors.`"
         class="mb-0 output">
         <AppLog :project-id="project.id" :kind="selected" />
       </TCard>

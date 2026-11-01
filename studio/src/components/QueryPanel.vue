@@ -5,13 +5,14 @@
 // query sits above the results, with a handle between them to resize; the results can also fill
 // the section.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import type { CodeCompletion, DropdownItem, PanelListItem, SelectItem, TabItem } from '@gears/ui'
-import { TCodeEditor } from '@gears/ui/code-editor'
+import type { CodeCompletion, DropdownItem, PanelListItem, SelectItem, TabItem } from '@ternarytech-io/gears-ui'
+import { TCodeEditor } from '@ternarytech-io/gears-ui/code-editor'
 import {
-  api, environmentKinds, errorText,
-  type EnvironmentKind, type FilterGroup, type QueryModel, type QueryResult, type QuerySchema, type SavedQuery, type Translation
+  api, errorText,
+  type EnvironmentSlug, type FilterGroup, type QueryModel, type QueryResult, type QuerySchema, type SavedQuery, type Translation
 } from '../api'
 import { completeFilter } from '../filters'
+import { environmentName, session } from '../session'
 import FilterGroupEditor from './FilterGroupEditor.vue'
 import QueryResults from './QueryResults.vue'
 
@@ -22,7 +23,8 @@ const modes: TabItem[] = [
   { label: 'Editor', value: 'editor', icon: 'code' }
 ]
 const mode = ref('builder')
-const environment = ref<EnvironmentKind>('Development')
+// The environment selected in the top bar; saved queries open in it.
+const environment = computed<EnvironmentSlug>(() => session.environment)
 const schema = ref<QuerySchema | null>(null)
 const sourceName = ref<string | undefined>()
 const columns = ref<string[]>([])
@@ -45,9 +47,8 @@ const dialectNames: Record<string, string> = {
 }
 const dialect = computed(() => dialectNames[schema.value?.dialect ?? ''] ?? schema.value?.dialect ?? '')
 const languageName = computed(() => schema.value?.language === 'json' ? 'JSON' : 'SQL')
-// Models, listed under their categories.
 const sourceItems = computed<SelectItem<string>[]>(() =>
-  (schema.value?.sources ?? []).map(s => ({ label: s.name, value: s.name, group: s.category })))
+  (schema.value?.sources ?? []).map(s => ({ label: s.name, value: s.name })))
 const fieldItems = computed(() => source.value?.fields.map(f => f.name) ?? [])
 const query = computed<QueryModel | null>(() => sourceName.value ? {
   source: sourceName.value,
@@ -61,14 +62,14 @@ const query = computed<QueryModel | null>(() => sourceName.value ? {
 
 // Suggestions for the editor: the models and fields (by name; stored names can differ after renames).
 const completions = computed<CodeCompletion[]>(() => [
-  ...(schema.value?.sources ?? []).map(s => ({ label: s.name, kind: 'table' as const, detail: s.category })),
+  ...(schema.value?.sources ?? []).map(s => ({ label: s.name, kind: 'table' as const, detail: 'model' })),
   ...(source.value?.fields ?? []).map(f => ({ label: f.name, kind: 'field' as const, detail: f.type })),
   ...(schema.value?.language === 'sql'
     ? ['SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'ORDER BY', 'GROUP BY', 'LIMIT', 'COUNT(*)'].map(k => ({ label: k, kind: 'keyword' as const }))
     : ['find', 'filter', 'projection', 'sort', 'limit', 'aggregate', 'pipeline', '$match', '$group'].map(k => ({ label: k, kind: 'keyword' as const })))
 ])
 
-// Testing and Production are queried with the model at their pinned commit.
+// Environments after Development are queried with the model at their applied commit.
 async function loadSchema() {
   error.value = ''
   try {
@@ -179,7 +180,6 @@ const saving = ref(false)
 const matching = computed(() => saved.value.filter(q => q.name.toLowerCase().includes(savedSearch.value.trim().toLowerCase())))
 const listItem = (q: SavedQuery): PanelListItem => ({
   value: q.id, label: q.name, icon: q.mode === 'Editor' ? 'code' : 'filter',
-  trailing: q.environment !== 'Development' ? q.environment.slice(0, 4) : undefined,
   title: q.shared && !q.mine ? `By ${q.ownerName}` : undefined
 })
 const privateQueries = computed(() => matching.value.filter(q => !q.shared).map(listItem))
@@ -213,10 +213,6 @@ async function openQuery(id: string) {
   queryName.value = q.name
   result.value = null
   page.value = 1
-  if (environment.value !== q.environment) {
-    environment.value = q.environment
-    await loadSchema()
-  }
   if (q.mode === 'Editor') {
     mode.value = 'editor'
     raw.value = q.definition
@@ -248,7 +244,6 @@ async function saveQuery(asNew = false, shared?: boolean) {
     name: queryName.value.trim() || 'Untitled query',
     shared: shared ?? current.value?.shared ?? false,
     mode: mode.value === 'editor' ? 'Editor' as const : 'Builder' as const,
-    environment: environment.value,
     definition: mode.value === 'editor' ? raw.value : JSON.stringify({ source: sourceName.value, columns: columns.value, filter: filter.value, sort: sort.value, take: pageSize.value })
   }
   try {
@@ -320,8 +315,7 @@ function addSort() {
           <TButton size="sm" color="neutral" variant="outline" icon="code" :disabled="!translation" :label="`Edit as ${languageName}`" class="flex-shrink-0" @click="editTranslation" />
           <TCopyButton size="sm" variant="outline" :text="translation?.text ?? ''" :disabled="!translation" label="Copy query" class="flex-shrink-0 me-2" />
         </template>
-        <TSelect v-model="environment" :items="environmentKinds" size="sm" style="width: 9rem" aria-label="Environment" />
-        <span class="d-none d-xl-inline text-nowrap">database<template v-if="schema"> · {{ dialect }}</template></span>
+        <span class="d-none d-xl-inline text-nowrap">{{ environmentName(environment) }} database<template v-if="schema"> · {{ dialect }}</template></span>
         <TFieldGroup size="sm">
           <TButton size="sm" color="neutral" icon="device-floppy" label="Save" :loading="saving" :disabled="!canSave" @click="saveQuery()" />
           <TDropdown :items="saveMenu" align="end">
@@ -333,8 +327,8 @@ function addSort() {
 
     <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0 flex-shrink-0" @close="error = ''" />
     <TAlert v-if="schema && !schema.sources.length" color="info" class="mb-0 flex-shrink-0"
-      :title="environment === 'Development' ? 'No models yet' : `Nothing in ${environment} yet`"
-      :description="environment === 'Development' ? 'Design and save a model on the Model tab, then query its data here.' : `Promote to ${environment} on the Environments tab, then query its data here.`" />
+      :title="environment === 'development' ? 'No models yet' : `Nothing in ${environmentName(environment)} yet`"
+      :description="environment === 'development' ? 'Design and save a model in the Model Builder, then query its data here.' : `Promote to ${environmentName(environment)} from the Environment's Overview, then query its data here.`" />
 
     <QueryResults v-if="schema?.sources.length && maximized" v-model:maximized="maximized" :result="result" :paged="mode === 'builder'"
       :page="page" :page-size="pageSize" @update:page="setPage" />
@@ -393,8 +387,8 @@ function addSort() {
                 Ctrl+Enter runs it.
               </span>
               <div class="d-flex align-items-center gap-3">
-                <TSwitch v-if="schema.canWrite && environment === 'Development'" v-model="allowWrites" label="Allow changes" class="mb-0" />
-                <span v-else-if="environment !== 'Development'" class="small text-secondary">Read-only. {{ environment }} changes through its app.</span>
+                <TSwitch v-if="schema.canWrite && environment === 'development'" v-model="allowWrites" label="Allow changes" class="mb-0" />
+                <span v-else-if="environment !== 'development'" class="small text-secondary">Read-only. {{ environmentName(environment) }} changes through its app.</span>
                 <span v-else class="small text-secondary">Read-only. Only project owners can change data.</span>
                 <TButton size="sm" icon="player-play" label="Run" :loading="busy" :disabled="!raw.trim()" @click="runRaw" />
               </div>

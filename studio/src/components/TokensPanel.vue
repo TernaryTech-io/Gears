@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import type { TableColumn } from '@gears/ui'
+import type { TableColumn } from '@ternarytech-io/gears-ui'
 import { api, errorText, formatDate, type Token } from '../api'
 import { session } from '../session'
 

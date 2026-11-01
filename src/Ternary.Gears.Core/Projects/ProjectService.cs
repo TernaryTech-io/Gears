@@ -64,6 +64,8 @@ public sealed class ProjectService(
             Provider = provider
         });
         db.Insert(new ProjectMember { ProjectId = project.Id, UserId = creator.Id, Role = ProjectRole.Owner });
+        // A new project starts with Development; others are added as the project needs them.
+        environments.CreateDevelopment(project);
         return project;
     }
 

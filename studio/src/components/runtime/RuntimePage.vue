@@ -3,7 +3,7 @@
 // a table of related records (by the link's foreign key) or the selected record itself (Id) in a
 // detail view or an edit form. A form without a master adds records.
 import { computed, ref, watch } from 'vue'
-import { useToast } from '@gears/ui'
+import { useToast } from '@ternarytech-io/gears-ui'
 import { appData, errorText, type AppRecord, type PageItem, type PageView, type ViewDefinition } from '../../api'
 import { canWrite, jsonName, type RuntimeContext } from '../../runtime'
 import RuntimeDetail from './RuntimeDetail.vue'

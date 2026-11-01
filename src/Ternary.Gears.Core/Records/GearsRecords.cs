@@ -143,18 +143,25 @@ public class GearsProject : RecordBase, IGearsRecord
     public DataSourceProvider Provider { get; set; } = DataSourceProvider.PgSql;
 }
 
-/// <summary>A project's environment.</summary>
-public enum EnvironmentKind
+/// <summary>
+/// The three fixed environments projects had before environments were named (2026-11-01). Only
+/// <see cref="ProjectEnvironment"/> and <see cref="SavedQuery"/> rows written before then use it.
+/// </summary>
+public enum LegacyEnvironmentKind
 {
     /// <summary>Where Studio edits and pushes land.</summary>
     Development,
-    /// <summary>Promoted from Development (Phase 6).</summary>
+    /// <summary>Promoted from Development.</summary>
     Testing,
-    /// <summary>Promoted from Testing (Phase 6).</summary>
+    /// <summary>Promoted from Testing.</summary>
     Production
 }
 
-/// <summary>One environment of a project: its database and the commit applied to it.</summary>
+/// <summary>
+/// One of the three fixed environments of a project, from before environments were named: its
+/// database and the commit applied to it. Read once, to make a project's <see cref="GearsEnvironment"/>
+/// rows (the Gears database can add tables but not yet columns); not written since.
+/// </summary>
 [DbTable("gears_environments")]
 public class ProjectEnvironment : RecordBase, IGearsRecord
 {
@@ -162,7 +169,7 @@ public class ProjectEnvironment : RecordBase, IGearsRecord
     public Key ProjectId { get; set; } = Key.NewKey();
 
     /// <summary>Which environment.</summary>
-    public EnvironmentKind Kind { get; set; }
+    public LegacyEnvironmentKind Kind { get; set; }
 
     /// <summary>The database connection string, protected (see <c>ISecretProtector</c>). Empty until configured.</summary>
     public string? ProtectedConnectionString { get; set; }
@@ -172,6 +179,98 @@ public class ProjectEnvironment : RecordBase, IGearsRecord
 
     /// <summary>When the database was last updated.</summary>
     public DateTime? AppliedAt { get; set; }
+}
+
+/// <summary>
+/// One of a project's environments (up to five): its name, its place in the promote order, its
+/// database and the commit applied to it. Development comes first (order 0), and Studio saves
+/// and pushes land there; each other environment is promoted from the one before it.
+/// </summary>
+[DbTable("gears_project_environments")]
+public class GearsEnvironment : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>How addresses and folders name it: <c>development</c>, <c>staging</c>. Fixed once made.</summary>
+    public string Slug { get; set; } = string.Empty;
+
+    /// <summary>Its name, such as Staging.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>What it's for.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>Its place in the promote order; Development is 0.</summary>
+    public int Order { get; set; }
+
+    /// <summary>The database connection string, protected (see <c>ISecretProtector</c>). Empty until configured.</summary>
+    public string? ProtectedConnectionString { get; set; }
+
+    /// <summary>The commit whose migrations were last applied to this database.</summary>
+    public string? AppliedCommit { get; set; }
+
+    /// <summary>When the database was last updated.</summary>
+    public DateTime? AppliedAt { get; set; }
+}
+
+/// <summary>
+/// Which environment of a project: its slug (<c>development</c>, <c>staging</c>). Written as the
+/// slug in JSON, addresses and folder names.
+/// </summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(EnvironmentSlugConverter))]
+public readonly record struct EnvironmentSlug
+{
+    /// <summary>Every project's first environment, where Studio saves and pushes land.</summary>
+    public static readonly EnvironmentSlug Development = new("development");
+
+    /// <summary>A slug: lower-case letters, digits and dashes.</summary>
+    /// <exception cref="ArgumentException">It isn't one.</exception>
+    public EnvironmentSlug(string value)
+    {
+        if (!IsValid(value))
+            throw new ArgumentException($"'{value}' isn't an environment slug.", nameof(value));
+        Value = value;
+    }
+
+    /// <summary>The slug.</summary>
+    public string Value { get; }
+
+    /// <summary>Whether this is Development.</summary>
+    public bool IsDevelopment => Value == Development.Value;
+
+    /// <summary>Lower-case letters, digits and dashes, starting with a letter, at most 40 long.</summary>
+    public static bool IsValid(string? value)
+        => value is { Length: > 0 and <= 40 } && char.IsAsciiLetterLower(value[0]) && value.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-');
+
+    /// <summary>The slug for a name, such as Staging → staging, "User Acceptance" → user-acceptance.</summary>
+    public static string FromName(string name)
+    {
+        var slug = System.Text.RegularExpressions.Regex.Replace(name.Trim().ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+        if (slug.Length > 40)
+            slug = slug[..40].TrimEnd('-');
+        return slug.Length > 0 && char.IsAsciiLetterLower(slug[0]) ? slug : $"env-{slug}".TrimEnd('-');
+    }
+
+    /// <summary>Reads a slug from an address or query string, in any case (Testing → testing).</summary>
+    public static bool TryParse(string? value, out EnvironmentSlug slug)
+    {
+        var lower = value?.Trim().ToLowerInvariant();
+        slug = IsValid(lower) ? new EnvironmentSlug(lower!) : default;
+        return IsValid(lower);
+    }
+
+    public override string ToString() => Value;
+}
+
+/// <summary>Writes an <see cref="EnvironmentSlug"/> as its slug, and reads one case-insensitively.</summary>
+public sealed class EnvironmentSlugConverter : System.Text.Json.Serialization.JsonConverter<EnvironmentSlug>
+{
+    public override EnvironmentSlug Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options)
+        => new((reader.GetString() ?? string.Empty).ToLowerInvariant());
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, EnvironmentSlug value, System.Text.Json.JsonSerializerOptions options)
+        => writer.WriteStringValue(value.Value);
 }
 
 /// <summary>The spec at one commit: a cache of <c>.gears/model.json</c>, which stays the source of truth.</summary>
@@ -293,8 +392,11 @@ public class SavedQuery : RecordBase, IGearsRecord
     /// <summary>The builder or the editor.</summary>
     public SavedQueryMode Mode { get; set; }
 
-    /// <summary>The environment it was written against.</summary>
-    public EnvironmentKind Environment { get; set; }
+    /// <summary>
+    /// Not used: saved queries open in the environment selected in the Studio. Kept so rows
+    /// written before environments were named still read.
+    /// </summary>
+    public LegacyEnvironmentKind Environment { get; set; }
 
     /// <summary>The query: builder JSON or editor text (see <see cref="Mode"/>).</summary>
     public string Definition { get; set; } = string.Empty;

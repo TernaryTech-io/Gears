@@ -3,7 +3,7 @@
 // (which becomes the first admin) or an offline license file.
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { StepItem, TabItem } from '@gears/ui'
+import type { StepItem, TabItem } from '@ternarytech-io/gears-ui'
 import { api, errorText, type Device, type Poll } from '../api'
 import AuthCard from '../components/AuthCard.vue'
 import DeviceSignIn from '../components/DeviceSignIn.vue'

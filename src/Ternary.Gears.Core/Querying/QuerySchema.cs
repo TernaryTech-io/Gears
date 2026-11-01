@@ -4,10 +4,9 @@ using Ternary.Gears.Modeling;
 
 namespace Ternary.Gears.Querying;
 
-/// <summary>A queryable model and the category it's in.</summary>
-/// <param name="Category">The category's name.</param>
+/// <summary>A queryable model.</summary>
 /// <param name="Source">The model as a query source.</param>
-public sealed record QuerySourceInfo(string Category, QuerySource Source);
+public sealed record QuerySourceInfo(QuerySource Source);
 
 /// <summary>Turns a project's model into query sources, with the names and types Ternary.Data stores.</summary>
 public static class QuerySchema
@@ -20,10 +19,9 @@ public static class QuerySchema
     {
         // Document databases keep the key in _id.
         var idName = provider is DataSourceProvider.MongoDb or DataSourceProvider.LiteDb ? "_id" : "Id";
-        return [.. from category in document.Categories
-                   from record in category.Models
+        return [.. from record in document.Models
                    where record.Name.Length > 0
-                   select new QuerySourceInfo(category.Name, new QuerySource(record.Name, record.StoredName ?? record.Name,
+                   select new QuerySourceInfo(new QuerySource(record.Name, record.StoredName ?? record.Name,
                    [
                        new QueryField("Id", idName, QueryFieldType.Key, Nullable: false),
                        .. record.Properties.Where(p => p.Name.Length > 0)

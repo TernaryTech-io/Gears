@@ -21,7 +21,7 @@ public class RelationShapesTests
 
     private static object Model(string name, object[] properties, object[] relations) => new { name, properties, relations };
 
-    private static object Document(params object[] models) => new { categories = new[] { new { name = "Shop", models } } };
+    private static object Document(params object[] models) => new { models };
 
     [Fact]
     public async Task Offered_relation_shapes_build_and_migrate()
@@ -55,7 +55,7 @@ public class RelationShapesTests
         await SaveModelAsync(owner, id, document);
 
         var model = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"));
-        var relations = model.GetProperty("document").GetProperty("categories")[0].GetProperty("models").EnumerateArray()
+        var relations = model.GetProperty("document").GetProperty("models").EnumerateArray()
             .SelectMany(m => m.GetProperty("relations").EnumerateArray().Select(r => $"{m.GetProperty("name").GetString()}.{r.GetProperty("name").GetString()}"))
             .Order().ToList();
         Assert.Equal(["Course.Students", "Customer.Orders", "Note.Author", "Note.Mentions", "Order.Customer", "Order.Lines", "OrderLine.Order", "Student.Courses"], relations);

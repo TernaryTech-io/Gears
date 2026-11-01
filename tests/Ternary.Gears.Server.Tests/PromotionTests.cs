@@ -26,17 +26,18 @@ public class PromotionTests
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
         var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        await AddEnvironmentsAsync(owner, id, "Testing", "Production");
         await SaveModelAsync(owner, id, new
         {
-            categories = new[] { new { name = "Online Shop", models = new[] { new
+            models = new[] { new
             {
                 name = "Product", relations = Array.Empty<object>(),
                 properties = new object[] { new { name = "Name", type = "String", nullable = false, required = true, maxLength = 200 } }
-            } } } }
+            } }
         });
 
         var environments = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments"));
-        Assert.Equal(["Development", "Testing", "Production"], environments.EnumerateArray().Select(e => e.GetProperty("kind").GetString()));
+        Assert.Equal(["Development", "Testing", "Production"], environments.EnumerateArray().Select(e => e.GetProperty("name").GetString()));
         var development = environments[0].GetProperty("appliedCommit").GetString();
         Assert.NotNull(development);
 
@@ -58,7 +59,7 @@ public class PromotionTests
         Assert.Equal(development, testing.GetProperty("appliedCommit").GetString());
 
         // A row added to Testing's database doesn't show in Development.
-        var testingConnection = Connection(app, id, EnvironmentKind.Testing);
+        var testingConnection = Connection(app, id, new EnvironmentSlug("testing"));
         await using (var connection = new SqliteConnection(testingConnection))
         {
             await connection.OpenAsync();
@@ -81,7 +82,7 @@ public class PromotionTests
         // A model change: Development moves ahead, and Testing gets it as a migration that keeps its rows.
         var model = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"));
         var document = JsonNode.Parse(model.GetProperty("document").GetRawText())!;
-        document["categories"]![0]!["models"]![0]!["properties"]!.AsArray()
+        document["models"]![0]!["properties"]!.AsArray()
             .Add(new JsonObject { ["name"] = "Color", ["type"] = "String", ["nullable"] = true });
         await SaveModelAsync(owner, id, JsonDocument.Parse(document.ToJsonString()).RootElement);
         plan = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/testing/promotion"));
@@ -112,7 +113,7 @@ public class PromotionTests
     private static async Task PromoteAsync(HttpClient client, string id, string environment, string commit)
         => await RunSucceedsAsync(client, id, await Ok<JsonElement>(await client.PostAsJsonAsync($"/api/projects/{id}/environments/{environment}/promotion", new { commit, confirmed = true }, Json)));
 
-    private static string Connection(GearsApp app, string id, EnvironmentKind kind)
+    private static string Connection(GearsApp app, string id, EnvironmentSlug kind)
     {
         using var scope = app.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<Ternary.Data.IDataSourceProvider<IGearsRecord, Ternary.Data.Key>>();

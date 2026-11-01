@@ -9,7 +9,7 @@ using Yarp.ReverseProxy.Forwarder;
 namespace Ternary.Gears.Server.Endpoints;
 
 /// <summary>An environment's app, with where to reach it.</summary>
-public sealed record AppDto(EnvironmentKind Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message, bool Wanted, string Address)
+public sealed record AppDto(EnvironmentSlug Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message, bool Wanted, string Address)
 {
     public static AppDto From(string projectId, AppInfo info, bool wanted)
         => new(info.Kind, info.Status, info.Commit, info.Started, info.Message, wanted, $"/apps/{projectId}/{info.Kind.ToString().ToLowerInvariant()}/");
@@ -59,8 +59,8 @@ internal static class HostingEndpoints
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
         => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum);
 
-    internal static EnvironmentKind Kind(string kind)
-        => Enum.TryParse<EnvironmentKind>(kind, ignoreCase: true, out var value) && Enum.IsDefined(value)
+    internal static EnvironmentSlug Kind(string kind)
+        => EnvironmentSlug.TryParse(kind, out var value)
             ? value
             : throw new GearsException(GearsError.NotFound, $"No environment {kind}.");
 }

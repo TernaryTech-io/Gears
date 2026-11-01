@@ -185,7 +185,7 @@ public static partial class ViewRules
     /// <summary>The model's names for views: properties, relations, foreign keys.</summary>
     private sealed class Schema(ModelDocument document, DataSourceProvider provider)
     {
-        private readonly Dictionary<string, RecordModel> _models = document.Categories.SelectMany(c => c.Models)
+        private readonly Dictionary<string, RecordModel> _models = document.Models
             .GroupBy(m => m.Name).ToDictionary(g => g.Key, g => g.First());
         private readonly IReadOnlyList<QuerySourceInfo> _sources = QuerySchema.Build(document, provider);
 
@@ -238,7 +238,7 @@ public static partial class ViewRules
             Model = model.Name,
             Sections = [new ViewSection { Columns = fields.Count > 4 ? 2 : 1, Fields = [.. fields.Select(f => new ViewField { Field = f })] }]
         };
-        var targets = document.Categories.SelectMany(c => c.Models).ToDictionary(m => m.Name);
+        var targets = document.Models.ToDictionary(m => m.Name);
         var detail = new DetailView
         {
             Name = $"{model.Name} detail",

@@ -93,6 +93,13 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
         return (await response.Content.ReadFromJsonAsync<T>(Json))!;
     }
 
+    /// <summary>Adds environments to a project, after Development in that order (a new project has only Development).</summary>
+    public static async Task AddEnvironmentsAsync(HttpClient owner, string projectId, params string[] names)
+    {
+        foreach (var name in names)
+            await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{projectId}/environments", new { name }, Json));
+    }
+
     /// <summary>Saves a model document (confirming risky changes) and waits for its build run to succeed.</summary>
     public static async Task SaveModelAsync(HttpClient client, string projectId, object document)
     {

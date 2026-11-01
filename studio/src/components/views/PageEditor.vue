@@ -3,8 +3,8 @@
 // follow a table above it (master-detail): by a foreign key that points to the table's model, or
 // by Id to show the selected record itself.
 import { computed } from 'vue'
-import type { AdvancedSelectItem } from '@gears/ui'
-import TAdvancedSelect from '@gears/ui/components/TAdvancedSelect.vue'
+import type { AdvancedSelectItem } from '@ternarytech-io/gears-ui'
+import TAdvancedSelect from '@ternarytech-io/gears-ui/components/TAdvancedSelect.vue'
 import type { PageItem, PageView, RuntimeModel, ViewDefinition } from '../../api'
 import { kindIcon, pageIcon, pageIcons } from '../../viewIcons'
 

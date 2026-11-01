@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useToast } from '@gears/ui'
+import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, formatDate } from '../api'
 import StudioPage from '../components/StudioPage.vue'
 import { loadLicense, session } from '../session'

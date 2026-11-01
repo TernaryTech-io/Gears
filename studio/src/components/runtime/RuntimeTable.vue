@@ -5,7 +5,7 @@
 // limits it to the master's selected record (and new records get that key), and `selectable`
 // makes it drive the views below.
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
-import { useToast } from '@gears/ui'
+import { useToast } from '@ternarytech-io/gears-ui'
 import { appData, errorText, type AppRecord, type DetailView, type FilterGroup, type FormView, type TableView } from '../../api'
 import { canWrite, fieldInfo, formatValue, humanize, jsonName, rawValue, recordLabel, type FieldInfo, type RuntimeContext } from '../../runtime'
 import RuntimeForm from './RuntimeForm.vue'

@@ -2,7 +2,7 @@
 // Creating a project, as a wizard: details, database, review.
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import type { StepItem } from '@gears/ui'
+import type { StepItem } from '@ternarytech-io/gears-ui'
 import { api, errorText, type Provider, type ProviderInfo } from '../api'
 import StudioPage from '../components/StudioPage.vue'
 import { loadLicense } from '../session'

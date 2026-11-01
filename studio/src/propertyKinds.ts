@@ -2,7 +2,7 @@
 // kind the choices under it. Kinds are a view of the model document: Number is Int, Long, Double or
 // Decimal; Long Text is unlimited text with a format; Array is a list of values; Has one and Has
 // many are relations.
-import type { AdvancedSelectItem, SelectItem } from '@gears/ui'
+import type { AdvancedSelectItem, SelectItem } from '@ternarytech-io/gears-ui'
 import type { PropertyModel, PropertyType, TextFormat } from './api'
 
 export type ValueKind = 'Text' | 'Number' | 'Date' | 'Boolean' | 'Identifier' | 'Array' | 'LongText'

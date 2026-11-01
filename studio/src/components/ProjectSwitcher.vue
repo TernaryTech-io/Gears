@@ -3,7 +3,7 @@
 // all projects and a new one.
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import type { DropdownItem } from '@gears/ui'
+import type { DropdownItem } from '@ternarytech-io/gears-ui'
 import { api, type Project } from '../api'
 import { session } from '../session'
 

@@ -26,11 +26,11 @@ public class ModelPipelineTests
         var models = host.Services.GetRequiredService<ModelService>();
         var queue = host.Services.GetRequiredService<BuildQueue>();
         var workspace = host.Services.GetRequiredService<ProjectWorkspace>();
-        var connection = host.Services.GetRequiredService<EnvironmentService>().ConnectionString(project, EnvironmentKind.Development)!;
+        var connection = host.Services.GetRequiredService<EnvironmentService>().ConnectionString(project, EnvironmentSlug.Development)!;
         var token = TestContext.Current.CancellationToken;
 
         // 1. First save: the repository is created, built, migrated and committed.
-        Assert.Empty((await models.ReadAsync(project, token)).Document.Categories);
+        Assert.Empty((await models.ReadAsync(project, token)).Document.Models);
         var first = await models.SaveAsync(project, admin, ModelMapperTests.Shop(), confirmed: false, "Create the shop", token);
         var run = await queue.WaitAsync(Assert.IsType<BuildRun>(first.Run));
         Assert.True(run.Status == BuildStatus.Succeeded, run.Log);
@@ -40,7 +40,7 @@ public class ModelPipelineTests
         // 2. A rename and a nullable property: safe, so no confirmation; the data stays.
         var document = (await models.ReadAsync(project, token)).Document;
         Assert.Equal(run.Commit, document.BaseCommit);
-        var product = document.Categories[0].Models.Single(m => m.Name == "Product");
+        var product = document.Models.Single(m => m.Name == "Product");
         product.Properties.Single(p => p.Name == "Name").Name = "Title";
         product.Properties.Add(new PropertyModel { Name = "Notes", Type = PropertyType.String, Nullable = true });
         var second = await models.SaveAsync(project, admin, document, confirmed: false, null, token);
@@ -53,7 +53,7 @@ public class ModelPipelineTests
 
         // 3. Dropping a property is destructive: refused until confirmed.
         document = (await models.ReadAsync(project, token)).Document;
-        document.Categories[0].Models.Single(m => m.Name == "Product").Properties.RemoveAll(p => p.Name == "Status");
+        document.Models.Single(m => m.Name == "Product").Properties.RemoveAll(p => p.Name == "Status");
         var unconfirmed = await models.SaveAsync(project, admin, document, confirmed: false, null, token);
         Assert.True(unconfirmed.NeedsConfirmation);
         Assert.Null(unconfirmed.Run);

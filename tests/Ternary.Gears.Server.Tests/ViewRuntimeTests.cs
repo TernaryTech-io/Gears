@@ -26,9 +26,10 @@ public class ViewRuntimeTests
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
         var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        await AddEnvironmentsAsync(owner, id, "Testing", "Production");
         await SaveModelAsync(owner, id, new
         {
-            categories = new[] { new { name = "Sales", models = new object[]
+            models = new object[]
             {
                 new
                 {
@@ -40,7 +41,7 @@ public class ViewRuntimeTests
                     name = "OrderLine", properties = new object[] { Text("Product", required: true), new { name = "Quantity", type = "Int", nullable = false } },
                     relations = new[] { new { name = "Order", kind = "HasOne", target = "Order", inverseProperty = "Lines" } }
                 }
-            } } }
+            }
         });
         var editor = await MemberAsync(app, owner, id, "editor@example.com", "Editor");
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
@@ -109,7 +110,7 @@ public class ViewRuntimeTests
         var lineModel = runtime.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "OrderLine");
         var orders = runtime.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "Order").GetProperty("route").GetString();
         var lines = lineModel.GetProperty("route").GetString();
-        Assert.Equal("api/sales/order-line", lines);
+        Assert.Equal("api/shop/order-line", lines);
         Assert.Equal("OrderId", lineModel.GetProperty("relations")[0].GetProperty("foreignKey").GetString());
 
         // The Editor creates an order and a line through the Testing app.

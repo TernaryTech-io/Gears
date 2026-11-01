@@ -1,0 +1,273 @@
+<script setup lang="ts">
+// The App Builder's Navigation Builder: the Application's pages as its menu, a tree of pages and
+// sub-pages (one level) to reorder and nest by dragging or from each row's menu; the selected
+// page's place in the menu, whether it's shown, and who can open it. New pages are made in the
+// Page Builder. Changes are a draft until saved: the menu is committed to Development with the
+// project's files (.gears/navigation.json), and promoted.
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useToast, type DropdownItem, type SelectItem } from '@ternarytech-io/gears-ui'
+import TSortableTree from '@ternarytech-io/gears-ui/components/TSortableTree.vue'
+import { api, errorText, type PageView, type Project } from '../api'
+import { arrange, byPageOrder, type AppNavigation, type MenuNode } from '../appNavigation'
+import { pageIcon } from '../viewIcons'
+
+const props = defineProps<{ project: Project }>()
+const router = useRouter()
+const toast = useToast()
+
+const pages = ref<PageView[]>([])
+const loaded = ref(false)
+const error = ref('')
+const nav = ref<AppNavigation>({ menu: [], hidden: [], access: {} })
+const saved = ref('')
+const busy = ref(false)
+const selected = ref<string | null>(null)
+const canEdit = computed(() => ['Builder', 'Developer', 'Owner'].includes(props.project.role))
+const dirty = computed(() => loaded.value && JSON.stringify(nav.value) !== saved.value)
+
+/** Takes the saved menu, arranged for the pages there are now (new pages go last). */
+function apply(navigation: AppNavigation) {
+  const names = new Set(pages.value.map(p => p.name))
+  nav.value = {
+    menu: arrange(pages.value, navigation.menu),
+    hidden: navigation.hidden.filter(n => names.has(n)),
+    access: Object.fromEntries(Object.entries(navigation.access).filter(([n]) => names.has(n)))
+  }
+  saved.value = JSON.stringify(nav.value)
+}
+
+async function load() {
+  error.value = ''
+  try {
+    const [set, settings] = await Promise.all([api.views(props.project.id), api.appBuilder(props.project.id)])
+    pages.value = set.views.filter((v): v is PageView => v.kind === 'page')
+    apply(settings.navigation)
+    selected.value ??= nav.value.menu[0]?.name ?? null
+  } catch (e) {
+    error.value = errorText(e, 'The pages could not be loaded.')
+  } finally {
+    loaded.value = true
+  }
+}
+onMounted(load)
+
+async function save() {
+  busy.value = true
+  error.value = ''
+  try {
+    apply((await api.saveNavigation(props.project.id, nav.value)).navigation)
+    toast.add({ title: 'Menu saved.', description: 'Committed to Development.', color: 'success', icon: 'check' })
+  } catch (e) {
+    error.value = errorText(e, 'The menu could not be saved.')
+  } finally {
+    busy.value = false
+  }
+}
+function discard() {
+  nav.value = JSON.parse(saved.value)
+}
+
+const pageOf = (name: string) => pages.value.find(p => p.name === name)
+const titleOf = (name: string) => pageOf(name)?.title || name
+const hidden = (name: string) => nav.value.hidden.includes(name)
+const limited = (name: string) => (nav.value.access[name]?.length ?? 0) > 0
+
+// Where a page is: its list (top level or its parent's sub-pages), its place in it, and its parent.
+function locate(name: string): { list: MenuNode[]; index: number; parent: MenuNode | null } | null {
+  for (const [index, node] of nav.value.menu.entries()) {
+    if (node.name === name) return { list: nav.value.menu, index, parent: null }
+    const child = node.children.findIndex(c => c.name === name)
+    if (child >= 0) return { list: node.children, index: child, parent: node }
+  }
+  return null
+}
+const node = (name: string) => { const at = locate(name); return at ? at.list[at.index] : null }
+
+function moveBy(name: string, step: -1 | 1) {
+  const at = locate(name)
+  if (!at) return
+  const to = at.index + step
+  if (to < 0 || to >= at.list.length) return
+  at.list.splice(to, 0, ...at.list.splice(at.index, 1))
+}
+/** Makes a top-level page a sub-page of the page above it (it can't have sub-pages of its own). */
+function indent(name: string) {
+  const at = locate(name)
+  if (!at || at.parent || at.index === 0 || at.list[at.index].children.length) return
+  const [moved] = at.list.splice(at.index, 1)
+  at.list[at.index - 1].children.push(moved)
+}
+/** Moves a sub-page up to the top level, just after its parent. */
+function outdent(name: string) {
+  const at = locate(name)
+  if (!at?.parent) return
+  const [moved] = at.list.splice(at.index, 1)
+  nav.value.menu.splice(nav.value.menu.indexOf(at.parent) + 1, 0, moved)
+}
+function setParent(name: string, parent: string | null) {
+  const at = locate(name)
+  if (!at || (at.parent?.name ?? null) === parent) return
+  const [moved] = at.list.splice(at.index, 1)
+  if (parent) node(parent)?.children.push(moved)
+  else nav.value.menu.push(moved)
+}
+function toggleHidden(name: string) {
+  nav.value.hidden = hidden(name) ? nav.value.hidden.filter(n => n !== name) : [...nav.value.hidden, name]
+}
+
+function rowMenu(item: MenuNode, depth: number): DropdownItem[][] {
+  const at = locate(item.name)!
+  return [
+    [{ label: 'Open in the Page Builder', icon: 'layout-dashboard', onSelect: () => editPage(item.name) }],
+    [
+      { label: 'Move up', icon: 'arrow-up', disabled: at.index === 0, onSelect: () => moveBy(item.name, -1) },
+      { label: 'Move down', icon: 'arrow-down', disabled: at.index === at.list.length - 1, onSelect: () => moveBy(item.name, 1) },
+      depth === 1
+        ? { label: 'Make a sub-page of the page above', icon: 'indent-increase', disabled: at.index === 0 || item.children.length > 0, onSelect: () => indent(item.name) }
+        : { label: 'Move to the top level', icon: 'indent-decrease', onSelect: () => outdent(item.name) }
+    ],
+    [{ label: hidden(item.name) ? 'Show in the menu' : 'Hide from the menu', icon: hidden(item.name) ? 'eye' : 'eye-off', onSelect: () => toggleHidden(item.name) }]
+  ]
+}
+
+function editPage(name: string) {
+  router.push({ path: `/projects/${props.project.id}/pages`, query: { view: name } })
+}
+function newPage() {
+  router.push({ path: `/projects/${props.project.id}/pages`, query: { new: 'page' } })
+}
+function reset() {
+  if (!confirm("Put the menu back in the pages' own order, with no sub-pages? Hidden pages are shown again. Nothing changes until you save.")) return
+  nav.value = { menu: byPageOrder(pages.value), hidden: [], access: {} }
+}
+
+// The selected page's settings.
+const current = computed(() => selected.value ? locate(selected.value) : null)
+const currentPage = computed(() => selected.value ? pageOf(selected.value) : undefined)
+const parentItems = computed<SelectItem<string>[]>(() => [
+  { label: 'Top level', value: '' },
+  ...nav.value.menu.filter(n => n.name !== selected.value).map(n => ({ label: titleOf(n.name), value: n.name }))
+])
+const accessItems = [
+  { label: 'Everyone who can use the Application', value: 'everyone' },
+  { label: 'Only some groups', value: 'groups', description: 'Groups come with the security screens.', disabled: true }
+]
+const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n => pageOf(n)).length)
+</script>
+
+<template>
+  <Teleport defer to="#project-actions">
+    <template v-if="canEdit && loaded && pages.length">
+      <span class="small text-secondary text-nowrap">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
+      <TButton color="neutral" icon="arrow-back-up" label="Discard" :disabled="!dirty || busy" @click="discard" />
+      <TButton icon="device-floppy" label="Save" :loading="busy" :disabled="!dirty" @click="save" />
+    </template>
+  </Teleport>
+
+  <div class="navigation-builder">
+    <section class="card mb-0 menu">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">Navigation Builder</h3>
+          <div class="small text-secondary">The Application's menu: drag pages to order them, or onto another page to make a sub-page.</div>
+        </div>
+        <div class="card-actions btn-list">
+          <TButton size="sm" color="neutral" variant="ghost" icon="restore" label="Reset" :disabled="!canEdit || !pages.length" @click="reset" />
+          <TButton size="sm" icon="plus" label="New page" :disabled="!canEdit" @click="newPage" />
+        </div>
+      </div>
+      <div class="card-body menu-body">
+        <TAlert v-if="error" color="error" :title="error" class="mb-3" />
+        <TEmpty v-if="loaded && !pages.length" icon="sitemap" title="No pages yet"
+          description="Pages make up the Application's menu. Make one in the Page Builder, or save a model to get a page for it.">
+          <TButton icon="plus" label="New page" :disabled="!canEdit" @click="newPage" />
+        </TEmpty>
+        <template v-else-if="pages.length">
+          <div class="small text-secondary mb-2">{{ shownCount }} of {{ pages.length }} pages in the menu</div>
+          <TSortableTree v-model="nav.menu" item-key="name" :max-depth="2" handle :disabled="!canEdit">
+            <template #item="{ item, depth }">
+              <div :class="['menu-row', { active: selected === item.name, muted: hidden(item.name) }]" @click="selected = item.name">
+                <TIcon name="grip-vertical" :class="['text-secondary', { 'sortable-handle': canEdit }]" :aria-label="canEdit ? 'Drag to move' : undefined" />
+                <TIcon :name="pageIcon(pageOf(item.name)?.icon)" class="text-secondary" />
+                <div class="min-w-0 flex-fill">
+                  <div class="text-truncate fw-medium">{{ titleOf(item.name) }}</div>
+                  <div v-if="titleOf(item.name) !== item.name" class="text-truncate small text-secondary">{{ item.name }}</div>
+                </div>
+                <TBadge v-if="depth === 1 && item.children.length" color="neutral" :label="`${item.children.length} sub-page${item.children.length === 1 ? '' : 's'}`" />
+                <TBadge v-if="hidden(item.name)" color="neutral" icon="eye-off" label="Hidden" />
+                <TBadge v-if="limited(item.name)" color="warning" icon="lock" label="Groups" />
+                <TDropdown :items="rowMenu(item, depth)" align="end">
+                  <TButton size="sm" color="neutral" variant="ghost" square icon="dots" :aria-label="`Actions for ${titleOf(item.name)}`" :disabled="!canEdit" @click.stop />
+                </TDropdown>
+              </div>
+            </template>
+          </TSortableTree>
+        </template>
+      </div>
+    </section>
+
+    <aside class="card mb-0 inspector">
+      <template v-if="selected && current">
+        <div class="card-header">
+          <div class="d-flex align-items-center gap-2 min-w-0">
+            <TIcon :name="pageIcon(currentPage?.icon)" class="text-secondary" />
+            <h3 class="card-title text-truncate">{{ titleOf(selected) }}</h3>
+          </div>
+        </div>
+        <div class="card-body vstack gap-3">
+          <TFormField label="Place in the menu" :description="current.list[current.index].children.length ? 'A page with sub-pages stays at the top level.' : 'Top level, or a sub-page of another page.'">
+            <TSelect :model-value="current.parent?.name ?? ''" :items="parentItems" :disabled="!canEdit || current.list[current.index].children.length > 0"
+              @update:model-value="v => setParent(selected!, (v as string) || null)" />
+          </TFormField>
+          <TSwitch :model-value="!hidden(selected)" :disabled="!canEdit" label="Show in the menu" class="mb-0"
+            description="A hidden page still opens by its address, or from another page." @update:model-value="toggleHidden(selected!)" />
+          <TFormField label="Who can open it">
+            <TRadioGroup model-value="everyone" :items="accessItems" :disabled="!canEdit" />
+          </TFormField>
+          <TSeparator />
+          <div class="small text-secondary">The page's title, icon and contents are set in the Page Builder.</div>
+          <div>
+            <TButton color="neutral" variant="outline" icon="layout-dashboard" label="Open in the Page Builder" @click="editPage(selected!)" />
+          </div>
+        </div>
+      </template>
+      <TEmpty v-else icon="click" title="No page selected" description="Select a page to see where it goes in the menu and who can open it." class="m-auto" />
+      <div class="card-footer small text-secondary">
+        Saving commits the menu to Development; other environments get it when promoted.
+      </div>
+    </aside>
+  </div>
+</template>
+
+<style scoped>
+.navigation-builder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
+  gap: 1rem;
+  height: 100%;
+  min-height: 0;
+  padding: 1rem;
+}
+.menu, .inspector { min-height: 0; display: flex; flex-direction: column; }
+.menu-body { flex: 1; min-height: 0; overflow: auto; }
+.inspector > .card-body { flex: 1; overflow: auto; }
+.menu-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin-bottom: 0.375rem;
+  padding: 0.5rem 0.625rem;
+  cursor: pointer;
+  background: var(--tblr-bg-surface);
+  border: 1px solid var(--tblr-border-color);
+  border-radius: var(--tblr-border-radius);
+}
+.menu-row:hover { border-color: color-mix(in oklab, var(--tblr-primary) 40%, var(--tblr-border-color)); }
+.menu-row.active { border-color: var(--tblr-primary); background: color-mix(in oklab, var(--tblr-primary) 6%, var(--tblr-bg-surface)); }
+.menu-row.muted .fw-medium { color: var(--tblr-secondary-color); }
+.sortable-handle { cursor: grab; }
+@media (max-width: 1000px) {
+  .navigation-builder { grid-template-columns: 1fr; height: auto; }
+}
+</style>

@@ -16,7 +16,7 @@ public enum ChangeRisk
 
 /// <summary>One change between two model documents.</summary>
 /// <param name="Risk">How much it can affect existing data.</param>
-/// <param name="Target">What changed, e.g. "Online Shop › Product › Price".</param>
+/// <param name="Target">What changed, e.g. "Product › Price".</param>
 /// <param name="Description">What happens, in words.</param>
 public sealed record ModelChange(ChangeRisk Risk, string Target, string Description);
 
@@ -27,45 +27,35 @@ public static class ModelDiff
     public static List<ModelChange> Compare(ModelDocument before, ModelDocument after)
     {
         List<ModelChange> changes = [];
-        var oldCategories = before.Categories.ToDictionary(c => c.Name);
-        var oldModels = before.Categories.SelectMany(c => c.Models.Select(m => (Category: c, Model: m))).ToDictionary(x => x.Model.Name);
-        HashSet<string> matchedCategories = [], matchedModels = [];
+        var oldModels = before.Models.ToDictionary(m => m.Name);
+        HashSet<string> matchedModels = [];
 
-        foreach (var category in after.Categories)
+        // The record interface the base interface takes over (see ModelMapper.Merge): its own name,
+        // or the only one there was, which is renamed. Models of any other move data sources.
+        var interfaces = before.Models.Select(m => m.Interface).OfType<string>().Distinct().ToList();
+        var kept = after.Interface is { } own && interfaces.Contains(own) ? own : interfaces.Count == 1 ? interfaces[0] : null;
+        if (kept is not null && after.Interface is { } renamed && kept != renamed)
+            changes.Add(new(ChangeRisk.Safe, renamed, $"Base interface renamed from {kept}."));
+
+        foreach (var model in after.Models)
         {
-            if (category.OriginalName is { } original && oldCategories.ContainsKey(original))
+            var target = model.Name;
+            if (model.OriginalName is not { } original || !oldModels.TryGetValue(original, out var old))
             {
-                matchedCategories.Add(original);
-                if (original != category.Name)
-                    changes.Add(new(ChangeRisk.Safe, category.Name, $"Category renamed from {original}."));
+                changes.Add(new(ChangeRisk.Safe, target, "New model."));
+                continue;
             }
-            else
-            {
-                changes.Add(new(ChangeRisk.Safe, category.Name, "New category."));
-            }
-
-            foreach (var model in category.Models)
-            {
-                var target = $"{category.Name} › {model.Name}";
-                if (model.OriginalName is not { } name || !oldModels.TryGetValue(name, out var old))
-                {
-                    changes.Add(new(ChangeRisk.Safe, target, "New model."));
-                    continue;
-                }
-                matchedModels.Add(name);
-                if (name != model.Name)
-                    changes.Add(new(ChangeRisk.Safe, target, $"Renamed from {name}. The stored table keeps its name, so data is kept."));
-                if (old.Category.OriginalName != category.OriginalName && old.Category.Name != category.OriginalName)
-                    changes.Add(new(ChangeRisk.Risky, target, $"Moved from {old.Category.Name}. Its data stays in the {old.Category.Name} data source's tables; move the data yourself if needed."));
-                CompareProperties(target, old.Model, model, changes);
-                CompareRelations(target, old.Model, model, changes);
-            }
+            matchedModels.Add(original);
+            if (original != model.Name)
+                changes.Add(new(ChangeRisk.Safe, target, $"Renamed from {original}. The stored table keeps its name, so data is kept."));
+            if (old.Interface is { } from && from != kept)
+                changes.Add(new(ChangeRisk.Risky, target, $"Moved from {from} to {after.Interface}. Its data stays in the {from} data source's tables; move the data yourself if needed."));
+            CompareProperties(target, old, model, changes);
+            CompareRelations(target, old, model, changes);
         }
 
-        foreach (var (name, (category, _)) in oldModels.Where(m => !matchedModels.Contains(m.Key)))
-            changes.Add(new(ChangeRisk.Destructive, $"{category.Name} › {name}", "Model removed. Its table and all its rows are dropped."));
-        foreach (var name in oldCategories.Keys.Where(n => !matchedCategories.Contains(n)))
-            changes.Add(new(ChangeRisk.Safe, name, "Category removed."));
+        foreach (var name in oldModels.Keys.Where(n => !matchedModels.Contains(n)))
+            changes.Add(new(ChangeRisk.Destructive, name, "Model removed. Its table and all its rows are dropped."));
 
         return [.. changes.OrderByDescending(c => c.Risk)];
     }

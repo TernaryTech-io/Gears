@@ -35,7 +35,7 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     private static string ModelsFolder(GearsProject project, string root) => Path.Combine(root, "src", $"{project.RootNamespace}.Models");
 
     /// <summary>Where <paramref name="kind"/>'s checkout of its pinned commit lives (Testing and Production).</summary>
-    public string DeploymentFolder(GearsProject project, EnvironmentKind kind)
+    public string DeploymentFolder(GearsProject project, EnvironmentSlug kind)
         => Path.GetFullPath(Path.Combine(Options.DeploymentsPath, project.Slug, kind.ToString().ToLowerInvariant()));
 
     /// <summary>The spec's assembly name, matching the model library project.</summary>
@@ -187,7 +187,7 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     /// checkouts, so rebuilds are incremental.
     /// </summary>
     /// <returns>The folder.</returns>
-    public async Task<string> CheckoutAsync(GearsProject project, EnvironmentKind kind, string commit, Action<string>? log, CancellationToken token = default)
+    public async Task<string> CheckoutAsync(GearsProject project, EnvironmentSlug kind, string commit, Action<string>? log, CancellationToken token = default)
     {
         var folder = DeploymentFolder(project, kind);
         if (!File.Exists(Path.Combine(folder, ".git")))
@@ -285,6 +285,32 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         foreach (var path in paths)
             files.Add((path, (await GitAsync(project, ["show", $"{commit}:{path}"], null, token)).Output));
         return files;
+    }
+
+    /// <summary>
+    /// A file's bytes at <paramref name="commit"/> (images, say, which <see cref="ReadFilesAtAsync"/>
+    /// would mangle as text); <see langword="null"/> when it isn't there.
+    /// </summary>
+    public async Task<byte[]?> ReadBytesAtAsync(GearsProject project, string commit, string path, CancellationToken token = default)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(Options.Git)
+        {
+            WorkingDirectory = Root(project),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        foreach (var arg in new[] { "cat-file", "blob", $"{commit}:{path}" })
+            start.ArgumentList.Add(arg);
+        using var process = System.Diagnostics.Process.Start(start)
+            ?? throw new GearsException(GearsError.Conflict, "git could not start.");
+        using var bytes = new MemoryStream();
+        var errors = process.StandardError.ReadToEndAsync(token);
+        await process.StandardOutput.BaseStream.CopyToAsync(bytes, token);
+        await process.WaitForExitAsync(token);
+        await errors;
+        return process.ExitCode == 0 ? bytes.ToArray() : null;
     }
 
     /// <summary>The paths that differ between two commits, relative to the repository.</summary>

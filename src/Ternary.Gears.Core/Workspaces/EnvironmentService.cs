@@ -5,88 +5,203 @@ using Ternary.Gears.Records;
 
 namespace Ternary.Gears.Workspaces;
 
-/// <summary>An environment's database, as the Studio shows it.</summary>
-/// <param name="Kind">Which environment.</param>
+/// <summary>An environment, as the Studio shows it: its name, place in the promote order, and database.</summary>
+/// <param name="Slug">How addresses name it.</param>
+/// <param name="Name">Its name, such as Staging.</param>
+/// <param name="Description">What it's for.</param>
+/// <param name="Order">Its place in the promote order; Development is 0.</param>
 /// <param name="Configured">Whether it has a connection string (set, or the file default).</param>
 /// <param name="IsDefault">Whether it uses the file database Gears picks for SQLite and LiteDB.</param>
 /// <param name="ConnectionString">The connection string with any password masked.</param>
 /// <param name="AppliedCommit">The commit last applied.</param>
 /// <param name="AppliedAt">When.</param>
-public sealed record EnvironmentInfo(EnvironmentKind Kind, bool Configured, bool IsDefault, string? ConnectionString, string? AppliedCommit, DateTime? AppliedAt);
+public sealed record EnvironmentInfo(EnvironmentSlug Slug, string Name, string? Description, int Order,
+    bool Configured, bool IsDefault, string? ConnectionString, string? AppliedCommit, DateTime? AppliedAt);
 
-/// <summary>Project environments' databases: connection strings (protected at rest) and what was applied.</summary>
+/// <summary>
+/// A project's environments (up to <see cref="MaxEnvironments"/>), in promote order: Development
+/// first, then each one promoted from the one before it. Their databases' connection strings
+/// (protected at rest) and what was applied to them.
+/// </summary>
 public sealed class EnvironmentService(
     IDataSourceProvider<IGearsRecord, Key> db,
     ISecretProtector protector,
     LicenseService licenses,
     IOptions<WorkspaceOptions> options)
 {
-    /// <summary>The environment's connection string: the configured one, else a file default for SQLite and LiteDB, else <see langword="null"/>.</summary>
-    public string? ConnectionString(GearsProject project, EnvironmentKind kind)
+    /// <summary>How many environments a project can have.</summary>
+    public const int MaxEnvironments = 5;
+
+    private readonly Lock _gate = new();
+
+    /// <summary>The project's environments in promote order.</summary>
+    public IReadOnlyList<EnvironmentInfo> List(GearsProject project)
+        => [.. Records(project).Select(r => Describe(project, r))];
+
+    /// <summary>One environment.</summary>
+    /// <exception cref="GearsException">The project has no such environment (<see cref="GearsError.NotFound"/>).</exception>
+    public EnvironmentInfo Info(GearsProject project, EnvironmentSlug slug) => Describe(project, Get(project, slug));
+
+    /// <summary>Whether the project has the environment.</summary>
+    public bool Exists(GearsProject project, EnvironmentSlug slug) => Records(project).Any(r => r.Slug == slug.Value);
+
+    /// <summary>The environment promoted into <paramref name="slug"/>: the one before it; <see langword="null"/> for Development.</summary>
+    public EnvironmentSlug? SourceOf(GearsProject project, EnvironmentSlug slug)
     {
-        var record = Find(project, kind);
-        if (record?.ProtectedConnectionString is { Length: > 0 } stored)
-            return protector.Unprotect(stored);
-        return DefaultConnectionString(project, kind);
+        var records = Records(project);
+        var index = records.FindIndex(r => r.Slug == slug.Value);
+        if (index < 0)
+            throw new GearsException(GearsError.NotFound, $"The project has no {slug} environment.");
+        return index == 0 ? null : new EnvironmentSlug(records[index - 1].Slug);
     }
 
-    /// <summary>What the Studio shows.</summary>
-    public EnvironmentInfo Info(GearsProject project, EnvironmentKind kind)
+    /// <summary>
+    /// Makes Development for a new project. Projects from before environments were named get
+    /// theirs (Development, Testing and Production) when first read.
+    /// </summary>
+    public void CreateDevelopment(GearsProject project)
     {
-        var record = Find(project, kind);
-        var configured = record?.ProtectedConnectionString is { Length: > 0 };
-        var connection = ConnectionString(project, kind);
-        return new EnvironmentInfo(kind, connection is not null, !configured && connection is not null, Mask(connection), record?.AppliedCommit, record?.AppliedAt);
+        lock (_gate)
+        {
+            if (!db.Find<GearsEnvironment>(q => q.ToList()).Any(e => e.ProjectId == project.Id))
+                db.Insert(new GearsEnvironment { ProjectId = project.Id, Slug = EnvironmentSlug.Development.Value, Name = "Development", Order = 0 });
+        }
+    }
+
+    /// <summary>Adds an environment after the last one in the promote order.</summary>
+    /// <exception cref="GearsException">The project has <see cref="MaxEnvironments"/> already, the name is empty or taken (<see cref="GearsError.Validation"/>, <see cref="GearsError.Conflict"/>).</exception>
+    public EnvironmentInfo Create(GearsProject project, string name, string? description)
+    {
+        licenses.EnsureWritable();
+        name = name.Trim();
+        if (name.Length is 0 or > 40)
+            throw new GearsException(GearsError.Validation, "Name the environment, in at most 40 characters.");
+        lock (_gate)
+        {
+            var records = Records(project);
+            if (records.Count >= MaxEnvironments)
+                throw new GearsException(GearsError.Conflict, $"A project has at most {MaxEnvironments} environments.");
+            if (records.Any(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)))
+                throw new GearsException(GearsError.Conflict, $"The project already has an environment named {name}.");
+            var slug = EnvironmentSlug.FromName(name);
+            for (var n = 2; records.Any(r => r.Slug == slug); n++)
+                slug = $"{EnvironmentSlug.FromName(name)}-{n}";
+            var record = db.Insert(new GearsEnvironment
+            {
+                ProjectId = project.Id,
+                Slug = slug,
+                Name = name,
+                Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
+                Order = records.Max(r => r.Order) + 1
+            });
+            return Describe(project, record);
+        }
+    }
+
+    /// <summary>The environment's connection string: the configured one, else a file default for SQLite and LiteDB, else <see langword="null"/>.</summary>
+    /// <exception cref="GearsException">The project has no such environment.</exception>
+    public string? ConnectionString(GearsProject project, EnvironmentSlug slug)
+    {
+        var record = Get(project, slug);
+        if (record.ProtectedConnectionString is { Length: > 0 } stored)
+            return protector.Unprotect(stored);
+        return DefaultConnectionString(project, slug);
     }
 
     /// <summary>Sets (or, with an empty value, clears) the connection string.</summary>
-    public EnvironmentInfo SetConnectionString(GearsProject project, EnvironmentKind kind, string? connectionString)
+    public EnvironmentInfo SetConnectionString(GearsProject project, EnvironmentSlug slug, string? connectionString)
     {
         licenses.EnsureWritable();
-        var record = Find(project, kind) ?? db.Insert(new ProjectEnvironment { ProjectId = project.Id, Kind = kind });
+        var record = Get(project, slug);
         record.ProtectedConnectionString = string.IsNullOrWhiteSpace(connectionString) ? null : protector.Protect(connectionString.Trim());
         db.Update(record);
-        return Info(project, kind);
+        return Describe(project, record);
     }
 
     /// <summary>
     /// Raised when an environment's database was updated to a commit (a save, an update or a
     /// promotion), from inside the run that did it.
     /// </summary>
-    public event Action<GearsProject, EnvironmentKind>? Applied;
+    public event Action<GearsProject, EnvironmentSlug>? Applied;
 
     /// <summary>Records that <paramref name="commit"/> was applied.</summary>
-    public void MarkApplied(GearsProject project, EnvironmentKind kind, string commit)
+    public void MarkApplied(GearsProject project, EnvironmentSlug slug, string commit)
     {
-        var record = Find(project, kind) ?? db.Insert(new ProjectEnvironment { ProjectId = project.Id, Kind = kind });
+        var record = Get(project, slug);
         record.AppliedCommit = commit;
         record.AppliedAt = DateTime.UtcNow;
         db.Update(record);
-        Applied?.Invoke(project, kind);
+        Applied?.Invoke(project, slug);
     }
 
     /// <summary>Removes a deleted project's environments.</summary>
     public void DeleteAll(GearsProject project)
     {
-        var records = db.Find<ProjectEnvironment>(q => q.ToList()).Where(e => e.ProjectId == project.Id).ToList();
+        var records = db.Find<GearsEnvironment>(q => q.ToList()).Where(e => e.ProjectId == project.Id).ToList();
         if (records.Count > 0)
-            db.Delete<ProjectEnvironment>(records);
+            db.Delete<GearsEnvironment>(records);
+        var legacy = db.Find<ProjectEnvironment>(q => q.ToList()).Where(e => e.ProjectId == project.Id).ToList();
+        if (legacy.Count > 0)
+            db.Delete<ProjectEnvironment>(legacy);
     }
 
-    private ProjectEnvironment? Find(GearsProject project, EnvironmentKind kind)
-        => db.Find<ProjectEnvironment>(q => q.ToList()).FirstOrDefault(e => e.ProjectId == project.Id && e.Kind == kind);
+    private GearsEnvironment Get(GearsProject project, EnvironmentSlug slug)
+        => Records(project).FirstOrDefault(r => r.Slug == slug.Value)
+            ?? throw new GearsException(GearsError.NotFound, $"The project has no {slug} environment.");
 
-    private string? DefaultConnectionString(GearsProject project, EnvironmentKind kind)
+    /// <summary>
+    /// The project's environments in order. A project from before environments were named gets
+    /// its three (Development, Testing, Production) the first time, with their databases and
+    /// applied commits.
+    /// </summary>
+    private List<GearsEnvironment> Records(GearsProject project)
+    {
+        var records = db.Find<GearsEnvironment>(q => q.ToList()).Where(e => e.ProjectId == project.Id).OrderBy(e => e.Order).ToList();
+        if (records.Count > 0)
+            return records;
+        lock (_gate)
+        {
+            records = db.Find<GearsEnvironment>(q => q.ToList()).Where(e => e.ProjectId == project.Id).OrderBy(e => e.Order).ToList();
+            if (records.Count > 0)
+                return records;
+            var legacy = db.Find<ProjectEnvironment>(q => q.ToList()).Where(e => e.ProjectId == project.Id).ToList();
+            foreach (var kind in Enum.GetValues<LegacyEnvironmentKind>())
+            {
+                var old = legacy.FirstOrDefault(e => e.Kind == kind);
+                records.Add(db.Insert(new GearsEnvironment
+                {
+                    ProjectId = project.Id,
+                    Slug = kind.ToString().ToLowerInvariant(),
+                    Name = kind.ToString(),
+                    Order = (int)kind,
+                    ProtectedConnectionString = old?.ProtectedConnectionString,
+                    AppliedCommit = old?.AppliedCommit,
+                    AppliedAt = old?.AppliedAt
+                }));
+            }
+            return records;
+        }
+    }
+
+    private EnvironmentInfo Describe(GearsProject project, GearsEnvironment record)
+    {
+        var slug = new EnvironmentSlug(record.Slug);
+        var configured = record.ProtectedConnectionString is { Length: > 0 };
+        var connection = configured ? protector.Unprotect(record.ProtectedConnectionString!) : DefaultConnectionString(project, slug);
+        return new EnvironmentInfo(slug, record.Name, record.Description, record.Order, connection is not null, !configured && connection is not null,
+            Mask(connection), record.AppliedCommit, record.AppliedAt);
+    }
+
+    private string? DefaultConnectionString(GearsProject project, EnvironmentSlug slug)
     {
         if (project.Provider is not (DataSourceProvider.SqlLite or DataSourceProvider.LiteDb))
             return null;
         // The folder must exist: EF's Migrate() won't create it.
         var folder = Directory.CreateDirectory(Path.Combine(options.Value.EnvironmentsPath, project.Slug)).FullName.Replace('\\', '/');
-        var file = kind.ToString().ToLowerInvariant();
         return project.Provider switch
         {
-            DataSourceProvider.SqlLite => $"Data Source={folder}/{file}.db;Foreign Keys=True",
-            DataSourceProvider.LiteDb => $"Filename={folder}/{file}.litedb",
+            DataSourceProvider.SqlLite => $"Data Source={folder}/{slug}.db;Foreign Keys=True",
+            DataSourceProvider.LiteDb => $"Filename={folder}/{slug}.litedb",
             _ => null
         };
     }

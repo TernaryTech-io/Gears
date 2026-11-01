@@ -1,0 +1,281 @@
+using System.Buffers.Binary;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Ternary.Gears.Views;
+
+/// <summary>Whether a project has a front-end Application (<c>.gears/application.json</c>). When it doesn't, the Studio hides the App Builder.</summary>
+public sealed class AppApplication
+{
+    /// <summary>Whether the project has an Application. On unless turned off.</summary>
+    public bool HasApplication { get; set; } = true;
+}
+
+/// <summary>
+/// An Application's theme (<c>.gears/theme.json</c>), set in the Theme Designer: its look, as
+/// Tabler's theme settings take it, and its layout. Unset values are the defaults.
+/// </summary>
+public sealed class AppTheme
+{
+    /// <summary>One of Tabler's named colors (blue, azure, …), or a custom color as <c>#rrggbb</c>.</summary>
+    public string? Accent { get; set; }
+
+    /// <summary>sans-serif, serif, monospace or comic.</summary>
+    public string? Font { get; set; }
+
+    /// <summary>The base grays: slate, gray, zinc, neutral, stone or mist.</summary>
+    public string? Base { get; set; }
+
+    /// <summary>Tabler's corner radius scale: 0, 0.5, 1, 1.5 or 2.</summary>
+    public string? Radius { get; set; }
+
+    /// <summary>compact, comfortable or spacious.</summary>
+    public string? Density { get; set; }
+
+    /// <summary>Where the navigation goes: left or top.</summary>
+    public string? Nav { get; set; }
+
+    /// <summary>Left navigation: whether it folds to icons.</summary>
+    public bool? NavFoldable { get; set; }
+
+    /// <summary>Top navigation: whether it stays at the top as the page scrolls.</summary>
+    public bool? NavSticky { get; set; }
+
+    /// <summary>Top navigation: whether it floats apart from the page's edges.</summary>
+    public bool? NavFloating { get; set; }
+
+    /// <summary>boxed or fluid.</summary>
+    public string? Container { get; set; }
+}
+
+/// <summary>A page in the Application's menu, with its sub-pages (one level).</summary>
+public sealed class AppMenuItem
+{
+    /// <summary>The page's name.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Its sub-pages.</summary>
+    public List<AppMenuItem> Children { get; set; } = [];
+}
+
+/// <summary>An Application's menu (<c>.gears/navigation.json</c>), set in the Navigation Builder.</summary>
+public sealed class AppNavigation
+{
+    /// <summary>The pages in order, sub-pages under their parent. Pages not in it follow, by their order.</summary>
+    public List<AppMenuItem> Menu { get; set; } = [];
+
+    /// <summary>Pages left out of the menu; they still open by their address.</summary>
+    public List<string> Hidden { get; set; } = [];
+
+    /// <summary>Pages only some groups can open, by page name. A page not listed is open to everyone.</summary>
+    public Dictionary<string, List<string>> Access { get; set; } = [];
+}
+
+/// <summary>The App Builder's files: where they are, how they're read and written, and what's valid.</summary>
+public static class AppBuilderRules
+{
+    /// <summary>Whether the project has an Application.</summary>
+    public const string ApplicationPath = ".gears/application.json";
+
+    /// <summary>The theme.</summary>
+    public const string ThemePath = ".gears/theme.json";
+
+    /// <summary>The menu.</summary>
+    public const string NavigationPath = ".gears/navigation.json";
+
+    /// <summary>The folder the logo is in, as <c>logo.png</c>, <c>logo.jpg</c> or <c>logo.webp</c>.</summary>
+    public const string AssetsFolder = ".gears/assets";
+
+    /// <summary>The logo's smallest and largest side, in pixels.</summary>
+    public const int LogoMinSize = 128, LogoMaxSize = 768;
+
+    /// <summary>The largest logo file, in bytes.</summary>
+    public const int LogoMaxBytes = 2 * 1024 * 1024;
+
+    /// <summary>How deep the menu goes: pages and their sub-pages.</summary>
+    public const int MenuDepth = 2;
+
+    private static readonly HashSet<string> Accents = ["blue", "azure", "indigo", "purple", "pink", "red", "orange", "yellow", "lime", "green", "teal", "cyan"];
+    private static readonly HashSet<string> Fonts = ["sans-serif", "serif", "monospace", "comic"];
+    private static readonly HashSet<string> Bases = ["slate", "gray", "zinc", "neutral", "stone", "mist"];
+    private static readonly HashSet<string> Radii = ["0", "0.5", "1", "1.5", "2"];
+    private static readonly HashSet<string> Densities = ["compact", "comfortable", "spacious"];
+    private static readonly HashSet<string> Navs = ["left", "top"];
+    private static readonly HashSet<string> Containers = ["boxed", "fluid"];
+
+    /// <summary>How the files are written: camelCase, indented, without empty values.</summary>
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    /// <summary>Reads one of the files; a missing (or empty) one is the defaults.</summary>
+    /// <exception cref="GearsException">It isn't valid JSON for <typeparamref name="T"/>.</exception>
+    public static T Parse<T>(string? json, string path) where T : new()
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return new T();
+        try
+        {
+            return JsonSerializer.Deserialize<T>(json, Json) ?? new T();
+        }
+        catch (JsonException e)
+        {
+            throw new GearsException(GearsError.Validation, $"{path} isn't valid: {e.Message}");
+        }
+    }
+
+    /// <summary>Writes one of the files.</summary>
+    public static string Serialize<T>(T value) => JsonSerializer.Serialize(value, Json) + "\n";
+
+    /// <summary>What's wrong with a theme; empty when it's valid.</summary>
+    public static List<string> Validate(AppTheme theme)
+    {
+        List<string> issues = [];
+        void Check(string? value, HashSet<string> allowed, string what)
+        {
+            if (value is not null && !allowed.Contains(value))
+                issues.Add($"{what} must be one of {string.Join(", ", allowed)}.");
+        }
+        if (theme.Accent is { } accent && !Accents.Contains(accent) && !IsHexColor(accent))
+            issues.Add("The accent color must be one of Tabler's named colors or a color as #rrggbb.");
+        Check(theme.Font, Fonts, "The font");
+        Check(theme.Base, Bases, "The theme base");
+        Check(theme.Radius, Radii, "The corner radius");
+        Check(theme.Density, Densities, "The density");
+        Check(theme.Nav, Navs, "The navigation");
+        Check(theme.Container, Containers, "The container");
+        return issues;
+    }
+
+    /// <summary>What's wrong with a menu for <paramref name="pages"/>; empty when it's valid.</summary>
+    public static List<string> Validate(AppNavigation navigation, IReadOnlyCollection<string> pages)
+    {
+        List<string> issues = [];
+        var known = pages.ToHashSet(StringComparer.Ordinal);
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        void Walk(List<AppMenuItem> items, int depth, string? parent)
+        {
+            foreach (var item in items)
+            {
+                if (!known.Contains(item.Name))
+                    issues.Add($"There's no page named {item.Name}.");
+                else if (!seen.Add(item.Name))
+                    issues.Add($"{item.Name} is in the menu more than once.");
+                if (item.Children.Count == 0)
+                    continue;
+                if (depth >= MenuDepth)
+                    issues.Add($"{item.Name} is a sub-page of {parent}, so it can't have sub-pages of its own.");
+                else
+                    Walk(item.Children, depth + 1, item.Name);
+            }
+        }
+        Walk(navigation.Menu, 1, null);
+        issues.AddRange(navigation.Hidden.Where(n => !known.Contains(n)).Select(n => $"There's no page named {n} to hide."));
+        issues.AddRange(navigation.Access.Keys.Where(n => !known.Contains(n)).Select(n => $"There's no page named {n} to limit."));
+        return issues;
+    }
+
+    /// <summary>Points the menu at a renamed page.</summary>
+    public static void RenamePage(AppNavigation navigation, string from, string to)
+    {
+        foreach (var item in Items(navigation.Menu).Where(i => i.Name == from))
+            item.Name = to;
+        navigation.Hidden = [.. navigation.Hidden.Select(n => n == from ? to : n)];
+        if (navigation.Access.Remove(from, out var groups))
+            navigation.Access[to] = groups;
+    }
+
+    /// <summary>Takes a deleted page out of the menu; its sub-pages move up to its place.</summary>
+    public static void RemovePage(AppNavigation navigation, string name)
+    {
+        static List<AppMenuItem> Without(List<AppMenuItem> items, string name)
+            => [.. items.SelectMany(i => i.Name == name ? Without(i.Children, name) : [new AppMenuItem { Name = i.Name, Children = Without(i.Children, name) }])];
+        navigation.Menu = Without(navigation.Menu, name);
+        navigation.Hidden.Remove(name);
+        navigation.Access.Remove(name);
+    }
+
+    private static IEnumerable<AppMenuItem> Items(IEnumerable<AppMenuItem> items) => items.SelectMany(i => Items(i.Children).Prepend(i));
+
+    private static bool IsHexColor(string value)
+        => value.Length == 7 && value[0] == '#' && value.Skip(1).All(Uri.IsHexDigit);
+
+    #region Logo
+
+    /// <summary>A logo's format and size.</summary>
+    /// <param name="Extension">The file extension it's stored with: png, jpg or webp.</param>
+    /// <param name="ContentType">Its media type.</param>
+    public sealed record ImageInfo(string Extension, string ContentType, int Width, int Height);
+
+    /// <summary>
+    /// Checks a logo: a PNG, JPEG or WebP image, square, between <see cref="LogoMinSize"/> and
+    /// <see cref="LogoMaxSize"/> pixels a side, and at most <see cref="LogoMaxBytes"/>.
+    /// </summary>
+    /// <exception cref="GearsException">It isn't such an image (<see cref="GearsError.Validation"/>).</exception>
+    public static ImageInfo CheckLogo(ReadOnlySpan<byte> image)
+    {
+        if (image.Length > LogoMaxBytes)
+            throw new GearsException(GearsError.Validation, $"The logo is {image.Length / 1024} KB; it must be at most {LogoMaxBytes / 1024 / 1024} MB.");
+        var info = ReadImage(image)
+            ?? throw new GearsException(GearsError.Validation, "The logo must be a PNG, JPG or WebP image.");
+        if (info.Width != info.Height)
+            throw new GearsException(GearsError.Validation, $"The logo is {info.Width}×{info.Height}; it must be square.");
+        if (info.Width < LogoMinSize || info.Width > LogoMaxSize)
+            throw new GearsException(GearsError.Validation, $"The logo is {info.Width}×{info.Height}; it must be {LogoMinSize}×{LogoMinSize} to {LogoMaxSize}×{LogoMaxSize}.");
+        return info;
+    }
+
+    /// <summary>The media type for a logo's extension.</summary>
+    public static string ContentTypeOf(string extension) => extension switch
+    {
+        "png" => "image/png",
+        "jpg" => "image/jpeg",
+        "webp" => "image/webp",
+        _ => "application/octet-stream"
+    };
+
+    /// <summary>A PNG, JPEG or WebP image's format and size, read from its header; <see langword="null"/> for anything else.</summary>
+    public static ImageInfo? ReadImage(ReadOnlySpan<byte> data)
+    {
+        // PNG: the signature, then the IHDR chunk with the width and height.
+        if (data.Length >= 24 && data[..8].SequenceEqual((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+            return new("png", "image/png", BinaryPrimitives.ReadInt32BigEndian(data[16..]), BinaryPrimitives.ReadInt32BigEndian(data[20..]));
+
+        // JPEG: walk the segments to a start-of-frame marker, which holds the height and width.
+        if (data.Length >= 4 && data[0] == 0xFF && data[1] == 0xD8)
+        {
+            var at = 2;
+            while (at + 9 < data.Length)
+            {
+                if (data[at] != 0xFF) return null;
+                var marker = data[at + 1];
+                var length = BinaryPrimitives.ReadUInt16BigEndian(data[(at + 2)..]);
+                var isFrame = marker is >= 0xC0 and <= 0xCF && marker is not (0xC4 or 0xC8 or 0xCC);
+                if (isFrame)
+                    return new("jpg", "image/jpeg", BinaryPrimitives.ReadUInt16BigEndian(data[(at + 7)..]), BinaryPrimitives.ReadUInt16BigEndian(data[(at + 5)..]));
+                at += 2 + length;
+            }
+            return null;
+        }
+
+        // WebP: a RIFF file whose first chunk is VP8 (lossy), VP8L (lossless) or VP8X (extended).
+        if (data.Length >= 30 && data[..4].SequenceEqual("RIFF"u8) && data[8..12].SequenceEqual("WEBP"u8))
+        {
+            var chunk = data[12..16];
+            if (chunk.SequenceEqual("VP8 "u8))
+                return new("webp", "image/webp", BinaryPrimitives.ReadUInt16LittleEndian(data[26..]) & 0x3FFF, BinaryPrimitives.ReadUInt16LittleEndian(data[28..]) & 0x3FFF);
+            if (chunk.SequenceEqual("VP8L"u8))
+            {
+                var bits = BinaryPrimitives.ReadUInt32LittleEndian(data[21..]);
+                return new("webp", "image/webp", (int)(bits & 0x3FFF) + 1, (int)((bits >> 14) & 0x3FFF) + 1);
+            }
+            if (chunk.SequenceEqual("VP8X"u8))
+                return new("webp", "image/webp", 1 + (data[24] | data[25] << 8 | data[26] << 16), 1 + (data[27] | data[28] << 8 | data[29] << 16));
+        }
+        return null;
+    }
+
+    #endregion
+}

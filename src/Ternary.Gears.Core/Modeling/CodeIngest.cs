@@ -1,5 +1,6 @@
 using Ternary.Code.Core;
 using Ternary.Data;
+using Ternary.Data.Code;
 
 namespace Ternary.Gears.Modeling;
 
@@ -58,8 +59,10 @@ public static class CodeIngest
     /// <paramref name="baseSpec"/>'s header, pins <paramref name="renames"/>, regenerates the data
     /// sources, and diffs against <paramref name="baseSpec"/>. Items are matched by their stored
     /// name, so a property renamed with <c>[DbColumn("Old")]</c> (or <c>--rename</c>) is a rename.
+    /// Models implement the project's <paramref name="baseInterface"/>; code can't add other record
+    /// interfaces.
     /// </summary>
-    public static IngestResult Check(CodeAssembly baseSpec, IReadOnlyList<CodeSourceFile> sources, DataSourceProvider provider, IReadOnlyList<CodeRename> renames)
+    public static IngestResult Check(CodeAssembly baseSpec, IReadOnlyList<CodeSourceFile> sources, DataSourceProvider provider, IReadOnlyList<CodeRename> renames, string baseInterface)
     {
         var header = CodeSpecJson.Deserialize(CodeSpecJson.Serialize(baseSpec)).GetValueOrThrow();
         header.Classes.Clear();
@@ -87,6 +90,10 @@ public static class CodeIngest
         ModelMapper.RegenerateDataSources(spec, provider);
 
         var document = ModelMapper.Read(spec);
+        document.Interface = baseInterface;
+        var known = baseSpec.Interfaces.Where(DataSourceSpecExtensions.IsCategory).Select(i => i.Name).Append(baseInterface).ToHashSet(StringComparer.Ordinal);
+        foreach (var added in spec.Interfaces.Where(i => DataSourceSpecExtensions.IsCategory(i) && !known.Contains(i.Name)))
+            issues.Add(new ModelIssue($"interfaces.{added.Name}", $"{added.Name} is a new record interface. Models implement the project's {baseInterface}; categories are no longer supported."));
         MatchOriginals(baseDocument, document);
         issues.AddRange(ModelMapper.Validate(document, provider));
         var validation = spec.Validate();
@@ -99,7 +106,7 @@ public static class CodeIngest
     /// <summary>Adds <c>[DbTable("Old")]</c> or <c>[DbColumn("Old")]</c> for a rename, unless the code already pins a stored name.</summary>
     private static void Pin(CodeAssembly spec, ModelDocument baseDocument, CodeRename rename, IReadOnlyList<CodeRename> all, List<ModelIssue> issues)
     {
-        var models = baseDocument.Categories.SelectMany(c => c.Models).ToList();
+        var models = baseDocument.Models;
         if (rename.Model is null)
         {
             var record = spec.Classes.FirstOrDefault(c => c.Name == rename.To);
@@ -136,22 +143,17 @@ public static class CodeIngest
     /// </summary>
     private static void MatchOriginals(ModelDocument baseDocument, ModelDocument document)
     {
-        var baseCategories = baseDocument.Categories.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
-        var baseModels = baseDocument.Categories.SelectMany(c => c.Models).ToDictionary(m => m.StoredName ?? m.Name, StringComparer.Ordinal);
-        foreach (var category in document.Categories)
+        var baseModels = baseDocument.Models.ToDictionary(m => m.StoredName ?? m.Name, StringComparer.Ordinal);
+        foreach (var model in document.Models)
         {
-            category.OriginalName = baseCategories.Contains(category.Name) ? category.Name : null;
-            foreach (var model in category.Models)
-            {
-                baseModels.TryGetValue(model.StoredName ?? model.Name, out var old);
-                model.OriginalName = old?.Name;
-                var oldProperties = old?.Properties.ToDictionary(p => p.StoredName ?? p.Name, StringComparer.Ordinal) ?? [];
-                foreach (var property in model.Properties)
-                    property.OriginalName = oldProperties.TryGetValue(property.StoredName ?? property.Name, out var p) ? p.Name : null;
-                var oldRelations = old?.Relations.Select(r => r.Name).ToHashSet(StringComparer.Ordinal) ?? [];
-                foreach (var relation in model.Relations)
-                    relation.OriginalName = oldRelations.Contains(relation.Name) ? relation.Name : null;
-            }
+            baseModels.TryGetValue(model.StoredName ?? model.Name, out var old);
+            model.OriginalName = old?.Name;
+            var oldProperties = old?.Properties.ToDictionary(p => p.StoredName ?? p.Name, StringComparer.Ordinal) ?? [];
+            foreach (var property in model.Properties)
+                property.OriginalName = oldProperties.TryGetValue(property.StoredName ?? property.Name, out var p) ? p.Name : null;
+            var oldRelations = old?.Relations.Select(r => r.Name).ToHashSet(StringComparer.Ordinal) ?? [];
+            foreach (var relation in model.Relations)
+                relation.OriginalName = oldRelations.Contains(relation.Name) ? relation.Name : null;
         }
     }
 }

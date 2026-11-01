@@ -2,7 +2,7 @@
 // A detail view: one record, read-only, in sections, with lists of its related records below
 // (each a table limited to this record). Users who can write edit it through the view's form.
 import { computed, ref, watch } from 'vue'
-import { useToast } from '@gears/ui'
+import { useToast } from '@ternarytech-io/gears-ui'
 import { appData, errorText, type AppRecord, type DetailView, type FormView, type TableView } from '../../api'
 import { canWrite, fieldInfo, formatValue, humanize, rawValue, recordLabel, type FieldInfo, type RuntimeContext } from '../../runtime'
 import RuntimeForm from './RuntimeForm.vue'

@@ -2,7 +2,7 @@
 // The signed-in user's own account: profile, password and access tokens. More to come
 // (linked sign-ins, sessions, preferences).
 import { ref } from 'vue'
-import { useToast } from '@gears/ui'
+import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText } from '../api'
 import StudioPage from '../components/StudioPage.vue'
 import TokensPanel from '../components/TokensPanel.vue'
