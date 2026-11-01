@@ -11,8 +11,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@ternarytech-io/gears-ui": "github:TernaryTech-io/Gears.UI#d3b64d2",
     "@nuxt/ui": "4.12.0",
+    "@ternarytech-io/gears-ui": "^0.2.0",
     "@vueuse/core": "14.4.0",
     "monaco-editor": "0.57.0",
     "sortablejs": "1.15.7",
