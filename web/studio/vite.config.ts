@@ -11,7 +11,7 @@ export default defineConfig({
   // pre-bundling them.
   optimizeDeps: { exclude: ['@ternarytech-io/gears-ui'] },
   build: {
-    outDir: '../src/Ternary.Gears.Server/wwwroot',
+    outDir: '../../src/Ternary.Gears.Server/wwwroot',
     emptyOutDir: true,
     // Monaco is one ~4 MB chunk, loaded only when a code editor is first shown.
     chunkSizeWarningLimit: 4500

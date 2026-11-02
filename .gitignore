@@ -4,9 +4,12 @@ obj/
 *.user
 
 # Studio: dependencies, Vite's cache, and its build output in the server's wwwroot (built by `npm run build`).
-studio/node_modules/
-studio/.vite/
+web/studio/node_modules/
+web/studio/.vite/
 src/Ternary.Gears.Server/wwwroot/
+
+# Gears UI is its own repository (TernaryTech-io/Gears.UI), checked out here.
+web/gears.ui/
 
 # Local server data: the default SQLite database, Data Protection keys, the dev license key.
 src/Ternary.Gears.Server/data/

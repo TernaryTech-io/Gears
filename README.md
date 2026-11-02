@@ -10,18 +10,19 @@ A self-hosted low-code builder for data-driven apps. The plan is
 |---|---|
 | `src/Ternary.Gears.Core` | The Gears database: records and a data source per provider. Also licensing (token verification, the platform client, the dev stub), setup, users, access tokens, projects and members. No ASP.NET or CLI dependencies. |
 | `src/Ternary.Gears.Server` | ASP.NET Core host: the `/api` endpoints, cookie and access-token sign-in, the check-in loop. Serves the Studio from `wwwroot`. |
-| `studio/` | Gears Studio (Vue 3, Vite, TypeScript, Nuxt UI and Tailwind). Builds into the server's `wwwroot`. |
+| `web/studio/` | Gears Studio (Vue 3, Vite, TypeScript, on Gears UI). Builds into the server's `wwwroot`. |
+| `web/gears.ui/` | Gears UI, the Studio's and generated applications' Vue components on Tabler: its own repository ([Gears.UI](https://github.com/TernaryTech-io/Gears.UI)), published to npm as `@ternarytech-io/gears-ui`. Not tracked here. |
 | `tests/` | xunit.v3: Core services on SQLite (plus other providers on demand) and server integration tests. |
 | `archive/` | The old work-engine port and ROADMAP, kept for Phase 8. Not built. |
 
 ## Run it locally
 
-Needs the .NET 10 SDK, git and Node 22 (20.19 at least, for Nuxt UI).
+Needs the .NET 10 SDK, git and Node 22 (20.19 at least, for Vite).
 
 ```
 ./build/pack-local.ps1                         # Ternary.Data packages for generated projects (artifacts/packages)
-cd studio && npm install && npm run build      # builds the Studio into the server's wwwroot
-cd ../src/Ternary.Gears.Server && dotnet run   # http://localhost:5180, Development environment
+cd web/studio && npm install && npm run build      # builds the Studio into the server's wwwroot
+cd ../../src/Ternary.Gears.Server && dotnet run    # http://localhost:5180, Development environment
 ```
 
 Rerun `pack-local.ps1` after changing Ternary.Data. New projects pick up the newest version in
@@ -117,7 +118,7 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   - Reads are read-only in the database: a read-only SQLite file, read-only transactions on
     PostgreSQL and MySQL, a rollback on SQL Server. Raw queries are also checked before they run.
 - **The Code section** shows `Models/Generated` read-only, in the same Monaco editor
-  (`studio/src/components/CodeEditor.vue`).
+  (Gears UI's `TCodeEditor`).
 
 - **Setup:** on first start the server logs a setup link (`/setup?code=…`).
 - **Licensing:** Development uses the dev licensing stub (`Gears:Licensing:Mode = Dev`). It
@@ -126,13 +127,12 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
 - **Data:** the default database is SQLite at `src/Ternary.Gears.Server/data/gears.db`. Change
   `TernaryData:DataSources:Gears` for PgSql, MsSql, MySql, MongoDb or LiteDb. Delete `data/` to
   start over.
-- **Studio development:** for hot reload, run `npm run dev` in `studio/` (port 5173, proxying
-  `/api` to the server).
-- **Studio look:** components come from [Nuxt UI](https://ui.nuxt.com) (used in plain Vue, not Nuxt).
-  The palette is in `studio/src/assets/main.css`: `brand` (primary #3673d1) and `ink` (neutrals,
-  darkest #1c1d1d). Component defaults are in `studio/vite.config.ts`. Lucide icons
-  (`i-lucide-*`) are bundled at build time. The Vite plugin regenerates `components.d.ts` and
-  `auto-imports.d.ts`; commit them, since the type check reads them.
+- **Studio development:** for hot reload, run `npm run dev` in `web/studio/` (port 5173, proxying
+  `/api` and `/apps` to the server).
+- **Studio look:** components come from Gears UI (`@ternarytech-io/gears-ui` on npm, the source in
+  `web/gears.ui/`), on Tabler with Tabler Icons. The palette (primary #3673d1, darkest black
+  #1c1d1d) is Gears UI's; the Studio's stylesheet is `web/studio/src/assets/main.css`. A Gears UI
+  change reaches the Studio once it's published and the Studio's dependency is updated.
 
 ## The gears CLI
 
