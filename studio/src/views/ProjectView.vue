@@ -117,6 +117,8 @@ async function destroy() {
     <template v-if="project">
       <ModelDesigner v-if="current.id === 'model'" :key="`model-${id}`" :project-id="id" @saved="load" />
 
+      <ModelDesigner v-else-if="current.id === 'datasets'" :key="`datasets-${id}`" mode="datasets" :project-id="id" @saved="load" />
+
       <QueryPanel v-else-if="current.id === 'data'" :key="`data-${id}`" :project-id="id" />
 
       <ViewBuilder v-else-if="current.id === 'pages'" :key="`pages-${id}`" :project="project" />

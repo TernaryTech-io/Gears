@@ -107,7 +107,17 @@ export interface RecordModel {
   relations: RelationModel[]
 }
 /** A project's models; every one implements the project's base interface (`IOnlineShop`), which the server sets. */
-export interface ModelDocument { baseCommit: string | null; interface: string | null; models: RecordModel[] }
+/** A list of values properties choose from (Schema > Datasets): a record with Order and Value in the code. */
+export interface DatasetModel {
+  name: string
+  originalName: string | null
+  description: string | null
+  valueType: PropertyType
+  multiple: boolean
+  allowNew: boolean
+  promoteValues: boolean
+}
+export interface ModelDocument { baseCommit: string | null; interface: string | null; models: RecordModel[]; datasets: DatasetModel[] }
 export interface ProjectModel { document: ModelDocument; provider: Provider; navigations: boolean; references: boolean; migrations: boolean; canEdit: boolean }
 export interface ModelIssue { path: string; message: string }
 export interface ModelChange { risk: 'Safe' | 'Risky' | 'Destructive'; target: string; description: string }
@@ -211,7 +221,9 @@ export interface AppBuilderSettings { commit: string | null; hasApplication: boo
 
 // What the app runtime renders for an environment (see ViewEndpoints.cs).
 export interface RuntimeRelation { name: string; kind: 'HasOne' | 'HasMany'; target: string; inverseProperty: string | null; foreignKey: string | null; inverseKey: string | null }
-export interface RuntimeModel { name: string; route: string; display: string; properties: PropertyModel[]; relations: RuntimeRelation[] }
+export interface RuntimeModel { name: string; route: string; display: string; properties: PropertyModel[]; relations: RuntimeRelation[]
+  /** When it's a dataset: whether properties hold several of its values, and whether users can add values. */
+  dataset?: { multiple: boolean; allowNew: boolean } | null }
 export interface Runtime {
   environment: EnvironmentSlug; commit: string | null; role: ProjectRole; app: AppInfo; builder: AppBuilderSettings | null
   models: RuntimeModel[]; views: ViewDefinition[]; issues: ViewIssue[]
@@ -289,7 +301,16 @@ export const appData = {
   update: (projectId: string, environment: EnvironmentSlug, route: string, id: string, record: Record<string, unknown>) =>
     appRequest<AppRecord>(projectId, environment, `${route}/${id}`, 'PUT', record),
   remove: (projectId: string, environment: EnvironmentSlug, route: string, id: string) =>
-    appRequest<void>(projectId, environment, `${route}/${id}`, 'DELETE')
+    appRequest<void>(projectId, environment, `${route}/${id}`, 'DELETE'),
+  /** The records a has-many relation holds, such as a multi-select's values. */
+  related: (projectId: string, environment: EnvironmentSlug, route: string, id: string, relation: string) =>
+    appRequest<AppRecord[]>(projectId, environment, `${route}/${id}/${relation}`),
+  /** The records a has-many relation holds, for several records at once, by key. */
+  relatedOfMany: (projectId: string, environment: EnvironmentSlug, route: string, relation: string, ids: string[]) =>
+    ids.length ? appRequest<Record<string, AppRecord[]>>(projectId, environment, `${route}/related/${relation}`, 'POST', ids) : Promise.resolve({}),
+  /** Replaces the records a has-many relation holds (a many-to-many's join rows). */
+  setRelated: (projectId: string, environment: EnvironmentSlug, route: string, id: string, relation: string, ids: string[]) =>
+    appRequest<AppRecord[]>(projectId, environment, `${route}/${id}/${relation}`, 'PUT', ids)
 }
 
 export const api = {

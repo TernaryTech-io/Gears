@@ -5,15 +5,17 @@
 // for the selected one (the same kind and choice, with the rest of its settings), docked beside the
 // list or as a slide-over. Save actions go in the project
 // page's header. Edits are a draft, kept in the browser across tabs and reloads, until they're saved
-// (which builds and commits).
+// (which builds and commits). With `mode="datasets"` it's the Datasets section instead: the datasets
+// in the panel and the selected one's settings, on the same draft, saved the same way.
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { createReusableTemplate, useLocalStorage } from '@vueuse/core'
 import type { PanelListItem, TabItem } from '@ternarytech-io/gears-ui'
 import TAdvancedSelect from '@ternarytech-io/gears-ui/components/TAdvancedSelect.vue'
 import TSortable from '@ternarytech-io/gears-ui/components/TSortable.vue'
 import {
   api, ApiError, formats,
-  type BuildRun, type ModelChange, type ModelDocument, type ModelIssue,
+  type BuildRun, type DatasetModel, type ModelChange, type ModelDocument, type ModelIssue,
   type ProjectModel, type PropertyModel, type PropertyType, type RecordModel, type RelationModel, type TextFormat
 } from '../api'
 import { checkValue, typeLabel } from '../values'
@@ -23,8 +25,11 @@ import {
   type PropertyKind, type ValueKind
 } from '../propertyKinds'
 import BuildLog from './BuildLog.vue'
+import DatasetEditor from './DatasetEditor.vue'
 
-const props = defineProps<{ projectId: string }>()
+const props = withDefaults(defineProps<{ projectId: string; mode?: 'models' | 'datasets' }>(), { mode: 'models' })
+const router = useRouter()
+const route = useRoute()
 const emit = defineEmits<{ saved: [] }>()
 
 type Member = { kind: 'property'; index: number } | { kind: 'relation'; index: number }
@@ -32,7 +37,7 @@ type Member = { kind: 'property'; index: number } | { kind: 'relation'; index: n
 interface Row { key: string; kind: 'property' | 'relation'; index: number }
 
 const model = ref<ProjectModel | null>(null)
-const doc = ref<ModelDocument>({ baseCommit: null, interface: null, models: [] })
+const doc = ref<ModelDocument>({ baseCommit: null, interface: null, models: [], datasets: [] })
 const saved = ref('')
 const sel = ref<{ m: number | null; member: Member | null }>({ m: null, member: null })
 const modelSearch = ref('')
@@ -116,8 +121,14 @@ async function load() {
       doc.value = model.value.document
       staleDraft.value = draft && JSON.stringify(draft.document) !== saved.value ? draft : null
     }
+    // Drafts from before datasets have none.
+    doc.value.datasets ??= []
     if (sel.value.m !== null && sel.value.m >= doc.value.models.length) select(null)
+    const linked = doc.value.models.findIndex(m => m.name === route.query.model)
+    if (linked >= 0) select(linked)
     if (sel.value.m === null && doc.value.models.length) select(0)
+    if (selectedDataset.value !== null && selectedDataset.value >= doc.value.datasets.length) selectedDataset.value = null
+    if (selectedDataset.value === null && doc.value.datasets.length) selectedDataset.value = 0
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : 'The model could not be loaded.'
   }
@@ -168,7 +179,9 @@ function nextPosition(r: RecordModel) {
   return Math.max(-1, ...r.properties.map(p => p.position ?? -1), ...r.relations.map(x => x.position ?? -1)) + 1
 }
 function rowKind(row: Row): PropertyKind {
-  return row.kind === 'relation' ? record.value!.relations[row.index].kind : kindOf(record.value!.properties[row.index])
+  if (row.kind === 'property') return kindOf(record.value!.properties[row.index])
+  const r = record.value!.relations[row.index]
+  return datasetOf(r) ? 'Dataset' : r.kind
 }
 function rowInvalid(row: Row) {
   return hasIssueUnder(`${modelPath.value}.${row.kind === 'property' ? 'properties' : 'relations'}[${row.index}]`)
@@ -234,6 +247,33 @@ function removeModel() {
 function setRowKind(row: Row, kind: PropertyKind) {
   const owner = record.value
   if (!owner || kind === rowKind(row)) return
+  if (kind === 'Dataset') {
+    const first = doc.value.datasets[0]
+    if (!first) return
+    let r: RelationModel
+    if (row.kind === 'property') {
+      const p = owner.properties[row.index]
+      owner.properties.splice(row.index, 1)
+      r = newRelation(p.name, 'HasOne', owner.name, p.position)
+      owner.relations.push(r)
+      select(sel.value.m, { kind: 'relation', index: owner.relations.length - 1 })
+    } else {
+      r = owner.relations[row.index]
+      unpair(owner, r)
+      selectRow(row)
+    }
+    setDataset(r, first)
+    return
+  }
+  // From a dataset to a relation between models: the first other model.
+  if (row.kind === 'relation' && datasetOf(owner.relations[row.index]) && (kind === 'HasOne' || kind === 'HasMany')) {
+    const r = owner.relations[row.index]
+    r.target = allModels.value.find(n => n !== owner.name) ?? allModels.value[0] ?? ''
+    r.inverseRelation = null
+    r.kind = kind
+    selectRow(row)
+    return
+  }
   const relationKind = kind === 'HasOne' || kind === 'HasMany'
   if (row.kind === 'property' && relationKind) {
     const p = owner.properties[row.index]
@@ -273,7 +313,7 @@ function presenceLabel(p: PropertyModel) {
 }
 /** The label of a kind's main choice. */
 function choiceLabel(row: Row) {
-  return ({ HasOne: 'Target model', HasMany: 'Target model', Text: 'Max length', Number: 'Number type', Date: 'Date type', Array: 'Item type', LongText: 'Format' } as Partial<Record<PropertyKind, string>>)[rowKind(row)]
+  return ({ HasOne: 'Target model', HasMany: 'Target model', Dataset: 'Dataset', Text: 'Max length', Number: 'Number type', Date: 'Date type', Array: 'Item type', LongText: 'Format' } as Partial<Record<PropertyKind, string>>)[rowKind(row)]
 }
 /** Number rows with Double or Decimal have advanced settings. */
 function hasAdvanced(p: PropertyModel) { return !p.array && (p.type === 'Double' || p.type === 'Decimal') }
@@ -425,6 +465,65 @@ function setTarget(owner: RecordModel, r: RelationModel, target: string) {
   unpair(owner, r)
   r.target = target
 }
+// ---- Datasets ----
+const datasetNames = computed(() => doc.value.datasets.map(d => d.name))
+/** The dataset a relation picks from, if it's one. */
+function datasetOf(r: RelationModel): DatasetModel | undefined {
+  return doc.value.datasets.find(d => d.name === r.target)
+}
+/** Points a relation at a dataset, shaped by it: one value, or several. */
+function setDataset(r: RelationModel, dataset: DatasetModel) {
+  r.target = dataset.name
+  r.kind = dataset.multiple ? 'HasMany' : 'HasOne'
+  r.inverseProperty = null
+  r.inverseRelation = dataset.multiple ? 'ToMany' : 'SingleSided'
+}
+// A dataset switched between select one and multi-select reshapes the relations using it.
+watch(() => doc.value.datasets.map(d => d.multiple), () => {
+  for (const r of doc.value.models.flatMap(m => m.relations)) {
+    const d = datasetOf(r)
+    if (d) setDataset(r, d)
+  }
+})
+const selectedDataset = ref<number | null>(null)
+const dataset = computed(() => selectedDataset.value === null ? undefined : doc.value.datasets[selectedDataset.value])
+const datasetSearch = ref('')
+const datasetItems = computed<PanelListItem<number>[]>(() => doc.value.datasets
+  .map((d, index) => ({ d, index }))
+  .filter(({ d }) => d.name.toLowerCase().includes(datasetSearch.value.trim().toLowerCase()))
+  .map(({ d, index }) => ({
+    value: index, label: d.name || 'Unnamed dataset', icon: 'list-details', trailing: d.multiple ? 'many' : 'one',
+    invalid: hasIssueUnder(`datasets[${index}]`)
+  })))
+function addDataset() {
+  datasetSearch.value = ''
+  doc.value.datasets.push({
+    name: uniqueName('NewDataset', [...allModels.value, ...datasetNames.value]), originalName: null, description: null,
+    valueType: 'String', multiple: false, allowNew: false, promoteValues: true
+  })
+  selectedDataset.value = doc.value.datasets.length - 1
+}
+function renameDataset(d: DatasetModel, before: string) {
+  d.name = toIdentifier(d.name) || before
+  if (before && before !== d.name)
+    for (const r of doc.value.models.flatMap(m => m.relations)) if (r.target === before) r.target = d.name
+}
+function removeDataset() {
+  const d = dataset.value
+  if (!d || selectedDataset.value === null) return
+  const using = doc.value.models.flatMap(m => m.relations.filter(r => r.target === d.name).map(r => `${m.name}.${r.name}`))
+  const lines = [`Remove the ${d.name} dataset?`]
+  if (using.length) lines.push(`The properties that use it are removed too: ${using.join(', ')}.`)
+  if (d.originalName) lines.push('Its table and values are dropped when you save.')
+  if (!confirm(lines.join(' '))) return
+  for (const m of doc.value.models) m.relations = m.relations.filter(r => r.target !== d.name)
+  doc.value.datasets.splice(selectedDataset.value, 1)
+  selectedDataset.value = doc.value.datasets.length ? Math.min(selectedDataset.value, doc.value.datasets.length - 1) : null
+}
+function openModel(name: string) {
+  router.push({ path: `/projects/${props.projectId}/model`, query: { model: name } })
+}
+
 /** The relationship in words. */
 const shape = computed(() => {
   const owner = record.value
@@ -444,6 +543,12 @@ const shape = computed(() => {
 function issue(path: string) { return issues.value.find(i => i.path === path)?.message }
 function hasIssueUnder(path: string) { return issues.value.some(i => i.path.startsWith(path)) }
 function go(path: string) {
+  const datasetMatch = /^datasets\[(\d+)\]/.exec(path)
+  if (datasetMatch) {
+    if (props.mode === 'datasets') selectedDataset.value = Number(datasetMatch[1])
+    else router.push(`/projects/${props.projectId}/datasets`)
+    return
+  }
   const match = /^models\[(\d+)\](?:\.(properties|relations)\[(\d+)\])?/.exec(path)
   if (!match) return
   const member: Member | null = match[2] ? { kind: match[2] === 'properties' ? 'property' : 'relation', index: Number(match[3]) } : null
@@ -529,6 +634,9 @@ const inspectorTabs: TabItem[] = [{ label: 'Properties', value: 'properties' }, 
 const [DefineInspector, Inspector] = createReusableTemplate()
 // A kind's main choice, on the line and in the inspector.
 const [DefineChoice, Choice] = createReusableTemplate<{ row: Row; size: 'sm' | 'md' }>()
+// The kinds a line can have: relations only where the database stores them; Dataset once there's one.
+const kinds = computed(() => (model.value?.references ? kindItems : kindItems.filter(k => k.group === 'Values'))
+  .map(k => k.value === 'Dataset' && !datasetNames.value.length ? { ...k, disabled: true, description: 'Make one under Datasets first' } : k))
 const inspecting = computed(() => !!sel.value.member && !!(property.value || relation.value))
 const slideoverOpen = computed({
   get: () => inspectorMode.value === 'slideover' && inspecting.value,
@@ -537,14 +645,25 @@ const slideoverOpen = computed({
 </script>
 
 <template>
-  <TSectionLayout title="Model Builder">
-    <template #panel-header>
+  <TSectionLayout :title="mode === 'datasets' ? 'Datasets' : 'Model Builder'">
+    <template v-if="mode === 'datasets'" #panel-header>
+      <div class="d-flex flex-column gap-2 p-3 border-bottom">
+        <TButton block size="sm" :disabled="!canEdit || !model?.references" :color="doc.datasets.length ? 'neutral' : 'primary'" icon="plus" label="New dataset" @click="addDataset" />
+        <TInput v-if="doc.datasets.length" v-model="datasetSearch" icon="search" size="sm" placeholder="Search datasets…" aria-label="Search datasets" />
+      </div>
+    </template>
+    <template v-if="mode === 'datasets'" #panel>
+      <p v-if="!doc.datasets.length" class="p-3 small text-secondary mb-0">No datasets yet. A dataset is a list of values properties pick from, such as Priority or Tags.</p>
+      <p v-else-if="!datasetItems.length" class="p-3 small text-secondary mb-0">No datasets match.</p>
+      <TPanelList v-else :model-value="selectedDataset ?? undefined" :items="datasetItems" @update:model-value="d => d !== undefined && (selectedDataset = d)" />
+    </template>
+    <template v-if="mode === 'models'" #panel-header>
       <div class="d-flex flex-column gap-2 p-3 border-bottom">
         <TButton block size="sm" :disabled="!canEdit" :color="doc.models.length ? 'neutral' : 'primary'" icon="plus" label="New model" @click="addModel" />
         <TInput v-if="doc.models.length" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
       </div>
     </template>
-    <template #panel>
+    <template v-if="mode === 'models'" #panel>
       <p v-if="!doc.models.length" class="p-3 small text-secondary mb-0">No models yet. A model is one kind of record, such as Product or Ticket.</p>
       <p v-else-if="!modelItems.length" class="p-3 small text-secondary mb-0">No models match.</p>
       <TPanelList v-else :model-value="sel.m ?? undefined" :items="modelItems" @update:model-value="m => m !== undefined && select(m)" />
@@ -588,7 +707,10 @@ const slideoverOpen = computed({
     <!-- A kind's main choice: what a relation links to, a text's length, a number's or date's type, an array's items, a long text's format. -->
     <DefineChoice v-slot="{ row, size }">
       <template v-if="record">
-        <TSelect v-if="row.kind === 'relation'" :model-value="record.relations[row.index].target" :items="allModels" :size="size" :disabled="!canEdit" aria-label="Target model"
+        <TSelect v-if="row.kind === 'relation' && datasetOf(record.relations[row.index])" :model-value="record.relations[row.index].target" :items="datasetNames"
+          :size="size" :disabled="!canEdit" aria-label="Dataset"
+          @update:model-value="v => { const d = doc.datasets.find(x => x.name === v); if (d) setDataset(record!.relations[row.index], d) }" />
+        <TSelect v-else-if="row.kind === 'relation'" :model-value="record.relations[row.index].target" :items="allModels" :size="size" :disabled="!canEdit" aria-label="Target model"
           :invalid="!!issue(`${modelPath}.relations[${row.index}].target`)" @update:model-value="setTarget(record!, record!.relations[row.index], String($event))" />
         <TInput v-else-if="kindOf(record.properties[row.index]) === 'Text'" type="number" min="1" :size="size" :model-value="record.properties[row.index].maxLength" placeholder="No limit"
           :disabled="!canEdit" :invalid="!!issue(`${modelPath}.properties[${row.index}].maxLength`)" aria-label="Max length" class="option-length"
@@ -614,7 +736,7 @@ const slideoverOpen = computed({
       <div v-if="inspectorTab === 'properties'" class="vstack gap-3 p-3">
         <template v-if="selectedRow">
           <TFormField label="Kind">
-            <TAdvancedSelect :model-value="rowKind(selectedRow)" :items="model?.references ? kindItems : kindItems.filter(k => k.group === 'Values')"
+            <TAdvancedSelect :model-value="rowKind(selectedRow)" :items="kinds"
               :disabled="!canEdit" aria-label="Kind" @update:model-value="kind => kind && setRowKind(selectedRow!, kind as PropertyKind)" />
           </TFormField>
           <TFormField v-if="choiceLabel(selectedRow)" :label="choiceLabel(selectedRow)"
@@ -671,11 +793,19 @@ const slideoverOpen = computed({
           <TFormField label="Name" :error="issue(`${memberPath}.name`) ?? nameProblem(relation.name) ?? undefined" description='Type it any way: "first name" becomes FirstName.'>
             <TInput v-model="relation.name" :disabled="!canEdit" @focus="noteName(relation.name)" @blur="renameRelation(record!, relation!, relation!.name, nameBefore)" />
           </TFormField>
+          <p v-if="datasetOf(relation)" class="small text-secondary bg-surface-secondary rounded p-3 mb-0">
+            {{ relation.kind === 'HasMany'
+              ? `Multi-select: each ${record!.name} picks any number of ${relation.target} values (a join table).`
+              : `Select one: each ${record!.name} picks one ${relation.target} value.` }}
+            Its values, and whether app users can add them, are set under Datasets.
+          </p>
+          <template v-else>
           <TFormField label="Other side" :error="issue(`${memberPath}.inverseProperty`) ?? issue(`${memberPath}.inverseRelation`) ?? issue(`${memberPath}.kind`)"
             :description="`The relation on ${relation.target || 'the target'} that refers back here, if any.`">
             <TSelect :model-value="otherSide" :items="otherSideItems" :disabled="!canEdit || !relation.target" @update:model-value="setOtherSide(String($event))" />
           </TFormField>
           <p class="small text-secondary bg-surface-secondary rounded p-3 mb-0">{{ shape }}</p>
+          </template>
           <TAlert v-if="relation.storeAsCollection" color="warning" title="Stored inline: records can't be stored that way." class="mb-0">
             <template #actions>
               <TButton size="sm" color="warning" variant="outline" label="Store as linked rows" @click="relation!.storeAsCollection = false" />
@@ -693,7 +823,19 @@ const slideoverOpen = computed({
       </div>
     </DefineInspector>
 
-    <div v-if="model" :class="['designer', { 'designer-docked': inspectorMode === 'docked' }]">
+    <section v-if="model && mode === 'datasets'" class="card mb-0 datasets-panel">
+      <TAlert v-if="!model.references" color="info" class="m-4" title="Datasets need relations between records."
+        :description="`The project's database (${model.provider}) can't store them.`" />
+      <DatasetEditor v-else-if="dataset && selectedDataset !== null" :key="selectedDataset" :project-id="projectId" :dataset="dataset" :index="selectedDataset" :doc="doc"
+        :can-edit="canEdit" :navigations="model.navigations" :issues="issues"
+        @rename="before => renameDataset(dataset!, before)" @remove="removeDataset" @open="openModel" />
+      <TEmpty v-else icon="list-details" title="No datasets yet" class="m-auto"
+        description="A dataset is a list of values that properties pick from, such as a ticket's Priority (Low, Medium, High) or a product's Tags.">
+        <TButton v-if="canEdit" icon="plus" label="New dataset" @click="addDataset" />
+      </TEmpty>
+    </section>
+
+    <div v-else-if="model" :class="['designer', { 'designer-docked': inspectorMode === 'docked' }]">
       <!-- Main: the models, or the selected model -->
       <section class="card mb-0 designer-panel d-flex flex-column">
         <div v-if="!record && doc.models.length" class="vstack gap-3 p-4">
@@ -744,7 +886,8 @@ const slideoverOpen = computed({
                         <strong class="text-truncate">{{ record.relations[row.index].name || 'Unnamed' }}</strong>
                         <TButton v-if="canEdit" size="xs" color="neutral" variant="ghost" icon="pencil" aria-label="Rename" class="rename" @click.stop="startRename(row)" />
                       </div>
-                      <span class="text-truncate font-monospace small text-secondary">{{ record.relations[row.index].kind === 'HasMany' ? 'Has many' : 'Has one' }} {{ record.relations[row.index].target }}<template v-if="record.relations[row.index].inverseProperty"> · ↔ {{ record.relations[row.index].target }}.{{ record.relations[row.index].inverseProperty }}</template></span>
+                      <span v-if="datasetOf(record.relations[row.index])" class="text-truncate font-monospace small text-secondary">{{ record.relations[row.index].name }} · {{ record.relations[row.index].target }} · {{ record.relations[row.index].kind === 'HasMany' ? 'several' : 'one' }}</span>
+                      <span v-else class="text-truncate font-monospace small text-secondary">{{ record.relations[row.index].kind === 'HasMany' ? 'Has many' : 'Has one' }} {{ record.relations[row.index].target }}<template v-if="record.relations[row.index].inverseProperty"> · ↔ {{ record.relations[row.index].target }}.{{ record.relations[row.index].inverseProperty }}</template></span>
                     </template>
                   </div>
 
@@ -756,7 +899,7 @@ const slideoverOpen = computed({
 
                   <!-- The kind, and its main choice -->
                   <div class="member-kind" @click.stop="selectRow(row)">
-                    <TAdvancedSelect :model-value="rowKind(row)" :items="model.references ? kindItems : kindItems.filter(k => k.group === 'Values')"
+                    <TAdvancedSelect :model-value="rowKind(row)" :items="kinds"
                       size="sm" :disabled="!canEdit" :aria-label="`Kind of ${memberOf(row).name}`"
                       @update:model-value="kind => kind && setRowKind(row, kind as PropertyKind)" />
                   </div>
@@ -884,6 +1027,8 @@ const slideoverOpen = computed({
 </template>
 
 <style scoped>
+/* The Datasets section's work area scrolls on its own. */
+.datasets-panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 /* The list, and with the inspector docked, the settings beside it on wide screens. */
 .designer {
   display: grid;

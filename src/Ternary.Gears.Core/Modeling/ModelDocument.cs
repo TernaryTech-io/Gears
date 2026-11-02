@@ -29,6 +29,40 @@ public sealed class ModelDocument
 
     /// <summary>The models.</summary>
     public List<RecordModel> Models { get; set; } = [];
+
+    /// <summary>
+    /// The datasets: lists of values that models' relations choose from. Each is a record class
+    /// with <c>Order</c> and <c>Value</c>; its options are kept in <c>.gears/datasets.json</c>.
+    /// </summary>
+    public List<DatasetModel> Datasets { get; set; } = [];
+}
+
+/// <summary>
+/// A dataset: a list of values, such as a ticket's priorities, that properties choose from. A
+/// relation to it is a has one (select one) or a one-sided many-to-many (multi-select).
+/// </summary>
+public sealed class DatasetModel
+{
+    /// <summary>The C# class name.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The name it had when read; <see langword="null"/> when new.</summary>
+    public string? OriginalName { get; set; }
+
+    /// <summary>What it's for.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>The value's type: <see cref="PropertyType.String"/>, or a number type.</summary>
+    public PropertyType ValueType { get; set; } = PropertyType.String;
+
+    /// <summary>Whether a property using it holds several values (multi-select) rather than one.</summary>
+    public bool Multiple { get; set; }
+
+    /// <summary>Whether app users can add a value from a form, beside picking one.</summary>
+    public bool AllowNew { get; set; }
+
+    /// <summary>Whether promoting copies its values to the next environment.</summary>
+    public bool PromoteValues { get; set; }
 }
 
 /// <summary>A model: one record type and its table or collection.</summary>

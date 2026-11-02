@@ -1,12 +1,12 @@
 // What the model builder offers a property as: a kind (Text, Number, …, Has many), and for each
 // kind the choices under it. Kinds are a view of the model document: Number is Int, Long, Double or
 // Decimal; Long Text is unlimited text with a format; Array is a list of values; Has one and Has
-// many are relations.
+// many are relations; Dataset is a relation to a dataset (one value, or several).
 import type { AdvancedSelectItem, SelectItem } from '@ternarytech-io/gears-ui'
 import type { PropertyModel, PropertyType, TextFormat } from './api'
 
 export type ValueKind = 'Text' | 'Number' | 'Date' | 'Boolean' | 'Identifier' | 'Array' | 'LongText'
-export type PropertyKind = ValueKind | 'HasOne' | 'HasMany'
+export type PropertyKind = ValueKind | 'HasOne' | 'HasMany' | 'Dataset'
 
 export const kindItems: AdvancedSelectItem<PropertyKind>[] = [
   { label: 'Text', value: 'Text', icon: 'letter-case', group: 'Values' },
@@ -17,7 +17,8 @@ export const kindItems: AdvancedSelectItem<PropertyKind>[] = [
   { label: 'Array', value: 'Array', icon: 'brackets', group: 'Values' },
   { label: 'Long Text', value: 'LongText', icon: 'code', group: 'Values' },
   { label: 'Has one', value: 'HasOne', icon: 'link', group: 'Relations' },
-  { label: 'Has many', value: 'HasMany', icon: 'list-tree', group: 'Relations' }
+  { label: 'Has many', value: 'HasMany', icon: 'list-tree', group: 'Relations' },
+  { label: 'Dataset', value: 'Dataset', icon: 'list-details', group: 'Relations', description: 'Picks from a dataset' }
 ]
 
 export const numberTypes: { label: string; value: PropertyType }[] = [
@@ -32,6 +33,11 @@ export const arrayTypes: SelectItem<PropertyType>[] = [
   ...numberTypes.map(t => ({ ...t, group: 'Number' })),
   ...dateTypes.map(t => ({ ...t, group: 'Date' })),
   { label: 'Boolean', value: 'Bool' }
+]
+/** What a dataset's values are: text, or one of the number types (grouped, as an array's items are). */
+export const datasetValueTypes: SelectItem<PropertyType>[] = [
+  { label: 'Text', value: 'String' },
+  ...numberTypes.map(t => ({ ...t, group: 'Number' }))
 ]
 export const textFormats: { label: string; value: TextFormat }[] = [
   { label: 'Plain', value: 'Plain' }, { label: 'Markdown', value: 'Markdown' }, { label: 'Code', value: 'Code' }, { label: 'JSON', value: 'Json' }

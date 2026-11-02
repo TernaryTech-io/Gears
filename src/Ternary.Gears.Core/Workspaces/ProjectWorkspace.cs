@@ -155,6 +155,34 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         CodeSpecJson.SaveFile(spec, path);
     }
 
+    private static readonly JsonSerializerOptions DatasetJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    /// <summary>The datasets' options (<see cref="Modeling.Datasets.Path"/>); empty when there are none.</summary>
+    public IReadOnlyList<Modeling.DatasetOptions> ReadDatasets(GearsProject project)
+    {
+        var path = Path.Combine(Root(project), Modeling.Datasets.Path);
+        return File.Exists(path) ? JsonSerializer.Deserialize<List<Modeling.DatasetOptions>>(File.ReadAllText(path), DatasetJson) ?? [] : [];
+    }
+
+    /// <summary>The datasets' options at <paramref name="commit"/>; empty when it has none.</summary>
+    public async Task<IReadOnlyList<Modeling.DatasetOptions>> ReadDatasetsAtAsync(GearsProject project, string commit, CancellationToken token = default)
+        => await ReadBytesAtAsync(project, commit, Modeling.Datasets.Path, token) is { } bytes
+            ? JsonSerializer.Deserialize<List<Modeling.DatasetOptions>>(bytes, DatasetJson) ?? []
+            : [];
+
+    /// <summary>Writes the datasets' options; with none, removes the file.</summary>
+    public void WriteDatasets(GearsProject project, IReadOnlyList<Modeling.DatasetOptions> datasets)
+    {
+        var path = Path.Combine(Root(project), Modeling.Datasets.Path);
+        if (datasets.Count == 0)
+        {
+            File.Delete(path);
+            return;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, JsonSerializer.Serialize(datasets, DatasetJson).ReplaceLineEndings("\n") + "\n");
+    }
+
     /// <summary>
     /// Generates the spec's C# into <c>Models/Generated</c> (stale generated files are deleted)
     /// and scaffolds a partial class file in <c>Models/</c> for each new record.

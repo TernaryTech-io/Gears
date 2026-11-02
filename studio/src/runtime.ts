@@ -1,11 +1,15 @@
 // The app runtime's view of a model: what each field of a view is (a property, a has-one relation
 // or the id), how its values look in the app's JSON, and how form input becomes JSON again.
-import type { AppRecord, PropertyModel, ProjectRole, Runtime, RuntimeModel, RuntimeRelation, ViewDefinition } from './api'
+import { appData, type AppRecord, type PropertyModel, type ProjectRole, type Runtime, type RuntimeModel, type RuntimeRelation, type ViewDefinition } from './api'
 
-/** A field a view shows: a property, a has-one relation (through its foreign key), or the id. */
+/**
+ * A field a view shows: a property, a has-one relation (through its foreign key), several related
+ * records (a multi-select dataset: a many-to-many set through its own route), or the id.
+ */
 export type FieldInfo =
   | { kind: 'property'; name: string; label: string; property: PropertyModel }
   | { kind: 'relation'; name: string; label: string; relation: RuntimeRelation; key: string }
+  | { kind: 'many'; name: string; label: string; relation: RuntimeRelation }
   | { kind: 'id'; name: 'Id'; label: string }
 
 /** "OrderLine" → "Order line", "unitPrice" → "Unit price". */
@@ -32,12 +36,16 @@ export function fieldInfo(model: RuntimeModel, name: string, label?: string | nu
   if (property) return { kind: 'property', name, label: label || property.label || humanize(name), property }
   const relation = model.relations.find(r => r.name === name && r.foreignKey)
   if (relation) return { kind: 'relation', name, label: label || humanize(name), relation, key: relation.foreignKey! }
+  // A has many that nothing points back to: a many-to-many the target doesn't list.
+  const many = model.relations.find(r => r.name === name && r.kind === 'HasMany' && !r.inverseProperty && !r.inverseKey)
+  if (many) return { kind: 'many', name, label: label || humanize(name), relation: many }
   return null
 }
 
-/** The value of a field in a record: the property, the relation's key, or the id. */
+/** The value of a field in a record: the property, the relation's key, or the id (several related records are loaded on their own). */
 export function rawValue(record: AppRecord, field: FieldInfo): unknown {
   if (field.kind === 'id') return record.id
+  if (field.kind === 'many') return undefined
   return record[jsonName(field.kind === 'relation' ? field.key : field.name)]
 }
 
@@ -136,6 +144,19 @@ export function withoutNavigations(model: RuntimeModel, record: Record<string, u
   const body = { ...record }
   for (const relation of model.relations) delete body[jsonName(relation.name)]
   return body
+}
+
+/** A dataset's values in order (its Order, then its Value). */
+export async function datasetValues(context: RuntimeContext, dataset: RuntimeModel): Promise<AppRecord[]> {
+  const { items } = await appData.query(context.projectId, context.runtime.environment, dataset.route,
+    { filter: null, sort: [{ field: 'Order', descending: false }, { field: 'Value', descending: false }], skip: 0, take: 1000 })
+  return items
+}
+
+/** Several related records as text: their labels, in the dataset's order when it's one. */
+export function relatedLabel(target: RuntimeModel | undefined, records: AppRecord[] | undefined): string {
+  if (!target || !records) return ''
+  return [...records].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)).map(r => recordLabel(target, r)).join(', ')
 }
 
 /** The runtime's lookups: models and views by name. */

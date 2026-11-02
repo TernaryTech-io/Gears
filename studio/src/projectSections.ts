@@ -26,6 +26,7 @@ export const sectionGroups: SectionGroup[] = [
     id: 'schema', label: 'Schema', icon: 'triangle-square-circle',
     sections: [
       { id: 'model', label: 'Model Builder', icon: 'triangle-square-circle', workspace: true },
+      { id: 'datasets', label: 'Datasets', icon: 'list-details', workspace: true },
       {
         id: 'triggers', label: 'Event Triggers', icon: 'bolt',
         description: 'Logic that runs when records change or queries run.',

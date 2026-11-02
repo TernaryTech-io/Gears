@@ -46,7 +46,7 @@ public sealed class ModelService(
         using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
         {
             var head = await workspace.HeadAsync(project, token);
-            var document = ModelMapper.Read(workspace.ReadSpec(project), head);
+            var document = Datasets.Split(ModelMapper.Read(workspace.ReadSpec(project), head), workspace.ReadDatasets(project));
             document.Interface = BaseInterface(project);
             return new ProjectModel(document, project.Provider);
         }
@@ -89,7 +89,9 @@ public sealed class ModelService(
                 return result;
             }
             // Without changes, a save still regenerates code an older Gears wrote differently.
-            if (result.Changes.Count == 0 && existed && CodeSpecJson.Serialize(spec!) == CodeSpecJson.Serialize(workspace.ReadSpec(project)))
+            var datasets = Datasets.Options(document);
+            if (result.Changes.Count == 0 && existed && CodeSpecJson.Serialize(spec!) == CodeSpecJson.Serialize(workspace.ReadSpec(project))
+                && datasets.SequenceEqual(workspace.ReadDatasets(project)))
             {
                 projectLock.Dispose();
                 return result;
@@ -97,7 +99,7 @@ public sealed class ModelService(
 
             var title = string.IsNullOrWhiteSpace(message) ? Summary(result.Changes) : message.Trim();
             var added = document.Models.Where(m => m.OriginalName is null).ToList();
-            var run = queue.Start(project, user, "Save model", projectLock, context => RunSaveAsync(project, user, spec!, title, result.Changes, context, newModels: (added, document)));
+            var run = queue.Start(project, user, "Save model", projectLock, context => RunSaveAsync(project, user, spec!, title, result.Changes, context, newModels: (added, document), datasets: datasets));
             return result with { Run = run };
         }
         catch
@@ -230,8 +232,11 @@ public sealed class ModelService(
             return (new SaveResult(issues, [], false), null);
 
         var baseSpec = exists ? workspace.ReadSpec(project) : CodeAssembly.Create(ProjectWorkspace.AssemblyName(project));
-        var changes = ModelDiff.Compare(ModelMapper.Read(baseSpec), document);
-        var spec = ModelMapper.Merge(baseSpec, document, project.Provider);
+        // Datasets are records in the spec: compared and merged as models, their options compared on their own.
+        var expanded = Datasets.Expand(document);
+        var changes = ModelDiff.Compare(ModelMapper.Read(baseSpec), expanded);
+        changes.AddRange(Datasets.CompareOptions(exists ? workspace.ReadDatasets(project) : [], document));
+        var spec = ModelMapper.Merge(baseSpec, expanded, project.Provider);
         var validation = spec.Validate();
         if (!validation.Success)
             issues.AddRange(validation.Errors.Select(e => new ModelIssue(e.SpecPath ?? "", e.Message)));
@@ -245,12 +250,16 @@ public sealed class ModelService(
     /// Studio saves, the commit before the push for pushes.
     /// </summary>
     private async Task<BuildOutcome> RunSaveAsync(GearsProject project, GearsUser user, CodeAssembly spec, string message, List<ModelChange> changes, BuildContext context,
-        string origin = "studio", string resetTo = "HEAD", (List<RecordModel> Models, ModelDocument Document)? newModels = null)
+        string origin = "studio", string resetTo = "HEAD", (List<RecordModel> Models, ModelDocument Document)? newModels = null,
+        IReadOnlyList<DatasetOptions>? datasets = null)
     {
         try
         {
             context.Log("Writing .gears/model.json and the generated code.");
             workspace.WriteSpec(project, spec);
+            // Pushes bring their own options file; Studio saves write it.
+            if (datasets is not null)
+                workspace.WriteDatasets(project, datasets);
             var written = workspace.WriteCode(project, spec);
             context.Log($"  {written.Written.Count} written, {written.Deleted.Count} deleted, {written.Scaffolded.Count} new partial class files.");
             if (workspace.RefreshInfrastructure(project))

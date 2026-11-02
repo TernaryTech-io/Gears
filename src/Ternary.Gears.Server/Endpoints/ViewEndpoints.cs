@@ -7,6 +7,7 @@ using Ternary.Gears.Projects;
 using Ternary.Gears.Records;
 using Ternary.Gears.Server.Auth;
 using Ternary.Gears.Views;
+using Ternary.Gears.Workspaces;
 
 namespace Ternary.Gears.Server.Endpoints;
 
@@ -27,7 +28,12 @@ public sealed record RuntimeRelation(string Name, RelationKind Kind, string Targ
 /// <param name="Display">The property that names a record (in pickers and related columns); <c>Id</c> when none is text.</param>
 /// <param name="Properties">Its properties.</param>
 /// <param name="Relations">Its relations.</param>
-public sealed record RuntimeModel(string Name, string Route, string Display, IReadOnlyList<PropertyModel> Properties, IReadOnlyList<RuntimeRelation> Relations);
+/// <param name="Dataset">When it's a dataset: how properties use it.</param>
+public sealed record RuntimeModel(string Name, string Route, string Display, IReadOnlyList<PropertyModel> Properties, IReadOnlyList<RuntimeRelation> Relations,
+    RuntimeDataset? Dataset = null);
+
+/// <summary>A dataset as the runtime uses it: whether properties hold several of its values, and whether users can add values.</summary>
+public sealed record RuntimeDataset(bool Multiple, bool AllowNew);
 
 /// <summary>What the app runtime needs for an environment: its models and views at its commit, the caller's role, and the app.</summary>
 /// <param name="Builder">The App Builder's settings at that commit: the theme, logo and menu.</param>
@@ -64,7 +70,7 @@ internal static class ViewEndpoints
             Results.Ok(ViewSetDto.From(await views.AddDefaultsAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), request.Model, token))));
 
         project.MapGet("/environments/{kind}/runtime", async (string id, string kind, ProjectService projects, ViewService views, AppBuilderService builder,
-            AppHostManager hosts, HttpContext context, CancellationToken token) =>
+            AppHostManager hosts, ProjectWorkspace workspace, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Viewer);
             var environment = HostingEndpoints.Kind(kind);
@@ -75,25 +81,29 @@ internal static class ViewEndpoints
             var settings = environment == EnvironmentSlug.Development || runtime.Views.Commit is null
                 ? await builder.GetAsync(access.Project, token)
                 : await builder.GetAtAsync(access.Project, runtime.Views.Commit, token);
+            var datasets = runtime.Views.Commit is { } commit ? await workspace.ReadDatasetsAtAsync(access.Project, commit, token) : [];
             return Results.Ok(new RuntimeDto(environment, runtime.Views.Commit, access.Role, app,
-                Models(runtime.Model), runtime.Views.Views, runtime.Views.Issues, AppBuilderDto.From(settings)));
+                Models(runtime.Model, datasets), runtime.Views.Views, runtime.Views.Issues, AppBuilderDto.From(settings)));
         });
 
         return api;
     }
 
-    private static List<RuntimeModel> Models(ModelDocument document)
+    private static List<RuntimeModel> Models(ModelDocument document, IReadOnlyList<DatasetOptions> datasets)
     {
         var models = document.Models.ToDictionary(m => m.Name);
+        var options = datasets.ToDictionary(d => d.Name);
         return [.. from model in document.Models
                    let recordInterface = model.Interface ?? document.Interface ?? "I"
+                   let dataset = options.GetValueOrDefault(model.Name)
                    select new RuntimeModel(model.Name,
                        $"api/{recordInterface[1..].ToKebabCase()}/{model.Name.ToKebabCase()}",
-                       Display(model), model.Properties,
+                       dataset is null ? Display(model) : Datasets.ValueProperty, model.Properties,
                        [.. model.Relations.Select(r => new RuntimeRelation(r.Name, r.Kind, r.Target, r.InverseProperty, ModelMapper.ForeignKeyOf(r),
                            r.Kind == RelationKind.HasMany && models.TryGetValue(r.Target, out var target)
                                ? target.Relations.FirstOrDefault(i => i.Name == r.InverseProperty) is { } inverse ? ModelMapper.ForeignKeyOf(inverse) : null
-                               : null))])];
+                               : null))],
+                       dataset is null ? null : new RuntimeDataset(dataset.Multiple, dataset.AllowNew))];
     }
 
     /// <summary>A name-like text property: Name, Title, Number or Code first, then the first required text, then any text.</summary>

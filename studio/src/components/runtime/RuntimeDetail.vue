@@ -4,7 +4,7 @@
 import { computed, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { appData, errorText, type AppRecord, type DetailView, type FormView, type TableView } from '../../api'
-import { canWrite, fieldInfo, formatValue, humanize, rawValue, recordLabel, type FieldInfo, type RuntimeContext } from '../../runtime'
+import { canWrite, fieldInfo, formatValue, humanize, rawValue, recordLabel, relatedLabel, type FieldInfo, type RuntimeContext } from '../../runtime'
 import RuntimeForm from './RuntimeForm.vue'
 import RuntimeTable from './RuntimeTable.vue'
 
@@ -35,6 +35,11 @@ async function load() {
     error.value = ''
     const found: Record<string, string> = {}
     for (const field of sections.value.flatMap(s => s.fields)) {
+      if (field.kind === 'many' && record.value) {
+        const related = await appData.related(projectId, runtime.environment, model.value.route, record.value.id, field.relation.name).catch(() => [])
+        found[`many:${field.name}`] = relatedLabel(props.context.model(field.relation.target), related)
+        continue
+      }
       const key = record.value && field.kind === 'relation' ? rawValue(record.value, field) : null
       const target = field.kind === 'relation' ? props.context.model(field.relation.target) : undefined
       if (typeof key === 'string' && target) {
@@ -55,6 +60,7 @@ function text(field: FieldInfo): string {
   const value = rawValue(record.value, field)
   if (field.kind === 'property') return formatValue(field.property, value)
   if (field.kind === 'relation') return typeof value === 'string' ? labels.value[value] ?? '…' : ''
+  if (field.kind === 'many') return labels.value[`many:${field.name}`] ?? '…'
   return String(value)
 }
 

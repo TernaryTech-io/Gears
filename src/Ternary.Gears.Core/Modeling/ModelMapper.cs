@@ -148,13 +148,15 @@ public static class ModelMapper
 
     /// <summary>
     /// Everything wrong with <paramref name="document"/> for <paramref name="provider"/>; empty when
-    /// it can be saved. Set the document's <see cref="ModelDocument.Interface"/> first.
+    /// it can be saved. Set the document's <see cref="ModelDocument.Interface"/> first. Relations to
+    /// datasets are checked as <see cref="Datasets.Shape"/> makes them.
     /// </summary>
     public static List<ModelIssue> Validate(ModelDocument document, DataSourceProvider provider)
     {
         List<ModelIssue> issues = [];
         var modelNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var allModels = document.Models.Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+        var datasets = document.Datasets.ToDictionary(d => d.Name, StringComparer.Ordinal);
+        var allModels = document.Models.Select(m => m.Name).Concat(datasets.Keys).ToHashSet(StringComparer.Ordinal);
         // The names the base interface and its generated classes take (IOnlineShop, OnlineShopDb, OnlineShopProvider).
         var baseName = document.Interface is { Length: > 1 } i && i[0] == 'I' ? i[1..] : document.Interface;
         HashSet<string> generated = baseName is null ? [] : [document.Interface!, baseName, $"{baseName}Db", $"{baseName}Provider"];
@@ -178,8 +180,16 @@ public static class ModelMapper
                 var relation = model.Relations[r];
                 var relationPath = $"{modelPath}.relations[{r}]";
                 ValidateMemberName(relation.Name, $"{relationPath}.name", model.Name, members, issues);
+                if (datasets.TryGetValue(relation.Target, out var dataset))
+                {
+                    // A dataset's options decide the relation's shape; the dataset itself is checked below.
+                    Datasets.Shape(relation, dataset);
+                    if (ForeignKeyOf(relation) is { } datasetKey && model.Properties.Any(p => p.Name == datasetKey))
+                        issues.Add(new($"{relationPath}.name", $"{datasetKey} holds the key of {relation.Name}, so a property can't use that name."));
+                    continue;
+                }
                 if (!allModels.Contains(relation.Target))
-                    issues.Add(new($"{relationPath}.target", $"There's no model named {relation.Target}."));
+                    issues.Add(new($"{relationPath}.target", $"There's no model or dataset named {relation.Target}."));
                 if (!provider.SupportsReferences())
                     issues.Add(new($"{relationPath}.kind", $"{provider} can't store relations between records. Use separate lookups, or pick a relational database for the project."));
                 else
@@ -188,6 +198,10 @@ public static class ModelMapper
                     issues.Add(new($"{relationPath}.name", $"{key} holds the key of {relation.Name}, so a property can't use that name."));
             }
         }
+        Datasets.Validate(document, provider, modelNames, issues);
+        foreach (var (dataset, d) in document.Datasets.Select((x, i) => (x, i)))
+            if (generated.Contains(dataset.Name))
+                issues.Add(new($"datasets[{d}].name", $"{dataset.Name} is taken by the project's generated classes."));
         return issues;
     }
 
@@ -538,6 +552,13 @@ public static class ModelMapper
     /// </summary>
     public static string? ForeignKeyOf(RelationModel relation)
         => relation.Kind == RelationKind.HasOne && InverseOf(relation) != DbRelationType.ToOne ? relation.Name + "Id" : null;
+
+    /// <summary>
+    /// A many-to-many the target doesn't list (a has many with <c>InverseRelation = ToMany</c> and no
+    /// inverse property): what a multi-select dataset is. Its records are set through a join table.
+    /// </summary>
+    public static bool IsOneSidedManyToMany(RelationModel relation)
+        => relation.Kind == RelationKind.HasMany && string.IsNullOrWhiteSpace(relation.InverseProperty) && relation.InverseRelation == InverseKind.ToMany;
 
     /// <summary>
     /// The relation's <c>InverseRelation</c>: as set, or worked out. Without an inverse property

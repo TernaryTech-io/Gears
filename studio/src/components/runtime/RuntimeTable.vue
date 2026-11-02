@@ -1,13 +1,13 @@
 <script setup lang="ts">
 // A table view: records in pages, sorted and filtered by the app (the query route), with a search
-// over its text columns. Has-one columns show the related record. Users who can write add, edit
+// over its text columns. Has-one columns show the related record, multi-select columns their values. Users who can write add, edit
 // and delete through the view's form; rows open its detail view. On a master-detail page, `link`
 // limits it to the master's selected record (and new records get that key), and `selectable`
 // makes it drive the views below.
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { appData, errorText, type AppRecord, type DetailView, type FilterGroup, type FormView, type TableView } from '../../api'
-import { canWrite, fieldInfo, formatValue, humanize, jsonName, rawValue, recordLabel, type FieldInfo, type RuntimeContext } from '../../runtime'
+import { canWrite, fieldInfo, formatValue, humanize, jsonName, rawValue, recordLabel, relatedLabel, type FieldInfo, type RuntimeContext } from '../../runtime'
 import RuntimeForm from './RuntimeForm.vue'
 
 // Detail views hold tables of their own.
@@ -38,8 +38,9 @@ const sort = ref<{ field: string; descending: boolean } | null>(null)
 const search = ref('')
 const loading = ref(false)
 const error = ref('')
-// Related records' labels, by key, for has-one columns.
+// Related records' labels, by key, for has-one columns; multi-select columns' text, by column and row.
 const labels = ref<Record<string, string>>({})
+const manyLabels = ref<Record<string, Record<string, string>>>({})
 
 function filter(): FilterGroup | null {
   const children: FilterGroup['children'] = []
@@ -77,7 +78,15 @@ async function load() {
 
 async function loadLabels() {
   const found: Record<string, string> = {}
+  const many: Record<string, Record<string, string>> = {}
   for (const column of columns.value) {
+    if (column.kind === 'many') {
+      const related = await appData.relatedOfMany(props.context.projectId, props.context.runtime.environment, model.value.route,
+        column.relation.name, rows.value.map(r => r.id)).catch(() => ({} as Record<string, AppRecord[]>))
+      const target = props.context.model(column.relation.target)
+      many[column.name] = Object.fromEntries(Object.entries(related).map(([id, records]) => [id, relatedLabel(target, records)]))
+      continue
+    }
     if (column.kind !== 'relation') continue
     const target = props.context.model(column.relation.target)
     if (!target) continue
@@ -86,6 +95,7 @@ async function loadLabels() {
     for (const record of records) found[record.id] = recordLabel(target, record)
   }
   labels.value = found
+  manyLabels.value = many
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -97,9 +107,10 @@ function cell(record: AppRecord, column: FieldInfo): string {
   const value = rawValue(record, column)
   if (column.kind === 'property') return formatValue(column.property, value)
   if (column.kind === 'relation') return typeof value === 'string' ? labels.value[value] ?? '…' : ''
+  if (column.kind === 'many') return manyLabels.value[column.name]?.[record.id] ?? ''
   return `#${String(value).slice(-6)}`
 }
-function sortable(column: FieldInfo) { return column.kind !== 'relation' }
+function sortable(column: FieldInfo) { return column.kind !== 'relation' && column.kind !== 'many' }
 function sortBy(column: FieldInfo) {
   if (!sortable(column)) return
   const current = sort.value ?? props.view.sort[0] ?? null

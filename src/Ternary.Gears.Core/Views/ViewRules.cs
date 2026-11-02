@@ -193,9 +193,10 @@ public static partial class ViewRules
 
         public QuerySource Source(RecordModel model) => _sources.First(s => s.Source.Name == model.Name).Source;
 
-        /// <summary>A property or has-one relation: what forms and detail views show.</summary>
+        /// <summary>A property, a has-one relation or a multi-select (a one-sided many-to-many): what forms and detail views show.</summary>
         public bool IsField(RecordModel model, string field)
-            => model.Properties.Any(p => p.Name == field) || model.Relations.Any(r => r.Name == field && ModelMapper.ForeignKeyOf(r) is not null);
+            => model.Properties.Any(p => p.Name == field)
+                || model.Relations.Any(r => r.Name == field && (ModelMapper.ForeignKeyOf(r) is not null || ModelMapper.IsOneSidedManyToMany(r)));
 
         /// <summary>A field, or <c>Id</c>: what tables show.</summary>
         public bool IsColumn(RecordModel model, string field) => field == "Id" || IsField(model, field);
@@ -220,7 +221,7 @@ public static partial class ViewRules
     public static List<ViewDefinition> Defaults(RecordModel model, ModelDocument document, ISet<string> taken)
     {
         var fields = model.Properties.Where(p => p.Name.Length > 0).Select(p => p.Name)
-            .Concat(model.Relations.Where(r => ModelMapper.ForeignKeyOf(r) is not null).Select(r => r.Name))
+            .Concat(model.Relations.Where(r => ModelMapper.ForeignKeyOf(r) is not null || ModelMapper.IsOneSidedManyToMany(r)).Select(r => r.Name))
             .ToList();
         var plural = Plural(ModelMapper.DisplayName(model.Name));
         var table = new TableView
