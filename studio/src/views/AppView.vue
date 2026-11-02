@@ -1,16 +1,21 @@
 <script setup lang="ts">
-// The app runtime (/projects/{id}/app/{environment}/{page}): the pages built in the view builder,
+// The app runtime (/projects/{id}/app/{environment}/{page}): the pages built in the Page Builder,
 // rendered against an environment's app with its models and views at that environment's commit.
-// Its own frame, like an end-user app: the pages in the menu, the environment to switch to, and
-// a way back to the Studio.
+// It's the Application as the App Builder made it: the theme (accent, font, base, radius, density,
+// navigation and container), the logo, and the menu (its order, sub-pages and hidden pages), all at
+// the environment's commit. Its own frame, like an end-user app: the menu, the environment to
+// switch to, and a way back to the Studio.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { NavigationMenuItem } from '@nuxt/ui'
+import type { DropdownItem, NavItem } from '@ternarytech-io/gears-ui'
 import { api, errorText, type EnvironmentInfo, type EnvironmentSlug, type PageView, type Project, type Runtime } from '../api'
+import { withDefaults as themeWithDefaults } from '../appTheme'
+import { arrange, type MenuNode } from '../appNavigation'
 import RuntimePage from '../components/runtime/RuntimePage.vue'
 import { initials } from '../format'
 import { runtimeContext } from '../runtime'
 import { session } from '../session'
+import { pageIcon } from '../viewIcons'
 
 const props = defineProps<{ id: string; environment?: string; page?: string }>()
 const router = useRouter()
@@ -25,28 +30,56 @@ const error = ref('')
 const starting = ref(false)
 
 const context = computed(() => runtime.value ? runtimeContext(props.id, runtime.value) : null)
-// The pages in the menu's order (sub-pages after their parent), without hidden ones; pages the
-// menu doesn't name follow, by their own order.
-const pages = computed(() => {
-  const all = (runtime.value?.views.filter((v): v is PageView => v.kind === 'page') ?? [])
-    .slice().sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
-  const navigation = runtime.value?.builder?.navigation
-  if (!navigation) return all
-  const named = navigation.menu.flatMap(item => [item.name, ...item.children.map(c => c.name)])
-  const ordered = [...named.map(n => all.find(p => p.name === n)).filter((p): p is PageView => !!p), ...all.filter(p => !named.includes(p.name))]
-  return ordered.filter(p => !navigation.hidden.includes(p.name))
+const builder = computed(() => runtime.value?.builder ?? null)
+const theme = computed(() => themeWithDefaults(builder.value?.theme ?? {}))
+const logo = computed(() => builder.value?.logo ? api.logoUrl(props.id, runtime.value?.commit, environment.value) : null)
+
+const allPages = computed(() => runtime.value?.views.filter((v): v is PageView => v.kind === 'page') ?? [])
+const hidden = computed(() => new Set(builder.value?.navigation.hidden ?? []))
+// The menu as the Navigation Builder saved it, for the pages there are now, without hidden ones.
+const menu = computed(() => {
+  const show = (nodes: MenuNode[]): MenuNode[] => nodes.filter(n => !hidden.value.has(n.name)).map(n => ({ ...n, children: show(n.children) }))
+  return show(arrange(allPages.value, builder.value?.navigation.menu ?? []))
 })
-const current = computed(() => pages.value.find(p => p.name === props.page) ?? pages.value[0] ?? null)
+// The pages in menu order, sub-pages after their parent.
+const pages = computed(() => menu.value.flatMap(n => [n, ...n.children])
+  .map(n => allPages.value.find(p => p.name === n.name)).filter((p): p is PageView => !!p))
+const current = computed(() => pages.value.find(p => p.name === props.page)
+  ?? allPages.value.find(p => p.name === props.page) ?? pages.value[0] ?? null)
 const isBuilder = computed(() => !!runtime.value && ['Builder', 'Developer', 'Owner'].includes(runtime.value.role))
 const running = computed(() => runtime.value?.app.status === 'Running')
 
-const nav = computed<NavigationMenuItem[]>(() => pages.value.map(p => ({
-  label: p.title || p.name,
-  icon: p.icon || 'i-lucide-file-text',
-  to: { name: 'app', params: { id: props.id, environment: environment.value.toLowerCase(), page: p.name } },
-  active: current.value?.name === p.name
-})))
-const environmentItems = computed(() => environments.value.map(e => ({ label: e.name, value: e.slug })))
+function pageLink(name: string) {
+  return { name: 'app', params: { id: props.id, environment: environment.value, page: name } }
+}
+function navItem(node: MenuNode): NavItem {
+  const page = allPages.value.find(p => p.name === node.name)
+  return { label: page?.title || node.name, icon: pageIcon(page?.icon), to: pageLink(node.name), exact: true }
+}
+// A page with sub-pages is a group: the page itself first, then its sub-pages.
+const nav = computed<NavItem[]>(() => menu.value.map(node => node.children.length
+  ? { ...navItem(node), to: undefined, children: [navItem(node), ...node.children.map(navItem)] }
+  : navItem(node)))
+
+// The menu folds to icons, remembered per project.
+const foldKey = computed(() => `gears-app-folded-${props.id}`)
+const folded = ref(false)
+watch(foldKey, key => {
+  try { folded.value = localStorage.getItem(key) === 'true' } catch { folded.value = false }
+}, { immediate: true })
+watch(folded, value => {
+  try { localStorage.setItem(foldKey.value, String(value)) } catch { /* storage blocked */ }
+})
+
+const environmentItems = computed<DropdownItem[][]>(() => [
+  [{ type: 'label', label: 'Environment' }, ...environments.value.map(e => ({
+    label: e.name, icon: e.slug === environment.value ? 'check' : 'point', onSelect: () => switchEnvironment(e.slug)
+  }))]
+])
+const userItems = computed<DropdownItem[][]>(() => [
+  [{ type: 'label', label: session.user?.name ?? '', description: runtime.value?.role }],
+  [{ label: 'Back to the Studio', icon: 'arrow-back-up', to: `/projects/${props.id}/pages` }]
+])
 
 let timer: ReturnType<typeof setTimeout> | undefined
 async function load() {
@@ -67,8 +100,15 @@ async function load() {
 watch(() => [props.id, environment.value], load, { immediate: true })
 onBeforeUnmount(() => clearTimeout(timer))
 
-function switchEnvironment(kind: EnvironmentSlug) {
-  router.push({ name: 'app', params: { id: props.id, environment: kind.toLowerCase(), page: current.value?.name } })
+// The browser tab names the app and the page.
+watch(() => [project.value?.name, current.value], () => {
+  const page = current.value ? current.value.title || current.value.name : null
+  document.title = [page, project.value?.name ?? 'App'].filter(Boolean).join(' · ')
+}, { immediate: true })
+onBeforeUnmount(() => { document.title = 'Gears Studio' })
+
+function switchEnvironment(slug: EnvironmentSlug) {
+  router.push({ name: 'app', params: { id: props.id, environment: slug, page: current.value?.name } })
 }
 
 async function start() {
@@ -89,87 +129,68 @@ const issues = computed(() => runtime.value?.issues.filter(i => current.value &&
 </script>
 
 <template>
-  <UDashboardGroup unit="rem" storage="local" storage-key="gears-app">
-    <UDashboardSidebar id="app" collapsible :default-size="15" :min-size="13" :max-size="20"
-      :ui="{ header: 'border-b border-default', footer: 'border-t border-default py-3', body: 'gap-4 py-4' }">
-      <template #header="{ collapsed }">
-        <div class="flex min-w-0 items-center gap-2.5" :class="{ 'mx-auto': collapsed }">
-          <span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-bold text-inverted">{{ initials(project?.name ?? '') }}</span>
-          <span v-if="!collapsed" class="min-w-0 leading-tight">
-            <span class="block truncate font-semibold text-highlighted">{{ project?.name ?? 'App' }}</span>
-            <span class="block text-[10px] font-medium tracking-[0.18em] text-muted uppercase">{{ environmentName }}</span>
-          </span>
+  <TThemeScope :theme="theme" class="app-root">
+    <TAppLayout v-model:folded="folded" :theme="theme" :items="nav">
+      <template #brand="{ folded: isFolded }">
+        <img v-if="logo" :src="logo" alt="" class="t-app-logo">
+        <span v-else class="avatar avatar-sm bg-primary text-white">{{ initials(project?.name ?? '') }}</span>
+        <span v-if="!isFolded" class="text-truncate">{{ project?.name ?? 'App' }}</span>
+      </template>
+
+      <template #actions>
+        <div class="d-flex align-items-center gap-1" :class="{ 'flex-column': theme.nav === 'left' && folded }">
+          <TDropdown :items="environmentItems" :label="theme.nav === 'left' && folded ? undefined : environmentName" icon="stack-2"
+            :color="isDevelopment ? 'neutral' : 'warning'" variant="ghost" size="sm" :aria-label="`Environment: ${environmentName}`" />
+          <TColorModeButton />
+          <TDropdown :items="userItems" align="end" variant="ghost" size="sm" :aria-label="session.user?.name ?? 'Account'">
+            <button type="button" class="btn btn-ghost-secondary btn-icon btn-sm rounded-circle p-0" :aria-label="session.user?.name ?? 'Account'">
+              <TAvatar :text="initials(session.user?.name ?? '')" size="sm" />
+            </button>
+          </TDropdown>
         </div>
       </template>
 
-      <template #default="{ collapsed }">
-        <USelect v-if="!collapsed" :model-value="environment" :items="environmentItems" size="sm" class="w-full" aria-label="Environment"
-          @update:model-value="switchEnvironment($event as EnvironmentSlug)" />
-        <UNavigationMenu :collapsed="collapsed" :items="nav" orientation="vertical" tooltip :ui="{ link: 'py-2' }" />
-        <p v-if="!collapsed && runtime && !pages.length" class="px-2 text-xs text-muted">No pages yet.</p>
-      </template>
-
-      <template #footer="{ collapsed }">
-        <div class="flex w-full items-center gap-2" :class="{ 'flex-col': collapsed }">
-          <UAvatar :text="initials(session.user?.name ?? '')" size="sm" class="shrink-0 bg-primary/15 text-primary" />
-          <span v-if="!collapsed" class="min-w-0 flex-1 leading-tight">
-            <span class="block truncate text-sm font-medium text-highlighted">{{ session.user?.name }}</span>
-            <span class="block truncate text-xs text-muted">{{ runtime?.role }}</span>
-          </span>
-          <UTooltip text="Back to the Studio">
-            <UButton icon="i-lucide-log-out" color="neutral" variant="ghost" aria-label="Back to the Studio" :to="`/projects/${id}/pages`" />
-          </UTooltip>
+      <div class="d-flex flex-column app-gap">
+        <div class="page-header m-0">
+          <div class="page-pretitle">{{ environmentName }}</div>
+          <h2 class="page-title">{{ current?.title || current?.name || project?.name || 'App' }}</h2>
         </div>
-      </template>
-    </UDashboardSidebar>
 
-    <UDashboardPanel :ui="{ body: 'gap-4' }">
-      <template #header>
-        <UDashboardNavbar :title="current?.title || current?.name || project?.name || 'App'" :ui="{ root: 'bg-default', right: 'gap-2' }">
-          <template #right>
-            <UBadge :color="isDevelopment ? 'neutral' : 'warning'" variant="subtle">{{ environmentName }}</UBadge>
-            <UColorModeButton />
-          </template>
-        </UDashboardNavbar>
-      </template>
-
-      <template #body>
-        <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
+        <TAlert v-if="error" color="error" :title="error" class="mb-0" />
 
         <template v-if="runtime && context">
-          <UCard v-if="!runtime.commit" :ui="{ body: 'py-10' }">
-            <div class="flex flex-col items-center gap-2 text-center">
-              <UIcon name="i-lucide-package-open" class="size-8 text-muted" />
-              <p class="font-medium text-highlighted">Nothing is deployed to {{ environmentName }} yet.</p>
-              <p class="text-sm text-muted">{{ isDevelopment ? 'Save the model first.' : 'A Builder promotes to it from its Overview page.' }}</p>
-            </div>
-          </UCard>
+          <TEmpty v-if="!runtime.commit" icon="package" :title="`Nothing is deployed to ${environmentName} yet.`"
+            :description="isDevelopment ? 'Save the model first.' : 'A Builder promotes to it from the Environment section.'" />
 
-          <UCard v-else-if="!running" :ui="{ body: 'py-10' }">
-            <div class="flex flex-col items-center gap-3 text-center">
-              <UIcon :name="runtime.app.status === 'Starting' ? 'i-lucide-loader-circle' : 'i-lucide-power'" :class="['size-8 text-muted', runtime.app.status === 'Starting' ? 'animate-spin' : '']" />
-              <p class="font-medium text-highlighted">{{ runtime.app.status === 'Starting' ? `The ${environmentName} app is starting…` : `The ${environmentName} app isn't running.` }}</p>
-              <p v-if="runtime.app.status === 'Failed' && runtime.app.message" class="max-w-lg text-sm text-error">{{ runtime.app.message }}</p>
-              <UButton v-if="isBuilder && runtime.app.status !== 'Starting'" icon="i-lucide-play" :loading="starting" @click="start">Start it</UButton>
-              <p v-else-if="runtime.app.status !== 'Starting'" class="text-sm text-muted">Ask a Builder to start it.</p>
+          <TCard v-else-if="!running" class="mb-0">
+            <div class="d-flex flex-column align-items-center gap-3 py-4 text-center">
+              <TSpinner v-if="runtime.app.status === 'Starting'" />
+              <TIcon v-else name="power" class="icon-lg text-secondary" />
+              <div class="fw-medium">{{ runtime.app.status === 'Starting' ? `The ${environmentName} app is starting…` : `The ${environmentName} app isn't running.` }}</div>
+              <p v-if="runtime.app.status === 'Failed' && runtime.app.message" class="text-danger small mb-0" style="max-width: 36rem">{{ runtime.app.message }}</p>
+              <TButton v-if="isBuilder && runtime.app.status !== 'Starting'" icon="player-play" :loading="starting" label="Start it" @click="start" />
+              <p v-else-if="runtime.app.status !== 'Starting'" class="text-secondary small mb-0">Ask a Builder to start it.</p>
             </div>
-          </UCard>
+          </TCard>
 
-          <UCard v-else-if="!current" :ui="{ body: 'py-10' }">
-            <div class="flex flex-col items-center gap-2 text-center">
-              <UIcon name="i-lucide-layout-dashboard" class="size-8 text-muted" />
-              <p class="font-medium text-highlighted">This app has no pages yet.</p>
-              <UButton v-if="isBuilder" :to="`/projects/${id}/pages`" color="neutral" variant="outline" icon="i-lucide-layout-dashboard">Open the Page Builder</UButton>
-            </div>
-          </UCard>
+          <TEmpty v-else-if="!current" icon="layout-dashboard" title="This app has no pages yet.">
+            <TButton v-if="isBuilder" :to="`/projects/${id}/pages`" color="neutral" icon="layout-dashboard" label="Open the Page Builder" />
+          </TEmpty>
 
           <template v-else>
-            <UAlert v-for="issue in issues" :key="issue.view + issue.path" color="warning" variant="subtle" icon="i-lucide-triangle-alert"
-              :title="`${issue.view}: ${issue.message}`" />
+            <TAlert v-for="issue in issues" :key="issue.view + issue.path" color="warning" :title="`${issue.view}: ${issue.message}`" class="mb-0" />
             <RuntimePage :key="`${environment}-${current.name}`" :context="context" :page="current" />
           </template>
         </template>
-      </template>
-    </UDashboardPanel>
-  </UDashboardGroup>
+        <TSkeleton v-else-if="!error" :lines="6" />
+      </div>
+    </TAppLayout>
+  </TThemeScope>
 </template>
+
+<style scoped>
+.app-root { min-height: 100vh; display: flex; flex-direction: column; }
+.app-root > :deep(.t-app) { flex: 1; }
+/* The page's gaps follow the theme's density. */
+.app-gap { gap: var(--t-gap, 1rem); }
+</style>

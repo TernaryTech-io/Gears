@@ -43,7 +43,7 @@ public sealed class ProjectService(
 
     /// <summary>Creates a project, making <paramref name="creator"/> its Owner.</summary>
     /// <exception cref="GearsException">Invalid input, or the license allows no more projects or seats.</exception>
-    public GearsProject Create(GearsUser creator, string name, string? description, DataSourceProvider provider = DataSourceProvider.PgSql)
+    public GearsProject Create(GearsUser creator, string name, string? description, DataSourceProvider provider = DataSourceProvider.PgSql, string? connectionString = null)
     {
         licenses.EnsureWritable();
         if (string.IsNullOrWhiteSpace(name))
@@ -66,6 +66,8 @@ public sealed class ProjectService(
         db.Insert(new ProjectMember { ProjectId = project.Id, UserId = creator.Id, Role = ProjectRole.Owner });
         // A new project starts with Development; others are added as the project needs them.
         environments.CreateDevelopment(project);
+        if (!string.IsNullOrWhiteSpace(connectionString))
+            environments.SetConnectionString(project, EnvironmentSlug.Development, connectionString);
         return project;
     }
 

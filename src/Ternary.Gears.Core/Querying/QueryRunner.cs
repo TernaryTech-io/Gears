@@ -19,7 +19,7 @@ public sealed record QueryColumn(string Name, QueryFieldType? Type);
 /// <summary>Rows a query returned.</summary>
 /// <param name="Columns">The columns.</param>
 /// <param name="Rows">The rows, at most <see cref="QueryRunner.MaxRows"/>. Keys and binary values are hex text.</param>
-/// <param name="Total">The rows matching, ignoring paging (builder queries).</param>
+/// <param name="Total">The rows matching, ignoring paging (builder queries); the groups, for queries that summarize.</param>
 /// <param name="Affected">The rows or documents changed (raw queries that write).</param>
 /// <param name="Truncated">More rows came back than are shown.</param>
 /// <param name="Milliseconds">How long it took.</param>
@@ -47,7 +47,9 @@ public sealed partial class QueryRunner
     public Task<QueryResult> RunAsync(DataSourceProvider provider, string connectionString, TranslatedQuery query, CancellationToken token = default)
         => Guard(provider, async () => provider switch
         {
+            DataSourceProvider.MongoDb when query.MongoAggregate is not null => await RunMongoAggregateAsync(connectionString, query, token),
             DataSourceProvider.MongoDb => await RunMongoAsync(connectionString, query, token),
+            DataSourceProvider.LiteDb when query.Summary is not null => SummarizeLiteDb(connectionString, query),
             DataSourceProvider.LiteDb => RunLiteDb(connectionString, query),
             _ => await RunSqlAsync(provider, connectionString, query.Command!.Select, query.Command.Count, query.Command.Parameters, query.Columns, write: false, token)
         });
@@ -248,6 +250,29 @@ public sealed partial class QueryRunner
         return new QueryResult(columns, rows, total, null, documents.Count > MaxRows, watch.ElapsedMilliseconds);
     }
 
+    /// <summary>A summarizing query: the pipeline's groups, sorted and paged, and how many groups there are.</summary>
+    private static async Task<QueryResult> RunMongoAggregateAsync(string connectionString, TranslatedQuery query, CancellationToken token)
+    {
+        var watch = Stopwatch.StartNew();
+        var spec = query.MongoAggregate!;
+        var collection = MongoDatabase(connectionString).GetCollection<Mongo.BsonDocument>(spec.Collection);
+        var stages = Mongo.Serialization.BsonSerializer.Deserialize<Mongo.BsonArray>(spec.Pipeline).Select(s => s.AsBsonDocument).ToList();
+        List<Mongo.BsonDocument> page = [.. stages];
+        if (spec.Sort is not null)
+            page.Add(new Mongo.BsonDocument("$sort", Mongo.BsonDocument.Parse(spec.Sort)));
+        if (spec.Skip > 0)
+            page.Add(new Mongo.BsonDocument("$skip", spec.Skip));
+        page.Add(new Mongo.BsonDocument("$limit", Math.Min(spec.Limit ?? MaxRows + 1, MaxRows + 1)));
+        var documents = await (await collection.AggregateAsync<Mongo.BsonDocument>(page, cancellationToken: token)).ToListAsync(token);
+        var counted = await (await collection.AggregateAsync<Mongo.BsonDocument>(stages.Append(new Mongo.BsonDocument("$count", "n")).ToList(), cancellationToken: token)).FirstOrDefaultAsync(token);
+
+        var columns = query.Columns.Select(f => new QueryColumn(f.Name, f.Type)).ToList();
+        var rows = documents.Take(MaxRows)
+            .Select(d => query.Columns.Select(f => Display(FromBson(d.GetValue(f.StoredName, Mongo.BsonNull.Value)), f.Type)).ToArray())
+            .ToList();
+        return new QueryResult(columns, rows, counted?["n"].ToInt64() ?? 0, null, documents.Count > MaxRows, watch.ElapsedMilliseconds);
+    }
+
     private static readonly string[] MongoReads = ["find", "aggregate", "count", "distinct"];
     private static readonly string[] MongoWrites = ["insert", "update", "delete", "findandmodify"];
 
@@ -312,6 +337,34 @@ public sealed partial class QueryRunner
             .Select(d => query.Columns.Select(f => Display(FromLiteBson(d.TryGetValue(f.StoredName, out var v) ? v : Lite.BsonValue.Null), f.Type)).ToArray())
             .ToList();
         return new QueryResult(columns, rows, total, null, documents.Count > MaxRows, watch.ElapsedMilliseconds);
+    }
+
+    /// <summary>
+    /// A summarizing query on LiteDB, which groups by one expression only: every matching document
+    /// is read (not just the first <see cref="MaxRows"/>) and grouped and totalled here.
+    /// </summary>
+    private static QueryResult SummarizeLiteDb(string connectionString, TranslatedQuery query)
+    {
+        var watch = Stopwatch.StartNew();
+        var spec = query.Command!;
+        var parameters = new Lite.BsonDocument();
+        foreach (var parameter in spec.Parameters)
+            parameters[parameter.Name] = ToLiteBson(parameter.Value);
+
+        using var db = new Lite.LiteDatabase(connectionString);
+        using var reader = db.Execute(spec.Select, parameters);
+        IEnumerable<Func<string, object?>> Records()
+        {
+            while (reader.Read())
+            {
+                var document = reader.Current.AsDocument;
+                yield return name => document.TryGetValue(name, out var value) ? FromLiteBson(value) : null;
+            }
+        }
+        var (rows, total) = QuerySummarizer.Summarize(query.Summary!, Records());
+        var columns = query.Columns.Select(f => new QueryColumn(f.Name, f.Type)).ToList();
+        var shown = rows.Take(MaxRows).Select(r => r.Select((v, i) => Display(v, columns[i].Type)).ToArray()).ToList();
+        return new QueryResult(columns, shown, total, null, rows.Count > MaxRows, watch.ElapsedMilliseconds);
     }
 
     private static QueryResult RunLiteDbRaw(string connectionString, string text, bool allowWrites)

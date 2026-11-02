@@ -4,8 +4,7 @@
 // toasts, and the current page. Sign-in, setup and password pages render bare.
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useColorMode as useNuxtColorMode } from '@vueuse/core'
-import { useColorMode, useCommandPalette, type CommandGroup, type NavItem } from '@ternarytech-io/gears-ui'
+import { useCommandPalette, type CommandGroup, type NavItem } from '@ternarytech-io/gears-ui'
 import { api, type Project } from './api'
 import { initials } from './format'
 import { sectionGroups } from './projectSections'
@@ -16,12 +15,6 @@ const router = useRouter()
 
 const bare = computed(() => route.meta.bare === true)
 const projects = ref<Project[]>([])
-
-// Pages not yet moved to Gears UI still use Nuxt UI, which follows its own `dark` class; keep it
-// on the theme Gears UI shows.
-const { resolved } = useColorMode()
-const nuxtMode = useNuxtColorMode()
-watch(resolved, mode => { nuxtMode.value = mode }, { immediate: true })
 
 const licenseWarning = computed(() => {
   const license = session.license
@@ -88,8 +81,6 @@ async function logout() {
 </script>
 
 <template>
-  <!-- UApp provides Nuxt UI's tooltips, toasts and overlays to the pages not yet moved to Gears UI. -->
-  <UApp :tooltip="{ delayDuration: 150 }">
     <RouterView v-if="bare" />
     <TShell v-else :nav="nav" :footer-nav="footerNav" brand="Gears" tagline="Studio" logo="/gears-logo.png" brand-to="/projects"
       storage-key="gears-studio">
@@ -112,5 +103,4 @@ async function logout() {
     </TShell>
     <TCommandPalette :groups="searchGroups" placeholder="Search pages and projects…" />
     <TToaster />
-  </UApp>
 </template>

@@ -79,15 +79,18 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     /// template's <c>.gitattributes</c> (LF line endings for generated files) when the project has
     /// none. Returns whether anything changed.
     /// </summary>
-    public bool RefreshInfrastructure(GearsProject project)
+    /// <param name="project">The project.</param>
+    /// <param name="folder">The checkout to refresh: the repository by default, or an environment's (uncommitted there).</param>
+    public bool RefreshInfrastructure(GearsProject project, string? folder = null)
     {
+        folder ??= Root(project);
         string[] owned = ["GearsDb.cs", "GearsHost.cs"];
-        var api = Path.Combine(Root(project), "src", $"{project.RootNamespace}.Api");
-        var attributes = Path.Combine(Root(project), ".gitattributes");
+        var api = Path.Combine(folder, "src", $"{project.RootNamespace}.Api");
+        var attributes = Path.Combine(folder, ".gitattributes");
         string? Read(string file) => File.Exists(file) ? File.ReadAllText(file) : null;
         var before = owned.Select(f => Read(Path.Combine(api, f))).ToList();
         var addAttributes = !File.Exists(attributes);
-        TemplateEngine.Instantiate(Path.Combine(Options.TemplatesPath, "gears-solution"), Root(project), project.RootNamespace,
+        TemplateEngine.Instantiate(Path.Combine(Options.TemplatesPath, "gears-solution"), folder, project.RootNamespace,
             new Dictionary<string, string>(),
             path => owned.Any(f => path == $"src/GearsApp.Api/{f}") || addAttributes && path == ".gitattributes");
         return !owned.Select(f => Read(Path.Combine(api, f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
@@ -98,9 +101,9 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     /// new projects get, so older projects get its features, such as the query route the app
     /// runtime uses. Returns the new version, or <see langword="null"/> when it was current.
     /// </summary>
-    public string? UpdatePackages(GearsProject project)
+    public string? UpdatePackages(GearsProject project, string? folder = null)
     {
-        var file = Path.Combine(Root(project), "Directory.Packages.props");
+        var file = Path.Combine(folder ?? Root(project), "Directory.Packages.props");
         if (!File.Exists(file))
             return null;
         var version = TernaryDataVersion();
@@ -224,7 +227,9 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         var environment = new Dictionary<string, string?>
         {
             ["TernaryData__DataSources__Database__Provider"] = project.Provider.ToString(),
-            ["TernaryData__DataSources__Database__ConnectionString"] = connectionString ?? string.Empty
+            ["TernaryData__DataSources__Database__ConnectionString"] = connectionString ?? string.Empty,
+            // EF logs a failed connection when it checks whether a database exists before creating it.
+            ["Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Connection"] = "None"
         };
         var result = await DotnetAsync(folder, args, environment, log, token);
         List<DatabaseStep> steps = [];

@@ -16,11 +16,21 @@ const steps: StepItem[] = [
 ]
 const step = ref(0)
 const providers = ref<ProviderInfo[]>([])
-const form = ref({ name: '', description: '', provider: 'PgSql' as Provider })
+const form = ref({ name: '', description: '', provider: 'PgSql' as Provider, connectionString: '' })
 const error = ref('')
 const busy = ref(false)
 
 const selected = computed(() => providers.value.find(p => p.provider === form.value.provider))
+// SQLite and LiteDB default to a file per environment; server databases need a connection string,
+// so the first save can create the database.
+const fileProvider = computed(() => ['SqlLite', 'LiteDb'].includes(form.value.provider))
+const databaseReady = computed(() => fileProvider.value || !!form.value.connectionString.trim())
+const placeholders: Partial<Record<Provider, string>> = {
+  PgSql: 'Host=localhost;Database=online_shop;Username=…;Password=…',
+  MsSql: 'Server=localhost;Database=OnlineShop;User Id=…;Password=…;TrustServerCertificate=True',
+  MySql: 'Server=localhost;Database=online_shop;User=…;Password=…',
+  MongoDb: 'mongodb://…:…@localhost:27017/online_shop'
+}
 
 const providerNames: Record<Provider, string> = {
   PgSql: 'PostgreSQL', MsSql: 'SQL Server', MySql: 'MySQL', SqlLite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB'
@@ -47,7 +57,8 @@ async function create() {
   error.value = ''
   busy.value = true
   try {
-    const project = await api.createProject({ name: form.value.name, description: form.value.description || null, provider: form.value.provider })
+    const project = await api.createProject({ name: form.value.name, description: form.value.description || null, provider: form.value.provider,
+      connectionString: form.value.connectionString.trim() || null })
     await loadLicense()
     router.push({ name: 'project', params: { id: project.id } })
   } catch (e) {
@@ -89,9 +100,14 @@ async function create() {
           <p class="text-secondary mb-0">Every environment of the project uses this database type.</p>
         </div>
         <TRadioGroup v-model="form.provider" :items="providerItems" variant="cards" legend="Database type" />
+        <TFormField label="Development connection string" :required="!fileProvider"
+          :description="fileProvider ? 'Optional: without one, Development uses a file Gears keeps for it.' : 'The Development database. Gears creates it when the model is first saved, if it does not exist yet. Stored encrypted.'">
+          <TTextarea v-model="form.connectionString" autocomplete="off" autoresize :rows="2" class="font-monospace"
+            :placeholder="fileProvider ? 'Connection string' : placeholders[form.provider]" />
+        </TFormField>
         <div class="d-flex justify-content-between">
           <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 0" />
-          <TButton trailing-icon="arrow-right" label="Next" @click="step = 2" />
+          <TButton trailing-icon="arrow-right" label="Next" :disabled="!databaseReady" @click="step = 2" />
         </div>
       </div>
 
@@ -104,11 +120,13 @@ async function create() {
           <div class="datagrid-item"><div class="datagrid-title">Name</div><div class="datagrid-content">{{ form.name }}</div></div>
           <div class="datagrid-item"><div class="datagrid-title">Description</div><div class="datagrid-content">{{ form.description || '—' }}</div></div>
           <div class="datagrid-item"><div class="datagrid-title">Database</div><div class="datagrid-content">{{ providerNames[form.provider] }}</div></div>
+          <div class="datagrid-item"><div class="datagrid-title">Development connection</div>
+            <div class="datagrid-content font-monospace text-break small">{{ form.connectionString.trim().replace(/((?:password|pwd)\s*=)[^;]*/gi, '$1****') || 'The default file' }}</div></div>
           <div v-if="selected" class="datagrid-item"><div class="datagrid-title">Supports</div><div class="datagrid-content">{{ capabilities(selected) }}</div></div>
         </div>
         <div class="d-flex justify-content-between">
           <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 1" />
-          <TButton icon="check" :loading="busy" label="Create project" @click="create" />
+          <TButton icon="check" :loading="busy" :disabled="!databaseReady" label="Create project" @click="create" />
         </div>
       </div>
     </TCard>

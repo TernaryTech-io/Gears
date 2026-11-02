@@ -15,6 +15,8 @@ namespace GearsApp.Api;
 /// <item><c>gears-db add-migration &lt;name&gt; --migrations-root &lt;dir&gt;</c>: scaffolds a migration per changed category.</item>
 /// <item><c>gears-db migrate</c>: applies pending migrations.</item>
 /// <item><c>gears-db script</c>: the SQL <c>migrate</c> would run: the pending migrations and their script.</item>
+/// <item><c>gears-db delete</c>: drops the database, if it exists.</item>
+/// <item><c>gears-db recreate</c>: <c>delete</c>, then <c>migrate</c>: an empty database with the current schema.</item>
 /// </list>
 /// Each prints one JSON line per category (<c>{"category","operation","succeeded","changed","message"}</c>,
 /// plus <c>"pending"</c> and <c>"script"</c> for <c>script</c>) and exits non-zero if any failed.
@@ -33,6 +35,12 @@ internal static class GearsDb
     public static int Run(IServiceProvider services, string[] args)
     {
         var command = args.Length > 1 ? args[1] : "";
+        // Every category's database is dropped before any is created again: they may share one.
+        if (command == "recreate")
+        {
+            var deleted = Run(services, ["gears-db", "delete", .. args[2..]]);
+            return deleted != 0 ? deleted : Run(services, ["gears-db", "migrate", .. args[2..]]);
+        }
         var failed = false;
         foreach (var config in services.GetServices<DataSourceConfiguration>())
         {
@@ -72,8 +80,11 @@ internal static class GearsDb
                 case "add-migration":
                     result = BuildResult.NoChanges("Document databases have no migrations.");
                     break;
+                case "delete":
+                    result = builder.DeleteDatabase();
+                    break;
                 default:
-                    Console.Error.WriteLine($"Unknown gears-db command '{command}'. Use create, add-migration <name>, migrate or script.");
+                    Console.Error.WriteLine($"Unknown gears-db command '{command}'. Use create, add-migration <name>, migrate, script, delete or recreate.");
                     return 2;
             }
             var succeeded = result.IsSuccess;

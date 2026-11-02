@@ -25,8 +25,6 @@ const toast = useToast()
 const environments = ref<EnvironmentInfo[]>([])
 const plans = ref<Partial<Record<EnvironmentSlug, PromotionPlan>>>({})
 const error = ref('')
-const editing = ref(false)
-const connection = ref('')
 const promoteOpen = ref(false)
 const updateRun = ref<string | null>(null)
 const apps = ref<Partial<Record<EnvironmentSlug, AppInfo>>>({})
@@ -41,11 +39,8 @@ if (linked && session.environments.some(e => e.slug === linked)) {
   selectEnvironment(linked)
   router.replace({ query: { ...route.query, env: undefined } })
 }
-watch(selected, () => { editing.value = false })
 
-const isOwner = computed(() => props.project.role === 'Owner')
 const canBuild = computed(() => ['Builder', 'Developer', 'Owner'].includes(props.project.role))
-const fileProvider = computed(() => ['SqlLite', 'LiteDb'].includes(props.project.provider))
 // What an environment is for: its description, else what promoting it means.
 function blurb(slug: EnvironmentSlug) {
   const e = info(slug)
@@ -130,24 +125,6 @@ function status(kind: EnvironmentSlug): { label: string; color: 'success' | 'war
   const p = plans.value[kind]
   if (!p || p.upToDate) return { label: 'Up to date', color: 'success' }
   return { label: `${p.commits.length} commit${p.commits.length === 1 ? '' : 's'} behind`, color: 'warning' }
-}
-
-function edit() {
-  // Passwords come back masked, so only a connection without one starts from what's stored.
-  const current = env.value?.connectionString ?? ''
-  connection.value = env.value?.isDefault || current.includes('****') ? '' : current
-  editing.value = true
-}
-
-async function saveConnection() {
-  try {
-    await api.setConnection(props.project.id, selected.value, connection.value.trim() || null)
-    editing.value = false
-    toast.add({ title: `Saved the ${selected.value} database connection.`, color: 'success', icon: 'check' })
-    await load()
-  } catch (e) {
-    error.value = errorText(e, 'The connection could not be saved.')
-  }
 }
 
 async function updateDevelopment() {
@@ -244,21 +221,12 @@ async function promoted() {
       </TCard>
 
       <TCard title="Database" class="mb-0">
-        <template v-if="!editing" #actions>
+        <template #actions>
           <TCopyButton v-if="env?.connectionString" :text="env.connectionString" size="sm" variant="ghost" />
-          <TButton v-if="isOwner" size="sm" color="neutral" icon="pencil" label="Edit" @click="edit" />
+          <TButton size="sm" color="neutral" icon="database" label="Manage" :to="`/projects/${project.id}/database`" />
         </template>
 
-        <form v-if="editing" class="d-flex flex-column gap-2" @submit.prevent="saveConnection">
-          <TTextarea v-model="connection" autocomplete="off" autoresize :rows="2" class="font-monospace" aria-label="Connection string"
-            :placeholder="project.provider === 'PgSql' ? `Host=…;Database=shop_${selected.toLowerCase()};Username=…;Password=…` : 'Connection string'" />
-          <div class="small text-secondary">Stored encrypted. Leave it empty to clear it{{ fileProvider ? ' and use the default file' : '' }}.</div>
-          <div class="d-flex gap-2">
-            <TButton type="submit" size="sm" label="Save" />
-            <TButton size="sm" color="neutral" variant="ghost" label="Cancel" @click="editing = false" />
-          </div>
-        </form>
-        <div v-else class="details">
+        <div class="details">
           <div class="text-secondary">Provider</div>
           <div>{{ project.provider }}</div>
           <div class="text-secondary">Connection</div>

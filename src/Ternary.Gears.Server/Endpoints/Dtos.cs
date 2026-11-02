@@ -61,7 +61,8 @@ public sealed record UpdateMeRequest(string Name);
 public sealed record CreateUserRequest(string Email, string Name, string? Password, bool IsAdmin);
 public sealed record UpdateUserRequest(string? Name, bool? IsAdmin, bool? Disabled);
 public sealed record CreateTokenRequest(string Name, int? ExpiresInDays);
-public sealed record CreateProjectRequest(string Name, string? Description, DataSourceProvider? Provider);
+/// <param name="ConnectionString">The Development database's; needed unless the provider uses a file (SQLite, LiteDB).</param>
+public sealed record CreateProjectRequest(string Name, string? Description, DataSourceProvider? Provider, string? ConnectionString);
 public sealed record UpdateProjectRequest(string? Name, string? Description);
 public sealed record SetMemberRequest(ProjectRole Role);
 public sealed record LicenseFileRequest(string License);

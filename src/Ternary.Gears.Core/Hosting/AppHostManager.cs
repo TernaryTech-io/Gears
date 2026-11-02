@@ -133,6 +133,12 @@ public sealed class AppHostManager : IDisposable
         Find(project, kind)?.Kill("Stopped.");
     }
 
+    /// <summary>
+    /// Stops the app for a moment, from inside a run that holds the project's lock: it stays
+    /// wanted, so the next applied commit starts it again.
+    /// </summary>
+    public void Pause(GearsProject project, EnvironmentSlug kind, string reason) => Find(project, kind)?.Kill(reason);
+
     /// <summary>Stops a deleted project's apps and removes their files.</summary>
     public void Remove(GearsProject project)
     {

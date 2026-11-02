@@ -85,6 +85,7 @@ export const sectionGroups: SectionGroup[] = [
     id: 'environment', label: 'Environment', icon: 'stack-2',
     sections: [
       { id: 'environments', label: 'Overview', icon: 'stack-2', workspace: true },
+      { id: 'database', label: 'Database', icon: 'database', description: 'The database of the environment selected in the top bar: its connection, and recreating it.' },
       { id: 'history', label: 'History', icon: 'history', workspace: true },
       { id: 'members', label: 'Members', icon: 'users', description: 'Who works in this environment, and what their role lets them do.' },
       {

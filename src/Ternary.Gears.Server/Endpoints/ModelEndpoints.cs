@@ -15,6 +15,9 @@ public sealed record CreateEnvironmentRequest(string? Name, string? Description)
 
 public sealed record PromoteRequest(string Commit, bool Confirmed);
 
+/// <summary>Recreating a database deletes its data, so the caller confirms.</summary>
+public sealed record RecreateDatabaseRequest(bool Confirmed);
+
 public sealed record BuildRunDto(string Id, string Title, BuildStatus Status, string? Commit, DateTime? Started, DateTime? Finished, string? Log)
 {
     public static BuildRunDto From(BuildRun run, bool withLog)
@@ -117,6 +120,16 @@ internal static class ModelEndpoints
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
             var run = await promotions.PromoteAsync(access.Project, context.CurrentUser(), Kind(kind), request.Commit, request.Confirmed, token);
+            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
+        });
+
+        // Drops the environment's database and creates it again, empty (Owners: it deletes the data).
+        environment.MapPost("/database/recreate", async (string id, string kind, RecreateDatabaseRequest request, ProjectService projects, DatabaseService databases, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Owner);
+            if (!request.Confirmed)
+                throw new GearsException(GearsError.Validation, "Recreating the database deletes its data. Confirm to go ahead.");
+            var run = await databases.RecreateAsync(access.Project, context.CurrentUser(), Kind(kind), token);
             return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
         });
 

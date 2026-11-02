@@ -145,9 +145,18 @@ export type FilterOperator = 'Equals' | 'NotEquals' | 'Contains' | 'NotContains'
   | 'GreaterThanOrEqual' | 'LessThan' | 'LessThanOrEqual' | 'Between' | 'In' | 'NotIn' | 'IsEmpty' | 'IsNotEmpty'
 export interface FilterCondition { kind: 'condition'; field: string; operator: FilterOperator; value?: string | null; values?: string[] | null }
 export interface FilterGroup { kind: 'group'; logic: 'And' | 'Or'; children: (FilterGroup | FilterCondition)[] }
+export type DateBucket = 'Year' | 'Month' | 'Day'
+export type AggregateFunction = 'Count' | 'Sum' | 'Average' | 'Minimum' | 'Maximum'
+/** A field to group by; dates by year, month or day. */
+export interface QueryGroup { field: string; bucket?: DateBucket | null }
+/** A total; `field` null counts rows, `name` null gets "Count" or "Sum of Total". */
+export interface QueryAggregate { function: AggregateFunction; field?: string | null; name?: string | null }
 export interface QueryModel {
   source: string
   columns: string[]
+  /** With groups or aggregates the query summarizes: a row per group, its columns the groups then the totals. */
+  groupBy?: QueryGroup[]
+  aggregates?: QueryAggregate[]
   filter: FilterGroup | null
   sort: { field: string; descending: boolean }[]
   skip: number
@@ -311,7 +320,7 @@ export const api = {
   projects: () => request<Project[]>('GET', '/projects'),
   providers: () => request<ProviderInfo[]>('GET', '/projects/providers'),
   project: (id: string) => request<Project>('GET', `/projects/${id}`),
-  createProject: (body: { name: string; description: string | null; provider: Provider }) => request<Project>('POST', '/projects', body),
+  createProject: (body: { name: string; description: string | null; provider: Provider; connectionString: string | null }) => request<Project>('POST', '/projects', body),
   updateProject: (id: string, body: { name?: string; description?: string }) => request<Project>('PATCH', `/projects/${id}`, body),
   deleteProject: (id: string) => request<void>('DELETE', `/projects/${id}`),
   members: (id: string) => request<Member[]>('GET', `/projects/${id}/members`),
@@ -326,6 +335,7 @@ export const api = {
   build: (id: string, runId: string) => request<BuildRun>('GET', `/projects/${id}/builds/${runId}`),
   commits: (id: string) => request<Commit[]>('GET', `/projects/${id}/commits`),
   environments: (id: string) => request<EnvironmentInfo[]>('GET', `/projects/${id}/environments`),
+  environment: (id: string, kind: EnvironmentSlug) => request<EnvironmentInfo>('GET', `/projects/${id}/environments/${kind}`),
   createEnvironment: (id: string, name: string, description: string | null) =>
     request<EnvironmentInfo>('POST', `/projects/${id}/environments`, { name, description }),
   setConnection: (id: string, kind: EnvironmentSlug, connectionString: string | null) =>
@@ -334,6 +344,8 @@ export const api = {
   previewPromotion: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/promotion/preview`),
   promote: (id: string, kind: EnvironmentSlug, commit: string, confirmed: boolean) =>
     request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/promotion`, { commit, confirmed }),
+  recreateDatabase: (id: string, kind: EnvironmentSlug) =>
+    request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/database/recreate`, { confirmed: true }),
   updateDevelopment: (id: string) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/development/update`),
   app: (id: string, kind: EnvironmentSlug) => request<AppInfo>('GET', `/projects/${id}/environments/${kind}/app`),
   startApp: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/app/start`),

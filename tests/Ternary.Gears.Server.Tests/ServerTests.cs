@@ -60,9 +60,9 @@ public class ServerTests
         using var app = new GearsApp(Edition.Community);
         var admin = await app.ActivateAsync();
 
-        var project = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Online Shop" }, Json));
+        var project = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Online Shop", connectionString = "Host=db;Database=shop;Username=app;Password=x" }, Json));
         Assert.Equal(("online-shop", "Owner", "PgSql"), (project.GetProperty("slug").GetString(), project.GetProperty("role").GetString(), project.GetProperty("provider").GetString()));
-        await Problem(await admin.PostAsJsonAsync("/api/projects", new { name = "Second" }, Json), 403, "license_limit");
+        await Problem(await admin.PostAsJsonAsync("/api/projects", new { name = "Second", connectionString = "Host=db;Database=second;Username=app;Password=x" }, Json), 403, "license_limit");
 
         var projectId = project.GetProperty("id").GetString();
         for (var i = 1; i <= 5; i++)
@@ -101,7 +101,7 @@ public class ServerTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var admin = await app.ActivateAsync();
-        var project = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Secret" }, Json));
+        var project = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Secret", provider = "SqlLite" }, Json));
         await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/users", new { email = "plain@example.com", name = "Plain", password = "correct horse battery" }, Json));
         var plain = await app.LoginAsync("plain@example.com", "correct horse battery");
         await plain.PostAsJsonAsync("/api/auth/password", new { currentPassword = "correct horse battery", newPassword = "plain user passphrase" }, Json);
@@ -180,13 +180,16 @@ public class ModelEndpointTests
         using var app = new GearsApp(Edition.Enterprise);
         var admin = await app.ActivateAsync();
         var sqlite = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Lite", provider = "SqlLite" }, Json));
-        var pg = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Pg" }, Json));
+        // A server database needs its connection string from the start.
+        await Problem(await admin.PostAsJsonAsync("/api/projects", new { name = "Pg" }, Json), 400, "validation");
+        var pg = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Pg", connectionString = "Host=db;Database=pg;Username=app;Password=first" }, Json));
 
         var lite = await Ok<JsonElement>(await admin.GetAsync($"/api/projects/{sqlite.GetProperty("id").GetString()}/environments/development"));
         Assert.True(lite.GetProperty("configured").GetBoolean() && lite.GetProperty("isDefault").GetBoolean());
 
         var pgId = pg.GetProperty("id").GetString();
-        Assert.False((await Ok<JsonElement>(await admin.GetAsync($"/api/projects/{pgId}/environments/development"))).GetProperty("configured").GetBoolean());
+        var created = await Ok<JsonElement>(await admin.GetAsync($"/api/projects/{pgId}/environments/development"));
+        Assert.Equal("Host=db;Database=pg;Username=app;Password=****", created.GetProperty("connectionString").GetString());
         var set = await Ok<JsonElement>(await admin.PutAsJsonAsync($"/api/projects/{pgId}/environments/development",
             new { connectionString = "Host=db;Database=shop;Username=app;Password=s3cret" }, Json));
         Assert.Equal("Host=db;Database=shop;Username=app;Password=****", set.GetProperty("connectionString").GetString());

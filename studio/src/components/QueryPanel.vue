@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The query builder: query an environment's database with the filter builder, or write the query
-// in the provider's own language in the editor. The builder's query can be copied, or opened in the
+// in the provider's own language in the editor. The builder can also summarize: group the rows and
+// total them (counts, sums, averages…). The builder's query can be copied, or opened in the
 // editor. Saved queries (yours, and those shared with the project) are in the section's panel. The
 // query sits above the results, with a handle between them to resize; the results can also fill
 // the section.
@@ -9,12 +10,14 @@ import type { CodeCompletion, DropdownItem, PanelListItem, SelectItem, TabItem }
 import { TCodeEditor } from '@ternarytech-io/gears-ui/code-editor'
 import {
   api, errorText,
-  type EnvironmentSlug, type FilterGroup, type QueryModel, type QueryResult, type QuerySchema, type SavedQuery, type Translation
+  type EnvironmentSlug, type FilterGroup, type QueryAggregate, type QueryGroup, type QueryModel, type QueryResult, type QuerySchema,
+  type SavedQuery, type Translation
 } from '../api'
 import { completeFilter } from '../filters'
 import { environmentName, session } from '../session'
 import FilterGroupEditor from './FilterGroupEditor.vue'
 import QueryResults from './QueryResults.vue'
+import SummaryEditor from './SummaryEditor.vue'
 
 const props = defineProps<{ projectId: string }>()
 
@@ -30,6 +33,8 @@ const sourceName = ref<string | undefined>()
 const columns = ref<string[]>([])
 const filter = ref<FilterGroup>({ kind: 'group', logic: 'And', children: [] })
 const sort = ref<{ field: string; descending: boolean }[]>([])
+const groupBy = ref<QueryGroup[]>([])
+const aggregates = ref<QueryAggregate[]>([])
 const pageSize = ref(25)
 const page = ref(1)
 const translation = ref<Translation | null>(null)
@@ -50,9 +55,20 @@ const languageName = computed(() => schema.value?.language === 'json' ? 'JSON' :
 const sourceItems = computed<SelectItem<string>[]>(() =>
   (schema.value?.sources ?? []).map(s => ({ label: s.name, value: s.name })))
 const fieldItems = computed(() => source.value?.fields.map(f => f.name) ?? [])
+// A summarizing query returns its groups and totals, and sorts by them.
+const summarizes = computed(() => groupBy.value.length > 0 || aggregates.value.length > 0)
+const outputNames = computed(() => [
+  ...groupBy.value.map(g => g.field),
+  ...aggregates.value.map(a => a.name || (a.field ? `${a.function} of ${a.field}` : 'Count'))
+])
+const sortItems = computed(() => summarizes.value ? outputNames.value : fieldItems.value)
+// Sorting by a column the query no longer returns is dropped.
+watch(sortItems, items => { sort.value = sort.value.filter(s => !s.field || items.includes(s.field)) })
 const query = computed<QueryModel | null>(() => sourceName.value ? {
   source: sourceName.value,
-  columns: columns.value,
+  columns: summarizes.value ? [] : columns.value,
+  groupBy: groupBy.value,
+  aggregates: aggregates.value,
   // Conditions without their value yet are left out (the filter builder marks them).
   filter: completeFilter(filter.value),
   sort: sort.value.filter(s => s.field),
@@ -98,6 +114,8 @@ watch(sourceName, () => {
   columns.value = []
   filter.value = { kind: 'group', logic: 'And', children: [] }
   sort.value = []
+  groupBy.value = []
+  aggregates.value = []
   page.value = 1
   result.value = null
 })
@@ -202,6 +220,8 @@ function newQuery() {
   columns.value = []
   filter.value = { kind: 'group', logic: 'And', children: [] }
   sort.value = []
+  groupBy.value = []
+  aggregates.value = []
   page.value = 1
   result.value = null
 }
@@ -226,6 +246,8 @@ async function openQuery(id: string) {
     columns.value = definition.columns ?? []
     filter.value = definition.filter ?? { kind: 'group', logic: 'And', children: [] }
     sort.value = definition.sort ?? []
+    groupBy.value = definition.groupBy ?? []
+    aggregates.value = definition.aggregates ?? []
     pageSize.value = definition.take ?? 25
     await nextTick()
   } catch {
@@ -244,7 +266,10 @@ async function saveQuery(asNew = false, shared?: boolean) {
     name: queryName.value.trim() || 'Untitled query',
     shared: shared ?? current.value?.shared ?? false,
     mode: mode.value === 'editor' ? 'Editor' as const : 'Builder' as const,
-    definition: mode.value === 'editor' ? raw.value : JSON.stringify({ source: sourceName.value, columns: columns.value, filter: filter.value, sort: sort.value, take: pageSize.value })
+    definition: mode.value === 'editor' ? raw.value : JSON.stringify({
+      source: sourceName.value, columns: columns.value, groupBy: groupBy.value, aggregates: aggregates.value,
+      filter: filter.value, sort: sort.value, take: pageSize.value
+    })
   }
   try {
     current.value = current.value && current.value.canEdit && !asNew
@@ -282,9 +307,8 @@ const saveMenu = computed<DropdownItem[][]>(() => [[
 
 function addSort() {
   const used = new Set(sort.value.map(s => s.field))
-  const fields = source.value?.fields ?? []
-  const next = fields.find(f => f.name !== 'Id' && !used.has(f.name)) ?? fields.find(f => !used.has(f.name))
-  sort.value.push({ field: next?.name ?? '', descending: false })
+  const next = sortItems.value.find(f => f !== 'Id' && !used.has(f)) ?? sortItems.value.find(f => !used.has(f))
+  sort.value.push({ field: next ?? '', descending: false })
 }
 </script>
 
@@ -342,7 +366,8 @@ function addSort() {
                 <TSelect v-model="sourceName" :items="sourceItems" size="sm" />
               </TFormField>
               <TFormField label="Columns" class="flex-fill" style="min-width: 13rem">
-                <TSelectMenu v-model="columns" :items="fieldItems" multiple placeholder="All columns" size="sm" />
+                <TSelectMenu v-model="columns" :items="fieldItems" multiple :disabled="summarizes"
+                  :placeholder="summarizes ? 'The groups and totals' : 'All columns'" size="sm" />
               </TFormField>
               <TFormField label="Rows per page">
                 <TSelect v-model="pageSize" :items="[10, 25, 50, 100, 250]" size="sm" style="width: 6rem" @update:model-value="page = 1" />
@@ -360,11 +385,17 @@ function addSort() {
                 <FilterGroupEditor :group="filter" :fields="source.fields" />
               </div>
 
-              <div style="min-width: 0">
+              <div class="d-flex flex-column gap-4" style="min-width: 0">
+              <div v-if="source">
+                <div class="fw-medium small mb-2">Summarize</div>
+                <SummaryEditor v-model:group-by="groupBy" v-model:aggregates="aggregates" :fields="source.fields" />
+              </div>
+
+              <div>
                 <div class="fw-medium small mb-2">Sort</div>
                 <div class="d-flex flex-column gap-1">
                   <div v-for="(s, i) in sort" :key="i" class="d-flex align-items-center gap-1">
-                    <TSelect v-model="s.field" :items="fieldItems" size="sm" class="flex-fill" aria-label="Sort field" />
+                    <TSelect v-model="s.field" :items="sortItems" size="sm" class="flex-fill" aria-label="Sort field" />
                     <TTooltip :text="s.descending ? 'Descending' : 'Ascending'">
                       <TButton size="sm" color="neutral" variant="outline" :icon="s.descending ? 'sort-descending' : 'sort-ascending'"
                         :aria-label="s.descending ? 'Descending' : 'Ascending'" @click="s.descending = !s.descending" />
@@ -373,6 +404,7 @@ function addSort() {
                   </div>
                   <div><TButton size="xs" color="neutral" variant="ghost" icon="plus" label="Sort by" @click="addSort" /></div>
                 </div>
+              </div>
               </div>
             </div>
           </div>

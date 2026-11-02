@@ -10,6 +10,7 @@ import {
   type DirectoryUser, type Member, type Project, type ProjectRole
 } from '../api'
 import CodePanel from '../components/CodePanel.vue'
+import DatabasePanel from '../components/DatabasePanel.vue'
 import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
 import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
@@ -129,6 +130,8 @@ async function destroy() {
       <CodePanel v-else-if="current.id === 'code'" :key="`code-${id}`" :project-id="id" />
 
       <EnvironmentsPanel v-else-if="current.id === 'environments'" :key="`env-${id}`" :project="project" @changed="load" />
+
+      <DatabasePanel v-else-if="current.id === 'database'" :key="`database-${id}`" :project="project" />
 
       <HistoryPanel v-else-if="current.id === 'history'" :key="`history-${id}`" :project-id="id" @changed="load" />
 
