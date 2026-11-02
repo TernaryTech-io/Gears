@@ -26,7 +26,7 @@ public sealed class AppTheme
     /// <summary>The base grays: slate, gray, zinc, neutral, stone or mist.</summary>
     public string? Base { get; set; }
 
-    /// <summary>Tabler's corner radius scale: 0, 0.5, 1, 1.5 or 2.</summary>
+    /// <summary>The corner radius: 0, 0.5, 1, 1.5, 2 or 2.5, for Tabler's none, xs, sm, md, lg and xl.</summary>
     public string? Radius { get; set; }
 
     /// <summary>compact, comfortable or spacious.</summary>
@@ -98,7 +98,7 @@ public static class AppBuilderRules
     private static readonly HashSet<string> Accents = ["blue", "azure", "indigo", "purple", "pink", "red", "orange", "yellow", "lime", "green", "teal", "cyan"];
     private static readonly HashSet<string> Fonts = ["sans-serif", "serif", "monospace", "comic"];
     private static readonly HashSet<string> Bases = ["slate", "gray", "zinc", "neutral", "stone", "mist"];
-    private static readonly HashSet<string> Radii = ["0", "0.5", "1", "1.5", "2"];
+    private static readonly HashSet<string> Radii = ["0", "0.5", "1", "1.5", "2", "2.5"];
     private static readonly HashSet<string> Densities = ["compact", "comfortable", "spacious"];
     private static readonly HashSet<string> Navs = ["left", "top"];
     private static readonly HashSet<string> Containers = ["boxed", "fluid"];

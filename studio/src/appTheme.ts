@@ -5,7 +5,7 @@ import type { AppTheme } from './api'
 export type FullTheme = Required<{ [K in keyof AppTheme]: NonNullable<AppTheme[K]> }>
 
 export const defaultTheme: FullTheme = {
-  accent: 'blue', font: 'sans-serif', base: 'gray', radius: '1', density: 'comfortable',
+  accent: 'blue', font: 'sans-serif', base: 'gray', radius: '1.5', density: 'comfortable',
   nav: 'left', navFoldable: true, navSticky: true, navFloating: false, container: 'fluid'
 }
 
