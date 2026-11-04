@@ -30,6 +30,8 @@
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.MySql\Ternary.Data.MySql.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.MongoDb\Ternary.Data.MongoDb.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.LiteDb\Ternary.Data.LiteDb.csproj" />
+    <!-- External data sources: reading a CSV file's columns (the Csv library) as the generated app will. -->
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Csv\Ternary.Data.Csv.csproj" />
   </ItemGroup>
 
   <ItemGroup>

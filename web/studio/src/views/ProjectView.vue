@@ -11,6 +11,7 @@ import {
 } from '../api'
 import CodePanel from '../components/CodePanel.vue'
 import DatabasePanel from '../components/DatabasePanel.vue'
+import DataSourcesPanel from '../components/DataSourcesPanel.vue'
 import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
 import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
@@ -42,6 +43,7 @@ const edit = ref({ name: '', description: '' })
 const adding = ref({ userId: undefined as string | undefined, role: 'Viewer' as ProjectRole })
 
 const isOwner = computed(() => project.value?.role === 'Owner')
+const isBuilder = computed(() => ['Owner', 'Builder', 'Developer'].includes(project.value?.role ?? ''))
 // "Launch" opens the selected environment's Application in a new tab (for now, the Studio's preview
 // of it).
 const launchHref = computed(() => router.resolve({ name: 'app', params: { id: props.id, environment: session.environment.toLowerCase() } }).href)
@@ -126,6 +128,8 @@ async function destroy() {
       <NavigationBuilder v-else-if="current.id === 'navigation'" :key="`navigation-${id}`" :project="project" />
 
       <ThemeDesigner v-else-if="current.id === 'theme'" :key="`theme-${id}`" :project="project" />
+
+      <DataSourcesPanel v-else-if="current.id === 'sources'" :key="`sources-${id}`" :project-id="id" :can-edit="isBuilder" />
 
       <PlannedSection v-else-if="current.planned" :section="current" />
 

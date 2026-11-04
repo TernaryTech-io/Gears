@@ -32,8 +32,8 @@ public sealed record RuntimeRelation(string Name, RelationKind Kind, string Targ
 public sealed record RuntimeModel(string Name, string Route, string Display, IReadOnlyList<PropertyModel> Properties, IReadOnlyList<RuntimeRelation> Relations,
     RuntimeDataset? Dataset = null);
 
-/// <summary>A dataset as the runtime uses it: whether properties hold several of its values, and whether users can add values.</summary>
-public sealed record RuntimeDataset(bool Multiple, bool AllowNew);
+/// <summary>A dataset as the runtime uses it: whether properties hold several of its values, whether users can add values, and how they're sorted.</summary>
+public sealed record RuntimeDataset(bool Multiple, bool AllowNew, DatasetSort Sort);
 
 /// <summary>What the app runtime needs for an environment: its models and views at its commit, the caller's role, and the app.</summary>
 /// <param name="Builder">The App Builder's settings at that commit: the theme, logo and menu.</param>
@@ -98,12 +98,13 @@ internal static class ViewEndpoints
                    let dataset = options.GetValueOrDefault(model.Name)
                    select new RuntimeModel(model.Name,
                        $"api/{recordInterface[1..].ToKebabCase()}/{model.Name.ToKebabCase()}",
-                       dataset is null ? Display(model) : Datasets.ValueProperty, model.Properties,
+                       dataset is null ? Display(model) : model.Properties.Any(p => p.Name == Datasets.DisplayProperty) ? Datasets.DisplayProperty : Datasets.ValueProperty,
+                       model.Properties,
                        [.. model.Relations.Select(r => new RuntimeRelation(r.Name, r.Kind, r.Target, r.InverseProperty, ModelMapper.ForeignKeyOf(r),
                            r.Kind == RelationKind.HasMany && models.TryGetValue(r.Target, out var target)
                                ? target.Relations.FirstOrDefault(i => i.Name == r.InverseProperty) is { } inverse ? ModelMapper.ForeignKeyOf(inverse) : null
                                : null))],
-                       dataset is null ? null : new RuntimeDataset(dataset.Multiple, dataset.AllowNew))];
+                       dataset is null ? null : new RuntimeDataset(dataset.Multiple, dataset.AllowNew, dataset.Sort))];
     }
 
     /// <summary>A name-like text property: Name, Title, Number or Code first, then the first required text, then any text.</summary>

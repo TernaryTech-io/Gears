@@ -44,7 +44,7 @@ public static class QuerySchema
         _ => throw new GearsException(GearsError.Validation, $"{provider} databases can't be queried.")
     };
 
-    private static QueryFieldType FieldType(PropertyType type) => type switch
+    internal static QueryFieldType FieldType(PropertyType type) => type switch
     {
         PropertyType.Int or PropertyType.Long => QueryFieldType.Integer,
         PropertyType.Decimal => QueryFieldType.Decimal,

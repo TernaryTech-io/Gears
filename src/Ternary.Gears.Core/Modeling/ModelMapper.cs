@@ -125,6 +125,7 @@ public static class ModelMapper
             Format = format is not null && Enum.TryParse<DataTypeFormat>(LastSegment(Positional(format)), out var f) ? f : null,
             Indexed = index is not null,
             Unique = index is not null && Named(index, nameof(DbIndexAttribute.Unique)) == "true",
+            IndexDescending = index is not null && Named(index, nameof(DbIndexAttribute.IsDecendng)) == "true",
             StoredName = column is null ? null : Positional(column)
         };
     }
@@ -153,6 +154,14 @@ public static class ModelMapper
     /// </summary>
     public static List<ModelIssue> Validate(ModelDocument document, DataSourceProvider provider)
     {
+        // External data sources' models are checked on their own rules; the rest as the Project Database's.
+        if (document.DataSources.Count > 0 || document.Models.Any(m => m.Source is not null))
+        {
+            var (own, positions) = ExternalDataSources.Without(document);
+            var found = ExternalDataSources.Remap(Validate(own, provider), positions);
+            ExternalDataSources.Validate(document, [.. own.Models.Select(m => m.Name), .. document.Datasets.Select(d => d.Name)], found);
+            return found;
+        }
         List<ModelIssue> issues = [];
         var modelNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var datasets = document.Datasets.ToDictionary(d => d.Name, StringComparer.Ordinal);
@@ -435,7 +444,11 @@ public static class ModelMapper
         Set<DbDefaultValueAttribute>(target, !string.IsNullOrEmpty(property.Default), a => a.HasPositionalArgument(property.Default));
         Set<DbFormatAttribute>(target, property.Format is not null, a => a.HasPositionalArgument(property.Format!.Value));
         Set<DisplayAttribute>(target, !string.IsNullOrWhiteSpace(property.Label), a => a.HasNamedArgument(nameof(DisplayAttribute.Name), property.Label!.Trim()));
-        Set<DbIndexAttribute>(target, property.Indexed || property.Unique, a => { if (property.Unique) a.HasNamedArgument(nameof(DbIndexAttribute.Unique), true); });
+        Set<DbIndexAttribute>(target, property.Indexed || property.Unique, a =>
+        {
+            if (property.Unique) a.HasNamedArgument(nameof(DbIndexAttribute.Unique), true);
+            if (property.IndexDescending) a.HasNamedArgument(nameof(DbIndexAttribute.IsDecendng), true);
+        });
 
         // [DbColumn] carries the pinned stored name (positional), precision/scale and the column
         // type (named). The type is the database's JSON type for JSON text; a developer's own type
@@ -593,7 +606,7 @@ public static class ModelMapper
         }
     }
 
-    private static Type ClrType(PropertyType type) => type switch
+    internal static Type ClrType(PropertyType type) => type switch
     {
         PropertyType.Int => typeof(int),
         PropertyType.Long => typeof(long),

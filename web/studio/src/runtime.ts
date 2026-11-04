@@ -49,11 +49,12 @@ export function rawValue(record: AppRecord, field: FieldInfo): unknown {
   return record[jsonName(field.kind === 'relation' ? field.key : field.name)]
 }
 
-/** The text a record is known by: its display property, or a short id. */
+/** The text a record is known by: its display property, or a short id. A retired dataset value says so. */
 export function recordLabel(model: RuntimeModel, record: AppRecord | undefined): string {
   if (!record) return ''
   const value = model.display === 'Id' ? null : record[jsonName(model.display)]
-  return value === null || value === undefined || value === '' ? `#${String(record.id).slice(-6)}` : String(value)
+  const label = value === null || value === undefined || value === '' ? `#${String(record.id).slice(-6)}` : String(value)
+  return model.dataset && isRetired(record) ? `${label} (removed)` : label
 }
 
 /** A property's value as text for tables and detail views. */
@@ -146,11 +147,36 @@ export function withoutNavigations(model: RuntimeModel, record: Record<string, u
   return body
 }
 
-/** A dataset's values in order (its Order, then its Value). */
+/** A dataset's values that can be chosen, in order: retired ones (removed while records used them) are left out. */
 export async function datasetValues(context: RuntimeContext, dataset: RuntimeModel): Promise<AppRecord[]> {
-  const { items } = await appData.query(context.projectId, context.runtime.environment, dataset.route,
-    { filter: null, sort: [{ field: 'Order', descending: false }, { field: 'Value', descending: false }], skip: 0, take: 1000 })
+  const retired = dataset.properties.some(p => p.name === 'Retired')
+  const { items } = await appData.query(context.projectId, context.runtime.environment, dataset.route, {
+    filter: retired ? { kind: 'group', logic: 'And', children: [{ kind: 'condition', field: 'Retired', operator: 'Equals', value: 'false' }] } : null,
+    sort: [{ field: 'Order', descending: false }, { field: 'Value', descending: false }], skip: 0, take: 1000
+  })
   return items
+}
+
+/** Whether a dataset value was removed while records used it. */
+export function isRetired(record: AppRecord | undefined): boolean {
+  return record?.retired === true
+}
+
+/**
+ * Where a new value goes in a dataset's list: after the last for None, else at its sorted place
+ * (numbers by number, text ignoring case), as the Studio and the server sort.
+ */
+export function sortedPlace(dataset: RuntimeModel, values: AppRecord[], value: unknown, display: string): number {
+  const sort = dataset.dataset?.sort ?? 'None'
+  if (sort === 'None') return values.length
+  const text = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' })
+  const byValue = sort.startsWith('Value')
+  const direction = sort.endsWith('Descending') ? -1 : 1
+  const compare = (record: AppRecord) => byValue
+    ? (typeof value === 'number' ? value - Number(record.value) : text(String(value), String(record.value)))
+    : text(display, String(record.displayValue ?? record.value))
+  const at = values.findIndex(record => compare(record) * direction < 0)
+  return at < 0 ? values.length : at
 }
 
 /** Several related records as text: their labels, in the dataset's order when it's one. */

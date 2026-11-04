@@ -6,7 +6,9 @@
 // list or as a slide-over. Save actions go in the project
 // page's header. Edits are a draft, kept in the browser across tabs and reloads, until they're saved
 // (which builds and commits). With `mode="datasets"` it's the Datasets section instead: the datasets
-// in the panel and the selected one's settings, on the same draft, saved the same way.
+// in the panel and the selected one's settings, on the same draft, saved the same way. A Data
+// Source select above "New model" picks whose models are listed: the Project Database's, or an
+// external data source's (a CSV file has one model, with values only: no relations or datasets).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createReusableTemplate, useLocalStorage } from '@vueuse/core'
@@ -24,6 +26,8 @@ import {
   applyKind, arrayTypes, dateTypes, defaultTextLength, kindItems, kindOf, numberTypes, textFormats,
   type PropertyKind, type ValueKind
 } from '../propertyKinds'
+import { kindLabels, projectDatabase, sourceInterface } from '../dataSources'
+import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type Draft } from '../modelDraft'
 import BuildLog from './BuildLog.vue'
 import DatasetEditor from './DatasetEditor.vue'
 
@@ -37,7 +41,7 @@ type Member = { kind: 'property'; index: number } | { kind: 'relation'; index: n
 interface Row { key: string; kind: 'property' | 'relation'; index: number }
 
 const model = ref<ProjectModel | null>(null)
-const doc = ref<ModelDocument>({ baseCommit: null, interface: null, models: [], datasets: [] })
+const doc = ref<ModelDocument>({ baseCommit: null, interface: null, models: [], datasets: [], dataSources: [] })
 const saved = ref('')
 const sel = ref<{ m: number | null; member: Member | null }>({ m: null, member: null })
 const modelSearch = ref('')
@@ -71,27 +75,43 @@ const selectedRow = computed<Row | null>(() => {
   return member && (property.value || relation.value) ? { key: `${member.kind}:${member.index}`, ...member } : null
 })
 const allModels = computed(() => doc.value.models.map(m => m.name).filter(Boolean))
+/** The Project Database's models: what relations can link to. */
+const projectModels = computed(() => doc.value.models.filter(m => !m.source).map(m => m.name).filter(Boolean))
+
+// ---- Data sources: whose models are listed ----
+const externalSources = computed(() => doc.value.dataSources ?? [])
+/** The selected data source's name; empty for the Project Database. */
+const source = computed<string>({
+  get: () => typeof route.query.source === 'string' && externalSources.value.some(s => s.name === route.query.source) ? route.query.source : '',
+  set: name => { router.replace({ query: { ...route.query, source: name || undefined, model: undefined } }) }
+})
+const selectedSource = computed(() => externalSources.value.find(s => s.name === source.value))
+function pickSource(value: unknown) {
+  source.value = value === projectDatabase ? '' : String(value ?? '')
+}
+const sourceItems = computed(() => [
+  { value: projectDatabase, label: 'Project Database', description: model.value?.provider, icon: 'database' },
+  ...externalSources.value.map(s => ({ value: s.name, label: s.name, description: kindLabels[s.kind], icon: 'file-spreadsheet' }))
+])
+/** The models in the selected data source, with their positions in the document. */
+const sourceModels = computed(() => doc.value.models.map((m, index) => ({ m, index })).filter(({ m }) => (m.source ?? '') === source.value))
+/** A file data source holds one record type, so it has one model. */
+const canAddModel = computed(() => canEdit.value && !(selectedSource.value && sourceModels.value.length))
+watch(source, () => {
+  modelSearch.value = ''
+  select(sourceModels.value[0]?.index ?? null)
+})
 const modelPath = computed(() => sel.value.m === null ? '' : `models[${sel.value.m}]`)
 const memberPath = computed(() => sel.value.member
   ? `${modelPath.value}.${sel.value.member.kind === 'property' ? 'properties' : 'relations'}[${sel.value.member.index}]` : '')
 const models = computed(() => doc.value.models)
 
 // ---- Drafts: unsaved edits survive tab switches and reloads ----
-interface Draft { baseCommit: string | null; document: ModelDocument; at: string }
-const draftKey = () => `gears.model-draft.${props.projectId}`
+const draftKey = () => draftKeyOf(props.projectId)
 /** A draft made on an older commit than the server's: offered, not applied. */
 const staleDraft = ref<Draft | null>(null)
 const restored = ref<string | null>(null)
-function readDraft(): Draft | null {
-  try {
-    const draft = JSON.parse(localStorage.getItem(draftKey()) ?? 'null')
-    // Drafts from before categories were removed list their models under categories.
-    const legacy = draft?.document as { categories?: { models: RecordModel[] }[] } | undefined
-    if (draft && !Array.isArray(draft.document?.models))
-      draft.document = { baseCommit: draft.document?.baseCommit ?? null, interface: null, models: legacy?.categories?.flatMap(c => c.models ?? []) ?? [] }
-    return draft
-  } catch { return null }
-}
+const readDraft = () => readStoredDraft(props.projectId)
 function writeDraft() {
   // A stale draft stays stored until it's restored or discarded.
   if (!dirty.value && staleDraft.value) return
@@ -112,6 +132,7 @@ async function load() {
   issues.value = []
   try {
     model.value = await api.model(props.projectId)
+    normalize(model.value.document)
     saved.value = JSON.stringify(model.value.document)
     const draft = readDraft()
     if (draft && draft.baseCommit === model.value.document.baseCommit && JSON.stringify(draft.document) !== saved.value) {
@@ -121,12 +142,13 @@ async function load() {
       doc.value = model.value.document
       staleDraft.value = draft && JSON.stringify(draft.document) !== saved.value ? draft : null
     }
-    // Drafts from before datasets have none.
-    doc.value.datasets ??= []
+    // Drafts from before datasets (or their values) or data sources have none.
+    normalize(doc.value)
     if (sel.value.m !== null && sel.value.m >= doc.value.models.length) select(null)
+    if (sel.value.m !== null && (doc.value.models[sel.value.m].source ?? '') !== source.value) select(null)
     const linked = doc.value.models.findIndex(m => m.name === route.query.model)
     if (linked >= 0) select(linked)
-    if (sel.value.m === null && doc.value.models.length) select(0)
+    if (sel.value.m === null && sourceModels.value.length) select(sourceModels.value[0].index)
     if (selectedDataset.value !== null && selectedDataset.value >= doc.value.datasets.length) selectedDataset.value = null
     if (selectedDataset.value === null && doc.value.datasets.length) selectedDataset.value = 0
   } catch (e) {
@@ -147,8 +169,7 @@ function isSelected(row: Row) {
   return member?.kind === row.kind && member.index === row.index
 }
 /** The models matching the search, with their positions. */
-const visibleModels = computed(() => doc.value.models
-  .map((m, index) => ({ m, index }))
+const visibleModels = computed(() => sourceModels.value
   .filter(({ m }) => m.name.toLowerCase().includes(modelSearch.value.trim().toLowerCase())))
 const modelItems = computed<PanelListItem<number>[]>(() => visibleModels.value.map(({ m, index }) => ({
   value: index, label: m.name || 'Unnamed model', icon: 'table', trailing: String(m.properties.length + m.relations.length),
@@ -194,7 +215,7 @@ function newProperty(name: string, position: number | null = null): PropertyMode
     indexed: false, unique: false, storedName: null }
 }
 function newRelation(name: string, kind: RelationModel['kind'], owner: string, position: number | null): RelationModel {
-  return { name, originalName: null, kind, target: allModels.value.find(n => n !== owner) ?? allModels.value[0] ?? '',
+  return { name, originalName: null, kind, target: projectModels.value.find(n => n !== owner) ?? projectModels.value[0] ?? '',
     inverseProperty: null, inverseRelation: null, storeAsCollection: false, position }
 }
 function uniqueName(base: string, taken: string[]) {
@@ -204,13 +225,18 @@ function uniqueName(base: string, taken: string[]) {
 }
 function addModel() {
   modelSearch.value = ''
-  doc.value.models.push({ name: uniqueName('NewModel', allModels.value), originalName: null, description: null, storedName: null, properties: [], relations: [] })
+  if (!canAddModel.value) return
+  doc.value.models.push({ name: uniqueName('NewModel', allModels.value), originalName: null, description: null, storedName: null,
+    ...(source.value ? { source: source.value } : {}), properties: [], relations: [] })
   select(doc.value.models.length - 1)
 }
 function memberNames(r: RecordModel) { return [...r.properties.map(p => p.name), ...r.relations.map(x => x.name)] }
 function addProperty() {
   if (!record.value) return
-  record.value.properties.push(newProperty(uniqueName('NewProperty', memberNames(record.value)), nextPosition(record.value)))
+  const added = newProperty(uniqueName('NewProperty', memberNames(record.value)), nextPosition(record.value))
+  // A file data source's property reads a column: the next one no property reads yet.
+  if (record.value.source) added.column = Math.max(-1, ...record.value.properties.map(p => p.column ?? -1)) + 1
+  record.value.properties.push(added)
   const index = record.value.properties.length - 1
   select(sel.value.m, { kind: 'property', index })
   inspectorTab.value = 'properties'
@@ -268,7 +294,7 @@ function setRowKind(row: Row, kind: PropertyKind) {
   // From a dataset to a relation between models: the first other model.
   if (row.kind === 'relation' && datasetOf(owner.relations[row.index]) && (kind === 'HasOne' || kind === 'HasMany')) {
     const r = owner.relations[row.index]
-    r.target = allModels.value.find(n => n !== owner.name) ?? allModels.value[0] ?? ''
+    r.target = projectModels.value.find(n => n !== owner.name) ?? projectModels.value[0] ?? ''
     r.inverseRelation = null
     r.kind = kind
     selectRow(row)
@@ -326,7 +352,13 @@ const jsonColumn = computed(() => ({ PgSql: 'jsonb', MySql: 'json' } as Record<s
 
 // ---- Names: a property is renamed by its label; its code name follows ----
 function nameProblem(name: string) { return identifierProblem(name) }
-function nameHelp(kind: 'model' | 'member', storedName: string | null) {
+/** A file data source's column, by position, with its header: `column 2 (Last_name)`. */
+function columnLabel(p: PropertyModel) {
+  const header = selectedSource.value?.columns[p.column ?? -1]
+  return `column ${p.column}${header && selectedSource.value?.csv?.headerMode !== 'HeaderAbsent' ? ` (${header})` : ''}`
+}
+function nameHelp(kind: 'model' | 'member', storedName: string | null, p?: PropertyModel) {
+  if (p?.column !== undefined && p.column !== null) return `Reads ${columnLabel(p)}, by position: renaming it keeps the column.`
   return storedName ? `Stored as ${storedName} (kept from a rename).`
     : kind === 'model' ? 'Type it any way: "order line" becomes OrderLine.' : 'Filled in from the label: "first name" becomes FirstName. Change it to choose another.'
 }
@@ -499,7 +531,7 @@ function addDataset() {
   datasetSearch.value = ''
   doc.value.datasets.push({
     name: uniqueName('NewDataset', [...allModels.value, ...datasetNames.value]), originalName: null, description: null,
-    valueType: 'String', multiple: false, allowNew: false, promoteValues: true
+    valueType: 'String', multiple: false, allowNew: false, promoteValues: true, sort: 'None', values: []
   })
   selectedDataset.value = doc.value.datasets.length - 1
 }
@@ -635,7 +667,7 @@ const [DefineInspector, Inspector] = createReusableTemplate()
 // A kind's main choice, on the line and in the inspector.
 const [DefineChoice, Choice] = createReusableTemplate<{ row: Row; size: 'sm' | 'md' }>()
 // The kinds a line can have: relations only where the database stores them; Dataset once there's one.
-const kinds = computed(() => (model.value?.references ? kindItems : kindItems.filter(k => k.group === 'Values'))
+const kinds = computed(() => (model.value?.references && !record.value?.source ? kindItems : kindItems.filter(k => k.group === 'Values' && k.value !== 'Dataset'))
   .map(k => k.value === 'Dataset' && !datasetNames.value.length ? { ...k, disabled: true, description: 'Make one under Datasets first' } : k))
 const inspecting = computed(() => !!sel.value.member && !!(property.value || relation.value))
 const slideoverOpen = computed({
@@ -659,15 +691,26 @@ const slideoverOpen = computed({
     </template>
     <template v-if="mode === 'models'" #panel-header>
       <div class="d-flex flex-column gap-2 p-3 border-bottom">
-        <TButton block size="sm" :disabled="!canEdit" :color="doc.models.length ? 'neutral' : 'primary'" icon="plus" label="New model" @click="addModel" />
-        <TInput v-if="doc.models.length" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
+        <div>
+          <div class="small text-secondary mb-1">Data Source</div>
+          <TAdvancedSelect :model-value="source || projectDatabase" :items="sourceItems" size="sm" aria-label="Data source"
+            @update:model-value="pickSource" />
+        </div>
+        <TButton block size="sm" :disabled="!canAddModel" :color="sourceModels.length ? 'neutral' : 'primary'" icon="plus" label="New model"
+          :title="selectedSource && sourceModels.length ? 'A file data source has one model.' : undefined" @click="addModel" />
+        <TInput v-if="sourceModels.length > 1" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
       </div>
     </template>
     <template v-if="mode === 'models'" #panel>
-      <p v-if="!doc.models.length" class="p-3 small text-secondary mb-0">No models yet. A model is one kind of record, such as Product or Ticket.</p>
+      <p v-if="!sourceModels.length && selectedSource" class="p-3 small text-secondary mb-0">No model yet. Add the one model this file holds.</p>
+      <p v-else-if="!sourceModels.length" class="p-3 small text-secondary mb-0">No models yet. A model is one kind of record, such as Product or Ticket.</p>
       <p v-else-if="!modelItems.length" class="p-3 small text-secondary mb-0">No models match.</p>
       <TPanelList v-else :model-value="sel.m ?? undefined" :items="modelItems" @update:model-value="m => m !== undefined && select(m)" />
-      <p v-if="doc.interface" class="px-3 pb-3 small text-secondary mb-0">
+      <p v-if="selectedSource" class="px-3 pb-3 small text-secondary mb-0">
+        Its model implements <code>{{ sourceInterface(selectedSource.name) }}</code> and reads {{ selectedSource.fileName ?? 'its file' }}, read-only.
+        Each property reads its column by position, so properties can be renamed freely.
+      </p>
+      <p v-else-if="doc.interface" class="px-3 pb-3 small text-secondary mb-0">
         Every model implements <code>{{ doc.interface }}</code>; the API serves them at <code>{{ apiRoute }}/{model}</code>.
       </p>
     </template>
@@ -710,7 +753,7 @@ const slideoverOpen = computed({
         <TSelect v-if="row.kind === 'relation' && datasetOf(record.relations[row.index])" :model-value="record.relations[row.index].target" :items="datasetNames"
           :size="size" :disabled="!canEdit" aria-label="Dataset"
           @update:model-value="v => { const d = doc.datasets.find(x => x.name === v); if (d) setDataset(record!.relations[row.index], d) }" />
-        <TSelect v-else-if="row.kind === 'relation'" :model-value="record.relations[row.index].target" :items="allModels" :size="size" :disabled="!canEdit" aria-label="Target model"
+        <TSelect v-else-if="row.kind === 'relation'" :model-value="record.relations[row.index].target" :items="projectModels" :size="size" :disabled="!canEdit" aria-label="Target model"
           :invalid="!!issue(`${modelPath}.relations[${row.index}].target`)" @update:model-value="setTarget(record!, record!.relations[row.index], String($event))" />
         <TInput v-else-if="kindOf(record.properties[row.index]) === 'Text'" type="number" min="1" :size="size" :model-value="record.properties[row.index].maxLength" placeholder="No limit"
           :disabled="!canEdit" :invalid="!!issue(`${modelPath}.properties[${row.index}].maxLength`)" aria-label="Max length" class="option-length"
@@ -764,7 +807,7 @@ const slideoverOpen = computed({
               @update:model-value="v => setLabel(property!, String(v ?? ''))" />
           </TFormField>
           <TFormField label="Name" :error="issue(`${memberPath}.name`) ?? nameProblem(property.name) ?? undefined"
-            :description="nameHelp('member', property.storedName)">
+            :description="nameHelp('member', property.storedName, property)">
             <TInput v-model="property.name" :disabled="!canEdit" class="font-monospace" @blur="renameProperty(property!, property!.name)" />
           </TFormField>
           <TFormField v-if="!property.array" label="Value">
@@ -826,7 +869,7 @@ const slideoverOpen = computed({
     <section v-if="model && mode === 'datasets'" class="card mb-0 datasets-panel">
       <TAlert v-if="!model.references" color="info" class="m-4" title="Datasets need relations between records."
         :description="`The project's database (${model.provider}) can't store them.`" />
-      <DatasetEditor v-else-if="dataset && selectedDataset !== null" :key="selectedDataset" :project-id="projectId" :dataset="dataset" :index="selectedDataset" :doc="doc"
+      <DatasetEditor v-else-if="dataset && selectedDataset !== null" :key="selectedDataset" :dataset="dataset" :index="selectedDataset" :doc="doc"
         :can-edit="canEdit" :navigations="model.navigations" :issues="issues"
         @rename="before => renameDataset(dataset!, before)" @remove="removeDataset" @open="openModel" />
       <TEmpty v-else icon="list-details" title="No datasets yet" class="m-auto"
@@ -838,15 +881,15 @@ const slideoverOpen = computed({
     <div v-else-if="model" :class="['designer', { 'designer-docked': inspectorMode === 'docked' }]">
       <!-- Main: the models, or the selected model -->
       <section class="card mb-0 designer-panel d-flex flex-column">
-        <div v-if="!record && doc.models.length" class="vstack gap-3 p-4">
+        <div v-if="!record && sourceModels.length" class="vstack gap-3 p-4">
           <h3 class="mb-0">Models</h3>
           <div class="model-tiles">
-            <button v-for="(m, mi) in doc.models" :key="mi" type="button" class="model-tile" @click="select(mi)">
+            <button v-for="{ m, index: mi } in sourceModels" :key="mi" type="button" class="model-tile" @click="select(mi)">
               <strong>{{ m.name }}</strong>
               <span class="small text-secondary">{{ m.properties.length }} properties · {{ m.relations.length }} relations</span>
             </button>
           </div>
-          <div v-if="canEdit">
+          <div v-if="canAddModel">
             <TButton color="neutral" icon="plus" label="Add model" @click="addModel" />
           </div>
         </div>
@@ -879,7 +922,7 @@ const slideoverOpen = computed({
                         <strong class="text-truncate">{{ record.properties[row.index].label || record.properties[row.index].name || 'Unnamed' }}<span v-if="record.properties[row.index].required" class="ms-1 text-danger" title="Required">*</span></strong>
                         <TButton v-if="canEdit" size="xs" color="neutral" variant="ghost" icon="pencil" aria-label="Rename" class="rename" @click.stop="startRename(row)" />
                       </div>
-                      <span class="text-truncate font-monospace small text-secondary">{{ record.properties[row.index].name }} · {{ typeLabel(record.properties[row.index]) }} · {{ presenceLabel(record.properties[row.index]) }}<template v-if="record.properties[row.index].unique"> · unique</template></span>
+                      <span class="text-truncate font-monospace small text-secondary">{{ record.properties[row.index].column != null ? columnLabel(record.properties[row.index]) : record.properties[row.index].name }} · {{ typeLabel(record.properties[row.index]) }} · {{ presenceLabel(record.properties[row.index]) }}<template v-if="record.properties[row.index].unique"> · unique</template></span>
                     </template>
                     <template v-else>
                       <div class="row-title d-flex align-items-center gap-1">
@@ -946,14 +989,14 @@ const slideoverOpen = computed({
 
           <div v-if="canEdit" class="model-actions">
             <TButton size="sm" color="neutral" icon="plus" label="Property" @click="addProperty" />
-            <TButton v-if="model.references" size="sm" color="neutral" icon="link" :disabled="!allModels.length" label="Relation" @click="addRelation" />
+            <TButton v-if="model.references && !record.source" size="sm" color="neutral" icon="link" :disabled="!projectModels.length" label="Relation" @click="addRelation" />
             <TButton size="sm" color="error" variant="ghost" icon="trash" class="ms-auto" label="Remove model" @click="removeModel" />
           </div>
         </div>
 
         <TEmpty v-else icon="triangle-square-circle" title="No models yet" class="m-auto"
           :description="doc.interface ? `Add a model to start the schema. Every model implements ${doc.interface}.` : 'Add a model to start the schema.'">
-          <TButton v-if="canEdit" icon="plus" label="Add model" @click="addModel" />
+          <TButton v-if="canAddModel" icon="plus" label="Add model" @click="addModel" />
         </TEmpty>
       </section>
 

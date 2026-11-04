@@ -404,3 +404,36 @@ public class SavedQuery : RecordBase, IGearsRecord
     /// <summary>When it was last saved.</summary>
     public DateTime Updated { get; set; }
 }
+
+/// <summary>
+/// An external data source's file in one environment: uploaded to Gears, which keeps a copy, and
+/// written into the environment's Project Database file store by its app (<c>gears-db files</c>).
+/// Until then (the data source isn't saved there yet, or the database isn't configured), it waits.
+/// </summary>
+[DbTable("gears_data_source_files")]
+public class GearsDataSourceFile : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The data source's name.</summary>
+    public string Source { get; set; } = string.Empty;
+
+    /// <summary>The file's name, as uploaded.</summary>
+    public string FileName { get; set; } = string.Empty;
+
+    /// <summary>Its size in bytes.</summary>
+    public long Size { get; set; }
+
+    /// <summary>Who uploaded it.</summary>
+    public Key UploadedBy { get; set; } = Key.NewKey();
+
+    /// <summary>When it was uploaded.</summary>
+    public DateTime UploadedAt { get; set; }
+
+    /// <summary>When it was written into the Project Database; <see langword="null"/> while it waits.</summary>
+    public DateTime? WrittenAt { get; set; }
+}

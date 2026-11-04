@@ -35,6 +35,104 @@ public sealed class ModelDocument
     /// with <c>Order</c> and <c>Value</c>; its options are kept in <c>.gears/datasets.json</c>.
     /// </summary>
     public List<DatasetModel> Datasets { get; set; } = [];
+
+    /// <summary>
+    /// The external data sources: files (CSV for now) the project's app reads as data. Each has one
+    /// model in <see cref="Models"/> (its <see cref="RecordModel.Source"/>); they're kept in
+    /// <c>.gears/datasources.json</c>, and each environment's file in its Project Database.
+    /// </summary>
+    public List<DataSourceModel> DataSources { get; set; } = [];
+}
+
+/// <summary>An external data source: a file the app reads as data (see <see cref="ExternalDataSources"/>).</summary>
+public sealed class DataSourceModel
+{
+    /// <summary>Its name, as people know it ("Customer List"); its model's interface is <c>I</c> plus it in PascalCase.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The name it had when read; <see langword="null"/> when new.</summary>
+    public string? OriginalName { get; set; }
+
+    /// <summary>What the data is, and where it comes from.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>What kind of file it is.</summary>
+    public DataSourceKind Kind { get; set; } = DataSourceKind.Csv;
+
+    /// <summary>How a CSV file is read; set for <see cref="DataSourceKind.Csv"/>.</summary>
+    public CsvSettings? Csv { get; set; }
+
+    /// <summary>The name of the file it was made from (each environment uploads its own).</summary>
+    public string? FileName { get; set; }
+
+    /// <summary>The file's columns when it was made, in order: the headers, or <c>Header0</c>, <c>Header1</c>, ….</summary>
+    public List<string> Columns { get; set; } = [];
+}
+
+/// <summary>The kinds of external data source.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DataSourceKind>))]
+public enum DataSourceKind
+{
+    /// <summary>A CSV file: one model, a row per record.</summary>
+    Csv,
+    /// <summary>An Excel workbook: a sheet per model (not built yet).</summary>
+    Xlsx
+}
+
+/// <summary>
+/// How a CSV file is read: the Csv library's <c>CsvOptions</c>, one field each, minus <c>SkipRow</c>
+/// (empty rows and rows starting with # are skipped) and the header comparer.
+/// </summary>
+public sealed class CsvSettings
+{
+    /// <summary>Rows before the header row, such as a title.</summary>
+    public int RowsToSkip { get; set; }
+
+    /// <summary>The character between values; empty detects it from the header row.</summary>
+    public string? Separator { get; set; }
+
+    /// <summary>Whether spaces around values are removed.</summary>
+    public bool TrimData { get; set; }
+
+    /// <summary>Whether the first row is the header; without one, columns are Header0, Header1, ….</summary>
+    public CsvHeaderMode HeaderMode { get; set; } = CsvHeaderMode.HeaderPresent;
+
+    /// <summary>Whether every row must have as many values as the header.</summary>
+    public bool ValidateColumnCount { get; set; }
+
+    /// <summary>Whether a missing value reads as empty rather than an error.</summary>
+    public bool ReturnEmptyForMissingColumn { get; set; }
+
+    /// <summary>Groups of names for one column, such as Qty and Quantity.</summary>
+    public List<List<string>> Aliases { get; set; } = [];
+
+    /// <summary>Whether a quoted value can span lines.</summary>
+    public bool AllowNewLineInEnclosedFieldValues { get; set; }
+
+    /// <summary>Whether <c>"</c> escapes a quote, besides <c>""</c>.</summary>
+    public bool AllowBackSlashToEscapeQuote { get; set; }
+
+    /// <summary>Whether single quotes enclose values too.</summary>
+    public bool AllowSingleQuoteToEncloseFieldValues { get; set; }
+
+    /// <summary>Whether values can be enclosed in quotes; otherwise quotes are plain characters.</summary>
+    public bool AllowEnclosedFieldValues { get; set; } = true;
+
+    /// <summary>Whether duplicate headers are renamed (A, A2) rather than an error.</summary>
+    public bool AutoRenameHeaders { get; set; } = true;
+
+    /// <summary>The new line written into values that span lines; empty for the system's.</summary>
+    public string? NewLine { get; set; }
+}
+
+/// <summary>Whether a CSV file's first row is its header.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<CsvHeaderMode>))]
+public enum CsvHeaderMode
+{
+    /// <summary>The first row names the columns.</summary>
+    HeaderPresent,
+    /// <summary>There's no header row.</summary>
+    HeaderAbsent
 }
 
 /// <summary>
@@ -63,6 +161,45 @@ public sealed class DatasetModel
 
     /// <summary>Whether promoting copies its values to the next environment.</summary>
     public bool PromoteValues { get; set; }
+
+    /// <summary>How its values are kept in order: by the list's order, or sorted by the data or display value.</summary>
+    public DatasetSort Sort { get; set; }
+
+    /// <summary>
+    /// Its values, in order: kept with the schema and written to the database when the model is
+    /// saved (and, with <see cref="PromoteValues"/>, when it's promoted). Values app users add
+    /// stay in the database alongside them.
+    /// </summary>
+    public List<DatasetValue> Values { get; set; } = [];
+}
+
+/// <summary>How a dataset keeps its values in order.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DatasetSort>))]
+public enum DatasetSort
+{
+    /// <summary>The list's order, as set by dragging.</summary>
+    None,
+    /// <summary>By the data value, smallest first.</summary>
+    ValueAscending,
+    /// <summary>By the data value, largest first.</summary>
+    ValueDescending,
+    /// <summary>By the display value, A to Z.</summary>
+    DisplayAscending,
+    /// <summary>By the display value, Z to A.</summary>
+    DisplayDescending
+}
+
+/// <summary>A dataset's value: its data value as text (numbers in invariant form), and what people see.</summary>
+public sealed class DatasetValue
+{
+    /// <summary>The data value: what's stored and compared, of the dataset's type.</summary>
+    public string Value { get; set; } = string.Empty;
+
+    /// <summary>What people see; <see langword="null"/> or empty for the data value as text.</summary>
+    public string? Display { get; set; }
+
+    /// <summary>The value it had when read; <see langword="null"/> when new. A change is a rename: records using it keep it.</summary>
+    public string? OriginalValue { get; set; }
 }
 
 /// <summary>A model: one record type and its table or collection.</summary>
@@ -86,6 +223,9 @@ public sealed class RecordModel
     /// saving merges into the project's base interface.
     /// </summary>
     public string? Interface { get; set; }
+
+    /// <summary>The external data source it reads (<see cref="DataSourceModel.Name"/>); <see langword="null"/> for the Project Database.</summary>
+    public string? Source { get; set; }
 
     /// <summary>The scalar and array properties.</summary>
     public List<PropertyModel> Properties { get; set; } = [];
@@ -140,6 +280,12 @@ public sealed class PropertyModel
     /// <summary>The C# property name.</summary>
     public string Name { get; set; } = string.Empty;
 
+    /// <summary>
+    /// For a file data source's model: the column it reads, by position (<c>[DbColumn(n)]</c>), so
+    /// renaming it keeps the column.
+    /// </summary>
+    public int? Column { get; set; }
+
     /// <summary>The name it had when read; <see langword="null"/> when new.</summary>
     public string? OriginalName { get; set; }
 
@@ -193,6 +339,9 @@ public sealed class PropertyModel
 
     /// <summary>Indexed and unique.</summary>
     public bool Unique { get; set; }
+
+    /// <summary>The index is in descending order (<c>[DbIndex(IsDecendng = true)]</c>), such as a dataset sorted by it, largest first.</summary>
+    public bool IndexDescending { get; set; }
 
     /// <summary>The stored column name when it differs from <see cref="Name"/> (kept by renames). Read-only.</summary>
     public string? StoredName { get; set; }

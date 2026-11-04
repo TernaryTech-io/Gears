@@ -26,6 +26,12 @@ const sections = computed(() => props.view.sections.map(s => ({
 const inputs = ref<Record<string, string | boolean | null>>({})
 // Several related records (multi-select datasets) by relation name: their keys.
 const many = ref<Record<string, string[]>>({})
+// Dataset fields holding a value that was removed from the dataset: fixed before saving.
+const retired = ref<Record<string, string>>({})
+function setRetired(field: string, message: string | null) {
+  const { [field]: _, ...rest } = retired.value
+  retired.value = message ? { ...rest, [field]: message } : rest
+}
 const touched = ref(false)
 const saving = ref(false)
 const error = ref('')
@@ -67,7 +73,7 @@ function problem(field: FieldInfo): string | null {
   if (field.kind === 'property') return inputProblem(field.property, inputs.value[jsonName(field.name)] ?? '')
   return null
 }
-const problems = computed(() => sections.value.flatMap(s => s.fields.map(f => problem(f.field))).filter(Boolean))
+const problems = computed(() => [...sections.value.flatMap(s => s.fields.map(f => problem(f.field))), ...Object.values(retired.value)].filter(Boolean))
 
 /** The characters typed of a text field's limit, for its label. */
 function count(field: FieldInfo) {
@@ -120,10 +126,10 @@ async function save() {
           <TFormField :label="field.label" :required="field.kind === 'property' && field.property.required"
             :error="touched ? problem(field) ?? undefined : undefined" :hint="count(field)">
             <DatasetPicker v-if="field.kind === 'many' && datasetOf(field)" :model-value="many[field.name] ?? []" :context="context" :target="datasetOf(field)!" multiple
-              :disabled="readOnly" @update:model-value="v => many[field.name] = (v as string[] | null) ?? []" />
+              :disabled="readOnly" @update:model-value="v => many[field.name] = (v as string[] | null) ?? []" @problem="m => setRetired(field.name, m)" />
             <DatasetPicker v-else-if="field.kind === 'relation' && datasetOf(field)?.dataset" :model-value="(inputs[jsonName(field.key)] as string | null) ?? null"
               :context="context" :target="datasetOf(field)!" :disabled="readOnly || locked(jsonName(field.key))"
-              @update:model-value="v => inputs[jsonName(field.key)] = (v as string | null) || null" />
+              @update:model-value="v => inputs[jsonName(field.key)] = (v as string | null) || null" @problem="m => setRetired(field.name, m)" />
             <RecordPicker v-else-if="field.kind === 'relation'" :model-value="(inputs[jsonName(field.key)] as string | null) ?? null" :context="context"
               :target="context.model(field.relation.target)!" :disabled="readOnly || locked(jsonName(field.key))"
               @update:model-value="inputs[jsonName(field.key)] = $event" />

@@ -158,9 +158,12 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     private static readonly JsonSerializerOptions DatasetJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     /// <summary>The datasets' options (<see cref="Modeling.Datasets.Path"/>); empty when there are none.</summary>
-    public IReadOnlyList<Modeling.DatasetOptions> ReadDatasets(GearsProject project)
+    public IReadOnlyList<Modeling.DatasetOptions> ReadDatasets(GearsProject project) => ReadDatasetsIn(Root(project));
+
+    /// <summary>The datasets' options in a checkout (<see cref="CheckoutAsync"/>); empty when there are none.</summary>
+    public IReadOnlyList<Modeling.DatasetOptions> ReadDatasetsIn(string folder)
     {
-        var path = Path.Combine(Root(project), Modeling.Datasets.Path);
+        var path = Path.Combine(folder, Modeling.Datasets.Path);
         return File.Exists(path) ? JsonSerializer.Deserialize<List<Modeling.DatasetOptions>>(File.ReadAllText(path), DatasetJson) ?? [] : [];
     }
 
@@ -169,6 +172,57 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         => await ReadBytesAtAsync(project, commit, Modeling.Datasets.Path, token) is { } bytes
             ? JsonSerializer.Deserialize<List<Modeling.DatasetOptions>>(bytes, DatasetJson) ?? []
             : [];
+
+    /// <summary>The external data sources (<see cref="Modeling.ExternalDataSources.Path"/>); empty when there are none.</summary>
+    public IReadOnlyList<Modeling.DataSourceOptions> ReadDataSources(GearsProject project) => ReadDataSourcesIn(Root(project));
+
+    /// <summary>The external data sources in a checkout (<see cref="CheckoutAsync"/>); empty when there are none.</summary>
+    public IReadOnlyList<Modeling.DataSourceOptions> ReadDataSourcesIn(string folder)
+    {
+        var path = Path.Combine(folder, Modeling.ExternalDataSources.Path);
+        return File.Exists(path) ? JsonSerializer.Deserialize<List<Modeling.DataSourceOptions>>(File.ReadAllText(path), DatasetJson) ?? [] : [];
+    }
+
+    /// <summary>The external data sources at <paramref name="commit"/>; empty when it has none.</summary>
+    public async Task<IReadOnlyList<Modeling.DataSourceOptions>> ReadDataSourcesAtAsync(GearsProject project, string commit, CancellationToken token = default)
+        => await ReadBytesAtAsync(project, commit, Modeling.ExternalDataSources.Path, token) is { } bytes
+            ? JsonSerializer.Deserialize<List<Modeling.DataSourceOptions>>(bytes, DatasetJson) ?? []
+            : [];
+
+    /// <summary>Writes the external data sources; with none, removes the file.</summary>
+    public void WriteDataSources(GearsProject project, IReadOnlyList<Modeling.DataSourceOptions> sources)
+    {
+        var path = Path.Combine(Root(project), Modeling.ExternalDataSources.Path);
+        if (sources.Count == 0)
+        {
+            File.Delete(path);
+            return;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, JsonSerializer.Serialize(sources, DatasetJson).ReplaceLineEndings("\n") + "\n");
+    }
+
+    /// <summary>
+    /// Writes data source files into the Project Database's file store (<c>gears-db files</c>) in the
+    /// API host checked out in <paramref name="folder"/>, which must be built. Nothing runs when there are none.
+    /// </summary>
+    public async Task<(ProcessResult? Result, List<DatabaseStep> Steps)> WriteFilesAsync(GearsProject project, string folder,
+        IReadOnlyList<DataSourceFileEntry> files, string connectionString, Action<string>? log, CancellationToken token = default)
+    {
+        if (files.Count == 0)
+            return (null, []);
+        var file = Path.Combine(Path.GetTempPath(), "gears-files", $"{Guid.NewGuid():N}.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, JsonSerializer.Serialize(files, new JsonSerializerOptions(JsonSerializerDefaults.Web)), token);
+        try
+        {
+            return await DatabaseInAsync(project, folder, "files", connectionString, log, token, file);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 
     /// <summary>Writes the datasets' options; with none, removes the file.</summary>
     public void WriteDatasets(GearsProject project, IReadOnlyList<Modeling.DatasetOptions> datasets)
@@ -278,6 +332,28 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             }
         }
         return (result, steps);
+    }
+
+    /// <summary>
+    /// Writes datasets' values to the database (<c>gears-db datasets</c>) in the API host checked out
+    /// in <paramref name="folder"/>, which must be built. Nothing runs when there's nothing to write.
+    /// </summary>
+    public async Task<(ProcessResult? Result, List<DatabaseStep> Steps)> SyncDatasetsAsync(GearsProject project, string folder,
+        IReadOnlyList<Modeling.DatasetSync> syncs, string connectionString, Action<string>? log, CancellationToken token = default)
+    {
+        if (syncs.Count == 0)
+            return (null, []);
+        var file = Path.Combine(Path.GetTempPath(), "gears-datasets", $"{Guid.NewGuid():N}.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, JsonSerializer.Serialize(syncs, new JsonSerializerOptions(JsonSerializerDefaults.Web)), token);
+        try
+        {
+            return await DatabaseInAsync(project, folder, "datasets", connectionString, log, token, file);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     /// <summary>Stages everything and commits as <paramref name="author"/>. Returns the new head, or the old one when nothing changed.</summary>

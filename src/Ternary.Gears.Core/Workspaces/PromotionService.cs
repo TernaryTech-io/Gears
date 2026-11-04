@@ -41,7 +41,7 @@ public sealed record PromotionPlan(
 /// A preview builds the commit there and shows the migration script; promoting runs the same
 /// migrations against the target database, then pins the commit.
 /// </summary>
-public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, LicenseService licenses)
+public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, LicenseService licenses, DataSourceFiles files)
 {
     // The last preview per project and target: the commit it was for, and its migrations.
     private readonly ConcurrentDictionary<(Key Project, EnvironmentSlug Target), (string Commit, IReadOnlyList<DatabaseStep> Steps)> _previews = new();
@@ -123,6 +123,20 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
                 context.Log($"The {Name(project, target)} database couldn't be updated, so {Name(project, target)} stays on {Short(environments.Info(project, target).AppliedCommit)}.");
                 return new BuildOutcome(BuildStatus.Failed);
             }
+            // Datasets with Promote values get the promoted commit's values.
+            var before = environments.Info(project, target).AppliedCommit is { } current ? await workspace.ReadDatasetsAtAsync(project, current, context.Token) : [];
+            var values = Modeling.Datasets.Promote(before, workspace.ReadDatasetsIn(folder));
+            if (values.Count > 0)
+            {
+                context.Log($"Writing the datasets' values to {Name(project, target)}.");
+                var (written, steps) = await workspace.SyncDatasetsAsync(project, folder, values, connection, context.Log, context.Token);
+                foreach (var step in steps.Where(s => s.Succeeded))
+                    context.Log($"  {step.Category}: {step.Message}");
+                if (written is { Succeeded: false })
+                    context.Log("  The datasets' values couldn't all be written.");
+            }
+            // Files uploaded to the target for data sources this commit brings there.
+            await files.WriteAsync(project, target, folder, connection, context);
             environments.MarkApplied(project, target, commit);
             _previews.TryRemove((project.Id, target), out _);
             context.Log($"  {Name(project, target)} is on {Short(commit)}.");

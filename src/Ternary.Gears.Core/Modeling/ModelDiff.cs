@@ -104,6 +104,7 @@ public static class ModelDiff
                 || previous.TextFormat != property.TextFormat && property.TextFormat != TextFormat.Json
                 || previous.Description != property.Description
                 || previous.Indexed != property.Indexed
+                || previous.IndexDescending != property.IndexDescending
                 || previous.Unique && !property.Unique;
             if (safeChange)
                 changes.Add(new(ChangeRisk.Safe, target, "Settings changed."));

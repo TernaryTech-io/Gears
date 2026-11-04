@@ -15,7 +15,9 @@ public sealed class ProjectService(
     LicenseService licenses,
     Workspaces.ProjectWorkspace workspace,
     Workspaces.EnvironmentService environments,
-    Hosting.AppHostManager hosts)
+    Hosting.AppHostManager hosts,
+    Workspaces.DataSourceFiles files,
+    Workspaces.DataSourceLoads loads)
 {
     /// <summary>The projects <paramref name="user"/> can see, with their role on each.</summary>
     public IReadOnlyList<ProjectAccess> List(GearsUser user)
@@ -103,6 +105,8 @@ public sealed class ProjectService(
         hosts.Remove(project);
         workspace.Archive(project);
         environments.DeleteAll(project);
+        files.DeleteAll(project);
+        loads.UnloadAll(project);
         var memberships = Members().Where(m => m.ProjectId == project.Id).ToList();
         if (memberships.Count > 0)
             db.Delete<ProjectMember>(memberships);

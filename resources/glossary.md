@@ -1,0 +1,181 @@
+# Terms Glossary
+
+# General
+
+## Gears
+
+Gears is an application builder designed to be both low-code friendly and code-first friendly. It is comprised of foundational components from the Ternary libraries, like Ternary.Data, Ternary.Code.
+
+### Instance
+
+A Gears Instance is the customer’s Gear implementation, ranging from the Gears Studio, Projects, Configuration, and databases, encompassing the entire solution.
+
+### Studio
+
+The front-end application used to build projects, views, etc.
+
+### Project
+
+Represents a project inside of the Gears implementation, editable from studio, produces an application.
+
+#### Dataset
+
+A list of values that a model's properties choose from, such as Priority (Low, Medium, High). Defined under Schema > Datasets: a Text or Number value, select one or multi-select, whether app users may add new values, and whether promoting copies its values to the next environment. Each value has a **Data Value** (stored, of the dataset's type), a **Display Value** (text people see, even for numbers; unique, like the data value) and an **Order** (its place in the list, renumbered when values move); a dataset can instead keep its values sorted by either value, up or down. Each dataset becomes a class with `Order`, `Value` and `DisplayValue`, and its values live in the Project Database. A property of the **Dataset** kind links to it (a has one, or a many-to-many for multi-select). Later a dataset can be backed by a saved query instead.
+
+## Application
+
+Represents a front-end UI for a project, It will not be a required feature for every project, some projects will be entirely data driven.
+
+### API
+
+A project’s back-end API to search data from the primary database as well as other data sources.
+
+Gears builds and runs a project’s API for each of its environments (Development, Testing and Production); the Studio starts and stops it. An Application, when a project has one, works through its API.
+
+### Owned
+
+A qualifying term to designate that a item is owned by the project, not an integration with another system.
+
+# Data
+
+## Database (Generic)
+
+Representing a database source, generic. Gears has an operation database for storing configuration where as the constructed apps have a separate database.
+
+### Gears Database
+
+The per customer database that contains user information, licensing, app configuration
+
+### App Database
+
+Representing specifically the constructed application’s primary database, would also known as the **Project Database**.
+
+### Project Database (Preferred)
+
+Synonymous with **App Database**, **Project Database** is the preferred terminology.
+
+### External Database
+
+Projects can have external databases but those will more prominently be called a **Database** **Data Source**.
+
+### Owned Database
+
+A supplemental database to the project database that the project owns, can create, build migrations, and perform all functionality that the can be done on the Project database.
+
+## Data Source
+
+Representing an external (to the project) source of data. This could be a file, another database, or an API.
+
+### File Data Source
+
+A file data source would be any file that contains data to be used inside of the project, ie. `csv`, `xlsx`, and other that will eventually be supported.
+
+### API Data Source
+
+An external API that provides access to another set of data.
+
+### Database Data Source
+
+An external database connection to another database.
+
+### Read-Only Data Source
+
+A qualifier for external data sources indicating there should be no modification of data, which will exclude functionality for CRUD operations.
+
+# File Storage
+
+Gears can store and retrieve files from it’s own file storage systems, external file storage systems, or APIs.
+
+## Project File Storage
+
+### Database File Storage
+
+Each project database provider has a file storage component designed for smaller file storage and quick access. It can also store metadata about the file.
+
+### External File Storage
+
+Future implementations will include owned external file storage through s3 compatible APIs, direct folder & unc access.
+
+## Integrated File Storage
+
+### External File Storage
+
+Future implementations will include external file storage through s3 compatible APIs, direct folder & unc access
+
+### API File Storage
+
+A harness for storing and retrieving files through another applications API.
+
+# Studio Terms
+
+## Schema
+
+When referring to a database, or data model, the term schema will represent the collection of models together inside of a project. Where schema is needed to describe a functional database feature, “database schema” will be used to add clarity.
+
+### Model
+
+A model, or entity represents a collection of data in a single class. Specifically, one model will become a C# class. Models will be built inside of the **Model Builder**
+
+### Base Interface
+
+The C# interface every model in a project implements, named from the project: “Online Shop” becomes `IOnlineShop`, “Helpdesk” becomes `IHelpdesk`. It gives the project one database context, and the segment of the API’s routes (`api/online-shop/…`).
+
+### Category (removed)
+
+Formerly a named group of models within a schema, each with its own interface. Removed 2026-11-01: a project’s schema is one list of models sharing the project’s **Base Interface**.
+
+### Model Builder
+
+The user interface for building models.
+
+## Application
+
+see: Terms Glossary
+
+### App Builder
+
+In the studio context, the App Builder will be used to describe a feature of building out a front-end UI for the project. It brings together the **Theme Designer**, the **Navigation Builder**, the **Page Builder** and the **Module Builder**. It only shows when the project’s **Has Application** setting is on. External Data Sources are a data feature, not part of the App Builder.
+
+### Theme Designer
+
+Used for customizing the theme of an application, such as color scheme, logo, navigation orientation, and compactness of the layout
+
+### Navigation Builder
+
+A tool for ordering and configuring pages, configuring security on pages, ect
+
+### Pages
+
+Pages are a configurable element for Applications. They have have child pages. They can be configured in the Page Builder
+
+### Page Builder
+
+Lays out a page from modules and loose components, on a grid (similar to Retool). It replaces today's View builder.
+
+### Component
+
+A building block of a page or a module: a table, data grid, chart, stat card, form, detail and more later. Each has its own settings, and one that shows data is given a saved query. A component can sit on a page directly (a "loose" component) or inside a module.
+
+- **Table component**: records with search, sorting and paging; it can open a form or detail.
+- **Editable table component**: a table whose cells are changed in place, with selectable rows, bulk actions, search and pages.
+- **Data grid component**: labels and their values in a grid that reflows (Tabler's datagrid), for one record's details or a summary.
+- **Chart component**: a line, area, bar, column, pie or donut chart of a query's totals.
+- **Stat card component**: one number (a count, sum or average), with a label and a trend.
+- **Form component**: creates or edits a record.
+- **Detail component**: one record, read-only, with lists of its related records.
+
+On a page, a component can follow the row selected in a table above it (master-detail).
+
+### Module Builder
+
+Builds modules out of components.
+
+### Module
+
+A reusable collection of components, usually several, designed to be placed on many pages so the same thing isn't built over and over (for example, a customer summary: stat cards, a chart and a table). Changing a module changes it on every page it's on. Later, modules take inputs from the page they're on.
+
+(Earlier, "module" meant one table, form or detail view; those are now components.)
+
+### Configuration export and import
+
+A project's configuration (such as its saved queries) exported as JSON and imported into another system. Planned for the next phase; saved queries are promoted to the next environment as part of it.

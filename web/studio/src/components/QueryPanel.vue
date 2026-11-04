@@ -4,27 +4,50 @@
 // total them (counts, sums, averages…). The builder's query can be copied, or opened in the
 // editor. Saved queries (yours, and those shared with the project) are in the section's panel. The
 // query sits above the results, with a handle between them to resize; the results can also fill
-// the section.
+// the section. An external data source is queried in memory on the Gears server, against the
+// builder's own load of the selected environment's file (loaded here, or on External Data Sources);
+// there's no editor for it.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { CodeCompletion, DropdownItem, PanelListItem, SelectItem, TabItem } from '@ternarytech-io/gears-ui'
 import { TCodeEditor } from '@ternarytech-io/gears-ui/code-editor'
+import TAdvancedSelect from '@ternarytech-io/gears-ui/components/TAdvancedSelect.vue'
 import {
   api, errorText,
-  type EnvironmentSlug, type FilterGroup, type QueryAggregate, type QueryGroup, type QueryModel, type QueryResult, type QuerySchema,
-  type SavedQuery, type Translation
+  type DataSourceLoad, type EnvironmentSlug, type FilterGroup, type ModelDocument, type QueryAggregate, type QueryGroup, type QueryModel, type QueryResult,
+  type QuerySchema, type SavedQuery, type Translation
 } from '../api'
 import { completeFilter } from '../filters'
 import { environmentName, session } from '../session'
+import { kindLabels, projectDatabase, staleReasons } from '../dataSources'
+import { currentDocument } from '../modelDraft'
 import FilterGroupEditor from './FilterGroupEditor.vue'
 import QueryResults from './QueryResults.vue'
 import SummaryEditor from './SummaryEditor.vue'
 
 const props = defineProps<{ projectId: string }>()
 
-const modes: TabItem[] = [
+// The data source queried: the Project Database, or an external one (as the Model Builder's draft has
+// them), queried in memory against the builder's load of its file.
+const dataSource = ref(projectDatabase)
+const document = ref<ModelDocument | null>(null)
+onMounted(async () => { try { document.value = (await currentDocument(props.projectId)).current } catch { /* the select lists the Project Database */ } })
+const external = computed(() => dataSource.value !== projectDatabase)
+const dataSourceItems = computed(() => [
+  { value: projectDatabase, label: 'Project Database', icon: 'database' },
+  ...(document.value?.dataSources ?? []).map(s => ({ value: s.name, label: s.name, description: kindLabels[s.kind], icon: 'file-spreadsheet' }))
+])
+const externalSource = computed(() => document.value?.dataSources.find(s => s.name === dataSource.value))
+const externalModel = computed(() => document.value?.models.find(m => m.source === dataSource.value) ?? null)
+/** The builder's load of the external data source's file, when there is one. */
+const load = ref<DataSourceLoad | null>(null)
+const stale = computed(() => load.value ? staleReasons(load.value, externalSource.value, externalModel.value, environmentName(environment.value)) : [])
+const loadFirst = ref(1000)
+const loading = ref(false)
+
+const modes = computed<TabItem[]>(() => [
   { label: 'Builder', value: 'builder', icon: 'filter' },
-  { label: 'Editor', value: 'editor', icon: 'code' }
-]
+  ...(external.value ? [] : [{ label: 'Editor', value: 'editor', icon: 'code' }])
+])
 const mode = ref('builder')
 // The environment selected in the top bar; saved queries open in it.
 const environment = computed<EnvironmentSlug>(() => session.environment)
@@ -85,12 +108,23 @@ const completions = computed<CodeCompletion[]>(() => [
     : ['find', 'filter', 'projection', 'sort', 'limit', 'aggregate', 'pipeline', '$match', '$group'].map(k => ({ label: k, kind: 'keyword' as const })))
 ])
 
-// Environments after Development are queried with the model at their applied commit.
+// Environments after Development are queried with the model at their applied commit. An external
+// data source's model is its load's, so there's nothing to query until it's loaded.
 async function loadSchema() {
   error.value = ''
   try {
     const previous = sourceName.value
-    schema.value = await api.querySchema(props.projectId, environment.value)
+    if (external.value) {
+      const name = dataSource.value
+      load.value = (await api.dataSourceLoads(props.projectId, environment.value)).find(l => l.source === name) ?? null
+      schema.value = load.value
+        ? { provider: 'SqlLite', dialect: 'Memory', language: 'sql', canWrite: false, sources: [await api.dataSourceSchema(props.projectId, environment.value, name)] }
+        : null
+    } else {
+      load.value = null
+      schema.value = await api.querySchema(props.projectId, environment.value)
+    }
+    if (!schema.value) return
     sourceName.value = schema.value.sources.find(s => s.name === previous)?.name ?? schema.value.sources[0]?.name
   } catch (e) {
     schema.value = null
@@ -106,6 +140,28 @@ watch(environment, () => {
   result.value = null
   loadSchema()
 })
+watch(dataSource, () => {
+  if (opening) return
+  mode.value = 'builder'
+  result.value = null
+  loadSchema()
+})
+
+/** Loads the external data source's file (the first rows, or all of them), typed by the draft's model. */
+async function loadFile(all: boolean) {
+  if (!externalSource.value || !externalModel.value) return
+  loading.value = true
+  error.value = ''
+  try {
+    await api.loadDataSource(props.projectId, environment.value, externalSource.value, externalModel.value, all ? null : Math.max(1, loadFirst.value || 1))
+    result.value = null
+    await loadSchema()
+  } catch (e) {
+    error.value = errorText(e, `${dataSource.value} couldn't be loaded.`)
+  } finally {
+    loading.value = false
+  }
+}
 
 // A new model starts a new query (unless a saved query is being opened).
 let opening = false
@@ -124,7 +180,12 @@ watch(sourceName, () => {
 let timer: ReturnType<typeof setTimeout> | undefined
 watch(query, value => {
   clearTimeout(timer)
-  if (!value) return
+  // In memory there's no native query to show.
+  if (!value || external.value) {
+    translation.value = null
+    translateError.value = ''
+    return
+  }
   timer = setTimeout(async () => {
     try {
       translation.value = await api.translateQuery(props.projectId, environment.value, value)
@@ -142,9 +203,13 @@ async function run() {
   error.value = ''
   busy.value = true
   try {
-    const response = await api.runQuery(props.projectId, environment.value, query.value)
-    translation.value = response.query
-    result.value = response.result
+    if (external.value) {
+      result.value = await api.queryDataSource(props.projectId, environment.value, dataSource.value, query.value)
+    } else {
+      const response = await api.runQuery(props.projectId, environment.value, query.value)
+      translation.value = response.query
+      result.value = response.result
+    }
   } catch (e) {
     error.value = errorText(e, 'The query failed.')
   } finally {
@@ -240,8 +305,12 @@ async function openQuery(id: string) {
   }
   mode.value = 'builder'
   try {
-    const definition = JSON.parse(q.definition) as Partial<QueryModel>
+    const definition = JSON.parse(q.definition) as Partial<QueryModel> & { dataSource?: string }
     opening = true
+    if ((definition.dataSource ?? projectDatabase) !== dataSource.value) {
+      dataSource.value = definition.dataSource ?? projectDatabase
+      await loadSchema()
+    }
     sourceName.value = definition.source
     columns.value = definition.columns ?? []
     filter.value = definition.filter ?? { kind: 'group', logic: 'And', children: [] }
@@ -267,6 +336,7 @@ async function saveQuery(asNew = false, shared?: boolean) {
     shared: shared ?? current.value?.shared ?? false,
     mode: mode.value === 'editor' ? 'Editor' as const : 'Builder' as const,
     definition: mode.value === 'editor' ? raw.value : JSON.stringify({
+      ...(external.value ? { dataSource: dataSource.value } : {}),
       source: sourceName.value, columns: columns.value, groupBy: groupBy.value, aggregates: aggregates.value,
       filter: filter.value, sort: sort.value, take: pageSize.value
     })
@@ -316,6 +386,10 @@ function addSort() {
   <TSectionLayout title="Query builder">
     <template #panel-header>
       <div class="d-flex flex-column gap-2 p-3 border-bottom">
+        <div>
+          <div class="small text-secondary mb-1">Data Source</div>
+          <TAdvancedSelect v-model="dataSource" :items="dataSourceItems" size="sm" aria-label="Data source" />
+        </div>
         <TButton block size="sm" color="neutral" icon="plus" label="New query" @click="newQuery" />
         <TInput v-model="savedSearch" icon="search" size="sm" placeholder="Search queries…" aria-label="Search queries" />
       </div>
@@ -335,11 +409,12 @@ function addSort() {
       </div>
       <div class="d-flex align-items-center gap-2 small text-secondary text-nowrap flex-shrink-0">
         <!-- The query the builder makes, in the provider's language -->
-        <template v-if="mode === 'builder' && schema?.sources.length">
+        <template v-if="mode === 'builder' && !external && schema?.sources.length">
           <TButton size="sm" color="neutral" variant="outline" icon="code" :disabled="!translation" :label="`Edit as ${languageName}`" class="flex-shrink-0" @click="editTranslation" />
           <TCopyButton size="sm" variant="outline" :text="translation?.text ?? ''" :disabled="!translation" label="Copy query" class="flex-shrink-0 me-2" />
         </template>
-        <span class="d-none d-xl-inline text-nowrap">{{ environmentName(environment) }} database<template v-if="schema"> · {{ dialect }}</template></span>
+        <span v-if="!external" class="d-none d-xl-inline text-nowrap">{{ environmentName(environment) }} database<template v-if="schema"> · {{ dialect }}</template></span>
+        <span v-else-if="load" class="d-none d-xl-inline text-nowrap">{{ environmentName(environment) }}'s {{ load.fileName }} · in memory</span>
         <TFieldGroup size="sm">
           <TButton size="sm" color="neutral" icon="device-floppy" label="Save" :loading="saving" :disabled="!canSave" @click="saveQuery()" />
           <TDropdown :items="saveMenu" align="end">
@@ -350,7 +425,25 @@ function addSort() {
     </div>
 
     <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0 flex-shrink-0" @close="error = ''" />
-    <TAlert v-if="schema && !schema.sources.length" color="info" class="mb-0 flex-shrink-0"
+    <template v-if="external">
+      <TEmpty v-if="!load" icon="database-import" :title="`Load ${dataSource} to query it`" class="m-auto"
+        :description="`Queries on ${dataSource} run in memory, on your own load of ${environmentName(environment)}'s file, typed by its model as you have it now.`">
+        <div v-if="externalModel" class="d-flex flex-wrap justify-content-center align-items-center gap-2">
+          <TInputNumber v-model="loadFirst" :min="1" :step="1000" size="sm" style="width: 9rem" aria-label="Rows to load" />
+          <TButton icon="database-import" :label="`Load the first ${(loadFirst || 1).toLocaleString()} rows`" :loading="loading" @click="loadFile(false)" />
+          <TButton color="neutral" variant="outline" label="Load every row" :disabled="loading" @click="loadFile(true)" />
+        </div>
+        <span v-else class="small text-secondary">{{ dataSource }} has no model yet. Build it in the Model Builder.</span>
+      </TEmpty>
+      <div v-else class="d-flex flex-wrap align-items-center gap-2 small flex-shrink-0">
+        <TBadge color="neutral" icon="database" :label="`${load.rows.toLocaleString()} rows loaded`" />
+        <span class="text-secondary">{{ load.complete ? 'The whole file.' : `The first ${load.take?.toLocaleString()} rows only: totals and counts cover just those.` }}</span>
+        <TBadge v-if="stale.length" color="warning" icon="refresh-alert" label="Out of date" :title="stale.join(' ')" />
+        <TButton size="xs" color="neutral" variant="ghost" icon="refresh" label="Reload" :loading="loading" @click="loadFile(load.take === null)" />
+        <TButton size="xs" color="neutral" variant="ghost" icon="table" label="Manage" :to="{ path: `/projects/${projectId}/sources`, query: { data: dataSource } }" />
+      </div>
+    </template>
+    <TAlert v-else-if="schema && !schema.sources.length" color="info" class="mb-0 flex-shrink-0"
       :title="environment === 'development' ? 'No models yet' : `Nothing in ${environmentName(environment)} yet`"
       :description="environment === 'development' ? 'Design and save a model in the Model Builder, then query its data here.' : `Promote to ${environmentName(environment)} from the Environment's Overview, then query its data here.`" />
 

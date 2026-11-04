@@ -62,6 +62,8 @@ export const formats = ['Number', 'Currency', 'Decimal', 'Percent', 'FloatingPoi
 export type TextFormat = 'Plain' | 'Markdown' | 'Code' | 'Json'
 
 export interface PropertyModel {
+  /** For a file data source's model: the column it reads, by position (`[DbColumn(n)]`), so renaming it keeps the column. */
+  column?: number | null
   name: string
   originalName: string | null
   type: PropertyType
@@ -103,6 +105,8 @@ export interface RecordModel {
   storedName: string | null
   /** The record interface it implemented when read; read-only (projects from before categories were removed can have several). */
   interface?: string | null
+  /** The external data source it reads from (External Data Sources); null or absent for the Project Database. */
+  source?: string | null
   properties: PropertyModel[]
   relations: RelationModel[]
 }
@@ -116,8 +120,68 @@ export interface DatasetModel {
   multiple: boolean
   allowNew: boolean
   promoteValues: boolean
+  /** How its values are kept in order: as dragged (None), or sorted by the data or display value. */
+  sort: DatasetSort
+  /** Its values in order; saved with the model and written to the database then. */
+  values: DatasetValue[]
 }
-export interface ModelDocument { baseCommit: string | null; interface: string | null; models: RecordModel[]; datasets: DatasetModel[] }
+export type DatasetSort = 'None' | 'ValueAscending' | 'ValueDescending' | 'DisplayAscending' | 'DisplayDescending'
+/**
+ * A dataset value: its data value as text, and its display value (null or empty for the data
+ * value). `originalValue` is the data value when read (null when new), so a change is a rename.
+ */
+export interface DatasetValue { value: string; display: string | null; originalValue: string | null }
+export interface ModelDocument {
+  baseCommit: string | null; interface: string | null; models: RecordModel[]; datasets: DatasetModel[]
+  /** External data sources: each has one model among `models` (its `source`). */
+  dataSources: DataSourceModel[]
+}
+export type DataSourceKind = 'Csv' | 'Xlsx'
+/** An external data source: a file the app reads as data, kept with the schema (`.gears/datasources.json`). */
+export interface DataSourceModel {
+  name: string
+  /** Its name when read; null when new. */
+  originalName: string | null
+  description: string | null
+  kind: DataSourceKind
+  csv: CsvSettings | null
+  /** The file it was made from; each environment uploads its own. */
+  fileName: string | null
+  /** The file's columns when it was made, in order. */
+  columns: string[]
+}
+/** The Csv library's `CsvOptions`, one field each, minus `SkipRow` and `Comparer` (Gears keeps their defaults). */
+export interface CsvSettings {
+  rowsToSkip: number
+  /** One character; empty detects it from the header row. */
+  separator: string
+  trimData: boolean
+  headerMode: 'HeaderPresent' | 'HeaderAbsent'
+  validateColumnCount: boolean
+  returnEmptyForMissingColumn: boolean
+  /** Groups of names for one column, such as Qty and Quantity. */
+  aliases: string[][]
+  allowNewLineInEnclosedFieldValues: boolean
+  allowBackSlashToEscapeQuote: boolean
+  allowSingleQuoteToEncloseFieldValues: boolean
+  allowEnclosedFieldValues: boolean
+  autoRenameHeaders: boolean
+  /** The new line multiline values are read with; empty is the server's. */
+  newLine: '' | '\r\n' | '\n'
+}
+/** A CSV file's columns and first rows, as its data source reads them; `error` when it can't be read so. */
+export interface CsvPreview { columns: string[]; rows: string[][]; error: string | null }
+/** An environment's file for a data source; `written` is null while it waits to be written into the Project Database. */
+export interface DataSourceFile { source: string; fileName: string; size: number; uploadedAt: string; written: string | null }
+export interface DataSourceLoadProperty { name: string; type: PropertyType; column: number; required: boolean }
+export interface DataSourceLoadProblem { line: number; column: number; property: string; value: string; message: string }
+/** A builder's own load of a data source's file into memory on the Gears server. */
+export interface DataSourceLoad {
+  source: string; model: string; fileName: string; fileUploadedAt: string; fileChanged: boolean; take: number | null; rows: number; complete: boolean
+  milliseconds: number; bytes: number; loadedAt: string; csv: CsvSettings; properties: DataSourceLoadProperty[]
+  problemCount: number; problems: DataSourceLoadProblem[]
+}
+export interface DataSourceLoadRows { columns: string[]; rows: unknown[][]; total: number }
 export interface ProjectModel { document: ModelDocument; provider: Provider; navigations: boolean; references: boolean; migrations: boolean; canEdit: boolean }
 export interface ModelIssue { path: string; message: string }
 export interface ModelChange { risk: 'Safe' | 'Risky' | 'Destructive'; target: string; description: string }
@@ -223,7 +287,7 @@ export interface AppBuilderSettings { commit: string | null; hasApplication: boo
 export interface RuntimeRelation { name: string; kind: 'HasOne' | 'HasMany'; target: string; inverseProperty: string | null; foreignKey: string | null; inverseKey: string | null }
 export interface RuntimeModel { name: string; route: string; display: string; properties: PropertyModel[]; relations: RuntimeRelation[]
   /** When it's a dataset: whether properties hold several of its values, and whether users can add values. */
-  dataset?: { multiple: boolean; allowNew: boolean } | null }
+  dataset?: { multiple: boolean; allowNew: boolean; sort: DatasetSort } | null }
 export interface Runtime {
   environment: EnvironmentSlug; commit: string | null; role: ProjectRole; app: AppInfo; builder: AppBuilderSettings | null
   models: RuntimeModel[]; views: ViewDefinition[]; issues: ViewIssue[]
@@ -365,6 +429,30 @@ export const api = {
   previewPromotion: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/promotion/preview`),
   promote: (id: string, kind: EnvironmentSlug, commit: string, confirmed: boolean) =>
     request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/promotion`, { commit, confirmed }),
+  /** Reads `text` (a CSV file, or its start when `truncated`) as a data source with `csv` would. */
+  previewCsv: (id: string, text: string, truncated: boolean, csv: CsvSettings) =>
+    request<CsvPreview>('POST', `/projects/${id}/data-sources/preview`, { text, truncated, csv }),
+  dataSourceFiles: (id: string, kind: EnvironmentSlug) =>
+    request<DataSourceFile[]>('GET', `/projects/${id}/environments/${kind}/data-source-files`),
+  /** Uploads a data source's file to an environment: written straight away (`run`) when the data source is saved there, else it waits. */
+  uploadDataSourceFile: (id: string, kind: EnvironmentSlug, source: string, file: File) =>
+    request<{ file: DataSourceFile; run: BuildRun | null }>('PUT',
+      `/projects/${id}/environments/${kind}/data-source-files/${encodeURIComponent(source)}?fileName=${encodeURIComponent(file.name)}`, file),
+  dataSourceLoads: (id: string, kind: EnvironmentSlug) =>
+    request<DataSourceLoad[]>('GET', `/projects/${id}/environments/${kind}/data-source-loads`),
+  /** Loads the environment's file for `source` into memory, typed by `model` (the draft's, saved or not); `take` rows, or all. */
+  loadDataSource: (id: string, kind: EnvironmentSlug, source: DataSourceModel, model: RecordModel, take: number | null) =>
+    request<DataSourceLoad>('POST', `/projects/${id}/environments/${kind}/data-source-loads`, { source, model, take }),
+  dataSourceLoadRows: (id: string, kind: EnvironmentSlug, source: string, skip: number, take: number) =>
+    request<DataSourceLoadRows>('GET', `/projects/${id}/environments/${kind}/data-source-loads/${encodeURIComponent(source)}/rows?skip=${skip}&take=${take}`),
+  /** A load as a query source: its model and fields. */
+  dataSourceSchema: (id: string, kind: EnvironmentSlug, source: string) =>
+    request<QuerySource>('GET', `/projects/${id}/environments/${kind}/data-source-loads/${encodeURIComponent(source)}/schema`),
+  /** Runs a builder query on the caller's load of `source`, in memory. */
+  queryDataSource: (id: string, kind: EnvironmentSlug, source: string, query: QueryModel) =>
+    request<QueryResult>('POST', `/projects/${id}/environments/${kind}/data-source-loads/${encodeURIComponent(source)}/query`, query),
+  unloadDataSource: (id: string, kind: EnvironmentSlug, source: string) =>
+    request<void>('DELETE', `/projects/${id}/environments/${kind}/data-source-loads/${encodeURIComponent(source)}`),
   recreateDatabase: (id: string, kind: EnvironmentSlug) =>
     request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/database/recreate`, { confirmed: true }),
   updateDevelopment: (id: string) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/development/update`),

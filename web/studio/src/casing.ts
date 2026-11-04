@@ -117,13 +117,14 @@ export function sanitize(value: string) {
 
 /**
  * A C# identifier for what a person typed, in PascalCase: "first name" → FirstName, "unit-price"
- * → UnitPrice. Text that's already an identifier only gets its first letter capitalized, so
- * names like SKU or OrderID stay as they are. Anything an identifier can't hold is dropped. Check
- * the result with {@link identifierProblem}: it can still start with a digit.
+ * → UnitPrice, "FIRST_NAME" and "First_name" → FirstName. Letters and digits alone only get their
+ * first letter capitalized, so names like SKU or OrderID stay as they are. Anything an identifier
+ * can't hold is dropped. Check the result with {@link identifierProblem}: it can still start with
+ * a digit.
  */
 export function toIdentifier(value: string) {
   const trimmed = value.trim()
-  if (/^[\p{L}_][\p{L}\p{Nd}_]*$/u.test(trimmed)) return trimmed[0].toUpperCase() + trimmed.slice(1)
+  if (/^\p{L}[\p{L}\p{Nd}]*$/u.test(trimmed)) return trimmed[0].toUpperCase() + trimmed.slice(1)
   return toPascalCase(trimmed).replace(/[^\p{L}\p{Nd}_]/gu, '')
 }
 

@@ -36,7 +36,8 @@ public sealed class ModelService(
     EnvironmentService environments,
     IDataSourceProvider<IGearsRecord, Key> db,
     LicenseService licenses,
-    ViewService views)
+    ViewService views,
+    DataSourceFiles files)
 {
     /// <summary>The model at the head commit; an empty document before the first save.</summary>
     public async Task<ProjectModel> ReadAsync(GearsProject project, CancellationToken token = default)
@@ -46,7 +47,8 @@ public sealed class ModelService(
         using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
         {
             var head = await workspace.HeadAsync(project, token);
-            var document = Datasets.Split(ModelMapper.Read(workspace.ReadSpec(project), head), workspace.ReadDatasets(project));
+            var document = ExternalDataSources.Split(Datasets.Split(ModelMapper.Read(workspace.ReadSpec(project), head), workspace.ReadDatasets(project)),
+                workspace.ReadDataSources(project));
             document.Interface = BaseInterface(project);
             return new ProjectModel(document, project.Provider);
         }
@@ -90,16 +92,21 @@ public sealed class ModelService(
             }
             // Without changes, a save still regenerates code an older Gears wrote differently.
             var datasets = Datasets.Options(document);
+            var sources = ExternalDataSources.Options(document);
             if (result.Changes.Count == 0 && existed && CodeSpecJson.Serialize(spec!) == CodeSpecJson.Serialize(workspace.ReadSpec(project))
-                && datasets.SequenceEqual(workspace.ReadDatasets(project)))
+                && Datasets.Same(datasets, workspace.ReadDatasets(project)) && ExternalDataSources.Same(sources, workspace.ReadDataSources(project)))
             {
                 projectLock.Dispose();
                 return result;
             }
 
             var title = string.IsNullOrWhiteSpace(message) ? Summary(result.Changes) : message.Trim();
-            var added = document.Models.Where(m => m.OriginalName is null).ToList();
-            var run = queue.Start(project, user, "Save model", projectLock, context => RunSaveAsync(project, user, spec!, title, result.Changes, context, newModels: (added, document), datasets: datasets));
+            // Data sources' models get no views until they're generated.
+            var added = document.Models.Where(m => m.OriginalName is null && m.Source is null).ToList();
+            // The values to write: worked out against the options the save replaces.
+            var syncs = Datasets.Sync(existed ? workspace.ReadDatasets(project) : [], document);
+            var run = queue.Start(project, user, "Save model", projectLock,
+                context => RunSaveAsync(project, user, spec!, title, result.Changes, context, newModels: (added, document), datasets: datasets, syncs: syncs, sources: sources));
             return result with { Run = run };
         }
         catch
@@ -233,9 +240,11 @@ public sealed class ModelService(
 
         var baseSpec = exists ? workspace.ReadSpec(project) : CodeAssembly.Create(ProjectWorkspace.AssemblyName(project));
         // Datasets are records in the spec: compared and merged as models, their options compared on their own.
-        var expanded = Datasets.Expand(document);
+        // External data sources' models aren't in the spec: they're compared with their options.
+        var expanded = Datasets.Expand(ExternalDataSources.Without(document).Document);
         var changes = ModelDiff.Compare(ModelMapper.Read(baseSpec), expanded);
         changes.AddRange(Datasets.CompareOptions(exists ? workspace.ReadDatasets(project) : [], document));
+        changes.AddRange(ExternalDataSources.CompareOptions(exists ? workspace.ReadDataSources(project) : [], document));
         var spec = ModelMapper.Merge(baseSpec, expanded, project.Provider);
         var validation = spec.Validate();
         if (!validation.Success)
@@ -251,7 +260,7 @@ public sealed class ModelService(
     /// </summary>
     private async Task<BuildOutcome> RunSaveAsync(GearsProject project, GearsUser user, CodeAssembly spec, string message, List<ModelChange> changes, BuildContext context,
         string origin = "studio", string resetTo = "HEAD", (List<RecordModel> Models, ModelDocument Document)? newModels = null,
-        IReadOnlyList<DatasetOptions>? datasets = null)
+        IReadOnlyList<DatasetOptions>? datasets = null, IReadOnlyList<DatasetSync>? syncs = null, IReadOnlyList<DataSourceOptions>? sources = null)
     {
         try
         {
@@ -260,6 +269,8 @@ public sealed class ModelService(
             // Pushes bring their own options file; Studio saves write it.
             if (datasets is not null)
                 workspace.WriteDatasets(project, datasets);
+            if (sources is not null)
+                workspace.WriteDataSources(project, sources);
             var written = workspace.WriteCode(project, spec);
             context.Log($"  {written.Written.Count} written, {written.Deleted.Count} deleted, {written.Scaffolded.Count} new partial class files.");
             if (workspace.RefreshInfrastructure(project))
@@ -312,7 +323,7 @@ public sealed class ModelService(
                     context.Log($"  {issue.View}: {issue.Message}");
             }
 
-            var applied = await ApplyAsync(project, commit, context);
+            var applied = await ApplyAsync(project, commit, context, syncs);
             return applied with { Commit = commit };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -331,8 +342,11 @@ public sealed class ModelService(
         return result.Succeeded;
     }
 
-    /// <summary>Updates the Development database, if it's configured.</summary>
-    private async Task<BuildOutcome> ApplyAsync(GearsProject project, string commit, BuildContext context)
+    /// <summary>
+    /// Updates the Development database, if it's configured, then writes the datasets' values:
+    /// <paramref name="syncs"/> (a save's changes), or every dataset's values as the options file has them.
+    /// </summary>
+    private async Task<BuildOutcome> ApplyAsync(GearsProject project, string commit, BuildContext context, IReadOnlyList<DatasetSync>? syncs = null)
     {
         var connection = environments.ConnectionString(project, EnvironmentSlug.Development);
         if (connection is null)
@@ -347,9 +361,26 @@ public sealed class ModelService(
             context.Log("The Development database couldn't be updated; the change is committed. Fix the problem above, then update the database from the project's settings.");
             return new BuildOutcome(BuildStatus.Warning, commit);
         }
-        environments.MarkApplied(project, EnvironmentSlug.Development, commit);
         context.Log("  Up to date.");
-        return new BuildOutcome(BuildStatus.Succeeded, commit);
+        var values = syncs ?? [.. workspace.ReadDatasets(project).Where(o => o.Values is { Count: > 0 }).Select(o => new DatasetSync(o.Name, o.Values!, [], []))];
+        var outcome = BuildStatus.Succeeded;
+        if (values.Count > 0)
+        {
+            context.Log("Writing the datasets' values.");
+            var (written, steps) = await workspace.SyncDatasetsAsync(project, workspace.Root(project), values, connection, context.Log, context.Token);
+            foreach (var step in steps.Where(s => s.Succeeded))
+                context.Log($"  {step.Category}: {step.Message}");
+            if (written is { Succeeded: false })
+            {
+                context.Log("The datasets' values couldn't all be written; the change is committed. Fix the problem above, then update the database from the Environment section.");
+                outcome = BuildStatus.Warning;
+            }
+        }
+        // Data source files uploaded since they were last written (or before their data source was saved).
+        if (!await files.WriteAsync(project, EnvironmentSlug.Development, workspace.Root(project), connection, context))
+            outcome = BuildStatus.Warning;
+        environments.MarkApplied(project, EnvironmentSlug.Development, commit);
+        return new BuildOutcome(outcome, commit);
     }
 
     private async Task<BuildOutcome> FailAsync(GearsProject project, BuildContext context, string? message = null, string resetTo = "HEAD")

@@ -1,8 +1,8 @@
 # Ternary.Gears
 
 A self-hosted low-code builder for data-driven apps. The plan is
-[../Gears-Plan.md](../Gears-Plan.md); licensing comes from the Ternary platform
-([../Ternary-Platform-Plan.md](../Ternary-Platform-Plan.md)).
+[resources/Gears-Plan.md](resources/Gears-Plan.md); licensing comes from the Ternary platform
+([../resources/Ternary-Platform-Plan.md](../resources/Ternary-Platform-Plan.md)).
 
 ## Layout
 

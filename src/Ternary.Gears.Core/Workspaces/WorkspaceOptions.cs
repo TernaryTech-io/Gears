@@ -9,6 +9,13 @@ public sealed class WorkspaceOptions
     /// <summary>The folder holding one git repository per project (by slug).</summary>
     public string RepositoriesPath { get; set; } = Path.Combine("data", "repos");
 
+    /// <summary>
+    /// The folder for the files uploaded to external data sources, by project slug, environment and
+    /// data source: Gears keeps the copy it writes into each Project Database (and writes again after
+    /// a recreate).
+    /// </summary>
+    public string FilesPath { get; set; } = Path.Combine("data", "files");
+
     /// <summary>The folder for file-based environment databases (SQLite, LiteDB), by project slug.</summary>
     public string EnvironmentsPath { get; set; } = Path.Combine("data", "environments");
 

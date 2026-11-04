@@ -1,0 +1,99 @@
+using Microsoft.AspNetCore.Http.Features;
+using Ternary.Data;
+using Ternary.Data.Query;
+using Ternary.Gears.Modeling;
+using Ternary.Gears.Projects;
+using Ternary.Gears.Records;
+using Ternary.Gears.Server.Auth;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Server.Endpoints;
+
+/// <summary>The start of a CSV file and how to read it.</summary>
+/// <param name="Text">The file's text, or its start.</param>
+/// <param name="Truncated">Whether <paramref name="Text"/> is only the start, so its last line may be cut off.</param>
+/// <param name="Csv">How the data source reads it.</param>
+public sealed record CsvPreviewRequest(string Text, bool Truncated, CsvSettings Csv);
+
+internal static class DataSourceEndpoints
+{
+    /// <summary>
+    /// External data sources: <c>/api/projects/{id}/data-sources/preview</c> reads a CSV file's
+    /// columns and first rows (Builders, for the wizard); <c>…/environments/{kind}/data-source-files</c>
+    /// lists an environment's files (anyone on the project) and takes a data source's file
+    /// (Builders: the request body, its name in <c>?fileName=</c>); <c>…/environments/{kind}/data-source-loads</c>
+    /// are the builder's own loads of those files into memory (list, load, rows, unload), and the
+    /// Query Builder's queries on them (<c>…/{source}/schema</c>, <c>…/{source}/query</c>).
+    /// </summary>
+    public static RouteGroupBuilder MapDataSourceEndpoints(this RouteGroupBuilder api)
+    {
+        var project = api.MapGroup("/projects/{id}").RequireAuthorization();
+
+        project.MapPost("/data-sources/preview", (string id, CsvPreviewRequest request, ProjectService projects, HttpContext context) =>
+        {
+            Access(projects, context, id, ProjectRole.Builder);
+            return Results.Ok(CsvPreview.Read(request.Text, request.Csv ?? new(), truncated: request.Truncated));
+        });
+
+        var files = project.MapGroup("/environments/{kind}/data-source-files");
+
+        files.MapGet("", (string id, string kind, ProjectService projects, DataSourceFiles stored, HttpContext context) =>
+            Results.Ok(stored.List(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(kind))));
+
+        files.MapPut("/{source}", async (string id, string kind, string source, string? fileName, ProjectService projects, DatabaseService databases,
+            HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+                limit.MaxRequestBodySize = DataSourceFiles.MaxBytes;
+            using var body = new MemoryStream();
+            await context.Request.Body.CopyToAsync(body, token);
+            var (file, run) = await databases.UploadFileAsync(access.Project, context.CurrentUser(), Kind(kind), source, fileName ?? string.Empty, body.ToArray(), token);
+            return Results.Ok(new { file, run = run is null ? null : BuildRunDto.From(run, false) });
+        });
+
+        var loads = project.MapGroup("/environments/{kind}/data-source-loads");
+
+        loads.MapGet("", (string id, string kind, ProjectService projects, DataSourceLoads loaded, HttpContext context) =>
+            Results.Ok(loaded.List(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind))));
+
+        loads.MapPost("", async (string id, string kind, DataSourceLoadRequest request, ProjectService projects, DataSourceLoads loaded,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await loaded.LoadAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), request, token)));
+
+        loads.MapGet("/{source}/rows", (string id, string kind, string source, int? skip, int? take, ProjectService projects,
+            DataSourceLoads loaded, HttpContext context) =>
+            Results.Ok(loaded.Rows(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), source,
+                skip ?? 0, take ?? 50)));
+
+        loads.MapGet("/{source}/schema", (string id, string kind, string source, ProjectService projects, DataSourceLoads loaded, HttpContext context) =>
+        {
+            var schema = loaded.Schema(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), source);
+            return Results.Ok(new
+            {
+                schema.Name,
+                fields = schema.Fields.Select(f => new { f.Name, f.Type, f.Nullable, operators = QueryValues.OperatorsFor(f.Type) })
+            });
+        });
+
+        loads.MapPost("/{source}/query", (string id, string kind, string source, QueryModel query, ProjectService projects, DataSourceLoads loaded,
+            HttpContext context) =>
+            Results.Ok(loaded.Query(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), source, query)));
+
+        loads.MapDelete("/{source}", (string id, string kind, string source, ProjectService projects, DataSourceLoads loaded, HttpContext context) =>
+        {
+            loaded.Unload(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), source);
+            return Results.NoContent();
+        });
+
+        return api;
+    }
+
+    private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
+        => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum);
+
+    private static EnvironmentSlug Kind(string kind)
+        => EnvironmentSlug.TryParse(kind, out var value)
+            ? value
+            : throw new GearsException(GearsError.NotFound, $"No environment {kind}.");
+}

@@ -49,12 +49,18 @@ export const sectionGroups: SectionGroup[] = [
     id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
     sections: [{
       id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
-      description: 'Data from outside the project: files, other databases and APIs.',
+      description: 'Data from outside the Project Database: files now, other databases and APIs later. The model of each is built in the Model Builder.'
+    }]
+  },
+  {
+    id: 'files', label: 'File Storage', icon: 'folders',
+    sections: [{
+      id: 'files', label: 'File Storage', icon: 'folders',
+      description: 'The files kept in the Project Database of the environment selected in the top bar.',
       planned: [
-        'File data sources: CSV, spreadsheets and more',
-        'Database data sources: a live, read-only connection to another database',
-        'API data sources: another application\'s API',
-        'Queries and modules that read from them, like the Project Database'
+        'Browse the files in the Project Database file store',
+        'Upload, download and delete files',
+        'Replace the file an external data source reads, per environment'
       ]
     }]
   },
