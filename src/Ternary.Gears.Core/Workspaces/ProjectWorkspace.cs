@@ -202,28 +202,6 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         File.WriteAllText(path, JsonSerializer.Serialize(sources, DatasetJson).ReplaceLineEndings("\n") + "\n");
     }
 
-    /// <summary>
-    /// Writes data source files into the Project Database's file store (<c>gears-db files</c>) in the
-    /// API host checked out in <paramref name="folder"/>, which must be built. Nothing runs when there are none.
-    /// </summary>
-    public async Task<(ProcessResult? Result, List<DatabaseStep> Steps)> WriteFilesAsync(GearsProject project, string folder,
-        IReadOnlyList<DataSourceFileEntry> files, string connectionString, Action<string>? log, CancellationToken token = default)
-    {
-        if (files.Count == 0)
-            return (null, []);
-        var file = Path.Combine(Path.GetTempPath(), "gears-files", $"{Guid.NewGuid():N}.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        await File.WriteAllTextAsync(file, JsonSerializer.Serialize(files, new JsonSerializerOptions(JsonSerializerDefaults.Web)), token);
-        try
-        {
-            return await DatabaseInAsync(project, folder, "files", connectionString, log, token, file);
-        }
-        finally
-        {
-            File.Delete(file);
-        }
-    }
-
     /// <summary>Writes the datasets' options; with none, removes the file.</summary>
     public void WriteDatasets(GearsProject project, IReadOnlyList<Modeling.DatasetOptions> datasets)
     {

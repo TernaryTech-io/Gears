@@ -1,21 +1,23 @@
 <script setup lang="ts">
 // External Data Sources: the project's data sources from outside its database, with each one's
 // file in the environment selected in the top bar, and the wizard that makes one (`?new=1`): its
-// kind, the kind's options (for a CSV, the Csv library's CsvOptions), then its name, description
-// and file, previewed by the server as the app will read it. Finishing adds the data source and
-// its model (one text property per column) to the Model Builder's draft, uploads the file to the
+// kind, the kind's options (for a CSV, the Csv library's CsvOptions; for a workbook, its header
+// row), then its name, description and file, previewed by the server as the app will read it.
+// Finishing adds the data source and its models (one text property per column: a CSV file's one
+// model, or a model for each sheet chosen) to the Model Builder's draft, uploads the file to the
 // environment (it waits there until the data source is saved), and opens the Model Builder on it.
 // "Data" on a row opens the builder's own load of the file into memory (`DataSourceLoadCard`).
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useToast, type SelectItem, type StepItem, type TableColumn } from '@ternarytech-io/gears-ui'
+import { useToast, type SelectItem, type StepItem, type TabItem, type TableColumn } from '@ternarytech-io/gears-ui'
 import {
   api, errorText, formatDate,
-  type CsvPreview, type CsvSettings, type DataSourceFile, type DataSourceKind, type DataSourceLoad, type DataSourceModel, type ModelDocument
+  type CsvPreview, type CsvSettings, type DataSourceFile, type DataSourceKind, type DataSourceLoad, type DataSourceModel, type ModelDocument,
+  type RecordModel, type XlsxPreview, type XlsxSettings
 } from '../api'
 import DataSourceLoadCard from './DataSourceLoadCard.vue'
 import { toIdentifier } from '../casing'
-import { defaultCsvSettings, draftModel, kindLabels, previewBytes, sourceInterface, textProperty, uniqueName } from '../dataSources'
+import { defaultCsvSettings, defaultXlsxSettings, draftModel, kindLabels, previewBytes, sourceInterface, textProperty, uniqueName } from '../dataSources'
 import { changeDraft, currentDocument } from '../modelDraft'
 import { environmentName, session } from '../session'
 
@@ -47,24 +49,29 @@ async function load() {
 onMounted(load)
 watch(() => session.environment, load)
 
-interface Row { source: DataSourceModel; model: string | null; saved: boolean; file: DataSourceFile | undefined; load: DataSourceLoad | undefined }
+interface Row { source: DataSourceModel; models: RecordModel[]; saved: boolean; file: DataSourceFile | undefined; loads: DataSourceLoad[] }
 const rows = computed<Row[]>(() => (current.value?.dataSources ?? []).map(source => ({
   source,
-  model: current.value?.models.find(m => m.source === source.name)?.name ?? null,
+  models: current.value?.models.filter(m => m.source === source.name) ?? [],
   saved: !!saved.value?.dataSources.some(s => s.name === (source.originalName ?? source.name)),
   file: files.value.find(f => f.source === source.name),
-  load: loads.value.find(l => l.source === source.name)
+  loads: loads.value.filter(l => l.source === source.name)
 })))
+function modelLabel(row: Row) {
+  return row.models.length > 1 ? `${row.models.length} models` : row.models[0]?.name ?? 'Model'
+}
+function loadedRows(row: Row) {
+  return row.loads.reduce((sum, l) => sum + l.rows, 0)
+}
 
 // ---- The selected data source's load (`?data=`) ----
 const selected = computed(() => rows.value.find(r => r.source.name === route.query.data))
-const selectedModel = computed(() => current.value?.models.find(m => m.source === selected.value?.source.name) ?? null)
 function openData(source: string | undefined) {
   router.replace({ query: { ...route.query, data: source } })
 }
-function loaded(load: DataSourceLoad | null) {
+function loaded(load: DataSourceLoad[]) {
   const source = selected.value?.source.name
-  loads.value = [...loads.value.filter(l => l.source !== source), ...(load ? [load] : [])]
+  loads.value = [...loads.value.filter(l => l.source !== source), ...load]
 }
 const unsaved = computed(() => rows.value.some(r => !r.saved) || (saved.value?.dataSources.length ?? 0) > rows.value.length)
 const columns: TableColumn<Row>[] = [
@@ -74,11 +81,16 @@ const columns: TableColumn<Row>[] = [
   { key: 'actions', label: '', align: 'end' }
 ]
 
+const csvAccept = '.csv,.tsv,.txt,text/csv,text/plain'
+const xlsxAccept = '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const picker = ref<HTMLInputElement>()
+const pickerAccept = ref(csvAccept)
 let pickingFor: string | null = null
-function pickFile(source: string) {
-  pickingFor = source
-  picker.value?.click()
+function pickFile(source: DataSourceModel) {
+  pickingFor = source.name
+  pickerAccept.value = source.kind === 'Xlsx' ? xlsxAccept : csvAccept
+  // The accept list is bound before the dialog opens.
+  setTimeout(() => picker.value?.click())
 }
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement
@@ -91,9 +103,7 @@ async function uploadFile(source: string, chosen: File) {
   uploading.value = source
   try {
     const result = await api.uploadDataSourceFile(props.projectId, session.environment, source, chosen)
-    toast.add(result.run
-      ? { title: `Writing ${chosen.name} to ${environmentName(session.environment)}…`, description: 'Follow it in History.', color: 'info', icon: 'loader' }
-      : { title: `${chosen.name} is uploaded.`, description: `It's written to ${environmentName(session.environment)}'s database once ${source} is saved there.`, color: 'success', icon: 'check' })
+    toast.add({ title: `${result.file.fileName} is uploaded.`, description: `It's in ${environmentName(session.environment)}'s file store.`, color: 'success', icon: 'check' })
     files.value = await api.dataSourceFiles(props.projectId, session.environment)
     if (props.canEdit) loads.value = await api.dataSourceLoads(props.projectId, session.environment)
   } catch (e) {
@@ -127,6 +137,7 @@ type Family = 'File' | 'Database' | 'Api'
 const family = ref<Family>('File')
 const kind = ref<DataSourceKind>('Csv')
 const csv = ref<CsvSettings>(defaultCsvSettings())
+const xlsx = ref<XlsxSettings>(defaultXlsxSettings())
 const name = ref('')
 const description = ref('')
 const file = ref<File | null>(null)
@@ -148,6 +159,7 @@ watch(creating, open => {
   family.value = 'File'
   kind.value = 'Csv'
   csv.value = defaultCsvSettings()
+  xlsx.value = defaultXlsxSettings()
   name.value = ''
   description.value = ''
   file.value = null
@@ -160,7 +172,7 @@ const familyItems: SelectItem<Family>[] = [
 ]
 const kindItems: SelectItem<DataSourceKind>[] = [
   { value: 'Csv', label: 'CSV', description: 'Comma-separated (or tab, semicolon, …) text, one row per record.' },
-  { value: 'Xlsx', label: 'XLSX', description: 'Coming next: an Excel workbook, a sheet per model.', disabled: true }
+  { value: 'Xlsx', label: 'XLSX', description: 'An Excel workbook: each sheet you choose is a model, one row per record.' }
 ]
 
 // ---- CSV options ----
@@ -188,11 +200,17 @@ function addAlias() { csv.value.aliases.push([]) }
 function removeAlias(i: number) { csv.value.aliases.splice(i, 1) }
 
 // ---- Details and the file: read by the server, as the app will ----
+watch(kind, () => { file.value = null })
 watch(file, async chosen => {
   text.value = ''
   readError.value = ''
   preview.value = null
+  workbook.value = null
   if (!chosen) return
+  if (kind.value === 'Xlsx') {
+    if (!name.value.trim()) name.value = chosen.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ')
+    return
+  }
   try {
     truncated.value = chosen.size > previewBytes
     text.value = await chosen.slice(0, previewBytes).text()
@@ -216,6 +234,39 @@ watch([text, csv], () => {
 const previewColumns = computed(() => (preview.value?.columns ?? []).map((c, i) => ({ key: String(i), label: c })))
 const previewRows = computed(() => (preview.value?.rows ?? []).map((r, i) => ({ id: i, ...Object.fromEntries(r.map((v, j) => [String(j), v])) })))
 
+// ---- A workbook: its sheets, read by the server; each one chosen becomes a model ----
+const workbook = ref<XlsxPreview | null>(null)
+const chosenSheets = ref<string[]>([])
+const shownSheet = ref('')
+watch([file, () => xlsx.value.headerRow], async () => {
+  clearTimeout(previewTimer)
+  if (kind.value !== 'Xlsx' || !file.value) return
+  const chosen = file.value
+  previewTimer = setTimeout(async () => {
+    readError.value = ''
+    try {
+      const read = await api.previewXlsx(props.projectId, chosen, xlsx.value)
+      if (file.value !== chosen) return
+      const first = !workbook.value
+      workbook.value = read
+      const named = read.sheets.filter(s => s.columns.length).map(s => s.name)
+      chosenSheets.value = first ? named : chosenSheets.value.filter(n => named.includes(n))
+      if (!named.includes(shownSheet.value)) shownSheet.value = named[0] ?? ''
+    } catch (e) {
+      readError.value = errorText(e, 'The workbook couldn\'t be read.')
+    }
+  }, 250)
+})
+const sheetTabs = computed<TabItem[]>(() => (workbook.value?.sheets ?? []).filter(s => s.columns.length)
+  .map(s => ({ value: s.name, label: s.name, badge: s.rowCount.toLocaleString() })))
+const shown = computed(() => workbook.value?.sheets.find(s => s.name === shownSheet.value))
+const shownColumns = computed(() => (shown.value?.columns ?? []).map((c, i) => ({ key: String(i), label: c })))
+const shownRows = computed(() => (shown.value?.rows ?? []).map((r, i) => ({ id: i, ...Object.fromEntries(r.map((v, j) => [String(j), v])) })))
+function toggleSheet(sheet: string, on: boolean) {
+  chosenSheets.value = on ? [...chosenSheets.value.filter(n => n !== sheet), sheet] : chosenSheets.value.filter(n => n !== sheet)
+}
+const emptySheets = computed(() => (workbook.value?.sheets ?? []).filter(s => !s.columns.length).map(s => s.name))
+
 const nameError = computed(() => {
   const value = name.value.trim()
   if (!value) return ''
@@ -223,21 +274,37 @@ const nameError = computed(() => {
   if (current.value?.dataSources.some(s => s.name.toLowerCase() === value.toLowerCase())) return 'The project already has a data source with that name.'
   return ''
 })
-const ready = computed(() => !!name.value.trim() && !nameError.value && !!preview.value?.columns.length && !preview.value.error)
+const ready = computed(() => !!name.value.trim() && !nameError.value && (kind.value === 'Xlsx'
+  ? !!workbook.value && !workbook.value.error && chosenSheets.value.length > 0
+  : !!preview.value?.columns.length && !preview.value.error))
 
 async function finish() {
   if (!ready.value || !file.value) return
   finishing.value = true
   error.value = ''
+  const isWorkbook = kind.value === 'Xlsx'
   const source: DataSourceModel = {
     name: name.value.trim(), originalName: null, description: description.value.trim() || null, kind: kind.value,
-    csv: JSON.parse(JSON.stringify(csv.value)), fileName: file.value.name, columns: preview.value!.columns
+    csv: isWorkbook ? null : JSON.parse(JSON.stringify(csv.value)), fileName: file.value.name, columns: isWorkbook ? [] : preview.value!.columns,
+    ...(isWorkbook ? {
+      xlsx: { ...xlsx.value },
+      sheets: workbook.value!.sheets.filter(s => s.columns.length).map(s => ({ name: s.name, columns: s.columns }))
+    } : {})
   }
   try {
     await changeDraft(props.projectId, document => {
       const taken = [...document.models.map(m => m.name), ...document.datasets.map(d => d.name)]
       document.dataSources.push(source)
-      document.models.push(draftModel(source, uniqueName(toIdentifier(source.name) || 'Record', taken), textProperty))
+      if (!isWorkbook) {
+        document.models.push(draftModel(source, uniqueName(toIdentifier(source.name) || 'Record', taken), textProperty))
+        return
+      }
+      // A model per sheet chosen, in the workbook's order, named after its sheet.
+      for (const sheet of source.sheets!.filter(s => chosenSheets.value.includes(s.name))) {
+        const model = draftModel(source, uniqueName(toIdentifier(sheet.name) || 'Sheet', taken), textProperty, sheet)
+        taken.push(model.name)
+        document.models.push(model)
+      }
     })
     // The file waits in the environment until the data source is saved there.
     await uploadFile(source.name, file.value)
@@ -252,7 +319,7 @@ async function finish() {
 
 <template>
   <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0" @close="error = ''" />
-  <input ref="picker" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" class="d-none" @change="upload">
+  <input ref="picker" type="file" :accept="pickerAccept" class="d-none" @change="upload">
 
   <template v-if="!creating">
     <TAlert v-if="unsaved" color="info" icon="info-circle" class="mb-0"
@@ -282,30 +349,28 @@ async function finish() {
         <template #file-cell="{ row }">
           <template v-if="row.file">
             <div class="small">{{ row.file.fileName }} <span class="text-secondary">· {{ size(row.file.size) }}</span></div>
-            <div class="small" :class="row.file.written ? 'text-secondary' : 'text-warning'">
-              {{ row.file.written ? `In the database since ${formatDate(row.file.written)}` : row.saved ? 'Waiting to be written' : 'Written once the data source is saved' }}
-            </div>
+            <div class="small text-secondary">Uploaded {{ formatDate(row.file.uploadedAt) }}</div>
           </template>
           <span v-else class="small text-secondary">No file in {{ environmentName(session.environment) }} yet</span>
-          <div v-if="row.load" class="small" :class="row.load.fileChanged ? 'text-warning' : 'text-secondary'">
-            You've loaded {{ row.load.rows.toLocaleString() }} rows{{ row.load.fileChanged ? ' from an earlier file' : '' }}
+          <div v-if="row.loads.length" class="small" :class="row.loads.some(l => l.fileChanged) ? 'text-warning' : 'text-secondary'">
+            You've loaded {{ loadedRows(row).toLocaleString() }} rows{{ row.loads.length > 1 ? ` from ${row.loads.length} sheets` : '' }}{{ row.loads.some(l => l.fileChanged) ? ' from an earlier file' : '' }}
           </div>
         </template>
         <template #actions-cell="{ row }">
           <div class="d-flex justify-content-end gap-1">
             <TButton v-if="canEdit" size="sm" color="neutral" variant="ghost" icon="upload" :loading="uploading === row.source.name"
-              :label="row.file ? 'Replace file' : 'Upload file'" @click="pickFile(row.source.name)" />
+              :label="row.file ? 'Replace file' : 'Upload file'" @click="pickFile(row.source)" />
             <TButton v-if="canEdit" size="sm" color="neutral" :variant="selected === row ? 'soft' : 'ghost'" icon="table" label="Data"
               @click="openData(selected === row ? undefined : row.source.name)" />
-            <TButton size="sm" color="neutral" variant="ghost" icon="triangle-square-circle" :label="row.model ?? 'Model'"
+            <TButton size="sm" color="neutral" variant="ghost" icon="triangle-square-circle" :label="modelLabel(row)"
               :to="{ path: `/projects/${projectId}/model`, query: { source: row.source.name } }" />
             <TButton v-if="canEdit" size="sm" color="error" variant="ghost" icon="trash" aria-label="Remove" @click="remove(row)" />
           </div>
         </template>
       </TTable>
     </TCard>
-    <DataSourceLoadCard v-if="selected && canEdit" :project-id="projectId" :source="selected.source" :model="selectedModel"
-      :file="selected.file" :load="selected.load" :can-edit="canEdit" @changed="loaded" @close="openData(undefined)" />
+    <DataSourceLoadCard v-if="selected && canEdit" :project-id="projectId" :source="selected.source" :models="selected.models"
+      :file="selected.file" :loads="selected.loads" :can-edit="canEdit" @changed="loaded" @close="openData(undefined)" />
   </template>
 
   <template v-else>
@@ -323,7 +388,29 @@ async function finish() {
         <TRadioGroup v-if="family === 'File'" v-model="kind" :items="kindItems" variant="cards" legend="File type" />
         <div class="d-flex justify-content-between">
           <TButton color="neutral" variant="ghost" label="Cancel" @click="cancel" />
-          <TButton trailing-icon="arrow-right" label="Next" :disabled="family !== 'File' || kind !== 'Csv'" @click="step = 1" />
+          <TButton trailing-icon="arrow-right" label="Next" :disabled="family !== 'File'" @click="step = 1" />
+        </div>
+      </div>
+
+      <div v-else-if="step === 1 && kind === 'Xlsx'" class="vstack gap-4">
+        <div>
+          <h3 class="mb-1">Workbook options</h3>
+          <p class="text-secondary mb-0">How each sheet is read. The next step lists the workbook's sheets and previews them.</p>
+        </div>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <TFormField label="Header row" description="The row with the column names. Rows above it, such as a title, are skipped.">
+              <TInputNumber v-model="xlsx.headerRow" :min="1" style="width: 9rem" />
+            </TFormField>
+          </div>
+          <div class="col-md-6 small text-secondary">
+            <p class="mb-2">A sheet with an Excel Table is read from the table: its own header row and columns, whatever the header row here.</p>
+            <p class="mb-0">Columns are read by position from the first header, and empty rows are skipped. Cells keep their types: numbers, dates and yes/no values convert straight to the model's types.</p>
+          </div>
+        </div>
+        <div class="d-flex justify-content-between">
+          <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 0" />
+          <TButton trailing-icon="arrow-right" label="Next" :disabled="!(xlsx.headerRow >= 1)" @click="step = 2" />
         </div>
       </div>
 
@@ -395,10 +482,37 @@ async function finish() {
           <h3 class="mb-1">Details</h3>
           <p class="text-secondary mb-0">The file is stored in {{ environmentName(session.environment) }}'s Project Database once the data source is saved; each environment uploads its own.</p>
         </div>
-        <TFileUpload v-model="file" accept=".csv,.tsv,.txt,text/csv,text/plain" label="Drop the CSV file here or click to choose"
+        <TFileUpload v-if="kind === 'Xlsx'" v-model="file" :accept="xlsxAccept" label="Drop the workbook here or click to choose"
+          description="An .xlsx file, read with the options from the last step." />
+        <TFileUpload v-else v-model="file" :accept="csvAccept" label="Drop the CSV file here or click to choose"
           description="It's read with the options from the last step." />
         <TAlert v-if="readError" color="error" :title="readError" class="mb-0" />
-        <template v-if="preview">
+        <template v-if="kind === 'Xlsx' && workbook">
+          <TAlert v-if="workbook.error" color="error" title="The file can't be read as a workbook." :description="workbook.error" class="mb-0" />
+          <TAlert v-else-if="!sheetTabs.length" color="warning" title="No sheet has a header row."
+            description="Check the header row in the last step, or the workbook." class="mb-0" />
+          <template v-else>
+            <div>
+              <div class="form-label mb-1">Sheets</div>
+              <p class="small text-secondary mb-2">Each sheet you choose becomes a model, named after it. You can add the others as models later in the Model Builder.</p>
+              <div class="vstack gap-1">
+                <TCheckbox v-for="sheet in workbook.sheets.filter(s => s.columns.length)" :key="sheet.name" :model-value="chosenSheets.includes(sheet.name)"
+                  :label="sheet.name" class="mb-0"
+                  :description="`${sheet.columns.length} columns, ${sheet.rowCount.toLocaleString()} rows${sheet.table ? ` · the Excel Table ${sheet.table}` : ''}`"
+                  @update:model-value="(on: boolean) => toggleSheet(sheet.name, on)" />
+              </div>
+              <p v-if="emptySheets.length" class="small text-secondary mt-2 mb-0">Not listed, with nothing on their header row: {{ emptySheets.join(', ') }}.</p>
+            </div>
+            <div>
+              <TTabs v-model="shownSheet" :items="sheetTabs" size="sm" class="mb-2" />
+              <div class="small text-secondary mb-2">The first rows of {{ shownSheet }}, as the app will read them:</div>
+              <div class="table-responsive border rounded">
+                <TTable :rows="shownRows" :columns="shownColumns" row-key="id" class="mb-0" />
+              </div>
+            </div>
+          </template>
+        </template>
+        <template v-else-if="preview">
           <TAlert v-if="preview.error" color="error" title="The file can't be read with these options." :description="preview.error" class="mb-0" />
           <TAlert v-else-if="!preview.columns.length" color="warning" title="No columns found." description="Check the options: rows to skip, the separator and the header row." class="mb-0" />
           <div v-else>
@@ -413,7 +527,7 @@ async function finish() {
         <div class="row g-3">
           <div class="col-md-6">
             <TFormField label="Name" required :error="nameError"
-              :description="name.trim() && !nameError ? `Its model implements ${sourceInterface(name)}.` : 'Also names the record interface of its model.'">
+              :description="name.trim() && !nameError ? `Its ${kind === 'Xlsx' ? 'models implement' : 'model implements'} ${sourceInterface(name)}.` : `Also names the record interface of its ${kind === 'Xlsx' ? 'models' : 'model'}.`">
               <TInput v-model="name" required maxlength="60" placeholder="Customer List" />
             </TFormField>
           </div>
@@ -425,7 +539,8 @@ async function finish() {
         </div>
         <div class="d-flex justify-content-between">
           <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 1" />
-          <TButton icon="check" label="Create and build the model" :disabled="!ready" :loading="finishing" @click="finish" />
+          <TButton icon="check" :label="kind === 'Xlsx' && chosenSheets.length > 1 ? 'Create and build the models' : 'Create and build the model'"
+            :disabled="!ready" :loading="finishing" @click="finish" />
         </div>
       </div>
     </TCard>

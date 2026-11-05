@@ -107,6 +107,8 @@ export interface RecordModel {
   interface?: string | null
   /** The external data source it reads from (External Data Sources); null or absent for the Project Database. */
   source?: string | null
+  /** For a workbook data source's model: the sheet it reads. */
+  sheet?: string | null
   properties: PropertyModel[]
   relations: RelationModel[]
 }
@@ -133,7 +135,7 @@ export type DatasetSort = 'None' | 'ValueAscending' | 'ValueDescending' | 'Displ
 export interface DatasetValue { value: string; display: string | null; originalValue: string | null }
 export interface ModelDocument {
   baseCommit: string | null; interface: string | null; models: RecordModel[]; datasets: DatasetModel[]
-  /** External data sources: each has one model among `models` (its `source`). */
+  /** External data sources: a CSV file has one model among `models` (its `source`), a workbook one per sheet. */
   dataSources: DataSourceModel[]
 }
 export type DataSourceKind = 'Csv' | 'Xlsx'
@@ -147,9 +149,21 @@ export interface DataSourceModel {
   csv: CsvSettings | null
   /** The file it was made from; each environment uploads its own. */
   fileName: string | null
-  /** The file's columns when it was made, in order. */
+  /** A CSV file's columns when it was made, in order. */
   columns: string[]
+  xlsx?: XlsxSettings | null
+  /** A workbook's sheets when it was made, with their columns: each model reads one (its `sheet`). */
+  sheets?: DataSourceSheet[]
 }
+/** How a workbook is read, as the Spreadsheet provider reads it. */
+export interface XlsxSettings {
+  /** The 1-based header row of sheets without an Excel Table (a table uses its own). */
+  headerRow: number
+}
+export interface DataSourceSheet { name: string; columns: string[] }
+/** A workbook's sheet as its data source reads it: a blank header is its column's letter; `rows` as Excel shows them. */
+export interface XlsxSheetPreview { name: string; columns: string[]; rows: string[][]; rowCount: number; table: string | null }
+export interface XlsxPreview { sheets: XlsxSheetPreview[]; error: string | null }
 /** The Csv library's `CsvOptions`, one field each, minus `SkipRow` and `Comparer` (Gears keeps their defaults). */
 export interface CsvSettings {
   rowsToSkip: number
@@ -171,14 +185,60 @@ export interface CsvSettings {
 }
 /** A CSV file's columns and first rows, as its data source reads them; `error` when it can't be read so. */
 export interface CsvPreview { columns: string[]; rows: string[][]; error: string | null }
-/** An environment's file for a data source; `written` is null while it waits to be written into the Project Database. */
-export interface DataSourceFile { source: string; fileName: string; size: number; uploadedAt: string; written: string | null }
+/** A file's status flags, as the server writes them: "None", or e.g. "Orphaned, Deleted". */
+export type FileStatus = string
+
+/** A file in an environment's Project Database file store (without its content). */
+export interface StoredFile {
+  id: string
+  fileName: string
+  mimeType: string
+  size: number
+  status: FileStatus
+  uploadedAt: string | null
+  /** A Gears user's name, or the id the uploader gave. */
+  uploadedBy: string | null
+  deletedAt: string | null
+  deletedBy: string | null
+  tags: string[]
+  /** The external data source it's the file of, when it's one. */
+  dataSource: string | null
+  /** Gears' own metadata (keys starting `gears.`), read-only. */
+  system: Record<string, string>
+}
+
+/** Files and bytes for one kind of file, or one month (`yyyy-MM`). */
+export interface FileTotal { label: string; files: number; bytes: number }
+
+/** How much an environment's file store holds. `available` is false before its database exists. */
+export interface FileStorageTotals {
+  available: boolean
+  message: string | null
+  files: number
+  bytes: number
+  dataSourceFiles: number
+  dataSourceBytes: number
+  orphanedFiles: number
+  orphanedBytes: number
+  deletedFiles: number
+  deletedBytes: number
+  byType: FileTotal[]
+  byMonth: FileTotal[]
+  largest: StoredFile[]
+}
+
+/** Whether a file's status has `flag` ("Attached", "Orphaned" or "Deleted"). */
+export const hasFileStatus = (file: StoredFile, flag: 'Attached' | 'Orphaned' | 'Deleted') =>
+  file.status.split(',').map(s => s.trim()).includes(flag)
+
+/** An environment's file for a data source, in its Project Database file store; `id` is the file's there. */
+export interface DataSourceFile { source: string; fileName: string; size: number; uploadedAt: string; id: string }
 export interface DataSourceLoadProperty { name: string; type: PropertyType; column: number; required: boolean }
 export interface DataSourceLoadProblem { line: number; column: number; property: string; value: string; message: string }
-/** A builder's own load of a data source's file into memory on the Gears server. */
+/** A builder's own load of one of a data source's models (a workbook's sheet) into memory on the Gears server. */
 export interface DataSourceLoad {
-  source: string; model: string; fileName: string; fileUploadedAt: string; fileChanged: boolean; take: number | null; rows: number; complete: boolean
-  milliseconds: number; bytes: number; loadedAt: string; csv: CsvSettings; properties: DataSourceLoadProperty[]
+  source: string; model: string; sheet: string | null; fileName: string; fileUploadedAt: string; fileChanged: boolean; take: number | null; rows: number
+  complete: boolean; milliseconds: number; bytes: number; loadedAt: string; csv: CsvSettings | null; xlsx: XlsxSettings | null; properties: DataSourceLoadProperty[]
   problemCount: number; problems: DataSourceLoadProblem[]
 }
 export interface DataSourceLoadRows { columns: string[]; rows: unknown[][]; total: number }
@@ -377,6 +437,10 @@ export const appData = {
     appRequest<AppRecord[]>(projectId, environment, `${route}/${id}/${relation}`, 'PUT', ids)
 }
 
+/** A builder's load of a data source's file. */
+const loadPath = (id: string, kind: EnvironmentSlug, source: string) =>
+  `/projects/${id}/environments/${kind}/data-source-loads/${encodeURIComponent(source)}`
+
 export const api = {
   setupState: () => request<{ complete: boolean; mode: 'Platform' | 'Dev' }>('GET', '/setup'),
   startActivation: (setupCode: string, instanceName: string) => request<Device>('POST', '/setup/activate', { setupCode, instanceName }),
@@ -432,25 +496,50 @@ export const api = {
   /** Reads `text` (a CSV file, or its start when `truncated`) as a data source with `csv` would. */
   previewCsv: (id: string, text: string, truncated: boolean, csv: CsvSettings) =>
     request<CsvPreview>('POST', `/projects/${id}/data-sources/preview`, { text, truncated, csv }),
+  /** Reads a workbook's sheets as a data source with `xlsx` would. */
+  previewXlsx: (id: string, file: File, xlsx: XlsxSettings) =>
+    request<XlsxPreview>('POST', `/projects/${id}/data-sources/preview-xlsx?headerRow=${xlsx.headerRow}`, file),
+  /** An environment's files: the deleted ones (kept until they're purged) with `deleted`. */
+  files: (id: string, kind: EnvironmentSlug, deleted = false) =>
+    request<StoredFile[]>('GET', `/projects/${id}/environments/${kind}/files${deleted ? '?deleted=true' : ''}`),
+  fileTotals: (id: string, kind: EnvironmentSlug) =>
+    request<FileStorageTotals>('GET', `/projects/${id}/environments/${kind}/files/totals`),
+  fileTags: (id: string, kind: EnvironmentSlug) =>
+    request<string[]>('GET', `/projects/${id}/environments/${kind}/files/tags`),
+  uploadFile: (id: string, kind: EnvironmentSlug, file: File, tags: string[]) =>
+    request<StoredFile>('POST', `/projects/${id}/environments/${kind}/files?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}`, file),
+  /** Where a file's content downloads from (a link, so the browser saves it). */
+  fileContentUrl: (id: string, kind: EnvironmentSlug, file: string) =>
+    `/api/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}/content`,
+  /** Deletes a file: hidden, and kept until it's purged. */
+  deleteFile: (id: string, kind: EnvironmentSlug, file: string) =>
+    request<StoredFile>('DELETE', `/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}`),
+  restoreFile: (id: string, kind: EnvironmentSlug, file: string) =>
+    request<StoredFile>('POST', `/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}/restore`),
+  /** Removes a deleted file for good. */
+  purgeFile: (id: string, kind: EnvironmentSlug, file: string) =>
+    request<void>('POST', `/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}/purge`),
+  setFileTags: (id: string, kind: EnvironmentSlug, file: string, tags: string[]) =>
+    request<StoredFile>('PUT', `/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}/tags`, { tags }),
   dataSourceFiles: (id: string, kind: EnvironmentSlug) =>
     request<DataSourceFile[]>('GET', `/projects/${id}/environments/${kind}/data-source-files`),
-  /** Uploads a data source's file to an environment: written straight away (`run`) when the data source is saved there, else it waits. */
+  /** Uploads a data source's file straight into an environment's file store; the file it replaces is deleted (kept until it's purged). `run` is always null now. */
   uploadDataSourceFile: (id: string, kind: EnvironmentSlug, source: string, file: File) =>
     request<{ file: DataSourceFile; run: BuildRun | null }>('PUT',
       `/projects/${id}/environments/${kind}/data-source-files/${encodeURIComponent(source)}?fileName=${encodeURIComponent(file.name)}`, file),
   dataSourceLoads: (id: string, kind: EnvironmentSlug) =>
     request<DataSourceLoad[]>('GET', `/projects/${id}/environments/${kind}/data-source-loads`),
-  /** Loads the environment's file for `source` into memory, typed by `model` (the draft's, saved or not); `take` rows, or all. */
-  loadDataSource: (id: string, kind: EnvironmentSlug, source: DataSourceModel, model: RecordModel, take: number | null) =>
-    request<DataSourceLoad>('POST', `/projects/${id}/environments/${kind}/data-source-loads`, { source, model, take }),
-  dataSourceLoadRows: (id: string, kind: EnvironmentSlug, source: string, skip: number, take: number) =>
-    request<DataSourceLoadRows>('GET', `/projects/${id}/environments/${kind}/data-source-loads/${encodeURIComponent(source)}/rows?skip=${skip}&take=${take}`),
-  /** A load as a query source: its model and fields. */
-  dataSourceSchema: (id: string, kind: EnvironmentSlug, source: string) =>
-    request<QuerySource>('GET', `/projects/${id}/environments/${kind}/data-source-loads/${encodeURIComponent(source)}/schema`),
-  /** Runs a builder query on the caller's load of `source`, in memory. */
+  /** Loads the environment's file for `source` into memory, typed by its `models` (the draft's, saved or not); `take` rows (of each sheet), or all. */
+  loadDataSource: (id: string, kind: EnvironmentSlug, source: DataSourceModel, models: RecordModel[], take: number | null) =>
+    request<DataSourceLoad[]>('POST', `/projects/${id}/environments/${kind}/data-source-loads`, { source, models, take }),
+  dataSourceLoadRows: (id: string, kind: EnvironmentSlug, source: string, model: string, skip: number, take: number) =>
+    request<DataSourceLoadRows>('GET', `${loadPath(id, kind, source)}/rows?model=${encodeURIComponent(model)}&skip=${skip}&take=${take}`),
+  /** A model's load as a query source: the model and its fields. */
+  dataSourceSchema: (id: string, kind: EnvironmentSlug, source: string, model: string) =>
+    request<QuerySource>('GET', `${loadPath(id, kind, source)}/schema?model=${encodeURIComponent(model)}`),
+  /** Runs a builder query on the caller's load of `source`'s model (the query's source), in memory. */
   queryDataSource: (id: string, kind: EnvironmentSlug, source: string, query: QueryModel) =>
-    request<QueryResult>('POST', `/projects/${id}/environments/${kind}/data-source-loads/${encodeURIComponent(source)}/query`, query),
+    request<QueryResult>('POST', `${loadPath(id, kind, source)}/query?model=${encodeURIComponent(query.source)}`, query),
   unloadDataSource: (id: string, kind: EnvironmentSlug, source: string) =>
     request<void>('DELETE', `/projects/${id}/environments/${kind}/data-source-loads/${encodeURIComponent(source)}`),
   recreateDatabase: (id: string, kind: EnvironmentSlug) =>

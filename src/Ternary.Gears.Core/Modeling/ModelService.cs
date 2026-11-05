@@ -36,8 +36,7 @@ public sealed class ModelService(
     EnvironmentService environments,
     IDataSourceProvider<IGearsRecord, Key> db,
     LicenseService licenses,
-    ViewService views,
-    DataSourceFiles files)
+    ViewService views)
 {
     /// <summary>The model at the head commit; an empty document before the first save.</summary>
     public async Task<ProjectModel> ReadAsync(GearsProject project, CancellationToken token = default)
@@ -376,9 +375,6 @@ public sealed class ModelService(
                 outcome = BuildStatus.Warning;
             }
         }
-        // Data source files uploaded since they were last written (or before their data source was saved).
-        if (!await files.WriteAsync(project, EnvironmentSlug.Development, workspace.Root(project), connection, context))
-            outcome = BuildStatus.Warning;
         environments.MarkApplied(project, EnvironmentSlug.Development, commit);
         return new BuildOutcome(outcome, commit);
     }

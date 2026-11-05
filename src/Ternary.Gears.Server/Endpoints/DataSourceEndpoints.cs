@@ -19,11 +19,13 @@ internal static class DataSourceEndpoints
 {
     /// <summary>
     /// External data sources: <c>/api/projects/{id}/data-sources/preview</c> reads a CSV file's
-    /// columns and first rows (Builders, for the wizard); <c>…/environments/{kind}/data-source-files</c>
+    /// columns and first rows, and <c>…/data-sources/preview-xlsx</c> a workbook's sheets (the request
+    /// body, its header row in <c>?headerRow=</c>) (Builders, for the wizard); <c>…/environments/{kind}/data-source-files</c>
     /// lists an environment's files (anyone on the project) and takes a data source's file
     /// (Builders: the request body, its name in <c>?fileName=</c>); <c>…/environments/{kind}/data-source-loads</c>
     /// are the builder's own loads of those files into memory (list, load, rows, unload), and the
-    /// Query Builder's queries on them (<c>…/{source}/schema</c>, <c>…/{source}/query</c>).
+    /// Query Builder's queries on them (<c>…/{source}/schema</c>, <c>…/{source}/query</c>). A
+    /// workbook's load holds a model per sheet: <c>?model=</c> says which.
     /// </summary>
     public static RouteGroupBuilder MapDataSourceEndpoints(this RouteGroupBuilder api)
     {
@@ -35,6 +37,13 @@ internal static class DataSourceEndpoints
             return Results.Ok(CsvPreview.Read(request.Text, request.Csv ?? new(), truncated: request.Truncated));
         });
 
+        project.MapPost("/data-sources/preview-xlsx", async (string id, int? headerRow, ProjectService projects, HttpContext context, CancellationToken token) =>
+        {
+            Access(projects, context, id, ProjectRole.Builder);
+            using var body = await Body(context, token);
+            return Results.Ok(XlsxPreview.Read(body, new XlsxSettings { HeaderRow = headerRow ?? 1 }));
+        });
+
         var files = project.MapGroup("/environments/{kind}/data-source-files");
 
         files.MapGet("", (string id, string kind, ProjectService projects, DataSourceFiles stored, HttpContext context) =>
@@ -44,10 +53,7 @@ internal static class DataSourceEndpoints
             HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
-            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-                limit.MaxRequestBodySize = DataSourceFiles.MaxBytes;
-            using var body = new MemoryStream();
-            await context.Request.Body.CopyToAsync(body, token);
+            using var body = await Body(context, token);
             var (file, run) = await databases.UploadFileAsync(access.Project, context.CurrentUser(), Kind(kind), source, fileName ?? string.Empty, body.ToArray(), token);
             return Results.Ok(new { file, run = run is null ? null : BuildRunDto.From(run, false) });
         });
@@ -61,14 +67,15 @@ internal static class DataSourceEndpoints
             HttpContext context, CancellationToken token) =>
             Results.Ok(await loaded.LoadAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), request, token)));
 
-        loads.MapGet("/{source}/rows", (string id, string kind, string source, int? skip, int? take, ProjectService projects,
+        loads.MapGet("/{source}/rows", (string id, string kind, string source, string? model, int? skip, int? take, ProjectService projects,
             DataSourceLoads loaded, HttpContext context) =>
-            Results.Ok(loaded.Rows(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), source,
+            Results.Ok(loaded.Rows(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), source, model,
                 skip ?? 0, take ?? 50)));
 
-        loads.MapGet("/{source}/schema", (string id, string kind, string source, ProjectService projects, DataSourceLoads loaded, HttpContext context) =>
+        loads.MapGet("/{source}/schema", (string id, string kind, string source, string? model, ProjectService projects, DataSourceLoads loaded,
+            HttpContext context) =>
         {
-            var schema = loaded.Schema(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), source);
+            var schema = loaded.Schema(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), source, model);
             return Results.Ok(new
             {
                 schema.Name,
@@ -76,9 +83,9 @@ internal static class DataSourceEndpoints
             });
         });
 
-        loads.MapPost("/{source}/query", (string id, string kind, string source, QueryModel query, ProjectService projects, DataSourceLoads loaded,
-            HttpContext context) =>
-            Results.Ok(loaded.Query(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), source, query)));
+        loads.MapPost("/{source}/query", (string id, string kind, string source, string? model, QueryModel query, ProjectService projects,
+            DataSourceLoads loaded, HttpContext context) =>
+            Results.Ok(loaded.Query(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), source, model, query)));
 
         loads.MapDelete("/{source}", (string id, string kind, string source, ProjectService projects, DataSourceLoads loaded, HttpContext context) =>
         {
@@ -87,6 +94,17 @@ internal static class DataSourceEndpoints
         });
 
         return api;
+    }
+
+    /// <summary>The request body (a file), up to <see cref="DataSourceFiles.MaxBytes"/>.</summary>
+    private static async Task<MemoryStream> Body(HttpContext context, CancellationToken token)
+    {
+        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+            limit.MaxRequestBodySize = DataSourceFiles.MaxBytes;
+        var body = new MemoryStream();
+        await context.Request.Body.CopyToAsync(body, token);
+        body.Position = 0;
+        return body;
     }
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)

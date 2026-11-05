@@ -54,15 +54,16 @@ export const sectionGroups: SectionGroup[] = [
   },
   {
     id: 'files', label: 'File Storage', icon: 'folders',
-    sections: [{
-      id: 'files', label: 'File Storage', icon: 'folders',
-      description: 'The files kept in the Project Database of the environment selected in the top bar.',
-      planned: [
-        'Browse the files in the Project Database file store',
-        'Upload, download and delete files',
-        'Replace the file an external data source reads, per environment'
-      ]
-    }]
+    sections: [
+      {
+        id: 'storage', label: 'Database Storage', icon: 'chart-pie',
+        description: 'How much the Project Database file store of the environment selected in the top bar holds.'
+      },
+      {
+        id: 'files', label: 'Files', icon: 'folders',
+        description: 'The files in the Project Database file store of the environment selected in the top bar: upload, download, tag and delete them.'
+      }
+    ]
   },
   {
     id: 'app', label: 'App Builder', icon: 'app-window', application: true,

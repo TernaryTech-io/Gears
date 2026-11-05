@@ -20,7 +20,6 @@ namespace GearsApp.Api;
 /// <item><c>gears-db delete</c>: drops the database, if it exists.</item>
 /// <item><c>gears-db recreate</c>: <c>delete</c>, then <c>migrate</c>: an empty database with the current schema.</item>
 /// <item><c>gears-db datasets &lt;file&gt;</c>: writes datasets' values (the file's <c>DatasetSync</c>s): renames, then removals (retired while records use them), then the values in order with their display values; retired values nothing uses any more are deleted.</item>
-/// <item><c>gears-db files &lt;file&gt;</c>: writes external data sources' files (the file's entries) into the Project Database's file store, each replacing its data source's earlier file.</item>
 /// </list>
 /// Each prints one JSON line per category (<c>{"category","operation","succeeded","changed","message"}</c>,
 /// plus <c>"pending"</c> and <c>"script"</c> for <c>script</c>) and exits non-zero if any failed.
@@ -41,8 +40,6 @@ internal static class GearsDb
         var command = args.Length > 1 ? args[1] : "";
         if (command == "datasets")
             return Datasets(services, args.Length > 2 ? args[2] : "");
-        if (command == "files")
-            return Files(services, args.Length > 2 ? args[2] : "");
         // Every category's database is dropped before any is created again: they may share one.
         if (command == "recreate")
         {
@@ -102,75 +99,6 @@ internal static class GearsDb
             Console.WriteLine(command == "script"
                 ? JsonSerializer.Serialize(new { category = name, operation = command, succeeded, changed, message, pending, script })
                 : JsonSerializer.Serialize(new { category = name, operation = command, succeeded, changed, message }));
-        }
-        return failed ? 1 : 0;
-    }
-
-    /// <summary>The metadata key naming the data source a stored file belongs to.</summary>
-    public const string DataSourceMetadata = "gears.dataSource";
-
-    /// <summary>An external data source's file to write, as the Gears server sends it: where Gears keeps it.</summary>
-    private sealed record FileEntry(string Source, string FileName, string Path);
-
-    /// <summary>
-    /// Writes each data source's file into the Project Database's file store (its tables are made
-    /// when missing), replacing the data source's earlier file; one JSON line per file.
-    /// </summary>
-    private static int Files(IServiceProvider services, string file)
-    {
-        var entries = JsonSerializer.Deserialize<List<FileEntry>>(File.ReadAllText(file), new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? [];
-        // The Project Database's data source: the one the model library's own record interface uses.
-        var config = services.GetServices<DataSourceConfiguration>()
-            .Where(c => c.FileStorageType is not null && c.DataSourceType.RecordInterfaceType() is { } i && i.Assembly == ModelLibrary.Assembly)
-            .Cast<DataSourceConfiguration?>().FirstOrDefault();
-        var failed = false;
-        string? problem = config is null ? "The Project Database has no file store." : null;
-        if (config is { FileStorageBuilder: { } builderType })
-        {
-            try
-            {
-                var created = ((IDataSourceBuilder)services.GetRequiredService(builderType)).CreateTables();
-                if (!created.IsSuccess)
-                    problem = created.Message;
-            }
-            catch (NotSupportedException)
-            {
-                // Document databases keep files without tables to create.
-            }
-        }
-        foreach (var entry in entries)
-        {
-            bool succeeded = true, changed = false;
-            string message;
-            try
-            {
-                if (problem is not null)
-                    throw new InvalidOperationException(problem);
-                var provider = (IDataSourceProvider)services.GetRequiredService(config!.Value.ServiceType);
-                var replaced = 0;
-                using (var store = provider.OpenFileStore())
-                {
-                    var stored = ((IDataSource<IFileStorage, Key>)store).Query<FileRecord>(q => q.ToList())
-                        .Where(f => f.Metadata.TryGetValue(DataSourceMetadata, out var source) && source == entry.Source).ToList();
-                    foreach (var old in stored)
-                    {
-                        store.DeleteFile(old.Id);
-                        replaced++;
-                    }
-                }
-                using var content = File.OpenRead(entry.Path);
-                var record = FileRecord.FromStream(content, entry.FileName).AddMetadata(DataSourceMetadata, entry.Source);
-                var uploaded = provider.Upload(record);
-                changed = true;
-                message = $"Wrote {entry.FileName} ({uploaded.Size:N0} bytes){(replaced > 0 ? ", replacing the earlier file" : "")}.";
-            }
-            catch (Exception e)
-            {
-                succeeded = false;
-                message = e.GetBaseException().Message;
-            }
-            failed |= !succeeded;
-            Console.WriteLine(JsonSerializer.Serialize(new { category = entry.Source, operation = "files", succeeded, changed, message }));
         }
         return failed ? 1 : 0;
     }

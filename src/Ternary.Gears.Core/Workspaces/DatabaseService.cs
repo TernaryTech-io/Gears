@@ -6,8 +6,8 @@ namespace Ternary.Gears.Workspaces;
 
 /// <summary>
 /// Work on an environment's database beyond what saves and promotions do: recreating it, empty,
-/// with the schema of the commit the environment is on; and writing an uploaded data source file
-/// into it.
+/// with the schema of the commit the environment is on (its file store's files are kept); and
+/// uploading a data source's file into it.
 /// </summary>
 public sealed class DatabaseService(
     ProjectWorkspace workspace,
@@ -15,46 +15,20 @@ public sealed class DatabaseService(
     BuildQueue queue,
     AppHostManager apps,
     LicenseService licenses,
-    DataSourceFiles files)
+    DataSourceFiles files,
+    Files.ProjectFiles stored)
 {
     /// <summary>
-    /// Keeps <paramref name="content"/> as the data source's file in the environment. When the data
-    /// source is saved there and the database is configured, a run writes it into the Project
-    /// Database straight away; otherwise it waits for the save (Development) or promotion that
-    /// brings the data source there.
+    /// Uploads <paramref name="content"/> as the data source's file in the environment: straight
+    /// into its Project Database file store, whether or not the data source is saved there yet.
+    /// No run is needed, so the run is always <see langword="null"/>.
     /// </summary>
-    /// <exception cref="GearsException">The file isn't acceptable, or a build is running.</exception>
-    public async Task<(DataSourceFileInfo File, BuildRun? Run)> UploadFileAsync(GearsProject project, GearsUser user, EnvironmentSlug slug,
+    /// <exception cref="GearsException">The file isn't acceptable, or the file store couldn't be written.</exception>
+    public Task<(DataSourceFileInfo File, BuildRun? Run)> UploadFileAsync(GearsProject project, GearsUser user, EnvironmentSlug slug,
         string source, string fileName, byte[] content, CancellationToken token = default)
     {
         licenses.EnsureWritable();
-        var info = environments.Info(project, slug);
-        var stored = files.Store(project, user, slug, source, fileName, content);
-        var connection = environments.ConnectionString(project, slug);
-        var commit = slug.IsDevelopment ? workspace.Exists(project) ? await workspace.HeadAsync(project, token) : null : info.AppliedCommit;
-        if (connection is null || commit is null)
-            return (stored, null);
-        var saved = slug.IsDevelopment ? workspace.ReadDataSources(project) : await workspace.ReadDataSourcesAtAsync(project, commit, token);
-        if (!saved.Any(s => s.Name == stored.Source))
-            return (stored, null);
-
-        var projectLock = await queue.LockAsync(project);
-        try
-        {
-            return (stored, queue.Start(project, user, $"Write {stored.FileName} to the {info.Name} database", projectLock, async context =>
-            {
-                var (folder, built) = await PrepareAsync(project, user, slug, info, context);
-                if (folder is null)
-                    return new BuildOutcome(BuildStatus.Failed);
-                var written = await files.WriteAsync(project, slug, folder, connection, context);
-                return new BuildOutcome(written ? BuildStatus.Succeeded : BuildStatus.Failed, built);
-            }));
-        }
-        catch
-        {
-            projectLock.Dispose();
-            throw;
-        }
+        return Task.FromResult<(DataSourceFileInfo, BuildRun?)>((files.Store(project, user, slug, source, fileName, content), null));
     }
 
     /// <summary>
@@ -95,6 +69,25 @@ public sealed class DatabaseService(
 
         // The app runs from its own copy, so builds don't disturb it; its connections would.
         apps.Pause(project, slug, "Stopped while the database is recreated.");
+        // The file store goes with the database: its files are kept aside, and written back after.
+        var keptFolder = Path.Combine(Path.GetTempPath(), "gears-recreate", Guid.NewGuid().ToString("N"));
+        var kept = stored.Keep(project, slug, keptFolder);
+        if (kept.Count > 0)
+            context.Log($"Keeping the {kept.Count} files in the {info.Name} file store aside.");
+        var outcome = await RecreateAsync(project, slug, info, folder, commit, connection, kept, context);
+        if (outcome.Status == BuildStatus.Succeeded || kept.Count == 0)
+        {
+            if (Directory.Exists(keptFolder))
+                Directory.Delete(keptFolder, recursive: true);
+        }
+        else
+            context.Log($"  The kept files are still in {keptFolder}.");
+        return outcome;
+    }
+
+    private async Task<BuildOutcome> RecreateAsync(GearsProject project, EnvironmentSlug slug, EnvironmentInfo info, string folder, string commit,
+        string connection, IReadOnlyList<(Ternary.Data.FileRecord Record, string Path)> kept, BuildContext context)
+    {
         context.Log($"Recreating the {info.Name} database.");
         var (result, steps) = await workspace.DatabaseInAsync(project, folder, "recreate", connection, context.Log, context.Token);
         foreach (var step in steps.Where(s => s.Succeeded && s.Message is not null))
@@ -116,12 +109,24 @@ public sealed class DatabaseService(
             if (written is { Succeeded: false })
                 context.Log("  The datasets' values couldn't all be written.");
         }
-        // The data sources' files went with the database: Gears has their copies.
-        await files.WriteAsync(project, slug, folder, connection, context, all: true);
+        stored.Forget(project, slug);
+        var status = BuildStatus.Succeeded;
+        if (kept.Count > 0)
+        {
+            try
+            {
+                context.Log($"  Wrote back {stored.PutBack(project, slug, kept)} files to the file store.");
+            }
+            catch (Exception e)
+            {
+                context.Log($"  The files couldn't all be written back: {e.GetBaseException().Message}");
+                status = BuildStatus.Warning;
+            }
+        }
         // Starts the app again when it was running.
         environments.MarkApplied(project, slug, commit);
         context.Log($"  The {info.Name} database is empty, on {commit[..Math.Min(7, commit.Length)]}.");
-        return new BuildOutcome(BuildStatus.Succeeded, commit);
+        return new BuildOutcome(status, commit);
     }
 
     /// <summary>

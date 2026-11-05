@@ -12,6 +12,8 @@ import {
 import CodePanel from '../components/CodePanel.vue'
 import DatabasePanel from '../components/DatabasePanel.vue'
 import DataSourcesPanel from '../components/DataSourcesPanel.vue'
+import FileStoragePanel from '../components/FileStoragePanel.vue'
+import FilesPanel from '../components/FilesPanel.vue'
 import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
 import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
@@ -44,6 +46,7 @@ const adding = ref({ userId: undefined as string | undefined, role: 'Viewer' as 
 
 const isOwner = computed(() => project.value?.role === 'Owner')
 const isBuilder = computed(() => ['Owner', 'Builder', 'Developer'].includes(project.value?.role ?? ''))
+const isEditor = computed(() => isBuilder.value || project.value?.role === 'Editor')
 // "Launch" opens the selected environment's Application in a new tab (for now, the Studio's preview
 // of it).
 const launchHref = computed(() => router.resolve({ name: 'app', params: { id: props.id, environment: session.environment.toLowerCase() } }).href)
@@ -130,6 +133,10 @@ async function destroy() {
       <ThemeDesigner v-else-if="current.id === 'theme'" :key="`theme-${id}`" :project="project" />
 
       <DataSourcesPanel v-else-if="current.id === 'sources'" :key="`sources-${id}`" :project-id="id" :can-edit="isBuilder" />
+
+      <FileStoragePanel v-else-if="current.id === 'storage'" :key="`storage-${id}`" :project-id="id" />
+
+      <FilesPanel v-else-if="current.id === 'files'" :key="`files-${id}`" :project-id="id" :can-edit="isEditor" :can-purge="isBuilder" />
 
       <PlannedSection v-else-if="current.planned" :section="current" />
 

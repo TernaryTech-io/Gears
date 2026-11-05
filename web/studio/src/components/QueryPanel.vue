@@ -37,10 +37,15 @@ const dataSourceItems = computed(() => [
   ...(document.value?.dataSources ?? []).map(s => ({ value: s.name, label: s.name, description: kindLabels[s.kind], icon: 'file-spreadsheet' }))
 ])
 const externalSource = computed(() => document.value?.dataSources.find(s => s.name === dataSource.value))
-const externalModel = computed(() => document.value?.models.find(m => m.source === dataSource.value) ?? null)
-/** The builder's load of the external data source's file, when there is one. */
-const load = ref<DataSourceLoad | null>(null)
-const stale = computed(() => load.value ? staleReasons(load.value, externalSource.value, externalModel.value, environmentName(environment.value)) : [])
+/** The external data source's models: a CSV file's one, or a workbook's, a sheet each. Its load reads them all. */
+const externalModels = computed(() => document.value?.models.filter(m => m.source === dataSource.value) ?? [])
+/** The builder's load of the external data source's file, a model each, when there is one. */
+const loads = ref<DataSourceLoad[]>([])
+/** The load of the model queried. */
+const load = computed(() => loads.value.find(l => l.model === sourceName.value) ?? loads.value[0] ?? null)
+const stale = computed(() => load.value
+  ? staleReasons(load.value, externalSource.value, externalModels.value.find(m => m.name === load.value!.model) ?? null, environmentName(environment.value))
+  : [])
 const loadFirst = ref(1000)
 const loading = ref(false)
 
@@ -116,12 +121,15 @@ async function loadSchema() {
     const previous = sourceName.value
     if (external.value) {
       const name = dataSource.value
-      load.value = (await api.dataSourceLoads(props.projectId, environment.value)).find(l => l.source === name) ?? null
-      schema.value = load.value
-        ? { provider: 'SqlLite', dialect: 'Memory', language: 'sql', canWrite: false, sources: [await api.dataSourceSchema(props.projectId, environment.value, name)] }
+      loads.value = (await api.dataSourceLoads(props.projectId, environment.value)).filter(l => l.source === name)
+      schema.value = loads.value.length
+        ? {
+            provider: 'SqlLite', dialect: 'Memory', language: 'sql', canWrite: false,
+            sources: await Promise.all(loads.value.map(l => api.dataSourceSchema(props.projectId, environment.value, name, l.model)))
+          }
         : null
     } else {
-      load.value = null
+      loads.value = []
       schema.value = await api.querySchema(props.projectId, environment.value)
     }
     if (!schema.value) return
@@ -147,13 +155,13 @@ watch(dataSource, () => {
   loadSchema()
 })
 
-/** Loads the external data source's file (the first rows, or all of them), typed by the draft's model. */
+/** Loads the external data source's file (the first rows, or all of them), typed by the draft's models. */
 async function loadFile(all: boolean) {
-  if (!externalSource.value || !externalModel.value) return
+  if (!externalSource.value || !externalModels.value.length) return
   loading.value = true
   error.value = ''
   try {
-    await api.loadDataSource(props.projectId, environment.value, externalSource.value, externalModel.value, all ? null : Math.max(1, loadFirst.value || 1))
+    await api.loadDataSource(props.projectId, environment.value, externalSource.value, externalModels.value, all ? null : Math.max(1, loadFirst.value || 1))
     result.value = null
     await loadSchema()
   } catch (e) {
@@ -427,8 +435,8 @@ function addSort() {
     <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0 flex-shrink-0" @close="error = ''" />
     <template v-if="external">
       <TEmpty v-if="!load" icon="database-import" :title="`Load ${dataSource} to query it`" class="m-auto"
-        :description="`Queries on ${dataSource} run in memory, on your own load of ${environmentName(environment)}'s file, typed by its model as you have it now.`">
-        <div v-if="externalModel" class="d-flex flex-wrap justify-content-center align-items-center gap-2">
+        :description="`Queries on ${dataSource} run in memory, on your own load of ${environmentName(environment)}'s file, typed by its ${externalModels.length > 1 ? 'models' : 'model'} as you have ${externalModels.length > 1 ? 'them' : 'it'} now.`">
+        <div v-if="externalModels.length" class="d-flex flex-wrap justify-content-center align-items-center gap-2">
           <TInputNumber v-model="loadFirst" :min="1" :step="1000" size="sm" style="width: 9rem" aria-label="Rows to load" />
           <TButton icon="database-import" :label="`Load the first ${(loadFirst || 1).toLocaleString()} rows`" :loading="loading" @click="loadFile(false)" />
           <TButton color="neutral" variant="outline" label="Load every row" :disabled="loading" @click="loadFile(true)" />
@@ -437,7 +445,7 @@ function addSort() {
       </TEmpty>
       <div v-else class="d-flex flex-wrap align-items-center gap-2 small flex-shrink-0">
         <TBadge color="neutral" icon="database" :label="`${load.rows.toLocaleString()} rows loaded`" />
-        <span class="text-secondary">{{ load.complete ? 'The whole file.' : `The first ${load.take?.toLocaleString()} rows only: totals and counts cover just those.` }}</span>
+        <span class="text-secondary">{{ load.complete ? `The whole ${load.sheet ? `sheet ${load.sheet}` : 'file'}.` : `The first ${load.take?.toLocaleString()} rows only: totals and counts cover just those.` }}</span>
         <TBadge v-if="stale.length" color="warning" icon="refresh-alert" label="Out of date" :title="stale.join(' ')" />
         <TButton size="xs" color="neutral" variant="ghost" icon="refresh" label="Reload" :loading="loading" @click="loadFile(load.take === null)" />
         <TButton size="xs" color="neutral" variant="ghost" icon="table" label="Manage" :to="{ path: `/projects/${projectId}/sources`, query: { data: dataSource } }" />

@@ -8,7 +8,8 @@
 // (which builds and commits). With `mode="datasets"` it's the Datasets section instead: the datasets
 // in the panel and the selected one's settings, on the same draft, saved the same way. A Data
 // Source select above "New model" picks whose models are listed: the Project Database's, or an
-// external data source's (a CSV file has one model, with values only: no relations or datasets).
+// external data source's (a CSV file has one model, a workbook a model per sheet; values only: no
+// relations or datasets).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createReusableTemplate, useLocalStorage } from '@vueuse/core'
@@ -26,7 +27,7 @@ import {
   applyKind, arrayTypes, dateTypes, defaultTextLength, kindItems, kindOf, numberTypes, textFormats,
   type PropertyKind, type ValueKind
 } from '../propertyKinds'
-import { kindLabels, projectDatabase, sourceInterface } from '../dataSources'
+import { draftModel, kindLabels, projectDatabase, sourceColumns, sourceInterface } from '../dataSources'
 import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type Draft } from '../modelDraft'
 import BuildLog from './BuildLog.vue'
 import DatasetEditor from './DatasetEditor.vue'
@@ -95,8 +96,16 @@ const sourceItems = computed(() => [
 ])
 /** The models in the selected data source, with their positions in the document. */
 const sourceModels = computed(() => doc.value.models.map((m, index) => ({ m, index })).filter(({ m }) => (m.source ?? '') === source.value))
-/** A file data source holds one record type, so it has one model. */
-const canAddModel = computed(() => canEdit.value && !(selectedSource.value && sourceModels.value.length))
+/** A workbook's sheets no model reads yet: "New model" drafts the first. */
+const freeSheets = computed(() => selectedSource.value?.kind === 'Xlsx'
+  ? (selectedSource.value.sheets ?? []).filter(s => !sourceModels.value.some(({ m }) => m.sheet === s.name))
+  : [])
+/** A CSV file holds one record type, so it has one model; a workbook has one per sheet. */
+const canAddModel = computed(() => canEdit.value && !(selectedSource.value && (selectedSource.value.kind === 'Xlsx'
+  ? !freeSheets.value.length
+  : sourceModels.value.length)))
+const addModelTitle = computed(() => !selectedSource.value || canAddModel.value ? undefined
+  : selectedSource.value.kind === 'Xlsx' ? 'Every sheet of the workbook has a model.' : 'A CSV file has one model.')
 watch(source, () => {
   modelSearch.value = ''
   select(sourceModels.value[0]?.index ?? null)
@@ -226,6 +235,13 @@ function uniqueName(base: string, taken: string[]) {
 function addModel() {
   modelSearch.value = ''
   if (!canAddModel.value) return
+  // A workbook's next model reads the first sheet no model reads yet, drafted from its columns.
+  const sheet = freeSheets.value[0]
+  if (selectedSource.value && sheet) {
+    doc.value.models.push(draftModel(selectedSource.value, uniqueName(toIdentifier(sheet.name) || 'Sheet', allModels.value), newProperty, sheet))
+    select(doc.value.models.length - 1)
+    return
+  }
   doc.value.models.push({ name: uniqueName('NewModel', allModels.value), originalName: null, description: null, storedName: null,
     ...(source.value ? { source: source.value } : {}), properties: [], relations: [] })
   select(doc.value.models.length - 1)
@@ -354,7 +370,7 @@ const jsonColumn = computed(() => ({ PgSql: 'jsonb', MySql: 'json' } as Record<s
 function nameProblem(name: string) { return identifierProblem(name) }
 /** A file data source's column, by position, with its header: `column 2 (Last_name)`. */
 function columnLabel(p: PropertyModel) {
-  const header = selectedSource.value?.columns[p.column ?? -1]
+  const header = sourceColumns(selectedSource.value, record.value)[p.column ?? -1]
   return `column ${p.column}${header && selectedSource.value?.csv?.headerMode !== 'HeaderAbsent' ? ` (${header})` : ''}`
 }
 function nameHelp(kind: 'model' | 'member', storedName: string | null, p?: PropertyModel) {
@@ -697,17 +713,24 @@ const slideoverOpen = computed({
             @update:model-value="pickSource" />
         </div>
         <TButton block size="sm" :disabled="!canAddModel" :color="sourceModels.length ? 'neutral' : 'primary'" icon="plus" label="New model"
-          :title="selectedSource && sourceModels.length ? 'A file data source has one model.' : undefined" @click="addModel" />
+          :title="addModelTitle" @click="addModel" />
         <TInput v-if="sourceModels.length > 1" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
       </div>
     </template>
     <template v-if="mode === 'models'" #panel>
-      <p v-if="!sourceModels.length && selectedSource" class="p-3 small text-secondary mb-0">No model yet. Add the one model this file holds.</p>
+      <p v-if="!sourceModels.length && selectedSource" class="p-3 small text-secondary mb-0">
+        No model yet. {{ selectedSource.kind === 'Xlsx' ? 'Add a model for a sheet of the workbook.' : 'Add the one model this file holds.' }}
+      </p>
       <p v-else-if="!sourceModels.length" class="p-3 small text-secondary mb-0">No models yet. A model is one kind of record, such as Product or Ticket.</p>
       <p v-else-if="!modelItems.length" class="p-3 small text-secondary mb-0">No models match.</p>
       <TPanelList v-else :model-value="sel.m ?? undefined" :items="modelItems" @update:model-value="m => m !== undefined && select(m)" />
       <p v-if="selectedSource" class="px-3 pb-3 small text-secondary mb-0">
-        Its model implements <code>{{ sourceInterface(selectedSource.name) }}</code> and reads {{ selectedSource.fileName ?? 'its file' }}, read-only.
+        <template v-if="selectedSource.kind === 'Xlsx'">
+          Its models implement <code>{{ sourceInterface(selectedSource.name) }}</code> and each read a sheet of {{ selectedSource.fileName ?? 'its workbook' }}, read-only.
+        </template>
+        <template v-else>
+          Its model implements <code>{{ sourceInterface(selectedSource.name) }}</code> and reads {{ selectedSource.fileName ?? 'its file' }}, read-only.
+        </template>
         Each property reads its column by position, so properties can be renamed freely.
       </p>
       <p v-else-if="doc.interface" class="px-3 pb-3 small text-secondary mb-0">
@@ -896,8 +919,8 @@ const slideoverOpen = computed({
 
         <div v-else-if="record" class="d-flex flex-column" style="min-height: 100%">
           <div class="model-head">
-            <TFormField label="Model name" :error="issue(`${modelPath}.name`) ?? nameProblem(record.name) ?? undefined"
-              :description="nameHelp('model', record.storedName)">
+            <TFormField label="Model name" :error="issue(`${modelPath}.name`) ?? issue(`${modelPath}.sheet`) ?? nameProblem(record.name) ?? undefined"
+              :description="record.sheet ? `Reads the sheet ${record.sheet}.` : nameHelp('model', record.storedName)">
               <TInput v-model="record.name" :disabled="!canEdit" @focus="noteName(record.name)" @blur="renameModel(record!, record!.name)" />
             </TFormField>
             <TFormField label="Description">

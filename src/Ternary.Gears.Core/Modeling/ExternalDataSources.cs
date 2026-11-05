@@ -6,18 +6,22 @@ using Ternary.Data;
 namespace Ternary.Gears.Modeling;
 
 /// <summary>
-/// An external data source as <c>.gears/datasources.json</c> keeps it: its definition and its one
-/// model. The file itself isn't in git: each environment uploads its own into its Project Database.
+/// An external data source as <c>.gears/datasources.json</c> keeps it: its definition and its
+/// models (a CSV file's one, or a model per sheet of a workbook). The file itself isn't in git:
+/// each environment uploads its own into its Project Database.
 /// </summary>
 /// <param name="Name">Its name ("Customer List").</param>
 /// <param name="Description">What the data is.</param>
 /// <param name="Kind">What kind of file it is.</param>
 /// <param name="Csv">How a CSV file is read.</param>
 /// <param name="FileName">The file it was made from.</param>
-/// <param name="Model">Its model: properties reading columns by position.</param>
-/// <param name="Columns">The file's columns when it was made.</param>
+/// <param name="Model">A CSV file's model: properties reading columns by position.</param>
+/// <param name="Columns">A CSV file's columns when it was made.</param>
+/// <param name="Xlsx">How a workbook is read.</param>
+/// <param name="Sheets">A workbook's sheets when it was made, with their columns.</param>
+/// <param name="Models">A workbook's models, each reading its sheet's columns by position.</param>
 public sealed record DataSourceOptions(string Name, string? Description, DataSourceKind Kind, CsvSettings? Csv, string? FileName, RecordModel? Model,
-    IReadOnlyList<string>? Columns = null);
+    IReadOnlyList<string>? Columns = null, XlsxSettings? Xlsx = null, IReadOnlyList<DataSourceSheet>? Sheets = null, IReadOnlyList<RecordModel>? Models = null);
 
 /// <summary>
 /// External data sources in a model document. Their models sit among the document's models (each
@@ -34,6 +38,9 @@ public static partial class ExternalDataSources
 {
     /// <summary>The options file, beside the spec.</summary>
     public const string Path = ".gears/datasources.json";
+
+    /// <summary>The most characters in a sheet's name, as Excel allows.</summary>
+    public const int MaxSheetName = 31;
 
     /// <summary>The types a file data source's properties can have: values only.</summary>
     public static readonly IReadOnlySet<PropertyType> ValueTypes = new HashSet<PropertyType>
@@ -57,17 +64,19 @@ public static partial class ExternalDataSources
             document.DataSources.Add(new DataSourceModel
             {
                 Name = option.Name, OriginalName = option.Name, Description = option.Description, Kind = option.Kind,
-                Csv = option.Csv, FileName = option.FileName, Columns = [.. option.Columns ?? []]
+                Csv = option.Csv, FileName = option.FileName, Columns = [.. option.Columns ?? []], Xlsx = option.Xlsx,
+                Sheets = [.. (option.Sheets ?? []).Select(s => new DataSourceSheet { Name = s.Name, Columns = [.. s.Columns] })]
             });
-            if (option.Model is not { } stored)
-                continue;
-            var model = Copy(stored);
-            model.Source = option.Name;
-            model.OriginalName = model.Name;
-            model.Interface = InterfaceName(option.Name);
-            foreach (var property in model.Properties)
-                property.OriginalName = property.Name;
-            document.Models.Add(model);
+            foreach (var stored in (option.Model is { } one ? [one] : option.Models ?? []))
+            {
+                var model = Copy(stored);
+                model.Source = option.Name;
+                model.OriginalName = model.Name;
+                model.Interface = InterfaceName(option.Name);
+                foreach (var property in model.Properties)
+                    property.OriginalName = property.Name;
+                document.Models.Add(model);
+            }
         }
         return document;
     }
@@ -96,24 +105,32 @@ public static partial class ExternalDataSources
     [GeneratedRegex(@"^models\[(\d+)\]")]
     private static partial Regex ModelPath();
 
-    /// <summary>The options file's entries for <paramref name="document"/>'s data sources, each with its model as read back.</summary>
+    /// <summary>The options file's entries for <paramref name="document"/>'s data sources, each with its models as read back.</summary>
     public static List<DataSourceOptions> Options(ModelDocument document)
         => [.. document.DataSources.Select(source =>
         {
-            RecordModel? model = null;
-            if (document.Models.FirstOrDefault(m => m.Source == source.Name) is { } found)
+            var models = document.Models.Where(m => m.Source == source.Name).Select(found =>
             {
-                model = Copy(found);
+                var model = Copy(found);
                 model.Source = null;
                 model.OriginalName = null;
                 model.Interface = null;
                 model.StoredName = null;
                 model.Relations = [];
+                if (source.Kind != DataSourceKind.Xlsx)
+                    model.Sheet = null;
                 foreach (var property in model.Properties)
                     property.OriginalName = null;
-            }
-            return new DataSourceOptions(source.Name.Trim(), Blank(source.Description), source.Kind, source.Kind == DataSourceKind.Csv ? source.Csv ?? new() : null,
-                Blank(source.FileName), model, source.Columns.Count == 0 ? null : source.Columns);
+                return model;
+            }).ToList();
+            var options = new DataSourceOptions(source.Name.Trim(), Blank(source.Description), source.Kind, null, Blank(source.FileName), null);
+            return source.Kind == DataSourceKind.Xlsx
+                ? options with
+                {
+                    Xlsx = source.Xlsx ?? new(), Models = models,
+                    Sheets = source.Sheets.Count == 0 ? null : [.. source.Sheets.Select(s => new DataSourceSheet { Name = s.Name, Columns = [.. s.Columns] })]
+                }
+                : options with { Csv = source.Csv ?? new(), Model = models.FirstOrDefault(), Columns = source.Columns.Count == 0 ? null : source.Columns };
         })];
 
     /// <summary>Whether two sets of options are the same.</summary>
@@ -122,7 +139,8 @@ public static partial class ExternalDataSources
 
     /// <summary>
     /// Checks the data sources and their models: names unique (and not those of models or
-    /// datasets), one model each with values only, columns read once each.
+    /// datasets), values only, columns read once each; a CSV file has one model, and a workbook's
+    /// models each read a sheet of their own.
     /// </summary>
     public static void Validate(ModelDocument document, HashSet<string> otherNames, List<ModelIssue> issues)
     {
@@ -143,16 +161,16 @@ public static partial class ExternalDataSources
                 issues.Add(new ModelIssue($"{path}.name", $"{name} can't be made into an interface name: use letters and digits."));
             else if (!interfaces.Add(InterfaceName(name)))
                 issues.Add(new ModelIssue($"{path}.name", $"{name}'s interface, {InterfaceName(name)}, is the project's own or another data source's."));
-            if (source.Kind != DataSourceKind.Csv)
-                issues.Add(new ModelIssue($"{path}.kind", $"{name}: only CSV data sources can be made so far."));
-            if (source.Csv is { } csv)
+            if (source.Kind == DataSourceKind.Csv && source.Csv is { } csv)
             {
                 if (csv.RowsToSkip < 0)
                     issues.Add(new ModelIssue($"{path}.csv.rowsToSkip", $"{name}: rows to skip can't be negative."));
                 if (csv.Separator is { Length: > 1 })
                     issues.Add(new ModelIssue($"{path}.csv.separator", $"{name}: the separator is one character."));
             }
-            if (document.Models.Count(m => m.Source == source.Name) > 1)
+            if (source.Kind == DataSourceKind.Xlsx && source.Xlsx is { HeaderRow: < 1 })
+                issues.Add(new ModelIssue($"{path}.xlsx.headerRow", $"{name}: the header row is 1 or more."));
+            if (source.Kind == DataSourceKind.Csv && document.Models.Count(m => m.Source == source.Name) > 1)
                 issues.Add(new ModelIssue($"{path}.name", $"{name} holds one record type, so it has one model."));
         }
 
@@ -170,6 +188,16 @@ public static partial class ExternalDataSources
                 issues.Add(new ModelIssue($"{path}.name", $"There's another model or dataset named {model.Name}."));
             if (model.Relations.Count > 0)
                 issues.Add(new ModelIssue($"{path}.relations[0].name", $"{model.Name} reads a file: it can't have relations."));
+            if (document.DataSources.FirstOrDefault(s => s.Name == model.Source) is { Kind: DataSourceKind.Xlsx })
+            {
+                var sheet = model.Sheet?.Trim() ?? string.Empty;
+                if (sheet.Length == 0)
+                    issues.Add(new ModelIssue($"{path}.sheet", $"{model.Name}: choose the sheet it reads."));
+                else if (sheet.Length > MaxSheetName || sheet.IndexOfAny(SheetNameCharacters) >= 0)
+                    issues.Add(new ModelIssue($"{path}.sheet", $"{model.Name}: {sheet} isn't a sheet name Excel allows."));
+                else if (document.Models.Count(o => o.Source == model.Source && string.Equals(o.Sheet?.Trim(), sheet, StringComparison.OrdinalIgnoreCase)) > 1)
+                    issues.Add(new ModelIssue($"{path}.sheet", $"{model.Name}: another model reads the sheet {sheet}."));
+            }
             HashSet<string> properties = new(StringComparer.Ordinal);
             HashSet<int> columns = [];
             for (var p = 0; p < model.Properties.Count; p++)
@@ -199,14 +227,23 @@ public static partial class ExternalDataSources
             var original = after.DataSources.FirstOrDefault(s => s.Name == source.Name)?.OriginalName;
             var old = before.FirstOrDefault(b => b.Name == (original ?? source.Name));
             if (old is null)
-                yield return new ModelChange(ChangeRisk.Safe, source.Name,
-                    $"New {source.Kind} data source{(source.Model is { } m ? $", read as {m.Name} ({m.Properties.Count} columns)" : "")}.");
+                yield return new ModelChange(ChangeRisk.Safe, source.Name, $"New {source.Kind} data source{Read(source)}.");
             else if (!Same([old with { Name = source.Name }], [source]))
                 yield return new ModelChange(ChangeRisk.Safe, source.Name, old.Name != source.Name ? $"Renamed from {old.Name}." : "Changed its settings or model.");
         }
         foreach (var old in before.Where(b => !after.DataSources.Any(s => (s.OriginalName ?? s.Name) == b.Name)))
             yield return new ModelChange(ChangeRisk.Safe, old.Name, "Removed. Its files stay in each environment's Project Database.");
     }
+
+    private static readonly char[] SheetNameCharacters = [':', '\\', '/', '?', '*', '[', ']'];
+
+    private static string Read(DataSourceOptions source)
+        => (source.Model is { } one ? [one] : source.Models ?? []) switch
+        {
+            [] => string.Empty,
+            [var m] => $", read as {m.Name} ({m.Properties.Count} columns)",
+            var models => $", read as {string.Join(", ", models.Select(m => m.Name))}"
+        };
 
     private static RecordModel Copy(RecordModel model) => JsonSerializer.Deserialize<RecordModel>(JsonSerializer.Serialize(model, Json), Json)!;
 

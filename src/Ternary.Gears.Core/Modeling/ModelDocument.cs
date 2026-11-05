@@ -37,8 +37,9 @@ public sealed class ModelDocument
     public List<DatasetModel> Datasets { get; set; } = [];
 
     /// <summary>
-    /// The external data sources: files (CSV for now) the project's app reads as data. Each has one
-    /// model in <see cref="Models"/> (its <see cref="RecordModel.Source"/>); they're kept in
+    /// The external data sources: files (CSV and XLSX) the project's app reads as data. A CSV file has
+    /// one model in <see cref="Models"/> (its <see cref="RecordModel.Source"/>), a workbook one per
+    /// sheet; they're kept in
     /// <c>.gears/datasources.json</c>, and each environment's file in its Project Database.
     /// </summary>
     public List<DataSourceModel> DataSources { get; set; } = [];
@@ -67,6 +68,29 @@ public sealed class DataSourceModel
 
     /// <summary>The file's columns when it was made, in order: the headers, or <c>Header0</c>, <c>Header1</c>, ….</summary>
     public List<string> Columns { get; set; } = [];
+
+    /// <summary>How an XLSX workbook is read; set for <see cref="DataSourceKind.Xlsx"/>.</summary>
+    public XlsxSettings? Xlsx { get; set; }
+
+    /// <summary>An XLSX workbook's sheets when it was made, with their columns: each model reads one (<see cref="RecordModel.Sheet"/>).</summary>
+    public List<DataSourceSheet> Sheets { get; set; } = [];
+}
+
+/// <summary>A workbook's sheet when its data source was made: its name and columns, in order.</summary>
+public sealed class DataSourceSheet
+{
+    /// <summary>The sheet's name.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Its headers by position; a blank header is its column's letter.</summary>
+    public List<string> Columns { get; set; } = [];
+}
+
+/// <summary>How an XLSX workbook is read, as the Spreadsheet provider reads it.</summary>
+public sealed class XlsxSettings
+{
+    /// <summary>The 1-based header row of sheets without an Excel Table (a table uses its own); rows above it are skipped.</summary>
+    public int HeaderRow { get; set; } = 1;
 }
 
 /// <summary>The kinds of external data source.</summary>
@@ -75,7 +99,7 @@ public enum DataSourceKind
 {
     /// <summary>A CSV file: one model, a row per record.</summary>
     Csv,
-    /// <summary>An Excel workbook: a sheet per model (not built yet).</summary>
+    /// <summary>An Excel workbook: a sheet per model.</summary>
     Xlsx
 }
 
@@ -226,6 +250,9 @@ public sealed class RecordModel
 
     /// <summary>The external data source it reads (<see cref="DataSourceModel.Name"/>); <see langword="null"/> for the Project Database.</summary>
     public string? Source { get; set; }
+
+    /// <summary>For an XLSX data source's model: the sheet it reads (the generated <c>[DbTable]</c>).</summary>
+    public string? Sheet { get; set; }
 
     /// <summary>The scalar and array properties.</summary>
     public List<PropertyModel> Properties { get; set; } = [];

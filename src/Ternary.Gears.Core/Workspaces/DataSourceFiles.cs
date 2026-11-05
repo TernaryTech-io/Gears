@@ -1,136 +1,70 @@
 using Microsoft.Extensions.Options;
 using Ternary.Data;
+using Ternary.Gears.Files;
 using Ternary.Gears.Records;
 
 namespace Ternary.Gears.Workspaces;
-
-/// <summary>A file for <c>gears-db files</c> to write: the data source, its file's name, and where Gears keeps the copy.</summary>
-public sealed record DataSourceFileEntry(string Source, string FileName, string Path);
 
 /// <summary>An environment's file for a data source, as the Studio lists it.</summary>
 /// <param name="Source">The data source.</param>
 /// <param name="FileName">The file's name, as uploaded.</param>
 /// <param name="Size">Its size in bytes.</param>
-/// <param name="UploadedAt">When it was uploaded.</param>
-/// <param name="Written">When it was written into the Project Database; <see langword="null"/> while it waits.</param>
-public sealed record DataSourceFileInfo(string Source, string FileName, long Size, DateTime UploadedAt, DateTime? Written);
+/// <param name="UploadedAt">When it was uploaded (UTC).</param>
+/// <param name="Id">The file's id in the file store.</param>
+public sealed record DataSourceFileInfo(string Source, string FileName, long Size, DateTime UploadedAt, string Id);
 
 /// <summary>
-/// External data sources' files, per environment. An upload is kept by Gears (under
-/// <see cref="WorkspaceOptions.FilesPath"/>) and recorded; it's written into the environment's
-/// Project Database file store by its app (<see cref="WriteAsync"/>) once the data source is saved
-/// there: after a save (Development), a promotion, a recreate, or a run of its own
-/// (<see cref="DatabaseService.UploadFileAsync"/>). A newer upload replaces the older one.
+/// External data sources' files, per environment, kept in the environment's Project Database file
+/// store (<see cref="ProjectFiles"/>) and marked with the data source's name
+/// (<see cref="ProjectFiles.DataSourceMetadata"/>). An upload is written straight away, whether or
+/// not the data source is saved there yet. A newer upload replaces the older one, which is deleted
+/// (hidden, until it's purged).
 /// </summary>
-public sealed class DataSourceFiles(ProjectWorkspace workspace, IOptions<WorkspaceOptions> options, IDataSourceProvider<IGearsRecord, Key> db)
+/// <remarks>
+/// Before 2026-11-04 Gears kept its own copy of each file (under
+/// <see cref="WorkspaceOptions.FilesPath"/>, recorded as <see cref="GearsDataSourceFile"/>) and the
+/// app wrote it into the file store. A copy left over is moved into the file store the first time
+/// the environment's files are read, unless the store already has a file for that data source.
+/// </remarks>
+public sealed class DataSourceFiles(ProjectFiles files, IOptions<WorkspaceOptions> options, IDataSourceProvider<IGearsRecord, Key> db)
 {
     /// <summary>The largest file accepted.</summary>
-    public const long MaxBytes = 100L * 1024 * 1024;
+    public const long MaxBytes = ProjectFiles.MaxBytes;
 
-    /// <summary>The environment's files, by data source.</summary>
+    /// <summary>The environment's files, by data source. Empty while its file store can't be read.</summary>
     public IReadOnlyList<DataSourceFileInfo> List(GearsProject project, EnvironmentSlug slug)
-        => [.. Records(project, slug).OrderBy(r => r.Source).Select(r => new DataSourceFileInfo(r.Source, r.FileName, r.Size, r.UploadedAt, r.WrittenAt))];
+        => [.. Current(project, slug).OrderBy(f => f.Source, StringComparer.Ordinal)];
 
-    /// <summary>The environment's file for <paramref name="source"/> and where Gears keeps it, or <see langword="null"/> when there's none.</summary>
-    public (DataSourceFileInfo Info, string Path)? Find(GearsProject project, EnvironmentSlug slug, string source)
+    /// <summary>The environment's file for <paramref name="source"/>, or <see langword="null"/> when there's none.</summary>
+    public DataSourceFileInfo? Find(GearsProject project, EnvironmentSlug slug, string source)
+        => Current(project, slug).FirstOrDefault(f => f.Source == source);
+
+    /// <summary>The file's content.</summary>
+    public Stream Open(GearsProject project, EnvironmentSlug slug, DataSourceFileInfo file)
     {
-        if (Records(project, slug).FirstOrDefault(r => r.Source == source) is not { } record)
-            return null;
-        var path = Path.Combine(Folder(project, slug, source), record.FileName);
-        return File.Exists(path)
-            ? (new DataSourceFileInfo(record.Source, record.FileName, record.Size, record.UploadedAt, record.WrittenAt), path)
-            : null;
+        var content = files.Download(project, slug, file.Id).Content;
+        content.Position = 0;
+        return content;
     }
 
-    /// <summary>Keeps <paramref name="content"/> as the data source's file in the environment, replacing any other; it waits to be written.</summary>
-    /// <exception cref="GearsException">The name or the file isn't acceptable (<see cref="GearsError.Validation"/>).</exception>
+    /// <summary>Uploads <paramref name="content"/> as the data source's file in the environment, deleting (hiding) the one it replaces.</summary>
+    /// <exception cref="GearsException">The name or the file isn't acceptable, or the file store couldn't be written.</exception>
     public DataSourceFileInfo Store(GearsProject project, GearsUser user, EnvironmentSlug slug, string source, string fileName, byte[] content)
     {
         source = source.Trim();
-        fileName = Path.GetFileName(fileName.Trim());
-        if (source.Length == 0 || source.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        if (source.Length == 0)
             throw new GearsException(GearsError.Validation, "Name the data source the file is for.");
-        if (fileName.Length == 0 || fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            throw new GearsException(GearsError.Validation, "The file needs a name.");
-        if (content.Length == 0)
-            throw new GearsException(GearsError.Validation, $"{fileName} is empty.");
-        if (content.Length > MaxBytes)
-            throw new GearsException(GearsError.Validation, $"{fileName} is larger than {MaxBytes / 1024 / 1024} MB.");
-
-        var folder = Folder(project, slug, source);
-        if (Directory.Exists(folder))
-            Directory.Delete(folder, recursive: true);
-        Directory.CreateDirectory(folder);
-        File.WriteAllBytes(Path.Combine(folder, fileName), content);
-
-        var record = Records(project, slug).FirstOrDefault(r => r.Source == source);
-        if (record is null)
-        {
-            record = new GearsDataSourceFile { ProjectId = project.Id, Environment = slug.Value, Source = source };
-            Fill(record);
-            record = db.Insert(record);
-        }
-        else
-        {
-            Fill(record);
-            db.Update(record);
-        }
-        return new DataSourceFileInfo(record.Source, record.FileName, record.Size, record.UploadedAt, record.WrittenAt);
-
-        void Fill(GearsDataSourceFile r)
-        {
-            r.FileName = fileName;
-            r.Size = content.Length;
-            r.UploadedBy = user.Id;
-            r.UploadedAt = DateTime.UtcNow;
-            r.WrittenAt = null;
-        }
+        var replaced = Current(project, slug, legacy: false).Where(f => f.Source == source).ToList();
+        var stored = files.Upload(project, user, slug, fileName, content, metadata: new Dictionary<string, string> { [ProjectFiles.DataSourceMetadata] = source });
+        foreach (var old in replaced)
+            files.Delete(project, user, slug, old.Id);
+        return new DataSourceFileInfo(source, stored.FileName, stored.Size, stored.UploadedAt ?? DateTime.UtcNow, stored.Id);
     }
 
-    /// <summary>
-    /// Writes the environment's files into its Project Database, through the app built in
-    /// <paramref name="folder"/>: those waiting, or all of them (after the database was recreated),
-    /// for the data sources saved there. Returns false when one couldn't be written.
-    /// </summary>
-    public async Task<bool> WriteAsync(GearsProject project, EnvironmentSlug slug, string folder, string connection, BuildContext context, bool all = false)
-    {
-        var saved = workspace.ReadDataSourcesIn(folder).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
-        var due = Records(project, slug).Where(r => (all || r.WrittenAt is null) && saved.Contains(r.Source)).ToList();
-        List<DataSourceFileEntry> entries = [];
-        foreach (var record in due)
-        {
-            var path = Path.Combine(Folder(project, slug, record.Source), record.FileName);
-            if (File.Exists(path))
-                entries.Add(new DataSourceFileEntry(record.Source, record.FileName, path));
-            else
-                context.Log($"  {record.Source}: Gears no longer has {record.FileName}; upload it again.");
-        }
-        if (entries.Count == 0)
-            return true;
-
-        context.Log("Writing the data sources' files.");
-        var (result, steps) = await workspace.WriteFilesAsync(project, folder, entries, connection, context.Log, context.Token);
-        foreach (var step in steps.Where(s => s.Succeeded))
-        {
-            context.Log($"  {step.Category}: {step.Message}");
-            if (due.FirstOrDefault(r => r.Source == step.Category) is { } record)
-            {
-                record.WrittenAt = DateTime.UtcNow;
-                db.Update(record);
-            }
-        }
-        if (result is { Succeeded: false })
-        {
-            context.Log("  Not every file could be written; upload it again once the problem above is fixed.");
-            return false;
-        }
-        return true;
-    }
-
-    /// <summary>Removes a deleted project's files.</summary>
+    /// <summary>Removes a deleted project's leftover copies (from before files went into the file store).</summary>
     public void DeleteAll(GearsProject project)
     {
-        var records = db.Find<GearsDataSourceFile>(q => q.ToList()).Where(r => r.ProjectId == project.Id).ToList();
+        var records = Legacy(project);
         if (records.Count > 0)
             db.Delete<GearsDataSourceFile>(records);
         var folder = Path.GetFullPath(Path.Combine(options.Value.FilesPath, project.Slug));
@@ -138,9 +72,45 @@ public sealed class DataSourceFiles(ProjectWorkspace workspace, IOptions<Workspa
             Directory.Delete(folder, recursive: true);
     }
 
-    private List<GearsDataSourceFile> Records(GearsProject project, EnvironmentSlug slug)
-        => [.. db.Find<GearsDataSourceFile>(q => q.ToList()).Where(r => r.ProjectId == project.Id && r.Environment == slug.Value)];
+    /// <summary>Each data source's newest file that isn't deleted.</summary>
+    private List<DataSourceFileInfo> Current(GearsProject project, EnvironmentSlug slug, bool legacy = true)
+    {
+        if (legacy)
+            MoveLegacy(project, slug);
+        var records = files.Read(project, slug, out _);
+        return [.. records.Where(r => !r.IsDeleted && r.Metadata.ContainsKey(ProjectFiles.DataSourceMetadata))
+            .GroupBy(r => r.Metadata[ProjectFiles.DataSourceMetadata])
+            .Select(g => g.OrderByDescending(r => r.UploadedAt).First())
+            .Select(r => new DataSourceFileInfo(r.Metadata[ProjectFiles.DataSourceMetadata], r.FileName, r.Size,
+                ProjectFiles.Utc(r.UploadedAt) ?? DateTime.MinValue, r.Id))];
+    }
 
-    private string Folder(GearsProject project, EnvironmentSlug slug, string source)
-        => Path.GetFullPath(Path.Combine(options.Value.FilesPath, project.Slug, slug.Value, source));
+    /// <summary>Moves the environment's leftover copies into its file store, once it can be written.</summary>
+    private void MoveLegacy(GearsProject project, EnvironmentSlug slug)
+    {
+        var records = Legacy(project).Where(r => r.Environment == slug.Value).ToList();
+        if (records.Count == 0)
+            return;
+        var stored = files.Read(project, slug, out var problem);
+        if (problem is not null)
+            return;
+        foreach (var record in records)
+        {
+            var folder = Path.GetFullPath(Path.Combine(options.Value.FilesPath, project.Slug, slug.Value, record.Source));
+            var path = Path.Combine(folder, record.FileName);
+            var present = stored.Any(f => !f.IsDeleted && f.Metadata.TryGetValue(ProjectFiles.DataSourceMetadata, out var s) && s == record.Source);
+            if (!present && File.Exists(path))
+            {
+                var user = db.Find<GearsUser>(q => q.ToList()).FirstOrDefault(u => u.Id == record.UploadedBy) ?? new GearsUser { Id = record.UploadedBy };
+                files.Upload(project, user, slug, record.FileName, File.ReadAllBytes(path),
+                    metadata: new Dictionary<string, string> { [ProjectFiles.DataSourceMetadata] = record.Source });
+            }
+            db.Delete(record);
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private List<GearsDataSourceFile> Legacy(GearsProject project)
+        => [.. db.Find<GearsDataSourceFile>(q => q.ToList()).Where(r => r.ProjectId == project.Id)];
 }

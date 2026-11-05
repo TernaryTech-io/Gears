@@ -41,7 +41,7 @@ public sealed record PromotionPlan(
 /// A preview builds the commit there and shows the migration script; promoting runs the same
 /// migrations against the target database, then pins the commit.
 /// </summary>
-public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, LicenseService licenses, DataSourceFiles files)
+public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, LicenseService licenses)
 {
     // The last preview per project and target: the commit it was for, and its migrations.
     private readonly ConcurrentDictionary<(Key Project, EnvironmentSlug Target), (string Commit, IReadOnlyList<DatabaseStep> Steps)> _previews = new();
@@ -135,8 +135,6 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
                 if (written is { Succeeded: false })
                     context.Log("  The datasets' values couldn't all be written.");
             }
-            // Files uploaded to the target for data sources this commit brings there.
-            await files.WriteAsync(project, target, folder, connection, context);
             environments.MarkApplied(project, target, commit);
             _previews.TryRemove((project.Id, target), out _);
             context.Log($"  {Name(project, target)} is on {Short(commit)}.");

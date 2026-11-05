@@ -386,7 +386,7 @@ App Builder.
 ### File-based data sources: CSV first (added 2026-11-03)
 
 A file-based data source is a kind of file, such as a regular export from another system, whose
-shape a builder models once. The first kind is CSV; XLSX comes next, and more kinds later.
+shape a builder models once. The kinds so far are CSV and XLSX; more come later.
 
 **What it's for (clarified 2026-11-03).** A CSV usually means a one-time import, or a regular import
 of data exported from another system. So the model, and the queries, modules and processes built
@@ -434,7 +434,9 @@ description, file) and has a **New data source** wizard:
    `SkipRow` (a function) and the header comparer aren't offered: Gears keeps the defaults (skip
    empty rows and rows starting with `#`).
 
-   *XLSX's options page is defined when XLSX is built.*
+   For XLSX (decided 2026-11-03), the Spreadsheet provider's one option:
+   - Header row (`HeaderRow`, 1-based): rows above it, such as a title, are skipped. A sheet with
+     an Excel Table is read from the table instead, with its own header row and columns.
 3. **Name, description and file:** a drop zone, or a file picker.
 
 **Finishing the wizard:**
@@ -517,8 +519,9 @@ the external data sources. With a data source selected:
 - there's no "Edit as SQL";
 - saved queries on a data source can be used by modules and components, like any other.
 
-**Studio menu:** a **File Storage** entry: a stub for now. It's for browsing the Project Database's
-file store, and later for replacing an environment's data source files.
+**Studio menu:** a **File Storage** entry, built 2026-11-04 (see [File Storage](#feature-file-storage)).
+Since then a data source's file is uploaded straight into the environment's file store; Gears no
+longer keeps its own copy.
 
 **Steps** (a review after each):
 1. **Studio UI:**
@@ -697,6 +700,47 @@ file store, and later for replacing an environment's data source files.
 8. **XLSX:** its options page, and the spreadsheet provider (`SpreadsheetDataSource`: a sheet per
    model).
 
+   *Built 2026-11-03, waiting for review* (steps 1–4 for a workbook; its code generation comes with
+   step 5's):
+   - **Ternary.Data.Spreadsheet gains `WorkbookSheet`.** It reads a sheet without a record type:
+     where the data sits (an Excel Table's range, or the header row and its used cells), the headers
+     by position, and the data rows, skipping blank ones. The provider's own `SheetLayout` now uses
+     it, so both read a sheet the same way. Tests: `WorkbookSheetTests` (3).
+   - **A sheet per model.**
+     - A workbook data source keeps its header row (`xlsx.headerRow`) and its sheets with their
+       columns (`sheets`), as CSV keeps `columns`.
+     - Each of its models names its sheet (`RecordModel.Sheet`, the generated `[DbTable]` to come).
+     - In `.gears/datasources.json` a workbook has `models`; a CSV file keeps `model`.
+     - Validation: a model per sheet, with a sheet name Excel allows; the header row is 1 or more.
+   - **The wizard:** XLSX is offered under File Based.
+     - Options: the header row.
+     - Details: the server reads the dropped workbook (`XlsxPreview`, at
+       `POST …/data-sources/preview-xlsx`) and lists its sheets with their columns and row counts.
+       The builder chooses which become models (all with a header row, at first), with a preview
+       of each.
+     - A blank header is named by its column's letter. Sheets with nothing on the header row
+       aren't offered.
+     - Finishing drafts a model per sheet chosen, named after it.
+   - **Model Builder:** on a workbook, "New model" drafts a model for the next sheet without one,
+     until every sheet has one. A model shows the sheet it reads, and its columns' headers come
+     from that sheet.
+   - **Loads:** a load reads every model of a data source at once: the workbook is opened once,
+     and each model reads its sheet through the Spreadsheet provider's cell conversion
+     (`CellValueConverter`).
+     - Cells keep their types: a number cell converts straight to a number, a date cell to a date.
+     - Text cells go through Ternary.Data.Conversion, as the provider does.
+     - Error cells (such as `#N/A`) and values that don't convert are listed by row, like CSV's.
+     - The first N rows apply to each sheet.
+     - The load card shows a tab per model.
+     - The request now carries `models` (a list), and the rows, schema and query endpoints take
+       `?model=`.
+   - **Query Builder:** a workbook's loaded models are its model list. Loading reads them all.
+   - **Tests:**
+     - core `DataSourceTests`: the options round trip and checks for a workbook, and the preview;
+     - server `DataSourceTests`: a workbook previewed, uploaded and loaded as two models (a
+       title row above one header, an Excel Table on the other), with problems, typed rows, the
+       schema and a sum.
+
 **Open:**
 - Whether a CSV data source becomes writable: saving changes back to the file store.
 - When an idle load is disposed of, and how much memory loads may hold in all. Loads are per
@@ -744,6 +788,237 @@ converted into the Project Database's models.
   - one reference connector.
 - **Planned (v2): pre-built connectors** for Supabase, Airtable, Google Sheets, Google Drive and
   more.
+
+## Feature: File Storage
+
+A top-level menu entry beside External Data Sources (added to the plan 2026-11-04). The first phase
+covers **Database File Storage** (see [glossary.md](glossary.md)): the file store in the Project
+Database of the environment selected in the top bar. External and API file storage come later.
+
+- **Stub (2026-11-03):** the menu entry and a placeholder page.
+- **Built 2026-11-04, waiting for review:** steps 1–3 below.
+
+**What Ternary.Data has today:**
+- Every provider has a file store (`IFileStore`): upload, download, update and delete.
+- Each file has a record (`FileRecord`, in the `storage` schema):
+  - its file name, MIME type and size in bytes;
+  - `Metadata`: text keys and text values (`FileMetadata`, a `Dictionary<string, string>`), stored
+    as one JSON value.
+- A file record has **no upload date and no uploader** of its own.
+  - Every record's `Version` holds created and updated dates and names, but they're core system
+    properties: the names are the process's Windows or Linux user (`Environment.UserName`).
+  - `TimeStamp` is the record's concurrency token, not a date.
+- **Where Gears keeps data source files today** (step 2 of External Data Sources): in two places.
+  - **Gears' own copy,** on the Gears server's disk (`data/files/{project}/{environment}/{source}/`),
+    recorded in Gears' database (`gears_data_source_files`). Studio loads read this copy.
+  - **The Project Database's file store,** written by the app's `gears-db files` command, for the
+    app and its processes.
+  - The copy exists because Gears writes to a Project Database only through the built app (which
+    creates the file store's tables), and a file can be uploaded before its data source is saved
+    in that environment. Gears does read Project Databases directly: the Query Builder's
+    `QueryRunner` uses each provider's own driver, read-only.
+- The metadata is already used two ways:
+  - Gears marks an external data source's file with `gears.dataSource`.
+  - `FileRecord.AddMetaData(record)` links a file to a record: the record's id is the key, and its
+    type's name is the value.
+
+**Decided (2026-11-04): Gears opens the file store directly,** with Ternary.Data's own file store
+classes for the environment's provider, not through the app.
+- The Files browser, the storage page and the Recycle Bin read it; upload, delete, restore and
+  purge change it.
+- `FileRecord` is a Ternary.Data type, so no generated code or build is needed. Gears.Core already
+  references every provider.
+- Gears creates the file store's tables when they're missing, as `gears-db files` does today.
+- **Data source files follow** (a change to External Data Sources' step 2):
+  - An upload goes straight into the environment's file store, marked with `gears.dataSource`.
+  - Gears' own copy (`data/files/…`, `gears_data_source_files`) goes, and with it the "waiting to
+    be written" state and `gears-db files`.
+  - Studio loads read the file from the file store.
+  - Recreate database would delete the files with the database, so it keeps them and writes them
+    back afterwards.
+  - Promotion still doesn't carry files: each environment uploads its own.
+
+**Steps** (a review after each; started 2026-11-04):
+1. **Ternary.Data:**
+   - `FileRecord` gains `Status` (`FileStatus` flags), `UploadedAt`, `UploadedBy`, `DeletedAt`,
+     `DeletedBy` and `Tags`. Uploads stamp `UploadedAt`.
+   - File store helpers: list files without their content, delete (hide), restore, purge, and set
+     tags.
+   - The EF builders' `UpdateTables` also adds missing columns to existing tables, so file stores
+     made before this get the new columns. MongoDB and LiteDB need nothing.
+2. **Gears, back end:**
+   - opening an environment's file store directly;
+   - endpoints: list, totals, upload, download, delete, restore, purge, and tags;
+   - data source files moved onto the file store: Gears' copy and `gears-db files` go, loads read
+     the file store, and Recreate database keeps the files.
+3. **Studio:** the Database Storage and Files pages. Until the Recycle Bin exists, the Files page
+   has a Deleted filter with Restore and Purge.
+4. **Later:** the File property kind, linking and orphans (`Attached` and `Orphaned` are set
+   then), the Recycle Bin, and Retention.
+
+*Built 2026-11-04, waiting for review* (steps 1–3):
+- **Ternary.Data:**
+  - `FileRecord` gains `Status` (`FileStatus`: `None`, `Attached`, `Orphaned`, `Deleted`),
+    `UploadedAt`, `UploadedBy`, `DeletedAt`, `DeletedBy` and `Tags` (`FileTags`, stored as JSON like
+    the metadata). Uploading or replacing the content stamps `UploadedAt`.
+  - `FileStoreExtensions`: `ListFiles`, `FetchFileRecord`, `HideFile` (delete), `RestoreFile`,
+    `SetTags` and `SaveFileRecord`. Purging stays `IFileStore.DeleteFile`.
+  - The EF builders' `UpdateTables` adds the columns existing tables lack. A column that can't be
+    null is added as nullable and filled with its default (MySQL allows no default on text).
+    PostgreSQL's hidden `xmin` is checked by name, not taken as missing.
+  - Tests in the shared file store suite (5 new), passing on all six providers.
+- **Gears, back end:**
+  - **`ProjectFiles`** opens an environment's file store with its own small service collection,
+    kept for the Gears run. Reads never create anything: before the environment's database exists,
+    the store reads as unavailable. The first write creates its tables; each store is brought up to
+    date once per run.
+  - **Endpoints** at `…/environments/{kind}/files`: list (`?deleted=true`), `/totals`, `/tags`,
+    `/{file}/content`, upload (`?fileName=&tags=`), delete, `/{file}/restore`, `/{file}/tags`,
+    `/{file}/purge` (only once deleted).
+  - **Roles:** anyone on the project browses and downloads; Editors and up upload, tag, delete and
+    restore; Builders and up purge.
+  - **Data source files** go straight into the file store, marked `gears.dataSource`. A new upload
+    deletes (hides) the one it replaces. Gears' copy, the "waiting" state and `gears-db files` are
+    gone; loads read the file store. A copy left from before is moved in the first time the
+    environment's files are read.
+  - **Recreate database** keeps the file store's files aside and writes them back, with their tags,
+    status and upload dates (they get new ids).
+  - Tests: server `FileStorageTests` (new) and `DataSourceTests` (updated). All 25 server tests and
+    94 core tests pass.
+- **Studio:** File Storage has two pages.
+  - **Database Storage:** stat cards (files, total size, data source files, orphaned, deleted),
+    size by file type, size uploaded by month, and the largest files.
+  - **Files:** upload (several files, with tags); tabs for all files, data source files, orphaned
+    and deleted; a search and a tag filter; download, tags, delete; on the Deleted tab, Restore and
+    Purge (until the Recycle Bin exists).
+
+### Sub Feature: Database Storage
+
+**Planned:** a page for watching how much storage the environment uses.
+- Stat cards: the number of files, the total size, and the largest file.
+- Charts:
+  - size and count by file type (MIME type);
+  - files and bytes added over time. This needs an upload date (see Open).
+  - the largest files.
+- Files kept for external data sources are shown apart from the rest.
+
+### Sub Feature: Files
+
+**Planned:** browse the environment's files.
+- A table with search and pages: name, type, size, uploaded, tags, and linked records.
+- A built-in **Orphaned files** filter: files that were attached to a record and no longer are.
+- The Database Storage page counts orphaned and deleted files and their size, since both still
+  take up storage until they're purged.
+- Upload (a drop zone), download and delete. Deleting hides the file (`Deleted`). A file
+  attached to a record says so before it's deleted.
+- Deleted files are restored or purged from the [Recycle Bin](#recycle-bin), its own feature.
+- Add and remove a file's tags. Gears' own metadata (`gears.` keys) is shown, but read-only.
+- Replace an external data source's file, per environment. This moves here from External Data
+  Sources.
+
+### Sub Feature: Tags and linked records
+
+**Decided (2026-11-04):** data about a file belongs in a model, not in the file's metadata.
+- **Data a user fills in goes in a model.** If users have to give the same details with each
+  upload (a tax document's year and client, say), the builder makes a model for them, such as
+  Tax Document.
+  - The file is attached to the model's record, on its view or form.
+  - The record holds the data, so files use the system Gears already has for data: forms,
+    validation, queries, access and automations.
+  - A file can also be linked to a record that already exists.
+- **Users tag files.** The open key/value metadata gives way to a plain list of **tags** a user puts
+  on a file. Tags are for finding and grouping files, not for governance.
+- **Retention is a `FileRecord` column,** not a tag or a metadata key. That keeps it simple to set,
+  query and enforce. It's built later (see Retention below).
+- **The metadata stays for Gears' own use.** Gears already marks a data source's file with
+  `gears.dataSource`. Keys starting `gears.` are reserved for Gears, and users don't edit them.
+
+- **Files are linked from the record** (decided 2026-11-04). The relation is on the record's
+  model, as a **one-sided relation** to `FileRecord`. The file store doesn't need to know every
+  model that has files.
+  - One file is a has-one; several files use a join table, as a multi-select dataset does.
+  - **The link back stays in the file's metadata.** `FileRecord.AddMetaData(record)` stores the
+    record's id and its type's name. From a file, that finds its records without knowing their
+    models in advance. It's slower to query than the relation, but it's only for finding a file's
+    records.
+- **A detached file is kept** (decided 2026-11-04). When its record is deleted, or the file is
+  removed from the record, the file stays in the file store, unattached.
+  - The link back to that record is taken out of the file's metadata.
+  - Cleaning orphans up, or attaching them to new records, waits for automations.
+- **A file's status is a flags column on `FileRecord`** (decided 2026-11-04; the names are a
+  proposal):
+
+  | Flag | Meaning |
+  |---|---|
+  | none | Standalone: never attached to a record, such as a data source file or a Studio upload. |
+  | `Attached` | Linked to one record or more. |
+  | `Orphaned` | Was attached, and no links are left: its records were deleted, or it was removed from them. |
+  | `Deleted` | Deleted by someone, and hidden. The file is kept until it's purged. |
+
+  - `Attached` and `Orphaned` don't go together. `Deleted` combines with either, or with none, so
+    restoring a file brings back what it was.
+  - An orphan attached to a record again goes back to `Attached`.
+- **Deleting hides a file; purging removes it** (decided 2026-11-04). Someone who deletes a file and
+  then realizes they needed it can restore it.
+  - A deleted file keeps its content and its links. `DeletedAt` and `DeletedBy` record when and
+    by whom.
+  - **A deleted file is hidden everywhere** (decided 2026-11-04), including its record's file list.
+    It's seen only in the [Recycle Bin](#recycle-bin).
+  - **Purging** removes the content and the file record for good. It's what
+    `IFileStore.DeleteFile` does today.
+  - Who can purge, and when deleted files are purged automatically, waits for access and
+    automations.
+- **Who and when are `FileRecord` columns** (decided 2026-11-04): `UploadedAt`, `UploadedBy`,
+  `DeletedAt` and `DeletedBy`.
+  - `Version` stays a hidden, system property of every record, as it is in Ternary.Data; Gears
+    doesn't read people's names from it.
+  - **Ternary.Data has no users, and keeps it that way.** `UploadedBy` and `DeletedBy` are text
+    (a user id) that the caller sets; Gears fills them in.
+  - They're on the file, not on a record: not every file has a record (data source files, Studio
+    uploads).
+  - The Database Storage page counts and charts files from the file store alone, without joining
+    to every model.
+- **The retention date is a `FileRecord` column** (built with Retention, later).
+- With the status flags, these are a Ternary.Data change and a migration for existing file
+  stores.
+
+**Planned:**
+- **A File property kind** in the Model Builder: one file or several on a record, a one-sided
+  relation to `FileRecord`. It's shown as an upload field on forms and a file list on views.
+  Saving writes the link back (`AddMetaData`) on each file.
+- **Tags** on a file: added and removed in the Files browser, and offered when uploading. Files can
+  be searched and filtered by tag.
+- **Linked records:** a file shows the records it's attached to.
+
+**Open:**
+- **File types** (still being thought through, 2026-11-04). This could be a named kind of document
+  that pages and lists share, or simply a model with a File property, such as Tax Document. The
+  lean is the model.
+- **Tags:**
+  - stored in Ternary.Data, as a column or a table of their own;
+  - free text, or chosen from a dataset;
+  - project-wide, or set per model.
+- **Folders:** whether files need folders or paths for browsing, or whether tags and linked
+  records are enough.
+- **Where soft delete lives:** in Ternary.Data's file store (a delete that hides, beside a purge),
+  so every app gets it, or only in Gears.
+- **Access:**
+  - which Studio roles can browse, download, upload and delete;
+  - how app users are given access to files. A file attached to a record could follow the
+    record's model access.
+- **Promotion:** files stay per environment, like data source files.
+- **Limits:** a largest file size, and whether a project or environment has a storage quota for
+  the Database Storage page to show.
+
+### Sub Feature: Retention
+
+**Planned, later (2026-11-04):** after the work engine and workflows.
+- A file's retention date is a `FileRecord` column.
+- Retention rules aren't built into Gears. They come as **workflows from the Marketplace** on the
+  Gears Platform website (see
+  [Work engine and workflows](#work-engine-and-workflows-phase-8)).
+  - Example: a builder gets a workflow spec for DoD 5015.2, or another records-management
+    standard, imports it into the project, and changes it to fit.
 
 ## Feature: App Builder
 
@@ -987,6 +1262,13 @@ under one.
   system. Saved queries become part of the configuration promoted between environments.
   *(placement? It could sit under Environment or Settings.)*
 
+### Recycle Bin
+
+**Planned, not designed (2026-11-04):** one place to see deleted files and deleted records, and to
+restore or purge them. Deleted files are hidden everywhere else (see
+[File Storage](#feature-file-storage)), and kept until they're purged. The name, its place in the
+menu, and how records are soft-deleted are still to work out.
+
 ### Work engine and workflows (Phase 8)
 
 - **Planned:**
@@ -996,6 +1278,12 @@ under one.
   - steps saved as workflow versions in the database and promoted (D11a);
   - observability in the Studio.
 - **Planned (v2):** a visual workflow builder (n8n/Make-style).
+- **Planned, later (idea 2026-11-04): a Marketplace** of workflow specs, likely hosted on the Gears
+  Platform website (see [Ternary platform](#ternary-platform)). A builder imports a spec into a
+  project and changes it to fit. An example is records retention for DoD 5015.2 or another standard
+  (see [Retention](#sub-feature-retention)).
+  - *Open:* who publishes specs (Ternary, or anyone), how they're versioned, and what an import
+    asks for, such as which models and file types it applies to.
 
 ### Groundwork in the other Ternary libraries
 

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // A data source's file loaded into memory on the Gears server: the builder's own load, read with
-// the data source's options and typed by its model as the Model Builder's draft has it (saved or
-// not), so types and conversions can be checked before saving. Shows what was read, the values that
-// didn't convert, and the rows a page at a time; Reload and Unload act on this builder's load only.
+// the data source's options and typed by its models as the Model Builder's draft has them (saved or
+// not), so types and conversions can be checked before saving. A workbook loads every model's
+// sheet at once, shown a model at a time. Shows what was read, the values that didn't convert, and
+// the rows a page at a time; Reload and Unload act on this builder's load only.
 import { computed, ref, watch } from 'vue'
-import type { SelectItem, TableColumn } from '@ternarytech-io/gears-ui'
+import type { SelectItem, TabItem, TableColumn } from '@ternarytech-io/gears-ui'
 import {
   api, errorText, formatDate,
   type DataSourceFile, type DataSourceLoad, type DataSourceLoadProblem, type DataSourceLoadRows, type DataSourceModel, type RecordModel
@@ -15,38 +16,50 @@ import { environmentName, session } from '../session'
 const props = defineProps<{
   projectId: string
   source: DataSourceModel
-  model: RecordModel | null
+  models: RecordModel[]
   file: DataSourceFile | undefined
-  load: DataSourceLoad | undefined
+  /** The builder's loads of the data source: one per model. */
+  loads: DataSourceLoad[]
   canEdit: boolean
 }>()
-const emit = defineEmits<{ changed: [load: DataSourceLoad | null]; close: [] }>()
+const emit = defineEmits<{ changed: [loads: DataSourceLoad[]]; close: [] }>()
 
 const error = ref('')
 const busy = ref(false)
+const workbook = computed(() => props.source.kind === 'Xlsx')
+
+// ---- Which model is shown (a workbook's sheets) ----
+const shownName = ref('')
+const model = computed(() => props.models.find(m => m.name === shownName.value) ?? props.models[0] ?? null)
+const load = computed(() => props.loads.find(l => l.model === model.value?.name))
+const modelTabs = computed<TabItem[]>(() => props.models.map(m => ({
+  value: m.name, label: m.sheet ? `${m.name} · ${m.sheet}` : m.name,
+  badge: props.loads.find(l => l.model === m.name)?.rows.toLocaleString()
+})))
+const unread = computed(() => workbook.value ? props.models.filter(m => !m.sheet).map(m => m.name) : [])
 
 // ---- How much ----
 type Amount = 'first' | 'all'
 const amount = ref<Amount>('first')
 const first = ref(1000)
-const amountItems: SelectItem<Amount>[] = [
-  { value: 'first', label: 'The first rows', description: 'Enough to build the model, queries and processes; quick for large files.' },
+const amountItems = computed<SelectItem<Amount>[]>(() => [
+  { value: 'first', label: 'The first rows', description: `Enough to build the model, queries and processes; quick for large files.${workbook.value ? ' Of each sheet.' : ''}` },
   { value: 'all', label: 'Every row', description: 'The whole file. Large files take a while, and are held in memory until unloaded.' }
-]
-watch(() => props.load, load => {
-  if (!load) return
-  amount.value = load.take === null ? 'all' : 'first'
-  if (load.take !== null) first.value = load.take
+])
+watch(() => props.loads[0], loaded => {
+  if (!loaded) return
+  amount.value = loaded.take === null ? 'all' : 'first'
+  if (loaded.take !== null) first.value = loaded.take
 }, { immediate: true })
 
 async function run() {
-  if (!props.model) return
+  if (!props.models.length || unread.value.length) return
   busy.value = true
   error.value = ''
   try {
-    const load = await api.loadDataSource(props.projectId, session.environment, props.source, props.model,
+    const loads = await api.loadDataSource(props.projectId, session.environment, props.source, props.models,
       amount.value === 'all' ? null : Math.max(1, first.value || 1))
-    emit('changed', load)
+    emit('changed', loads)
     page.value = 1
     await fetchRows()
   } catch (e) {
@@ -60,7 +73,7 @@ async function unload() {
   try {
     await api.unloadDataSource(props.projectId, session.environment, props.source.name)
     rows.value = null
-    emit('changed', null)
+    emit('changed', [])
   } catch (e) {
     error.value = errorText(e, `${props.source.name} couldn't be unloaded.`)
   } finally {
@@ -68,35 +81,40 @@ async function unload() {
   }
 }
 
-// ---- Stale: the file, the options or the model changed since it was loaded ----
-const stale = computed(() => props.load ? staleReasons(props.load, props.source, props.model, environmentName(session.environment)) : [])
+// ---- Stale: the file, the options or a model changed since it was loaded ----
+const stale = computed(() => {
+  const environment = environmentName(session.environment)
+  const reasons = new Set(props.loads.flatMap(l => staleReasons(l, props.source, props.models.find(m => m.name === l.model) ?? null, environment)))
+  if (props.loads.length && props.models.some(m => !props.loads.some(l => l.model === m.name))) reasons.add('A model was added since.')
+  return [...reasons]
+})
 
 // ---- The values that didn't convert ----
-const problemColumns: TableColumn<DataSourceLoadProblem>[] = [
-  { key: 'line', label: 'Line' },
+const problemColumns = computed<TableColumn<DataSourceLoadProblem>[]>(() => [
+  { key: 'line', label: workbook.value ? 'Row' : 'Line' },
   { key: 'property', label: 'Property' },
   { key: 'value', label: 'Value' },
   { key: 'message', label: 'Problem' }
-]
+])
 
 // ---- The rows, a page at a time ----
 const pageSize = 25
 const page = ref(1)
 const rows = ref<DataSourceLoadRows | null>(null)
 async function fetchRows() {
-  if (!props.load) {
+  if (!load.value) {
     rows.value = null
     return
   }
   try {
-    rows.value = await api.dataSourceLoadRows(props.projectId, session.environment, props.source.name, (page.value - 1) * pageSize, pageSize)
+    rows.value = await api.dataSourceLoadRows(props.projectId, session.environment, props.source.name, load.value.model, (page.value - 1) * pageSize, pageSize)
   } catch (e) {
     rows.value = null
     error.value = errorText(e, 'The rows couldn\'t be read.')
   }
 }
 watch(page, fetchRows)
-watch(() => [props.source.name, props.load?.loadedAt], () => {
+watch(() => [props.source.name, load.value?.model, load.value?.loadedAt], () => {
   page.value = 1
   fetchRows()
 }, { immediate: true })
@@ -116,7 +134,7 @@ function duration(ms: number) {
 
 <template>
   <TCard :title="`${source.name}: loaded data`" class="mb-0"
-    :subtitle="`Your own load of ${environmentName(session.environment)}'s file, in memory on the Gears server, typed by the model as you have it now.`">
+    :subtitle="`Your own load of ${environmentName(session.environment)}'s file, in memory on the Gears server, typed by ${workbook ? 'the models' : 'the model'} as you have ${workbook ? 'them' : 'it'} now.`">
     <template #actions>
       <TButton color="neutral" variant="ghost" icon="x" aria-label="Close" @click="emit('close')" />
     </template>
@@ -124,16 +142,18 @@ function duration(ms: number) {
       <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0" @close="error = ''" />
       <TAlert v-if="!file" color="warning" icon="file-off" class="mb-0" :title="`${environmentName(session.environment)} has no file for ${source.name} yet.`"
         description="Upload one from the list to load it." />
-      <TAlert v-else-if="!model" color="warning" class="mb-0" :title="`${source.name} has no model.`" description="Build it in the Model Builder first." />
+      <TAlert v-else-if="!models.length" color="warning" class="mb-0" :title="`${source.name} has no model.`" description="Build it in the Model Builder first." />
+      <TAlert v-else-if="unread.length" color="warning" class="mb-0" :title="`${unread.join(', ')} doesn't say which sheet it reads.`"
+        description="Choose its sheet in the Model Builder first." />
 
-      <TAlert v-if="load && stale.length" color="warning" icon="refresh-alert" class="mb-0" title="This load is out of date."
+      <TAlert v-if="loads.length && stale.length" color="warning" icon="refresh-alert" class="mb-0" title="This load is out of date."
         :description="stale.join(' ')">
-        <template v-if="canEdit && file && model" #actions>
+        <template v-if="canEdit && file && models.length" #actions>
           <TButton size="sm" color="warning" variant="outline" icon="refresh" label="Reload" :loading="busy" @click="run" />
         </template>
       </TAlert>
 
-      <div v-if="canEdit && file && model" class="row g-3 align-items-end">
+      <div v-if="canEdit && file && models.length" class="row g-3 align-items-end">
         <div class="col-lg-8">
           <TRadioGroup v-model="amount" :items="amountItems" variant="cards" :columns="2" legend="Rows to load" />
         </div>
@@ -142,16 +162,19 @@ function duration(ms: number) {
             <TInputNumber v-model="first" :min="1" :step="1000" />
           </TFormField>
           <div class="d-flex gap-2">
-            <TButton :icon="load ? 'refresh' : 'database-import'" :label="load ? 'Reload' : 'Load'" :loading="busy" @click="run" />
-            <TButton v-if="load" color="neutral" variant="outline" icon="database-off" label="Unload" :disabled="busy" @click="unload" />
+            <TButton :icon="loads.length ? 'refresh' : 'database-import'" :label="loads.length ? 'Reload' : 'Load'" :loading="busy"
+              :disabled="unread.length > 0" @click="run" />
+            <TButton v-if="loads.length" color="neutral" variant="outline" icon="database-off" label="Unload" :disabled="busy" @click="unload" />
           </div>
         </div>
       </div>
 
+      <TTabs v-if="models.length > 1" :model-value="model?.name ?? ''" :items="modelTabs" size="sm" @update:model-value="v => shownName = String(v)" />
+
       <template v-if="load">
         <TDataGrid>
-          <TDataGridItem label="File" :value="load.fileName" />
-          <TDataGridItem label="Rows read" :value="`${load.rows.toLocaleString()}${load.complete ? ' (the whole file)' : ` (the first ${load.take?.toLocaleString()})`}`" />
+          <TDataGridItem label="File" :value="load.sheet ? `${load.fileName} · sheet ${load.sheet}` : load.fileName" />
+          <TDataGridItem label="Rows read" :value="`${load.rows.toLocaleString()}${load.complete ? ` (the whole ${load.sheet ? 'sheet' : 'file'})` : ` (the first ${load.take?.toLocaleString()})`}`" />
           <TDataGridItem label="Took" :value="duration(load.milliseconds)" />
           <TDataGridItem label="Memory (roughly)" :value="size(load.bytes)" />
           <TDataGridItem label="Loaded" :value="formatDate(load.loadedAt)" />
@@ -183,8 +206,9 @@ function duration(ms: number) {
           </div>
         </div>
       </template>
-      <TEmpty v-else-if="file && model" icon="database-import" title="Not loaded"
-        description="Load the file to see its rows typed by the model, and any values that don't convert." />
+      <TEmpty v-else-if="file && models.length && !loads.length" icon="database-import" title="Not loaded"
+        :description="`Load the file to see its rows typed by ${workbook ? 'the models' : 'the model'}, and any values that don't convert.`" />
+      <TEmpty v-else-if="file && model" icon="database-import" :title="`${model.name} isn't loaded`" description="It was added after the load. Reload to read it." />
     </div>
   </TCard>
 </template>

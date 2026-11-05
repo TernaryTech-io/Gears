@@ -1,3 +1,4 @@
+using ClosedXML.Excel;
 using Ternary.Data;
 using Ternary.Gears.Modeling;
 
@@ -5,8 +6,8 @@ namespace Ternary.Gears.Core.Tests;
 
 /// <summary>
 /// External data sources in the model document: their models sit among the models, kept apart
-/// from the Project Database's in validation, the diff and the options file; and a CSV file's
-/// columns read with the Csv library and the data source's settings.
+/// from the Project Database's in validation, the diff and the options file; a CSV file's columns
+/// read with the Csv library and the data source's settings; and a workbook's sheets, a model each.
 /// </summary>
 public class DataSourceTests
 {
@@ -89,7 +90,7 @@ public class DataSourceTests
         customer.Properties.Add(new() { Name = "Loose", Type = PropertyType.String });
         customer.Relations.Add(new() { Name = "Product", Kind = RelationKind.HasOne, Target = "Product" });
         document.DataSources.Add(new() { Name = "customer list", Kind = DataSourceKind.Csv });
-        document.DataSources.Add(new() { Name = "Sheet", Kind = DataSourceKind.Xlsx });
+        document.DataSources.Add(new() { Name = "Sheet", Kind = DataSourceKind.Xlsx, Xlsx = new() { HeaderRow = 0 } });
         document.Models.Add(new() { Name = "Stray", Source = "Nowhere" });
 
         var issues = ModelMapper.Validate(document, DataSourceProvider.PgSql);
@@ -99,7 +100,7 @@ public class DataSourceTests
         Assert.Contains(issues, i => i.Path == "models[0].relations[0].name");
         Assert.Contains(issues, i => i.Path == "models[0].name" && i.Message.StartsWith("There's another model or dataset named Customer"));
         Assert.Contains(issues, i => i.Path == "dataSources[1].name" && i.Message == "There's another data source named customer list.");
-        Assert.Contains(issues, i => i.Path == "dataSources[2].kind");
+        Assert.Contains(issues, i => i.Path == "dataSources[2].xlsx.headerRow");
         Assert.Contains(issues, i => i.Path == "models[2].name" && i.Message.Contains("no such data source"));
     }
 
@@ -122,5 +123,90 @@ public class DataSourceTests
         Assert.Equal(["A", "B"], CsvPreview.Read("A,B\n", new CsvSettings()).Columns);
         var start = CsvPreview.Read("A,B\n1,2\n3,", new CsvSettings(), truncated: true);
         Assert.Equal([["1", "2"]], start.Rows);
+    }
+
+    /// <summary>A "Staff Book" workbook read as Employee (its Employees sheet) and Team (its Teams sheet).</summary>
+    private static ModelDocument Staff() => new()
+    {
+        Interface = "IHelpdesk",
+        Models =
+        [
+            new() { Name = "Employee", Source = "Staff Book", Sheet = "Employees", Properties = [new() { Name = "Name", Type = PropertyType.String, Column = 0 }] },
+            new() { Name = "Team", Source = "Staff Book", Sheet = "Teams", Properties = [new() { Name = "Title", Type = PropertyType.String, Column = 0 }] }
+        ],
+        DataSources =
+        [
+            new()
+            {
+                Name = "Staff Book", Kind = DataSourceKind.Xlsx, Xlsx = new() { HeaderRow = 2 }, FileName = "staff.xlsx",
+                Sheets = [new() { Name = "Employees", Columns = ["Name"] }, new() { Name = "Teams", Columns = ["Title"] }]
+            }
+        ]
+    };
+
+    [Fact]
+    public void A_workbook_has_a_model_per_sheet_kept_in_the_options_file()
+    {
+        var document = Staff();
+        Assert.Empty(ModelMapper.Validate(document, DataSourceProvider.SqlLite));
+
+        var option = Assert.Single(ExternalDataSources.Options(document));
+        Assert.Null(option.Model);
+        Assert.Null(option.Csv);
+        Assert.Equal(2, option.Xlsx!.HeaderRow);
+        Assert.Equal([("Employee", "Employees"), ("Team", "Teams")], option.Models!.Select(m => (m.Name, m.Sheet!)));
+        Assert.Equal(["Employees", "Teams"], option.Sheets!.Select(s => s.Name));
+        Assert.Contains(ExternalDataSources.CompareOptions([], document), c => c.Description == "New Xlsx data source, read as Employee, Team.");
+
+        var read = ExternalDataSources.Split(new ModelDocument { Interface = "IHelpdesk" }, [option]);
+        Assert.Equal(["Employees", "Teams"], read.Models.Select(m => m.Sheet));
+        Assert.All(read.Models, m => Assert.Equal("IStaffBook", m.Interface));
+        Assert.Equal(["Name"], read.DataSources[0].Sheets[0].Columns);
+        Assert.True(ExternalDataSources.Same([option], ExternalDataSources.Options(read)));
+
+        // Each model reads a sheet of its own, named as Excel allows.
+        document.Models[1].Sheet = "employees";
+        document.Models.Add(new() { Name = "Nowhere", Source = "Staff Book", Properties = [new() { Name = "A", Type = PropertyType.String, Column = 0 }] });
+        document.Models.Add(new() { Name = "Odd", Source = "Staff Book", Sheet = "Q1/Q2", Properties = [new() { Name = "A", Type = PropertyType.String, Column = 0 }] });
+        var issues = ModelMapper.Validate(document, DataSourceProvider.SqlLite);
+        Assert.Contains(issues, i => i.Path == "models[1].sheet" && i.Message == "Team: another model reads the sheet employees.");
+        Assert.Contains(issues, i => i.Path == "models[2].sheet" && i.Message == "Nowhere: choose the sheet it reads.");
+        Assert.Contains(issues, i => i.Path == "models[3].sheet" && i.Message.Contains("isn't a sheet name Excel allows"));
+    }
+
+    [Fact]
+    public void A_workbook_is_previewed_a_sheet_at_a_time()
+    {
+        using var workbook = new XLWorkbook();
+        var employees = workbook.AddWorksheet("Employees");
+        employees.Cell(1, 1).Value = "Staff";
+        employees.Cell(2, 1).Value = "Name";
+        employees.Cell(2, 3).Value = "Salary";
+        employees.Cell(3, 1).Value = "Ada";
+        employees.Cell(3, 3).Value = 1200.5;
+        employees.Cell(3, 3).Style.NumberFormat.Format = "#,##0.00";
+        employees.Cell(5, 1).Value = "Alan";
+        var teams = workbook.AddWorksheet("Teams");
+        teams.Cell(4, 2).Value = "Title";
+        teams.Cell(5, 2).Value = "Support";
+        teams.Range(4, 2, 5, 2).CreateTable("tbl_Teams");
+        workbook.AddWorksheet("Empty");
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+
+        stream.Position = 0;
+        var read = XlsxPreview.Read(stream, new XlsxSettings { HeaderRow = 2 });
+        Assert.Null(read.Error);
+        Assert.Equal(["Employees", "Teams", "Empty"], read.Sheets.Select(s => s.Name));
+        // A blank header is named by its column's letter; a blank row isn't counted.
+        Assert.Equal(["Name", "B", "Salary"], read.Sheets[0].Columns);
+        Assert.Equal(2, read.Sheets[0].RowCount);
+        Assert.Equal(["Ada", "", "1,200.50"], read.Sheets[0].Rows[0]);
+        // A sheet with an Excel Table is read from the table, whatever the header row.
+        Assert.Equal(("tbl_Teams", 1), (read.Sheets[1].Table, read.Sheets[1].RowCount));
+        Assert.Equal(["Title"], read.Sheets[1].Columns);
+        Assert.Empty(read.Sheets[2].Columns);
+
+        Assert.NotNull(XlsxPreview.Read(new MemoryStream("Name;Email\n"u8.ToArray()), new XlsxSettings()).Error);
     }
 }
