@@ -41,7 +41,8 @@ public sealed record PromotionPlan(
 /// A preview builds the commit there and shows the migration script; promoting runs the same
 /// migrations against the target database, then pins the commit.
 /// </summary>
-public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, LicenseService licenses)
+public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, LicenseService licenses,
+    Vault.ProjectVault vault)
 {
     // The last preview per project and target: the commit it was for, and its migrations.
     private readonly ConcurrentDictionary<(Key Project, EnvironmentSlug Target), (string Commit, IReadOnlyList<DatabaseStep> Steps)> _previews = new();
@@ -138,7 +139,20 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
             environments.MarkApplied(project, target, commit);
             _previews.TryRemove((project.Id, target), out _);
             context.Log($"  {Name(project, target)} is on {Short(commit)}.");
-            return new BuildOutcome(BuildStatus.Succeeded, commit);
+            // The vault's names come along, without values: they're filled in on the target.
+            var status = BuildStatus.Succeeded;
+            try
+            {
+                var added = vault.CopyNames(project, SourceOf(project, target), target);
+                if (added.Count > 0)
+                    context.Log($"  Added {added.Count} {(added.Count == 1 ? "secret" : "secrets")} to the {Name(project, target)} vault, without values: {string.Join(", ", added)}. Set them on its Vault page.");
+            }
+            catch (Exception e)
+            {
+                context.Log($"  The vault's names couldn't be added to {Name(project, target)}: {e.GetBaseException().Message}");
+                status = BuildStatus.Warning;
+            }
+            return new BuildOutcome(status, commit);
         });
     }
 

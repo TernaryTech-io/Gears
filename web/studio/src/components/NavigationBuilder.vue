@@ -40,8 +40,14 @@ function apply(navigation: AppNavigation) {
 async function load() {
   error.value = ''
   try {
-    const [set, settings] = await Promise.all([api.views(props.project.id), api.appBuilder(props.project.id)])
-    pages.value = set.views.filter((v): v is PageView => v.kind === 'page')
+    const [set, built, settings] = await Promise.all([api.views(props.project.id), api.pages(props.project.id), api.appBuilder(props.project.id)])
+    // The View builder's pages, then the Page Builder's (after them in the default order).
+    const viewPages = set.views.filter((v): v is PageView => v.kind === 'page')
+    builderPages.value = new Set(built.pages.map(p => p.name))
+    pages.value = [...viewPages, ...built.pages.map((p, i): PageView => ({
+      kind: 'page', name: p.name, title: typeof p.props?.title === 'string' && p.props.title ? p.props.title : null,
+      icon: 'layout-dashboard', order: viewPages.length + i, items: []
+    }))]
     apply(settings.navigation)
     selected.value ??= nav.value.menu[0]?.name ?? null
   } catch (e) {
@@ -131,8 +137,12 @@ function rowMenu(item: MenuNode, depth: number): DropdownItem[][] {
   ]
 }
 
+// Pages built in the Page Builder open there; the View builder's in the View builder.
+const builderPages = ref(new Set<string>())
 function editPage(name: string) {
-  router.push({ path: `/projects/${props.project.id}/pages`, query: { view: name } })
+  router.push(builderPages.value.has(name)
+    ? { path: `/projects/${props.project.id}/pages`, query: { page: name } }
+    : { path: `/projects/${props.project.id}/views`, query: { view: name } })
 }
 function newPage() {
   router.push({ path: `/projects/${props.project.id}/pages`, query: { new: 'page' } })

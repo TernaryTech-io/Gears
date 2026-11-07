@@ -64,6 +64,7 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             ["ternaryDataVersion"] = TernaryDataVersion(),
             ["packageFeed"] = Feed()
         });
+        Vault.VaultAppFiles.WriteData(Path.Combine(root, "src", $"{project.RootNamespace}.Api"), project.RootNamespace, project.Provider);
         var spec = CodeAssembly.Create(AssemblyName(project)).WithVersion(1, 0, 0).AsRecordLibrary();
         WriteSpec(project, spec);
 
@@ -75,7 +76,8 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     /// <summary>
     /// Brings the files Gears runs itself up to the current template, so older projects get new
     /// commands: the API host's <c>GearsDb.cs</c> (which the save, update and promote runs call)
-    /// and <c>GearsHost.cs</c> (which lets only Gears' proxy reach a hosted app). Also adds the
+    /// <c>GearsHost.cs</c> (which lets only Gears' proxy reach a hosted app), and the vault's
+    /// <c>GearsVault.cs</c> and <c>GearsVault.Data.cs</c> (for the project's provider). Also adds the
     /// template's <c>.gitattributes</c> (LF line endings for generated files) when the project has
     /// none. Returns whether anything changed.
     /// </summary>
@@ -84,16 +86,17 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     public bool RefreshInfrastructure(GearsProject project, string? folder = null)
     {
         folder ??= Root(project);
-        string[] owned = ["GearsDb.cs", "GearsHost.cs"];
+        string[] owned = ["GearsDb.cs", "GearsHost.cs", Vault.VaultAppFiles.Source];
         var api = Path.Combine(folder, "src", $"{project.RootNamespace}.Api");
         var attributes = Path.Combine(folder, ".gitattributes");
         string? Read(string file) => File.Exists(file) ? File.ReadAllText(file) : null;
         var before = owned.Select(f => Read(Path.Combine(api, f))).ToList();
         var addAttributes = !File.Exists(attributes);
         TemplateEngine.Instantiate(Path.Combine(Options.TemplatesPath, "gears-solution"), folder, project.RootNamespace,
-            new Dictionary<string, string>(),
+            new Dictionary<string, string> { ["provider"] = project.Provider.ToString() },
             path => owned.Any(f => path == $"src/GearsApp.Api/{f}") || addAttributes && path == ".gitattributes");
-        return !owned.Select(f => Read(Path.Combine(api, f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
+        var vaultData = Vault.VaultAppFiles.WriteData(api, project.RootNamespace, project.Provider);
+        return vaultData || !owned.Select(f => Read(Path.Combine(api, f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
     }
 
     /// <summary>

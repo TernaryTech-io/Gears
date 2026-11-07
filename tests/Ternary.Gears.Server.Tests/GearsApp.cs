@@ -15,6 +15,9 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
 {
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "ternary-gears-server-tests", Guid.NewGuid().ToString("N"));
 
+    /// <summary>The Gears data folder of this app: repositories, databases and keys.</summary>
+    public string DataPath => _folder;
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)

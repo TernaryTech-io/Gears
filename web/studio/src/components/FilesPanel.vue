@@ -20,6 +20,8 @@ const error = ref('')
 const unavailable = ref('')
 const loading = ref(false)
 const busy = ref<string | null>(null)
+const pageSize = 25
+const page = ref(1)
 
 async function load() {
   loading.value = true
@@ -98,8 +100,6 @@ const shown = computed(() => {
 })
 watch([tab, search, tagFilter], () => (page.value = 1))
 
-const pageSize = 25
-const page = ref(1)
 const pageRows = computed(() => shown.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 
 const columns = computed<TableColumn<StoredFile>[]>(() => [

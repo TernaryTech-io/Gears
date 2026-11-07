@@ -1,0 +1,3 @@
+# Your npm token for publish-gears-ui.ps1. Copy this file to .npm-token (git-ignored) and replace
+# the line below with the token. Lines starting with # are ignored.
+PASTE-YOUR-NPM-TOKEN-HERE

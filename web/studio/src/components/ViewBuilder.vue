@@ -217,7 +217,7 @@ function relatedTables(relation: string) {
 </script>
 
 <template>
-  <TSectionLayout title="Page Builder">
+  <TSectionLayout title="View Builder">
     <template #panel-actions>
       <TDropdown v-if="canEdit" :items="newItems">
         <TButton icon="plus" size="sm" color="neutral" variant="ghost" aria-label="New page or view" />

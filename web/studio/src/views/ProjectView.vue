@@ -14,10 +14,12 @@ import DatabasePanel from '../components/DatabasePanel.vue'
 import DataSourcesPanel from '../components/DataSourcesPanel.vue'
 import FileStoragePanel from '../components/FileStoragePanel.vue'
 import FilesPanel from '../components/FilesPanel.vue'
+import VaultPanel from '../components/VaultPanel.vue'
 import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
 import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
 import NavigationBuilder from '../components/NavigationBuilder.vue'
+import PageBuilder from '../components/PageBuilder.vue'
 import PlannedSection from '../components/PlannedSection.vue'
 import QueryPanel from '../components/QueryPanel.vue'
 import StudioPage from '../components/StudioPage.vue'
@@ -126,7 +128,9 @@ async function destroy() {
 
       <QueryPanel v-else-if="current.id === 'data'" :key="`data-${id}`" :project-id="id" />
 
-      <ViewBuilder v-else-if="current.id === 'pages'" :key="`pages-${id}`" :project="project" />
+      <PageBuilder v-else-if="current.id === 'pages'" :key="`pages-${id}`" :project="project" />
+
+      <ViewBuilder v-else-if="current.id === 'views'" :key="`views-${id}`" :project="project" />
 
       <NavigationBuilder v-else-if="current.id === 'navigation'" :key="`navigation-${id}`" :project="project" />
 
@@ -137,6 +141,8 @@ async function destroy() {
       <FileStoragePanel v-else-if="current.id === 'storage'" :key="`storage-${id}`" :project-id="id" />
 
       <FilesPanel v-else-if="current.id === 'files'" :key="`files-${id}`" :project-id="id" :can-edit="isEditor" :can-purge="isBuilder" />
+
+      <VaultPanel v-else-if="current.id === 'vault'" :key="`vault-${id}`" :project-id="id" :can-edit="isBuilder" />
 
       <PlannedSection v-else-if="current.planned" :section="current" />
 

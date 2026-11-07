@@ -8,10 +8,11 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "launch": "vue-tsc --noEmit && vite build && vite"
   },
   "dependencies": {
-    "@ternarytech-io/gears-ui": "^0.3.0",
+    "@ternarytech-io/gears-ui": "^0.3.1",
     "@vueuse/core": "14.4.0",
     "monaco-editor": "0.57.0",
     "sortablejs": "1.15.7",

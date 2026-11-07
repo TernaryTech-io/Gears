@@ -71,6 +71,8 @@ export const sectionGroups: SectionGroup[] = [
       { id: 'theme', label: 'Theme Designer', icon: 'palette', workspace: true },
       { id: 'navigation', label: 'Navigation Builder', icon: 'list-tree', workspace: true },
       { id: 'pages', label: 'Page Builder', icon: 'layout-dashboard', workspace: true },
+      // The View builder stays until its views are converted to Page Builder components.
+      { id: 'views', label: 'View Builder', icon: 'table', workspace: true },
       {
         id: 'modules', label: 'Module Builder', icon: 'components',
         description: 'Reusable modules to place on pages.',
@@ -84,12 +86,6 @@ export const sectionGroups: SectionGroup[] = [
     ]
   },
   {
-    id: 'project', label: 'Project', icon: 'box',
-    sections: [
-      { id: 'settings', label: 'Settings', icon: 'settings', description: 'The project\'s name, description and options.' }
-    ]
-  },
-  {
     id: 'environment', label: 'Environment', icon: 'stack-2',
     sections: [
       { id: 'environments', label: 'Overview', icon: 'stack-2', workspace: true },
@@ -98,12 +94,7 @@ export const sectionGroups: SectionGroup[] = [
       { id: 'members', label: 'Members', icon: 'users', description: 'Who works in this environment, and what their role lets them do.' },
       {
         id: 'vault', label: 'Vault', icon: 'lock',
-        description: 'Credentials and secrets for this environment, as encrypted key/value pairs.',
-        planned: [
-          'Add, edit and remove secrets by key',
-          'Encrypted with a key unique to the environment, or an imported certificate',
-          'Used by data sources, API keys and integrations instead of plain settings'
-        ]
+        description: 'Secrets and credentials for the environment selected in the top bar, stored encrypted in its database. Code in the app reads them by name.'
       },
       {
         id: 'repository', label: 'Repository', icon: 'git-branch',
@@ -111,13 +102,19 @@ export const sectionGroups: SectionGroup[] = [
         planned: ['GitHub', 'GitLab', 'Gitea']
       }
     ]
+  },
+  {
+    id: 'project', label: 'Project', icon: 'box',
+    sections: [
+      { id: 'settings', label: 'Settings', icon: 'settings', description: 'The project\'s name, description and options.' }
+    ]
   }
 ]
 
 export const projectSections: ProjectSection[] = sectionGroups.flatMap(g => g.sections)
 
 // Earlier section ids, kept so old links still open.
-const renamed: Record<string, string> = { views: 'pages' }
+const renamed: Record<string, string> = {}
 
 export function sectionOf(id: string | undefined): ProjectSection {
   const key = id && (renamed[id] ?? id)

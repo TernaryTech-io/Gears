@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The Studio frame: the sidebar (dark in both themes; inside a project, its menu groups: Schema,
-// Query Builder, External Data Sources, App Builder, Project and Environment), the Ctrl+K search,
+// The Studio frame, in the compact density: the sidebar (dark in both themes; inside a project, its menu groups: Schema,
+// Query Builder, External Data Sources, File Storage, App Builder, Environment and Project), the Ctrl+K search,
 // toasts, and the current page. Sign-in, setup and password pages render bare.
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -27,6 +27,8 @@ const licenseWarning = computed(() => {
 
 // The project open now, from the route; its name comes from the project page once it's loaded.
 const projectId = computed(() => route.name === 'project' ? String(route.params.id) : null)
+// The Page Builder needs the room: the sidebar folds while it's open (not remembered).
+const pageBuilderOpen = computed(() => route.name === 'project' && route.params.section === 'pages')
 
 // Inside a project, its menu groups; a group of one section is a plain link. The App Builder shows
 // only when the project has an Application.
@@ -39,8 +41,10 @@ const projectNav = computed<NavItem[]>(() => {
     .map(g => g.sections.length === 1 ? link(g.sections[0]) : { label: g.label, icon: g.icon, children: g.sections.map(link) })
 })
 
+// All projects isn't in the menu (the project switcher in the top bar has it), but the search
+// still goes there.
+const allProjects: NavItem = { label: 'All projects', icon: 'packages', to: '/projects' }
 const nav = computed<NavItem[]>(() => [
-  { label: 'All projects', icon: 'packages', to: '/projects', exact: true },
   ...projectNav.value,
   {
     label: 'Administration',
@@ -58,7 +62,7 @@ const searchGroups = computed<CommandGroup[]>(() => [
   {
     id: 'pages',
     label: 'Go to',
-    items: [...nav.value, ...footerNav].flatMap(item => [item, ...(item.children ?? [])])
+    items: [allProjects, ...nav.value, ...footerNav].flatMap(item => [item, ...(item.children ?? [])])
       .filter(item => item.to).map(item => ({ label: item.label, icon: item.icon, to: item.to }))
   },
   {
@@ -83,7 +87,7 @@ async function logout() {
 <template>
     <RouterView v-if="bare" />
     <TShell v-else :nav="nav" :footer-nav="footerNav" brand="Gears" tagline="Studio" logo="/gears-logo.png" brand-to="/projects"
-      storage-key="gears-studio">
+      storage-key="gears-studio" :fold="pageBuilderOpen" data-t-density="compact">
       <template #sidebar-footer="{ folded }">
         <div v-if="session.user" :class="['d-flex align-items-center gap-2 px-3 pt-2', { 'flex-column': folded }]">
           <RouterLink to="/account" class="d-flex align-items-center gap-2 min-w-0 flex-fill text-reset text-decoration-none" :title="session.user.email">

@@ -144,16 +144,18 @@ public sealed class AppBuilderService(ProjectWorkspace workspace, BuildQueue que
             LogoFile(root) is { } logo ? Path.GetFileName(logo) : null);
     }
 
-    /// <summary>The page names among the working copy's views.</summary>
+    /// <summary>The page names in the working copy: the View builder's pages and the Page Builder's.</summary>
     private static List<string> ReadPages(string root)
     {
         var folder = Path.Combine(root, ViewRules.Folder);
+        List<string> pages = [.. Pages.PageService.Names(root)];
         if (!Directory.Exists(folder))
-            return [];
+            return pages;
         return [.. Directory.EnumerateFiles(folder, "*.json")
             .Select(f => ViewRules.Parse(File.ReadAllText(f), Path.GetRelativePath(root, f).Replace('\\', '/')))
             .OfType<PageView>()
-            .Select(p => p.Name)];
+            .Select(p => p.Name)
+            .Concat(pages)];
     }
 
     private static void Write<T>(string root, string path, T value)

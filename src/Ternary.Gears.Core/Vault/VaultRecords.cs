@@ -1,0 +1,120 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Ternary.Data;
+using Ternary.Data.LiteDb;
+using Ternary.Data.MongoDb;
+using Ternary.Data.MsSql;
+using Ternary.Data.MySql;
+using Ternary.Data.PgSql;
+using Ternary.Data.SqlLite;
+using Ternary.Gears.Records;
+
+namespace Ternary.Gears.Vault;
+
+/// <summary>
+/// The record interface of an environment's vault: one table in its Project Database, apart from
+/// the project's own models (their migrations never touch it). The app reads the same table with
+/// its own copy of the record (<c>GearsVault.cs</c> in the API project).
+/// </summary>
+public interface IGearsVaultRecord : IRecord
+{
+}
+
+/// <summary>
+/// A secret in an environment's vault: its name, and its value encrypted with the environment's
+/// vault key (see <see cref="VaultCipher"/>). A secret can have no value: promotion adds the names
+/// of the environment before, to be filled in.
+/// </summary>
+[DbTable(TableName)]
+public class VaultSecret : RecordBase, IGearsVaultRecord
+{
+    /// <summary>The table (or collection) in the Project Database.</summary>
+    public const string TableName = "gears_vault";
+
+    /// <summary>Its name, unique in the environment ignoring case, such as <c>Stripe.ApiKey</c>.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>What it's for.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>The value, encrypted (<see cref="VaultCipher"/>); <see langword="null"/> when it has none.</summary>
+    public string? ProtectedValue { get; set; }
+
+    /// <summary>When it was last changed (UTC).</summary>
+    public DateTime? UpdatedAt { get; set; }
+
+    /// <summary>Who last changed it: a Gears user's id.</summary>
+    public string? UpdatedBy { get; set; }
+}
+
+/// <summary>
+/// An environment's vault key, protected (see <c>ISecretProtector</c>). Gears hands it to the
+/// environment's app when it starts the app (<c>Gears:VaultKey</c>), so the app decrypts values
+/// itself.
+/// </summary>
+[DbTable("gears_vault_keys")]
+public class GearsVaultKey : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The key (32 bytes, base64), protected.</summary>
+    public string ProtectedKey { get; set; } = string.Empty;
+
+    /// <summary>When it was made (UTC).</summary>
+    public DateTime CreatedAt { get; set; }
+}
+
+// One data source and provider per supported provider. Ternary.Data finds them by the record
+// interface's assembly, so they must stay in this assembly next to IGearsVaultRecord.
+
+/// <summary>A vault on SQLite.</summary>
+public class VaultSqlLiteDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
+    : SqlLiteDataSource<VaultSqlLiteDb, IGearsVaultRecord>(settings, options, logger);
+
+/// <summary>A vault provider on SQLite.</summary>
+public class VaultSqlLiteProvider(ILogger<VaultSqlLiteProvider> logger, SqlLiteDataSourceFactory factory)
+    : SqlLiteProvider<VaultSqlLiteDb, IGearsVaultRecord>(logger, factory);
+
+/// <summary>A vault on SQL Server.</summary>
+public class VaultMsSqlDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
+    : MsSqlDataSource<VaultMsSqlDb, IGearsVaultRecord>(settings, options, logger);
+
+/// <summary>A vault provider on SQL Server.</summary>
+public class VaultMsSqlProvider(ILogger<VaultMsSqlProvider> logger, MsSqlDataSourceFactory factory)
+    : MsSqlDataSourceProvider<VaultMsSqlDb, IGearsVaultRecord>(logger, factory);
+
+/// <summary>A vault on PostgreSQL.</summary>
+public class VaultPgSqlDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
+    : PgSqlDataSource<VaultPgSqlDb, IGearsVaultRecord>(settings, options, logger);
+
+/// <summary>A vault provider on PostgreSQL.</summary>
+public class VaultPgSqlProvider(ILogger<VaultPgSqlProvider> logger, PgSqlDataSourceFactory factory)
+    : PgSqlDataProvider<VaultPgSqlDb, IGearsVaultRecord>(logger, factory);
+
+/// <summary>A vault on MySQL.</summary>
+public class VaultMySqlDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
+    : MySqlDataSource<VaultMySqlDb, IGearsVaultRecord>(settings, options, logger);
+
+/// <summary>A vault provider on MySQL.</summary>
+public class VaultMySqlProvider(ILogger<VaultMySqlProvider> logger, MySqlDataSourceFactory factory)
+    : MySqlDataSourceProvider<VaultMySqlDb, IGearsVaultRecord>(logger, factory);
+
+/// <summary>A vault on MongoDB.</summary>
+public class VaultMongoDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
+    : MongoDbDataSource<VaultMongoDb, IGearsVaultRecord>(settings, options, logger);
+
+/// <summary>A vault provider on MongoDB.</summary>
+public class VaultMongoProvider(ILogger<VaultMongoProvider> logger, MongoDbDataSourceFactory factory)
+    : MongoDbDataProvider<VaultMongoDb, IGearsVaultRecord>(logger, factory);
+
+/// <summary>A vault on LiteDB.</summary>
+public class VaultLiteDb(LiteDbOptions options, DatabaseSettings settings, ILogger logger)
+    : LiteDbDataSource<VaultLiteDb, IGearsVaultRecord>(options, settings, logger);
+
+/// <summary>A vault provider on LiteDB.</summary>
+public class VaultLiteDbProvider(ILogger<VaultLiteDbProvider> logger, LiteDbDataSourceFactory factory)
+    : LiteDbDataProvider<VaultLiteDb, IGearsVaultRecord>(logger, factory);

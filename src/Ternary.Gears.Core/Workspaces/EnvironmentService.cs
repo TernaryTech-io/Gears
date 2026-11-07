@@ -134,7 +134,7 @@ public sealed class EnvironmentService(
         Applied?.Invoke(project, slug);
     }
 
-    /// <summary>Removes a deleted project's environments.</summary>
+    /// <summary>Removes a deleted project's environments, and their vault keys.</summary>
     public void DeleteAll(GearsProject project)
     {
         var records = db.Find<GearsEnvironment>(q => q.ToList()).Where(e => e.ProjectId == project.Id).ToList();
@@ -143,6 +143,9 @@ public sealed class EnvironmentService(
         var legacy = db.Find<ProjectEnvironment>(q => q.ToList()).Where(e => e.ProjectId == project.Id).ToList();
         if (legacy.Count > 0)
             db.Delete<ProjectEnvironment>(legacy);
+        var vaultKeys = db.Find<Vault.GearsVaultKey>(q => q.ToList()).Where(k => k.ProjectId == project.Id).ToList();
+        if (vaultKeys.Count > 0)
+            db.Delete<Vault.GearsVaultKey>(vaultKeys);
     }
 
     private GearsEnvironment Get(GearsProject project, EnvironmentSlug slug)

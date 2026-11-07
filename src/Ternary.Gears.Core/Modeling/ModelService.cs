@@ -200,7 +200,7 @@ public sealed class ModelService(
                 // Older projects get the current Gears files here too, committed, so they can be promoted and hosted.
                 var refreshed = workspace.RefreshInfrastructure(project);
                 if (refreshed)
-                    context.Log("Updated the Gears files (GearsDb.cs, GearsHost.cs, .gitattributes) to the current template.");
+                    context.Log("Updated the Gears files (GearsDb.cs, GearsHost.cs, the vault, .gitattributes) to the current template.");
                 if (workspace.UpdatePackages(project) is { } version)
                 {
                     context.Log($"Updated Ternary.Data to {version}.");
@@ -274,7 +274,7 @@ public sealed class ModelService(
             context.Log($"  {written.Written.Count} written, {written.Deleted.Count} deleted, {written.Scaffolded.Count} new partial class files.");
             if (workspace.RefreshInfrastructure(project))
             {
-                context.Log("  Updated the Gears files (GearsDb.cs, GearsHost.cs, .gitattributes) to the current template.");
+                context.Log("  Updated the Gears files (GearsDb.cs, GearsHost.cs, the vault, .gitattributes) to the current template.");
                 // They're written against the current Ternary.Data, so its packages move with them.
                 if (workspace.UpdatePackages(project) is { } version)
                     context.Log($"  Updated Ternary.Data to {version}.");

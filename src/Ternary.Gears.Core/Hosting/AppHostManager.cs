@@ -63,17 +63,19 @@ public sealed class AppHostManager : IDisposable
     private readonly EnvironmentService _environments;
     private readonly BuildQueue _queue;
     private readonly IDataSourceProvider<IGearsRecord, Key> _db;
+    private readonly Vault.ProjectVault _vault;
     private readonly WorkspaceOptions _options;
     private readonly ILogger<AppHostManager> _logger;
 
     /// <summary>Creates the manager; it restarts wanted apps when their environment is updated.</summary>
     public AppHostManager(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue,
-        IDataSourceProvider<IGearsRecord, Key> db, IOptions<WorkspaceOptions> options, ILogger<AppHostManager> logger)
+        IDataSourceProvider<IGearsRecord, Key> db, Vault.ProjectVault vault, IOptions<WorkspaceOptions> options, ILogger<AppHostManager> logger)
     {
         _workspace = workspace;
         _environments = environments;
         _queue = queue;
         _db = db;
+        _vault = vault;
         _options = options.Value;
         _logger = logger;
         _environments.Applied += OnApplied;
@@ -220,6 +222,10 @@ public sealed class AppHostManager : IDisposable
             var copy = Path.Combine(hosts, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}");
             CopyFolder(output.Directory!.FullName, copy);
 
+            // The vault's table, so the app can read it (GearsVault.cs) even before anything is set.
+            if (_vault.Prepare(project, kind) is { } vaultProblem)
+                context.Log($"The vault isn't ready, so the app can't read its secrets: {vaultProblem}");
+
             var port = FreePort();
             var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
             context.Log($"Starting the {Name(project, kind)} app on {Short(commit)}.");
@@ -273,6 +279,8 @@ public sealed class AppHostManager : IDisposable
         start.Environment["TernaryData__DataSources__Database__Provider"] = project.Provider.ToString();
         start.Environment["TernaryData__DataSources__Database__ConnectionString"] = connection;
         start.Environment["Gears__HostKey"] = key;
+        // The environment's vault key, so the app decrypts its secrets (GearsVault.cs).
+        start.Environment["Gears__VaultKey"] = _vault.AppKey(project, kind);
         return start;
     }
 

@@ -1,0 +1,189 @@
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Records;
+using Ternary.Gears.Views;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Pages;
+
+/// <summary>A project's Page Builder pages at a commit, and what's wrong with them.</summary>
+/// <param name="Commit">The commit they were read at; <see langword="null"/> before the project has a repository.</param>
+/// <param name="Pages">The pages that could be read, by name.</param>
+/// <param name="Issues">What's wrong with them, including files that aren't pages.</param>
+public sealed record PageSet(string? Commit, IReadOnlyList<PageDocument> Pages, IReadOnlyList<PageIssue> Issues);
+
+/// <summary>
+/// The Page Builder's storage: pages in <c>.gears/pages/</c>, committed to Development like the
+/// rest of the App Builder. A save needs no build; environments get pages when they're promoted.
+/// Page names share one namespace with the View builder's views and pages, since the menu names
+/// both, until today's views are converted.
+/// </summary>
+public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses)
+{
+    /// <summary>The pages at the head of Development.</summary>
+    public async Task<PageSet> ListAsync(GearsProject project, CancellationToken token = default)
+    {
+        if (!workspace.Exists(project))
+            return new PageSet(null, [], []);
+        using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
+            return Read(await workspace.HeadAsync(project, token), workspace.Root(project));
+    }
+
+    /// <summary>One page at the head of Development.</summary>
+    /// <exception cref="GearsException">There's no such page (<see cref="GearsError.NotFound"/>), or its file isn't a page.</exception>
+    public async Task<(string Commit, PageDocument Page)> GetAsync(GearsProject project, string name, CancellationToken token = default)
+    {
+        if (!workspace.Exists(project))
+            throw new GearsException(GearsError.NotFound, $"There's no page named {name}.");
+        using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
+        {
+            var root = workspace.Root(project);
+            var file = FileOf(root, name) ?? throw new GearsException(GearsError.NotFound, $"There's no page named {name}.");
+            return (await workspace.HeadAsync(project, token), PageRules.Parse(await File.ReadAllTextAsync(file, token), Relative(root, file)));
+        }
+    }
+
+    /// <summary>The pages at <paramref name="commit"/>, for an environment's Application.</summary>
+    public async Task<PageSet> AtCommitAsync(GearsProject project, string commit, CancellationToken token = default)
+    {
+        var files = await workspace.ReadFilesAtAsync(project, commit, PageRules.Folder, token);
+        return Parse(commit, files.Where(f => f.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>
+    /// Saves a page and commits it to Development: a new one when <paramref name="originalName"/> is
+    /// <see langword="null"/>, otherwise the one by that name (renamed if the names differ, keeping its
+    /// place in the menu).
+    /// </summary>
+    /// <exception cref="GearsException">It doesn't fit the component types (<see cref="GearsError.Validation"/>), its name is taken, or the original doesn't exist.</exception>
+    public Task<PageSet> SaveAsync(GearsProject project, GearsUser user, PageDocument page, string? originalName, CancellationToken token = default)
+    {
+        page.Name = page.Name.Trim();
+        page.Version = PageRules.Version;
+        if (PageRules.Validate(page) is { Count: > 0 } issues)
+            throw new GearsException(GearsError.Validation, Describe(issues));
+        return ChangeAsync(project, user, root =>
+        {
+            var existing = originalName is null ? null : FileOf(root, originalName)
+                ?? throw new GearsException(GearsError.NotFound, $"There's no page named {originalName}.");
+            var renamed = existing is not null && !string.Equals(Path.GetFileNameWithoutExtension(existing), page.Name, StringComparison.Ordinal);
+            if (existing is null || renamed)
+            {
+                // A new name can't be another page's (only a change of case of this one's), or a view's.
+                if (FileOf(root, page.Name) is { } other && other != existing)
+                    throw new GearsException(GearsError.Conflict, $"There's already a page named {page.Name}.");
+                if (ViewNames(root).Contains(page.Name))
+                    throw new GearsException(GearsError.Conflict, $"There's already a view or page named {page.Name} in the View builder.");
+            }
+            if (existing is not null)
+                File.Delete(existing);
+            var folder = Path.Combine(root, PageRules.Folder);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(root, PageRules.PathOf(page.Name)), PageRules.Serialize(page));
+            if (renamed)
+            {
+                var from = Path.GetFileNameWithoutExtension(existing)!;
+                AppBuilderService.UpdateMenu(root, menu => AppBuilderRules.RenamePage(menu, from, page.Name));
+                return $"Rename the page {from} to {page.Name}";
+            }
+            return existing is null ? $"Add the page {page.Name}" : $"Save the page {page.Name}";
+        }, token);
+    }
+
+    /// <summary>Deletes a page, and takes it out of the menu (its sub-pages move up).</summary>
+    /// <exception cref="GearsException">There's no such page.</exception>
+    public Task<PageSet> DeleteAsync(GearsProject project, GearsUser user, string name, CancellationToken token = default)
+        => ChangeAsync(project, user, root =>
+        {
+            var file = FileOf(root, name) ?? throw new GearsException(GearsError.NotFound, $"There's no page named {name}.");
+            var actual = Path.GetFileNameWithoutExtension(file);
+            File.Delete(file);
+            AppBuilderService.UpdateMenu(root, menu => AppBuilderRules.RemovePage(menu, actual));
+            return $"Delete the page {actual}";
+        }, token);
+
+    /// <summary>The names of the pages in a working copy (for the menu's checks).</summary>
+    public static IReadOnlyList<string> Names(string root)
+    {
+        var folder = Path.Combine(root, PageRules.Folder);
+        return Directory.Exists(folder)
+            ? [.. Directory.EnumerateFiles(folder, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)!).Order(StringComparer.Ordinal)]
+            : [];
+    }
+
+    /// <summary>
+    /// Changes the pages under the project lock: <paramref name="change"/> writes them and returns
+    /// the commit message. The result is committed and, when Development was up to date, applied.
+    /// </summary>
+    private async Task<PageSet> ChangeAsync(GearsProject project, GearsUser user, Func<string, string> change, CancellationToken token)
+    {
+        licenses.EnsureWritable();
+        if (!workspace.Exists(project))
+            throw new GearsException(GearsError.Conflict, "The project has no repository yet. Save its model first.");
+        using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
+        {
+            var before = await workspace.HeadAsync(project, token);
+            var message = change(workspace.Root(project));
+            var commit = await workspace.CommitAsync(project, user, message, null, token);
+            // Pages need no build or database change, so Development stays applied if it was.
+            if (commit != before && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == before)
+                environments.MarkApplied(project, EnvironmentSlug.Development, commit);
+            return Read(commit, workspace.Root(project));
+        }
+    }
+
+    private static PageSet Read(string commit, string root)
+    {
+        var folder = Path.Combine(root, PageRules.Folder);
+        if (!Directory.Exists(folder))
+            return new PageSet(commit, [], []);
+        return Parse(commit, Directory.EnumerateFiles(folder, "*.json").Select(f => (Relative(root, f), File.ReadAllText(f))));
+    }
+
+    /// <summary>Reads page files, keeping what's wrong with them (a push can bring anything) as issues.</summary>
+    private static PageSet Parse(string commit, IEnumerable<(string Path, string Text)> files)
+    {
+        List<PageDocument> pages = [];
+        List<PageIssue> issues = [];
+        foreach (var (path, text) in files.OrderBy(f => f.Path, StringComparer.Ordinal))
+        {
+            var name = Path.GetFileNameWithoutExtension(path);
+            try
+            {
+                var page = PageRules.Parse(text, path);
+                if (page.Name != name)
+                    issues.Add(new(name, "name", $"{path} names the page {page.Name}; it's read as {name}."));
+                page.Name = name;
+                pages.Add(page);
+                issues.AddRange(PageRules.Validate(page));
+            }
+            catch (GearsException e)
+            {
+                issues.Add(new(name, "", e.Message));
+            }
+        }
+        return new PageSet(commit, pages, issues);
+    }
+
+    /// <summary>A page's file in the working copy, matching the name ignoring case; <see langword="null"/> when there's none.</summary>
+    private static string? FileOf(string root, string name)
+    {
+        var folder = Path.Combine(root, PageRules.Folder);
+        return Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*.json").FirstOrDefault(f => string.Equals(Path.GetFileNameWithoutExtension(f), name, StringComparison.OrdinalIgnoreCase))
+            : null;
+    }
+
+    private static HashSet<string> ViewNames(string root)
+    {
+        var folder = Path.Combine(root, ViewRules.Folder);
+        return Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)!).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string Relative(string root, string file) => Path.GetRelativePath(root, file).Replace('\\', '/');
+
+    private static string Describe(List<PageIssue> issues)
+        => string.Join(" ", issues.Take(10).Select(i => string.IsNullOrEmpty(i.Path) ? i.Message : $"{i.Path}: {i.Message}"))
+            + (issues.Count > 10 ? $" And {issues.Count - 10} more." : "");
+}

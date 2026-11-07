@@ -1099,6 +1099,12 @@ Today's View builder goes away.
     them.
   - The View builder retires. Today's views (built 2026-10-29: tables, forms, detail views,
     master-detail pages in `.gears/views/`) become table, form and detail components.
+  - **Planned 2026-11-07, started ahead of the Module Builder:** laid out like Retool's editor:
+    a Components and Modules panel on the left, a 12-column canvas in the centre, and the
+    selected item's properties on the right. Phase 1 covers the canvas, the components and their
+    properties. Phase 2 adds event handlers; phase 1 declares each component's events and
+    methods. The first components are frames: the side panel, the modal panel and the split
+    panel. Details in Gears-Plan.md, *The Page Builder*.
 - **Planned (v2):** custom components and scripted actions.
 - **Superseded:** D11c's minimal view builder, and Phase 6 milestone 4's app appearance settings
   (replaced by the Theme Designer). Rename handling in views carries over to components.
@@ -1168,9 +1174,30 @@ more, up to five in all. Promote moves a commit along them in order (D4, revised
 ### Sub Feature: Vault
 
 - **Stub (milestone 1):** the menu entry and a placeholder page.
-- **Planned:** credentials and secrets as key/value pairs, encrypted.
-- **Open (D23):** how secrets are encrypted: a key per environment, an imported certificate, or
-  both. ASP.NET Core Data Protection is used today.
+- **Decided 2026-11-06:**
+  - **Storage:** each environment's secrets are in its Project Database (`gears_vault`), apart
+    from the project's models. Values are encrypted with a key per environment (D23 settled for
+    the vault); Gears keeps the keys in its own database, protected with Data Protection.
+  - **The app reads them itself:** Gears gives the environment's app its key when it starts it
+    (`Gears:VaultKey`), and code in the app injects `IGearsVault`. No HTTP endpoint serves values.
+  - **Roles:** everyone on the project sees the names; Builders and up add, change, reveal and
+    delete secrets.
+  - **Promotion** brings names and descriptions to the next environment, never values.
+- **Built 2026-11-06, waiting for review:**
+  - **Gears core:** `ProjectVault` (its own record type and data sources on the Project
+    Database, like the file store), `VaultKeys` (`gears_vault_keys` in the Gears database) and
+    `VaultCipher` (AES-256-GCM, the name as associated data). Recreate keeps the secrets; promotion
+    adds missing names without values; starting an app makes the table and passes the key.
+  - **The app:** `GearsVault.cs` (from the template: `IGearsVault` with `Get`, `Require` and
+    `Names`, registered as a hosting startup) and `GearsVault.Data.cs` (written for the project's
+    provider). Gears owns both and refreshes them with `GearsDb.cs` and `GearsHost.cs`.
+  - **Endpoints** at `…/environments/{kind}/vault`: list, `PUT /{name}` (a value of none keeps it,
+    an empty one clears it), `/{name}/value`, `DELETE /{name}`.
+  - **Studio:** Environment › Vault: the secrets (values masked, "Not set" for those without),
+    search, add, edit, reveal with copy, delete, and how the app's code reads them.
+  - **Tests:** `VaultCipherTests` (core) and `VaultTests` (server, with a running app).
+- **Later:** showing an environment's key to Owners, for running the app outside Gears;
+  rotating keys; an imported certificate instead of a generated key; who revealed what, and when.
 
 ### Sub Feature: Repository
 

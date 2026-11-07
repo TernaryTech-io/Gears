@@ -207,6 +207,58 @@ export interface StoredFile {
   system: Record<string, string>
 }
 
+/** A secret in an environment's vault, as the Studio lists it: never its value. */
+export interface VaultSecret {
+  name: string
+  description: string | null
+  /** Whether it has a value; promotion adds names without one. */
+  hasValue: boolean
+  updatedAt: string | null
+  updatedBy: string | null
+}
+
+/** An environment's vault. `available` is false before its database exists. */
+export interface VaultListing { available: boolean; message: string | null; secrets: VaultSecret[] }
+
+// ---- Page Builder ----
+// The component types (ComponentCatalog on the server) and pages as saved in .gears/pages/.
+export type ComponentPlacement = 'Content' | 'Frame' | 'Page'
+export type SlotLayout = 'Grid' | 'Stack'
+export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons'
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
+export interface PropertyOption { value: string; label: string; hint: string | null }
+export interface PropertyDefinition {
+  key: string; label: string; section: string; kind: PropertyKind; default: JsonValue | null
+  options: PropertyOption[] | null; units: string[] | null; min: number | null; max: number | null
+  maxLength: number | null; bindable: boolean; help: string | null
+}
+export interface EventDefinition { name: string; label: string; description: string; source: string | null }
+export interface MethodParameter { name: string; label: string; kind: PropertyKind; required: boolean }
+export interface MethodDefinition { name: string; label: string; description: string; parameters: MethodParameter[] }
+export interface SlotDefinition { name: string; label: string; layout: SlotLayout }
+export interface ComponentType {
+  type: string; label: string; icon: string; group: string; description: string; placement: ComponentPlacement
+  namePrefix: string; width: number; height: number
+  properties: PropertyDefinition[]; events: EventDefinition[]; methods: MethodDefinition[]; slots: SlotDefinition[]
+}
+export interface ComponentCatalog { columns: number; rowHeight: number; groups: string[]; sections: string[]; actions: string[]; types: ComponentType[] }
+export interface GridLayout { x: number; y: number; w: number; h: number }
+export interface ComponentEventHandler {
+  id: string; event: string; source?: string | null; action: string
+  target?: string | null; method?: string | null; params?: Record<string, JsonValue>
+}
+export interface PageComponent {
+  id: string; type: string; name: string; layout?: GridLayout | null
+  props?: Record<string, JsonValue>; slots?: Record<string, PageComponent[]>; events?: ComponentEventHandler[]
+}
+export interface PageDocument {
+  version?: number; name: string; props?: Record<string, JsonValue>
+  components?: PageComponent[]; frames?: PageComponent[]; events?: ComponentEventHandler[]
+}
+export interface FooterButton { id: string; label: string; variant: 'solid' | 'outline' | 'ghost'; color: string }
+export interface PageIssue { page: string; path: string; message: string }
+export interface PageSet { commit: string | null; pages: PageDocument[]; issues: PageIssue[] }
+
 /** Files and bytes for one kind of file, or one month (`yyyy-MM`). */
 export interface FileTotal { label: string; files: number; bytes: number }
 
@@ -350,7 +402,7 @@ export interface RuntimeModel { name: string; route: string; display: string; pr
   dataset?: { multiple: boolean; allowNew: boolean; sort: DatasetSort } | null }
 export interface Runtime {
   environment: EnvironmentSlug; commit: string | null; role: ProjectRole; app: AppInfo; builder: AppBuilderSettings | null
-  models: RuntimeModel[]; views: ViewDefinition[]; issues: ViewIssue[]
+  models: RuntimeModel[]; views: ViewDefinition[]; issues: ViewIssue[]; pages?: PageDocument[] | null
 }
 /** A record as the app's API returns it: camelCase properties, plus id. */
 export type AppRecord = Record<string, unknown> & { id: string }
@@ -521,6 +573,27 @@ export const api = {
     request<void>('POST', `/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}/purge`),
   setFileTags: (id: string, kind: EnvironmentSlug, file: string, tags: string[]) =>
     request<StoredFile>('PUT', `/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}/tags`, { tags }),
+  /** An environment's vault: the secrets' names, never their values. */
+  vault: (id: string, kind: EnvironmentSlug) =>
+    request<VaultListing>('GET', `/projects/${id}/environments/${kind}/vault`),
+  /** Adds or changes a secret: `value` undefined keeps its value, an empty one clears it. Builders and up. */
+  setSecret: (id: string, kind: EnvironmentSlug, name: string, description: string | null, value?: string) =>
+    request<VaultSecret>('PUT', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}`, { description, value: value ?? null }),
+  /** A secret's value. Builders and up. */
+  revealSecret: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<{ name: string; value: string | null }>('GET', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/value`),
+  deleteSecret: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<void>('DELETE', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}`),
+  componentCatalog: () => request<ComponentCatalog>('GET', '/page-builder/components'),
+  pages: (id: string, environment?: EnvironmentSlug) =>
+    request<PageSet>('GET', `/projects/${id}/pages${environment ? `?environment=${environment}` : ''}`),
+  page: (id: string, name: string) =>
+    request<{ commit: string; page: PageDocument }>('GET', `/projects/${id}/pages/${encodeURIComponent(name)}`),
+  // A new page without originalName; otherwise that one, renamed when page.name differs.
+  savePage: (id: string, page: PageDocument, originalName?: string) =>
+    request<PageSet>('PUT', `/projects/${id}/pages/${encodeURIComponent(originalName ?? page.name)}`, { page, originalName: originalName ?? null }),
+  deletePage: (id: string, name: string) =>
+    request<PageSet>('DELETE', `/projects/${id}/pages/${encodeURIComponent(name)}`),
   dataSourceFiles: (id: string, kind: EnvironmentSlug) =>
     request<DataSourceFile[]>('GET', `/projects/${id}/environments/${kind}/data-source-files`),
   /** Uploads a data source's file straight into an environment's file store; the file it replaces is deleted (kept until it's purged). `run` is always null now. */

@@ -16,7 +16,8 @@ public sealed class DatabaseService(
     AppHostManager apps,
     LicenseService licenses,
     DataSourceFiles files,
-    Files.ProjectFiles stored)
+    Files.ProjectFiles stored,
+    Vault.ProjectVault vault)
 {
     /// <summary>
     /// Uploads <paramref name="content"/> as the data source's file in the environment: straight
@@ -74,7 +75,11 @@ public sealed class DatabaseService(
         var kept = stored.Keep(project, slug, keptFolder);
         if (kept.Count > 0)
             context.Log($"Keeping the {kept.Count} files in the {info.Name} file store aside.");
-        var outcome = await RecreateAsync(project, slug, info, folder, commit, connection, kept, context);
+        // So does the vault: its secrets are kept (still encrypted) and written back.
+        var secrets = vault.Keep(project, slug);
+        if (secrets.Count > 0)
+            context.Log($"Keeping the {secrets.Count} secrets in the {info.Name} vault aside.");
+        var outcome = await RecreateAsync(project, slug, info, folder, commit, connection, kept, secrets, context);
         if (outcome.Status == BuildStatus.Succeeded || kept.Count == 0)
         {
             if (Directory.Exists(keptFolder))
@@ -86,7 +91,7 @@ public sealed class DatabaseService(
     }
 
     private async Task<BuildOutcome> RecreateAsync(GearsProject project, EnvironmentSlug slug, EnvironmentInfo info, string folder, string commit,
-        string connection, IReadOnlyList<(Ternary.Data.FileRecord Record, string Path)> kept, BuildContext context)
+        string connection, IReadOnlyList<(Ternary.Data.FileRecord Record, string Path)> kept, IReadOnlyList<Vault.VaultSecret> secrets, BuildContext context)
     {
         context.Log($"Recreating the {info.Name} database.");
         var (result, steps) = await workspace.DatabaseInAsync(project, folder, "recreate", connection, context.Log, context.Token);
@@ -110,7 +115,20 @@ public sealed class DatabaseService(
                 context.Log("  The datasets' values couldn't all be written.");
         }
         stored.Forget(project, slug);
+        vault.Forget(project, slug);
         var status = BuildStatus.Succeeded;
+        if (secrets.Count > 0)
+        {
+            try
+            {
+                context.Log($"  Wrote back {vault.PutBack(project, slug, secrets)} secrets to the vault.");
+            }
+            catch (Exception e)
+            {
+                context.Log($"  The vault's secrets couldn't all be written back: {e.GetBaseException().Message}");
+                status = BuildStatus.Warning;
+            }
+        }
         if (kept.Count > 0)
         {
             try

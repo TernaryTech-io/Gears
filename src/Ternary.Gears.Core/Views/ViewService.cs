@@ -66,6 +66,9 @@ public sealed class ViewService(ProjectWorkspace workspace, BuildQueue queue, En
             var replaced = originalName ?? view.Name;
             if (!string.Equals(originalName, view.Name, StringComparison.OrdinalIgnoreCase) && views.Any(v => string.Equals(v.Name, view.Name, StringComparison.OrdinalIgnoreCase)))
                 throw new GearsException(GearsError.Conflict, $"There's already a view or page named {view.Name}.");
+            // The menu names both builders' pages, so their names can't meet.
+            if (Pages.PageService.Names(workspace.Root(project)).Contains(view.Name, StringComparer.OrdinalIgnoreCase))
+                throw new GearsException(GearsError.Conflict, $"There's already a page named {view.Name} in the Page Builder.");
             var index = views.FindIndex(v => string.Equals(v.Name, replaced, StringComparison.OrdinalIgnoreCase));
             if (index >= 0)
                 views[index] = view;
@@ -112,7 +115,7 @@ public sealed class ViewService(ProjectWorkspace workspace, BuildQueue queue, En
             var document = ModelMapper.Read(workspace.ReadSpec(project));
             var record = document.Models.FirstOrDefault(m => m.Name == model)
                 ?? throw new GearsException(GearsError.NotFound, $"There's no model {model}.");
-            var added = WithDefaults(views, [record], document);
+            var added = WithDefaults(views, [record], document, Pages.PageService.Names(workspace.Root(project)));
             if (added.Count == 0)
                 throw new GearsException(GearsError.Conflict, $"{model}'s default views exist already.");
             return ([.. added.Select(v => v.Name)], $"Add the default views of {model}", null);
@@ -127,7 +130,7 @@ public sealed class ViewService(ProjectWorkspace workspace, BuildQueue queue, En
     public IReadOnlyList<ViewDefinition> AddDefaults(GearsProject project, IReadOnlyList<RecordModel> models, ModelDocument document)
     {
         var views = ReadWorkingCopy(project);
-        var added = WithDefaults(views, models, document);
+        var added = WithDefaults(views, models, document, Pages.PageService.Names(workspace.Root(project)));
         if (added.Count > 0)
             Write(project, views, []);
         return added;
@@ -156,9 +159,10 @@ public sealed class ViewService(ProjectWorkspace workspace, BuildQueue queue, En
         return ViewRules.Validate(views, model, project.Provider);
     }
 
-    private static List<ViewDefinition> WithDefaults(List<ViewDefinition> views, IReadOnlyList<RecordModel> models, ModelDocument document)
+    private static List<ViewDefinition> WithDefaults(List<ViewDefinition> views, IReadOnlyList<RecordModel> models, ModelDocument document, IEnumerable<string> pages)
     {
-        var taken = views.Select(v => v.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // The Page Builder's page names are taken too: the menu names both.
+        var taken = views.Select(v => v.Name).Concat(pages).ToHashSet(StringComparer.OrdinalIgnoreCase);
         List<ViewDefinition> added = [];
         foreach (var model in models)
         {

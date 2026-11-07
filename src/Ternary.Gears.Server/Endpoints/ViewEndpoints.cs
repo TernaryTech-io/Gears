@@ -37,8 +37,10 @@ public sealed record RuntimeDataset(bool Multiple, bool AllowNew, DatasetSort So
 
 /// <summary>What the app runtime needs for an environment: its models and views at its commit, the caller's role, and the app.</summary>
 /// <param name="Builder">The App Builder's settings at that commit: the theme, logo and menu.</param>
+/// <param name="Pages">The Page Builder's pages at that commit.</param>
 public sealed record RuntimeDto(EnvironmentSlug Environment, string? Commit, ProjectRole Role, AppDto App,
-    IReadOnlyList<RuntimeModel> Models, IReadOnlyList<ViewDefinition> Views, IReadOnlyList<ViewIssue> Issues, AppBuilderDto? Builder = null);
+    IReadOnlyList<RuntimeModel> Models, IReadOnlyList<ViewDefinition> Views, IReadOnlyList<ViewIssue> Issues, AppBuilderDto? Builder = null,
+    IReadOnlyList<Pages.PageDocument>? Pages = null);
 
 internal static class ViewEndpoints
 {
@@ -70,7 +72,7 @@ internal static class ViewEndpoints
             Results.Ok(ViewSetDto.From(await views.AddDefaultsAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), request.Model, token))));
 
         project.MapGet("/environments/{kind}/runtime", async (string id, string kind, ProjectService projects, ViewService views, AppBuilderService builder,
-            AppHostManager hosts, ProjectWorkspace workspace, HttpContext context, CancellationToken token) =>
+            Pages.PageService pages, AppHostManager hosts, ProjectWorkspace workspace, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Viewer);
             var environment = HostingEndpoints.Kind(kind);
@@ -82,8 +84,11 @@ internal static class ViewEndpoints
                 ? await builder.GetAsync(access.Project, token)
                 : await builder.GetAtAsync(access.Project, runtime.Views.Commit, token);
             var datasets = runtime.Views.Commit is { } commit ? await workspace.ReadDatasetsAtAsync(access.Project, commit, token) : [];
+            var built = environment == EnvironmentSlug.Development || runtime.Views.Commit is null
+                ? await pages.ListAsync(access.Project, token)
+                : await pages.AtCommitAsync(access.Project, runtime.Views.Commit, token);
             return Results.Ok(new RuntimeDto(environment, runtime.Views.Commit, access.Role, app,
-                Models(runtime.Model, datasets), runtime.Views.Views, runtime.Views.Issues, AppBuilderDto.From(settings)));
+                Models(runtime.Model, datasets), runtime.Views.Views, runtime.Views.Issues, AppBuilderDto.From(settings), built.Pages));
         });
 
         return api;

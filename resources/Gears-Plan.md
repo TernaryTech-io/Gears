@@ -1263,7 +1263,182 @@ Steps (a review after each):
    against the selected environment's database; queries run for the app through the server.
 4. **Page Builder:** pages from modules and loose components; the app runtime renders them; the
    View builder retires and today's views are converted (table, form and detail components).
+   *Planned 2026-11-07, now before step 3:* see **The Page Builder** below.
 5. **Configuration export and import** (next phase): queries promoted with the configuration.
+
+#### The Page Builder (planned 2026-11-07)
+
+Laid out like Retool's app editor, in three parts:
+- **Left: a tabbed panel.** It has Components, Modules and Outline tabs (Outline is described
+  below).
+  - **Components:** the component library, grouped (Frames, Containers and forms, Data, …), with
+    a search. Components are dragged onto the canvas or into a frame.
+  - **Modules:** the project's modules, placed the same way. It's a stub until the Module
+    Builder (step 3) exists.
+- **Centre: the canvas.** It holds the page's main area, a 12-column grid. Components sit on the
+  grid by column and row (x, y, width, height). They're moved and resized by dragging, snap to the
+  grid, and push the components below them down rather than overlapping. Zoom control (as Retool's
+  100 % box), and a preview toggle that runs the page as the app would.
+- **Right: the inspector.** It shows the properties of whatever is selected, down to the page
+  itself when nothing is. Properties are grouped in sections, as Retool's are: Content,
+  Interaction, Appearance, Spacing. Each component has a name (`sidePanel1`), unique on the page,
+  which can be changed. Event handlers (phase 2) will refer to components by this name.
+
+**Phase 1: the canvas, the components, and their look and behaviour.** **Phase 2: event
+handlers**, which run actions (show a panel, run a query, …) when a component's events happen.
+Phase 1 lays the ground for them: every component type declares its events and its methods (the
+actions other components can call on it), and a component's saved definition has a place for
+its handlers, empty until phase 2.
+
+**A component type** is defined once and used by the builder, the inspector and the runtime:
+- `type` (`sidePanel`), label, icon, group in the Components tab, and a description;
+- `properties`: each with a key, label, section, kind (text, number, yes/no, choice, size,
+  padding, …), default and help;
+- `events`: name and description (a side panel: `show`, `hide`);
+- `methods`: name, description and parameters (a side panel: `show`, `hide`, `toggle`);
+- whether it's a container, and if so its slots (a side panel: `header`, `body`, `footer`).
+
+**A page** is saved as one file in git, `.gears/pages/<name>.json`, committed to Development and
+promoted like the rest of the App Builder (Save and Discard, like the Theme Designer). Each
+component is stored as `{ id, type, name, layout: { x, y, w, h }, props, children by slot,
+events: [] }`. Page properties: title, browser title, address (slug), max width, padding. The
+page itself has events too (`load`, phase 2). `.gears/views/` is converted when the table, form
+and detail components exist.
+
+**The first components: frames.** A frame isn't placed on the grid. It belongs to the page and
+is listed with it.
+- **Side panel** (Retool's drawer frame): slides in from the right or left to show information
+  or a form. Its body is a single-column container.
+  - Content: header and footer, each on or off. The header has a title and a close button; the
+    footer holds buttons (a label, style and colour for each). Neither takes other components.
+  - Interaction: close when clicking outside (on by default).
+  - Appearance: position (right or left), show overlay, expand content to fit, hidden.
+  - Spacing: width (a quarter, a third or half of the window, as the split panel's; or a custom width in px or %; a quarter unless set) and padding
+    (Normal or None).
+  - Events: `show`, `hide`. Methods: `show`, `hide`, `toggle`.
+- **Modal panel** (Retool's modal frame): opens in the middle of the page over an overlay, to
+  show information or a form. Its body is a single-column container.
+  - Content: header and footer, as the side panel's.
+  - Interaction: close when clicking outside (on by default).
+  - Appearance: size (Small, Medium, Large, Full screen, or a custom width), show overlay,
+    expand content to fit, hidden.
+  - Spacing: padding (Normal or None).
+  - Events: `show`, `hide`. Methods: `show`, `hide`, `toggle`.
+- **Split panel** (Retool's split pane frame): a fixed panel beside the main canvas, on the
+  right or left, with its own canvas.
+  - Appearance: position (right or left), resize handle (on or off), expand content to fit,
+    hidden.
+  - Spacing: width (percentage or pixels) and padding (Normal or None).
+  - Events: `show`, `hide`. Methods: `show`, `hide`, `toggle`.
+  - At most one on each side.
+- In the builder, selecting a side or modal panel opens it on the canvas so components can be
+  dropped into it. A split panel is always on the canvas unless it's hidden.
+- In the app, the frames are rendered with Gears UI's `TSlideover`, `TModal` and `TSplitter`.
+  On a phone, a side panel takes the full width and a split panel goes below the main area.
+
+**Decided 2026-11-07:**
+- **Frame bodies:** the side and modal panels stack their components top to bottom, full width.
+  The split panel has its own 12-column grid, since it can be wide.
+- **Phase 1 also has Text, Button and Container.** They're there so frames can be filled and
+  tried out, and Button gives phase 2 something to open a panel from. Tables, forms and the other
+  data components come after.
+  - **Text:** Markdown or plain text, with alignment and colour.
+  - **Button:** label, icon, style (solid, outline, ghost), colour, full width, disabled.
+    Event: `click`.
+  - **Container:** a card around components, with an optional title as its header and its own
+    12-column grid inside.
+- **A third tab on the left: Outline.** It shows the page, its frames and every component as a
+  tree. Selecting a hidden side or modal panel opens it on the canvas. Components can also be
+  renamed and deleted from there.
+- **Fixed values first.** In phase 1 a property holds a plain value. Each property's definition
+  says whether it can be bound, so expressions (`{{ }}`, reading other components and page state)
+  can come with event handlers in phase 2.
+
+- **Full screen in the Studio.** The Studio's left nav folds away on its own while a page is
+  open. The top bar stays, for switching project and environment.
+- **Fixed headers and footers** on the side and modal panels: a title and a close button above,
+  buttons below. Components can't be dropped into them.
+- **The Module Builder (step 3) comes after the Page Builder.** It reuses the canvas, the
+  inspector and the component types once they work.
+
+Phase 1 steps (a review after each):
+1. **Component definitions and storage.** *Built 2026-11-07, waiting for review.*
+   - **The component types** (`Pages/ComponentCatalog.cs`, served at
+     `/api/page-builder/components`): for each one, its properties (key, label, section, kind,
+     default, options, units, limits, whether it will be bindable, help), its events and methods,
+     and its slots (Grid or Stack). It covers the page, the three panels, Container, Text and
+     Button.
+     - The grid is 12 columns of 8 px rows.
+     - Property kinds: text, Markdown, number, yes/no, choice, size (a preset, or px or %),
+       color (the theme's colors, or #rrggbb), icon, and footer buttons.
+   - **The page file** (`Pages/PageDocument.cs`): `.gears/pages/<name>.json`, holding the page's
+     props, `components` (the canvas), `frames` and `events`. Each component has an id, type,
+     name, layout, props, slots and events, and empty values are left out of the file.
+   - **Event handlers** have an id, event, source, action, target, method and params. Phase 1's
+     one action is `controlComponent`, which calls a method on another component (show a panel).
+     A footer button's click is the panel's `footerButtonClick` event, and the handler's `source`
+     names the button's id.
+   - **The checks on save** (`PageRules`):
+     - a component's type fits where it sits;
+     - grid places are inside the 12 columns, and siblings don't overlap;
+     - in a stack, only a height can be set;
+     - names and ids are unique on the page;
+     - component names are identifiers, and some are reserved for phase 2's expressions (`page`,
+       `app`, `user`, …);
+     - every property is one the type has, with a value that fits it;
+     - at most one split panel on each side, and at most 6 footer buttons;
+     - containers nest at most 8 deep, and a page holds at most 1,000 components;
+     - event handlers name real events, components, methods and footer buttons.
+   - **Storage** (`PageService`, `/api/projects/{id}/pages`): Viewers read, Builders save and
+     delete.
+     - Each save is a commit to Development.
+     - A rename keeps the page's place in the menu, and a delete takes it out of the menu.
+     - Reading takes `?environment=` for another environment's commit, and the app runtime's
+       data now includes the pages.
+     - Page names share one namespace with the View builder's views until those are converted,
+       so the menu can hold both kinds of page.
+   - **Choices to review:**
+     - The Container has a title only, with no footer.
+     - Text has a Markdown or plain-text format, alignment, color and size.
+     - A Button fills its grid cell unless Full width is off.
+     - Panels start hidden. A split panel's width is 50 % unless set.
+   - **Tests:** core `PageRulesTests`, and the server's `PageBuilderTests`, which covers saving,
+     checks, roles, name clashes, menu renames and deletes, the runtime and promotion.
+2. **The builder.** *Built 2026-11-07, waiting for review.*
+   - **Where it is:** App Builder › Page Builder (`PageBuilder.vue`, with its parts in
+     `components/pages/`). The old View builder moves to its own entry, App Builder › View
+     Builder, until its views are converted. The Navigation Builder lists both kinds of page and
+     opens each in its own builder.
+   - **Full screen:** the Studio's nav folds while the Page Builder is open. This uses `TShell`'s
+     new `fold` option, so it needs Gears UI 0.3.1. The fold isn't remembered, and the toggle
+     still opens the nav.
+   - **Toolbar:** the page picker, New page, undo and redo, and zoom (50 % to 125 %). Save and
+     Discard sit in the top bar.
+   - **Left panel:** Components, Modules (a stub until the Module Builder) and Outline.
+     - Components can be dragged onto any grid or panel. A click adds one into the selected
+       container or panel, or at the bottom of the canvas. Frames always go to the page.
+     - The Outline shows the page, its canvas and its frames as a tree. Selecting a panel there
+       opens it. Double-click a row to rename; each row's menu duplicates or deletes.
+   - **Canvas:** the page's grid at its max width, with split panels beside it. The side or
+     modal panel that's selected (or holds the selection) opens over the canvas.
+     - Dragging shows where the component will land, and the components it pushes down move
+       out of the way as you drag.
+     - A selected component on a grid shows its name and resize edges.
+     - Hidden components are dimmed and hatched.
+   - **Inspector:** the name (checked as you type) and one editor per property kind, in the type's
+     sections. Components on a grid also get their column, width, row and height. The events
+     and methods are listed for phase 2.
+   - **Keyboard:**
+     - Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) undo and redo; changes to one value within a second
+       are one step.
+     - Ctrl+S saves and Ctrl+D duplicates.
+     - Delete deletes; Escape selects the container of the selection.
+     - Leaving with unsaved changes asks first.
+   - **Text** renders Markdown through a small, safe renderer (`markdown.ts`).
+   - **Checked** in Chrome against a separate server: adding, moving, push-down, resizing,
+     containers, side and modal panels with footer buttons, split panels, the Outline,
+     renaming, undo, the Delete key, zoom, saving and reopening. There were no console errors.
+3. **The components in the builder and the app.**
 
 ### Phase 7: Importers and connectors
 

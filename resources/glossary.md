@@ -166,6 +166,26 @@ A building block of a page or a module: a table, data grid, chart, stat card, fo
 
 On a page, a component can follow the row selected in a table above it (master-detail).
 
+### Canvas
+
+The centre of the Page Builder: the page's main area as a 12-column grid that components are placed on, moved and resized.
+
+### Inspector
+
+The Page Builder's right-hand panel: the properties of the selected component, or of the page when nothing is selected.
+
+### Frame
+
+A component that belongs to the page rather than sitting on the grid: the **Side Panel**, **Modal Panel** and **Split Panel**. Each holds its own components.
+
+- **Side Panel**: slides in from the right or left (Retool's drawer frame). Its components stack in one column.
+- **Modal Panel**: opens in the middle of the page over an overlay (Retool's modal frame). Its components stack in one column.
+- **Split Panel**: a fixed panel beside the main canvas, on the right or left, with its own grid and an optional resize handle (Retool's split pane frame).
+
+### Event / Method
+
+What a component can report and what it can be told to do. A side panel reports `show` and `hide` (events), and can be told to `show`, `hide` or `toggle` (methods). Event handlers connect one component's events to actions, such as another component's methods (Page Builder phase 2).
+
 ### Module Builder
 
 Builds modules out of components.
