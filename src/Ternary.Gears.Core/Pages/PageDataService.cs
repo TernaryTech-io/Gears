@@ -272,8 +272,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         foreach (var column in columns.Distinct(StringComparer.Ordinal).Take(20))
         {
             var index = result.Columns.Select(c => c.Name).ToList().IndexOf(column);
-            var relation = model.Relations.FirstOrDefault(r => ModelMapper.ForeignKeyOf(r) == column);
-            if (index < 0 || relation is null)
+            var key = ModelMapper.ForeignKeysOf(document, model).FirstOrDefault(k => k.Name == column);
+            if (index < 0 || key is null)
                 continue;
             var keys = result.Rows.Select(r => r[index]?.ToString()).OfType<string>().Where(k => k.Length > 0).Distinct().Take(QueryRunner.MaxRows).ToList();
             if (keys.Count == 0)
@@ -281,7 +281,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 found[column] = [];
                 continue;
             }
-            var (target, display) = TargetOf(document, relation);
+            var (target, display) = TargetOf(document, key.Target);
             if (target is null || display == "Id")
                 continue;
             try
@@ -304,11 +304,11 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         return found;
     }
 
-    /// <summary>What a relation points to, and the property that names its records: a model of the Project Database, or a dataset.</summary>
-    private static (RecordModel? Target, string Display) TargetOf(ModelDocument document, RelationModel relation)
-        => document.Models.FirstOrDefault(m => m.Name == relation.Target && m.Source is null) is { } other
+    /// <summary>What a key points to, and the property that names its records: a model of the Project Database, or a dataset.</summary>
+    private static (RecordModel? Target, string Display) TargetOf(ModelDocument document, string name)
+        => document.Models.FirstOrDefault(m => m.Name == name && m.Source is null) is { } other
             ? (other, DisplayOf(other))
-            : document.Datasets.FirstOrDefault(d => d.Name == relation.Target) is { } dataset
+            : document.Datasets.FirstOrDefault(d => d.Name == name) is { } dataset
                 ? (Datasets.Record(dataset), Datasets.DisplayProperty)
                 : (null, "Id");
 
@@ -323,11 +323,11 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         var document = await DocumentAsync(project, environment, token);
         var model = document.Models.FirstOrDefault(m => m.Name == request.Model && m.Source is null)
             ?? throw new GearsException(GearsError.NotFound, $"The Project Database has no model {request.Model} in {environment}.");
-        var relation = model.Relations.FirstOrDefault(r => ModelMapper.ForeignKeyOf(r) == request.Field)
+        var key = ModelMapper.ForeignKeysOf(document, model).FirstOrDefault(k => k.Name == request.Field)
             ?? throw new GearsException(GearsError.Validation, $"{model.Name}.{request.Field} isn't a relation's key.");
-        var (target, display) = TargetOf(document, relation);
+        var (target, display) = TargetOf(document, key.Target);
         if (target is null)
-            throw new GearsException(GearsError.NotFound, $"{relation.Target}, which {model.Name}.{relation.Name} points to, isn't in {environment}.");
+            throw new GearsException(GearsError.NotFound, $"{key.Target}, which {model.Name}.{request.Field} points to, isn't in {environment}.");
         var from = QuerySchema.Build(new ModelDocument { Models = [target] }, project.Provider)[0].Source;
         var found = await queries.RunOnAsync(project, from, new QueryModel
         {
@@ -663,7 +663,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     private static PageDataModel ModelOf(RecordModel model, ModelDocument document)
         => new(model.Name,
         [
-            // The Project Database's models have an Id and their has-one relations' keys; a file's only its columns.
+            // The Project Database's models have an Id and the keys they hold (ForeignKeysOf); a file's only its columns.
             .. model.Source is null ? [new PageDataField("Id", QueryFieldType.Key, false, QueryValues.OperatorsFor(QueryFieldType.Key))] : Array.Empty<PageDataField>(),
             .. model.Properties.Where(p => p.Name.Length > 0 && !p.Array).Select(p =>
             {
@@ -671,16 +671,16 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 return new PageDataField(p.Name, type, p.Nullable || !p.Required, QueryValues.OperatorsFor(type), File: p.File, Form: p.Form is { IsEmpty: false } ? p.Form : null);
             }),
             .. model.Source is null
-                ? model.Relations.Select(r => (Relation: r, Key: ModelMapper.ForeignKeyOf(r))).Where(r => r.Key is not null).Select(r =>
-                    new PageDataField(r.Key!, QueryFieldType.Key, true, QueryValues.OperatorsFor(QueryFieldType.Key), RelationOf(r.Relation, document)))
+                ? ModelMapper.ForeignKeysOf(document, model).DistinctBy(k => k.Name).Select(k =>
+                    new PageDataField(k.Name, QueryFieldType.Key, true, QueryValues.OperatorsFor(QueryFieldType.Key), RelationOf(k.Target, document)))
                 : []
         ]);
 
-    private static PageDataRelation? RelationOf(RelationModel relation, ModelDocument document)
-        => document.Models.FirstOrDefault(m => m.Name == relation.Target && m.Source is null) is { } target
+    private static PageDataRelation? RelationOf(string name, ModelDocument document)
+        => document.Models.FirstOrDefault(m => m.Name == name && m.Source is null) is { } target
             ? new PageDataRelation(target.Name, DisplayOf(target), false)
-            : document.Datasets.Any(d => d.Name == relation.Target)
-                ? new PageDataRelation(relation.Target, Datasets.DisplayProperty, true)
+            : document.Datasets.Any(d => d.Name == name)
+                ? new PageDataRelation(name, Datasets.DisplayProperty, true)
                 : null;
 
     private static PageDataQuery? Describe(SavedQuery query)

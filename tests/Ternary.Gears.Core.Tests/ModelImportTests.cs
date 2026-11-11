@@ -181,6 +181,10 @@ public sealed class ModelImportTests
         // A field named for a has-one's key takes another name.
         var keyed = ModelImport.FromJson("""[ { "customerId": 7, "customer": { "name": "Ana" } } ]""", "orders.json");
         Assert.Equal("CustomerId2", keyed.Models[0].Properties.Single().Name);
+        // So does one named for the key a list it's nested in keeps on it, and the result saves.
+        var lines = ModelImport.FromJson("""[ { "number": "A1", "lines": [ { "orderId": 7, "item": "Mug" } ] } ]""", "orders.json");
+        Assert.Equal("OrderId2", lines.Models.Single(m => m.Name == "Line").Properties[0].Name);
+        Assert.Empty(ModelMapper.Validate(new ModelDocument { Models = [.. lines.Models] }, Ternary.Data.DataSourceProvider.PgSql));
         Assert.Empty(ModelMapper.Validate(new ModelDocument { Models = [.. keyed.Models] }, Ternary.Data.DataSourceProvider.SqlLite));
         // Not records, or not JSON / YAML.
         Assert.NotNull(ModelImport.FromJson("[1, 2, 3]", "n.json").Error);

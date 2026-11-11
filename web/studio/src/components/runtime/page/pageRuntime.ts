@@ -22,8 +22,9 @@ import { escapeHtml } from '../../pages/html'
 import { rowOf } from '../../pages/rows'
 import { createSandbox, type ScriptApi } from './sandbox'
 import { asResult, rowObjectsOf, transformApi, transformError } from '../../pages/transforms'
-import { editFields, problemOf, toApp, type EditField } from '../../pages/tableEdits'
+import { editFields, keysOf, problemOf, toApp, type EditField } from '../../pages/tableEdits'
 import { fieldOf, toInput } from '../../pages/formFields'
+import { filesIn, letGo } from '../../../files'
 
 export type PageRuntime = ReturnType<typeof createPageRuntime>
 export const pageRuntimeKey: InjectionKey<PageRuntime> = Symbol('page-runtime')
@@ -325,14 +326,37 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     const form = formOf.get(component.id)
     if (form && inputs.has(component.type)) void fire(form, 'change')
   }
-  /** File inputs: a file goes to the environment's File Storage, tagged with its field (or input), and downloads from there. */
+  /**
+   * File inputs: a file goes to the environment's File Storage, tagged with its field (or input),
+   * and downloads from there. One uploaded into a form is its until the form saves: then the files
+   * the record let go of (replaced or removed) are deleted, and so are the uploads it didn't keep.
+   * A form that drops its changes (reset, load, open, the page closing) deletes its unsaved uploads.
+   * Deleting is File Storage's: hidden, and kept until a Builder purges it.
+   */
+  const unsaved = new Map<string, Set<string>>()
   const files = {
     upload: async (file: File, component: PageComponent): Promise<FileValue> => {
       const field = typeof component.props?.field === 'string' && component.props.field ? component.props.field : component.name
       const stored = await api.uploadFile(data.projectId, data.environment, file, [field])
+      const form = formOf.get(component.id)
+      if (form) {
+        if (!unsaved.has(form.id)) unsaved.set(form.id, new Set())
+        unsaved.get(form.id)!.add(stored.id)
+      }
       return { id: stored.id, name: stored.fileName, size: stored.size, type: stored.mimeType }
     },
     href: (file: FileValue) => api.fileContentUrl(data.projectId, data.environment, file.id)
+  }
+  /** Deletes stored files, as a record let them go; one that's already gone is fine. */
+  function deleteFiles(ids: Iterable<string>) {
+    for (const id of ids) void api.deleteFile(data.projectId, data.environment, id).catch(() => undefined)
+  }
+  /** Deletes a form's uploads but those its saved record keeps. */
+  function dropUploads(form: PageComponent, kept: Set<string> = new Set()) {
+    const pending = unsaved.get(form.id)
+    if (!pending) return
+    unsaved.delete(form.id)
+    deleteFiles([...pending].filter(id => !kept.has(id)))
   }
 
   /** Registers how to focus an input (its element), for the focus method. */
@@ -416,7 +440,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
 
   /** A record from the app (camelCase) by its model's field names (as a list's item and the data's fields are). */
   function named(record: Record<string, unknown>, model: RuntimeModel): Record<string, unknown> {
-    const names = [...model.properties.map(p => p.name), ...model.relations.flatMap(r => (r.foreignKey ? [r.foreignKey] : [])), 'Id', 'Version', 'TimeStamp']
+    const names = [...model.properties.map(p => p.name), ...keysOf(model).map(k => k.name), 'Id', 'Version', 'TimeStamp']
     return Object.fromEntries(Object.entries(record).map(([k, v]) => [names.find(n => n.toLowerCase() === k.toLowerCase()) ?? k, v]))
   }
 
@@ -442,6 +466,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     const state = forms[form.id]!
     const model = formModel(form)
     state.error = null
+    dropUploads(form)
     if (!id) {
       state.record = null
       fillForm(form, null)
@@ -473,6 +498,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     if (state.mode === 'create') {
       state.record = null
       state.error = null
+      dropUploads(form)
       fillForm(form, null)
       return Promise.resolve(true)
     }
@@ -504,6 +530,8 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
         return field ? [[field.name, toApp(field, value(input))] as const] : []
       })
       let saved: Record<string, unknown>
+      /** The files the record held before this save. */
+      let before = new Set<string>()
       // Editing with no record loaded (an empty Record) creates one, then edits it.
       const creating = state.mode === 'create' || !state.record
       if (creating) {
@@ -518,8 +546,13 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
           throw new Error('Someone else changed this record since it was loaded. Reset to load their changes, then make yours again.')
         const next = { ...current }
         for (const [name, v] of changes) next[Object.keys(current).find(k => k.toLowerCase() === name.toLowerCase()) ?? name[0]!.toLowerCase() + name.slice(1)] = v
+        before = filesIn(current, model.model)
         saved = await appData.update(data.projectId, data.environment, model.model.route, id, next) as Record<string, unknown>
       }
+      // Saved: the files it let go of (replaced or removed), and the uploads it didn't keep, go.
+      const after = filesIn(saved, model.model)
+      deleteFiles(letGo(before, after))
+      dropUploads(form, after)
       state.record = named(saved, model.model)
       if (state.mode === 'create' && prop(form, 'clearAfterCreate') !== false) fillForm(form, null)
       else if (state.mode !== 'create') fillForm(form, state.record)
@@ -557,6 +590,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       case 'submit': return submitForm(form)
       case 'reset':
         state.error = null
+        dropUploads(form)
         fillForm(form, state.mode === 'create' ? null : state.record)
         return fire(form, 'reset')
       case 'clear':
@@ -1039,8 +1073,9 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
   // ---- Scripts: Run script's sandbox (made the first time one runs), and what a script may ask. ----
   let shownSandbox: ReturnType<typeof createSandbox> | null = null
   const sandbox = () => (shownSandbox ??= createSandbox())
-  /** Takes the page's sandbox away (the page closing). */
+  /** Takes the page's sandbox away, and its forms' unsaved uploads (the page closing). */
   function dispose() {
+    for (const form of byId.values()) if (form.type === 'form') dropUploads(form)
     shownSandbox?.dispose()
     shownSandbox = null
   }

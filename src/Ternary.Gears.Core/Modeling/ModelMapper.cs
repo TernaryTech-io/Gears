@@ -260,6 +260,7 @@ public static class ModelMapper
                     issues.Add(new($"{relationPath}.name", $"{key} holds the key of {relation.Name}, so a property can't use that name."));
             }
         }
+        ValidateKeptKeys(document, issues);
         Datasets.Validate(document, provider, modelNames, issues);
         foreach (var (dataset, d) in document.Datasets.Select((x, i) => (x, i)))
             if (generated.Contains(dataset.Name))
@@ -303,6 +304,42 @@ public static class ModelMapper
         var expected = inverse.Kind == RelationKind.HasMany ? InverseKind.ToMany : InverseKind.ToOne;
         if (relation.InverseRelation is { } kind && kind != expected)
             issues.Add(new($"{path}.inverseRelation", $"{relation.Target}.{inverse.Name} is a {(inverse.Kind == RelationKind.HasMany ? "has many" : "has one")}, so the inverse relation is {expected}."));
+    }
+
+    /// <summary>
+    /// A single-sided has many keeps its key on its target (<see cref="KeptKeyOf"/>), so the target
+    /// can't use that name for anything else: a property, a relation, a has-one's key, or a second
+    /// single-sided has many from the same model.
+    /// </summary>
+    private static void ValidateKeptKeys(ModelDocument document, List<ModelIssue> issues)
+    {
+        foreach (var target in document.Models.Where(m => m.Source is null && m.Name.Length > 0))
+        {
+            foreach (var group in KeptOn(document, target.Name).GroupBy(k => k.Name))
+            {
+                var kept = group.ToList();
+                var first = kept[0];
+                foreach (var key in kept)
+                {
+                    var path = PathOf(document, key);
+                    var relation = $"{key.Model}.{key.Relation.Name}";
+                    if (key != first)
+                        issues.Add(new($"{path}.inverseProperty", $"{first.Model}.{first.Relation.Name} already keeps its key on {target.Name} ({key.Name}). Give {relation} an other side on {target.Name}."));
+                    else if (target.Properties.Any(p => p.Name == key.Name))
+                        issues.Add(new($"{path}.target", $"{target.Name}.{key.Name} holds the key of {relation}, so {target.Name} can't have a property of that name."));
+                    else if (target.Relations.FirstOrDefault(r => r.Name == key.Name || ForeignKeyOf(r) == key.Name) is { } taken)
+                        issues.Add(new($"{path}.inverseProperty", taken.Name == key.Name
+                            ? $"{target.Name}.{key.Name} holds the key of {relation}, so {target.Name} can't have a relation of that name."
+                            : $"{target.Name}.{taken.Name} already holds {key.Name}. Make it the other side of {relation}, or rename one of them."));
+                }
+            }
+        }
+    }
+
+    private static string PathOf(ModelDocument document, RecordKey key)
+    {
+        var m = document.Models.FindIndex(x => x.Name == key.Model);
+        return $"models[{m}].relations[{document.Models[m].Relations.IndexOf(key.Relation)}]";
     }
 
     private static void ValidateProperty(PropertyModel property, string path, string model, HashSet<string> members, List<ModelIssue> issues)
@@ -484,6 +521,7 @@ public static class ModelMapper
 
         // Models: match by original name among record classes.
         var records = result.Classes.Where(IsRecord).ToList();
+        RemoveKeptKeys(records);
         HashSet<CodeClass> keptRecords = [];
         foreach (var model in document.Models)
         {
@@ -505,7 +543,7 @@ public static class ModelMapper
             record.Description = Blank(model.Description);
             MergeProperties(record, model, provider);
             MergeRelations(record, model);
-            Order(record, model);
+            Order(record, model, document);
             keptRecords.Add(record);
         }
         result.Classes.RemoveAll(c => IsRecord(c) && !keptRecords.Contains(c));
@@ -689,11 +727,33 @@ public static class ModelMapper
     }
 
     /// <summary>
+    /// Removes the keys the spec's single-sided has-manys keep on their targets
+    /// (<see cref="KeptKeyOf"/>): <see cref="Order"/> writes them again from the document.
+    /// </summary>
+    private static void RemoveKeptKeys(List<CodeClass> records)
+    {
+        foreach (var owner in records)
+            foreach (var property in owner.Properties)
+            {
+                if (RelationAttribute(property) is not { } relation || !IsAttribute(relation, "DbHasMany")
+                    || Named(relation, nameof(DbHasManyAttribute.StoreAsCollection)) == "true")
+                    continue;
+                var inverse = LastSegment(Named(relation, nameof(DbRelationAttribute.InverseRelation)));
+                var singleSided = inverse == nameof(DbRelationType.SingleSided)
+                    || inverse is null && string.IsNullOrWhiteSpace(Named(relation, nameof(DbRelationAttribute.InverseProperty)));
+                var targetName = property.Type.TypeArguments.FirstOrDefault()?.Name;
+                if (singleSided && records.FirstOrDefault(r => r.Name == targetName) is { } target)
+                    target.Properties.RemoveAll(p => p.Name == KeptKeyOf(owner.Name) && p.Type.Name == nameof(Key) && RelationAttribute(p) is null);
+            }
+    }
+
+    /// <summary>
     /// Puts the model's properties and relations in the order of their positions, in the places
     /// the class gives them (developers' own members stay where they are), then writes each
-    /// has-one's key property just before it.
+    /// has-one's key property just before it, and the keys other models' single-sided has-manys
+    /// keep on it after its members.
     /// </summary>
-    private static void Order(CodeClass record, RecordModel model)
+    private static void Order(CodeClass record, RecordModel model, ModelDocument document)
     {
         var members = model.Properties.Select((p, i) => (p.Name, p.Position, Index: i))
             .Concat(model.Relations.Select((r, i) => (r.Name, r.Position, Index: model.Properties.Count + i)))
@@ -716,6 +776,18 @@ public static class ModelMapper
                 Description = $"The key of {relation.Name}. Set it to relate a record without loading it."
             });
         }
+
+        var kept = KeptOn(document, model.Name).DistinctBy(k => k.Name).ToList();
+        if (kept.Count == 0)
+            return;
+        var at = members.Count == 0 ? record.Properties.Count : members.Max(m => record.Properties.IndexOf(m)) + 1;
+        foreach (var key in kept)
+            record.Properties.Insert(at++, new CodeProperty
+            {
+                Name = key.Name,
+                Type = new CodeTypeRef(nameof(Key), typeof(Key).Namespace) { Nullable = true },
+                Description = $"The key of the {key.Model} whose {key.Relation.Name} this record is in. Set it to add the record there without loading it."
+            });
     }
 
     /// <summary>The database's JSON column type, for providers that have one (others store JSON as text).</summary>
@@ -736,6 +808,38 @@ public static class ModelMapper
     /// </summary>
     public static string? ForeignKeyOf(RelationModel relation)
         => relation.Kind == RelationKind.HasOne && InverseOf(relation) != DbRelationType.ToOne ? relation.Name + "Id" : null;
+
+    /// <summary>
+    /// A has many its target doesn't list (<c>Order.Lines</c> with no <c>OrderLine.Order</c>): its
+    /// key is on the target's records, as <see cref="KeptKeyOf"/>.
+    /// </summary>
+    public static bool IsSingleSidedHasMany(RelationModel relation)
+        => relation.Kind == RelationKind.HasMany && !relation.StoreAsCollection && InverseOf(relation) == DbRelationType.SingleSided;
+
+    /// <summary>
+    /// The key a single-sided has many on <paramref name="owner"/> keeps on its target's records:
+    /// <c>{Owner}Id</c> (<c>OrderLine.OrderId</c>), the name EF's conventions give it.
+    /// </summary>
+    public static string KeptKeyOf(string owner) => owner + "Id";
+
+    /// <summary>
+    /// The keys <paramref name="model"/>'s records hold: their has-ones' (<c>Order.CustomerId</c>),
+    /// then those other models' single-sided has-manys keep on them (<c>OrderLine.OrderId</c>, for
+    /// <c>Order.Lines</c>).
+    /// </summary>
+    public static IReadOnlyList<RecordKey> ForeignKeysOf(ModelDocument document, RecordModel model)
+        => [.. model.Relations.Select(r => (Relation: r, Key: ForeignKeyOf(r))).Where(x => x.Key is not null)
+                .Select(x => new RecordKey(x.Key!, x.Relation.Target, model.Name, x.Relation)),
+            .. KeptOn(document, model.Name)];
+
+    /// <summary>The keys single-sided has-manys keep on <paramref name="target"/>'s records, by owner.</summary>
+    public static IEnumerable<RecordKey> KeptOn(ModelDocument document, string target)
+        => from owner in document.Models
+           where owner.Source is null
+           from relation in owner.Relations
+           where relation.Target == target && IsSingleSidedHasMany(relation)
+           orderby owner.Name, relation.Name
+           select new RecordKey(KeptKeyOf(owner.Name), owner.Name, owner.Name, relation);
 
     /// <summary>
     /// A many-to-many the target doesn't list (a has many with <c>InverseRelation = ToMany</c> and no

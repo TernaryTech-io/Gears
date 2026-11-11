@@ -6,7 +6,7 @@
 // updated whole (the app's update replaces a record), then the new rows inserted, then the marked
 // rows deleted. What saved is cleared; what didn't stays, with the reason.
 import { computed, ref, type Ref } from 'vue'
-import { appData, errorText, type EnvironmentSlug, type FieldType, type PropertyModel, type RuntimeModel } from '../../api'
+import { appData, errorText, type EnvironmentSlug, type FieldType, type PropertyModel, type RuntimeKey, type RuntimeModel } from '../../api'
 
 /** A field an Editable table can edit, with its model's rules. */
 export interface EditField {
@@ -30,11 +30,14 @@ export function editFields(model: RuntimeModel | null, types: Record<string, Fie
     if (p.name === 'Id' || p.array || (p.textFormat && p.textFormat !== 'Plain')) continue
     found.set(p.name, { name: p.name, type: types[p.name] ?? typeOfProperty(p), property: p, relation: null, required: p.required || (!p.nullable && p.type === 'String') })
   }
-  for (const r of model.relations) {
-    if (r.kind !== 'HasOne' || !r.foreignKey) continue
-    found.set(r.foreignKey, { name: r.foreignKey, type: 'Key', property: null, relation: r.target, required: false })
-  }
+  for (const k of keysOf(model))
+    found.set(k.name, { name: k.name, type: 'Key', property: null, relation: k.target, required: false })
   return found
+}
+
+/** The keys a model's records hold: as the server lists them, else its has-ones'. */
+export function keysOf(model: RuntimeModel): RuntimeKey[] {
+  return model.keys ?? model.relations.flatMap(r => (r.kind === 'HasOne' && r.foreignKey ? [{ name: r.foreignKey, target: r.target }] : []))
 }
 
 function typeOfProperty(p: PropertyModel): FieldType {
@@ -149,7 +152,12 @@ function startOf(field: EditField): unknown {
 
 export interface SaveTarget { projectId: string; environment: EnvironmentSlug; route: string }
 
-export function useTableEdits(fields: Ref<Map<string, EditField>>, original: (key: string) => Record<string, unknown> | null) {
+/**
+ * An Editable table's changes. `deletedRows` hears of the rows deleted by a save, as they were
+ * loaded (to delete the files they held).
+ */
+export function useTableEdits(fields: Ref<Map<string, EditField>>, original: (key: string) => Record<string, unknown> | null,
+  deletedRows?: (rows: Record<string, unknown>[]) => void) {
   /** Edited cells: row key → field → value. */
   const edits = ref<Record<string, Record<string, unknown>>>({})
   const added = ref<NewRow[]>([])
@@ -279,8 +287,10 @@ export function useTableEdits(fields: Ref<Map<string, EditField>>, original: (ke
       }
       // Deletes.
       if (deleted.value.length) {
+        const rows = deleted.value.map(original).filter((r): r is Record<string, unknown> => !!r)
         await appData.removeMany(target.projectId, target.environment, target.route, deleted.value)
         deleted.value = []
+        deletedRows?.(rows)
       }
       return true
     } catch (e) {

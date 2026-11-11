@@ -147,7 +147,7 @@ internal static class AppProxy
     }
 }
 
-/// <summary>Starts the apps that were running when Gears last stopped, once the server is up.</summary>
+/// <summary>Ends the apps an earlier Gears left running, then starts those that were running when Gears last stopped, once the server is up.</summary>
 internal sealed class AppResumeService(AppHostManager hosts, Setup.SetupService setup, IHostApplicationLifetime lifetime, ILogger<AppResumeService> logger) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
@@ -156,6 +156,8 @@ internal sealed class AppResumeService(AppHostManager hosts, Setup.SetupService 
         {
             try
             {
+                // Apps a Gears that was killed left running first, so they don't hold on to their copies.
+                hosts.EndLeftovers();
                 if (setup.IsComplete)
                     await hosts.ResumeAsync(lifetime.ApplicationStopping);
             }

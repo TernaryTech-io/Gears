@@ -484,7 +484,10 @@ export interface AppBuilderSettings {
 
 // What the app runtime renders for an environment (see RuntimeEndpoints.cs).
 export interface RuntimeRelation { name: string; kind: 'HasOne' | 'HasMany'; target: string; inverseProperty: string | null; foreignKey: string | null; inverseKey: string | null }
+/** A key a model's records hold: a has-one's (`CustomerId`), or one another model's single-sided has many keeps on it (`OrderId`). */
+export interface RuntimeKey { name: string; target: string }
 export interface RuntimeModel { name: string; route: string; display: string; properties: PropertyModel[]; relations: RuntimeRelation[]
+  keys?: RuntimeKey[] | null
   /** When it's a dataset: whether properties hold several of its values, and whether users can add values. */
   dataset?: { multiple: boolean; allowNew: boolean; sort: DatasetSort } | null }
 export interface Runtime {

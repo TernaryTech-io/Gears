@@ -102,24 +102,49 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     /// <summary>
     /// Moves the project's Ternary.Data packages (in <c>Directory.Packages.props</c>) to the version
     /// new projects get, so older projects get its features, such as the query route the app
-    /// runtime uses. Returns the new version, or <see langword="null"/> when it was current.
+    /// runtime uses. Also points <c>nuget.config</c>'s <c>gears</c> source at the current
+    /// <see cref="WorkspaceOptions.PackageFeed"/>: it's written when the project is made, so a feed
+    /// that moved since (a renamed folder, a real feed, another machine) wouldn't have the version.
+    /// Returns what changed, for the log ("Updated Ternary.Data to …"), or <see langword="null"/>
+    /// when both were current.
     /// </summary>
     public string? UpdatePackages(GearsProject project, string? folder = null)
     {
-        var file = Path.Combine(folder ?? Root(project), "Directory.Packages.props");
-        if (!File.Exists(file))
-            return null;
-        var version = TernaryDataVersion();
-        var text = File.ReadAllText(file);
-        var updated = TernaryDataPackage().Replace(text, m => $"{m.Groups[1].Value}{version}{m.Groups[2].Value}");
-        if (updated == text)
-            return null;
-        File.WriteAllText(file, updated);
-        return version;
+        folder ??= Root(project);
+        List<string> changed = [];
+        var config = Path.Combine(folder, "nuget.config");
+        if (File.Exists(config))
+        {
+            var feed = Feed();
+            var text = File.ReadAllText(config);
+            var updated = GearsFeed().Replace(text, m => $"{m.Groups[1].Value}{System.Security.SecurityElement.Escape(feed)}{m.Groups[2].Value}", 1);
+            if (updated != text)
+            {
+                File.WriteAllText(config, updated);
+                changed.Add($"Pointed nuget.config at the package feed {feed}.");
+            }
+        }
+        var file = Path.Combine(folder, "Directory.Packages.props");
+        if (File.Exists(file))
+        {
+            var version = TernaryDataVersion();
+            var text = File.ReadAllText(file);
+            var updated = TernaryDataPackage().Replace(text, m => $"{m.Groups[1].Value}{version}{m.Groups[2].Value}");
+            if (updated != text)
+            {
+                File.WriteAllText(file, updated);
+                changed.Add($"Updated Ternary.Data to {version}.");
+            }
+        }
+        return changed.Count == 0 ? null : string.Join(" ", changed);
     }
 
     [System.Text.RegularExpressions.GeneratedRegex(@"(<PackageVersion\s+Include=""Ternary\.Data\.[^""]+""\s+Version="")[^""]*("")")]
     private static partial System.Text.RegularExpressions.Regex TernaryDataPackage();
+
+    /// <summary>The <c>gears</c> source's value in a generated <c>nuget.config</c>.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"(<add\s+key=""gears""\s+value="")[^""]*("")")]
+    private static partial System.Text.RegularExpressions.Regex GearsFeed();
 
     /// <summary>
     /// Moves a deleted project's repository to <c>.deleted/</c> under the repositories folder, so

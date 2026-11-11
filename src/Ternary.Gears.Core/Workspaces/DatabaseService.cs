@@ -161,9 +161,9 @@ public sealed class DatabaseService(
         {
             folder = workspace.Root(project);
             var refreshed = workspace.RefreshInfrastructure(project);
-            if (workspace.UpdatePackages(project) is { } version)
+            if (workspace.UpdatePackages(project) is { } packages)
             {
-                context.Log($"Updated Ternary.Data to {version}.");
+                context.Log(packages);
                 refreshed = true;
             }
             if (!await BuildAsync(project, folder, context))
