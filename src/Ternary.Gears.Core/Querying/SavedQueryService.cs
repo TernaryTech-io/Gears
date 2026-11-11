@@ -34,6 +34,16 @@ public sealed class SavedQueryService(IDataSourceProvider<IGearsRecord, Key> db,
             .Select(q => View(q, access, user, owners))];
     }
 
+    /// <summary>The queries a page's components can use: the shared ones made in the builder, by name.</summary>
+    public IReadOnlyList<SavedQuery> ForPages(GearsProject project)
+        => [.. db.Find<SavedQuery>(q => q.ToList())
+            .Where(q => q.ProjectId == project.Id && q.Shared && q.Mode == SavedQueryMode.Builder)
+            .OrderBy(q => q.Name, StringComparer.CurrentCultureIgnoreCase)];
+
+    /// <summary>One of <see cref="ForPages"/>; <see langword="null"/> when there's no such query, or it's private or written in the editor.</summary>
+    public SavedQuery? ForPage(GearsProject project, string id)
+        => Key.TryParse(id, out var key) ? ForPages(project).FirstOrDefault(q => q.Id == key) : null;
+
     /// <summary>Saves a new query as the caller's.</summary>
     public SavedQueryView Create(ProjectAccess access, GearsUser user, SavedQueryInput input)
     {

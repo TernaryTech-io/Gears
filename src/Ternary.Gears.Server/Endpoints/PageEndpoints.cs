@@ -17,18 +17,99 @@ public sealed record PageDto(string Commit, PageDocument Page);
 /// <summary>Saves a page: a new one without <paramref name="OriginalName"/>, otherwise that one (renamed if <c>page.name</c> differs).</summary>
 public sealed record SavePageRequest(PageDocument? Page, string? OriginalName);
 
+public sealed record ModuleSetDto(string? Commit, IReadOnlyList<ModuleDocument> Modules, IReadOnlyList<PageIssue> Issues)
+{
+    public static ModuleSetDto From(ModuleSet set) => new(set.Commit, set.Modules, set.Issues);
+}
+
+/// <summary>Saves a module: a new one without <paramref name="OriginalName"/>, otherwise that one (renamed if <c>module.name</c> differs).</summary>
+public sealed record SaveModuleRequest(ModuleDocument? Module, string? OriginalName);
+
 internal static class PageEndpoints
 {
     /// <summary>
     /// <c>/api/page-builder/components</c>: the component types, for anyone signed in.
     /// <c>/api/projects/{id}/pages</c>: the Page Builder's pages (read: Viewer, at Development's
     /// head or another environment's commit with <c>?environment=</c>; save and delete: Builder).
+    /// <c>/api/projects/{id}/page-builder/data</c>: what data components can be bound to (Viewer).
+    /// <c>/api/projects/{id}/environments/{kind}/page-data</c>: a page of a data component's rows,
+    /// from a saved page's data item on that environment's data (Viewer, as reading the app is), or
+    /// an unsaved page's item on Development (Builder); <c>…/page-data/choices</c>: the
+    /// records a relation key can point to, for an Editable table's editor (Editor).
     /// </summary>
     public static RouteGroupBuilder MapPageEndpoints(this RouteGroupBuilder api)
     {
         api.MapGet("/page-builder/components", () => Results.Ok(ComponentCatalog.Dto)).RequireAuthorization();
 
         var pages = api.MapGroup("/projects/{id}/pages").RequireAuthorization();
+
+        api.MapGet("/projects/{id}/page-builder/data", async (string id, ProjectService projects, PageDataService data, HttpContext context, CancellationToken token) =>
+            Results.Ok(await data.SchemaAsync(Access(projects, context, id, ProjectRole.Viewer).Project, token))).RequireAuthorization();
+
+        // A data item's rows: the saved page's, by name (Viewer, as reading the app is), or on the
+        // builder's canvas an unsaved page's item as it's sent (Builder, Development only).
+        api.MapPost("/projects/{id}/environments/{kind}/page-data", async (string id, string kind, PageDataRequest request, ProjectService projects,
+            PageDataService data, PageService pages, ModuleService modules, HttpContext context, CancellationToken token) =>
+        {
+            var environment = HostingEndpoints.Kind(kind);
+            DataItem item;
+            GearsProject project;
+            if (request.Definition is { } definition)
+            {
+                project = Access(projects, context, id, ProjectRole.Builder).Project;
+                if (!environment.IsDevelopment)
+                    throw new GearsException(GearsError.Validation, "An unsaved page's data is read from Development. Save the page to read it elsewhere.");
+                item = definition;
+            }
+            else
+            {
+                project = Access(projects, context, id, ProjectRole.Viewer).Project;
+                // A module's data item, by the module's name; otherwise the page's.
+                if (!string.IsNullOrEmpty(request.Module) && !string.IsNullOrEmpty(request.Item))
+                    item = await modules.DataItemAsync(project, environment, request.Module, request.Item, request.Component, token);
+                else if (string.IsNullOrEmpty(request.Page) || string.IsNullOrEmpty(request.Item))
+                    throw new GearsException(GearsError.Validation, "Name the page and its data item.");
+                else
+                    item = await pages.DataItemAsync(project, environment, request.Page, request.Item, request.Component, token);
+            }
+            return Results.Ok(await data.QueryAsync(project, environment, item, request, token));
+        }).RequireAuthorization();
+
+        // Files kept with the pages (.gears/assets/pages): listed for anyone, changed by Builders, and
+        // read as each environment has them.
+        api.MapGet("/projects/{id}/page-files", (string id, ProjectService projects, PageFileService files, HttpContext context) =>
+            Results.Ok(files.List(Access(projects, context, id, ProjectRole.Viewer).Project))).RequireAuthorization();
+
+        api.MapPut("/projects/{id}/page-files/{name}", async (string id, string name, ProjectService projects, PageFileService files, HttpContext context,
+            CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var content = await ReadBodyAsync(context, PageFileService.MaxBytes, token);
+            return Results.Ok(await files.SaveAsync(access.Project, context.CurrentUser(), name, content, token));
+        }).RequireAuthorization();
+
+        api.MapDelete("/projects/{id}/page-files/{name}", async (string id, string name, ProjectService projects, PageFileService files, HttpContext context,
+            CancellationToken token) =>
+        {
+            await files.DeleteAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), name, token);
+            return Results.NoContent();
+        }).RequireAuthorization();
+
+        api.MapGet("/projects/{id}/environments/{kind}/page-files/{name}", async (string id, string kind, string name, ProjectService projects,
+            PageFileService files, HttpContext context, CancellationToken token) =>
+        {
+            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
+            var file = await files.ReadAsync(project, HostingEndpoints.Kind(kind), name, token)
+                ?? throw new GearsException(GearsError.NotFound, $"There's no page file {name} in {kind}.");
+            SafeFile(context, file.ContentType);
+            return Results.File(file.Bytes, file.ContentType);
+        }).RequireAuthorization();
+
+        // A relation key's choices, for an Editable table's editor (Editor: only those who can save use them).
+        api.MapPost("/projects/{id}/environments/{kind}/page-data/choices", async (string id, string kind, PageDataChoicesRequest request, ProjectService projects,
+            PageDataService data, HttpContext context, CancellationToken token) =>
+            Results.Ok(await data.ChoicesAsync(Access(projects, context, id, ProjectRole.Editor).Project, HostingEndpoints.Kind(kind), request, token)))
+            .RequireAuthorization();
 
         pages.MapGet("", async (string id, string? environment, ProjectService projects, PageService service, EnvironmentService environments,
             HttpContext context, CancellationToken token) =>
@@ -56,10 +137,62 @@ internal static class PageEndpoints
             return Results.Ok(PageSetDto.From(await service.SaveAsync(access.Project, context.CurrentUser(), request.Page, request.OriginalName, token)));
         });
 
+        // Modules (the Module Builder): read like pages (Viewer, at Development's head or another
+        // environment's commit), saved and deleted by Builders.
+        var moduleRoutes = api.MapGroup("/projects/{id}/modules").RequireAuthorization();
+        moduleRoutes.MapGet("", async (string id, string? environment, ProjectService projects, ModuleService service, EnvironmentService environments,
+            HttpContext context, CancellationToken token) =>
+        {
+            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
+            var kind = environment is null ? EnvironmentSlug.Development : HostingEndpoints.Kind(environment);
+            if (kind == EnvironmentSlug.Development)
+                return Results.Ok(ModuleSetDto.From(await service.ListAsync(project, token)));
+            return environments.Info(project, kind).AppliedCommit is { } commit
+                ? Results.Ok(ModuleSetDto.From(await service.AtCommitAsync(project, commit, token)))
+                : Results.Ok(new ModuleSetDto(null, [], []));
+        });
+        moduleRoutes.MapPut("/{name}", async (string id, string name, SaveModuleRequest request, ProjectService projects, ModuleService service,
+            HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            if (request.Module is null)
+                throw new GearsException(GearsError.Validation, "Send the module.");
+            return Results.Ok(ModuleSetDto.From(await service.SaveAsync(access.Project, context.CurrentUser(), request.Module, request.OriginalName, token)));
+        });
+        moduleRoutes.MapDelete("/{name}", async (string id, string name, ProjectService projects, ModuleService service, HttpContext context, CancellationToken token) =>
+            Results.Ok(ModuleSetDto.From(await service.DeleteAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), name, token))));
+
         pages.MapDelete("/{name}", async (string id, string name, ProjectService projects, PageService service, HttpContext context, CancellationToken token) =>
             Results.Ok(PageSetDto.From(await service.DeleteAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), name, token))));
 
         return api;
+    }
+
+    /// <summary>The request's body, refused once it passes <paramref name="most"/> bytes.</summary>
+    internal static async Task<byte[]> ReadBodyAsync(HttpContext context, int most, CancellationToken token)
+    {
+        using var body = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = await context.Request.Body.ReadAsync(buffer, token)) > 0)
+        {
+            if (body.Length + read > most)
+                throw new GearsException(GearsError.Validation, $"The file must be at most {most / 1024 / 1024} MB.");
+            body.Write(buffer, 0, read);
+        }
+        return body.ToArray();
+    }
+
+    /// <summary>
+    /// Headers for a file someone uploaded, shown on the Studio's own address: its type is the one
+    /// given (never sniffed), and an SVG can't run anything or load anything.
+    /// </summary>
+    internal static void SafeFile(HttpContext context, string contentType)
+    {
+        context.Response.Headers.XContentTypeOptions = "nosniff";
+        context.Response.Headers.CacheControl = "private, no-cache";
+        if (contentType == "image/svg+xml")
+            context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
     }
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)

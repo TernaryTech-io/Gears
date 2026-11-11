@@ -156,6 +156,17 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
         return new(Describe(downloaded, Users()), downloaded.Stream ?? new MemoryStream());
     }
 
+    /// <summary>
+    /// The newest file named <paramref name="name"/> (case aside), for a page that shows it by
+    /// name: not deleted, and not an External Data Source's. <see langword="null"/> when there's none.
+    /// </summary>
+    /// <exception cref="GearsException">The file store couldn't be read.</exception>
+    public FileDownload? DownloadByName(GearsProject project, EnvironmentSlug slug, string name)
+    {
+        var found = List(project, slug).FirstOrDefault(f => f.DataSource is null && string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase));
+        return found is null ? null : Download(project, slug, found.Id);
+    }
+
     /// <summary>Deletes a file: it's hidden, and kept until it's purged.</summary>
     public StoredFileInfo Delete(GearsProject project, GearsUser user, EnvironmentSlug slug, string id)
         => Write(project, slug, store => Describe(store.HideFile(Fetch(store, id).Id, user.Id), Users()));

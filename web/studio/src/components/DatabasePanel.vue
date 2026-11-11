@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // The Environment section's Database page, for the environment selected in the top bar: its
-// connection (Owners edit it) and recreating it: dropping it, when it exists, and creating it again,
-// empty, with the schema of the environment's commit. More database controls will join these.
+// connection (Owners edit it), its result limit (the most rows a page's table reads at once, without
+// pages or for a download; Owners set it), and recreating it: dropping it, when it exists, and
+// creating it again, empty, with the schema of the environment's commit. More database controls will
+// join these.
 import { computed, onMounted, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, formatDate, type BuildRun, type EnvironmentInfo, type Project } from '../api'
@@ -19,6 +21,25 @@ const confirmOpen = ref(false)
 const typed = ref('')
 const runId = ref<string | null>(null)
 const running = ref(false)
+const limit = ref<number | null>(null)
+const savingLimit = ref(false)
+const limitChanged = computed(() => !!env.value && limit.value !== env.value.resultLimit)
+const limitValid = computed(() => limit.value != null && limit.value >= 100 && limit.value <= 10000)
+watch(env, value => { limit.value = value?.resultLimit ?? 2000 })
+
+async function saveLimit() {
+  if (!limitValid.value) return
+  savingLimit.value = true
+  error.value = ''
+  try {
+    env.value = await api.setResultLimit(props.project.id, session.environment, Math.round(limit.value!))
+    toast.add({ title: `${name.value}'s result limit is ${env.value.resultLimit.toLocaleString()} rows.`, color: 'success', icon: 'check' })
+  } catch (e) {
+    error.value = errorText(e, 'The result limit could not be saved.')
+  } finally {
+    savingLimit.value = false
+  }
+}
 
 const isOwner = computed(() => props.project.role === 'Owner')
 const fileProvider = computed(() => ['SqlLite', 'LiteDb'].includes(props.project.provider))
@@ -124,6 +145,22 @@ async function finished(run: BuildRun) {
           <span v-if="env.appliedAt" class="ms-1 small text-secondary">applied {{ formatDate(env.appliedAt) }}</span></template>
         <span v-else class="text-secondary">Not created yet</span>
       </div>
+    </div>
+  </TCard>
+
+  <TCard title="Result limit" class="mb-0">
+    <div class="d-flex flex-wrap align-items-start justify-content-between gap-3">
+      <div class="text-secondary" style="max-width: 40rem">
+        The most rows a page's table reads at once: a table without pages, or a CSV download. Paging still reaches every row,
+        a page at a time. 2,000 by default; at most 10,000.
+        <div v-if="!isOwner" class="small mt-2">Only Owners can change it.</div>
+      </div>
+      <form class="d-flex align-items-center gap-2" @submit.prevent="saveLimit">
+        <TInputNumber v-model="limit" size="sm" :min="100" :max="10000" :step="100" :disabled="!isOwner" style="width: 9rem" aria-label="Result limit"
+          :invalid="!limitValid" />
+        <span class="small text-secondary">rows</span>
+        <TButton v-if="isOwner" type="submit" size="sm" label="Save" :loading="savingLimit" :disabled="!limitChanged || !limitValid" />
+      </form>
     </div>
   </TCard>
 

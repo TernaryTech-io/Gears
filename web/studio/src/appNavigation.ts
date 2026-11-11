@@ -1,17 +1,25 @@
 // An Application's menu, as the Navigation Builder edits it: the pages in order, sub-pages under
 // their parent (one level), pages hidden from the menu, and pages limited to groups. It's saved
-// with the project's files (.gears/navigation.json, see AppBuilderEndpoints); the pages come from
-// the views.
-import type { AppMenuItem, AppNavigation, PageView } from './api'
+// with the project's files (.gears/navigation.json, see AppBuilderEndpoints); the pages are the Page
+// Builder's.
+import type { AppMenuItem, AppNavigation, PageDocument } from './api'
 
 export type MenuNode = AppMenuItem
 export type { AppNavigation }
+
+/** A page as the menu knows it: its name, its title (shown in the menu), and its place among the pages. */
+export interface MenuPage { name: string; title: string | null; order: number }
+
+/** The Page Builder's pages as the menu knows them, in their order. */
+export function menuPages(pages: PageDocument[]): MenuPage[] {
+  return pages.map((p, order) => ({ name: p.name, title: typeof p.props?.title === 'string' && p.props.title ? p.props.title : null, order }))
+}
 
 /**
  * The menu for the pages there are now: the stored menu, without pages that are gone (their
  * sub-pages move up), then any pages it doesn't have yet, by their order.
  */
-export function arrange(pages: PageView[], menu: MenuNode[]): MenuNode[] {
+export function arrange(pages: MenuPage[], menu: MenuNode[]): MenuNode[] {
   const names = new Set(pages.map(p => p.name))
   const placed = new Set<string>()
   const keep = (nodes: MenuNode[]): MenuNode[] => nodes.flatMap(node => {
@@ -27,6 +35,6 @@ export function arrange(pages: PageView[], menu: MenuNode[]): MenuNode[] {
 }
 
 /** The menu by the pages' own order, flat: what Reset goes back to. */
-export function byPageOrder(pages: PageView[]): MenuNode[] {
+export function byPageOrder(pages: MenuPage[]): MenuNode[] {
   return arrange(pages, [])
 }

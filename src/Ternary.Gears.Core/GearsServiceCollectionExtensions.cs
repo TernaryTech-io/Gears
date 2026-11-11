@@ -65,9 +65,12 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<BuildQueue>();
         services.TryAddSingleton<EnvironmentService>();
         services.TryAddSingleton<ModelService>();
-        services.TryAddSingleton<Views.ViewService>();
+        services.TryAddSingleton<Views.ViewCleanup>();
         services.TryAddSingleton<Views.AppBuilderService>();
+        services.TryAddSingleton<Pages.PageDataService>();
+        services.TryAddSingleton<Pages.PageFileService>();
         services.TryAddSingleton<Pages.PageService>();
+        services.TryAddSingleton<Pages.ModuleService>();
         services.TryAddSingleton<PromotionService>();
         services.TryAddSingleton<Files.ProjectFiles>();
         services.TryAddSingleton<Vault.VaultKeys>();

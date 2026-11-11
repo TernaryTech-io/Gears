@@ -126,7 +126,7 @@ Formerly a named group of models within a schema, each with its own interface. R
 
 ### Model Builder
 
-The user interface for building models.
+The user interface for building models. In the Studio's menu it's **Models**, under **Schema Builder** (renamed 2026-11-11).
 
 ## Application
 
@@ -150,7 +150,7 @@ Pages are a configurable element for Applications. They have have child pages. T
 
 ### Page Builder
 
-Lays out a page from modules and loose components, on a grid (similar to Retool). It replaces today's View builder.
+Lays out a page from modules and loose components, on a grid (similar to Retool). It replaced the View builder, which was removed on 2026-11-07.
 
 ### Component
 
@@ -182,9 +182,37 @@ A component that belongs to the page rather than sitting on the grid: the **Side
 - **Modal Panel**: opens in the middle of the page over an overlay (Retool's modal frame). Its components stack in one column.
 - **Split Panel**: a fixed panel beside the main canvas, on the right or left, with its own grid and an optional resize handle (Retool's split pane frame).
 
+### Containers
+
+Components that hold other components. Each lays them out on its own 12-column **grid**, or in a **stack** (one after another, in a column or a row, with how they're spread and lined up, a gap, and wrapping).
+
+- **Container**: a card with an optional header (a title) and footer (buttons), and a border.
+- **Collapsible container**: a container whose header folds its body away and opens it again; Collapsed sets how it starts.
+- **Stepped container**: steps, each holding its own components, with the steps across the top and Previous and Next below.
+
+### Data item
+
+A named piece of data assigned to a page, a container or a panel: a model (of the Project Database or an External Data Source) with its filters and default sort, or a saved query. Only the components under where it's assigned can use it, and each of them (a table, chart, card, list view, form) reads its own page, sort or totals from it. A module is made from a container with its data items. Named like a component (`openTickets`), and unique along the scopes above it.
+
+### Page variable
+
+A named value kept while a page is open (text, number, yes/no, list or object), set by event handlers and read by expressions. A container can have its own, seen only inside it, as its data items are.
+
+### Expression
+
+`{{ }}` in a bindable property, a handler's Only when or its values, reading the page's state: `{{ ticketsTable.selectedRow.Status }}`, `Save {{ nameInput.value }}`. A small language Gears evaluates itself, not JavaScript: names and their values, text, numbers, lists, arithmetic, comparisons, `&&`, `||`, `??`, `!`, `? :` and a few functions (`format`, `date`, `count`, `sum`, `join`, `lower`, `upper`, `round`). It reads components' values, data items, variables, `page`, `user` and `app`. Scripts (JavaScript) run separately, in a sandbox.
+
 ### Event / Method
 
 What a component can report and what it can be told to do. A side panel reports `show` and `hide` (events), and can be told to `show`, `hide` or `toggle` (methods). Event handlers connect one component's events to actions, such as another component's methods (Page Builder phase 2).
+
+### Event handler
+
+What runs when a component (or the page, or a data item) reports an event: one action, such as Control component, Refresh data, Go to or Show notification. An event's handlers run in order. A handler can be turned off, run **only when** a value is set, **debounce** (wait for quiet, then run once), and have handlers of its own that run after its action: **Then**, and **If it fails** for actions that can fail (a save, a refresh; Confirm's Cancel).
+
+### Toast
+
+A notification kept on a page under a name, among its frames, so several handlers show the same one (`savedToast.show()`). **Show notification** is the action that shows a one-off notification with its own text. Both have a look (Neutral, Success, Warning, Error, or Custom: an icon and a color), stay 3, 5 or 10 seconds or until closed, and show where the page's **Notifications** setting puts them.
 
 ### Module Builder
 
@@ -192,7 +220,7 @@ Builds modules out of components.
 
 ### Module
 
-A reusable collection of components, usually several, designed to be placed on many pages so the same thing isn't built over and over (for example, a customer summary: stat cards, a chart and a table). Changing a module changes it on every page it's on. Later, modules take inputs from the page they're on.
+A reusable collection of components, usually several, designed to be placed on many pages so the same thing isn't built over and over (for example, a customer summary: stat cards, a chart and a table). Changing a module changes it on every page it's on. It has its own data items and variables, and takes **inputs** from the page it's on (a customer's Id): variables the page sets on each **Module component** that places it. The names inside it are its own; the page reads them through the Module component (`customerSummary1.ordersTable`).
 
 (Earlier, "module" meant one table, form or detail view; those are now components.)
 

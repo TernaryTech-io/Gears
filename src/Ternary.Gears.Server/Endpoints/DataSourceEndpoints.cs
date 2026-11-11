@@ -44,6 +44,25 @@ internal static class DataSourceEndpoints
             return Results.Ok(XlsxPreview.Read(body, new XlsxSettings { HeaderRow = headerRow ?? 1 }));
         });
 
+        // Models made from a file, for the Model Builder's review (nothing is saved): CSV text (its
+        // separator worked out unless given; "tab" for a tab), a workbook's sheets, JSON, YAML or DBML.
+        project.MapPost("/models/parse", async (string id, string? format, string? fileName, string? separator, bool? header, int? headerRow,
+            ProjectService projects, HttpContext context, CancellationToken token) =>
+        {
+            Access(projects, context, id, ProjectRole.Builder);
+            using var body = await Body(context, token);
+            return (format ?? "csv").ToLowerInvariant() switch
+            {
+                "csv" => Results.Ok(Modeling.Import.ModelImport.FromCsv(System.Text.Encoding.UTF8.GetString(body.ToArray()), fileName ?? "Imported",
+                    separator == "tab" ? "	" : separator, header ?? true)),
+                "xlsx" => Results.Ok(Modeling.Import.ModelImport.FromXlsx(body, headerRow ?? 1)),
+                "json" => Results.Ok(Modeling.Import.ModelImport.FromJson(System.Text.Encoding.UTF8.GetString(body.ToArray()), fileName ?? "Imported")),
+                "dbml" => Results.Ok(Modeling.Import.ModelImport.FromDbml(System.Text.Encoding.UTF8.GetString(body.ToArray()))),
+                "yaml" or "yml" => Results.Ok(Modeling.Import.ModelImport.FromYaml(System.Text.Encoding.UTF8.GetString(body.ToArray()), fileName ?? "Imported")),
+                _ => throw new GearsException(GearsError.Validation, $"Models can't be read from {format} files yet.")
+            };
+        });
+
         var files = project.MapGroup("/environments/{kind}/data-source-files");
 
         files.MapGet("", (string id, string kind, ProjectService projects, DataSourceFiles stored, HttpContext context) =>

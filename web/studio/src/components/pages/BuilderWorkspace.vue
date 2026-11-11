@@ -1,34 +1,90 @@
 <script setup lang="ts">
 // The Page Builder at work: the toolbar (the page, new page, undo and redo, zoom), the Components,
 // Modules and Outline tabs on the left, the canvas in the middle and the inspector on the right.
+// As the Module Builder (`kind` module) it works on a module the same way, as a page (modules.ts):
+// its components, data items, variables and inputs, saved to .gears/modules/.
 // Save and Discard sit in the top bar; each save is a commit to Development. Keyboard: Ctrl+Z and
 // Ctrl+Y (or Ctrl+Shift+Z) undo and redo, Ctrl+S saves, Ctrl+D duplicates, Delete deletes, Escape
 // selects the container of the selection.
-import { computed, onBeforeUnmount, onMounted, provide, ref, toRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, ref, toRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, type ComponentCatalog, type PageDocument, type PageIssue, type Project } from '../../api'
+import { defaultTheme, withDefaults, type FullTheme } from '../../appTheme'
 import { builderKey, createBuilder } from './builder'
 import { draggingKey, useDragging } from './dragging'
+import { createPageData, dataScopeKey, pageDataKey, visibleItems } from './pageData'
 import BuilderCanvas from './BuilderCanvas.vue'
 import BuilderInspector from './BuilderInspector.vue'
 import ComponentsTab from './ComponentsTab.vue'
+import ModulesTab from './ModulesTab.vue'
+import { asModule, asPage } from './modules'
+import { createSandbox } from '../runtime/page/sandbox'
+import { asResult, rowObjectsOf, transformApi, transformError } from './transforms'
+import { evaluateText } from './expressions'
+import { ApiError, type DataItem, type PageDataResult } from '../../api'
 import OutlineTab from './OutlineTab.vue'
 
-const props = defineProps<{ project: Project; catalog: ComponentCatalog }>()
+const props = defineProps<{ project: Project; catalog: ComponentCatalog; kind?: 'page' | 'module' }>()
+const moduleMode = computed(() => props.kind === 'module')
+/** "page" or "module", in what it says. */
+const noun = computed(() => (moduleMode.value ? 'module' : 'page'))
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 
 const canEdit = computed(() => ['Builder', 'Developer', 'Owner'].includes(props.project.role))
 const builder = createBuilder(props.catalog, canEdit)
+builder.kind.value = props.kind ?? 'page'
 const dragging = useDragging(builder)
 provide(builderKey, builder)
 provide(draggingKey, dragging)
+// What tables can be bound to: the data sources, their models and the shared saved queries.
+provide(pageDataKey, createPageData(props.project.id))
+// ---- The canvas's scripts: data items' transformers run in a sandbox of the builder's, their
+// console output (and failures) in the Console panel. ----
+interface ConsoleLine { at: string; level: string; source: string; text: string }
+const consoleLines = ref<ConsoleLine[]>([])
+const consoleOpen = ref(false)
+const scripts = ref({ on: true, seconds: 5 })
+function say(level: string, source: string, text: string) {
+  consoleLines.value = [...consoleLines.value.slice(-199), { at: new Date().toLocaleTimeString(), level, source, text }]
+  if (level === 'error') consoleOpen.value = true
+}
+const sandbox = createSandbox()
+async function transform(item: DataItem, result: PageDataResult): Promise<PageDataResult> {
+  const where = `${item.name}'s transformer`
+  if (!scripts.value.on) throw new ApiError(0, 'transform', `Scripts are off for this project (Settings), so ${where} didn't run.`)
+  try {
+    const get = (path: string) => {
+      if (typeof path !== 'string' || /[{}]/.test(path)) throw new Error('get takes a path, such as ordersTable.selectedRow.')
+      return evaluateText(`{{ ${path} }}`, n => builder.previewName(n, null))
+    }
+    const rows = await sandbox.run(item.transform ?? '', { item: null, index: null, rows: rowObjectsOf(result) },
+      transformApi(get, (level, args) => say(level, where, args.join(' '))), scripts.value.seconds)
+    const shaped = asResult(result, rows, item.name)
+    say('info', where, `${result.rows.length} rows in, ${shaped.rows.length} out.`)
+    return shaped
+  } catch (e) {
+    const failed = e instanceof ApiError ? e : transformError(item.name, e)
+    say('error', where, failed.message)
+    throw failed
+  }
+}
+onBeforeUnmount(() => sandbox.dispose())
+
+// The page's data items, unsaved: the canvas sends each item itself rather than the page's name.
+provide(dataScopeKey, {
+  visible: computed(() => visibleItems(builder.page.value)), pageItems: computed(() => builder.page.value.data ?? []), page: computed(() => null),
+  transform
+})
 
 const pages = ref<PageDocument[]>([])
+// The Module Builder's modules (as pages) are `pages` there; the pages, which Go to picks from, are `others` then.
+const others = ref<PageDocument[]>([])
+// Go to's handlers pick from them (and the address values each takes).
+watch([pages, others], () => { builder.otherPages.value = moduleMode.value ? others.value : pages.value }, { immediate: true })
 const issues = ref<PageIssue[]>([])
-const viewNames = ref<string[]>([])
 const loaded = ref(false)
 const error = ref('')
 const busy = ref(false)
@@ -47,12 +103,26 @@ const tabs = [
   { label: 'Outline', value: 'outline' }
 ]
 
+// The Application's theme (accent, font, corner radius, density), which the canvas is drawn in.
+const theme = ref<FullTheme>(defaultTheme)
+
 async function load() {
   try {
-    const [set, views] = await Promise.all([api.pages(props.project.id), api.views(props.project.id)])
-    pages.value = set.pages
-    issues.value = set.issues
-    viewNames.value = views.views.map(v => v.name)
+    const [set, settings, moduleSet] = await Promise.all([api.pages(props.project.id), api.appBuilder(props.project.id).catch(() => null),
+      api.modules(props.project.id).catch(() => null)])
+    if (settings) {
+      theme.value = withDefaults(settings.theme)
+      scripts.value = { on: settings.scripts !== false, seconds: settings.scriptSeconds ?? 5 }
+    }
+    builder.modules.value = moduleSet?.modules ?? []
+    if (moduleMode.value) {
+      others.value = set.pages
+      pages.value = (moduleSet?.modules ?? []).map(asPage)
+      issues.value = moduleSet?.issues ?? []
+    } else {
+      pages.value = set.pages
+      issues.value = set.issues
+    }
     error.value = ''
   } catch (e) {
     error.value = errorText(e, 'The pages could not be loaded.')
@@ -62,7 +132,7 @@ async function load() {
 }
 
 function confirmDiscard() {
-  return !dirty.value || confirm('Discard the unsaved changes to this page?')
+  return !dirty.value || confirm(`Discard the unsaved changes to this ${noun.value}?`)
 }
 
 /** Opens a saved page by name (any case), or the first one. */
@@ -85,19 +155,22 @@ function openPage(name: string | null, ask = true) {
 
 function nameTaken(name: string, except: string | null) {
   const lower = name.toLowerCase()
-  return pages.value.some(p => p.name.toLowerCase() === lower && p.name !== except) || viewNames.value.some(v => v.toLowerCase() === lower)
+  return pages.value.some(p => p.name.toLowerCase() === lower && p.name !== except)
 }
 function pageNameProblem(name: string): string | null {
   if (!/^[\p{L}\p{Nd}][\p{L}\p{Nd} _-]{0,79}$/u.test(name)) return 'Start with a letter or digit; then letters, digits, spaces, - or _ (at most 80).'
-  if (nameTaken(name, original.value)) return `There's already a page or view named ${name}.`
+  if (nameTaken(name, original.value)) return `There's already a ${noun.value} named ${name}.`
   return null
 }
 
 function newPage() {
   if (!canEdit.value || !confirmDiscard()) return
-  let name = 'New page'
-  for (let n = 2; nameTaken(name, null); n++) name = `New page ${n}`
-  builder.load({ name, props: { title: name }, components: [], frames: [], events: [] })
+  const base = moduleMode.value ? 'New module' : 'New page'
+  let name = base
+  for (let n = 2; nameTaken(name, null); n++) name = `${base} ${n}`
+  builder.load(moduleMode.value
+    ? asPage({ name, width: 12, height: 30, components: [], data: [], variables: [] })
+    : { name, props: { title: name }, components: [], frames: [], events: [] })
   saved.value = ''
   original.value = null
   open.value = true
@@ -111,41 +184,56 @@ async function save() {
   error.value = ''
   try {
     const page = builder.page.value
-    const set = await api.savePage(props.project.id, page, original.value ?? undefined)
-    pages.value = set.pages
-    issues.value = set.issues
+    if (moduleMode.value) {
+      const set = await api.saveModule(props.project.id, asModule(page), original.value ?? undefined)
+      builder.modules.value = set.modules
+      pages.value = set.modules.map(asPage)
+      issues.value = set.issues
+    } else {
+      const set = await api.savePage(props.project.id, page, original.value ?? undefined)
+      pages.value = set.pages
+      issues.value = set.issues
+    }
     original.value = page.name
     saved.value = JSON.stringify(page)
     toast.add({ title: `Saved ${page.name} to Development.`, color: 'success', icon: 'check' })
     router.replace({ query: { ...route.query, page: page.name } })
   } catch (e) {
-    error.value = errorText(e, 'The page could not be saved.')
+    error.value = errorText(e, `The ${noun.value} could not be saved.`)
   } finally {
     busy.value = false
   }
 }
 
 function discard() {
-  if (!dirty.value || !confirm('Discard the unsaved changes to this page?')) return
+  if (!dirty.value || !confirm(`Discard the unsaved changes to this ${noun.value}?`)) return
   if (original.value) openPage(original.value, false)
   else openPage(null, false)
 }
 
 async function deletePage() {
   if (!original.value) {
-    if (confirm('Discard this new page?')) openPage(null, false)
+    if (confirm(`Discard this new ${noun.value}?`)) openPage(null, false)
     return
   }
-  if (!confirm(`Delete the page ${original.value}? It leaves the Application's menu too. This can't be undone here.`)) return
+  if (!confirm(moduleMode.value ? `Delete the module ${original.value}? This can't be undone here.`
+    : `Delete the page ${original.value}? It leaves the Application's menu too. This can't be undone here.`)) return
   busy.value = true
   try {
-    const set = await api.deletePage(props.project.id, original.value)
-    pages.value = set.pages
-    issues.value = set.issues
+    if (moduleMode.value) {
+      const set = await api.deleteModule(props.project.id, original.value)
+      builder.modules.value = set.modules
+      pages.value = set.modules.map(asPage)
+      issues.value = set.issues
+    } else {
+      const set = await api.deletePage(props.project.id, original.value)
+      pages.value = set.pages
+      issues.value = set.issues
+    }
     toast.add({ title: `Deleted ${original.value}.`, color: 'success', icon: 'check' })
     openPage(null, false)
   } catch (e) {
-    error.value = errorText(e, 'The page could not be deleted.')
+    error.value = errorText(e, `The ${noun.value} could not be deleted.`)
   } finally {
     busy.value = false
   }
@@ -159,6 +247,10 @@ const pageItems = computed(() => {
   const items = pages.value.map(p => ({ label: p.name, value: p.name }))
   return open.value && !original.value ? [{ label: `${builder.page.value.name} (new)`, value: '' }, ...items] : items
 })
+// The saved page in the Development app, in a new tab.
+const appHref = computed(() => original.value && !moduleMode.value
+  ? router.resolve({ name: 'app', params: { id: props.project.id, environment: 'development', page: original.value } }).href
+  : undefined)
 const zoomItems = [0.5, 0.75, 1, 1.25].map(z => ({ label: `${z * 100}%`, value: z }))
 
 // ---- Keyboard ----
@@ -220,10 +312,12 @@ const zoom = toRef(builder.zoom)
 
   <div class="page-builder">
     <div class="builder-toolbar">
-      <TIcon name="layout-dashboard" class="text-secondary" />
-      <TSelect :model-value="original ?? ''" :items="pageItems" size="sm" placeholder="No pages yet" class="page-picker" aria-label="Page"
-        :disabled="!pageItems.length" @update:model-value="v => v && v !== original && openPage(String(v))" />
-      <TButton v-if="canEdit" size="sm" color="neutral" variant="outline" icon="plus" label="New page" @click="newPage" />
+      <TIcon :name="moduleMode ? 'components' : 'layout-dashboard'" class="text-secondary" />
+      <TSelect :model-value="original ?? ''" :items="pageItems" size="sm" :placeholder="moduleMode ? 'No modules yet' : 'No pages yet'" class="page-picker"
+        :aria-label="moduleMode ? 'Module' : 'Page'" :disabled="!pageItems.length" @update:model-value="v => v && v !== original && openPage(String(v))" />
+      <TButton v-if="canEdit" size="sm" color="neutral" variant="outline" icon="plus" :label="moduleMode ? 'New module' : 'New page'" @click="newPage" />
+      <TButton v-if="original && !moduleMode" size="sm" color="neutral" variant="ghost" icon="external-link" label="Open in app" :href="appHref" target="_blank"
+        :title="dirty ? 'Opens the saved page in the Development app; save to see your changes there.' : 'Opens the page in the Development app.'" />
       <TBadge v-if="!canEdit" color="neutral" label="Read only" />
       <div class="ms-auto d-flex align-items-center gap-1">
         <template v-if="open && canEdit">
@@ -247,18 +341,36 @@ const zoom = toRef(builder.zoom)
         <TTabs v-model="tab" :items="tabs" variant="tabs" size="sm" class="builder-tabs" />
         <div class="builder-left-body">
           <ComponentsTab v-if="tab === 'components'" />
-          <div v-else-if="tab === 'modules'" class="p-3">
-            <TEmpty icon="packages" title="No modules yet"
-              description="Modules are reusable collections of components, built in the Module Builder. It comes after the Page Builder; they'll be listed here to place on pages." />
-          </div>
+          <ModulesTab v-else-if="tab === 'modules'" :project-id="project.id" />
           <OutlineTab v-else-if="open" />
         </div>
       </aside>
 
       <main class="builder-center">
-        <BuilderCanvas v-if="open" />
+        <BuilderCanvas v-if="open" :theme="theme" class="builder-canvas-fill" />
+        <div v-if="open" :class="['builder-console', { open: consoleOpen }]">
+          <div class="builder-console-bar">
+            <button type="button" class="builder-console-toggle" :aria-expanded="consoleOpen" @click="consoleOpen = !consoleOpen">
+              <TIcon :name="consoleOpen ? 'chevron-down' : 'chevron-up'" /> Console
+              <TBadge v-if="consoleLines.length" :color="consoleLines.some(l => l.level === 'error') ? 'error' : 'neutral'" :label="String(consoleLines.length)" />
+            </button>
+            <span class="small text-secondary text-truncate">Data items' transformers, as the canvas runs them.</span>
+            <TButton v-if="consoleOpen && consoleLines.length" size="sm" variant="ghost" color="neutral" icon="clear-all" label="Clear" class="ms-auto"
+              @click="consoleLines = []" />
+          </div>
+          <div v-if="consoleOpen" class="builder-console-lines" role="log">
+            <div v-if="!consoleLines.length" class="small text-secondary p-2">Nothing yet. A transformer's console.log shows here.</div>
+            <div v-for="(l, i) in consoleLines" :key="i" :class="['builder-console-line', `level-${l.level}`]">
+              <span class="text-secondary">{{ l.at }}</span> <span class="fw-medium">{{ l.source }}</span> {{ l.text }}
+            </div>
+          </div>
+        </div>
         <div v-else-if="loaded" class="builder-empty">
-          <TEmpty icon="layout-dashboard" title="No pages yet"
+          <TEmpty v-if="moduleMode" icon="components" title="No modules yet"
+            description="A module is components on their own grid, with their data and variables, made once and placed on pages. Its inputs are set on each page; changing it changes it everywhere. Make one here, or with Save as module on a container in the Page Builder.">
+            <TButton v-if="canEdit" icon="plus" label="New module" @click="newPage" />
+          </TEmpty>
+          <TEmpty v-else icon="layout-dashboard" title="No pages yet"
             description="Pages are laid out from components on a 12-column grid, with side, modal and split panels. Each one joins the Application's menu.">
             <TButton v-if="canEdit" icon="plus" label="New page" @click="newPage" />
           </TEmpty>
@@ -266,7 +378,7 @@ const zoom = toRef(builder.zoom)
       </main>
 
       <aside class="builder-right">
-        <BuilderInspector v-if="open" :page-name-problem="pageNameProblem" @rename-page="renamePage" @delete-page="deletePage" />
+        <BuilderInspector v-if="open" :page-name-problem="pageNameProblem" @rename-page="renamePage" @delete-page="deletePage" @error="e => (error = e)" />
       </aside>
     </div>
 
@@ -274,7 +386,9 @@ const zoom = toRef(builder.zoom)
     <div v-if="builder.drag.active && builder.drag.mode !== 'resize'" class="drag-chip"
       :style="{ left: `${builder.drag.pointerX + 14}px`, top: `${builder.drag.pointerY + 10}px` }">
       <TIcon :name="builder.types.get(builder.drag.type)?.icon ?? 'box'" />
-      {{ builder.drag.mode === 'new' ? builder.types.get(builder.drag.type)?.label : builder.locate(builder.drag.id)?.component.name }}
+      {{ builder.drag.mode === 'new'
+        ? builder.catalog.presets?.find(p => p.id === builder.drag.preset)?.label ?? builder.types.get(builder.drag.type)?.label
+        : builder.locate(builder.drag.id)?.component.name }}
       <span v-if="!builder.drag.target && builder.types.get(builder.drag.type)?.placement !== 'Frame'" class="text-secondary">· drop on a grid or panel</span>
     </div>
   </div>
@@ -292,7 +406,15 @@ const zoom = toRef(builder.zoom)
 .builder-tabs :deep(.nav) { border-bottom: 0; flex-wrap: nowrap; }
 .builder-tabs :deep(.nav-link) { padding-inline: 0.5rem; white-space: nowrap; }
 .builder-left-body { flex: 1; min-height: 0; overflow-y: auto; }
-.builder-center { min-width: 0; min-height: 0; }
+.builder-center { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.builder-center > .builder-canvas-fill { flex: 1; min-height: 0; }
+.builder-console { flex: none; border-top: 1px solid var(--tblr-border-color); background: var(--tblr-bg-surface); }
+.builder-console-bar { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.75rem; }
+.builder-console-toggle { display: inline-flex; align-items: center; gap: 0.35rem; border: 0; background: none; color: inherit; font-size: 0.8125rem; font-weight: 600; padding: 0.15rem 0; }
+.builder-console-lines { height: 11rem; overflow-y: auto; font-family: var(--tblr-font-monospace); font-size: 0.75rem; border-top: 1px solid var(--tblr-border-color); }
+.builder-console-line { padding: 0.15rem 0.75rem; white-space: pre-wrap; word-break: break-word; border-bottom: 1px solid var(--tblr-border-color-translucent, var(--tblr-border-color)); }
+.builder-console-line.level-error { color: var(--tblr-danger); }
+.builder-console-line.level-warn { color: var(--tblr-warning); }
 .builder-empty { height: 100%; display: grid; place-items: center; padding: 2rem; background: var(--tblr-bg-surface-secondary); }
 .drag-chip {
   position: fixed; z-index: 2000; pointer-events: none; display: inline-flex; align-items: center; gap: 0.35rem;

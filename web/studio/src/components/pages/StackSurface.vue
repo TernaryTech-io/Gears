@@ -1,12 +1,15 @@
 <script setup lang="ts">
-// One column of components, top to bottom, each full width: a side or modal panel's body. While
-// something is dragged over it, a line shows where it would go.
+// A stack in the builder: a side or modal panel's body (a column), or a container laid out as a
+// stack (a column or a row, with its distribution, alignment, gap and wrapping). Each component
+// takes its width in columns of 12 and its height in rows. While something is dragged over it, a
+// line shows where it would go.
 import { computed } from 'vue'
 import type { PageComponent } from '../../api'
 import { useBuilder } from './builder'
 import BuilderItem from './BuilderItem.vue'
 
-const props = withDefaults(defineProps<{ owner: string; slotName?: string; list: PageComponent[] }>(), { slotName: 'body' })
+const props = withDefaults(defineProps<{ owner: string; slotName?: string; list: PageComponent[]; stackStyle?: Record<string, string>; row?: boolean; fill?: boolean }>(),
+  { slotName: 'body', stackStyle: () => ({}), row: false })
 const builder = useBuilder()
 const { drag } = builder
 
@@ -16,7 +19,8 @@ const shown = computed(() => props.list.filter(c => !(targeted.value && drag.mod
 </script>
 
 <template>
-  <div :class="['stack-surface', { targeted }]" data-surface-layout="Stack" :data-surface-owner="owner" :data-surface-slot="slotName">
+  <div :class="['stack-surface', { targeted, row, fill }]" :style="stackStyle" data-surface-layout="Stack" :data-surface-owner="owner" :data-surface-slot="slotName"
+    :data-surface-direction="row ? 'row' : 'column'">
     <template v-for="(component, index) in shown" :key="component.id">
       <div v-if="targeted && drag.target!.index === index" class="stack-line" />
       <BuilderItem :component="component" layout="Stack" />
@@ -28,10 +32,12 @@ const shown = computed(() => props.list.filter(c => !(targeted.value && drag.mod
 
 <style scoped>
 .stack-surface { display: flex; flex-direction: column; gap: 0.25rem; min-height: 8rem; height: 100%; padding: 0.25rem; }
+.stack-surface.fill { min-height: 100%; height: auto; }
 .stack-surface.targeted { background-color: color-mix(in srgb, var(--tblr-primary) 4%, transparent); outline: 1px dashed color-mix(in srgb, var(--tblr-primary) 50%, transparent); outline-offset: -1px; }
-.stack-line { height: 3px; border-radius: 2px; background: var(--tblr-primary); flex-shrink: 0; }
+.stack-line { flex-shrink: 0; border-radius: 2px; background: var(--tblr-primary); height: 3px; align-self: stretch; }
+.stack-surface.row > .stack-line { width: 3px; height: auto; min-height: 2rem; }
 .stack-empty {
-  flex: 1; display: grid; place-items: center; min-height: 6rem; pointer-events: none;
+  flex: 1; align-self: stretch; display: grid; place-items: center; min-height: 6rem; pointer-events: none;
   color: var(--tblr-secondary); font-size: 0.8125rem; border: 1px dashed var(--tblr-border-color); border-radius: var(--tblr-border-radius);
 }
 </style>

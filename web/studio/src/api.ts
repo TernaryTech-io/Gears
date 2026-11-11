@@ -71,6 +71,21 @@ export interface PropertyModel {
   array: boolean
   /** Long text, and what it holds; null for short text and other types. */
   textFormat: TextFormat | null
+  /** A file kept in File Storage (a String marked [DataType(DataType.Upload)]): its value is the file's id, name, size and type, as JSON. */
+  file?: boolean
+  /** How forms show and check it (.gears/model-forms.json); null for the defaults. */
+  form?: PropertyForm | null
+  /** Short text's least length ([MinLength]). */
+  minLength?: number | null
+  /** What short text must look like: an email address, a phone number, a URL, or `pattern`. */
+  check?: TextCheck | null
+  /** The regular expression a Pattern check matches (the whole value). */
+  pattern?: string | null
+  /** What forms say when the pattern doesn't match. */
+  patternMessage?: string | null
+  /** A number's, date's or time's least and most ([Range]), as invariant text; a date and time in UTC. */
+  minimum?: string | null
+  maximum?: string | null
   /** Where it's listed among the model's properties and relations; null lists it last. */
   position: number | null
   nullable: boolean
@@ -86,6 +101,24 @@ export interface PropertyModel {
   unique: boolean
   storedName: string | null
 }
+export type TextCheck = 'Email' | 'Phone' | 'Url' | 'Pattern'
+/**
+ * A property's form settings (the Form tab). `accept`: a File's accepted files (images, documents, or
+ * extensions); `maxSize`: its largest, in MB; `input`: textArea for short text, or a number's format
+ * (stepper, number, currency, percent); `hidden`: left off the forms Gears makes.
+ */
+export interface PropertyForm {
+  accept?: string | null; maxSize?: number | null; input?: string | null; placeholder?: string | null; help?: string | null
+  mask?: string | null; decimals?: number | null; hidden?: boolean
+}
+/** A File property's value: the File Storage file it names. */
+export interface FileValue { id: string; name: string; size: number; type: string }
+/** What a model can be made from (Models › New from file). */
+export type ImportFormat = 'csv' | 'xlsx' | 'json' | 'yaml' | 'dbml'
+/** Models read from a file, with what was changed or left out on the way, or why it couldn't be read. */
+export interface ModelParseResult { models: RecordModel[]; warnings: string[]; error?: string | null
+  /** Datasets found (a DBML Enum), which the models' dataset fields point to. */
+  datasets?: DatasetModel[] | null }
 export type InverseKind = 'ToMany' | 'ToOne' | 'SingleSided'
 export interface RelationModel {
   name: string
@@ -224,38 +257,101 @@ export interface VaultListing { available: boolean; message: string | null; secr
 // The component types (ComponentCatalog on the server) and pages as saved in .gears/pages/.
 export type ComponentPlacement = 'Content' | 'Frame' | 'Page'
 export type SlotLayout = 'Grid' | 'Stack'
-export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons'
+export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons' | 'Steps' | 'Rules' | 'Options' | 'TreeOptions' | 'Tags' | 'Date' | 'Dates' | 'Time' | 'DateTime' | 'Html' | 'Css' | 'Fields' | 'FormField' | 'ModuleInputs'
+  | 'Data' | 'Columns' | 'Chart' | 'Json' | 'Image' | 'Pdf' | 'Total' | 'Images' | 'Gallery' | 'ButtonItems' | 'MenuItems' | 'Link'
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
-export interface PropertyOption { value: string; label: string; hint: string | null }
+/** A choice; with an icon (a Tabler icon), the inspector shows the icon with the label as its tooltip. */
+export interface PropertyOption { value: string; label: string; hint: string | null; icon?: string | null }
 export interface PropertyDefinition {
   key: string; label: string; section: string; kind: PropertyKind; default: JsonValue | null
   options: PropertyOption[] | null; units: string[] | null; min: number | null; max: number | null
   maxLength: number | null; bindable: boolean; help: string | null
+  /** Shown only while another property has one of these values (booleans as "true"/"false"). */
+  showWhen: { key: string; values: string[] } | null
+  unit: string | null
+  /** For options: each can have an icon. */
+  optionIcons?: boolean
 }
 export interface EventDefinition { name: string; label: string; description: string; source: string | null }
 export interface MethodParameter { name: string; label: string; kind: PropertyKind; required: boolean }
 export interface MethodDefinition { name: string; label: string; description: string; parameters: MethodParameter[] }
-export interface SlotDefinition { name: string; label: string; layout: SlotLayout }
+/** A container's slot; `layoutProperty` (display) sets grid or stack, and `listProperty` (steps) makes one slot per item, by its id. */
+export interface SlotDefinition { name: string; label: string; layout: SlotLayout; layoutProperty: string | null; listProperty: string | null }
 export interface ComponentType {
   type: string; label: string; icon: string; group: string; description: string; placement: ComponentPlacement
   namePrefix: string; width: number; height: number
   properties: PropertyDefinition[]; events: EventDefinition[]; methods: MethodDefinition[]; slots: SlotDefinition[]
+  /** The values others can read of it (expressions: ticketsTable.selectedRow). */
+  state: StateDefinition[]
 }
-export interface ComponentCatalog { columns: number; rowHeight: number; groups: string[]; sections: string[]; actions: string[]; types: ComponentType[] }
+/** A value others can read of a component; its type is text, number, boolean, date, list or object. */
+export interface StateDefinition { name: string; type: string; description: string }
+/** Something an event handler does; `target` says what its target names (a component, a data item, a variable), or null for none. */
+export interface ActionDefinition { name: string; label: string; description: string; target: 'component' | 'dataItem' | 'variable' | null; parameters: MethodParameter[]; canFail: boolean }
+/** A page variable: a value kept while the page is open, set by event handlers. */
+export interface PageVariable {
+  id: string; name: string; type: string; /** A JSON value (unknown here, so the builder's reactive page type stays shallow enough). */ default?: unknown
+  /** In a module: an input, set by the page on each Module component; `required` when the page must set it. */
+  input?: boolean; required?: boolean
+}
+/** A module (ModuleService.cs): components on its own grid, its data items, its variables and inputs, and the size it's placed at. */
+export interface ModuleDocument {
+  version?: number; name: string; description?: string | null; width: number; height: number
+  components: PageComponent[]; data?: DataItem[]; variables?: PageVariable[]
+  /** Made by Gears from a model (a form or details): which, and whether it's been edited (no longer following it) or its model is gone. */
+  generated?: { model: string; kind: string; edited?: boolean; gone?: boolean } | null
+}
+export interface ModuleSet { commit: string | null; modules: ModuleDocument[]; issues: PageIssue[] }
+/** A value the page's address can carry (?ticket=42). */
+export interface PageParam { name: string; type: string; default?: string | null }
+/** A ready-made version of a component in the Components tab: a type with some properties set (an Email input). */
+export interface ComponentPreset {
+  id: string; type: string; label: string; icon: string; group: string; description: string; namePrefix: string; props: Record<string, JsonValue>
+}
+export interface ComponentCatalog {
+  columns: number; rowHeight: number; groups: string[]; sections: string[]; actions: ActionDefinition[]; types: ComponentType[]; presets: ComponentPreset[]
+  variableTypes: string[]; paramTypes: string[]
+  /** A data item's events and methods (it isn't placed, so it has no properties). */
+  dataItem: ComponentType
+}
 export interface GridLayout { x: number; y: number; w: number; h: number }
 export interface ComponentEventHandler {
   id: string; event: string; source?: string | null; action: string
   target?: string | null; method?: string | null; params?: Record<string, JsonValue>
+  /** Turned off: kept, but it doesn't run. */
+  disabled?: boolean
+  /** Only when: until expressions, one value read ({{ name.value }} or {{ !name.value }}). */
+  when?: string | null
+  /** For an event's handler: the milliseconds of quiet it waits for. */
+  debounce?: number | null
+  /** Handlers run after its action (Then; Confirm's OK), and when it fails (Confirm's Cancel). They have no event. */
+  onSuccess?: ComponentEventHandler[]; onFailure?: ComponentEventHandler[]
 }
 export interface PageComponent {
   id: string; type: string; name: string; layout?: GridLayout | null
   props?: Record<string, JsonValue>; slots?: Record<string, PageComponent[]>; events?: ComponentEventHandler[]
+  /** A container's or panel's data items, read only by the components inside it. */
+  data?: DataItem[]
 }
 export interface PageDocument {
   version?: number; name: string; props?: Record<string, JsonValue>
   components?: PageComponent[]; frames?: PageComponent[]; events?: ComponentEventHandler[]
+  /** The page's data items, which its components choose from. */
+  data?: DataItem[]
+  /** Values kept while the page is open, set by event handlers. */
+  variables?: PageVariable[]
+  /** The values its address can carry, read as page.params. */
+  params?: PageParam[]
 }
 export interface FooterButton { id: string; label: string; variant: 'solid' | 'outline' | 'ghost'; color: string }
+export interface ContainerStep { id: string; label: string }
+/** An option: its value and label; an icon (a segment control's); in a checkbox tree, the value of the option it sits under. */
+export interface SelectOption { value: string; label: string; icon?: string | null; parent?: string | null }
+/** A rule an input's value must meet (see pages/validation.ts). */
+export interface ValidationRule {
+  id: string; rule: 'required' | 'minLength' | 'maxLength' | 'pattern'
+  length?: number | null; pattern?: 'email' | 'url' | 'custom' | null; regex?: string | null; message?: string | null
+}
 export interface PageIssue { page: string; path: string; message: string }
 export interface PageSet { commit: string | null; pages: PageDocument[]; issues: PageIssue[] }
 
@@ -307,6 +403,8 @@ export type EnvironmentSlug = string
 export interface EnvironmentInfo {
   slug: EnvironmentSlug; name: string; description: string | null; order: number
   configured: boolean; isDefault: boolean; connectionString: string | null; appliedCommit: string | null; appliedAt: string | null
+  /** The most rows a page's component reads at once (a table without pages, a CSV download). */
+  resultLimit: number
 }
 export type AppStatus = 'Stopped' | 'Starting' | 'Running' | 'Failed'
 /** An environment's app; `address` is the proxy's base path (`/apps/{project}/{environment}/`). */
@@ -364,25 +462,7 @@ export interface QueryResult {
 export interface SavedQueryInput { name: string; shared: boolean; mode: 'Builder' | 'Editor'; definition: string }
 export interface SavedQuery extends SavedQueryInput { id: string; ownerName: string; mine: boolean; canEdit: boolean; updated: string }
 
-// The view builder's views and pages (see ViewDefinition.cs), stored in .gears/views/{name}.json.
 export interface QuerySort { field: string; descending: boolean }
-export interface ViewColumn { field: string; label?: string | null }
-export interface ViewField { field: string; label?: string | null; readOnly?: boolean }
-export interface ViewSection { title?: string | null; columns: number; fields: ViewField[] }
-export interface RelatedList { relation: string; view: string }
-export interface PageItem { view: string; master?: string | null; link?: string | null }
-interface ViewBase { name: string; title?: string | null }
-export interface TableView extends ViewBase {
-  kind: 'table'; model: string; columns: ViewColumn[]; sort: QuerySort[]; filter: FilterGroup | null; pageSize: number
-  form: string | null; detail: string | null; allowCreate: boolean; allowEdit: boolean; allowDelete: boolean
-}
-export interface FormView extends ViewBase { kind: 'form'; model: string; sections: ViewSection[] }
-export interface DetailView extends ViewBase { kind: 'detail'; model: string; sections: ViewSection[]; related: RelatedList[]; form: string | null }
-export interface PageView extends ViewBase { kind: 'page'; icon?: string | null; order: number; items: PageItem[] }
-export type ModelViewDefinition = TableView | FormView | DetailView
-export type ViewDefinition = ModelViewDefinition | PageView
-export interface ViewIssue { view: string; path: string; message: string }
-export interface ViewSet { commit: string | null; views: ViewDefinition[]; issues: ViewIssue[] }
 
 // The App Builder's settings (see AppBuilderEndpoints.cs), in git beside the pages: whether the
 // project has an Application, its theme (look and layout), logo and menu.
@@ -393,16 +473,119 @@ export interface AppTheme {
 export interface AppMenuItem { name: string; children: AppMenuItem[] }
 export interface AppNavigation { menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]> }
 /** `logo`: whether there is one, fetched from `logoUrl`. */
-export interface AppBuilderSettings { commit: string | null; hasApplication: boolean; theme: AppTheme; navigation: AppNavigation; logo: boolean }
+/** `frameDomains`: the sites a page's iframes may show (null: any). */
+export interface AppBuilderSettings {
+  commit: string | null; hasApplication: boolean; theme: AppTheme; navigation: AppNavigation; logo: boolean; frameDomains: string[] | null
+  /** Whether Gears makes a form and a details module for each model. */
+  makeForms: boolean
+  /** Whether pages' Run script handlers run, and how long one may, in seconds. */
+  scripts: boolean; scriptSeconds: number
+}
 
-// What the app runtime renders for an environment (see ViewEndpoints.cs).
+// What the app runtime renders for an environment (see RuntimeEndpoints.cs).
 export interface RuntimeRelation { name: string; kind: 'HasOne' | 'HasMany'; target: string; inverseProperty: string | null; foreignKey: string | null; inverseKey: string | null }
 export interface RuntimeModel { name: string; route: string; display: string; properties: PropertyModel[]; relations: RuntimeRelation[]
   /** When it's a dataset: whether properties hold several of its values, and whether users can add values. */
   dataset?: { multiple: boolean; allowNew: boolean; sort: DatasetSort } | null }
 export interface Runtime {
   environment: EnvironmentSlug; commit: string | null; role: ProjectRole; app: AppInfo; builder: AppBuilderSettings | null
-  models: RuntimeModel[]; views: ViewDefinition[]; issues: ViewIssue[]; pages?: PageDocument[] | null
+  models: RuntimeModel[]; pages?: PageDocument[] | null; modules?: ModuleDocument[] | null
+  /** The most rows a page's component reads at once (a table without pages, a CSV download). */
+  resultLimit?: number
+}
+
+// Data components (see PageDataService.cs): what a table is bound to, and its rows.
+/** A table's one filter: a fixed value (or values), or another component's value (skipped while it's empty). */
+export interface DataFilter { field: string; operator: FilterOperator; value?: string | null; values?: string[] | null; component?: string | null }
+export interface DataSort { field: string; descending: boolean }
+/**
+ * A data item: named data on a page, which its components choose. `source` null for the Project
+ * Database; a `model` (with its filters, all of which must hold, and a sort) or a saved `query` (its id).
+ */
+export interface DataItem {
+  id: string; name: string; source: string | null; model: string | null; query: string | null; filters?: DataFilter[]; sort?: DataSort | null
+  /** What happens on its events (the catalog's dataItem type: load, error). */
+  events?: ComponentEventHandler[]
+  /** A transformer: JavaScript (in the sandbox) given `rows`, returning the rows its components get. */
+  transform?: string | null
+}
+/** A component's data: the data item it reads, rows per page (0: none), and a filter and sort of its own. */
+export interface DataBinding { item: string | null; pageSize: number; filter: DataFilter | null; sort: DataSort | null }
+export type ColumnFormat = 'auto' | 'text' | 'number' | 'currency' | 'percent' | 'date' | 'dateTime' | 'time' | 'boolean' | 'tag' | 'link' | 'email' | 'relation'
+/**
+ * A table's column: a field, its heading, whether it's hidden, and how it looks: its format (auto
+ * goes by the field's type), width in px (none: auto), alignment, and the format's options.
+ */
+export interface DataColumn {
+  field: string; label?: string | null; hidden?: boolean
+  format?: ColumnFormat; width?: number | null; align?: 'auto' | 'left' | 'center' | 'right'
+  decimals?: number | null; currency?: string | null; dateFormat?: string | null
+  /** An Editable table's column: whether its cells can be edited (on unless switched off). */
+  editable?: boolean
+  /** A tag column's colors, by value (or, for a relation, by the related record's name). */
+  tagColors?: Record<string, string> | null
+}
+/** A chart series' total: an aggregate, or `None` for a summarizing query's own column. */
+export type ChartAggregate = AggregateFunction | 'None'
+/** A chart's series: a field (none to count rows), its total, label, how it's drawn and its color. */
+export interface ChartSeriesMapping { field?: string | null; aggregate: ChartAggregate; label?: string | null; type?: 'bar' | 'line' | 'area' | null; color?: string | null }
+/**
+ * A chart's fields (see PageDataService.cs, ChartMapping): its X axis (a date by year, month or
+ * day), a second field (a heat map's Y, a sankey's targets, sub-groups, a scatter's Y), a bubble's
+ * size, a split into a series per value, and its series; the most groups, and their order.
+ */
+export interface ChartMapping {
+  x?: { field: string; bucket?: DateBucket | null } | null
+  y?: string | null; size?: string | null; splitBy?: string | null
+  series: ChartSeriesMapping[]
+  limit: number; order: 'x' | 'value'; descending: boolean
+}
+/** What a relation's key points to: a model or a dataset, and the property that names its records. */
+export interface PageDataRelation { target: string; display: string; dataset: boolean }
+export interface PageDataField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[]; relation?: PageDataRelation | null
+  /** A File property: its value is a FileValue, as JSON. */
+  file?: boolean
+  /** Its Form tab: how an input for it starts. */
+  form?: PropertyForm | null }
+export interface PageDataModel { name: string; fields: PageDataField[] }
+/** A data source: the Project Database (`name` null) or an External Data Source. */
+export interface PageDataSource { name: string | null; label: string; kind: 'Database' | 'Csv' | 'Xlsx'; models: PageDataModel[] }
+/** A shared saved query made in the Query Builder; `columns` empty for all the model's fields. */
+/** A card's total of its data's rows; `trend` the same total over recent periods by a date field (a sparkline's). */
+export interface CardTotal {
+  aggregate: AggregateFunction; field?: string | null
+  trend?: { field: string; bucket: DateBucket; periods?: number } | null
+}
+/** Where an image or PDF comes from: a file kept with the pages, File Storage (by name), or a URL. */
+export interface MediaSource { from: 'page' | 'storage' | 'url'; name?: string | null; url?: string | null }
+/** An image grid's own picture. */
+export interface GridImage { src: MediaSource; alt?: string | null; caption?: string | null }
+/** An image grid's fields, when its pictures are a model's rows: the image field, what it holds, and the caption and alt fields. */
+export interface GalleryFields { image?: string | null; from: 'url' | 'storage' | 'page'; caption?: string | null; alt?: string | null }
+/** A file kept with the pages: an image or PDF a Builder placed on them (see PageFileService.cs). */
+export interface PageFile { name: string; size: number; contentType: string; updated: string }
+export interface PageDataQuery { id: string; name: string; source: string | null; model: string; columns: string[]; summarizes: boolean }
+/** The records a relation's key can point to, by name (an Editable table's editor); `more` when there were more than given. */
+export interface PageDataChoices { choices: { key: string; name: string | null }[]; more: boolean }
+export interface PageDataSchema { sources: PageDataSource[]; queries: PageDataQuery[] }
+/**
+ * A page of a data item's rows: the saved page's item by name (`page`, `item`), or on the builder's
+ * canvas the unsaved item itself (`definition`); `values` are the components' values its filters take.
+ */
+export interface PageDataRequest {
+  page?: string | null; item?: string | null; component?: string | null; definition?: DataItem | null; values?: Record<string, JsonValue>
+  /** A module's data item: by the module's name (and `item`, `component`) rather than a page's. */
+  module?: string | null
+  filter: FilterGroup | null; sort: QuerySort[]; skip: number; take: number
+  /** A chart's groups and totals: the rows come back one per group, the groups' columns then the totals'. */
+  groupBy?: QueryGroup[]; aggregates?: QueryAggregate[]
+  /** Relations' key columns to name. */
+  related?: string[]
+}
+export interface PageDataResult {
+  columns: { name: string; type: FieldType | null }[]; rows: unknown[][]; total: number | null
+  /** For each key column asked for: its keys and the names of the records they point to. */
+  related?: Record<string, Record<string, string | null>> | null
 }
 /** A record as the app's API returns it: camelCase properties, plus id. */
 export type AppRecord = Record<string, unknown> & { id: string }
@@ -476,6 +659,15 @@ export const appData = {
     appRequest<AppRecord>(projectId, environment, route, 'POST', record),
   update: (projectId: string, environment: EnvironmentSlug, route: string, id: string, record: Record<string, unknown>) =>
     appRequest<AppRecord>(projectId, environment, `${route}/${id}`, 'PUT', record),
+  /** Inserts several records at once. */
+  insertMany: (projectId: string, environment: EnvironmentSlug, route: string, records: Record<string, unknown>[]) =>
+    appRequest<AppRecord[]>(projectId, environment, route, 'POST', records),
+  /** Updates several whole records at once, each by its own id. */
+  updateMany: (projectId: string, environment: EnvironmentSlug, route: string, records: Record<string, unknown>[]) =>
+    appRequest<AppRecord[]>(projectId, environment, route, 'PUT', records),
+  /** Deletes several records by their keys. */
+  removeMany: (projectId: string, environment: EnvironmentSlug, route: string, ids: string[]) =>
+    appRequest<void>(projectId, environment, `${route}?${ids.map(i => `id=${encodeURIComponent(i)}`).join('&')}`, 'DELETE'),
   remove: (projectId: string, environment: EnvironmentSlug, route: string, id: string) =>
     appRequest<void>(projectId, environment, `${route}/${id}`, 'DELETE'),
   /** The records a has-many relation holds, such as a multi-select's values. */
@@ -541,6 +733,8 @@ export const api = {
     request<EnvironmentInfo>('POST', `/projects/${id}/environments`, { name, description }),
   setConnection: (id: string, kind: EnvironmentSlug, connectionString: string | null) =>
     request<EnvironmentInfo>('PUT', `/projects/${id}/environments/${kind}`, { connectionString }),
+  setResultLimit: (id: string, kind: EnvironmentSlug, resultLimit: number) =>
+    request<EnvironmentInfo>('PUT', `/projects/${id}/environments/${kind}/result-limit`, { resultLimit }),
   promotion: (id: string, kind: EnvironmentSlug) => request<PromotionPlan>('GET', `/projects/${id}/environments/${kind}/promotion`),
   previewPromotion: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/promotion/preview`),
   promote: (id: string, kind: EnvironmentSlug, commit: string, confirmed: boolean) =>
@@ -551,6 +745,18 @@ export const api = {
   /** Reads a workbook's sheets as a data source with `xlsx` would. */
   previewXlsx: (id: string, file: File, xlsx: XlsxSettings) =>
     request<XlsxPreview>('POST', `/projects/${id}/data-sources/preview-xlsx?headerRow=${xlsx.headerRow}`, file),
+  /**
+   * Models made from a file, for the Model Builder's review (nothing is saved): CSV (`separator`
+   * worked out unless given; "tab" for a tab) or a workbook's sheets (`headerRow`).
+   */
+  parseModels: (id: string, format: ImportFormat, body: Blob, options: { fileName?: string; separator?: string; header?: boolean; headerRow?: number } = {}) => {
+    const query = new URLSearchParams({ format })
+    if (options.fileName) query.set('fileName', options.fileName)
+    if (options.separator) query.set('separator', options.separator)
+    if (options.header !== undefined) query.set('header', String(options.header))
+    if (options.headerRow) query.set('headerRow', String(options.headerRow))
+    return request<ModelParseResult>('POST', `/projects/${id}/models/parse?${query}`, body)
+  },
   /** An environment's files: the deleted ones (kept until they're purged) with `deleted`. */
   files: (id: string, kind: EnvironmentSlug, deleted = false) =>
     request<StoredFile[]>('GET', `/projects/${id}/environments/${kind}/files${deleted ? '?deleted=true' : ''}`),
@@ -560,6 +766,16 @@ export const api = {
     request<string[]>('GET', `/projects/${id}/environments/${kind}/files/tags`),
   uploadFile: (id: string, kind: EnvironmentSlug, file: File, tags: string[]) =>
     request<StoredFile>('POST', `/projects/${id}/environments/${kind}/files?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}`, file),
+  /** Where a page shows File Storage's newest file by a name (images and PDFs in place). */
+  namedFileUrl: (id: string, kind: EnvironmentSlug, name: string) =>
+    `/api/projects/${id}/environments/${kind}/files/named/${encodeURIComponent(name)}`,
+  /** Files kept with the pages (.gears/assets/pages): images and PDFs a Builder places on them. */
+  pageFiles: (id: string) => request<PageFile[]>('GET', `/projects/${id}/page-files`),
+  savePageFile: (id: string, file: File, name = file.name) => request<PageFile>('PUT', `/projects/${id}/page-files/${encodeURIComponent(name)}`, file),
+  deletePageFile: (id: string, name: string) => request<void>('DELETE', `/projects/${id}/page-files/${encodeURIComponent(name)}`),
+  /** Where a page file is read from, as an environment has it. */
+  pageFileUrl: (id: string, kind: EnvironmentSlug, name: string) =>
+    `/api/projects/${id}/environments/${kind}/page-files/${encodeURIComponent(name)}`,
   /** Where a file's content downloads from (a link, so the browser saves it). */
   fileContentUrl: (id: string, kind: EnvironmentSlug, file: string) =>
     `/api/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}/content`,
@@ -585,6 +801,12 @@ export const api = {
   deleteSecret: (id: string, kind: EnvironmentSlug, name: string) =>
     request<void>('DELETE', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}`),
   componentCatalog: () => request<ComponentCatalog>('GET', '/page-builder/components'),
+  /** What tables can be bound to: the data sources and their models, and the shared saved queries. */
+  pageDataSchema: (id: string) => request<PageDataSchema>('GET', `/projects/${id}/page-builder/data`),
+  /** A page of a table's rows, from an environment's data. */
+  pageData: (id: string, kind: EnvironmentSlug, body: PageDataRequest) => request<PageDataResult>('POST', `/projects/${id}/environments/${kind}/page-data`, body),
+  pageDataChoices: (id: string, kind: EnvironmentSlug, model: string, field: string) =>
+    request<PageDataChoices>('POST', `/projects/${id}/environments/${kind}/page-data/choices`, { model, field }),
   pages: (id: string, environment?: EnvironmentSlug) =>
     request<PageSet>('GET', `/projects/${id}/pages${environment ? `?environment=${environment}` : ''}`),
   page: (id: string, name: string) =>
@@ -594,6 +816,13 @@ export const api = {
     request<PageSet>('PUT', `/projects/${id}/pages/${encodeURIComponent(originalName ?? page.name)}`, { page, originalName: originalName ?? null }),
   deletePage: (id: string, name: string) =>
     request<PageSet>('DELETE', `/projects/${id}/pages/${encodeURIComponent(name)}`),
+  modules: (id: string, environment?: EnvironmentSlug) =>
+    request<ModuleSet>('GET', `/projects/${id}/modules${environment ? `?environment=${environment}` : ''}`),
+  // A new module without originalName; otherwise that one, renamed (with the pages placing it) when module.name differs.
+  saveModule: (id: string, module: ModuleDocument, originalName?: string) =>
+    request<ModuleSet>('PUT', `/projects/${id}/modules/${encodeURIComponent(originalName ?? module.name)}`, { module, originalName: originalName ?? null }),
+  deleteModule: (id: string, name: string) =>
+    request<ModuleSet>('DELETE', `/projects/${id}/modules/${encodeURIComponent(name)}`),
   dataSourceFiles: (id: string, kind: EnvironmentSlug) =>
     request<DataSourceFile[]>('GET', `/projects/${id}/environments/${kind}/data-source-files`),
   /** Uploads a data source's file straight into an environment's file store; the file it replaces is deleted (kept until it's purged). `run` is always null now. */
@@ -631,13 +860,12 @@ export const api = {
     request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run?environment=${environment}`, query),
   rawQuery: (id: string, environment: EnvironmentSlug, text: string, allowWrites: boolean) =>
     request<QueryResult>('POST', `/projects/${id}/query/raw`, { text, allowWrites, environment }),
-  views: (id: string) => request<ViewSet>('GET', `/projects/${id}/views`),
-  saveView: (id: string, view: ViewDefinition, originalName: string | null) =>
-    request<ViewSet>('PUT', `/projects/${id}/views/${encodeURIComponent(originalName ?? view.name)}`, { view, originalName }),
-  deleteView: (id: string, name: string) => request<ViewSet>('DELETE', `/projects/${id}/views/${encodeURIComponent(name)}`),
 
   appBuilder: (id: string) => request<AppBuilderSettings>('GET', `/projects/${id}/app-builder`),
   setApplication: (id: string, hasApplication: boolean) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/application`, { hasApplication }),
+  setScripts: (id: string, on: boolean, seconds: number) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/scripts`, { on, seconds }),
+  setMakeForms: (id: string, on: boolean) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/make-forms`, { on }),
+  setFrameDomains: (id: string, domains: string[] | null) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/frame-domains`, { domains }),
   saveTheme: (id: string, theme: AppTheme) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/theme`, theme),
   saveNavigation: (id: string, navigation: AppNavigation) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/navigation`, navigation),
   saveLogo: (id: string, image: Blob) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/logo`, image),
@@ -645,7 +873,6 @@ export const api = {
   /** The logo's address: Development's, or another environment's; `version` (the commit) refreshes it. */
   logoUrl: (id: string, version?: string | null, environment?: EnvironmentSlug) =>
     `/api/projects/${id}/app-builder/logo?${new URLSearchParams({ ...(environment ? { environment } : {}), ...(version ? { v: version } : {}) })}`,
-  addDefaultViews: (id: string, model: string) => request<ViewSet>('POST', `/projects/${id}/views/defaults`, { model }),
   runtime: (id: string, kind: EnvironmentSlug) => request<Runtime>('GET', `/projects/${id}/environments/${kind}/runtime`),
   code: (id: string) => request<{ path: string; content: string }[]>('GET', `/projects/${id}/code`),
   savedQueries: (id: string) => request<SavedQuery[]>('GET', `/projects/${id}/queries`),

@@ -360,4 +360,118 @@ public class ModelMapperTests
         product.Properties.Add(new() { Name = "Sizes", Type = PropertyType.String, Array = true });
         Assert.Contains(ModelDiff.Compare(before, after), c => c.Risk == ChangeRisk.Safe && c.Target.EndsWith("Sizes", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void File_properties_round_trip_as_upload_and_are_checked()
+    {
+        var document = Shop();
+        var product = document.Models.Single(m => m.Name == "Product");
+        product.Properties.Add(new() { Name = "Manual", Type = PropertyType.String, Nullable = true, File = true });
+        Assert.Empty(ModelMapper.Validate(document, DataSourceProvider.PgSql));
+        var spec = Merge(document);
+        Assert.True(spec.Validate().Success, spec.Validate().ToString());
+        var code = spec.Classes.Single(c => c.Name == "Product").Properties.Single(p => p.Name == "Manual");
+        Assert.Contains(code.Attributes, a => a.Type.Name.StartsWith("DataType", StringComparison.Ordinal) && a.Arguments.Any(x => x.Value!.EndsWith("Upload", StringComparison.Ordinal)));
+        var read = ModelMapper.Read(spec).Models.Single(m => m.Name == "Product").Properties.Single(p => p.Name == "Manual");
+        Assert.Equal((true, PropertyType.String, (TextFormat?)null), (read.File, read.Type, read.TextFormat));
+        Assert.False(ModelMapper.Read(spec).Models.Single(m => m.Name == "Product").Properties.Single(p => p.Name == "Name").File);
+
+        // No longer a file: the attribute goes.
+        product.Properties.Single(p => p.Name == "Manual").File = false;
+        var plain = Merge(document, spec).Classes.Single(c => c.Name == "Product").Properties.Single(p => p.Name == "Manual");
+        Assert.DoesNotContain(plain.Attributes, a => a.Type.Name.StartsWith("DataType", StringComparison.Ordinal));
+
+        // A file is text, one value, and its largest size is within File Storage's.
+        var wrong = Shop();
+        var model = wrong.Models.Single(m => m.Name == "Product");
+        model.Properties.Add(new() { Name = "Scan", Type = PropertyType.Int, Nullable = true, File = true });
+        model.Properties.Add(new() { Name = "Scans", Type = PropertyType.String, Array = true, File = true });
+        model.Properties.Add(new() { Name = "Photo", Type = PropertyType.String, Nullable = true, File = true, Form = new() { MaxSize = 500 } });
+        var issues = ModelMapper.Validate(wrong, DataSourceProvider.PgSql);
+        Assert.Contains(issues, i => i.Path.EndsWith(".file", StringComparison.Ordinal) && i.Message.Contains("String", StringComparison.Ordinal));
+        Assert.Contains(issues, i => i.Path.EndsWith(".file", StringComparison.Ordinal) && i.Message.Contains("array", StringComparison.Ordinal));
+        Assert.Contains(issues, i => i.Path.EndsWith(".form.maxSize", StringComparison.Ordinal));
+    }
+
+    private static ModelDocument Checked()
+    {
+        var document = Shop();
+        var product = document.Models.Single(m => m.Name == "Product");
+        product.Properties.Add(new() { Name = "Email", Type = PropertyType.String, Nullable = true, MaxLength = 200, MinLength = 5, Check = TextCheck.Email });
+        product.Properties.Add(new() { Name = "Code", Type = PropertyType.String, Nullable = true, MaxLength = 20, Check = TextCheck.Pattern, Pattern = "[A-Z]{3}-\\d{4}", PatternMessage = "Three letters, a dash, four digits." });
+        product.Properties.Add(new() { Name = "Weight", Type = PropertyType.Decimal, Nullable = true, Minimum = "0.5" });
+        product.Properties.Add(new() { Name = "Stock", Type = PropertyType.Int, Nullable = true, Minimum = "0", Maximum = "1000" });
+        product.Properties.Add(new() { Name = "Launch", Type = PropertyType.Date, Nullable = true, Minimum = "2020-01-01", Maximum = "2030-12-31" });
+        product.Properties.Add(new() { Name = "Opens", Type = PropertyType.Time, Nullable = true, Maximum = "18:00:00" });
+        product.Properties.Add(new() { Name = "Site", Type = PropertyType.String, Nullable = true, MaxLength = 300, Check = TextCheck.Url });
+        return document;
+    }
+
+    [Fact]
+    public void Form_checks_round_trip_as_data_annotations()
+    {
+        Assert.Empty(ModelMapper.Validate(Checked(), DataSourceProvider.PgSql));
+        var spec = Merge(Checked());
+        Assert.True(spec.Validate().Success, spec.Validate().ToString());
+        var code = spec.Classes.Single(c => c.Name == "Product");
+        bool Has(string property, string attribute) => code.Properties.Single(p => p.Name == property).Attributes.Any(a => a.Type.Name.StartsWith(attribute, StringComparison.Ordinal));
+        Assert.True(Has("Email", "EmailAddress") && Has("Email", "MinLength") && Has("Code", "RegularExpression") && Has("Site", "Url") && Has("Stock", "Range") && Has("Launch", "Range"));
+        Assert.False(Has("Name", "Range") || Has("Name", "EmailAddress"));
+        // A range's limits are invariant text, read so whatever the server's culture.
+        var range = code.Properties.Single(p => p.Name == "Stock").Attributes.Single(a => a.Type.Name.StartsWith("Range", StringComparison.Ordinal));
+        Assert.Equal(["ConvertValueInInvariantCulture", "ParseLimitsInInvariantCulture"], range.Arguments.Where(a => a.Name is not null).Select(a => a.Name!).Order());
+
+        var read = ModelMapper.Read(spec).Models.Single(m => m.Name == "Product").Properties.ToDictionary(p => p.Name);
+        Assert.Equal((5, TextCheck.Email), (read["Email"].MinLength, read["Email"].Check));
+        Assert.Equal((TextCheck.Pattern, "[A-Z]{3}-\\d{4}", "Three letters, a dash, four digits."), (read["Code"].Check, read["Code"].Pattern, read["Code"].PatternMessage));
+        // An open end is written as the type's extreme, and reads back as none.
+        Assert.Equal(("0.5", (string?)null), (read["Weight"].Minimum, read["Weight"].Maximum));
+        Assert.Equal(("0", "1000"), (read["Stock"].Minimum, read["Stock"].Maximum));
+        Assert.Equal(("2020-01-01", "2030-12-31"), (read["Launch"].Minimum, read["Launch"].Maximum));
+        Assert.Equal(((string?)null, "18:00:00"), (read["Opens"].Minimum, read["Opens"].Maximum));
+        Assert.Equal(TextCheck.Url, read["Site"].Check);
+
+        // Taking a check off removes its attribute; reading again doesn't change the spec.
+        var again = ModelMapper.Read(spec);
+        again.Models.Single(m => m.Name == "Product").Properties.Single(p => p.Name == "Email").Check = null;
+        var merged = Merge(again, spec).Classes.Single(c => c.Name == "Product").Properties.Single(p => p.Name == "Email");
+        Assert.DoesNotContain(merged.Attributes, a => a.Type.Name.StartsWith("EmailAddress", StringComparison.Ordinal));
+        Assert.Empty(ModelDiff.Compare(ModelMapper.Read(spec), ModelMapper.Read(Merge(ModelMapper.Read(spec), spec))));
+    }
+
+    [Fact]
+    public void Form_checks_compile()
+    {
+        _ = typeof(Ternary.Data.PgSql.PgSqlDataSourceFactory).Assembly;
+        _ = typeof(Microsoft.EntityFrameworkCore.DbContext).Assembly;
+        _ = typeof(Microsoft.Extensions.Logging.ILogger).Assembly;
+        _ = typeof(System.ComponentModel.DataAnnotations.RequiredAttribute).Assembly;
+        var result = CodeCompiler.Compile(Merge(Checked()));
+        Assert.True(result.Success, result.ToString());
+    }
+
+    [Fact]
+    public void Form_checks_and_settings_are_validated()
+    {
+        var document = Shop();
+        var product = document.Models.Single(m => m.Name == "Product");
+        product.Properties.Add(new() { Name = "A", Type = PropertyType.Int, Nullable = true, Check = TextCheck.Email });
+        product.Properties.Add(new() { Name = "B", Type = PropertyType.String, Nullable = true, Check = TextCheck.Pattern, Pattern = "([a-z" });
+        product.Properties.Add(new() { Name = "C", Type = PropertyType.Int, Nullable = true, Minimum = "10", Maximum = "5" });
+        product.Properties.Add(new() { Name = "D", Type = PropertyType.Date, Nullable = true, Minimum = "soon" });
+        product.Properties.Add(new() { Name = "E", Type = PropertyType.String, Nullable = true, MaxLength = 10, MinLength = 20 });
+        product.Properties.Add(new() { Name = "F", Type = PropertyType.Decimal, Nullable = true, Form = new() { Input = "stepper", Mask = "000" } });
+        product.Properties.Add(new() { Name = "G", Type = PropertyType.String, Nullable = true, Minimum = "1", Form = new() { Decimals = 2 } });
+
+        var issues = ModelMapper.Validate(document, DataSourceProvider.PgSql).Select(i => i.Path[(i.Path.LastIndexOf(']') + 2)..]).ToList();
+        Assert.Contains("check", issues);
+        Assert.Contains("pattern", issues);
+        Assert.Contains("minimum", issues);
+        Assert.Contains("minLength", issues);
+        Assert.Contains("form.input", issues);
+        Assert.Contains("form.mask", issues);
+        Assert.Contains("form.decimals", issues);
+        // C's least is above its most, D's isn't a date, and G is text.
+        Assert.Equal(3, issues.Count(i => i == "minimum"));
+    }
 }

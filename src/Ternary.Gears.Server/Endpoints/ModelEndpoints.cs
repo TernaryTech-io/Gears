@@ -10,6 +10,9 @@ namespace Ternary.Gears.Server.Endpoints;
 public sealed record SaveModelRequest(ModelDocument Document, bool Confirmed, string? Message);
 public sealed record ConnectionRequest(string? ConnectionString);
 
+/// <summary>An environment's new result limit.</summary>
+public sealed record ResultLimitRequest(int ResultLimit);
+
 /// <summary>A new environment: its name and what it's for.</summary>
 public sealed record CreateEnvironmentRequest(string? Name, string? Description);
 
@@ -105,6 +108,10 @@ internal static class ModelEndpoints
 
         environment.MapPut("", (string id, string kind, ConnectionRequest request, ProjectService projects, EnvironmentService environments, HttpContext context) =>
             Results.Ok(environments.SetConnectionString(Access(projects, context, id, ProjectRole.Owner).Project, Kind(kind), request.ConnectionString)));
+
+        // The most rows a page's component reads at once (Owners).
+        environment.MapPut("/result-limit", (string id, string kind, ResultLimitRequest request, ProjectService projects, EnvironmentService environments, HttpContext context) =>
+            Results.Ok(environments.SetResultLimit(Access(projects, context, id, ProjectRole.Owner).Project, Kind(kind), request.ResultLimit)));
 
         environment.MapGet("/promotion", async (string id, string kind, ProjectService projects, PromotionService promotions, HttpContext context, CancellationToken token) =>
             Results.Ok(await promotions.PlanAsync(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(kind), token)));

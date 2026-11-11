@@ -1,0 +1,711 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Ternary.Data.Query;
+using Ternary.Gears.Modeling;
+using Ternary.Gears.Querying;
+using Ternary.Gears.Records;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Pages;
+
+/// <summary>
+/// A data component's data (a table's <c>data</c> property, <see cref="PropertyKind.Data"/>): the
+/// page's data item it reads (<see cref="DataItem"/>), and how it shows it: rows per page, a filter
+/// of its own (ANDed with the item's) and a sort (instead of the item's).
+/// </summary>
+public sealed class DataBinding
+{
+    /// <summary>The data item's name.</summary>
+    public string? Item { get; set; }
+
+    /// <summary>Rows per page; 0 for no pages (up to the environment's result limit).</summary>
+    public int PageSize { get; set; } = 25;
+
+    /// <summary>With a model: one optional filter of its own.</summary>
+    public DataFilter? Filter { get; set; }
+
+    /// <summary>With a model: one optional sort, instead of the item's.</summary>
+    public DataSort? Sort { get; set; }
+
+    /// <summary>Whether it names a data item.</summary>
+    [JsonIgnore]
+    public bool IsBound => !string.IsNullOrEmpty(Item);
+}
+
+/// <summary>
+/// A data component's one filter: a field, a comparison and a value, which is fixed or another
+/// component's (<see cref="Component"/>); a component's filter is skipped while its value is empty.
+/// </summary>
+public sealed class DataFilter
+{
+    /// <summary>The field.</summary>
+    public string Field { get; set; } = string.Empty;
+
+    /// <summary>How it's compared.</summary>
+    public FilterOperator Operator { get; set; } = FilterOperator.Equals;
+
+    /// <summary>A fixed value, in invariant form.</summary>
+    public string? Value { get; set; }
+
+    /// <summary>Fixed values, for Between (two), In and Not in.</summary>
+    public List<string>? Values { get; set; }
+
+    /// <summary>The component whose value is the filter's, instead of a fixed one.</summary>
+    public string? Component { get; set; }
+}
+
+/// <summary>
+/// A chart's fields (its <c>chart</c> property, <see cref="PropertyKind.Chart"/>): which field is
+/// the X axis (and a date's bucket), a second field (a heat map's Y, a sankey's targets, a
+/// treemap's sub-groups, a scatter's Y), a bubble's size, a field to split into a series per value,
+/// and the series, each a field and its total. On a model (or a saved query that doesn't summarize)
+/// the chart groups and totals on the server; on a summarizing saved query, the fields name its
+/// columns and the totals are its own (<c>None</c>).
+/// </summary>
+public sealed class ChartMapping
+{
+    /// <summary>The X axis, the slices or the stages.</summary>
+    public ChartAxis? X { get; set; }
+
+    /// <summary>A second field: a heat map's Y, a sankey's targets, a treemap's or sunburst's sub-groups, a scatter's Y.</summary>
+    public string? Y { get; set; }
+
+    /// <summary>A bubble's size.</summary>
+    public string? Size { get; set; }
+
+    /// <summary>A field whose values each become a series (or a scatter's colors).</summary>
+    public string? SplitBy { get; set; }
+
+    /// <summary>The series: each a field and its total.</summary>
+    public List<ChartSeriesMapping> Series { get; set; } = [];
+
+    /// <summary>The most groups shown (the first, in <see cref="Order"/>); 0 for up to 1,000.</summary>
+    public int Limit { get; set; } = 12;
+
+    /// <summary><c>x</c> orders by the X axis, <c>value</c> by the first series.</summary>
+    public string Order { get; set; } = "x";
+
+    /// <summary>Whether <see cref="Order"/> is descending.</summary>
+    public bool Descending { get; set; }
+}
+
+/// <summary>A chart's X axis: a field, and for dates how they're grouped.</summary>
+public sealed record ChartAxis(string Field, DateBucket? Bucket = null);
+
+/// <summary>A chart's series: a field (none for a count of rows), its total, its label, how it's drawn (bar, line, area) and its color.</summary>
+public sealed record ChartSeriesMapping(string? Field, string Aggregate = "Count", string? Label = null, string? Type = null, string? Color = null);
+
+/// <summary>A data component's one sort.</summary>
+public sealed record DataSort(string Field, bool Descending = false);
+
+/// <summary>A field a data component can show, filter or sort on.</summary>
+/// <param name="Operators">The comparisons its type allows.</param>
+/// <param name="Relation">For a relation's key: what it points to, so a column can show the record's name.</param>
+/// <param name="File">A File property: its value is a File Storage file's id, name, size and type, as JSON.</param>
+/// <param name="Form">Its Form tab: how an input for it starts (placeholder, help, mask, format…).</param>
+public sealed record PageDataField(string Name, QueryFieldType Type, bool Nullable, IReadOnlyList<FilterOperator> Operators, PageDataRelation? Relation = null,
+    bool File = false, PropertyForm? Form = null);
+
+/// <summary>What a relation's key points to: a model or a dataset, and the property that names its records.</summary>
+public sealed record PageDataRelation(string Target, string Display, bool Dataset);
+
+/// <summary>A model a data component can be bound to, with its fields.</summary>
+public sealed record PageDataModel(string Name, IReadOnlyList<PageDataField> Fields);
+
+/// <summary>A data source: the Project Database (<paramref name="Name"/> <see langword="null"/>) or an External Data Source, with its models.</summary>
+/// <param name="Kind"><c>Database</c>, <c>Csv</c> or <c>Xlsx</c>.</param>
+public sealed record PageDataSource(string? Name, string Label, string Kind, IReadOnlyList<PageDataModel> Models);
+
+/// <summary>A saved query a data component can be bound to: shared, and made in the Query Builder.</summary>
+/// <param name="Source">Its data source; <see langword="null"/> for the Project Database.</param>
+/// <param name="Model">The model it reads.</param>
+/// <param name="Columns">The fields it shows; empty for all of them.</param>
+/// <param name="Summarizes">Whether it groups or totals, so its rows are groups.</param>
+public sealed record PageDataQuery(string Id, string Name, string? Source, string Model, IReadOnlyList<string> Columns, bool Summarizes);
+
+/// <summary>What the Page Builder's data components can be bound to, at the head of Development.</summary>
+public sealed record PageDataSchema(IReadOnlyList<PageDataSource> Sources, IReadOnlyList<PageDataQuery> Queries);
+
+/// <summary>
+/// A page of a data component's rows, from a data item: in the app, the saved page's item, by the
+/// page's and the item's names (<paramref name="Page"/>, <paramref name="Item"/>); on the builder's
+/// canvas, an unsaved page's item itself (<paramref name="Definition"/>, for Builders, in Development).
+/// </summary>
+/// <param name="Values">The values of the components the item's filters take theirs from, by name.</param>
+/// <param name="Component">The component reading it, by name: its item is found where it can read it (its containers' and panels' data, then the page's).</param>
+/// <param name="Filter">The component's own conditions (its filter, a search, its headings' filters), ANDed with the item's; a query's own filter applies too.</param>
+/// <param name="Sort">The order; empty for the item's sort, the model's natural order, or the query's own.</param>
+/// <param name="Take">Rows, at most <see cref="QueryRunner.MaxRows"/>.</param>
+/// <param name="Related">Relations' key columns to name: each key's record's name comes back in <see cref="PageDataResult.Related"/>.</param>
+/// <param name="GroupBy">A chart's groups: the rows come back one per group (with <paramref name="Aggregates"/>), and <paramref name="Sort"/> names their columns.</param>
+/// <param name="Aggregates">A chart's totals, worked out by the database for each group.</param>
+public sealed record PageDataRequest(string? Page, string? Item, DataItem? Definition, Dictionary<string, JsonElement>? Values, FilterGroup? Filter,
+    List<QuerySort>? Sort, int Skip, int Take, List<string>? Related = null, List<QueryGroup>? GroupBy = null, List<QueryAggregate>? Aggregates = null,
+    string? Component = null, string? Module = null);
+
+/// <summary>A page of rows, the values in <paramref name="Columns"/>' order, and how many match in all.</summary>
+/// <param name="Related">For each key column asked for: its keys on this page, and the names of the records they point to.</param>
+public sealed record PageDataResult(IReadOnlyList<QueryColumn> Columns, IReadOnlyList<object?[]> Rows, long? Total,
+    IReadOnlyDictionary<string, Dictionary<string, string?>>? Related = null);
+
+/// <summary>A relation key's choices for an editor: the related model (or dataset) and field asked for.</summary>
+public sealed record PageDataChoicesRequest(string Model, string Field);
+
+/// <summary>One record a relation key can point to: its key and its name.</summary>
+public sealed record PageDataChoice(string Key, string? Name);
+
+/// <summary>
+/// A relation key's choices, by name; <paramref name="More"/> when there were more than
+/// <see cref="QueryRunner.MaxRows"/>, of which the first are given.
+/// </summary>
+public sealed record PageDataChoices(IReadOnlyList<PageDataChoice> Choices, bool More);
+
+/// <summary>
+/// The rows behind a page's data components (tables), for the builder's canvas and the app: a
+/// model of the Project Database (run by <see cref="QueryService"/> on the environment's database),
+/// of an External Data Source (on the environment's shared load of its file, <see cref="DataSourceLoads"/>),
+/// or a shared saved query. Also what they can be bound to, and the checks on a page's bindings
+/// when it's saved.
+/// </summary>
+public sealed class PageDataService(ModelService models, ProjectWorkspace workspace, EnvironmentService environments, QueryService queries,
+    SavedQueryService saved, DataSourceLoads loads)
+{
+    /// <summary>The Project Database, as data sources are listed.</summary>
+    public const string ProjectDatabase = "Project Database";
+
+    /// <summary>How bindings and saved queries are read.</summary>
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { AllowOutOfOrderMetadataProperties = true };
+
+    /// <summary>The data sources and their models, and the queries pages can use, at the head of Development.</summary>
+    public async Task<PageDataSchema> SchemaAsync(GearsProject project, CancellationToken token = default)
+    {
+        var document = (await models.ReadAsync(project, token)).Document;
+        List<PageDataSource> sources = [new(null, ProjectDatabase, "Database",
+            [.. document.Models.Where(m => m.Source is null && m.Name.Length > 0).Select(m => ModelOf(m, document))])];
+        sources.AddRange(document.DataSources.Select(s => new PageDataSource(s.Name, s.Name, s.Kind.ToString(),
+            [.. document.Models.Where(m => m.Source == s.Name && m.Name.Length > 0).Select(m => ModelOf(m, document))])));
+        return new PageDataSchema(sources, [.. saved.ForPages(project).Select(Describe).OfType<PageDataQuery>()]);
+    }
+
+    /// <summary>
+    /// A page of rows for a data component, from <paramref name="item"/> on <paramref name="environment"/>'s
+    /// data: its filters (with the request's values) and the request's conditions, all of which must hold.
+    /// </summary>
+    /// <exception cref="GearsException">It isn't bound, what it names doesn't exist, or the query fails.</exception>
+    public async Task<PageDataResult> QueryAsync(GearsProject project, EnvironmentSlug environment, DataItem item, PageDataRequest request, CancellationToken token = default)
+    {
+        string? source;
+        QueryModel query;
+        if (!string.IsNullOrEmpty(item.Query))
+        {
+            var found = saved.ForPage(project, item.Query)
+                ?? throw new GearsException(GearsError.NotFound, "The saved query is gone, or isn't shared. Choose a shared query made in the Query Builder.");
+            (source, query) = Definition(found) ?? throw new GearsException(GearsError.Validation, $"{found.Name} couldn't be read.");
+            if (Summarizes(request))
+            {
+                // A chart totals a saved query's rows, unless the query totals them itself.
+                if (query.GroupBy.Count > 0 || query.Aggregates.Count > 0)
+                    throw new GearsException(GearsError.Validation, $"{found.Name} already groups and totals its rows: map its columns instead.");
+                query.GroupBy = request.GroupBy ?? [];
+                query.Aggregates = request.Aggregates ?? [];
+                query.Columns = [];
+                // Its own order names its fields, which the groups don't have: the chart's (or none) instead.
+                query.Sort = [];
+            }
+            if (request.Filter is { Children.Count: > 0 } extra)
+                query.Filter = query.Filter is { Children.Count: > 0 } own
+                    ? new FilterGroup { Logic = FilterLogic.And, Children = [own, extra] }
+                    : extra;
+        }
+        else if (!string.IsNullOrEmpty(item.Model))
+        {
+            source = string.IsNullOrEmpty(item.Source) ? null : item.Source;
+            List<FilterNode> conditions = [.. ConditionsOf(item, request.Values)];
+            if (request.Filter is { Children.Count: > 0 } extra)
+                conditions.Add(extra);
+            query = new QueryModel
+            {
+                Source = item.Model,
+                Filter = conditions.Count > 0 ? new FilterGroup { Logic = FilterLogic.And, Children = conditions } : null,
+                GroupBy = request.GroupBy ?? [],
+                Aggregates = request.Aggregates ?? []
+            };
+            if (item.Sort is { } own && !Summarizes(request))
+                query.Sort = [new QuerySort(own.Field, own.Descending)];
+        }
+        else
+            throw new GearsException(GearsError.Validation, $"{item.Name} reads nothing yet: choose its model or saved query.");
+
+        if (request.Sort is { Count: > 0 } sort)
+            query.Sort = sort;
+        query.Skip = Math.Max(request.Skip, 0);
+        query.Take = Math.Clamp(request.Take, 1, QueryRunner.MaxRows);
+
+        QueryResult result;
+        if (source is null)
+            (_, result) = await queries.RunAsync(project, query, environment, token);
+        else
+        {
+            var options = (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source)
+                ?? throw new GearsException(GearsError.NotFound, $"There's no External Data Source {source} in {environment}.");
+            result = await loads.QueryForPagesAsync(project, environment, options, query, token);
+        }
+        var related = source is null && request.Related is { Count: > 0 } asked
+            ? await RelatedAsync(project, environment, query.Source, result, asked, token)
+            : null;
+        return new PageDataResult(result.Columns, result.Rows, result.Total, related);
+    }
+
+    /// <summary>
+    /// The names of the records a page's relation keys point to, for each key column asked for: a
+    /// model's by its display property (<see cref="DisplayOf"/>), a dataset's by its display value.
+    /// A column that isn't a relation's key, or whose records can't be read, is left out.
+    /// </summary>
+    private async Task<Dictionary<string, Dictionary<string, string?>>> RelatedAsync(GearsProject project, EnvironmentSlug environment, string modelName,
+        QueryResult result, List<string> columns, CancellationToken token)
+    {
+        Dictionary<string, Dictionary<string, string?>> found = [];
+        var document = await DocumentAsync(project, environment, token);
+        if (document.Models.FirstOrDefault(m => m.Name == modelName && m.Source is null) is not { } model)
+            return found;
+        foreach (var column in columns.Distinct(StringComparer.Ordinal).Take(20))
+        {
+            var index = result.Columns.Select(c => c.Name).ToList().IndexOf(column);
+            var relation = model.Relations.FirstOrDefault(r => ModelMapper.ForeignKeyOf(r) == column);
+            if (index < 0 || relation is null)
+                continue;
+            var keys = result.Rows.Select(r => r[index]?.ToString()).OfType<string>().Where(k => k.Length > 0).Distinct().Take(QueryRunner.MaxRows).ToList();
+            if (keys.Count == 0)
+            {
+                found[column] = [];
+                continue;
+            }
+            var (target, display) = TargetOf(document, relation);
+            if (target is null || display == "Id")
+                continue;
+            try
+            {
+                var from = QuerySchema.Build(new ModelDocument { Models = [target] }, project.Provider)[0].Source;
+                var names = await queries.RunOnAsync(project, from, new QueryModel
+                {
+                    Source = target.Name,
+                    Columns = ["Id", display],
+                    Filter = new FilterGroup { Children = [new FilterCondition { Field = "Id", Operator = FilterOperator.In, Values = keys }] },
+                    Take = QueryRunner.MaxRows
+                }, environment, token);
+                found[column] = names.Rows.Where(r => r[0] is not null).GroupBy(r => r[0]!.ToString()!).ToDictionary(g => g.Key, g => g.First()[1]?.ToString());
+            }
+            catch (GearsException)
+            {
+                // Shown as keys.
+            }
+        }
+        return found;
+    }
+
+    /// <summary>What a relation points to, and the property that names its records: a model of the Project Database, or a dataset.</summary>
+    private static (RecordModel? Target, string Display) TargetOf(ModelDocument document, RelationModel relation)
+        => document.Models.FirstOrDefault(m => m.Name == relation.Target && m.Source is null) is { } other
+            ? (other, DisplayOf(other))
+            : document.Datasets.FirstOrDefault(d => d.Name == relation.Target) is { } dataset
+                ? (Datasets.Record(dataset), Datasets.DisplayProperty)
+                : (null, "Id");
+
+    /// <summary>
+    /// The records a Project Database model's relation key can point to, for an Editable table's
+    /// editor: each one's key and name (by the target's display property), in name order, at most
+    /// <see cref="QueryRunner.MaxRows"/>.
+    /// </summary>
+    /// <exception cref="GearsException">The model or field doesn't exist, or the field isn't a relation's key.</exception>
+    public async Task<PageDataChoices> ChoicesAsync(GearsProject project, EnvironmentSlug environment, PageDataChoicesRequest request, CancellationToken token = default)
+    {
+        var document = await DocumentAsync(project, environment, token);
+        var model = document.Models.FirstOrDefault(m => m.Name == request.Model && m.Source is null)
+            ?? throw new GearsException(GearsError.NotFound, $"The Project Database has no model {request.Model} in {environment}.");
+        var relation = model.Relations.FirstOrDefault(r => ModelMapper.ForeignKeyOf(r) == request.Field)
+            ?? throw new GearsException(GearsError.Validation, $"{model.Name}.{request.Field} isn't a relation's key.");
+        var (target, display) = TargetOf(document, relation);
+        if (target is null)
+            throw new GearsException(GearsError.NotFound, $"{relation.Target}, which {model.Name}.{relation.Name} points to, isn't in {environment}.");
+        var from = QuerySchema.Build(new ModelDocument { Models = [target] }, project.Provider)[0].Source;
+        var found = await queries.RunOnAsync(project, from, new QueryModel
+        {
+            Source = target.Name,
+            Columns = display == "Id" ? ["Id"] : ["Id", display],
+            Sort = [new QuerySort(display)],
+            Take = QueryRunner.MaxRows
+        }, environment, token);
+        var choices = found.Rows.Where(r => r[0] is not null)
+            .Select(r => new PageDataChoice(r[0]!.ToString()!, r.Length > 1 ? r[1]?.ToString() : r[0]!.ToString())).ToList();
+        return new PageDataChoices(choices, found.Total is { } total && total > choices.Count);
+    }
+
+    /// <summary>
+    /// A data item's filters as conditions: fixed ones as they are, and those taking another
+    /// component's value with its value from <paramref name="values"/>, left out while it's empty.
+    /// </summary>
+    public static IEnumerable<FilterCondition> ConditionsOf(DataItem item, IReadOnlyDictionary<string, JsonElement>? values)
+    {
+        foreach (var filter in item.Filters)
+        {
+            var condition = new FilterCondition { Field = filter.Field, Operator = filter.Operator };
+            if (filter.Operator is FilterOperator.IsEmpty or FilterOperator.IsNotEmpty)
+            {
+                yield return condition;
+                continue;
+            }
+            var many = filter.Operator is FilterOperator.Between or FilterOperator.In or FilterOperator.NotIn;
+            List<string> given;
+            if (!string.IsNullOrEmpty(filter.Component))
+            {
+                if (values is null || !values.TryGetValue(filter.Component, out var value))
+                    continue;
+                given = value.ValueKind == JsonValueKind.Array
+                    ? [.. value.EnumerateArray().Select(TextOf).OfType<string>()]
+                    : TextOf(value) is { } one ? [one] : [];
+                if (given.Count == 0)
+                    continue;
+            }
+            else
+                given = many ? [.. (filter.Values ?? []).Where(v => v.Length > 0)] : [filter.Value ?? ""];
+            if (filter.Operator == FilterOperator.Between && given.Count != 2 || many && given.Count == 0)
+                continue;
+            if (many)
+                condition.Values = given;
+            else
+                condition.Value = given[0];
+            yield return condition;
+        }
+    }
+
+    /// <summary>A component's value as the query takes it (invariant text); <see langword="null"/> when it's empty.</summary>
+    private static string? TextOf(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString() is { } text && text.Trim().Length > 0 ? text : null,
+        JsonValueKind.Number => value.GetRawText(),
+        JsonValueKind.True => "true",
+        JsonValueKind.False => "false",
+        _ => null
+    };
+
+    /// <summary>A saved query's columns: those it names, or a summarizing query's groups then totals (named as <c>QueryValues</c> names them: <c>Count</c>, <c>Sum of Total</c>).</summary>
+    private static List<string> ColumnsOf(QueryModel model)
+        => model.GroupBy.Count > 0 || model.Aggregates.Count > 0
+            ? [.. model.GroupBy.Select(g => g.Field), .. model.Aggregates.Select(a => string.IsNullOrWhiteSpace(a.Name)
+                ? a.Field is null ? "Count" : $"{a.Function} of {a.Field}"
+                : a.Name.Trim())]
+            : model.Columns;
+
+    private static bool Summarizes(PageDataRequest request) => request.GroupBy is { Count: > 0 } || request.Aggregates is { Count: > 0 };
+
+    /// <summary>The model document at <paramref name="environment"/>'s commit (Development's head), datasets apart.</summary>
+    private async Task<ModelDocument> DocumentAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
+    {
+        if (environment.IsDevelopment)
+            return (await models.ReadAsync(project, token)).Document;
+        var commit = environments.Info(project, environment).AppliedCommit
+            ?? throw new GearsException(GearsError.Validation, $"{environment} has nothing deployed yet.");
+        var document = Datasets.Split(ModelMapper.Read(await workspace.ReadSpecAtAsync(project, commit, token), commit), await workspace.ReadDatasetsAtAsync(project, commit, token));
+        if (await workspace.ReadBytesAtAsync(project, commit, ModelFormSettings.Path, token) is { } forms)
+            ModelFormSettings.Apply(document.Models, ModelFormSettings.Parse(forms));
+        return document;
+    }
+
+    /// <summary>The property that names a model's records (in pickers and related columns): Name, Title, Number, Code or Label first, then the first required text, then any text; <c>Id</c> when none is text.</summary>
+    public static string DisplayOf(RecordModel model)
+    {
+        var text = model.Properties.Where(p => p.Type == PropertyType.String).ToList();
+        string[] preferred = ["Name", "Title", "Number", "Code", "Label"];
+        return text.FirstOrDefault(p => preferred.Any(n => p.Name.EndsWith(n, StringComparison.Ordinal)))?.Name
+            ?? text.FirstOrDefault(p => p.Required)?.Name
+            ?? text.FirstOrDefault()?.Name
+            ?? "Id";
+    }
+
+    /// <summary>
+    /// What's wrong with <paramref name="page"/>'s data bindings against the head of Development: a
+    /// data source, model, field or query that doesn't exist, or a comparison its field's type
+    /// doesn't allow. Empty when they fit.
+    /// </summary>
+    public async Task<List<PageIssue>> CheckAsync(GearsProject project, PageDocument page, CancellationToken token = default)
+    {
+        List<PageIssue> issues = [];
+        PageDataSchema? schema = null;
+
+        // The data items: what they read exists, and their filters and sort fit its fields.
+        Dictionary<DataItem, (DataItem Item, IReadOnlyList<PageDataField>? Fields, PageDataQuery? Query, string What)> items = new(ReferenceEqualityComparer.Instance);
+        foreach (var (item, owner) in PageRules.Items(page).Where(i => i.Item.IsBound))
+        {
+            schema ??= await SchemaAsync(project, token);
+            void Issue(string message) => issues.Add(new(page.Name, $"{(owner is null ? "" : owner.Name + ".")}data.{item.Name}", message));
+            if (!string.IsNullOrEmpty(item.Query))
+            {
+                if (schema.Queries.FirstOrDefault(q => q.Id == item.Query) is not { } query)
+                {
+                    Issue("Its saved query is gone, or isn't shared. Choose a shared query made in the Query Builder.");
+                    continue;
+                }
+                var model = schema.Sources.FirstOrDefault(s => s.Name == query.Source)?.Models.FirstOrDefault(m => m.Name == query.Model);
+                items[item] = (item, query.Summarizes ? null : model?.Fields, query, query.Summarizes ? $"{query.Name}'s columns" : query.Model);
+                continue;
+            }
+            var source = schema.Sources.FirstOrDefault(s => s.Name == (string.IsNullOrEmpty(item.Source) ? null : item.Source));
+            if (source is null)
+            {
+                Issue($"There's no External Data Source {item.Source}.");
+                continue;
+            }
+            if (source.Models.FirstOrDefault(m => m.Name == item.Model) is not { } bound)
+            {
+                Issue($"{source.Label} has no model {item.Model}.");
+                continue;
+            }
+            foreach (var filter in item.Filters)
+            {
+                if (bound.Fields.FirstOrDefault(f => f.Name == filter.Field) is not { } field)
+                    Issue($"Its filter's field {filter.Field} isn't in {bound.Name}.");
+                else if (!field.Operators.Contains(filter.Operator))
+                    Issue($"Its filter can't use {filter.Operator} on {field.Name} ({field.Type}).");
+            }
+            if (item.Sort is { } itemSort && bound.Fields.All(f => f.Name != itemSort.Field))
+                Issue($"Its sort's field {itemSort.Field} isn't in {bound.Name}.");
+            items[item] = (item, bound.Fields, null, bound.Name);
+        }
+
+        foreach (var (component, visible, _) in PageRules.Scopes(page))
+        {
+            if (ComponentCatalog.Find(component.Type) is not { } type)
+                continue;
+            foreach (var property in type.Properties.Where(p => p.Kind == PropertyKind.Data))
+            {
+                if (BindingOf(component.Props.GetValueOrDefault(property.Key)) is not { IsBound: true } binding)
+                    continue;
+                // PageRules says when it names no data item it can read; one that reads nothing yet, or reads what's gone, is the item's issue.
+                if (visible.FirstOrDefault(i => i.Name == binding.Item) is not { } seen || !items.TryGetValue(seen, out var read))
+                    continue;
+                void Add(string message) => issues.Add(new(page.Name, $"{component.Name}.{property.Key}", message));
+
+                IReadOnlyList<PageDataField>? fields = null;
+                var mapping = type.Properties.FirstOrDefault(p => p.Kind == PropertyKind.Chart) is { } chartProperty
+                    ? MappingOf(component.Props.GetValueOrDefault(chartProperty.Key))
+                    : null;
+                void CheckChart(IReadOnlyList<PageDataField>? known, IReadOnlyList<string>? columns, string what)
+                {
+                    if (mapping is null)
+                        return;
+                    foreach (var name in FieldsOf(mapping))
+                        if (known is not null ? known.All(f => f.Name != name) : columns is not null && !columns.Contains(name))
+                            issues.Add(new(page.Name, $"{component.Name}.chart", $"{name} isn't in {what}."));
+                    if (known is null)
+                        return;
+                    foreach (var series in mapping.Series.Where(s => s.Aggregate is "Sum" or "Average" && s.Field is not null))
+                        if (known.FirstOrDefault(f => f.Name == series.Field) is { } field
+                            && field.Type is not (QueryFieldType.Integer or QueryFieldType.Decimal or QueryFieldType.Double))
+                            issues.Add(new(page.Name, $"{component.Name}.chart", $"{series.Aggregate} needs a number; {field.Name} is {field.Type}."));
+                }
+                // A card's total (the Total property naming this data property) is of the model's fields.
+                var totalProperty = type.Properties.FirstOrDefault(p => p.Kind == PropertyKind.Total && DataKeyOf(p.Key) == property.Key);
+                var cardTotal = totalProperty is null ? null : component.Props.GetValueOrDefault(totalProperty.Key) as JsonObject;
+                void CheckTotal(IReadOnlyList<PageDataField> known, string what)
+                {
+                    if (cardTotal is null)
+                        return;
+                    var path = $"{component.Name}.{totalProperty!.Key}";
+                    var aggregate = cardTotal["aggregate"]?.GetValue<string>();
+                    if (cardTotal["field"]?.GetValue<string>() is { Length: > 0 } name)
+                    {
+                        if (known.FirstOrDefault(f => f.Name == name) is not { } field)
+                            issues.Add(new(page.Name, path, $"{name} isn't in {what}."));
+                        else if (aggregate is "Sum" or "Average" && field.Type is not (QueryFieldType.Integer or QueryFieldType.Decimal or QueryFieldType.Double))
+                            issues.Add(new(page.Name, path, $"{aggregate} needs a number; {field.Name} is {field.Type}."));
+                    }
+                    if (cardTotal["trend"]?["field"]?.GetValue<string>() is { Length: > 0 } dateName)
+                    {
+                        if (known.FirstOrDefault(f => f.Name == dateName) is not { } date)
+                            issues.Add(new(page.Name, path, $"{dateName} isn't in {what}."));
+                        else if (date.Type is not (QueryFieldType.Date or QueryFieldType.DateTime))
+                            issues.Add(new(page.Name, path, $"The periods need a date; {date.Name} is {date.Type}."));
+                    }
+                }
+                // An image grid's fields are its data's.
+                var gallery = type.Properties.Any(p => p.Kind == PropertyKind.Gallery) ? component.Props.GetValueOrDefault("gallery") as JsonObject : null;
+                void CheckGallery(IReadOnlyList<PageDataField>? known, IReadOnlyList<string>? columns, string what)
+                {
+                    if (gallery is null)
+                        return;
+                    foreach (var key in new[] { "image", "caption", "alt" })
+                        if (gallery[key]?.GetValue<string>() is { Length: > 0 } name
+                            && (known is not null ? known.All(f => f.Name != name) : columns is not null && !columns.Contains(name)))
+                            issues.Add(new(page.Name, $"{component.Name}.gallery", $"{name} isn't in {what}."));
+                }
+                var edits = component.Type == ComponentCatalog.EditableTable;
+                var form = component.Type == ComponentCatalog.Form;
+                if ((edits || form) && (!string.IsNullOrEmpty(read.Item.Query) || !string.IsNullOrEmpty(read.Item.Source)))
+                {
+                    Add(edits
+                        ? $"An Editable table edits a model of the Project Database, and {read.Item.Name} reads {(read.Query is null ? "an External Data Source" : "a saved query")}, which is read-only. Use an Advanced table for it."
+                        : $"A form saves a record of a model of the Project Database, and {read.Item.Name} reads {(read.Query is null ? "an External Data Source" : "a saved query")}, which is read-only.");
+                    continue;
+                }
+                if (read.Query is { } query)
+                {
+                    fields = read.Fields;
+                    if (cardTotal is not null && query.Summarizes)
+                        Add($"{query.Name} already groups and totals its rows. A card totals rows itself: choose a query that doesn't, or a model.");
+                    else if (fields is not null)
+                        CheckTotal(fields, query.Model);
+                    CheckChart(fields, query.Summarizes ? query.Columns : null, read.What);
+                    CheckGallery(fields, query.Summarizes ? query.Columns : null, read.What);
+                    continue;
+                }
+                fields = read.Fields!;
+                var modelName = read.What;
+                CheckChart(fields, null, modelName);
+                CheckTotal(fields, modelName);
+                CheckGallery(fields, null, modelName);
+                if (binding.Filter is { } filter)
+                {
+                    if (fields.FirstOrDefault(f => f.Name == filter.Field) is not { } field)
+                        Add($"Its filter's field {filter.Field} isn't in {modelName}.");
+                    else if (!field.Operators.Contains(filter.Operator))
+                        Add($"Its filter can't use {filter.Operator} on {field.Name} ({field.Type}).");
+                }
+                if (binding.Sort is { } sort && fields.All(f => f.Name != sort.Field))
+                    Add($"Its sort's field {sort.Field} isn't in {modelName}.");
+
+                // A form's inputs edit its model's fields (not its Id).
+                if (form)
+                    foreach (var input in PageRules.FormsOf(page).Where(f => f.Value == component).Select(f => f.Key))
+                        if (input.Props.GetValueOrDefault("field")?.GetValue<string>() is { Length: > 0 } name)
+                        {
+                            if (name == "Id")
+                                issues.Add(new(page.Name, $"{input.Name}.field", "Id is the record's key, which a form doesn't edit."));
+                            else if (fields.All(f => f.Name != name))
+                                issues.Add(new(page.Name, $"{input.Name}.field", $"{name} isn't in {modelName}."));
+                        }
+
+                // A List or Grid view's filters and sort choices name the model's fields.
+                foreach (var chosen in type.Properties.Where(p => p.Kind == PropertyKind.Fields))
+                    if (component.Props.GetValueOrDefault(chosen.Key) is JsonArray names)
+                        foreach (var name in names.Select(n => n?.GetValue<string>()).OfType<string>().Where(n => fields.All(f => f.Name != n)))
+                            issues.Add(new(page.Name, $"{component.Name}.{chosen.Key}", $"{name} isn't in {modelName}. Remove it from {chosen.Label}."));
+
+                // Its columns name the model's fields.
+                foreach (var columns in type.Properties.Where(p => p.Kind == PropertyKind.Columns))
+                    if (component.Props.GetValueOrDefault(columns.Key) is JsonArray list)
+                    {
+                        foreach (var name in list.Select(c => c?["field"]?.GetValue<string>()).OfType<string>().Where(n => fields.All(f => f.Name != n)))
+                            issues.Add(new(page.Name, $"{component.Name}.{columns.Key}", $"{name} is no longer in {modelName}. Remove its column."));
+                        if (edits)
+                            foreach (var name in list.Where(c => c?["editable"] is JsonValue e && e.TryGetValue<bool>(out var on) && on)
+                                .Select(c => c?["field"]?.GetValue<string>()).OfType<string>())
+                                if (fields.FirstOrDefault(f => f.Name == name) is { } field && !CanEdit(field))
+                                    issues.Add(new(page.Name, $"{component.Name}.{columns.Key}", $"{name} can't be edited in a table{(field.Name == "Id" ? ": it's the record's key" : ": it's a key that isn't a relation's")}."));
+                    }
+            }
+        }
+        return issues;
+    }
+
+    /// <summary>The data property a card's Total property totals: <c>compareTotal</c> the <c>compareData</c>, any other <c>data</c>.</summary>
+    public static string DataKeyOf(string totalKey) => totalKey == "compareTotal" ? "compareData" : "data";
+
+    /// <summary>A chart property's value as a mapping; <see langword="null"/> when it isn't one.</summary>
+    public static ChartMapping? MappingOf(JsonNode? value)
+    {
+        if (value is not JsonObject)
+            return null;
+        try
+        {
+            return value.Deserialize<ChartMapping>(Json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The fields a chart's mapping names.</summary>
+    public static IEnumerable<string> FieldsOf(ChartMapping mapping)
+        => new[] { mapping.X?.Field, mapping.Y, mapping.Size, mapping.SplitBy }
+            .Concat(mapping.Series.Select(s => s.Field))
+            .OfType<string>().Where(f => f.Length > 0).Distinct(StringComparer.Ordinal);
+
+    /// <summary>Whether an Editable table can edit a field: anything but the record's key and keys that aren't a relation's.</summary>
+    public static bool CanEdit(PageDataField field)
+        => field.Name != "Id" && (field.Type is not (QueryFieldType.Key) || field.Relation is not null);
+
+    /// <summary>A data property's value as a binding; <see langword="null"/> when it isn't one.</summary>
+    public static DataBinding? BindingOf(JsonNode? value)
+    {
+        if (value is not JsonObject)
+            return null;
+        try
+        {
+            return value.Deserialize<DataBinding>(Json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<IReadOnlyList<DataSourceOptions>> DataSourcesAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
+    {
+        if (environment.IsDevelopment)
+            return workspace.ReadDataSources(project);
+        return environments.Info(project, environment).AppliedCommit is { } commit
+            ? await workspace.ReadDataSourcesAtAsync(project, commit, token)
+            : throw new GearsException(GearsError.Validation, $"{environment} has nothing deployed yet.");
+    }
+
+    private static PageDataModel ModelOf(RecordModel model, ModelDocument document)
+        => new(model.Name,
+        [
+            // The Project Database's models have an Id and their has-one relations' keys; a file's only its columns.
+            .. model.Source is null ? [new PageDataField("Id", QueryFieldType.Key, false, QueryValues.OperatorsFor(QueryFieldType.Key))] : Array.Empty<PageDataField>(),
+            .. model.Properties.Where(p => p.Name.Length > 0 && !p.Array).Select(p =>
+            {
+                var type = QuerySchema.FieldType(p.Type);
+                return new PageDataField(p.Name, type, p.Nullable || !p.Required, QueryValues.OperatorsFor(type), File: p.File, Form: p.Form is { IsEmpty: false } ? p.Form : null);
+            }),
+            .. model.Source is null
+                ? model.Relations.Select(r => (Relation: r, Key: ModelMapper.ForeignKeyOf(r))).Where(r => r.Key is not null).Select(r =>
+                    new PageDataField(r.Key!, QueryFieldType.Key, true, QueryValues.OperatorsFor(QueryFieldType.Key), RelationOf(r.Relation, document)))
+                : []
+        ]);
+
+    private static PageDataRelation? RelationOf(RelationModel relation, ModelDocument document)
+        => document.Models.FirstOrDefault(m => m.Name == relation.Target && m.Source is null) is { } target
+            ? new PageDataRelation(target.Name, DisplayOf(target), false)
+            : document.Datasets.Any(d => d.Name == relation.Target)
+                ? new PageDataRelation(relation.Target, Datasets.DisplayProperty, true)
+                : null;
+
+    private static PageDataQuery? Describe(SavedQuery query)
+        => Definition(query) is var (source, model)
+            ? new PageDataQuery(query.Id.ToString(), query.Name, source, model.Source, ColumnsOf(model), model.GroupBy.Count > 0 || model.Aggregates.Count > 0)
+            : null;
+
+    /// <summary>A builder query's definition: its data source (<see langword="null"/> for the Project Database) and the query.</summary>
+    private static (string? Source, QueryModel Query)? Definition(SavedQuery query)
+    {
+        if (query.Mode != SavedQueryMode.Builder)
+            return null;
+        try
+        {
+            var json = JsonNode.Parse(query.Definition);
+            var model = json?.Deserialize<QueryModel>(Json);
+            if (model is null || string.IsNullOrEmpty(model.Source))
+                return null;
+            var source = json?["dataSource"]?.GetValue<string>();
+            // The Query Builder leaves the Project Database out (or, in its own terms, "@project").
+            return (string.IsNullOrEmpty(source) || source is ProjectDatabase or "@project" ? null : source, model);
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+    }
+}

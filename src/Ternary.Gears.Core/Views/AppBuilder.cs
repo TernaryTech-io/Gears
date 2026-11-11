@@ -9,6 +9,24 @@ public sealed class AppApplication
 {
     /// <summary>Whether the project has an Application. On unless turned off.</summary>
     public bool HasApplication { get; set; } = true;
+
+    /// <summary>
+    /// The sites a page's iframes may show (each domain and those under it), checked when a page is
+    /// saved; <see langword="null"/> for any. Paths on the app are always allowed.
+    /// </summary>
+    public List<string>? FrameDomains { get; set; }
+
+    /// <summary>
+    /// Whether Gears makes a form and a details module for each model (<see cref="Pages.ModelForms"/>);
+    /// <see langword="null"/> for the default: on when the project has an Application.
+    /// </summary>
+    public bool? MakeForms { get; set; }
+
+    /// <summary>Whether pages' Run script handlers run; <see langword="null"/> for on. Owners turn them off.</summary>
+    public bool? Scripts { get; set; }
+
+    /// <summary>How long a script may run, in seconds (1 to <see cref="AppBuilderRules.MaxScriptSeconds"/>); <see langword="null"/> for 5.</summary>
+    public int? ScriptSeconds { get; set; }
 }
 
 /// <summary>
@@ -92,6 +110,14 @@ public static class AppBuilderRules
     /// <summary>The largest logo file, in bytes.</summary>
     public const int LogoMaxBytes = 2 * 1024 * 1024;
 
+    /// <summary>
+    /// Whether a file is one only the Studio and the app runtime read (the App Builder's: pages,
+    /// menu, theme, logo, the Application setting), so a running app needn't restart for it.
+    /// </summary>
+    public static bool IsRuntimeOnly(string path)
+        => path.StartsWith(Pages.PageRules.Folder + "/", StringComparison.Ordinal) || path.StartsWith(AssetsFolder + "/", StringComparison.Ordinal)
+            || path is NavigationPath or ThemePath or ApplicationPath;
+
     /// <summary>How deep the menu goes: pages and their sub-pages.</summary>
     public const int MenuDepth = 2;
 
@@ -128,6 +154,30 @@ public static class AppBuilderRules
 
     /// <summary>Writes one of the files.</summary>
     public static string Serialize<T>(T value) => JsonSerializer.Serialize(value, Json) + "\n";
+
+    /// <summary>The longest a script may run, in seconds; and how long when it isn't set.</summary>
+    public const int MaxScriptSeconds = 30, DefaultScriptSeconds = 5;
+
+    /// <summary>The most domains iframes may be limited to.</summary>
+    public const int MaxFrameDomains = 100;
+
+    /// <summary>The Application's settings in a working copy (the defaults when there's no file).</summary>
+    public static AppApplication ReadApplication(string root)
+    {
+        var file = Path.Combine(root, ApplicationPath);
+        return Parse<AppApplication>(File.Exists(file) ? File.ReadAllText(file) : null, ApplicationPath);
+    }
+
+    /// <summary>What's wrong with the sites iframes may show: each a domain such as example.com, at most <see cref="MaxFrameDomains"/>.</summary>
+    public static List<string> ValidateFrameDomains(IReadOnlyCollection<string> domains)
+    {
+        List<string> issues = [];
+        if (domains.Count > MaxFrameDomains)
+            issues.Add($"Iframes can be limited to at most {MaxFrameDomains} sites.");
+        foreach (var domain in domains.Where(d => !Pages.PageRules.IsDomain(d)))
+            issues.Add($"{domain} isn't a domain, such as example.com (no https:// or path).");
+        return issues;
+    }
 
     /// <summary>What's wrong with a theme; empty when it's valid.</summary>
     public static List<string> Validate(AppTheme theme)

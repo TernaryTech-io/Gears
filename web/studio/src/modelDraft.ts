@@ -50,7 +50,7 @@ export async function currentDocument(projectId: string): Promise<{ saved: Model
     : { saved, current: structuredClone(saved), drafted: false }
 }
 
-/** Changes the Model Builder's draft (made from the saved document when there's none), for the next save. */
+/** Changes the Models draft (made from the saved document when there's none), for the next save. */
 export async function changeDraft(projectId: string, change: (document: ModelDocument) => void) {
   const { saved, current } = await currentDocument(projectId)
   change(current)

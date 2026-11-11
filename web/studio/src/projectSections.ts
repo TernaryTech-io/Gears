@@ -23,9 +23,9 @@ export interface SectionGroup {
 
 export const sectionGroups: SectionGroup[] = [
   {
-    id: 'schema', label: 'Schema', icon: 'triangle-square-circle',
+    id: 'schema', label: 'Schema Builder', icon: 'triangle-square-circle',
     sections: [
-      { id: 'model', label: 'Model Builder', icon: 'triangle-square-circle', workspace: true },
+      { id: 'model', label: 'Models', icon: 'triangle-square-circle', workspace: true },
       { id: 'datasets', label: 'Datasets', icon: 'list-details', workspace: true },
       {
         id: 'triggers', label: 'Event Triggers', icon: 'bolt',
@@ -49,7 +49,7 @@ export const sectionGroups: SectionGroup[] = [
     id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
     sections: [{
       id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
-      description: 'Data from outside the Project Database: files now, other databases and APIs later. The model of each is built in the Model Builder.'
+      description: 'Data from outside the Project Database: files now, other databases and APIs later. The model of each is built in Models.'
     }]
   },
   {
@@ -71,17 +71,9 @@ export const sectionGroups: SectionGroup[] = [
       { id: 'theme', label: 'Theme Designer', icon: 'palette', workspace: true },
       { id: 'navigation', label: 'Navigation Builder', icon: 'list-tree', workspace: true },
       { id: 'pages', label: 'Page Builder', icon: 'layout-dashboard', workspace: true },
-      // The View builder stays until its views are converted to Page Builder components.
-      { id: 'views', label: 'View Builder', icon: 'table', workspace: true },
       {
-        id: 'modules', label: 'Module Builder', icon: 'components',
-        description: 'Reusable modules to place on pages.',
-        planned: [
-          'Tables, data grids, charts and stat cards',
-          'A saved query for each module that shows data, or a new one from the Query Builder',
-          'Tables: simple, state or advanced; selectable rows, inline editing, truncated values',
-          'Creating records from a table, in a modal or a panel that slides in from the right'
-        ]
+        id: 'modules', label: 'Module Builder', icon: 'components', workspace: true,
+        description: 'Reusable modules to place on pages.'
       }
     ]
   },

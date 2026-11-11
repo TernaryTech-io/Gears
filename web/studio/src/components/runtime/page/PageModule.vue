@@ -1,0 +1,68 @@
+<script setup lang="ts">
+// A Module component in the app: its module's components on their grid, run by a runtime of their
+// own (so the names inside are the module's, and two copies on a page don't clash), with its data
+// items read by the module's name. Its inputs are the module's input variables, kept to the values
+// this component gives them (fixed, or an expression worked out where the component is; its
+// default when it gives none). The page reads into it through it: customerSummary1.ordersTable.
+import { computed, onBeforeUnmount, provide, watchEffect } from 'vue'
+import type { JsonValue, PageComponent } from '../../../api'
+import { evaluateText, hasExpression } from '../../pages/expressions'
+import { asInputType, asPage, inputsOf } from '../../pages/modules'
+import { dataScopeKey, visibleItems } from '../../pages/pageData'
+import { createPageRuntime, pageRuntimeKey, usePageRuntime } from './pageRuntime'
+import PageGrid from './PageGrid.vue'
+
+const props = defineProps<{ component: PageComponent; height: string }>()
+const parent = usePageRuntime()
+const name = String(parent.prop(props.component, 'module') ?? '')
+const module = (parent.data.modules ?? []).find(m => m.name.toLowerCase() === name.toLowerCase()) ?? null
+const page = module ? asPage(module) : null
+/** Its components, when its module is here. */
+const shown = page?.components ?? null
+const child = page ? createPageRuntime(page, parent.catalog, { ...parent.data, query: () => ({}), refreshModel: model => parent.refreshModel(model), module: page.name }) : null
+
+if (child && page) {
+  provide(pageRuntimeKey, child)
+  provide(dataScopeKey, {
+    visible: computed(() => visibleItems(page)), pageItems: computed(() => page.data ?? []), page: computed(() => page.name), module: computed(() => page.name),
+    version: id => child.versions[id] ?? 0, reading: child.reading, transform: (item, result) => child.transform(item, result)
+  })
+  parent.registerModule(props.component, child)
+  onBeforeUnmount(() => {
+    parent.registerModule(props.component, null)
+    child.dispose()
+  })
+
+  // Its inputs follow what this component gives them.
+  const given = computed(() => {
+    const v = props.component.props?.inputs
+    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, JsonValue> : {}
+  })
+  watchEffect(() => {
+    for (const input of inputsOf(module)) {
+      const raw = given.value[input.name]
+      let value: unknown = input.default ?? null
+      if (typeof raw === 'string' && hasExpression(raw)) {
+        try {
+          value = evaluateText(raw, n => parent.readName(n, props.component))
+        } catch (e) {
+          console.warn(`Page ${parent.page.name}: ${props.component.name}'s input ${input.name}: ${e instanceof Error ? e.message : 'its expression failed'}.`)
+        }
+      } else if (raw !== undefined && raw !== null && (raw as unknown) !== '') value = raw
+      child.variables[input.name] = asInputType(input.type, value)
+    }
+  })
+}
+</script>
+
+<template>
+  <div v-if="shown" class="rt-module" :style="{ height }">
+    <PageGrid :list="shown" />
+  </div>
+  <div v-else class="rt-module-missing small text-secondary" :style="{ height }">There's no module named {{ name || '(none)' }} here.</div>
+</template>
+
+<style scoped>
+.rt-module { min-height: 0; overflow-x: hidden; overflow-y: auto; }
+.rt-module-missing { display: grid; place-items: center; border: 1px dashed var(--tblr-border-color); border-radius: var(--tblr-border-radius); }
+</style>

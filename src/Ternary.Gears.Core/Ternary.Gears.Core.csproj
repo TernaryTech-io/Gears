@@ -14,6 +14,7 @@
     <!-- Microsoft.Data.SqlClient (MsSql) brings these at 7.x; mixed IdentityModel versions fail at runtime. -->
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
+    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
 
   <ItemGroup>

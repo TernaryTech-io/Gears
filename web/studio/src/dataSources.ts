@@ -57,7 +57,7 @@ export function draftModel(source: DataSourceModel, name: string, newProperty: (
   }
 }
 
-/** A new text property, as the Model Builder makes one. */
+/** A new text property, as Models makes one. */
 export function textProperty(name: string, position: number | null = null): PropertyModel {
   return { name, originalName: null, type: 'String', array: false, textFormat: null, position, nullable: true, required: false,
     maxLength: 255, precision: null, scale: null, default: null, label: null, description: null, format: null,

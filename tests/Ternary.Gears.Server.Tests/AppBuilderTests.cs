@@ -40,6 +40,9 @@ public class AppBuilderTests
             }
         });
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
+        // Two pages for the menu.
+        foreach (var page in new[] { "Products", "Customers" })
+            await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/pages/{page}", new { page = new { name = page } }, Json));
 
         // Has Application: Owners only.
         var off = await Ok<JsonElement>(await owner.PutAsJsonAsync($"{builderPath}/application", new { hasApplication = false }, Json));
@@ -63,22 +66,18 @@ public class AppBuilderTests
         Assert.Equal("image/png", served.Content.Headers.ContentType?.MediaType);
         Assert.Equal(await logo.ReadAsByteArrayAsync(), await served.Content.ReadAsByteArrayAsync());
 
-        // The menu: the default pages (Products, Customers), Customers under Products, then hidden.
+        // The menu: Customers under Products, then hidden.
         var menu = new { menu = new[] { new { name = "Products", children = new[] { new { name = "Customers", children = Array.Empty<object>() } } } }, hidden = new[] { "Customers" }, access = new { } };
         await Problem(await owner.PutAsJsonAsync($"{builderPath}/navigation", new { menu = new[] { new { name = "Nowhere", children = Array.Empty<object>() } } }, Json), 400, "validation");
         var saved = await Ok<JsonElement>(await owner.PutAsJsonAsync($"{builderPath}/navigation", menu, Json));
         Assert.Equal("Customers", saved.GetProperty("navigation").GetProperty("menu")[0].GetProperty("children")[0].GetProperty("name").GetString());
 
         // Renaming a page renames it in the menu; deleting one takes it out.
-        var views = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/views"));
-        var customers = views.GetProperty("views").EnumerateArray().Single(v => v.GetProperty("name").GetString() == "Customers");
-        var renamed = JsonSerializer.Deserialize<Dictionary<string, object>>(customers.GetRawText())!;
-        renamed["name"] = "Clients";
-        await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/views/Customers", new { view = renamed, originalName = "Customers" }, Json));
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/pages/Customers", new { page = new { name = "Clients" }, originalName = "Customers" }, Json));
         var after = await Ok<JsonElement>(await owner.GetAsync(builderPath));
         Assert.Equal("Clients", after.GetProperty("navigation").GetProperty("menu")[0].GetProperty("children")[0].GetProperty("name").GetString());
         Assert.Equal("Clients", after.GetProperty("navigation").GetProperty("hidden")[0].GetString());
-        await Ok<JsonElement>(await owner.DeleteAsync($"/api/projects/{id}/views/Clients"));
+        await Ok<JsonElement>(await owner.DeleteAsync($"/api/projects/{id}/pages/Clients"));
         after = await Ok<JsonElement>(await owner.GetAsync(builderPath));
         Assert.Empty(after.GetProperty("navigation").GetProperty("menu")[0].GetProperty("children").EnumerateArray());
         Assert.Empty(after.GetProperty("navigation").GetProperty("hidden").EnumerateArray());

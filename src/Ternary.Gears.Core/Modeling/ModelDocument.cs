@@ -261,6 +261,20 @@ public sealed class RecordModel
     public List<RelationModel> Relations { get; set; } = [];
 }
 
+/// <summary>What short text must look like (DataAnnotations).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<TextCheck>))]
+public enum TextCheck
+{
+    /// <summary><c>[EmailAddress]</c>.</summary>
+    Email,
+    /// <summary><c>[Phone]</c>.</summary>
+    Phone,
+    /// <summary><c>[Url]</c>.</summary>
+    Url,
+    /// <summary><c>[RegularExpression]</c> with <see cref="PropertyModel.Pattern"/>.</summary>
+    Pattern
+}
+
 /// <summary>What a long text holds, which decides how apps edit and show it (<c>[DataType]</c>).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<TextFormat>))]
 public enum TextFormat
@@ -329,6 +343,15 @@ public sealed class PropertyModel
     public TextFormat? TextFormat { get; set; }
 
     /// <summary>
+    /// A file kept in File Storage (<c>[DataType(DataType.Upload)]</c> on a string): the value is
+    /// the stored file's id, name, size and type, as JSON.
+    /// </summary>
+    public bool File { get; set; }
+
+    /// <summary>How forms show and check it (<c>.gears/model-forms.json</c>); <see langword="null"/> for the defaults.</summary>
+    public PropertyForm? Form { get; set; }
+
+    /// <summary>
     /// Where it's listed among the model's properties and relations (the class's member order).
     /// <see langword="null"/>: after the others, in list order.
     /// </summary>
@@ -342,6 +365,24 @@ public sealed class PropertyModel
 
     /// <summary><c>[MaxLength]</c>, strings only.</summary>
     public int? MaxLength { get; set; }
+
+    /// <summary><c>[MinLength]</c>, short text only.</summary>
+    public int? MinLength { get; set; }
+
+    /// <summary>What short text must look like: an email address, a phone number, a URL, or <see cref="Pattern"/>.</summary>
+    public TextCheck? Check { get; set; }
+
+    /// <summary>The regular expression a <see cref="TextCheck.Pattern"/> check matches (<c>[RegularExpression]</c>).</summary>
+    public string? Pattern { get; set; }
+
+    /// <summary>What forms say when the pattern doesn't match (its <c>ErrorMessage</c>).</summary>
+    public string? PatternMessage { get; set; }
+
+    /// <summary>The least a number, date or time may be, as invariant text (<c>[Range]</c>); <see langword="null"/>: none.</summary>
+    public string? Minimum { get; set; }
+
+    /// <summary>The most a number, date or time may be, as invariant text (<c>[Range]</c>); <see langword="null"/>: none.</summary>
+    public string? Maximum { get; set; }
 
     /// <summary>Total digits, decimals only.</summary>
     public int? Precision { get; set; }
@@ -426,4 +467,43 @@ public enum InverseKind
     ToOne,
     /// <summary>The target doesn't point back.</summary>
     SingleSided
+}
+
+/// <summary>
+/// How forms show and check a property, beyond what the spec holds. Kept in
+/// <c>.gears/model-forms.json</c> by model and property (<see cref="ModelFormSettings"/>).
+/// </summary>
+public sealed class PropertyForm
+{
+    /// <summary>A File property's accepted files: <c>images</c>, <c>documents</c>, or extensions such as <c>.pdf,.docx</c>. <see langword="null"/>: any.</summary>
+    public string? Accept { get; set; }
+
+    /// <summary>A File property's largest file, in MB. <see langword="null"/>: File Storage's own limit.</summary>
+    public int? MaxSize { get; set; }
+
+    /// <summary>
+    /// The input where there's a choice: <c>textArea</c> for short text; <c>stepper</c>, <c>number</c>,
+    /// <c>currency</c> or <c>percent</c> for a number. <see langword="null"/>: the kind's own.
+    /// </summary>
+    public string? Input { get; set; }
+
+    /// <summary>The input's placeholder.</summary>
+    public string? Placeholder { get; set; }
+
+    /// <summary>A line under the input.</summary>
+    public string? Help { get; set; }
+
+    /// <summary>A text input's mask (0 a digit, a a letter, * either).</summary>
+    public string? Mask { get; set; }
+
+    /// <summary>A number's decimals shown.</summary>
+    public int? Decimals { get; set; }
+
+    /// <summary>Left out of the forms Gears makes.</summary>
+    public bool Hidden { get; set; }
+
+    /// <summary>Whether nothing is set (it's left out of the file).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Accept) && MaxSize is null && string.IsNullOrWhiteSpace(Input) && string.IsNullOrWhiteSpace(Placeholder)
+        && string.IsNullOrWhiteSpace(Help) && string.IsNullOrWhiteSpace(Mask) && Decimals is null && !Hidden;
 }

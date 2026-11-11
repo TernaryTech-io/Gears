@@ -1,4 +1,5 @@
 // Helpers for File Storage: sizes and MIME types as people read them.
+import type { FileValue } from './api'
 
 /** A size in bytes, as B, KB, MB or GB. */
 export function fileSize(bytes: number): string {
@@ -35,4 +36,54 @@ export function fileType(mime: string): string {
 export function monthLabel(month: string): string {
   const [year, number] = month.split('-').map(Number)
   return new Date(year, number - 1, 1).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
+}
+
+// ---- A File property's value, and what a File input accepts ----
+
+/** The extensions "documents" accepts. */
+const documentExtensions = ['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.odt', '.ods', '.odp', '.rtf', '.txt', '.csv', '.md']
+
+/** A File input's Accepted files as a file picker's `accept`: images, documents, or the extensions typed. */
+export function acceptAttribute(accept: string | null | undefined): string | undefined {
+  const text = (accept ?? '').trim()
+  if (!text) return undefined
+  if (text === 'images') return 'image/*'
+  if (text === 'documents') return documentExtensions.join(',')
+  return extensionsOf(text).join(',')
+}
+
+/** The extensions typed (`pdf, .DOCX` → .pdf, .docx). */
+function extensionsOf(text: string) {
+  return text.split(/[,\s;]+/).map(e => e.trim().toLowerCase()).filter(Boolean).map(e => (e.startsWith('.') || e.includes('/') ? e : `.${e}`))
+}
+
+/** Why a file can't be taken (its type or size), or null when it can. */
+export function fileProblem(file: File, accept: string | null | undefined, maxSizeMb: number | null | undefined): string | null {
+  const text = (accept ?? '').trim()
+  const name = file.name.toLowerCase()
+  if (text === 'images' && !file.type.startsWith('image/')) return `${file.name} isn't an image.`
+  if (text === 'documents' && !documentExtensions.some(e => name.endsWith(e))) return `${file.name} isn't a document (PDF, Office, text).`
+  if (text && text !== 'images' && text !== 'documents') {
+    const allowed = extensionsOf(text)
+    const fits = allowed.some(e => (e.endsWith('/*') ? file.type.startsWith(e.slice(0, -1)) : e.includes('/') ? file.type === e : name.endsWith(e)))
+    if (!fits) return `${file.name} isn't one of ${allowed.join(', ')}.`
+  }
+  const limit = Math.min(maxSizeMb && maxSizeMb > 0 ? maxSizeMb : 100, 100)
+  if (file.size > limit * 1024 * 1024) return `${file.name} is larger than ${limit} MB.`
+  return null
+}
+
+/** A File property's value (JSON text) as the file it names; null when it's empty or not one. */
+export function fileValueOf(value: unknown): FileValue | null {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return asFileValue(value as Record<string, unknown>)
+  if (typeof value !== 'string' || !value.trim().startsWith('{')) return null
+  try {
+    return asFileValue(JSON.parse(value) as Record<string, unknown>)
+  } catch {
+    return null
+  }
+}
+
+function asFileValue(o: Record<string, unknown>): FileValue | null {
+  return typeof o.id === 'string' && o.id ? { id: o.id, name: String(o.name ?? o.id), size: Number(o.size) || 0, type: String(o.type ?? '') } : null
 }

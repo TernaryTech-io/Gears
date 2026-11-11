@@ -15,8 +15,10 @@ namespace Ternary.Gears.Workspaces;
 /// <param name="ConnectionString">The connection string with any password masked.</param>
 /// <param name="AppliedCommit">The commit last applied.</param>
 /// <param name="AppliedAt">When.</param>
+/// <param name="ResultLimit">The most rows a page's component reads at once (a table without pages, a CSV download).</param>
 public sealed record EnvironmentInfo(EnvironmentSlug Slug, string Name, string? Description, int Order,
-    bool Configured, bool IsDefault, string? ConnectionString, string? AppliedCommit, DateTime? AppliedAt);
+    bool Configured, bool IsDefault, string? ConnectionString, string? AppliedCommit, DateTime? AppliedAt,
+    int ResultLimit = EnvironmentService.DefaultResultLimit);
 
 /// <summary>
 /// A project's environments (up to <see cref="MaxEnvironments"/>), in promote order: Development
@@ -31,6 +33,15 @@ public sealed class EnvironmentService(
 {
     /// <summary>How many environments a project can have.</summary>
     public const int MaxEnvironments = 5;
+
+    /// <summary>The result limit until an Owner changes it.</summary>
+    public const int DefaultResultLimit = 2000;
+
+    /// <summary>The smallest result limit.</summary>
+    public const int MinResultLimit = 100;
+
+    /// <summary>The largest result limit, for now; automations and bulk uploads will get their own.</summary>
+    public const int MaxResultLimit = 10_000;
 
     private readonly Lock _gate = new();
 
@@ -118,6 +129,38 @@ public sealed class EnvironmentService(
         return Describe(project, record);
     }
 
+    /// <summary>The most rows a page's component reads at once: a table without pages, a CSV download.</summary>
+    /// <exception cref="GearsException">The project has no such environment.</exception>
+    public int ResultLimit(GearsProject project, EnvironmentSlug slug)
+    {
+        Get(project, slug);
+        return Settings(project, slug)?.ResultLimit ?? DefaultResultLimit;
+    }
+
+    /// <summary>Sets the result limit, from <see cref="MinResultLimit"/> to <see cref="MaxResultLimit"/>.</summary>
+    /// <exception cref="GearsException">It's out of range, or the project has no such environment.</exception>
+    public EnvironmentInfo SetResultLimit(GearsProject project, EnvironmentSlug slug, int limit)
+    {
+        licenses.EnsureWritable();
+        if (limit is < MinResultLimit or > MaxResultLimit)
+            throw new GearsException(GearsError.Validation, $"The result limit is {MinResultLimit:N0} to {MaxResultLimit:N0} rows.");
+        var record = Get(project, slug);
+        lock (_gate)
+        {
+            if (Settings(project, slug) is { } settings)
+            {
+                settings.ResultLimit = limit;
+                db.Update(settings);
+            }
+            else
+                db.Insert(new GearsEnvironmentSettings { ProjectId = project.Id, Environment = slug.Value, ResultLimit = limit });
+        }
+        return Describe(project, record);
+    }
+
+    private GearsEnvironmentSettings? Settings(GearsProject project, EnvironmentSlug slug)
+        => db.Find<GearsEnvironmentSettings>(q => q.ToList()).FirstOrDefault(s => s.ProjectId == project.Id && s.Environment == slug.Value);
+
     /// <summary>
     /// Raised when an environment's database was updated to a commit (a save, an update or a
     /// promotion), from inside the run that did it.
@@ -143,6 +186,9 @@ public sealed class EnvironmentService(
         var legacy = db.Find<ProjectEnvironment>(q => q.ToList()).Where(e => e.ProjectId == project.Id).ToList();
         if (legacy.Count > 0)
             db.Delete<ProjectEnvironment>(legacy);
+        var settings = db.Find<GearsEnvironmentSettings>(q => q.ToList()).Where(s => s.ProjectId == project.Id).ToList();
+        if (settings.Count > 0)
+            db.Delete<GearsEnvironmentSettings>(settings);
         var vaultKeys = db.Find<Vault.GearsVaultKey>(q => q.ToList()).Where(k => k.ProjectId == project.Id).ToList();
         if (vaultKeys.Count > 0)
             db.Delete<Vault.GearsVaultKey>(vaultKeys);
@@ -192,7 +238,7 @@ public sealed class EnvironmentService(
         var configured = record.ProtectedConnectionString is { Length: > 0 };
         var connection = configured ? protector.Unprotect(record.ProtectedConnectionString!) : DefaultConnectionString(project, slug);
         return new EnvironmentInfo(slug, record.Name, record.Description, record.Order, connection is not null, !configured && connection is not null,
-            Mask(connection), record.AppliedCommit, record.AppliedAt);
+            Mask(connection), record.AppliedCommit, record.AppliedAt, Settings(project, slug)?.ResultLimit ?? DefaultResultLimit);
     }
 
     private string? DefaultConnectionString(GearsProject project, EnvironmentSlug slug)

@@ -58,6 +58,26 @@ public sealed class QueryService(ModelService models, ProjectWorkspace workspace
         return (translated, await runner.RunAsync(project.Provider, Connection(project, environment ?? EnvironmentSlug.Development), translated, token));
     }
 
+    /// <summary>
+    /// Runs a builder query on a source the caller describes rather than one of the schema's models
+    /// (a dataset's table, to name a table's related records), on an environment's database.
+    /// </summary>
+    /// <exception cref="GearsException">The query doesn't fit the source, or it failed.</exception>
+    public async Task<QueryResult> RunOnAsync(GearsProject project, QuerySource source, QueryModel query, EnvironmentSlug environment, CancellationToken token = default)
+    {
+        query.Take = Math.Min(query.Take ?? QueryRunner.MaxRows, QueryRunner.MaxRows);
+        TranslatedQuery translated;
+        try
+        {
+            translated = QueryTranslator.Translate(query, source, QuerySchema.DialectOf(project.Provider));
+        }
+        catch (QueryException e)
+        {
+            throw new GearsException(GearsError.Validation, e.Message, e);
+        }
+        return await runner.RunAsync(project.Provider, Connection(project, environment), translated, token);
+    }
+
     /// <summary>Runs a query written in the provider's language on an environment's database.</summary>
     /// <param name="project">The project.</param>
     /// <param name="role">The caller's role on it.</param>

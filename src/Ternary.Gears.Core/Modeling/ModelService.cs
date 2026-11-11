@@ -2,7 +2,6 @@ using Ternary.Code.Core;
 using Ternary.Data;
 using Ternary.Gears.Licensing;
 using Ternary.Gears.Records;
-using Ternary.Gears.Views;
 using Ternary.Gears.Workspaces;
 
 namespace Ternary.Gears.Modeling;
@@ -28,15 +27,13 @@ public sealed record PushResult(IngestResult Ingest, BuildRun? Run, bool Nothing
 /// <summary>
 /// The model designer's operations: read the model, preview a change, and save it. Saving
 /// regenerates the code, builds, adds a migration, commits, and updates the Development database.
-/// New models get their default views.
 /// </summary>
 public sealed class ModelService(
     ProjectWorkspace workspace,
     BuildQueue queue,
     EnvironmentService environments,
     IDataSourceProvider<IGearsRecord, Key> db,
-    LicenseService licenses,
-    ViewService views)
+    LicenseService licenses)
 {
     /// <summary>The model at the head commit; an empty document before the first save.</summary>
     public async Task<ProjectModel> ReadAsync(GearsProject project, CancellationToken token = default)
@@ -49,6 +46,7 @@ public sealed class ModelService(
             var document = ExternalDataSources.Split(Datasets.Split(ModelMapper.Read(workspace.ReadSpec(project), head), workspace.ReadDatasets(project)),
                 workspace.ReadDataSources(project));
             document.Interface = BaseInterface(project);
+            ModelFormSettings.Apply(document.Models, ModelFormSettings.Read(workspace.Root(project)));
             return new ProjectModel(document, project.Provider);
         }
     }
@@ -92,20 +90,21 @@ public sealed class ModelService(
             // Without changes, a save still regenerates code an older Gears wrote differently.
             var datasets = Datasets.Options(document);
             var sources = ExternalDataSources.Options(document);
+            var formSettings = ModelFormSettings.Options(document);
             if (result.Changes.Count == 0 && existed && CodeSpecJson.Serialize(spec!) == CodeSpecJson.Serialize(workspace.ReadSpec(project))
-                && Datasets.Same(datasets, workspace.ReadDatasets(project)) && ExternalDataSources.Same(sources, workspace.ReadDataSources(project)))
+                && Datasets.Same(datasets, workspace.ReadDatasets(project)) && ExternalDataSources.Same(sources, workspace.ReadDataSources(project))
+                && ModelFormSettings.Same(formSettings, ModelFormSettings.Read(workspace.Root(project))))
             {
                 projectLock.Dispose();
                 return result;
             }
 
             var title = string.IsNullOrWhiteSpace(message) ? Summary(result.Changes) : message.Trim();
-            // Data sources' models get no views until they're generated.
-            var added = document.Models.Where(m => m.OriginalName is null && m.Source is null).ToList();
             // The values to write: worked out against the options the save replaces.
             var syncs = Datasets.Sync(existed ? workspace.ReadDatasets(project) : [], document);
             var run = queue.Start(project, user, "Save model", projectLock,
-                context => RunSaveAsync(project, user, spec!, title, result.Changes, context, newModels: (added, document), datasets: datasets, syncs: syncs, sources: sources));
+                context => RunSaveAsync(project, user, spec!, title, result.Changes, context, datasets: datasets, syncs: syncs, sources: sources, formSettings: formSettings,
+                    renames: document.Models.Where(m => m.OriginalName is { Length: > 0 } && m.OriginalName != m.Name).ToDictionary(m => m.Name, m => m.OriginalName!)));
             return result with { Run = run };
         }
         catch
@@ -244,6 +243,7 @@ public sealed class ModelService(
         var changes = ModelDiff.Compare(ModelMapper.Read(baseSpec), expanded);
         changes.AddRange(Datasets.CompareOptions(exists ? workspace.ReadDatasets(project) : [], document));
         changes.AddRange(ExternalDataSources.CompareOptions(exists ? workspace.ReadDataSources(project) : [], document));
+        changes.AddRange(ModelFormSettings.CompareOptions(exists ? ModelFormSettings.Read(workspace.Root(project)) : [], document));
         var spec = ModelMapper.Merge(baseSpec, expanded, project.Provider);
         var validation = spec.Validate();
         if (!validation.Success)
@@ -258,11 +258,14 @@ public sealed class ModelService(
     /// Studio saves, the commit before the push for pushes.
     /// </summary>
     private async Task<BuildOutcome> RunSaveAsync(GearsProject project, GearsUser user, CodeAssembly spec, string message, List<ModelChange> changes, BuildContext context,
-        string origin = "studio", string resetTo = "HEAD", (List<RecordModel> Models, ModelDocument Document)? newModels = null,
-        IReadOnlyList<DatasetOptions>? datasets = null, IReadOnlyList<DatasetSync>? syncs = null, IReadOnlyList<DataSourceOptions>? sources = null)
+        string origin = "studio", string resetTo = "HEAD",
+        IReadOnlyList<DatasetOptions>? datasets = null, IReadOnlyList<DatasetSync>? syncs = null, IReadOnlyList<DataSourceOptions>? sources = null,
+        IReadOnlyDictionary<string, string>? renames = null, IReadOnlyList<ModelFormEntry>? formSettings = null)
     {
         try
         {
+            // The models before the save, so the forms Gears makes are for the new ones only.
+            var before = Pages.ModelForms.ModelsOf(workspace, project).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
             context.Log("Writing .gears/model.json and the generated code.");
             workspace.WriteSpec(project, spec);
             // Pushes bring their own options file; Studio saves write it.
@@ -270,6 +273,8 @@ public sealed class ModelService(
                 workspace.WriteDatasets(project, datasets);
             if (sources is not null)
                 workspace.WriteDataSources(project, sources);
+            if (formSettings is not null)
+                ModelFormSettings.Write(workspace.Root(project), formSettings);
             var written = workspace.WriteCode(project, spec);
             context.Log($"  {written.Written.Count} written, {written.Deleted.Count} deleted, {written.Scaffolded.Count} new partial class files.");
             if (workspace.RefreshInfrastructure(project))
@@ -279,13 +284,6 @@ public sealed class ModelService(
                 if (workspace.UpdatePackages(project) is { } version)
                     context.Log($"  Updated Ternary.Data to {version}.");
             }
-            if (newModels is { Models.Count: > 0 } created)
-            {
-                var defaults = views.AddDefaults(project, created.Models, created.Document);
-                if (defaults.Count > 0)
-                    context.Log($"  Added views: {string.Join(", ", defaults.Select(v => v.Name))}.");
-            }
-
             if (!await BuildAsync(project, context))
                 return await FailAsync(project, context, null, resetTo);
 
@@ -309,18 +307,24 @@ public sealed class ModelService(
                 }
             }
 
+            // The forms Gears made from the models follow them (and new models get theirs).
+            var models = Pages.ModelForms.ModelsOf(workspace, project);
+            foreach (var model in models)
+                if (renames?.GetValueOrDefault(model.Name) is { } was)
+                    model.OriginalName = was;
+            var application = Views.AppBuilderRules.ReadApplication(workspace.Root(project));
+            var added = Pages.ModelForms.Enabled(application)
+                ? models.Where(m => !before.Contains(m.Name) && !(renames?.ContainsKey(m.Name) ?? false)).Select(m => m.Name).ToList()
+                : [];
+            var forms = Pages.ModelForms.Sync(workspace.Root(project), models, added);
+            if (forms.Count > 0)
+                context.Log($"  Forms: {string.Join("; ", forms)}.");
+
             context.Log("Committing.");
-            var body = string.Join("\n", changes.Select(c => $"- [{c.Risk}] {c.Target}: {c.Description}"));
+            var body = string.Join("\n", changes.Select(c => $"- [{c.Risk}] {c.Target}: {c.Description}").Concat(forms.Select(f => $"- {f}")));
             var commit = await workspace.CommitAsync(project, user, body.Length > 0 ? $"{message}\n\n{body}" : message, context.Log, context.Token);
             db.Insert(new ProjectSpec { ProjectId = project.Id, Commit = commit, Spec = CodeSpecJson.Serialize(spec), Origin = origin, AuthorId = user.Id, Message = message });
             context.Log($"  {commit[..Math.Min(10, commit.Length)]} {message}");
-            var broken = await views.CheckAsync(project, commit, context.Token);
-            if (broken.Count > 0)
-            {
-                context.Log("Views that no longer fit the model; fix them in the view builder:");
-                foreach (var issue in broken)
-                    context.Log($"  {issue.View}: {issue.Message}");
-            }
 
             var applied = await ApplyAsync(project, commit, context, syncs);
             return applied with { Commit = commit };

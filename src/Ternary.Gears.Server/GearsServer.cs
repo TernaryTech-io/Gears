@@ -50,6 +50,7 @@ public static class GearsServer
         services.AddSingleton<TernarySignIn>();
         services.AddHostedService<CheckInService>();
         services.AddHostedService<AppResumeService>();
+        services.AddHostedService<ViewCleanupService>();
         services.AddHttpForwarder();
         services.AddProblemDetails();
         services.Configure<JsonOptions>(json =>
@@ -90,7 +91,7 @@ public static class GearsServer
         api.MapRepositoryEndpoints();
         api.MapQueryEndpoints();
         api.MapHostingEndpoints();
-        api.MapViewEndpoints();
+        api.MapRuntimeEndpoints();
         api.MapAppBuilderEndpoints();
         api.MapPageEndpoints();
         api.MapDataSourceEndpoints();

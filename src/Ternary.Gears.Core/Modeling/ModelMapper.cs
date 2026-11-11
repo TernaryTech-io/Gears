@@ -113,10 +113,17 @@ public static class ModelMapper
             Type = type,
             Array = array,
             TextFormat = TextFormatOf(property),
+            File = Find(property.Attributes, "DataType") is { } upload && LastSegment(Positional(upload)) == nameof(DataType.Upload),
             Position = position,
             Nullable = !array && property.Type.Nullable,
             Required = Find(property.Attributes, "Required") is not null,
             MaxLength = Find(property.Attributes, "MaxLength") is { } max && int.TryParse(Positional(max), out var length) ? length : null,
+            MinLength = Find(property.Attributes, "MinLength") is { } min && int.TryParse(Positional(min), out var least) ? least : null,
+            Check = CheckOf(property),
+            Pattern = Find(property.Attributes, "RegularExpression") is { } regex ? Positional(regex) : null,
+            PatternMessage = Find(property.Attributes, "RegularExpression") is { } said ? Named(said, nameof(ValidationAttribute.ErrorMessage)) : null,
+            Minimum = RangeOf(property, type, 0),
+            Maximum = RangeOf(property, type, 1),
             Precision = column is not null && int.TryParse(Named(column, nameof(DbColumnAttribute.Precision)), out var precision) ? precision : null,
             Scale = column is not null && int.TryParse(Named(column, nameof(DbColumnAttribute.Scale)), out var scale) ? scale : null,
             Default = Find(property.Attributes, "DbDefaultValue") is { } fallback ? Positional(fallback) : null,
@@ -129,6 +136,52 @@ public static class ModelMapper
             StoredName = column is null ? null : Positional(column)
         };
     }
+
+    /// <summary>What short text must look like, by its DataAnnotations.</summary>
+    private static TextCheck? CheckOf(CodeProperty property)
+        => Find(property.Attributes, "EmailAddress") is not null ? TextCheck.Email
+            : Find(property.Attributes, "Phone") is not null ? TextCheck.Phone
+            : Find(property.Attributes, "Url") is not null ? TextCheck.Url
+            : Find(property.Attributes, "RegularExpression") is not null ? TextCheck.Pattern
+            : null;
+
+    /// <summary>
+    /// A <c>[Range]</c>'s least (<paramref name="end"/> 0) or most (1): its values after the type
+    /// (<c>[Range(typeof(decimal), "0", "100")]</c>) or on their own (<c>[Range(0, 100)]</c>). The
+    /// type's own extreme, written for an open end, reads as none.
+    /// </summary>
+    private static string? RangeOf(CodeProperty property, PropertyType type, int end)
+    {
+        if (Find(property.Attributes, "Range") is not { } range)
+            return null;
+        var values = range.Arguments.Where(a => a.ArgumentFormat == CodeArgumentFormat.ValueLiteral && a.Kind != CodeArgumentKind.TypeOf)
+            .OrderBy(a => a.Order).Select(a => a.Value).ToList();
+        return values.Count == 2 && values[end] is { } value && value != RangeEnds(type)[end] ? value : null;
+    }
+
+    /// <summary>The values a <c>[Range]</c> is written with for an open end: the type's least and most.</summary>
+    private static string[] RangeEnds(PropertyType type) => type switch
+    {
+        PropertyType.Int => [int.MinValue.ToString(CultureInfo.InvariantCulture), int.MaxValue.ToString(CultureInfo.InvariantCulture)],
+        PropertyType.Long => [long.MinValue.ToString(CultureInfo.InvariantCulture), long.MaxValue.ToString(CultureInfo.InvariantCulture)],
+        PropertyType.Decimal => [decimal.MinValue.ToString(CultureInfo.InvariantCulture), decimal.MaxValue.ToString(CultureInfo.InvariantCulture)],
+        PropertyType.Double => [double.MinValue.ToString("R", CultureInfo.InvariantCulture), double.MaxValue.ToString("R", CultureInfo.InvariantCulture)],
+        PropertyType.Date => ["0001-01-01", "9999-12-31"],
+        PropertyType.DateTime => ["0001-01-01T00:00:00", "9999-12-31T23:59:59"],
+        PropertyType.Time => ["00:00:00", "23:59:59"],
+        _ => ["", ""]
+    };
+
+    /// <summary>A range's value as something to compare, or null when it isn't one of <paramref name="type"/>.</summary>
+    internal static IComparable? RangeValue(PropertyType type, string text) => type switch
+    {
+        PropertyType.Int or PropertyType.Long or PropertyType.Decimal or PropertyType.Double
+            => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null,
+        PropertyType.Date => DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null,
+        PropertyType.DateTime => DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var moment) ? moment : null,
+        PropertyType.Time => TimeOnly.TryParse(text, CultureInfo.InvariantCulture, out var time) ? time : null,
+        _ => null
+    };
 
     /// <summary>The long-text format a <c>[DataType]</c> attribute names, if it's one the designer manages.</summary>
     private static TextFormat? TextFormatOf(CodeProperty property)
@@ -266,12 +319,20 @@ public static class ModelMapper
                 issues.Add(new($"{path}.required", "An array is never empty or missing: it starts as an empty list."));
             if (property.TextFormat is not null)
                 issues.Add(new($"{path}.textFormat", "An array's items can't be long text."));
+            if (property.File)
+                issues.Add(new($"{path}.file", "An array's items can't be files yet."));
             if (property.Unique || property.Indexed)
                 issues.Add(new($"{path}.indexed", "An array can't be indexed."));
             return;
         }
         if (property.TextFormat is not null && property.Type != PropertyType.String)
             issues.Add(new($"{path}.textFormat", "Only text can be long text."));
+        if (property.File && (property.Type != PropertyType.String || property.TextFormat is not null))
+            issues.Add(new($"{path}.file", "A file is kept as text: its type is String, and it isn't long text."));
+        if (property.Form?.MaxSize is <= 0 or > 100)
+            issues.Add(new($"{path}.form.maxSize", "A file's largest size is 1 to 100 MB (File Storage's limit)."));
+        if (property.Form?.Accept is { Length: > 500 })
+            issues.Add(new($"{path}.form.accept", "The accepted file types are at most 500 characters."));
         if (property.TextFormat is not null && property.MaxLength is not null)
             issues.Add(new($"{path}.maxLength", "Long text has no max length."));
         if (property.MaxLength is { } max && (property.Type != PropertyType.String || max <= 0))
@@ -289,6 +350,91 @@ public static class ModelMapper
             issues.Add(new($"{path}.default", $"'{property.Default}' isn't a valid {property.Type} value."));
         if (property.Required && property.Nullable)
             issues.Add(new($"{path}.required", "A property can't be both required and nullable."));
+        ValidateRules(property, path, issues);
+    }
+
+    /// <summary>The Form tab's settings: its checks (DataAnnotations) and how forms show it.</summary>
+    private static void ValidateRules(PropertyModel property, string path, List<ModelIssue> issues)
+    {
+        var shortText = property.Type == PropertyType.String && property.TextFormat is null && !property.File;
+        if (property.MinLength is { } min)
+        {
+            if (!shortText || min < 0)
+                issues.Add(new($"{path}.minLength", "A least length applies to short text, and is 0 or more."));
+            else if (property.MaxLength is { } max && min > max)
+                issues.Add(new($"{path}.minLength", $"The least length is more than the max length ({max})."));
+        }
+        if (property.Check is { } check)
+        {
+            if (!shortText)
+                issues.Add(new($"{path}.check", "Email, phone, URL and pattern checks apply to short text."));
+            else if (check == TextCheck.Pattern)
+            {
+                if (string.IsNullOrWhiteSpace(property.Pattern))
+                    issues.Add(new($"{path}.pattern", "Type the pattern: a regular expression."));
+                else if (property.Pattern.Length > 500)
+                    issues.Add(new($"{path}.pattern", "A pattern is at most 500 characters."));
+                else
+                {
+                    try
+                    {
+                        _ = new System.Text.RegularExpressions.Regex(property.Pattern);
+                    }
+                    catch (ArgumentException e)
+                    {
+                        issues.Add(new($"{path}.pattern", $"That isn't a regular expression: {e.Message}"));
+                    }
+                }
+            }
+        }
+        if (property.PatternMessage is { Length: > 200 })
+            issues.Add(new($"{path}.patternMessage", "The message is at most 200 characters."));
+        var ranged = !property.Array && property.Type is PropertyType.Int or PropertyType.Long or PropertyType.Decimal or PropertyType.Double
+            or PropertyType.Date or PropertyType.DateTime or PropertyType.Time;
+        IComparable? least = null, most = null;
+        foreach (var (value, key, what) in new[] { (property.Minimum, "minimum", "least"), (property.Maximum, "maximum", "most") })
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                continue;
+            if (!ranged)
+            {
+                issues.Add(new($"{path}.{key}", "A least and most apply to numbers, dates and times."));
+                continue;
+            }
+            var read = RangeValue(property.Type, value.Trim());
+            if (read is null)
+                issues.Add(new($"{path}.{key}", $"The {what} isn't a {property.Type} value: '{value}'."));
+            else if (key == "minimum")
+                least = read;
+            else
+                most = read;
+        }
+        if (least is not null && most is not null && least.CompareTo(most) > 0)
+            issues.Add(new($"{path}.minimum", "The least is more than the most."));
+
+        if (property.Form is not { } form)
+            return;
+        var number = property.Type is PropertyType.Int or PropertyType.Long or PropertyType.Decimal or PropertyType.Double;
+        if (form.Input is { Length: > 0 } input)
+        {
+            var fits = input switch
+            {
+                "textArea" => shortText,
+                "stepper" => property.Type is PropertyType.Int or PropertyType.Long,
+                "number" or "currency" or "percent" => number,
+                _ => false
+            };
+            if (!fits)
+                issues.Add(new($"{path}.form.input", $"A {input} input doesn't fit {property.Type}."));
+        }
+        if (form.Mask is { Length: > 0 } && !shortText)
+            issues.Add(new($"{path}.form.mask", "A mask applies to short text."));
+        if (form.Mask is { Length: > 200 } || form.Placeholder is { Length: > 200 })
+            issues.Add(new($"{path}.form.placeholder", "A placeholder or mask is at most 200 characters."));
+        if (form.Help is { Length: > 500 })
+            issues.Add(new($"{path}.form.help", "Help text is at most 500 characters."));
+        if (form.Decimals is { } places && (!number || places is < 0 or > 10))
+            issues.Add(new($"{path}.form.decimals", "Decimals apply to numbers: 0 to 10."));
     }
 
     private static void ValidateMemberName(string name, string path, string model, HashSet<string> members, List<ModelIssue> issues)
@@ -428,7 +574,12 @@ public static class ModelMapper
 
         // [DataType] for long text. Only the designer's own values are replaced: a developer's
         // [DataType(DataType.EmailAddress)] stays unless the property becomes long text.
-        target.Attributes.RemoveAll(a => IsAttribute(a, "DataType") && TextFormatOf(LastSegment(Positional(a))) is not null);
+        target.Attributes.RemoveAll(a => IsAttribute(a, "DataType") && (TextFormatOf(LastSegment(Positional(a))) is not null || LastSegment(Positional(a)) == nameof(DataType.Upload)));
+        if (property.File && property.TextFormat is null)
+        {
+            target.Attributes.RemoveAll(a => IsAttribute(a, "DataType"));
+            target.HasAttribute<DataTypeAttribute>().HasPositionalArgument(DataType.Upload);
+        }
         if (property.TextFormat is { } format)
         {
             target.Attributes.RemoveAll(a => IsAttribute(a, "DataType"));
@@ -441,6 +592,26 @@ public static class ModelMapper
 
         Set<RequiredAttribute>(target, property.Required);
         Set<MaxLengthAttribute>(target, property.MaxLength is not null, a => a.HasPositionalArgument(property.MaxLength!.Value));
+        Set<MinLengthAttribute>(target, property.MinLength is not null, a => a.HasPositionalArgument(property.MinLength!.Value));
+        Set<EmailAddressAttribute>(target, property.Check == TextCheck.Email);
+        Set<PhoneAttribute>(target, property.Check == TextCheck.Phone);
+        Set<UrlAttribute>(target, property.Check == TextCheck.Url);
+        Set<RegularExpressionAttribute>(target, property.Check == TextCheck.Pattern && !string.IsNullOrEmpty(property.Pattern), a =>
+        {
+            a.HasPositionalArgument(property.Pattern);
+            if (!string.IsNullOrWhiteSpace(property.PatternMessage))
+                a.HasNamedArgument(nameof(ValidationAttribute.ErrorMessage), property.PatternMessage.Trim());
+        });
+        var ends = RangeEnds(property.Type);
+        Set<RangeAttribute>(target, !property.Array && ends[0].Length > 0 && (!string.IsNullOrWhiteSpace(property.Minimum) || !string.IsNullOrWhiteSpace(property.Maximum)), a =>
+        {
+            a.HasPositionalArgument(ClrType(property.Type));
+            a.HasPositionalArgument(string.IsNullOrWhiteSpace(property.Minimum) ? ends[0] : property.Minimum.Trim());
+            a.HasPositionalArgument(string.IsNullOrWhiteSpace(property.Maximum) ? ends[1] : property.Maximum.Trim());
+            // The limits are invariant text (1.5, 2026-01-31), whatever the server's culture.
+            a.HasNamedArgument(nameof(RangeAttribute.ParseLimitsInInvariantCulture), true);
+            a.HasNamedArgument(nameof(RangeAttribute.ConvertValueInInvariantCulture), true);
+        });
         Set<DbDefaultValueAttribute>(target, !string.IsNullOrEmpty(property.Default), a => a.HasPositionalArgument(property.Default));
         Set<DbFormatAttribute>(target, property.Format is not null, a => a.HasPositionalArgument(property.Format!.Value));
         Set<DisplayAttribute>(target, !string.IsNullOrWhiteSpace(property.Label), a => a.HasNamedArgument(nameof(DisplayAttribute.Name), property.Label!.Trim()));

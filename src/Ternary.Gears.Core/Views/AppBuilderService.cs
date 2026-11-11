@@ -10,7 +10,7 @@ namespace Ternary.Gears.Views;
 public sealed record AppBuilderState(string? Commit, AppApplication Application, AppTheme Theme, AppNavigation Navigation, string? Logo);
 
 /// <summary>
-/// The App Builder's storage beside the views: whether the project has an Application
+/// The App Builder's storage beside the pages: whether the project has an Application
 /// (<c>.gears/application.json</c>), its theme (<c>.gears/theme.json</c>) and logo
 /// (<c>.gears/assets/logo.*</c>), and its menu (<c>.gears/navigation.json</c>). Like views, each
 /// save commits to Development without a build, and environments get them when promoted.
@@ -45,9 +45,67 @@ public sealed class AppBuilderService(ProjectWorkspace workspace, BuildQueue que
     public Task<AppBuilderState> SetApplicationAsync(GearsProject project, GearsUser user, bool hasApplication, CancellationToken token = default)
         => ChangeAsync(project, user, root =>
         {
-            Write(root, AppBuilderRules.ApplicationPath, new AppApplication { HasApplication = hasApplication });
+            var application = AppBuilderRules.ReadApplication(root);
+            application.HasApplication = hasApplication;
+            Write(root, AppBuilderRules.ApplicationPath, application);
             return hasApplication ? "Turn the Application on" : "Turn the Application off";
         }, token);
+
+    /// <summary>Turns pages' scripts on or off, and sets how long one may run (1 to 30 seconds).</summary>
+    /// <exception cref="GearsException">The time limit isn't one (<see cref="GearsError.Validation"/>).</exception>
+    public Task<AppBuilderState> SetScriptsAsync(GearsProject project, GearsUser user, bool on, int seconds, CancellationToken token = default)
+    {
+        if (seconds is < 1 or > AppBuilderRules.MaxScriptSeconds)
+            throw new GearsException(GearsError.Validation, $"A script's time limit is 1 to {AppBuilderRules.MaxScriptSeconds} seconds.");
+        return ChangeAsync(project, user, root =>
+        {
+            var application = AppBuilderRules.ReadApplication(root);
+            application.Scripts = on ? null : false;
+            application.ScriptSeconds = seconds == AppBuilderRules.DefaultScriptSeconds ? null : seconds;
+            Write(root, AppBuilderRules.ApplicationPath, application);
+            return on ? $"Let pages run scripts (for {seconds} seconds at most)" : "Turn pages' scripts off";
+        }, token);
+    }
+
+    /// <summary>
+    /// Turns "Make forms for models" on or off. Turning it on makes the forms for the models that
+    /// have none yet, once.
+    /// </summary>
+    public Task<AppBuilderState> SetMakeFormsAsync(GearsProject project, GearsUser user, bool on, CancellationToken token = default)
+        => ChangeAsync(project, user, root =>
+        {
+            var application = AppBuilderRules.ReadApplication(root);
+            application.MakeForms = on;
+            Write(root, AppBuilderRules.ApplicationPath, application);
+            if (!on)
+                return "Stop making forms for models";
+            var models = Pages.ModelForms.ModelsOf(workspace, project);
+            var made = Pages.ModelForms.Sync(root, models, [.. models.Select(m => m.Name)]);
+            return made.Count == 0 ? "Make forms for models" : $"Make forms for models\n\n{string.Join("\n", made.Select(m => $"- {m}"))}";
+        }, token);
+
+    /// <summary>Sets the sites a page's iframes may show (<see langword="null"/>: any), checked against the pages there are.</summary>
+    /// <exception cref="GearsException">A domain isn't one, or a page has an iframe of another site (<see cref="GearsError.Validation"/>).</exception>
+    public Task<AppBuilderState> SaveFrameDomainsAsync(GearsProject project, GearsUser user, IReadOnlyCollection<string>? domains, CancellationToken token = default)
+    {
+        List<string>? list = domains is null ? null : [.. domains.Select(d => d.Trim().ToLowerInvariant()).Where(d => d.Length > 0).Distinct()];
+        if (list is not null && AppBuilderRules.ValidateFrameDomains(list) is { Count: > 0 } issues)
+            throw new GearsException(GearsError.Validation, string.Join(" ", issues));
+        return ChangeAsync(project, user, root =>
+        {
+            // The pages' iframes must keep to them.
+            if (list is not null)
+            {
+                var wrong = Pages.PageService.ReadAll(root).SelectMany(p => Pages.PageRules.CheckFrameDomains(p, list)).ToList();
+                if (wrong.Count > 0)
+                    throw new GearsException(GearsError.Validation, string.Join(" ", wrong.Take(5).Select(i => $"{i.Page}: {i.Message}")));
+            }
+            var application = AppBuilderRules.ReadApplication(root);
+            application.FrameDomains = list;
+            Write(root, AppBuilderRules.ApplicationPath, application);
+            return list is null ? "Let iframes show any site" : "Set the sites iframes may show";
+        }, token);
+    }
 
     /// <summary>Saves the theme.</summary>
     /// <exception cref="GearsException">A value isn't one the theme takes (<see cref="GearsError.Validation"/>).</exception>
@@ -127,7 +185,7 @@ public sealed class AppBuilderService(ProjectWorkspace workspace, BuildQueue que
             var before = await workspace.HeadAsync(project, token);
             var message = change(workspace.Root(project));
             var commit = await workspace.CommitAsync(project, user, message, null, token);
-            // Like views, these need no build or database change, so Development stays applied if it was.
+            // Like pages, these need no build or database change, so Development stays applied if it was.
             if (commit != before && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == before)
                 environments.MarkApplied(project, EnvironmentSlug.Development, commit);
             return Read(commit, workspace.Root(project));
@@ -144,19 +202,8 @@ public sealed class AppBuilderService(ProjectWorkspace workspace, BuildQueue que
             LogoFile(root) is { } logo ? Path.GetFileName(logo) : null);
     }
 
-    /// <summary>The page names in the working copy: the View builder's pages and the Page Builder's.</summary>
-    private static List<string> ReadPages(string root)
-    {
-        var folder = Path.Combine(root, ViewRules.Folder);
-        List<string> pages = [.. Pages.PageService.Names(root)];
-        if (!Directory.Exists(folder))
-            return pages;
-        return [.. Directory.EnumerateFiles(folder, "*.json")
-            .Select(f => ViewRules.Parse(File.ReadAllText(f), Path.GetRelativePath(root, f).Replace('\\', '/')))
-            .OfType<PageView>()
-            .Select(p => p.Name)
-            .Concat(pages)];
-    }
+    /// <summary>The Page Builder's page names in the working copy.</summary>
+    private static List<string> ReadPages(string root) => [.. Pages.PageService.Names(root)];
 
     private static void Write<T>(string root, string path, T value)
     {
@@ -174,7 +221,7 @@ public sealed class AppBuilderService(ProjectWorkspace workspace, BuildQueue que
             File.Delete(file);
     }
 
-    /// <summary>Applies a page rename or delete to the working copy's menu (inside a view change, which commits it).</summary>
+    /// <summary>Applies a page rename or delete to the working copy's menu (inside a page change, which commits it).</summary>
     internal static void UpdateMenu(string root, Action<AppNavigation> update)
     {
         var file = Path.Combine(root, AppBuilderRules.NavigationPath);

@@ -5,7 +5,7 @@
 import type { AdvancedSelectItem, SelectItem } from '@ternarytech-io/gears-ui'
 import type { PropertyModel, PropertyType, TextFormat } from './api'
 
-export type ValueKind = 'Text' | 'Number' | 'Date' | 'Boolean' | 'Identifier' | 'Array' | 'LongText'
+export type ValueKind = 'Text' | 'Number' | 'Date' | 'Boolean' | 'Identifier' | 'Array' | 'LongText' | 'File'
 export type PropertyKind = ValueKind | 'HasOne' | 'HasMany' | 'Dataset'
 
 export const kindItems: AdvancedSelectItem<PropertyKind>[] = [
@@ -16,6 +16,7 @@ export const kindItems: AdvancedSelectItem<PropertyKind>[] = [
   { label: 'Identifier', value: 'Identifier', icon: 'fingerprint', group: 'Values', description: 'A GUID' },
   { label: 'Array', value: 'Array', icon: 'brackets', group: 'Values' },
   { label: 'Long Text', value: 'LongText', icon: 'code', group: 'Values' },
+  { label: 'File', value: 'File', icon: 'file-upload', group: 'Values', description: 'Kept in File Storage' },
   { label: 'Has one', value: 'HasOne', icon: 'link', group: 'Relations' },
   { label: 'Has many', value: 'HasMany', icon: 'list-tree', group: 'Relations' },
   { label: 'Dataset', value: 'Dataset', icon: 'list-details', group: 'Relations', description: 'Picks from a dataset' }
@@ -43,6 +44,11 @@ export const textFormats: { label: string; value: TextFormat }[] = [
   { label: 'Plain', value: 'Plain' }, { label: 'Markdown', value: 'Markdown' }, { label: 'Code', value: 'Code' }, { label: 'JSON', value: 'Json' }
 ]
 
+/** What a File property takes: any file, images, documents, or the extensions typed. */
+export const fileAccepts: SelectItem<string>[] = [
+  { label: 'Any file', value: '' }, { label: 'Images', value: 'images' }, { label: 'Documents', value: 'documents' }, { label: 'Extensions…', value: 'custom' }
+]
+
 /** A new Text property's max length. */
 export const defaultTextLength = 255
 
@@ -54,6 +60,7 @@ export const isDate = (type: PropertyType) => dates.includes(type)
 
 export function kindOf(p: PropertyModel): ValueKind {
   if (p.array) return 'Array'
+  if (p.file) return 'File'
   if (p.type === 'String') return p.textFormat ? 'LongText' : 'Text'
   if (isNumber(p.type)) return 'Number'
   if (isDate(p.type)) return 'Date'
@@ -67,6 +74,8 @@ export function applyKind(p: PropertyModel, kind: ValueKind) {
   const wasArray = p.array
   p.array = false
   p.textFormat = null
+  p.file = false
+  if (p.form) p.form = { ...p.form, accept: null, maxSize: null }
   p.maxLength = null
   p.precision = null
   p.scale = null
@@ -77,6 +86,7 @@ export function applyKind(p: PropertyModel, kind: ValueKind) {
     case 'Date': p.type = 'DateTime'; break
     case 'Boolean': p.type = 'Bool'; break
     case 'Identifier': p.type = 'Guid'; break
+    case 'File': p.type = 'String'; p.file = true; break
     case 'Array':
       // A list starts empty and is never missing; it has no default and isn't indexed.
       p.array = true

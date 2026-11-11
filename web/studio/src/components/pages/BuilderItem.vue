@@ -7,6 +7,7 @@ import type { PageComponent, SlotLayout } from '../../api'
 import { useBuilder } from './builder'
 import { draggingKey } from './dragging'
 import ComponentView from './ComponentView.vue'
+import { stackWidth } from './look'
 
 const props = defineProps<{ component: PageComponent; layout: SlotLayout }>()
 const builder = useBuilder()
@@ -17,9 +18,18 @@ const element = ref<HTMLElement | null>(null)
 const selected = computed(() => builder.selected.value === props.component.id)
 const moving = computed(() => drag.active && drag.mode === 'move' && drag.id === props.component.id)
 const resizing = computed(() => drag.active && drag.mode === 'resize' && drag.id === props.component.id)
-const hidden = computed(() => builder.prop(props.component, 'hidden') === true)
+const hidden = computed(() => builder.shown(props.component, 'hidden') === true)
 const edges = computed(() => props.layout === 'Grid' && selected.value && builder.canEdit.value ? (['e', 'w', 's', 'se', 'sw'] as const) : [])
-const height = computed(() => props.layout === 'Stack' && props.component.type === 'container' ? `${(props.component.layout?.h ?? 30) * builder.catalog.rowHeight}px` : undefined)
+// In a stack a component takes its width in columns of 12 and its height in rows (a folded
+// collapsible container, just its header); on a grid the grid places it. Margin None drops the
+// space around it.
+const stackStyle = computed(() => {
+  if (props.layout !== 'Stack') return {}
+  const folded = props.component.type === 'collapsibleContainer' && builder.shown(props.component, 'collapsed') === true
+  const h = props.component.layout?.h ?? builder.types.get(props.component.type)?.height ?? 5
+  return { width: stackWidth(props.component.layout?.w), height: folded ? 'auto' : `${h * builder.catalog.rowHeight}px` }
+})
+const flush = computed(() => builder.prop(props.component, 'margin') === 'none')
 
 function press(event: PointerEvent) {
   // Inner components and edges handle their own presses.
@@ -30,8 +40,8 @@ function press(event: PointerEvent) {
 </script>
 
 <template>
-  <div ref="element" :class="['builder-item', `in-${layout.toLowerCase()}`, { selected, moving, resizing, hidden }]" :data-component-id="component.id"
-    :style="{ height }" @pointerdown="press" @click.stop="builder.select(component.id)">
+  <div ref="element" :class="['builder-item', `in-${layout.toLowerCase()}`, { selected, moving, resizing, hidden, flush }]" :data-component-id="component.id"
+    :style="stackStyle" @pointerdown="press" @click.stop="builder.select(component.id)">
     <div class="builder-item-body">
       <ComponentView :component="component" />
     </div>
@@ -43,33 +53,40 @@ function press(event: PointerEvent) {
 </template>
 
 <style scoped>
-.builder-item { position: relative; touch-action: none; user-select: none; cursor: grab; }
-.builder-item.in-grid { position: absolute; padding: 4px; }
-.builder-item.in-stack { flex-shrink: 0; }
-.builder-item-body { position: relative; height: 100%; border-radius: var(--tblr-border-radius); outline: 1px solid transparent; outline-offset: 1px; }
-.builder-item:hover > .builder-item-body { outline-color: color-mix(in srgb, var(--tblr-primary) 45%, transparent); }
-.builder-item.selected > .builder-item-body { outline: 2px solid var(--tblr-primary); }
+/* The outline is drawn at the edge of the component's place, a few pixels outside the component
+   itself (each place has 4 px of padding), so it never sits on the text or the button. */
+.builder-item { position: relative; touch-action: none; user-select: none; cursor: grab; padding: 4px; }
+.builder-item.in-grid { position: absolute; }
+.builder-item.in-stack { flex: 0 1 auto; min-width: 0; }
+.builder-item.flush { padding: 0; }
+.builder-item::before {
+  content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none;
+  border-radius: calc(var(--tblr-border-radius) + 3px); outline: 1px solid transparent; outline-offset: -1px;
+}
+.builder-item-body { position: relative; height: 100%; border-radius: var(--tblr-border-radius); }
+.builder-item:hover::before { outline-color: color-mix(in srgb, var(--tblr-primary) 45%, transparent); }
+.builder-item.selected::before { outline: 2px solid var(--tblr-primary); outline-offset: -2px; }
 .builder-item.moving { opacity: 0.35; }
 .builder-item.resizing { z-index: 4; }
 .builder-item.hidden > .builder-item-body { opacity: 0.5; background: repeating-linear-gradient(-45deg, transparent 0 6px, color-mix(in srgb, var(--tblr-secondary) 12%, transparent) 6px 7px); }
 .builder-item-name {
-  position: absolute; z-index: 5; left: 4px; top: -0.95rem; display: inline-flex; align-items: center; gap: 0.2rem;
+  position: absolute; z-index: 5; left: 6px; top: -0.6rem; display: inline-flex; align-items: center; gap: 0.2rem;
   padding: 0 0.35rem; border-radius: 3px; font-size: 0.6875rem; line-height: 1.1rem; white-space: nowrap; pointer-events: none;
   background: var(--tblr-primary); color: var(--tblr-primary-fg, #fff);
 }
-.in-stack > .builder-item-name { top: 0; left: 0; }
+/* Resize handles, centred on the outline: pills on the sides, circles at the corners. */
 .builder-edge { position: absolute; z-index: 6; }
-.edge-e, .edge-w { top: 12px; bottom: 12px; width: 8px; cursor: ew-resize; }
-.edge-e { right: 0; }
-.edge-w { left: 0; }
-.edge-s { left: 12px; right: 12px; bottom: 0; height: 8px; cursor: ns-resize; }
-.edge-se, .edge-sw { bottom: 0; width: 12px; height: 12px; }
-.edge-se { right: 0; cursor: nwse-resize; }
-.edge-sw { left: 0; cursor: nesw-resize; }
+.edge-e, .edge-w { top: 10px; bottom: 10px; width: 10px; cursor: ew-resize; }
+.edge-e { right: -4px; }
+.edge-w { left: -4px; }
+.edge-s { left: 10px; right: 10px; bottom: -4px; height: 10px; cursor: ns-resize; }
+.edge-se, .edge-sw { bottom: -5px; width: 12px; height: 12px; }
+.edge-se { right: -5px; cursor: nwse-resize; }
+.edge-sw { left: -5px; cursor: nesw-resize; }
 .edge-e::after, .edge-w::after, .edge-s::after, .edge-se::after, .edge-sw::after {
-  content: ''; position: absolute; background: var(--tblr-bg-surface); border: 2px solid var(--tblr-primary); border-radius: 2px;
+  content: ''; position: absolute; background: var(--tblr-bg-surface); border: 2px solid var(--tblr-primary);
 }
-.edge-e::after, .edge-w::after { top: 50%; left: 1px; width: 6px; height: 16px; margin-top: -8px; }
-.edge-s::after { left: 50%; top: 1px; width: 16px; height: 6px; margin-left: -8px; }
-.edge-se::after, .edge-sw::after { width: 8px; height: 8px; top: 1px; left: 2px; }
+.edge-e::after, .edge-w::after { top: 50%; left: 2px; width: 6px; height: 16px; margin-top: -8px; border-radius: 3px; }
+.edge-s::after { left: 50%; top: 2px; width: 16px; height: 6px; margin-left: -8px; border-radius: 3px; }
+.edge-se::after, .edge-sw::after { inset: 1px; border-radius: 50%; }
 </style>

@@ -14,10 +14,8 @@ public sealed record PageSet(string? Commit, IReadOnlyList<PageDocument> Pages, 
 /// <summary>
 /// The Page Builder's storage: pages in <c>.gears/pages/</c>, committed to Development like the
 /// rest of the App Builder. A save needs no build; environments get pages when they're promoted.
-/// Page names share one namespace with the View builder's views and pages, since the menu names
-/// both, until today's views are converted.
 /// </summary>
-public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses)
+public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses, PageDataService data)
 {
     /// <summary>The pages at the head of Development.</summary>
     public async Task<PageSet> ListAsync(GearsProject project, CancellationToken token = default)
@@ -42,6 +40,51 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
         }
     }
 
+    /// <summary>
+    /// A data item of a page as <paramref name="environment"/> has it (at the head of Development, or
+    /// at another environment's commit): the page's, or with <paramref name="component"/> the one
+    /// that component reads, from its containers' and panels' data or the page's.
+    /// </summary>
+    /// <exception cref="GearsException">There's no such page, component or data item there (<see cref="GearsError.NotFound"/>), or the component doesn't read it.</exception>
+    public async Task<DataItem> DataItemAsync(GearsProject project, EnvironmentSlug environment, string page, string item, string? component = null,
+        CancellationToken token = default)
+    {
+        PageDocument? found;
+        if (environment.IsDevelopment)
+            found = (await GetAsync(project, page, token)).Page;
+        else
+        {
+            var commit = environments.Info(project, environment).AppliedCommit
+                ?? throw new GearsException(GearsError.NotFound, $"{environment} has nothing deployed yet.");
+            found = (await AtCommitAsync(project, commit, token)).Pages.FirstOrDefault(p => string.Equals(p.Name, page, StringComparison.OrdinalIgnoreCase));
+        }
+        if (found is null)
+            throw new GearsException(GearsError.NotFound, $"There's no page named {page} in {environment}.");
+        return FindDataItem(found, item, component, environment);
+    }
+
+    /// <summary>
+    /// A data item of a page (or a module as one): the page's, or with <paramref name="component"/>
+    /// the one that component reads, from its containers' and panels' data or the page's.
+    /// </summary>
+    /// <exception cref="GearsException">There's no such component or data item, or the component doesn't read it.</exception>
+    public static DataItem FindDataItem(PageDocument found, string item, string? component, EnvironmentSlug environment)
+    {
+        if (string.IsNullOrEmpty(component))
+            return found.Data.FirstOrDefault(i => i.Name == item)
+                ?? throw new GearsException(GearsError.NotFound, $"{found.Name} has no data item {item} in {environment}.");
+        var (reader, visible, _) = PageRules.Scopes(found).FirstOrDefault(s => s.Component.Name == component);
+        if (reader is null)
+            throw new GearsException(GearsError.NotFound, $"{found.Name} has no component {component} in {environment}.");
+        // It reads the item through one of its data properties, or holds it (a container's or panel's own, for its total).
+        var reads = reader.Data.Any(i => i.Name == item) || ComponentCatalog.Find(reader.Type)?.Properties.Where(p => p.Kind == PropertyKind.Data)
+            .Any(p => PageDataService.BindingOf(reader.Props.GetValueOrDefault(p.Key))?.Item == item) == true;
+        if (!reads)
+            throw new GearsException(GearsError.Validation, $"{component} doesn't read {item}.");
+        return visible.FirstOrDefault(i => i.Name == item)
+            ?? throw new GearsException(GearsError.NotFound, $"{component} can't read a data item {item} in {environment}.");
+    }
+
     /// <summary>The pages at <paramref name="commit"/>, for an environment's Application.</summary>
     public async Task<PageSet> AtCommitAsync(GearsProject project, string commit, CancellationToken token = default)
     {
@@ -54,25 +97,40 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
     /// <see langword="null"/>, otherwise the one by that name (renamed if the names differ, keeping its
     /// place in the menu).
     /// </summary>
-    /// <exception cref="GearsException">It doesn't fit the component types (<see cref="GearsError.Validation"/>), its name is taken, or the original doesn't exist.</exception>
-    public Task<PageSet> SaveAsync(GearsProject project, GearsUser user, PageDocument page, string? originalName, CancellationToken token = default)
+    /// <exception cref="GearsException">It doesn't fit the component types or the schema (<see cref="GearsError.Validation"/>), its name is taken, or the original doesn't exist.</exception>
+    public async Task<PageSet> SaveAsync(GearsProject project, GearsUser user, PageDocument page, string? originalName, CancellationToken token = default)
     {
         page.Name = page.Name.Trim();
         page.Version = PageRules.Version;
         if (PageRules.Validate(page) is { Count: > 0 } issues)
             throw new GearsException(GearsError.Validation, Describe(issues));
-        return ChangeAsync(project, user, root =>
+        // Its data components' bindings, against the models and queries as they are now.
+        if (await data.CheckAsync(project, page, token) is { Count: > 0 } bindings)
+            throw new GearsException(GearsError.Validation, Describe(bindings));
+        // Its Go to handlers, against the other pages as they are now.
+        var others = (await ListAsync(project, token)).Pages
+            .Where(p => !string.Equals(p.Name, originalName, StringComparison.OrdinalIgnoreCase) && !string.Equals(p.Name, page.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (PageRules.CheckLinks(page, others) is { Count: > 0 } links)
+            throw new GearsException(GearsError.Validation, Describe(links));
+        return await ChangeAsync(project, user, root =>
         {
+            // Its scripts, when the project allows them.
+            if (Views.AppBuilderRules.ReadApplication(root).Scripts == false && PageRules.HasScripts(page))
+                throw new GearsException(GearsError.Validation, "Scripts are off for this project (Settings › Options), and the page has a script (Run script, or a data item's transformer).");
+            // Its modules, against those there are.
+            if (PageRules.CheckModules(page, ModuleService.ReadAll(root)) is { Count: > 0 } placed)
+                throw new GearsException(GearsError.Validation, Describe(placed));
+            // Its iframes, against the sites the project lets them show.
+            if (PageRules.CheckFrameDomains(page, Views.AppBuilderRules.ReadApplication(root).FrameDomains) is { Count: > 0 } framed)
+                throw new GearsException(GearsError.Validation, Describe(framed));
             var existing = originalName is null ? null : FileOf(root, originalName)
                 ?? throw new GearsException(GearsError.NotFound, $"There's no page named {originalName}.");
             var renamed = existing is not null && !string.Equals(Path.GetFileNameWithoutExtension(existing), page.Name, StringComparison.Ordinal);
             if (existing is null || renamed)
             {
-                // A new name can't be another page's (only a change of case of this one's), or a view's.
+                // A new name can't be another page's (only a change of case of this one's).
                 if (FileOf(root, page.Name) is { } other && other != existing)
                     throw new GearsException(GearsError.Conflict, $"There's already a page named {page.Name}.");
-                if (ViewNames(root).Contains(page.Name))
-                    throw new GearsException(GearsError.Conflict, $"There's already a view or page named {page.Name} in the View builder.");
             }
             if (existing is not null)
                 File.Delete(existing);
@@ -109,6 +167,9 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
             ? [.. Directory.EnumerateFiles(folder, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)!).Order(StringComparer.Ordinal)]
             : [];
     }
+
+    /// <summary>The pages in a working copy (those that read).</summary>
+    public static IReadOnlyList<PageDocument> ReadAll(string root) => Read("", root).Pages;
 
     /// <summary>
     /// Changes the pages under the project lock: <paramref name="change"/> writes them and returns
@@ -171,14 +232,6 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
         return Directory.Exists(folder)
             ? Directory.EnumerateFiles(folder, "*.json").FirstOrDefault(f => string.Equals(Path.GetFileNameWithoutExtension(f), name, StringComparison.OrdinalIgnoreCase))
             : null;
-    }
-
-    private static HashSet<string> ViewNames(string root)
-    {
-        var folder = Path.Combine(root, ViewRules.Folder);
-        return Directory.Exists(folder)
-            ? Directory.EnumerateFiles(folder, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)!).ToHashSet(StringComparer.OrdinalIgnoreCase)
-            : new(StringComparer.OrdinalIgnoreCase);
     }
 
     private static string Relative(string root, string file) => Path.GetRelativePath(root, file).Replace('\\', '/');

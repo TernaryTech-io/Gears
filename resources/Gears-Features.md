@@ -1082,7 +1082,7 @@ Shaped like Retool:
   that uses it.
 - **Pages** are laid out from modules and loose components.
 
-Today's View builder goes away.
+The View builder was removed on 2026-11-07 (see Gears-Plan.md, *The Page Builder*).
 
 - **Done 2026-11-01, step 1:** summarizing queries (see
   [Filter UI](#sub-feature-filter-ui)).
@@ -1097,7 +1097,9 @@ Today's View builder goes away.
   for now.)*
   - Pages are built from modules and loose components, on a grid, and the app runtime renders
     them.
-  - The View builder retires. Today's views (built 2026-10-29: tables, forms, detail views,
+  - **Done 2026-11-07: the View builder is removed.** Its views weren't converted: Gears removes
+    them from each project when it starts. Tables, forms and details come back as Page Builder
+    components. The views were (built 2026-10-29: tables, forms, detail views,
     master-detail pages in `.gears/views/`) become table, form and detail components.
   - **Planned 2026-11-07, started ahead of the Module Builder:** laid out like Retool's editor:
     a Components and Modules panel on the left, a 12-column canvas in the centre, and the

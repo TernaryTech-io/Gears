@@ -7,8 +7,7 @@ namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
 /// The Page Builder's storage: the component types; a Builder adds, changes, renames and deletes a
-/// page, checked against them; Viewers read but can't save; names can't meet the View builder's;
-/// the menu takes the pages and follows renames and deletes; the runtime has them, and Testing gets
+/// page, checked against them; Viewers read but can't save; the menu takes the pages and follows renames and deletes; the runtime has them, and Testing gets
 /// them when promoted. Real builds; needs the local package feed.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -28,7 +27,14 @@ public class PageBuilderTests
         var catalog = await Ok<JsonElement>(await owner.GetAsync("/api/page-builder/components"));
         Assert.Equal(12, catalog.GetProperty("columns").GetInt32());
         var types = catalog.GetProperty("types").EnumerateArray().ToDictionary(t => t.GetProperty("type").GetString()!);
-        Assert.Equal(["page", "sidePanel", "modalPanel", "splitPanel", "container", "text", "button"], types.Keys);
+        Assert.Equal(["page", "sidePanel", "modalPanel", "toast", "splitPanel", "container", "module", "listView", "gridView", "form", "collapsibleContainer", "steppedContainer", "tabbedContainer", "fileInput",
+            "textInput", "textArea", "codeEditor", "richTextEditor", "select", "multiSelect", "checkbox", "checkboxGroup", "checkboxTree", "listBox", "radioGroup",
+            "segmentedControl", "switch", "switchGroup", "dateInput", "dateRange", "timeInput", "dateTimeInput", "datePicker", "numberInput", "slider", "rating", "tags", "text", "textBlock", "table", "advancedTable", "editableTable", "barChart", "stackedBarChart", "lineChart", "mixedChart", "pieChart", "scatterChart", "bubbleChart",
+            "sparkline", "funnelChart", "heatMap", "treemapChart", "sunburstChart", "sankeyChart", "waterfallChart", "customChart",
+            "statCard", "trendCard", "imageGrid", "pdfViewer", "image", "circularImage", "icon", "html", "iframe", "divider", "button", "buttonGroup", "splitButton", "link"], types.Keys);
+        Assert.Equal(["emailInput", "currencyInput", "percentInput", "phoneInput", "rangeSlider", "urlInput"], catalog.GetProperty("presets").EnumerateArray().Select(p => p.GetProperty("id").GetString()));
+        Assert.Equal("display", types["container"].GetProperty("slots")[0].GetProperty("layoutProperty").GetString());
+        Assert.Equal("steps", types["steppedContainer"].GetProperty("slots")[0].GetProperty("listProperty").GetString());
         Assert.Equal("Frame", types["sidePanel"].GetProperty("placement").GetString());
         Assert.Equal("Stack", types["sidePanel"].GetProperty("slots")[0].GetProperty("layout").GetString());
         Assert.Equal("25%", types["sidePanel"].GetProperty("properties").EnumerateArray().Single(p => p.GetProperty("key").GetString() == "width").GetProperty("default").GetString());
@@ -45,8 +51,6 @@ public class PageBuilderTests
         broken["frames"] = new object[] { new { id = "p", type = "sidePanel", name = "panel1", props = new { width = "enormous" } } };
         await Problem(await owner.PutAsJsonAsync($"{pages}/Dashboard", new { page = broken }, Json), 400, "validation");
         await Problem(await viewer.PutAsJsonAsync($"{pages}/Dashboard", new { page = Page("Dashboard") }, Json), 403, "forbidden");
-        // The View builder's page Notes has the name already.
-        await Problem(await owner.PutAsJsonAsync($"{pages}/Notes", new { page = Page("Notes") }, Json), 409, "conflict");
 
         var saved = await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Dashboard", new { page = Page("Dashboard") }, Json));
         Assert.Equal("Dashboard", saved.GetProperty("pages")[0].GetProperty("name").GetString());
@@ -63,14 +67,8 @@ public class PageBuilderTests
         var file = Directory.EnumerateFiles(app.DataPath, "Dashboard.json", SearchOption.AllDirectories).Single(f => f.Replace('\\', '/').Contains(".gears/pages/"));
         Assert.DoesNotContain("\"slots\": {}", await File.ReadAllTextAsync(file));
 
-        // The View builder can't take the name either.
-        var notes = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/views"))).GetProperty("views").EnumerateArray()
-            .Single(v => v.GetProperty("name").GetString() == "Notes");
-        var clash = JsonSerializer.Deserialize<Dictionary<string, object>>(notes.GetRawText())!;
-        clash["name"] = "Dashboard";
-        await Problem(await owner.PutAsJsonAsync($"/api/projects/{id}/views/Notes", new { view = clash, originalName = "Notes" }, Json), 409, "conflict");
-
         // The menu takes the page, and follows a rename and a delete.
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Notes", new { page = Page("Notes") }, Json));
         var builder = $"/api/projects/{id}/app-builder";
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{builder}/navigation",
             new { menu = new[] { new { name = "Dashboard", children = new[] { new { name = "Notes", children = Array.Empty<object>() } } } }, hidden = Array.Empty<string>(), access = new { } }, Json));
@@ -95,7 +93,7 @@ public class PageBuilderTests
         await Ok<JsonElement>(await owner.DeleteAsync($"{pages}/Home"));
         menu = (await Ok<JsonElement>(await owner.GetAsync(builder))).GetProperty("navigation").GetProperty("menu");
         Assert.Equal("Notes", menu[0].GetProperty("name").GetString());
-        Assert.Empty((await Ok<JsonElement>(await owner.GetAsync(pages))).GetProperty("pages").EnumerateArray());
+        Assert.Equal("Notes", Assert.Single((await Ok<JsonElement>(await owner.GetAsync(pages))).GetProperty("pages").EnumerateArray()).GetProperty("name").GetString());
     }
 
     /// <summary>A heading, a button that shows a side panel, and the side panel with text in it.</summary>

@@ -134,7 +134,7 @@ function remove(value: DatasetValue) {
 
       <div>
         <div class="fw-medium mb-2">Used by</div>
-        <p v-if="!usedBy.length" class="small text-secondary mb-0">No properties yet. In the Model Builder, give a property the Dataset kind and choose {{ dataset.name }}.</p>
+        <p v-if="!usedBy.length" class="small text-secondary mb-0">No properties yet. In Models, give a property the Dataset kind and choose {{ dataset.name }}.</p>
         <div v-else class="d-flex flex-wrap gap-2">
           <TButton v-for="u in usedBy" :key="`${u.model}.${u.name}`" size="sm" color="neutral" icon="link" :label="`${u.model}.${u.name}`" @click="emit('open', u.model)" />
         </div>

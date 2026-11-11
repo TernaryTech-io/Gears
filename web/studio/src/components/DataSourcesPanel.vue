@@ -4,7 +4,7 @@
 // kind, the kind's options (for a CSV, the Csv library's CsvOptions; for a workbook, its header
 // row), then its name, description and file, previewed by the server as the app will read it.
 // Finishing adds the data source and its models (one text property per column: a CSV file's one
-// model, or a model for each sheet chosen) to the Model Builder's draft, uploads the file to the
+// model, or a model for each sheet chosen) to the Models draft, uploads the file to the
 // environment (it waits there until the data source is saved), and opens the Model Builder on it.
 // "Data" on a row opens the builder's own load of the file into memory (`DataSourceLoadCard`).
 import { computed, onMounted, ref, watch } from 'vue'
@@ -26,7 +26,7 @@ const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 
-// ---- The list: the Model Builder's draft (or the saved model), and the selected environment's files ----
+// ---- The list: the Models draft (or the saved model), and the selected environment's files ----
 const saved = ref<ModelDocument | null>(null)
 const current = ref<ModelDocument | null>(null)
 const files = ref<DataSourceFile[]>([])
@@ -114,7 +114,7 @@ async function uploadFile(source: string, chosen: File) {
 }
 
 async function remove(row: Row) {
-  if (!confirm(`Remove ${row.source.name} and its model from the draft? Saving in the Model Builder removes them from the project; files stay in each environment's database.`)) return
+  if (!confirm(`Remove ${row.source.name} and its model from the draft? Saving in Models removes them from the project; files stay in each environment's database.`)) return
   await changeDraft(props.projectId, document => {
     document.dataSources = document.dataSources.filter(s => s.name !== row.source.name)
     document.models = document.models.filter(m => m.source !== row.source.name)
@@ -324,9 +324,9 @@ async function finish() {
   <template v-if="!creating">
     <TAlert v-if="unsaved" color="info" icon="info-circle" class="mb-0"
       title="Some changes to data sources aren't saved yet."
-      description="They're in the Model Builder's draft: save and build there to add them to the project.">
+      description="They're in the Models draft: save and build there to add them to the project.">
       <template #actions>
-        <TButton size="sm" color="info" variant="outline" icon="triangle-square-circle" label="Open the Model Builder" :to="`/projects/${projectId}/model`" />
+        <TButton size="sm" color="info" variant="outline" icon="triangle-square-circle" label="Open Models" :to="`/projects/${projectId}/model`" />
       </template>
     </TAlert>
     <TCard title="Data sources" :subtitle="`Files shown are ${environmentName(session.environment)}'s: each environment has its own.`" flush class="mb-0">
@@ -334,7 +334,7 @@ async function finish() {
         <TButton icon="plus" label="New data source" :disabled="!canEdit" @click="start" />
       </template>
       <TEmpty v-if="current && !rows.length" icon="plug-connected" title="No data sources yet"
-        description="A data source brings in data from outside the project's database, such as a CSV file. Its model is built in the Model Builder like any other.">
+        description="A data source brings in data from outside the project's database, such as a CSV file. Its model is built in Models like any other.">
         <TButton v-if="canEdit" icon="plus" label="New data source" @click="start" />
       </TEmpty>
       <TTable v-else card :rows="rows" :columns="columns" :row-key="(r: Row) => r.source.name">
@@ -494,7 +494,7 @@ async function finish() {
           <template v-else>
             <div>
               <div class="form-label mb-1">Sheets</div>
-              <p class="small text-secondary mb-2">Each sheet you choose becomes a model, named after it. You can add the others as models later in the Model Builder.</p>
+              <p class="small text-secondary mb-2">Each sheet you choose becomes a model, named after it. You can add the others as models later in Models.</p>
               <div class="vstack gap-1">
                 <TCheckbox v-for="sheet in workbook.sheets.filter(s => s.columns.length)" :key="sheet.name" :model-value="chosenSheets.includes(sheet.name)"
                   :label="sheet.name" class="mb-0"

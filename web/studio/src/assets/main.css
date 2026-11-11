@@ -1,5 +1,10 @@
 /* The Studio's styles: Gears UI (Tabler, with the Gears palette), then the plugin components the
-   Studio uses: Tom Select's styles, then Tabler's restyling of them. */
+   Studio uses: Tom Select's and noUiSlider's (Page Builder sliders) styles, then Tabler's restyling of them. */
 @import "@ternarytech-io/gears-ui/styles.css";
 @import "tom-select/dist/css/tom-select.bootstrap5.min.css";
+@import "nouislider/dist/nouislider.min.css";
 @import "@tabler/core/dist/css/tabler-vendors.min.css";
+
+/* A date picker's calendar opens on the page's body, under Tabler's z-index 1000: above that, so it
+   shows over modals (Tabler's at 1055, the app's panels at 1051). */
+[data-vc=calendar][data-vc-input] { z-index: 1090; }

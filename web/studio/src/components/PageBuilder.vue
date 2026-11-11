@@ -7,7 +7,7 @@ import { onMounted, ref } from 'vue'
 import { api, errorText, type ComponentCatalog, type Project } from '../api'
 import BuilderWorkspace from './pages/BuilderWorkspace.vue'
 
-defineProps<{ project: Project }>()
+defineProps<{ project: Project; kind?: 'page' | 'module' }>()
 const catalog = ref<ComponentCatalog | null>(null)
 const error = ref('')
 
@@ -21,7 +21,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <BuilderWorkspace v-if="catalog" :project="project" :catalog="catalog" />
+  <BuilderWorkspace v-if="catalog" :project="project" :catalog="catalog" :kind="kind ?? 'page'" />
   <div v-else class="p-3">
     <TAlert v-if="error" color="error" :title="error" class="mb-0" />
     <TSkeleton v-else class="w-100" style="height: 20rem" />

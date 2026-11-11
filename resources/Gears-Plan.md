@@ -1438,7 +1438,2468 @@ Phase 1 steps (a review after each):
    - **Checked** in Chrome against a separate server: adding, moving, push-down, resizing,
      containers, side and modal panels with footer buttons, split panels, the Outline,
      renaming, undo, the Delete key, zoom, saving and reopening. There were no console errors.
-3. **The components in the builder and the app.**
+3. **The components in the builder and the app.** *Built 2026-11-07, waiting for review.*
+   - **In the menu:** the app (`AppView`) lists the Page Builder's pages with the View builder's,
+     in the Navigation Builder's order. It draws them with `runtime/page/BuiltPage.vue`.
+   - **No app needed yet:** these pages show whether or not the environment's app is running,
+     since none of their components use data so far.
+   - **Titles:** the page's title is shown above it, or no heading when it has none. The browser
+     tab uses the browser title.
+   - **The grid:** 12 columns of 8 px rows (CSS grid). A row grows when what's in it needs more
+     room, such as long text. On a phone, components stack in their layout order. Hidden
+     components aren't shown.
+   - **The same look in builder and app:** Text and Button share their look through
+     `pages/look.ts` and `look.css`. A container scrolls inside its height unless it expands to
+     fit.
+   - **Side and modal panels** are drawn by the app itself (`PagePanel.vue`) rather than with Gears
+     UI's slideover and modal. Those teleport outside the app's theme scope, and can't go without
+     an overlay or take a custom width.
+     - They slide in or pop open. Percentages are of the window.
+     - The close button and Esc close them, and so does a click outside when that's on, with or
+       without an overlay.
+     - A modal without an overlay leaves the page behind it usable.
+     - On a phone, side panels take the full width.
+   - **Split panels** sit beside the canvas at their width. With the resize handle on, their edge
+     can be dragged, from 160 px up to 75 % of the row. On a phone they go below the canvas.
+   - **The runtime** (`pageRuntime.ts`) holds what's changed since the page opened (a panel shown,
+     a text's value). It runs the components' methods (show, hide, toggle, setValue, click) and
+     the event handlers saved with the page.
+     - Phase 1's one action is `controlComponent`.
+     - Showing and hiding report `show` and `hide`. Footer buttons report `footerButtonClick`
+       with their id, and the page reports `load` when it opens.
+     - Handlers that call each other stop 20 deep.
+   - **Until phase 2:** the editor for event handlers comes in phase 2, so nothing in the builder
+     can open a panel yet. A panel with Hidden turned off shows when the page opens.
+   - **Open in app:** a button in the builder's toolbar opens the saved page in the Development
+     app.
+   - **Containers, refined 2026-11-07 (waiting for review):**
+     - **Container:**
+       - a header (Header on or off, and a title);
+       - a footer of buttons (`footerButtonClick`, as on the panels);
+       - a border (shown or not, its color and thickness);
+       - Margin (Normal or None) beside Padding;
+       - **Layout:** Display is Grid (the default) or Stack. A stack has a direction (column or
+         row), Distribute (start, center, end, space between, along the direction), Align (start,
+         center, end, across it), a gap (px or %) and Allow wrap.
+       - In a stack, components take their width in columns of 12 and their height in rows. A
+         row stack becomes a column on a phone.
+       - Switching to a stack keeps the components' order (top to bottom, then left to right).
+         Switching back to a grid puts them one under another.
+     - **Collapsible container:** the same, with its title in a header that folds the body.
+       Collapsed sets how it starts. Events: `expand`, `collapse`. Methods: `expand`,
+       `collapse`, `toggleCollapse`. In the builder, the header's toggle sets Collapsed.
+     - **Stepped container:**
+       - its steps (each with its own slot, named by the step's id) above, and Previous and Next
+         below;
+       - step numbers, and completed steps checked if wanted;
+       - its body laid out as a container's;
+       - in the builder, choosing a step on the canvas edits it;
+       - in the app, Previous, Next and clicking a step call its methods (`next`, `previous`,
+         `setStep`), which report `stepChange`. Event handlers will hook in there.
+     - **Tabbed container (added 2026-11-07):** tabs, each with its own slot named by the tab's
+       value.
+       - The tabs are an Options property with icons (`ListProperty` slots now take an item's
+         `id` or `value`).
+       - The tabs run across the top or down the left side, showing an icon and a label, the
+         label only, or the icon only (the label then becomes its tooltip).
+       - It has the container's layout, border, padding, margin and footer buttons.
+       - In the builder, choosing a tab on the canvas edits it. In the app, choosing one calls
+         `setTab`, which reports `tabChange`.
+     - **In the app,** a hidden component or a folded collapsible container gives back the rows
+       it doesn't use. What was below it moves up, keeping its gap to what's above, and stays
+       put if something else above still holds it there. The builder shows the layout as
+       designed.
+     - **The catalog:**
+       - a Layout section;
+       - properties shown only while another has a value (`showWhen`), and units for numbers;
+       - slots whose layout comes from a property (`layoutProperty`), and slots per item of a
+         list (`listProperty`, the steps);
+       - a Steps property kind.
+       Checks on save cover them: a stack's components are 1 to 12 columns wide, slots must be
+       steps that exist, and step ids must be unique.
+   - **Text input, added 2026-11-07 (waiting for review):** the Inputs group's first component.
+     It's the base for the extensions to come: Email, Password, URL, Text area and Rich text,
+     which Gears UI has already.
+     - **Properties:** a label (shown or not, above the input or to its left), a placeholder, a
+       default value, help text, Disabled and Read only.
+     - **A mask:** Gears UI's TInputMask (IMask), where `0` is a digit, `a` a letter and `*`
+       either, as in `(000) 000-0000`.
+     - **Validation rules** (a Validation section; a Rules property kind; `ValidationRule`):
+       - Required, Min length and Max length, at most once each.
+       - Patterns: built-in Email and URL, or a custom regular expression the whole value must
+         match. A custom one is checked on save.
+       - Each rule can have its own message.
+       - The patterns are in `pages/validation.ts`, so the model builder can share them later.
+     - **In the app:** the value lives in the runtime. Leaving the field checks the rules, and so
+       does any change after that. The first rule that fails shows under the input, and Required
+       marks the label. Events: `change`, `submit` (Enter), `focus`, `blur`. Methods:
+       `setValue`, `clearValue`, `resetValue`, `focus`, `validate`, `clearValidation`, `show`,
+       `hide`.
+     - **Switch buttons** in the inspector have smaller text (10 px), so it fits inside them.
+   - **More inputs, added 2026-11-07 (waiting for review):**
+     - **A Text input's icon:** chosen in the inspector with Gears UI's new `TIconPicker`
+       (0.3.2), which searches every Tabler icon. The list is generated from
+       `@tabler/icons-webfont` by `npm run icons`, and loads when a picker first opens. Until the
+       Studio is on 0.3.2, the inspector takes the icon's name typed.
+     - **Ready-made versions** (`ComponentPreset`, the catalog's `presets`): Email and URL tiles in
+       the Components tab. Each is a Text input with its label, icon, placeholder and built-in
+       pattern set, and is saved as a Text input.
+     - **Text area:** several lines, filling its place's height, with the same label and rules
+       as a Text input.
+     - **Code editor:** Gears UI's Monaco editor, read only or editable, with line numbers on or
+       off. Its language is JSON, SQL, C#, or Auto detect, which looks at the code
+       (`pages/code.ts`). The builder shows the code as text; Monaco loads only in the app.
+     - **Select:** Gears UI's searchable select menu. Its options (value and label) are an
+       Options property kind; it has a placeholder, a default value, and Required.
+     - **Tags:** Gears UI's tag input, with default tags (a Tags property kind), Allow duplicates
+       and Required.
+     - **Rich text editor:** Gears UI's `TRichEditor` (HugeRTE, bundled, nothing fetched),
+       kept as HTML.
+       - Settings: default content, a placeholder, a toolbar (Full, Basic or Minimal), the menu
+         and status bars, Disabled and Required.
+       - Its height is its place's, less the label and help text.
+       - The builder shows its content as text; HugeRTE loads only in the app.
+       - It edits in an iframe, so the page doesn't see it gain or lose focus. Gears UI 0.3.3
+         makes `TRichEditor` report `focus` and `blur`, so leaving it checks it like any input.
+       - Required counts HTML without text (`<p></p>`) as empty.
+     - **Multi select:** a separate component: Gears UI's select menu with several choices, the
+       chosen ones listed in the field. It has Select's options, default values (options'
+       values, as tags), Searchable and Required.
+     - **Text block (added 2026-11-07):** Text's settings (shared, so they can't drift), for
+       longer Markdown. A new one is 6 columns by 24 rows, and its text starts at the top.
+     - **Groups, 2026-11-07:** the Components tab's Inputs became Text Inputs (Text input, Text
+       area, Code editor, Rich text editor, Tags, Email, URL), Select Inputs (Select, Multi
+       select) and Number Inputs.
+     - **Number input:** a Format setting chooses between:
+       - **Stepper:** Gears UI's number input, with − and + buttons and a step.
+       - **Number, Currency or Percent:** typed, through `TInputMask`'s IMask options (Gears UI
+         0.3.3), with thousands separators, decimals, a currency symbol or a % sign, and an icon.
+         A percentage is held as 12.5 for 12.5%.
+       It has a minimum and maximum (checked, "At least …" or "At most …") and Required.
+     - **Slider:** Gears UI's range slider (noUiSlider). It has one handle, or two for a range
+       (its value is then [from, to]), with a minimum, maximum and step, and the values shown
+       over the handles.
+     - **Rating:** Gears UI's new `TRating` (0.3.3; SVG, no library). It's out of 1 to 10, as
+       stars, hearts or circles, with a color and size, Clearable, Read only and Required.
+       Tabler has a star-rating plugin, but a native component needs no library, and works with
+       the keyboard as a radio group.
+     - **Ready-made tiles:** Currency (2 decimals, a $ sign), Percent (0 to 100, 1 decimal), Phone
+       number (a Text input masked as (000) 000-0000) and Range slider.
+     - **Before 0.3.3:** a formatted number input is a stepper, and a rating is a number input.
+     - **Select Inputs, added 2026-11-07:**
+       - **Checkbox** and **Switch:** on or off, with the label beside them. Required means
+         they must be checked or on.
+       - **Checkbox group** and **Switch group:** several options, vertical or horizontal; the
+         value is the checked options' values.
+       - **Checkbox tree:** Gears UI's new `TCheckboxTree` (0.3.4). Its options are a Tree
+         Options kind: each option names its parent, checked on save for loops and a depth of at
+         most 5. A parent checks everything under it and shows partly checked. It can start
+         folded, and its value is the checked leaves.
+       - **List box:** Gears UI's new `TListBox` (0.3.4). Always shown, one choice or several,
+         searchable, filling its place, with keyboard use as a listbox.
+       - **Radio group:** Gears UI's `TRadioGroup`, as radios or cards, vertical or horizontal.
+       - **Segment control:** joined buttons, as the inspector's own. Its options can have icons
+         (`optionIcons`; `SelectOption.Icon`), and it can show icons only, with labels as
+         tooltips, full width, small or medium.
+       - **Before 0.3.4:** a list box is a select menu, and a checkbox tree a group of its
+         leaves.
+     - **Date Inputs, added 2026-11-07:** all three use Gears UI's `TDatePicker` (Tabler's date
+       picker on Vanilla Calendar Pro, now installed in the Studio).
+       - **Single date:** one date.
+       - **Date range:** from and to, with two months shown by default. Its value is kept as the
+         two ends, whatever the calendar reports.
+       - **Date picker:** several dates.
+       - **Shared settings:** a display format (the browser's, MM/DD/YYYY, DD/MM/YYYY,
+         DD.MM.YYYY or YYYY-MM-DD; values are always YYYY-MM-DD), the calendar shown in place,
+         months shown, the week's first day, week numbers, the earliest and latest dates
+         (later ones can't be chosen), and Required.
+       - **New property kinds:** Date and Dates, checked on save to be real dates. The inspector
+         edits them with the date picker itself.
+     - **The canvas is drawn in the Application's theme** (`TThemeScope`: its accent, font,
+       corner radius and density), as the app shows it, rather than in the Studio's compact one.
+       Gears UI 0.3.2 also centres an input's icon at compact and spacious density. Tabler had
+       sized the icon for a comfortable input, so it sat low in a compact one.
+     - **Shared by the inputs:** the label (shown or not; above or to the left, except the code
+       editor), help text, Disabled, Hidden and Margin. Events: `change`, `focus`, `blur` (and
+       `submit` on a Text input). Methods: set, clear and reset the value, `focus`, `validate`,
+       `clearValidation`, show and hide.
+     - **In the app:** each input's value lives in the runtime (text, a chosen value, or a list
+       of tags). A required select or tags field that's left empty says so once it's been left.
+   - **The View builder is removed (2026-11-07).**
+     - **Why:** its views and pages weren't converted. Tables, forms and details come back as
+       Page Builder components with data.
+     - **What went:** the views API (`/api/projects/{id}/views`) and its code (`ViewService`,
+       `ViewRules`, `ViewDefinition`); the Studio's View Builder section; the app runtime's
+       table, form and detail views; and the default views a model save used to add.
+     - **The app runtime endpoint** is `RuntimeEndpoints`, without views.
+     - **Existing data:** `ViewCleanup` runs when Gears starts. It removes `.gears/views/` from
+       each project that has it, with those pages' places in the menu, as one commit to
+       Development (which stays applied if it was).
+     - **App restarts:** a running app now keeps going past a change to the App Builder's files
+       only (pages, menu, theme, logo; `AppBuilderRules.IsRuntimeOnly`).
+     - **Tests:** `ViewCleanupTests`; the App Builder test makes its pages in the Page Builder.
+   - **Checked** in Chrome, on a page saved with hand-written handlers:
+     - Markdown;
+     - a button that sets a text, and one that shows a side panel (a third of the window);
+     - Done, Esc and a click outside closing it;
+     - the same with a modal panel;
+     - dragging the split panel's edge;
+     - a phone-width layout.
+
+     There were no console errors.
+
+#### Tables (planned 2026-11-08)
+
+A **Tables** group in the Components tab with three components: **Table**, **Advanced table**
+and **Editable table**. Each shows rows from data, laid out like Retool's table (a header row,
+cells drawn by their format, a footer with the result count and actions). They're drawn with
+Gears UI's `TTable`, `TAdvancedTable` and `TEditableTable` (0.3.0), in `manual` mode so the
+database does the searching, sorting and paging.
+
+**Where the rows come from (Content > Data).**
+- **Data source:** the Project Database, or one of the project's External Data Sources (CSV or
+  XLSX, each with its own models and interface).
+- **Then a model or a saved query:**
+  - **Model:** one of that source's models. Its fields become the columns, and the table's own
+    guard rails (below) shape the query.
+  - **Saved query:** a shared Query Builder query on that source, in builder mode. Its filter,
+    sort and columns are the table's. As decided above, queries stay in the Gears database, are
+    referenced by id, run through the Gears server, and an app uses shared queries only. Queries
+    written in the editor (raw SQL or MongoDB) can't be bound, since a page would then run
+    hand-written text in every environment.
+- **Later:** a JavaScript (transformer) source, as Retool has.
+- **Not bound yet:** the canvas shows a few placeholder rows, and the inspector says to choose
+  data.
+
+**How the app gets rows** (changed in step 1, 2026-11-08).
+- **Every read goes through the Gears server:** `POST /api/projects/{id}/environments/{kind}/page-data`
+  (`PageDataService`), for anyone on the project (Viewer, as reading the app is).
+  - **A Project Database model:** `QueryService`, on the environment's database, at its commit.
+  - **An External Data Source's model:** one shared load per environment and data source
+    (`DataSourceLoads.QueryForPagesAsync`): every row of the environment's file, typed by the
+    models at its commit, read again when the file or the data source changes.
+  - **A saved query:** its own filter and sort, ANDed with the table's filter.
+- **Why not the app's API, as first planned:**
+  - External Data Sources aren't served by the generated app yet (their code isn't generated).
+  - Pages already show whether or not the environment's app is running.
+  - One path gives one shape of result for all three kinds of binding.
+- **Writes still go through the app's API:** the Editable table (step 4) saves through it.
+- **Each request is at most 1,000 rows** (`QueryRunner.MaxRows`). A table without pages
+  gathers up to the result limit in requests of 1,000.
+- **In the builder:** the canvas shows the first page of Development's rows. A filter on another
+  component's value uses that component's starting value there. Unbound, it shows placeholder
+  rows and says to choose its data; a failed read shows the reason.
+
+**Guard rails for a model (Content > Data, under the model).** They're meant to stop a table
+from reading a whole large model unasked. They aren't the Query Builder: no groups, totals or
+summaries.
+- **Fields:** each of the model's fields, shown or hidden, in order (drag to reorder). New tables
+  show every field but `Id` and foreign keys. A hidden field isn't fetched where the provider
+  can leave it out (`QueryModel` columns), and isn't a column.
+- **Rows per page:** 10, 25 (default), 50, 100 or 250, or no paging (up to the result limit).
+  Paging is always on the server.
+- **Result limit (decided 2026-11-08):** paging reaches every row, since each page is its own
+  small query. The limit applies only to what pulls many rows at once: a CSV download, and a
+  table with paging turned off (it shows the first rows up to the limit, and says so).
+  - **One setting, not per table:** the environment's **Database** tab has a Result limit,
+    2,000 by default, which an Owner can raise to 10,000 for now.
+  - **Later:** automations and bulk uploads may need more room, and get their own settings
+    then.
+  - **External Data Sources** keep their own setting: how many of a file's rows are read into
+    memory (the first N, or every row).
+- **One optional filter:** a field, an operator (those `QueryValues.OperatorsFor` gives its
+  type: equals, contains, greater than, is empty, in a list, …) and a value. *Decided
+  2026-11-08:* the value is fixed, or another component's value (a page input or select). The
+  table reloads when that input changes, and skips the filter while the input is empty.
+- **One optional sort:** a field and a direction. Without it, the database's natural order.
+- **Grouping and totals are left out on purpose:** tables can't show child rows yet, and a total
+  is one value, better shown by a stat card.
+
+**The three tables** (the split confirmed 2026-11-08).
+- **Table:** shows rows. Sort by clicking a heading (on the server; it replaces the default
+  sort), pages, row selection (none, one or several), a row click, and a footer with the result
+  count and Refresh.
+- **Advanced table:** the Table, plus tools for the app's user:
+  - a search box (across text fields, `contains`, on the server);
+  - a filter on each heading (`TAdvancedTable`'s), ANDed with the table's own filter;
+  - a column chooser to show and hide columns;
+  - Download as CSV (the current filter, search and sort, up to the result limit).
+- **Editable table:** the Advanced table, plus editing in place (`TEditableTable`).
+  - **Which columns:** each column can be marked editable. The editor follows the field's type:
+    text, number, date, yes/no, a dataset's values. The model's rules check it (required, max
+    length, min and max).
+  - **Rows:** add a row, and delete the selected rows (with a confirmation).
+  - **Saving (decided 2026-11-08):** batched, as Retool does. Changed cells are highlighted
+    until Save or Discard in the footer, and handlers can call `save` and `discard`.
+  - **Only on a model of the Project Database.** A saved query, and External Data Sources, are
+    read-only.
+
+**Columns (Content > Columns).** One entry per shown field:
+- **Label** (the field's name, spaced, by default), **width** (auto or px) and **alignment**
+  (left, centre, right; numbers right by default).
+- **Format,** from the field's type by default:
+  - text, number, currency, percent, date, date and time, time;
+  - yes/no as a tick;
+  - a tag (a dataset's values, or a fixed list, with a colour each), as Retool's Role and Teams;
+  - a link, an email address;
+  - a relation, shown by the related record's display property (`RuntimeModel.Display`).
+- **Later:** an avatar with two lines (as Retool's User column), custom cells, and row colours
+  from an expression.
+
+**Appearance, Spacing** (as Retool's, in the screenshots):
+- **Appearance:** empty state text ("No rows found"), row height (Small 32 px, Medium 40 px,
+  Large 48 px), show table border, striped rows, always show scrollbars, hidden.
+- **Spacing:** height **Auto** (grows with its rows, at least its grid place's height; the page
+  moves down to make room) or **Fixed** (the grid place; the rows scroll under a sticky header),
+  and margin (Normal or None). The builder's canvas always shows the place.
+- **New tables are 12 columns by 40 rows.**
+
+**Events and methods** (for phase 2 handlers):
+- **Events:**
+  - every table: `rowClick`, `selectionChange`, `pageChange`, `sortChange`, `load`, `error`;
+  - the Advanced table also `search` and `filterChange`;
+  - the Editable table also `change`, `save` and `saveError`.
+- **Methods:**
+  - every table: `refresh`, `setPage`, `selectRow`, `clearSelection`, `setSort`, `setFilter`,
+    `clearFilter`, `show` and `hide`;
+  - the Editable table also `save`, `discard` and `addRow`.
+- **Values others can read:** `selectedRow`, `selectedRows`, `page`, `total` and `rows`. A
+  side panel can show the selected row once expressions come.
+
+**Storage and checks.**
+- **On the page:** a table's props hold a `data` object:
+  - the source and model, or the query's id;
+  - its fields (shown, in order);
+  - rows per page;
+  - the filter and the sort;
+  - its columns' settings.
+- **New property kinds:** **Data** (the source, model or query editor, with the guard rails) and
+  **Columns** (the column list).
+- **`PageRules` checks on save:** the model and fields exist in the schema being saved against,
+  and the filter's operator fits the field's type.
+- **When the model changes later:** a column whose field was removed or renamed isn't an error
+  on load. The inspector marks it ("no longer in Ticket"), and the app leaves it out.
+
+**Steps** (a review after each):
+1. **Data plumbing.** *Built 2026-11-08, waiting for review.*
+   - **Server:**
+     - `PageDataService`: what tables can be bound to (`GET /api/projects/{id}/page-builder/data`:
+       the data sources with their models and fields, and the shared builder queries), pages of
+       rows (above), and the checks on a page's bindings when it's saved.
+     - `DataBinding`, `DataFilter`, `DataSort`: a table's `data` property.
+     - **On save:** the source, model and query exist (the query shared and made in the builder),
+       the filter's and sort's fields are the model's, the filter's comparison fits the field's
+       type, and the columns name its fields.
+     - **`PageRules`:** the Data and Columns property kinds' shapes, and a filter's component
+       naming another component on the page.
+   - **The result limit:** `gears_environment_settings` (a new table: the Gears database can't add
+     columns yet), 2,000 by default, 100 to 10,000. It's set by Owners on the Database tab and
+     sent with the runtime.
+   - **Studio:**
+     - **The inspector's Data editor:** the data source; Model or Saved query; rows per page; one
+       filter (a field, a comparison, and a fixed value or a page input's value); one sort.
+       Choosing other data starts the columns over.
+     - **The Columns editor:** every field, shown or hidden, its heading, and moved up or down. A
+       field gone from the model is marked, to remove.
+     - **`TableView`:** shared by the canvas and the app.
+   - **A first Table:** the component is there so the plumbing can be tried. It has columns, sort
+     by heading (on the server), pages, a result count and Refresh. Events: `rowClick`,
+     `pageChange`, `load`, `error`. Methods: `refresh`, `setPage`, `show`, `hide`. Formats and
+     Retool's appearance settings come in step 2.
+   - **Tests:**
+     - `PageRulesTests`: a table's data and columns.
+     - `PageDataTests`: the schema; saves refused for a missing model, field or column, a
+       comparison the type can't use, or a private query; rows from a model (filtered, sorted,
+       paged), a CSV file's shared load and a shared query, for a Viewer; the result limit.
+   - **Checked in Chrome:**
+     - **In the builder:** a table bound to Product; filtered to Tea (15 rows); columns hidden,
+       renamed and sorted by price; switched to a saved query.
+     - **In the app:** pages; sorting by a heading; a search box filtering by Name contains; a
+       query's table; a table without pages (all 60 rows).
+     - **The Database tab's** Result limit card.
+
+     There were no console errors.
+2. **Table.** *Built 2026-11-08, waiting for review.*
+   - **Column settings** (the Columns editor; a column opens to show them):
+     - **Format:** Auto goes by the field's type. The others are text, number, currency, percent,
+       date, date and time, time, yes/no (a tick), tag, link, email and related record.
+     - **Format options:** decimals; a currency code; the date inputs' date formats; a tag's
+       colors by value (Tabler's colors; other values get a color of their own, the same each
+       time).
+     - **Alignment** and **width in px.** Auto aligns numbers right and ticks in the middle.
+     - **`PageRules`** checks each setting.
+   - **Related records:**
+     - **The schema:** a relation's key (`SupplierId`) says what it points to (`PageDataRelation`:
+       a model with its name-like property, `PageDataService.DisplayOf`, now shared with the
+       runtime; or a dataset by its display value).
+     - **The page of rows:** a request names the key columns shown, and the server returns those
+       records' names (`PageDataResult.Related`; `QueryService.RunOnAsync` reads a dataset's
+       table).
+     - **The heading:** the relation's name ("Supplier").
+   - **Interaction:**
+     - **Row selection:** none; one (clicking a row shades it); or several (checkboxes, with the
+       count in the footer).
+     - **Sort by heading:** on or off.
+   - **Appearance:** row height (Small 32 px, Medium 40 px, Large 48 px), table border, striped
+     rows, always show scrollbars.
+   - **Spacing:** height Auto or Fixed (above).
+   - **Events:** `selectionChange` and `sortChange` join `rowClick`, `pageChange`, `load` and
+     `error`.
+   - **Methods:** `selectRow` (by Id, or its place on the page), `clearSelection`,
+     `setSort(field, descending)`, `setFilter(value)` (instead of its own value; comma-separated
+     for a list), `clearFilter`, with `refresh`, `setPage`, `show` and `hide`.
+   - **For phase 2's expressions:** the runtime keeps each table's selected row and rows, page,
+     total and rows (`tableState`).
+   - **Not yet:** an avatar with two lines, custom cells, row colors.
+   - **Tests:**
+     - `PageRulesTests`: column settings.
+     - `PageDataTests`: relation keys in the schema; a related model's and a dataset's names.
+   - **Checked in Chrome:**
+     - **In the builder:** a supplier column showing names; Category as tags, with Tea green;
+       Price as currency; small, striped rows.
+     - **In the app:**
+       - One-row selection by click, `clearSelection` and `selectRow`.
+       - `setSort` from a button.
+       - Two rows checked.
+       - `setFilter` and `clearFilter`.
+       - An Auto table growing from its 160 px place to its rows (558 px).
+
+     There were no console errors.
+3. **Advanced table.** *Built 2026-11-08, waiting for review.*
+   - **The type:** `advancedTable`, 12 by 48, in the Tables group. It shares every Table setting
+     (`ComponentCatalog.TableProperties`, `TableEvents`, `TableMethods`) and the Studio's
+     `TableView`, which switches its tools on.
+   - **Its users' tools**, each one a setting (Interaction), all on by default:
+     - **Search box:** with a placeholder. It finds rows where any text column shown contains
+       the text (an Or group), on the server, as it's typed.
+     - **Filter by heading:** a filter icon on each heading opens a small panel under it, so the
+       column doesn't widen. The comparisons fit the column's type:
+       - text: contains, is, is not, starts with, ends with;
+       - numbers and dates: is, is not, greater or less than, at least, at most;
+       - yes/no: yes or no.
+
+       A relation's key has no filter (it's shown as a name, but would be filtered by key). An
+       active filter's icon turns blue. "Clear filters (n)" clears the search and the headings.
+     - **Choose columns:** a menu of checkboxes for the columns shown. The browser remembers
+       them for that table (localStorage, `gears.table.{project}.{component}.hidden`); "Show
+       every column" brings them back.
+     - **Download as CSV:** every row matching the filters, search and sort, up to the result
+       limit, in the columns shown. Values are as stored, a relation's key as its record's name,
+       and the file has a byte order mark for spreadsheets.
+   - **The filters apply together:** the table's own filter, the search and the headings', ANDed
+     (`tableTools.combine`). The server needed nothing new.
+   - **Events:** `search` and `filterChange`. **Methods:** `setSearch(text)`, `clearFilters`,
+     `download`.
+   - **Checked in Chrome:**
+     - **In the builder:** the tile and the tools.
+     - **In the app:**
+       - Searches: "Product 1" (10 rows) and "tea" (15).
+       - Tea with Price at least 40 (6), then cleared.
+       - Category hidden, and still hidden after a reload.
+       - The CSV: 60 rows, supplier names, the hidden column left out.
+       - `setSearch` and `clearFilters` from buttons.
+     - **The Table's step 2 check** still passes.
+
+     There were no console errors.
+
+   *Revised 2026-11-08:* a heading filter's value counts only once it's whole for its column's
+   type (`tableTools.headingValueReady`: a number, `YYYY-MM-DD`, `YYYY-MM-DD HH:MM`, `HH:MM`).
+   Until then its box has an amber border and a "Keep typing" hint, and nothing is sent. Before
+   this, a date's first digit was sent, refused, and the error replaced the table (and the box
+   being typed in). A failed load now keeps the rows it had, with the error above them. Typing
+   waits 500 ms before filtering; Enter filters at once.
+4. **Editable table.** *Built 2026-11-08, waiting for review.*
+   - **The type:** `editableTable`, 12 by 48, in the Tables group: the Advanced table (every
+     setting and tool), plus Add rows and Delete rows (Interaction, on by default). Row selection
+     starts at Several, for deleting. Events `change`, `save`, `saveError`; methods `save`,
+     `discard`, `addRow`.
+   - **Only a Project Database model.** The inspector's Data offers its models only; a saved
+     query or an External Data Source is refused when the page is saved
+     (`PageDataService.CheckAsync`), as is an editable column on `Id` or on a key that isn't a
+     relation's.
+   - **Which columns:** each column has an edit toggle (a pencil) in Columns, on unless switched
+     off (`editable: false`). `Id`, plain keys, lists and long text (Markdown, code, JSON) aren't
+     editable.
+   - **Editing in place** (`CellEditor.vue`): clicking an editable cell opens an input by type:
+     text (its maximum length), a whole number or a decimal, a date, a date and time, a time.
+     Yes/no cells toggle on click. A relation's key gets a select of the related records by name
+     (`POST …/page-data/choices`, Editor and up, at most 1,000; a dataset's values too). Enter or
+     leaving keeps the value, Escape puts it back. A value set back to what was loaded is no
+     longer a change.
+   - **Checks** (`tableEdits.ts`), from the model: required, maximum length, and numbers, dates
+     and times that read. A cell that breaks one has a red outline and says why; the footer counts
+     the cells to fix, and Save waits for them.
+   - **Rows:** Add row puts a row on top, its fields at their defaults, and opens its first
+     editable cell; it waits when a required field isn't an editable column. Delete marks the
+     selected rows (struck through); a new row is just dropped.
+   - **Batched:** changed and new cells are shaded until saved. The footer says how many rows
+     changed, with Discard and Save. Leaving the page with changes asks first.
+   - **Saving goes through the environment's app** (the Gears proxy, `appData`):
+     - **Updates:** each changed record is read again, and a field changed since it was loaded is
+       a conflict: nothing is saved, the cell gets an orange outline, and the message says to
+       Discard. Otherwise each record is sent whole (the app's update replaces a record), in one
+       batch (`PUT {route}`), with its `Version` for the database's own check.
+     - **New rows:** one batch insert. **Deletes:** after a confirmation, one batch delete.
+     - What saved is cleared; what didn't stays, with the app's reason. The rows reload.
+   - **Read-only, and why** (in the footer): for a Viewer, while the app isn't running, or when
+     the model isn't in the environment's app yet. The builder's canvas shows it read-only.
+   - **Tests:** `PageDataTests` (the bindings and columns an Editable table can have; a relation
+     key's choices, by name, for Editors only); `PageRulesTests` (`editable`); the type list.
+   - **Checked in Chrome,** with the app running:
+     - edits by type: a price, a name (emptied, flagged Required with Save disabled, then fixed),
+       a yes/no, a supplier from its choices, a date;
+     - a read-only column (Category) opens no editor;
+     - a row added (from the toolbar, and by `addRow` from a button), a row deleted after the
+       confirmation;
+     - Save, then the database checked: every change, the new row, the deleted row gone;
+     - a conflict: a price changed elsewhere after loading is caught and marked, and Discard
+       loads the new value;
+     - the builder's edit toggles; the step 3 check still passes. No console errors.
+   - **Found on the way:** records inserted by hand-written SQL with `"Version" = '1'` (as the
+     check data was) make the app's reads fail ("could not be converted to Ternary.Data.Version"):
+     the app stores a version as JSON. Records added through the app, or the Editable table, are
+     fine.
+
+#### Charts (planned 2026-11-08)
+
+- **The library is Apache ECharts** (Apache 2.0, free for commercial and embedded use), decided
+  2026-11-08. ApexCharts, which Gears UI's `TChart` uses today (as Tabler does), is no longer
+  MIT: its free license excludes "embedding in a product or platform used by other people", which
+  Gears is, so it goes. Chart.js (MIT) was the other choice; it covers the basic charts but needs
+  community plugins for heat maps, sankey, treemaps and funnels, and has no sunburst. MUI X is
+  React, with heat maps, funnels and sankey in its paid tier. ECharts has every chart Retool lists
+  built in, takes one JSON options object (which suits page JSON and a custom chart), switches
+  between canvas and SVG, and can render on the server (for reports later). It's loaded on first
+  use, so pages without a chart don't download it.
+- **Charts summarize on the server**, with the grouping saved queries already have (`QueryModel`
+  `GroupBy` and `Aggregates`, every provider; see "Queries summarize" above). A summarized result
+  is a row per group: the group columns first (named by their field; a date bucket as text such
+  as `2026-11`), then the totals (`Count`, `Sum of Total`, or their own names). With groups and no
+  totals, only the groups come back (each distinct value once). A chart never totals rows in the
+  browser, so its numbers cover every row, not the first 1,000.
+- **A chart's data** is a table's binding (a source, then a model or a saved query; with a model,
+  one filter, from a value or a component) plus how it's mapped:
+  - **With a model:** the chart builds the summarizing query from its settings:
+    - **X axis:** a field; a date is grouped by year, month or day (week and quarter would need
+      new `DateBucket`s in every translator, later).
+    - **Split by** (optional): a field whose values each become a series (sales by region).
+    - **Series:** each a field and a total (sum, average, count, minimum, maximum), its type (bar,
+      line, area), its color (the theme's chart colors in order, or chosen), its label and number
+      format.
+    - **Category limit:** the top N groups by the first series; Other (the rest, totaled) later.
+    - **Order:** by the X axis (dates in time order) or by the first series.
+  - **With a summarizing saved query:** its columns are mapped as they are: one for the X axis,
+    the rest as series. Its filter and grouping are its own.
+  - **Scatter and bubble:** rows as they are, not grouped (X, Y and size fields), up to the
+    result limit.
+- **One Y axis.** Two scales on one chart are easy to misread, so a second Y axis is left out;
+  mixing bars and lines on one axis, or two charts, does instead. It can be added later if asked.
+- **Its inspector** follows the Table's: Data (as the Table's), then **Series** (a list to add to,
+  each opening to its field, total, type, color and label) and **Axes** (X: field, date bucket,
+  title, label angle; Y: title, minimum, maximum, number format), Legend (position or hidden),
+  Interaction (tooltips; event handlers) and Appearance (stacked or grouped bars, bar gap,
+  orientation, smooth lines, height, hidden, margin).
+- **Events and methods:** `pointClick` (the clicked point becomes `selectedPoint`: its category,
+  series and value, for a table's filter to use), `load`, `error`; `refresh`. Other components
+  can read `selectedPoint` and `data`.
+
+Steps (a review after each):
+1. **Gears UI on ECharts (0.4.0):** `TChart` rebuilt on ECharts (series along categories,
+   stacked, horizontal, formats, `point-click`, `options` for anything else), colors from the
+   theme for light and dark (redrawn when they change), loaded on first use; ApexCharts removed.
+   The Studio's File Storage chart moves across. The user publishes 0.4.0.
+   *Built 2026-11-08, waiting for review (Gears UI 0.4.0, not published yet):*
+   - **`TChart` on ECharts 6.1.0** (an optional peer, as the other plugins are; ApexCharts is
+     gone from the package). Its props are unchanged (`type`, `series`, `categories`, `height`,
+     `stacked`, `legend`, `colors`, `format`, `sparkline`, `label`, `point-click`), so uses
+     carry over; `options` now takes ECharts options (merged over everything, arrays replaced),
+     and `renderer` is `svg` (default) or `canvas`.
+   - **Loaded on first use** (`plugins/charts.ts`): ECharts' core with only the line, bar and pie
+     charts, grid, tooltip, legend and both renderers registered (later steps add theirs): about
+     86 KB gzipped, against about 300 KB for ApexCharts.
+   - **The theme:** colors resolved where the chart sits (the accent, then Tabler's chart colors;
+     oklch turned into rgb for ECharts), text, grid lines, tooltip and a pie's slice borders from
+     the theme, redrawn when light/dark or a `TThemeScope` changes; it follows its box's size.
+   - **The look:** smooth lines that don't overshoot their points (`smoothMonotone`), areas at
+     16%, bars with 2px rounded ends, bars across with their first category on top, a dashed
+     grid, a round-marker legend at the bottom, an axis shadow for bars.
+   - **The Studio** lists `echarts` 6.1.0 and keeps `^0.3.4` until 0.4.0 is published; File
+     Storage's two charts need no change.
+   - **Checked in Chrome:** the preview's seven charts (SVG), a tooltip ("Aug, Revenue $120k"), a
+     donut slice's click, the themed example in purple and dark; the Studio built against the
+     local Gears UI, with File Storage's charts on ECharts and no ApexCharts requested. No
+     console errors.
+2. **Summaries for page data:** `PageDataRequest` gains a summary (X axis with a date bucket,
+   split by, totals, category limit, order), built into a summarizing `QueryModel` for the
+   Project Database and External Data Sources; checks in `PageRules` and on save; tests.
+3. **Basic charts:** bar, line, area, mixed, stacked bar, pie and donut, scatter, bubble and
+   sparkline, in a Charts group, with the Series and Axes editors; checked in Chrome.
+4. **More charts:** funnel, heat map, treemap, sunburst, sankey and waterfall.
+5. **Custom chart:** an ECharts options JSON (as Retool's Plotly JSON chart), with the bound
+   data passed in, for what the settings can't do.
+
+*Steps 2 to 5 built 2026-11-08 (asked for together), waiting for review:*
+- **A change from the plan: pages draw with ECharts directly** (the Studio lists `echarts`
+  6.1.0), not through Gears UI's `TChart`. `start-gears.ps1` type-checks and builds the Studio
+  against its installed Gears UI, so depending on an unpublished release would break it; and the
+  page charts need far more than `TChart`'s series along categories (flows, trees, cells, points).
+  `TChart` stays Gears UI's simple chart (File Storage). The theme handling is the same idea in
+  both (`EChartView.vue` here); they could meet in Gears UI later.
+- **Step 2, summaries for page data:**
+  - `PageDataRequest` gains `GroupBy` and `Aggregates` (`QueryGroup`, `QueryAggregate`): the
+    rows come back one per group, its columns the groups then the totals, `Sort` naming them.
+    The database totals them for the Project Database; External Data Sources' shared loads
+    total in memory (`MemoryQuery`, every row). Related names work on group columns.
+  - A saved query that doesn't summarize can be grouped by the chart (its filter kept); one that
+    does is mapped as it is, and grouping it again is refused.
+  - A summarizing query's `columns` (in the page builder's schema) are now its groups then its
+    totals, named as the query layer names them (`Count`, `Sum of Total`); they were empty, so
+    neither a chart nor the checks could name them.
+  - **`ChartMapping`** (a chart's `chart` property, the new `Chart` property kind): `x` (a field,
+    and a date's `bucket`), `y` (a second field), `size`, `splitBy`, `series` (each a field, its
+    total: Count, Sum, Average, Minimum, Maximum, or None for a summarizing query's own column;
+    a label; bar, line or area; a color), `limit` (0 to 1,000) and `order` (`x` or `value`,
+    descending or not). `PageRules.CheckChart` checks its shape; `PageDataService.CheckAsync`
+    checks its fields are the model's (or the query's columns) and that a sum or average is of
+    a number. The `Json` property kind holds a custom chart's options (an object, at most 100 KB).
+- **Steps 3 and 4, the charts** (a Charts group, after Tables): Bar, Stacked bar, Line, Mixed,
+  Pie, Scatter, Bubble, Sparkline, Funnel, Heat map, Treemap, Sunburst, Sankey, Waterfall.
+  - **Each has:** Data (as a table's, without rows per page or a sort: the Series set the order),
+    Series, its own settings, Legend (auto, top, bottom, right, hidden), Value format (auto,
+    number, compact, currency with its code, percent), Empty state, Hidden and Margin. Events
+    `pointClick` (the point becomes `selectedPoint`: category, series, value), `load`, `error`;
+    methods `refresh`, `show`, `hide`; `data` and `selectedPoint` for others to read.
+  - **Their own settings:** bars' orientation, group or stack, values shown; stacked bars at
+    100%; lines as areas, stacked, smooth, points; a mixed chart's series each a bar, line or
+    area; pie as a donut, its labels (percent, value, name); scatter point size; bubbles' largest
+    size; a funnel's order; a waterfall's total.
+  - **How each reads its data** (`charts/chartData.ts`): categories with series (a split field
+    makes a series per value, keeping the top N categories); a pie, funnel or waterfall's one
+    total per category; a heat map's cells and a sankey's flows (two fields and a total; a name on
+    both sides of a sankey gets a mark, as a loop can't be drawn); a treemap's or sunburst's two
+    levels; scatter and bubble rows as they are (dates on a time axis).
+  - **The look** (`charts/chartOptions.ts`, `EChartView.vue`): the accent, then Tabler's chart
+    colors in a fixed order, resolved where the chart sits (light or dark, the app's accent) and
+    redrawn when they change; thin bars with rounded ends, smooth lines that don't overshoot, a
+    dashed grid, one Y axis, a legend once there's more than one series, a heat map in one hue
+    (the accent, light to dark), a waterfall in green, red and the accent for the total; a
+    tooltip on every mark, values in the chart's format.
+  - **The inspector's Series** (`ChartField.vue`): fields by what the type reads (X axis, Slices,
+    Stages, Steps, From and To, Groups, Inner and Outer ring), dates by year, month or day, split
+    by, the series (a total and a field: rows to count, numbers to sum), each with a label, a
+    color and (mixed) how it's drawn; most groups and their order. A summarizing query's columns
+    are offered as they are.
+  - **On the canvas** a chart draws Development's data; unbound, placeholder data, faded, says
+    to choose its data.
+- **Step 5, the Custom chart:** Data and Series (optional), and ECharts options as JSON
+  (`JsonField.vue`, a code editor; saved once it reads as an object). Its rows are the options'
+  `dataset` (a header row, then a row each; with series, the totals by the X axis); the theme's
+  colors, text, tooltip and axes are applied first, then its own options. Every ECharts chart
+  and component is registered, so any of them can be used.
+- **Tests:** `PageRulesTests.A_charts_fields_are_checked`; `PageDataTests` (groups and totals of
+  a model with related names, a saved query's rows grouped, a summarizing query refused and its
+  columns, a CSV file's total in memory, a chart's fields checked when its page is saved); the
+  type list. Core 122 passed; the page data and builder tests pass.
+- **Checked in Chrome** on the check project (Product): all 15 types drawn from server totals,
+  a bar's click running its handler, a bar chart's filter following an input, dark mode, the
+  Charts tiles, the Series editor and the canvas. No console errors. Fixed on the way: a
+  custom chart's axes ignored the theme, and a sankey's nodes came out gray.
+
+Superseded: the Module Builder's charts (Phase 6, "Gears UI components" above) were to use
+`TChart` on ApexCharts; they move to ECharts with step 1.
+
+#### Presentation (planned 2026-11-08)
+
+A **Presentation** group in the Components tab, after Charts: **Stat card**, **Trend card**,
+**Image**, **Circular image**, **Image grid**, **Icon**, **Divider** and **PDF viewer**. Gears UI
+0.4.0 is published and the Studio is on it (ApexCharts gone from the Studio's build).
+
+**Decisions (2026-11-08):**
+- **Where a page's images and PDFs come from: chosen per image** (and per PDF):
+  - **With the page:** uploaded in the builder and kept with the project's pages, in
+    `.gears/assets/pages/` (as the app logo is in `.gears/assets/`). Committed to Development,
+    deployed and promoted with the pages, and read at each environment's commit. For pictures
+    and documents that are part of the app (a logo, an illustration, a handbook). At most 10 MB
+    a file, since they live in git; images PNG, JPG, WebP, GIF or SVG (SVG cleaned of scripts),
+    PDFs as PDF.
+  - **File Storage:** a file in the environment's File Storage, picked by name (a picker lists
+    them) or uploaded there from the builder. Resolved by name in each environment, so each
+    environment has its own copy (a different logo per customer, say); one that's missing
+    shows a placeholder that says so.
+  - **A URL:** any https address (or a path on the app).
+- **Stat and Trend cards' data: a total, and the trend from a second total.** The value is a
+  fixed text or a total (count, sum, average, minimum, maximum) of a model or saved query, with
+  the table's filter. The Trend card adds a second total, set up the same way (its own data and
+  filter: last month's orders, say), and shows the change between them in percent.
+- **The PDF viewer uses PDF.js** (Mozilla, Apache-2.0), loaded only when a PDF is shown: the same
+  pages, zoom and download in every browser, phones included.
+- **The Image grid shows a list, or a model:** a list of images set in the builder, or a model's
+  rows (a field holding an image's URL or File Storage name, and a caption field), with the
+  table's filter and limits.
+
+**The components:**
+- **Stat card** (`TStatCard`): label, value (fixed, or a total), the value's format (number,
+  compact, currency, percent; a prefix or suffix), a line under it (detail), an icon and its
+  color. Events `click`, `load`, `error`; method `refresh`; `value` for others to read.
+- **Trend card:** the Stat card plus the compared total, `trendGood` (up or down: costs and
+  errors are good going down), a trend label ("vs last month"), and an optional sparkline: the
+  first total by a date field (by day, week or month, the last N), as a line or bars. All
+  totals on the server (`PageDataRequest` groups and aggregates, as charts use).
+- **Image:** its source (with the page, File Storage, URL), alt text (asked for; empty only when
+  marked decorative), fit (cover, contain, fill), position, corner radius, a caption, and
+  clicking: nothing, open it larger (a lightbox), or the `click` event.
+- **Circular image:** an Image cropped to a circle at a size (as an avatar), with initials or an
+  icon when there's no image.
+- **Image grid:** a list or a model (above); columns (1 to 6, fewer on phones), gap, the images'
+  shape (square, 4:3, 16:9, as they are), captions under or over; clicking opens a lightbox with
+  next and previous, or fires `imageClick` (the image becomes `selectedImage`).
+- **Icon:** any Tabler icon, picked with a search (`TIconPicker`), its size, color (the theme's)
+  and an accessible label (or decorative).
+- **Divider:** a line, optionally with a label placed at the start, center or end; its color
+  (the border color by default, or a theme color), style (solid, dashed, dotted) and thickness;
+  horizontal, or vertical inside a row.
+- **PDF viewer:** its source (as an Image's), the starting page, zoom (fit width, fit page, or a
+  percent), and a toolbar (pages, zoom, download, open in a new tab). Events `load`, `error`,
+  `pageChange`; methods `setPage`, `download`.
+
+**Steps** (a review after each):
+1. **Gears UI 0.5.0:** `TPdfViewer` (PDF.js, an optional peer, loaded on first use), a lightbox
+   (`TLightbox`), and `TStatCard` gaining a loading state and a click; `TSeparator` gaining a
+   label's position, color and style. The user publishes it; the Studio then moves to it.
+   *Built 2026-11-08, waiting for review (Gears UI 0.5.0, not published yet):*
+   - **`TPdfViewer`** (plugins entry; PDF.js 6.4.299, an optional peer `^6.4.0`, loaded on first
+     use with its worker via Vite's `?url`): pages one under another, each drawn on a canvas
+     when it scrolls into view (sharp on high-density screens), `zoom` fit width (default), fit
+     page or a percent, re-fitted as its box resizes; a toolbar with previous and next, the page
+     (typed to go there; `v-model:page` follows the scrolling), zoom in, out and a choice,
+     download and open in a new tab. A PDF that can't be read (or needs a password) says so,
+     with a link to download it. `setPage` and `download`; `load` and `error` events. No text
+     layer yet (the pages' text isn't selectable).
+   - **`TLightbox`** (main entry, no library): `images` (src, alt, caption) and v-model the one
+     shown (null closed); previous and next by buttons, arrow keys or a swipe, wrapping (`loop`);
+     a counter and caption; Escape, the close button or a click beside it closes; focus moves in
+     and back. Teleported to the body.
+   - **`TStatCard`:** `loading` (a placeholder for the value and trend, the sparkline hidden,
+     `aria-busy`) and `clickable` (a button: `click` on a click, Enter or Space; a hover border
+     and focus ring).
+   - **`TSeparator`:** `position` of the label (start, center, end), `color` (the border color by
+     default; a named color, one of Tabler's, or any CSS color), `variant` (solid, dashed,
+     dotted), `thickness` (1 to 12 px), `spacing` none; all three orientations take them.
+   - **Preview:** PDF viewer (a three-page sample PDF in `public/`, and a missing one), Lightbox,
+     Stat card's loading and click, Separator's labels and lines; README.
+   - **Checked in Chrome:** the PDF's three pages drawn with content, the page number following
+     next and the scrolling, zoom, the missing PDF's message; the lightbox's next, arrow keys
+     (wrapping), Escape and focus back; the stat card's loading and its click and Enter; the
+     separators' positions, colors and styles. No console errors.
+2. **Page files on the server:** upload, list and delete files kept with the pages
+   (`.gears/assets/pages/`, Builders), served at an environment's commit (Viewers); File
+   Storage files found by name in an environment. Checks and tests.
+   *Built 2026-11-08, waiting for review:*
+   - **`PageFileService`** (Core/Pages): files in `.gears/assets/pages/`, each save or delete
+     committed to Development without a build (Development stays applied, as for pages and the
+     logo; `.gears/assets/` is already runtime-only, so a running app doesn't restart).
+     - **What a file is comes from its content:** PNG, JPEG, WebP (by their headers), GIF, PDF
+       (`%PDF-`) or SVG; its extension is made to match (a JPEG named `.png` is kept as `.jpg`).
+     - **An SVG with scripts, event handlers, `javascript:`, embedded pages or objects is
+       refused** (with a message to export a plain SVG or PNG), rather than cleaned: refusing is
+       the safer of the two.
+     - **Limits:** 10 MB a file (they live in git; larger ones belong in File Storage), 500 files.
+       Names keep letters, digits, spaces, dots, dashes and underscores (100 characters).
+   - **Endpoints:** `GET /api/projects/{id}/page-files` (Viewer: name, size, type, updated);
+     `PUT …/page-files/{name}` (Builder; the body is the file; replaces one of that name);
+     `DELETE …/page-files/{name}` (Builder); `GET …/environments/{kind}/page-files/{name}`
+     (Viewer: Development's at its head, another environment's at the commit it runs).
+   - **File Storage by name:** `GET …/environments/{kind}/files/named/{name}` (Viewer): the
+     newest file by that name (case aside), not a deleted one or an External Data Source's.
+     Images and PDFs are shown in place; anything else downloads.
+   - **Served safely** (both): the type given, `X-Content-Type-Options: nosniff`,
+     `Cache-Control: private, no-cache`; an SVG with a sandboxing `Content-Security-Policy`, so
+     it can't run or load anything even when opened on its own.
+   - **The Studio's API** has `pageFiles`, `savePageFile`, `deletePageFile`, `pageFileUrl` and
+     `namedFileUrl`, for step 3.
+   - **Tests:** `PageFileTests` (saving by content, renaming to match, cleaned names; empty,
+     unknown, scripted SVG, event-handler SVG and oversized files refused; Viewers read but
+     can't change them; types and headers; replace and delete; Testing has none until promoted,
+     then the promoted ones, and a later change stays in Development; File Storage's newest by
+     name, case aside, an image in place and a text file downloaded). The App Builder, File
+     Storage, page builder and page data tests still pass.
+3. **Image, Circular image, Icon and Divider,** with the inspector's image source field (upload,
+   pick from File Storage, or a URL).
+   *Built 2026-11-08, waiting for review:* (the Studio is on Gears UI 0.5.0, and lists
+   `pdfjs-dist` 6.4.299 for step 5)
+   - **The `Image` and `Pdf` property kinds:** `{ from, name, url }`, from `page` (a file kept
+     with the pages), `storage` (File Storage, by name) or `url`. `PageRules.CheckSource`: a
+     name without folders (200 characters), a URL that starts `https://`, `http://` or `/` (not
+     `//`, not `javascript:`), 2,000 characters.
+   - **The types** (the Presentation group):
+     - **Image** (4×24): its source, alt text (or decorative), On click (nothing, enlarge in a
+       lightbox, or its click handlers), fit (cover, contain, stretch), position, corners
+       (square, the theme's, large), caption. Events `click`, `load`, `error`.
+     - **Circular image** (2×12): the same source and clicks, a size (fit its place, or 32, 48,
+       64, 96 px), initials (or a person icon) in a color when there's no image or it can't load,
+       a border.
+     - **Icon** (1×5): any Tabler icon (the inspector's searchable picker), a label (its
+       accessible name and tooltip; empty, it's decorative), size (12 to 128 px), the theme's
+       colors, alignment. Event `click`.
+     - **Divider** (12×4): a label at the start, center or end, across or upright, a color (the
+       border color by default), solid, dashed or dotted, 1 to 12 px (`TSeparator`).
+   - **The image source field** (`media/MediaSourceField.vue`): With the page (thumbnails of the
+     page files to pick, upload, or delete with a confirmation), File Storage (pick one of
+     Development's images, type a name, or upload to Development's), URL.
+   - **Drawing them** (`media/PresentationView.vue`, canvas and app): images from the source's
+     address in the environment (`media.ts`); one that's missing shows a placeholder that says
+     why (not kept with the pages here; not in this environment's File Storage; couldn't load).
+   - **Tests:** `PageRulesTests.An_images_source_is_checked`; the type list. Core 123 passed.
+   - **Checked in Chrome:** a page file, a File Storage file by name (case aside) and a circular
+     photo loaded; a missing page file's placeholder; initials when there's no image or it
+     fails; the lightbox with its caption; a click handler; the icon's size, color and label;
+     both dividers; the Presentation tiles; the source field's tiles, and an upload through it
+     chosen at once. Fixed: On click's labels overlapped (now Nothing, Enlarge, Event, with
+     hints). The console's only errors are the browser's for the two images missing on purpose.
+4. **Stat card and Trend card** with their totals, the trend and the sparkline.
+   *Built 2026-11-08, waiting for review:*
+   - **The `Total` property kind:** `{ aggregate, field, trend }` (Count, Sum, Average, Minimum,
+     Maximum; a field unless it's a count of rows; `trend` a date field, by day, month or year,
+     the last 2 to 60), of the data property it names (`total` the `data`, `compareTotal` the
+     `compareData`: `PageDataService.DataKeyOf`). `PageRules.CheckTotal` checks its shape;
+     `CheckAsync` that its fields are the model's, a sum or average of a number, the periods by a
+     date, and that a saved query it totals doesn't group its rows already.
+   - **Stat card** (3×14): label, Value (a total, or fixed), data and total, format (auto,
+     number, compact, currency with its code, percent), prefix, suffix, detail, icon, color.
+     **Trend card** (3×20) adds Compared with (a second data and total, "Start from the value's
+     data" to change only its filter), a fixed trend (when the value is fixed), the trend label,
+     Good when it goes up or down, and the sparkline (none, line, bars: the value's total over
+     its periods). Events `click` (with a handler the card is a button), `load`, `error`;
+     `refresh`; `value`, `compareValue` and `trend` for others to read.
+   - **On the server:** one total is a page-data request with an aggregate and no groups (one
+     row); the periods group by the date's bucket, newest first, the last N. A bug found and
+     fixed: totaling (or charting) a saved query that has its own sort failed ("Sort by a group
+     or a total"), as its sort named its fields; it's now replaced by the chart's or card's.
+   - **In the Studio:** `cards/cards.ts` (the requests and the change in percent: none when the
+     compared total is zero or missing), `cards/CardView.vue` (`TStatCard`: loading, clickable,
+     the error in the detail line; the value scales down on a narrow card, whose icon then gives
+     way), `cards/TotalField.vue`. Data on cards (as on charts) has no rows per page or sort.
+   - **Tests:** `PageRulesTests.A_cards_totals_are_checked`; `PageDataTests` (a card's total
+     checked on save: a field not in the model, a sum of text, periods by text, a grouping query;
+     one total over every row, and a saved query's with its filter); the type list. Core 124.
+   - **Checked in Chrome** against the database: 60 products, $1,599.23, in stock against out of
+     stock 1K and 83.4% (green), six monthly bars, 14 teas when the input filters; a fixed card
+     with its suffix and click handler; costs rising 8.5% shown red (good when down); the
+     tiles, the Total fields and Over time. No console errors.
+5. **Image grid and PDF viewer.**
+   *Built 2026-11-08, waiting for review:*
+   - **Two property kinds:** `Images` (an image grid's own pictures: up to 100 of
+     `{ src, alt, caption }`, each `src` checked as an Image's) and `Gallery` (its fields when its
+     pictures are a model's rows: `{ image, from, caption, alt }`, `from` saying the image field
+     holds URLs, File Storage names or page files' names). `PageDataService.CheckAsync` checks
+     the fields are the data's.
+   - **Image grid** (6×36): Images a list or a model's rows (with the data's filter, order and
+     rows per page, paged); columns 1 to 6 (two at most on a phone), shape (square, 4:3, 16:9,
+     as they are), gap, captions below, over or hidden, corners, On click (enlarge in a lightbox
+     with next and previous over the grid's pictures, the `imageClick` event, or nothing), empty
+     state. `selectedImage` (its index, address, caption, alt and row), `page`, `total`;
+     `refresh`, `setPage`. A picture that can't load is a placeholder, and isn't in the lightbox.
+   - **PDF viewer** (6×60): its PDF (with the page, File Storage, a URL), a label, the starting
+     page, zoom (fit width, fit page, 50 to 200%), toolbar and download. Events `load`, `error`,
+     `pageChange`; `setPage`, `download`; `page` and `pages` for others to read. It's Gears UI's
+     `TPdfViewer`. On a narrow viewer the toolbar drops its zoom choice, then its zoom buttons
+     (done in the Studio, and in `TPdfViewer` for Gears UI 0.5.1, not published yet).
+   - **The runtime** calls `setPage` and `download` on grids and PDF viewers as on tables
+     (`ComponentControl`).
+   - **The inspector:** `ImagesField.vue` (a list: each picture's source, as an Image's, its alt
+     text and caption; moved and removed), `GalleryField.vue`.
+   - **Tests:** `PageRulesTests.An_image_grids_pictures_and_fields_are_checked`; `PageDataTests`
+     (a grid's field not in its model); the type list. Core 125.
+   - **Checked in Chrome** (the check project's Supplier model gained a Photo field): a list of
+     pictures from a page file, File Storage and a missing URL (placeholder; the lightbox shows
+     the two that load, "1 / 2"); suppliers' photos by name with their captions; 60 products a
+     page of 10 at a time; an imageClick handler; a page file's PDF starting on page 2, all
+     three pages drawn, `setPage(3)` from a button; a File Storage PDF fitting the page without
+     a toolbar; the tiles and both inspector fields. The console's errors are the browser's for
+     the pictures missing on purpose.
+
+#### Page data, events and state, and more components (planned 2026-11-08)
+
+Planned together because each part leans on the one before it. The choices were settled on
+2026-11-08 (**Decided**, at the end).
+
+**The order** (each part has its steps, with a review after each):
+1. **Page data:** data shared from the page and from containers and panels. Every later part reads
+   from it, and it changes how tables, charts, cards and image grids are bound.
+2. **Events and state** (the Page Builder's phase 2): the handler editor, more actions, page
+   variables and `{{ }}` expressions. The new components need handlers to be of use, and repeating
+   sections need expressions to show each row.
+3. **More components:** button group, split button, link, time inputs, toast, HTML, iframe. Each
+   is small, and only declares its events and methods.
+4. **Repeating sections:** List view and Grid view.
+5. **Forms and modules:** the Form, the Module Builder, and the forms made from each model.
+6. **Scripts (JavaScript):** last, in a sandbox, once expressions show what they can't do.
+
+##### 1. Page data
+
+**What it is.** A named list of data on the page, or on a container or panel, which the
+components under it choose from. Each entry is a **data item**, named as a
+component is (`openTickets`), and is either:
+- **a model** of the Project Database or an External Data Source, with its filters and default
+  sort; or
+- **a saved query** (shared and made in the builder, as today).
+
+**Who sees it (scopes).**
+- **On the page:** everything on the page, its frames included.
+- **On a container or panel** (Container, Collapsible, Stepped and Tabbed containers; Side, Modal
+  and Split panels): only the components inside it, at any depth. A module is made this way
+  (part 5).
+- **Names are unique along a chain of scopes.** An inner item can't take an outer item's name, so
+  `openTickets` means one thing wherever it's read. Two containers side by side can each have their
+  own `orders`. Checked on save.
+- **Moving a component** out of the container whose data it uses: the builder warns, and offers
+  to move the data item up to the nearest container they share, or to the page. Saving a
+  component bound to data it can't see is an error ("orders isn't available here").
+
+**How components use it.** Tables, charts, cards and image grids (and later list views, forms and
+a select's options) choose a data item in Content > Data, listed nearest first ("This container",
+"Page"). What belongs to the data stays with the item; what belongs to how it's shown stays with
+the component:
+- **The data item:** source, model or query, its filters, its default sort.
+- **The component:** its fields (columns), rows per page, sort by heading, an extra filter of its
+  own (ANDed), a chart's grouping and series, a card's total.
+- **So each component still asks the server for its own page, sort or totals.** Two
+  tables on one item share its definition, not one result. The other way, Retool's, fetches once
+  and every component reuses the rows; it can't page 100,000 rows or total them on the server.
+- **A shortcut:** choosing data on a component offers "New data item…", which adds one to the
+  nearest container's data (or the page's) and chooses it.
+- **Refreshing an item** (its `refresh` method, or after a save to its model) reloads every
+  component that uses it.
+
+**Filters with values from the page.** An item's filters are a list of conditions, all of which
+must hold (groups later). Each value is fixed, or comes from:
+- a component it can see: an input's value, a select's choice, a field of a table's selected row
+  (master-detail);
+- a page variable, or a value in the page's address (`?customer=12`) (part 2);
+- a module's input (part 5);
+- an expression, once part 2 has them.
+
+An empty value skips its condition, as a table's one filter does today.
+
+**What others can read:** `openTickets.total`, `.loading` and `.error`. Events `load` and `error`;
+method `refresh` (`setFilter` dropped in step 3: an item's filters stay as saved, so the browser
+can't widen them).
+
+**The server reads by name.** Today the browser sends the whole binding (source,
+model, filter) to `page-data`, so anyone who can read the app can ask for any model. With data
+items, a request names the page, the data item and the component. The server reads the binding
+from the page at the environment's commit, and takes from the browser only the filter values,
+the page, the sort and the grouping, within the item's fields. This is also what lets a page that's
+limited to groups (Navigation Builder) limit its data. The builder's canvas keeps today's way of
+reading for unsaved pages, for Builders only.
+
+**Storage.** A `data` list in the page's props and in a container's or panel's:
+`{ id, name, source, model | query, filters: [{ field, operator, value }], sort }`, where a value is
+fixed, a component's value (a name and a path), a variable, an address value or an input. A
+component's `data` property becomes `{ item, fields, pageSize, filter, sort }`.
+
+**Today's pages aren't converted.** The only one (Helpdesk's Dashboard) was for trying out
+components, and is deleted. A component bound the old way shows as not bound, and saving it says
+to choose a data item.
+
+**In the builder:**
+- The page's inspector (nothing selected), and each container's and panel's, gets a **Data**
+  section listing its items: add, rename, edit (source, model or query, filters, sort) and delete.
+  Deleting is refused while a component uses the item, and names them.
+- The **Outline** lists data items under their scope, each with the components that use it.
+
+**Steps:**
+1. **Data items on the page:** storage, checks, and the components' Data field choosing from the
+   page's items. The server reads by name.
+   *Built 2026-11-08, waiting for review:*
+   - **The page file:** `data`, a list of `DataItem` (`PageDocument.cs`): id, name, source, model
+     or query, `filters` (a list of `DataFilter`, fixed or a component's value) and `sort`. A
+     component's `data` property is now `{ item, pageSize, filter, sort }`: its own filter is ANDed
+     with the item's, and its own sort replaces the item's.
+   - **Checks on save** (`PageRules`): item names are identifiers, not kept for Gears, and unique
+     with the components' names (ids too); a model or a query, not both; a saved query takes no
+     filters or sort; at most 50 items and 10 filters each; a filter's component is on the page; a
+     component's data names an item the page has. A binding still holding a source, model or
+     query says to choose a data item. `PageDataService.CheckAsync` checks each item against the
+     schema (model, query, filters' fields and comparisons, sort), then each component against its
+     item (columns, chart fields, card totals, grid fields; Editable tables read a Project Database
+     model only).
+   - **Reading** (`POST …/environments/{kind}/page-data`): `{ page, item, values, filter, sort, … }`.
+     The server reads the item from the page as the environment has it (`PageService.DataItemAsync`:
+     Development's head, or another environment's commit), applies its filters with the components'
+     `values` (an empty value skips its condition), then the request's own conditions. Only a
+     Builder can send an item itself (`definition`, the canvas's unsaved page), and only in
+     Development. A Viewer can no longer ask for any model.
+   - **The Studio:**
+     - the data scope (`useDataScope`): the builder gives its unsaved items, the app the saved
+       page's name; `bindingOf` resolves a component's binding with its item (what it reads, its
+       sort, how the server finds it, its filters' values); the views wait on the values as they
+       wait on filters;
+     - **the page's Data section** (`DataItemsSection.vue`, the page selected): each item with what
+       it reads and how many components read it, opened to edit (`DataItemEditor.vue`: name,
+       source, model or saved query, filters, sort); deleting is refused while a component reads
+       it, naming them;
+     - **the component's Data field:** choose an item, make a new one (New data item…), or edit
+       the chosen one in place (the pencil), then rows per page, a filter and a sort of its own;
+       an Editable table lists only items on a Project Database model;
+     - `FilterEditor.vue`, shared by items and components;
+     - the builder renames an item's readers with it, follows a component's rename in item filters,
+       and keeps names unique across components and items;
+     - **the Outline** lists the data items first, each with how many components read it.
+   - **Tests:** `PageRulesTests.A_pages_data_items_are_checked` and the table, chart and card tests
+     on items (core 126); `PageDataTests` rewritten on items: checks on save, reads by name, an
+     item's filter from a component's value (and skipped while empty), a Viewer's definition
+     refused, a definition outside Development refused, a missing page or item.
+   - **Checked in Chrome** on a page with two items (`products`, sorted by name; `searchedProducts`,
+     filtered by a search box): a card and two tables in the app, every read naming the page and
+     the item; typing in the search box filters only the second table; the canvas sends the
+     unsaved items; the page's Data section, the Outline, editing an item from a table's Data field,
+     New data item and undo, and deleting a read item refused. No console errors.
+2. **Containers and panels as scopes:** what each component can see, warnings when it moves out of
+   reach, and "New data item…".
+   *Built 2026-11-08, waiting for review:*
+   - **The page file:** a component's `data` list. Only containers and panels (the types with
+     slots) hold data items; another type with some is an error.
+   - **What a component can read** (`PageRules.Scopes`, and `visibleItems` in the Studio): its
+     containers' and panels' items (its own too), nearest first, then the page's.
+   - **Checks on save:**
+     - an item inside can't take the name of one it can read outside it, and two side by side may
+       share a name;
+     - names stay apart from the components' names, and ids are unique on the page;
+     - at most 50 items on a page, its containers' included;
+     - a component reading an item it can't reach is told where the item is ("cheapLocal isn't
+       available here: it's in cheapBox's data, which only the components inside cheapBox can
+       read").
+   - **Reading by name:** the request also names the component (`component`). The server finds the
+     item where that component can read it, so two containers' `local` items are told apart. It
+     also checks that the component reads that item. Without a component, it reads only the
+     page's items.
+   - **In the builder:**
+     - a selected container or panel has its own Data section;
+     - the Outline lists a container's items inside it;
+     - a component's Data field lists the items it can read, each saying where it is;
+     - "New data item…" offers each place the item can go (In cheapBox, On the page);
+     - renaming, deleting and "used by" work out readers by where they can read from.
+   - **Moving out of reach:** dropping a component (or a container holding some) where it can't
+     read its item asks to move the item up to the nearest container or panel (or the page) that
+     holds both. It says so when a name there is already taken. Duplicating a container gives its
+     items new ids.
+   - **Tests:** `PageRulesTests` (reading inside and not outside, inner names, siblings sharing a
+     name, a text holding none, what each component reads); `PageDataTests` (two containers' own
+     `local` items read through their tables, a component that doesn't read the item, a missing
+     component). Core 126.
+   - **Checked in Chrome:**
+     - a page item read by a table, and a container's item (`cheapLocal`, under 10) read by the
+       table inside it, in the app, each read naming its component;
+     - the container's Data section, the Outline, the inner table's choices and its two places for
+       a new item;
+     - dragging the inner table out onto the canvas, which offered to move `cheapLocal` to the
+       page and did.
+
+     There were no console errors.
+3. **Filters from the page:** values from components; refresh, events and what others can read.
+   (Variables and address values join in part 2.)
+   *Built 2026-11-08, waiting for review* (filters taking a component's value came with step 1):
+   - **A data item's events and methods** (`ComponentCatalog.DataItemType`, in the catalog as
+     `dataItem`):
+     - `load` reports that every component reading it has its rows (and its total, when asked
+       for); `error` reports that one couldn't load them.
+     - `refresh` makes every component reading it load again, keeping its page.
+     - Handlers on an item (`DataItem.Events`) are checked as a component's are.
+     - A handler can call a component, or a data item its component can read (an item's own
+       handlers, what its owner can read).
+   - **No `setFilter` on data items** (a change from the plan). Changing an item's filters from
+     the browser would let anyone widen what the server gives out. A component's own filter
+     keeps its `setFilter`.
+   - **What others can read** (`itemState`, for part 2's expressions): `loading` (a component
+     reading it is loading), `error` (the last load's) and `total` (how many rows its filters give).
+     - Readers tell the runtime when they start and finish (`reading`).
+     - The total is worked out only when something listens: an item with handlers now, expressions
+       in part 2. It's one Count read through the page (a container's item through its container),
+       when the page opens, on refresh, and when its filters' values change. A total it can't
+       have (a query that groups its rows) is left null rather than an error.
+   - **After a save:** an Editable table's save refreshes every item on the same Project Database
+     model, so the page's other tables, charts and cards show the change. The table that saved
+     loads twice (once itself, once for its item), which is harmless and can be trimmed later.
+   - **The builder:** renaming an item updates the handlers that call it. Its editor lists its
+     events and methods.
+   - **Tests:**
+     - `PageRulesTests`: a handler calling `orderData.refresh`; an item inside a panel called from
+       the panel, and not from outside; an item's own `load` handler; `dataItem`'s events and
+       methods. Core 126.
+     - `PageDataTests`: a container's item counted through its container.
+   - **Checked in Chrome** (in the app):
+     - an item's `load` handler showing a note;
+     - a Refresh button calling `products.refresh`: its table reloaded and stayed on page 2, and
+       the total was counted again;
+     - an Editable table on another item of Product saving a price through the running app: the
+       products table reloaded and showed the new price.
+
+     There were no console errors.
+
+##### 2. Events and state (the Page Builder's phase 2)
+
+Phase 1 saves handlers, but has no editor for them and one action.
+
+**The handler editor** (Interaction > Event handlers, as Retool's): add a handler, choose its event,
+its action and the action's settings; reorder; turn one off. A handler can also have:
+- **Only when:** a condition (an expression).
+- **Debounce** (ms), for an input's `change`.
+- **Then, and if it fails:** handlers to run after an action that can fail (a save, a refresh),
+  so "save, then show a notification and close the panel" is three handlers.
+
+**Actions:**
+- **Control component:** call one of its methods, as today: show a panel, set a value, refresh a
+  table, submit a form.
+- **Refresh data:** a data item.
+- **Set variable:** a page variable, to a value or an expression.
+- **Go to:** a page of the app (with values for its address), or a URL, here or in a new tab.
+- **Show notification** (the toast, part 3).
+- **Confirm:** asks first (a title, a message, and OK and Cancel labels). The handlers after it run
+  only on OK.
+- **Copy to clipboard**, and **Download** (a table's CSV, a file).
+- **Run script** (part 6).
+
+**State:**
+- **Page variables:** a name and a starting value (text, number, yes/no, list or object), set by
+  actions and read by expressions. A container can have its own, seen as its data is (a module's
+  state).
+- **The page's address:** a page declares its address values (name, type, default:
+  `?ticket=42`), read as `page.params.ticket` and set by Go to. A link to the page is checked
+  against them.
+- **Each component's values,** declared by its type (`ticketsTable.selectedRow`, `nameInput.value`,
+  `wizard.step`) as its events and methods are: a `state` list (name, type, description) in the
+  catalog, so the editor can offer them.
+- **`user`** (name, email, groups) and **`app`** (environment, light or dark).
+
+**Expressions (`{{ }}`).** A property marked bindable in the catalog can hold text with `{{ }}`:
+`Hello {{ user.name }}`, `{{ ticketsTable.selectedRow.Status }}`, `{{ orders.total > 0 }}`.
+- **Not JavaScript:** a small language Gears reads and works out itself: names and properties,
+  `[ ]`, arithmetic, comparisons, `&&`, `||`, `!`, `? :`, text and numbers, and a few functions
+  (`format`, `date`, `count`, `sum`, `join`, `lower`, `upper`). Since it knows only the page's state,
+  nothing in it can reach the browser (`window`, `fetch`, cookies).
+- **Live:** an expression is worked out again when what it reads changes.
+- **Checked on save:** it reads, and every name exists where it's used. The editor completes names
+  and shows the current value under the field, as Retool's does.
+- **Safe:** an expression's value is text, escaped where it's shown. In the HTML component it's
+  escaped, then the HTML is cleaned (part 3).
+- **One reader** (`pages/expressions.ts`) for the builder and the app, and a checker in C# for
+  saves.
+
+**Events each component gets.** Most are declared already (inputs, tables, charts, cards, image
+grids, PDF viewers, panels and containers). Phase 2 fills the gaps, so that:
+- everything that can be hidden has `show` and `hide` methods, and Hidden is bindable;
+- inputs report `change`, `focus` and `blur`; a Text input also `submit`;
+- buttons and links report `click` (a group or split button names which);
+- what reads data reports `load` and `error`;
+- containers report `expand`, `collapse`, `stepChange` or `tabChange`;
+- forms report `submit`, `success`, `error`, `reset` and `change` (part 5);
+- the page reports `load`, and `paramsChange` when its address values change.
+
+A list of every type's events, methods and values is generated from the catalog, as a page in the
+Studio's docs, rather than kept by hand here.
+
+**Steps:**
+1. **State and actions:** the catalog's `state`; page variables and address values; the actions in
+   the runtime.
+   *Built 2026-11-08, waiting for review:*
+   - **What others can read** (`ComponentType.State`, from `ComponentCatalog.StateOf`):
+     - an input's `value`;
+     - a table's `selectedRow`, `selectedRows`, `page`, `total` and `rows`;
+     - a chart's `selectedPoint` and `data`;
+     - a card's `value` (and a trend card's `compareValue` and `trend`);
+     - an image grid's `selectedImage`, `page` and `total`, and a PDF viewer's `page` and `pages`;
+     - a collapsible container's `collapsed`, a stepped container's `step`, a tabbed container's
+       `tab`;
+     - a data item's `loading`, `error` and `total`;
+     - the page's `params`;
+     - and `hidden`, for whatever can be hidden.
+
+     Each has a type (text, number, boolean, date, list or object) and a description. The runtime
+     reads them by name (`stateOf`, for step 3's expressions).
+   - **Page variables** (`PageDocument.Variables`): a name (shared with components and data
+     items), a type (text, number, yes/no, list, object) and a starting value that fits it. There
+     are at most 50, and values are at most 10,000 characters as JSON. The page's inspector has a
+     Variables section; a variable that handlers set can't be deleted, and renaming one updates
+     them. **Containers' own variables wait for modules** (part 5), where they're a module's state.
+   - **Address values** (`PageDocument.Params`): a name, a type (text, number, yes/no, date) and a
+     default; at most 20. They're read typed as `page.params`, and the page reports `paramsChange`
+     when they change while it's open. The inspector has an Address values section.
+   - **The actions** (`ComponentCatalog.ActionTypes`, in the catalog with their values):
+     - **Control component;**
+     - **Refresh data** (a data item the handler can read);
+     - **Set variable** (its value checked against the variable's type);
+     - **Go to:** a page, with values for its address, or a URL that's https or a path on the
+       app, here or in a new tab. On save it's checked against the other pages: the page exists,
+       and takes those values (`PageRules.CheckLinks`);
+     - **Show notification:** a title and message, neutral, success, warning or error, for 3, 5 or
+       10 seconds or until closed (the custom look comes with the Toast in part 3);
+     - **Confirm:** a title, a message, and OK and Cancel labels. The handlers after it wait for
+       the answer, and stop on Cancel;
+     - **Copy to clipboard;**
+     - **Download:** a file kept with the page, in File Storage, or at a URL, with a file name.
+
+     An action's values are checked as a method's are: what it needs and doesn't take, its target
+     or none, and no method.
+   - **The runtime:** an event's handlers run in order, each waiting for the one before (Confirm's
+     answer). The Confirm dialog is Gears UI's modal, in the Studio's theme for now, as the
+     notifications are.
+   - **Tests:** `PageRulesTests.Variables_address_values_and_actions_are_checked` (variables'
+     names, types and values; address values; each action, a `javascript:` and a `//` URL refused;
+     Go to's links) and `Components_declare_what_others_can_read`. Core 128. `PageDataTests`: a
+     save refused for an address value Catalog doesn't take.
+   - **Checked in Chrome** (in the app):
+     - a success notification;
+     - Confirm's Cancel (the next handler didn't run), then OK (it did);
+     - TK-42 copied to the clipboard;
+     - Refresh data reloading the table;
+     - Handbook.pdf downloaded under its name;
+     - Go to the same page with `?ticket=7`, which reported `paramsChange`;
+     - the builder's Variables and Address values sections.
+
+     There were no console errors (one fixed on the way: `structuredClone` can't copy Vue's
+     reactive values, so variables are copied as JSON).
+2. **The handler editor,** with Only when, Debounce, and Then and if it fails.
+   *Built 2026-11-09, waiting for review:*
+   - **The editor** (`HandlerList.vue`, `HandlerEditor.vue`): the inspector's Event handlers
+     section, for a component or the page, and a data item's editor for its own. Each handler is a
+     line (its event and what it does, with marks for Only when, Debounce and the handlers after
+     it). A switch turns it off, and a menu moves it up or down, copies or deletes it. Opened, it
+     has:
+     - its event, and a footer button for a panel's;
+     - its action, and what the action needs: a component or data item (grouped) and its method
+       (a step or tab chosen from the container's), a data item, or a variable;
+     - Set variable's value, by the variable's type (lists and objects as JSON);
+     - Go to: a page, chosen from the project's, with a field for each address value it takes, or a
+       URL; and a new tab;
+     - the notification's look and how long it stays, Confirm's labels, Download's file (any
+       file, not only a PDF).
+   - **Off** (`disabled`): kept, but it doesn't run.
+   - **Only when** (`when`): **until expressions, it reads one value**, `{{ name.path }}` or
+     `{{ !name.path }}`, and holds when that's set (not empty, 0, false or null). The name is
+     checked: a component, a data item the handler can read, a variable, or `page`. Step 3's
+     expressions take over the same field.
+   - **Debounce** (`debounce`, 0 to 10,000 ms), on an event's handler: it waits for quiet and runs
+     once, apart from the handlers around it.
+   - **Then and If it fails** (`onSuccess`, `onFailure`): handlers after an action, with no event
+     of their own, at most 2 deep, and at most 100 handlers in all on a component. Only actions that
+     can fail have If it fails (`ActionDefinition.CanFail`): Control component (a save, a refresh, a
+     check), Refresh data (when a reader fails), Copy to clipboard, and Confirm (Then on OK, If it
+     fails on Cancel; Cancel still stops the handlers after it).
+   - **The runtime:** a refresh waits for the item's readers to finish; `validate` fails when the
+     value has a problem, and an Editable table's `save` when the save does. Renaming a component,
+     data item or variable, and deleting a component, follow handlers at every depth (data items'
+     handlers too, now).
+   - **Tests:** `PageRulesTests.Handlers_can_be_off_wait_ask_first_and_follow_an_action`. Core 129;
+     server page tests 3.
+   - **Checked in Chrome** (in the app):
+     - Refresh data's Then;
+     - `validate`'s If it fails, then its Then once a name was typed;
+     - a handler that's off didn't run, and the one after it did;
+     - Only when and its opposite;
+     - typing three letters gave one debounced notification, after the quiet;
+     - Confirm's No ran If it fails and stopped the next handler, and Yes ran Then and the next.
+
+     In the builder, a new handler made in the editor (Go to Ticket with `?ticket=42`, only when
+     the name has a value) saved with no issues. There were no console errors.
+3. **Expressions:** the reader and checker, the editor with completion and the current value, and
+   bindable properties taking them.
+   *Built 2026-11-09, waiting for review:*
+   - **The language:** names and their values (`.name`, `[ ]`), text in `'` or `"`, numbers, `true`,
+     `false`, `null`, lists (`[1, 2]`), `+ - * / %`, comparisons (`==` and `===` alike; a number and
+     its text are equal), `&&`, `||`, `??`, `!`, `? :`, and the functions `format`, `date`, `count`,
+     `sum`, `join`, `lower`, `upper` and `round`.
+     - **Safe by construction:** only own values of plain objects and lists are read (no
+       prototypes, `constructor` or functions), and only Gears' functions can be called, by name.
+       `=`, `{ }`, `;` and backticks don't read ("it isn't JavaScript").
+     - Dividing by 0 gives null; a name that isn't there gives null in the app (the save catches
+       it).
+   - **What it reads:** components' values (their `state`), the data items the place can read,
+     variables, `page.params`, `user` (`name`, `email`) and `app` (`environment`, `theme`).
+     `user.groups` waits for app users' groups.
+   - **Where it goes:**
+     - Bindable properties. Text and Markdown mix them with text (`Save {{ nameInput.value }}`);
+       the other kinds (yes/no, numbers, dates, tags) take one expression, converted to the kind
+       (a yes/no is whether the value is set).
+     - A handler's Only when (one expression, replacing step 2's single value).
+     - A handler's values: text, Set variable's value (one expression for a variable that isn't
+       text), Go to's URL and address values, method values. A page, a look, a duration, a new tab
+       and a file are as they are.
+   - **The reader** (`pages/expressions.ts`), one for the builder and the app; it keeps what it has
+     read. **The checker** (`PageExpressions.cs`) runs on save: every expression reads, every name
+     is there (a container's data item outside the container is "not available here"), the first
+     value read of a component or data item is one it has (`ordersTable has no value selected. It
+     has …`), page.params' names are the page's address values, functions take their number of
+     values. A property that isn't bindable takes none.
+   - **Live in the app:** a bound property is worked out when it's read, so it follows what it reads.
+     One that reads itself, or fails, has its default (reported once in the console).
+   - **The editor** (`ExpressionInput.vue`):
+     - typing `{{` closes it;
+     - inside, names are completed: components (with their type), data items, variables, page,
+       user, app and the functions, then a name's values (a table's `selectedRow` gives its data
+       item's fields);
+     - the current value shows under it with its type, or what's wrong.
+
+     Bindable text fields are expression fields. The other kinds have an fx switch. A field holding
+     an expression takes the inspector's full width.
+   - **The canvas** shows expressions worked out with the page as it opens (inputs' and variables'
+     starting values, address values' defaults, data items not loaded).
+   - **Renaming** a component, data item or variable renames it in expressions, where it's read as
+     a name.
+   - **Tests:**
+     - `PageRulesTests.Expressions_read_and_name_what_is_there` (what reads, what doesn't, names and
+       their values, one expression, bindable properties, handlers' values);
+     - the handler test's Only when cases updated;
+     - Core 130, server page tests 3;
+     - the Studio's reader checked in Node (30 cases, renaming).
+   - **Checked in Chrome** (in the app):
+     - live text as a name was typed;
+     - a bound Disabled and Hidden;
+     - a notification's title and message;
+     - Set variable to `lower(…)`;
+     - Only when on `count(…) > 3`;
+     - Go to with `?ticket=5` from `count(…)`.
+
+     In the builder:
+     - the canvas's values;
+     - completion of a variable, a component and its values;
+     - the current value under fields;
+     - renaming nameInput to fullName, which renamed it in four expressions and saved with no issues.
+
+     A save with a bad expression was refused with the three problems. There were no console
+     errors.
+
+##### 3. More components
+
+**Buttons** (the Buttons group, beside Button):
+- **Button group:** joined buttons (Tabler's `btn-group`), each with a label, icon, tooltip and
+  Disabled; the style, color and size, across or down, and full width. `click` names the button,
+  as a footer button does. (Segment control already covers choosing one of several.)
+- **Split button:** a main action and a menu of others (Tabler's split dropdown): the main label
+  and icon, and the menu's items (a label, icon, Disabled, a danger color, dividers). Events
+  `click` and `itemClick` (naming the item).
+- **Link:** text that goes somewhere: a page of the app (with values for its address), a URL (in a
+  new tab or not), or nowhere, running its `click` handlers. Shown as text or as a button, with an
+  icon before or after, and underlined on hover or always.
+- **Menu button** (*suggested*): a button that only opens a menu, for a row of actions.
+- **Gears UI** gains `TButtonGroup` and `TSplitButton` (`TDropdown` exists).
+
+**Time inputs** (Date Inputs):
+- **Time:** a time of day, typed (masked, with AM or PM in 12 hours) or picked from a list at its
+  step (1, 5, 15, 30 or 60 minutes); 12 or 24 hours, seconds or not, the earliest and latest, and
+  Required. Kept as `HH:mm` (or `HH:mm:ss`), however it's shown.
+- **Date and time:** the Single date's calendar with the Time input, **always kept in UTC** (ISO
+  8601 with `Z`), and shown and typed in the user's time zone. Some databases keep only UTC
+  anyway (MongoDB's dates). A form saving it to a model's date-and-time field sends UTC.
+- **Gears UI** gains `TTimeInput` (on IMask, already installed; no other library). A Time property
+  kind holds defaults and limits.
+
+**Toast notification:**
+- **Shown by an action:** Show notification, from any handler: a title and a message (both can be
+  expressions), its look, and how long it stays.
+- **Looks:** four presets with their own icon and color: **Neutral, Success, Warning and Error**
+  (Gears UI has neutral, success and failed; Warning is added). Or **Custom:** an icon (the icon
+  picker), a color (the theme's, or any), the title and the message.
+- **How long:** 3, 5 or 10 seconds, or until it's closed. It always has a close button.
+- **Where:** a corner, or the middle at the top or bottom, set once for the page.
+- **A Toast component too,** in Frames: the same settings kept under a name, so
+  several handlers show the same one (`savedToast.show()`, or `show({ message })` with other
+  text). Events `show`, `hide` and `click`.
+- **Gears UI's** `TToaster` and `useToast` show the app's toasts already (and `duration: 0` keeps
+  one open). They gain a position, a custom color and the Warning preset.
+
+**HTML:**
+- HTML and CSS, in two code editors, with `{{ }}` values in the HTML.
+- **Cleaned before it's drawn,** with DOMPurify (Apache-2.0 or MPL): no scripts, no `on…`
+  attributes, no `javascript:` links, no forms, iframes, objects or embeds; images and links only
+  https or the app's own. It's checked on save too, so a page doesn't keep what would be dropped.
+- **Its CSS stays inside it:** it's drawn in a shadow root, so its styles can't change the rest of
+  the page. The theme reaches it through its CSS variables (`--tblr-*`).
+- Links in it to the app's pages open in the app.
+- **`click`,** with the clicked element's `data-action` (`<button data-action="approve">`), so a
+  button in it can run the page's handlers.
+- Scripts come with part 6, as a custom component in its own sandbox, not here.
+
+**Iframe:**
+- An https address (or a path in the app) and a title (for screen readers), filling its place.
+- **Sandboxed:** scripts allowed; forms, popups, downloads and same origin each a switch, off.
+  Scripts with same origin let a page from the app's own address leave the sandbox, so the
+  inspector warns about that.
+- Full screen, camera, microphone and clipboard, each a switch (the `allow` attribute).
+- No referrer by default.
+- **Many sites refuse to be framed** (`X-Frame-Options`, `frame-ancestors`), and the browser then
+  shows nothing; the builder says so when the address never loads.
+- Event `load`; methods `reload` and `setUrl`. Messages to and from the framed page (`postMessage`)
+  come with part 6.
+- **Allowed domains** (an option in the project's Settings, off by default): when it's on, an
+  iframe's address must be on the list, checked on save, for teams that want to stop pages
+  framing any site.
+
+**Steps:**
+1. **Gears UI 0.6.0:** `TButtonGroup`, `TSplitButton`, `TTimeInput`, and the toaster's position and
+   color, with their preview pages (published by you before step 2).
+   *Built 2026-11-09, waiting for review and publishing:*
+   - **`TButtonGroup`** (Elements): `items` (a label and/or icon, a tooltip, Disabled, its own color,
+     a `value`); the group's color, style and size; `vertical`; `block`. `click` reports the item and
+     its index. Tooltips are Tabler's, on the buttons themselves, so the joined edges stay.
+   - **`TSplitButton`** (Overlays): the main label and icon, and TDropdown's items (groups split by
+     dividers, icons, Disabled, a color such as error, `onSelect`, `to`, `href`); `disabled`,
+     `menuDisabled`, `loading`, `block`. Events `click` (the main action) and `select` (the item).
+     TDropdown and it share their menu's items (`internal/DropdownItems.vue`).
+   - **`TTimeInput`** (Plugins, on IMask's ranges and AM/PM): typed or picked from a list at `step`
+     minutes (none for typing only); `hour12`, `seconds`, `min`, `max` (the list keeps within them;
+     a typed time outside shows invalid). The model is always 24-hour `HH:mm` (`HH:mm:ss`); a
+     half-typed time goes back to the one it holds when the field is left.
+   - **Toasts:**
+     - `accent`: any CSS color for the icon and the edge (the custom look);
+     - `position`: a corner, or the middle of the top or bottom, per toast or as TToaster's
+       `position` for all;
+     - `onClick` makes one clickable, and `onClose` runs however it closes;
+     - `clear()` closes them all.
+
+     Warning was there already (`color: 'warning'`); the preview shows the four presets.
+   - **Preview pages:** Button group, Split button, Time input, and Toast's presets, custom look
+     and positions. Version 0.6.0; the README's tables list them.
+   - **Checked in Chrome** (the preview site):
+     - the button group's clicks and a tooltip;
+     - the split button's main action, its menu (off and danger items) and an item chosen;
+     - times typed in 24 and 12 hours (`1745` → 17:45, `0230p` → 02:30 PM → 14:30), picked from
+       the list, limited to 08:00–18:00, and 07:00 AM shown invalid;
+     - toasts' warning and custom looks, `onClose`, `onClick`, and three positions at once;
+     - TDropdown unchanged.
+
+     There were no console errors.
+2. **Buttons:** Button group, Split button, Link.
+   *Built 2026-11-09, waiting for review* (the Studio is on Gears UI 0.6.0):
+   - **Button group** (`buttonGroup`): its buttons (the ButtonItems kind: an id, a label and/or an
+     icon, a tooltip, off), Disabled (bindable: all of them), style, color, size, across or down,
+     and full width. `click` names the button.
+   - **Split button** (`splitButton`): the label (bindable) and icon, and the menu (the MenuItems
+     kind: an id, a label, an icon, off, the danger color, and lines between items); Disabled,
+     style, color, full width. Events `click` and `itemClick` (naming the item); methods `click`,
+     `show`, `hide`.
+   - **Link** (`link`):
+     - its text (bindable);
+     - where it goes (the Link kind): nowhere, a page of the app with a field for each address
+       value it takes, or a URL (https or a path on the app); here or in a new tab. The URL and
+       address values take expressions;
+     - an icon before or after;
+     - shown as text (underlined on hover or always) or a button, its color, style and alignment;
+     - Disabled.
+
+     It's an `<a>` with its address, so a new tab, or a click with Ctrl, ⌘ or Shift, is the
+     browser's (its click handlers run beside it). Otherwise its click handlers run and finish,
+     then it goes. A URL that isn't https or a path on the app (after its expressions) goes
+     nowhere. On save its page is checked against the other pages, as Go to's is.
+   - **An event from part of a component:** the event's `source` is now the list property its
+     parts are in (`footerButtons`, `buttons`, `items`, was `button`). The handler editor names the
+     part: a footer button, a button, a menu item. A menu's lines can't be named.
+   - The runtime's `fire` is done when its handlers are, and an Editable table's `save` method now
+     reports a failed save to If it fails (it was dropped on the way).
+   - **Tests:** `PageRulesTests.Button_groups_split_buttons_and_links_are_checked`; Core 131; server
+     page tests 3 (the type list).
+   - **Checked in Chrome** (in the app):
+     - the group's Approve and Reject handlers (Hold, with none, did nothing);
+     - the split button's main click, its menu (a line, Discard in the danger color) and Discard's
+       item click;
+     - Help's https address in a new tab (`noopener noreferrer`);
+     - a link going nowhere ran its handler and stayed;
+     - `Ticket {{ count(nameInput.value) }}` read "Ticket 3", went to `Ticket?ticket=3` after its
+       handler's notification;
+     - a `javascript:` URL from an expression had no address.
+
+     In the builder:
+     - the canvas;
+     - the buttons and menu editors (adding a button);
+     - the handler editor's Button choice;
+     - the Link editor with Ticket's `?ticket=` field.
+
+     A save naming a button that isn't there was refused. There were no console errors.
+3. **Time** and **Date and time** inputs.
+   *Built 2026-11-09, waiting for review:*
+   - **Time** (`timeInput`, Date Inputs, 3 × 9):
+     - the default time (the new Time kind: `HH:mm` or `HH:mm:ss`, 24-hour, bindable);
+     - Hours: Auto (the browser's way), 24-hour or 12-hour; Seconds;
+     - the list of times (none, or every 1, 5, 15, 30 or 60 minutes);
+     - Earliest and Latest, Required, and the usual label, placeholder, help, Disabled, hidden and margin.
+
+     Typed (masked, AM or PM in 12 hours) or picked from the clock button's list, which runs from
+     the earliest to the latest. It's kept as `HH:mm` (or with seconds) however it shows. A time
+     outside them reads "17:00 or earlier." once it's checked. Set value takes `9:30` and keeps
+     `09:30`.
+   - **Date and time** (`dateTimeInput`, 6 × 9): the Single date's calendar beside the Time input.
+     - **Kept in UTC:** `YYYY-MM-DDTHH:mm:ssZ` (the new DateTime kind), and shown and typed in the
+       user's time zone (named in its tooltip).
+     - **Settings:** the date's format, week start and week numbers; the Time's hours, seconds and
+       list; and Earliest and Latest (moments in UTC). The calendar stops at their days, and the
+       time list at their times on those days. There's no inline calendar.
+     - **Without a time, or a date:** a date with no time is its midnight, and a time waits for its
+       date.
+     - **Set value** (and a bound default) takes anything a date reads, such as `2026-12-25 10:00`
+       (the user's time), and keeps it in UTC.
+   - In the inspector, a Time property is the Time input; a DateTime property is the date and time
+     (in the builder's time zone, full width), with its UTC value under it.
+   - `date(value, style)` now also reads a time alone (`date(start.value, "time")`: 9:30 AM).
+   - **Tests:** `PageRulesTests.Times_and_dates_and_times_are_checked`; Core 132; the server's type
+     list.
+   - **Checked in Chrome** (the app in New York's time zone):
+     - **The time:** the default 09:30; the list (19 times from 08:00 to 17:00, 09:30 marked);
+       picking 10:00; typing 18:45 read "17:00 or earlier." once left.
+     - **12 hours with seconds:** `07:30:15 PM` kept `19:30:15`.
+     - **The date and time:** `2026-11-09T14:30:00Z` showed 2026-11-09 09:30.
+       - Typing 08:15 kept `13:15:00Z`.
+       - Choosing Nov 1 (the day the clocks change, and the earliest's day) kept
+         `2026-11-01T13:15:00Z`, and its list started at 08:00.
+       - Set value with `2026-12-25 10:00` kept `2026-12-25T15:00:00Z`.
+     - **In the builder:** the canvas, and the inspector's Default and Earliest with their UTC
+       values.
+     - A save with `9:30` or a date and time without `Z` was refused. There were no console errors.
+4. **Toast:** the action and the component.
+   *Built 2026-11-10, waiting for review:*
+   - **Show notification's Custom look:** its own icon (the icon picker) and color (the theme's, or
+     #rrggbb), as Gears UI's `accent` (the icon and the edge). Only a custom notification has an
+     icon and color; they're checked on save.
+   - **Where (the page's Notifications):** a corner, or the middle of the top or bottom; bottom
+     right by default. Show notification's and the toasts' notifications show there.
+   - **Toast** (`toast`, Frames): a title and a message (both bindable), the look (a preset or
+     Custom's icon and color), and how long it stays (3, 5 or 10 seconds, or until closed).
+     - **Methods:** `show` (with an optional title or message instead of its own; showing it again
+       replaces it) and `hide`.
+     - **Events:** `show`; `hide`, however it closes; and `click` (a click handler makes it
+       clickable).
+     - **State:** `open`, for expressions.
+     - **In the builder:** among the frames. While it's selected, the canvas shows it where the
+       page's notifications go.
+   - **Tests:** `PageRulesTests.Toasts_and_notifications_are_checked`; Core 133; the server's type
+     list.
+   - **Checked in Chrome** (the page's notifications at the top middle):
+     - `savedToast.show()` showed "Saved Ada" (its title's expression) with its rocket icon and
+       #ae3ec9 edge, and `open` was true;
+     - `show({ message })` replaced it with "3 letters", without a hide;
+     - clicking it ran its click handler;
+     - `hide()`, and its close button, each ran its hide handler, and `open` went back to false;
+     - Show notification's Custom look (a star, Success's color);
+     - the builder's preview at the top middle, the Toast's inspector, and the handler editor's Icon
+       and Color for Custom;
+     - a save with an icon on a Success notification, or a toast staying 7 seconds, was refused.
+
+     There were no console errors.
+5. **HTML** and **Iframe**.
+   *Built 2026-11-10, waiting for review* (Gears UI 0.6.1 to publish, below):
+   - **HTML** (`html`, Presentation, 6 × 12): its HTML (the new Html kind, with `{{ }}` values) and
+     CSS (the Css kind), each in a code editor in the inspector; Scroll; hidden and margin.
+     - **Values go in escaped:** `{{ nameInput.value }}` holding `<img onerror=…>` shows as text.
+     - **Cleaned before it's drawn** (DOMPurify 3.4.15, now a direct dependency):
+       - no `<script>`, `<style>`, forms and their fields, frames, objects or embeds;
+       - no `on…` attributes;
+       - addresses are https, a path on the app, `#…` or `mailto:` (no `javascript:` or `data:`,
+         even from an expression);
+       - its CSS loses `@import`, scripts and other `url()`s.
+     - **Checked on save** (`PageRules.HtmlProblem`, `CssProblem`), so a page doesn't keep what
+       would be dropped. An address from an expression is checked when it's drawn.
+     - **A shadow root keeps its CSS inside it.** The page's own style sheets are copied in once (so
+       Tabler's classes work), with Tabler's `:host` defaults turned off so the app's theme (its
+       colors, light or dark) carries through.
+     - **Links:** a link to a path on the app opens in the app (Go to's URLs too now); others are the
+       browser's.
+     - **`click`:** a handler can name the `data-action` it listens to (any name), or none for every
+       click (`source` is `data-action`).
+   - **Iframe** (`iframe`, Presentation, 6 × 30):
+     - its address (https or a path on the app, bindable) and title (for screen readers);
+     - sandboxed with scripts: forms, popups, downloads and same origin each a switch, off;
+     - full screen, camera, microphone and clipboard (the `allow` attribute);
+     - the referrer: none (the default), the app's site, or the browser's default;
+     - a border.
+
+     Event `load`; methods `reload` and `setUrl`, with show and hide. The inspector warns when same
+     origin is on with an address on the app's own site (or one from an expression). In the builder,
+     an address that hasn't loaded in 10 seconds says many sites refuse to be framed.
+   - **Allowed sites for iframes** (Settings › Options, Owners; `FrameDomains` in
+     `.gears/application.json`, promoted with the project's files; off by default):
+     - when it's on, a page's iframes show only those domains or the sites under them, or paths on
+       the app;
+     - a page breaking it is refused on save, and so is turning it on while a page breaks it;
+     - an iframe's site can't come from an expression then.
+   - **Gears UI 0.6.1** (to publish): Monaco's CSS, HTML and TypeScript language services get their
+     own workers. The editor's worker can't answer them, so an HTML or CSS editor threw "Missing
+     requestHandler" errors. With 0.6.0 the editors work, but those errors show in the console until
+     the Studio is on 0.6.1.
+   - **Tests:** `PageRulesTests.Html_and_iframes_are_checked`; Core 134; the server's type list.
+   - **Checked in Chrome** (the HTML and editors with the local Gears UI 0.6.1):
+     - **The HTML:**
+       - its CSS colored its heading but not the page's;
+       - Tabler's `btn-primary` worked inside, in the dark theme;
+       - a name holding `<img src=x onerror=…>` showed as text, with no image;
+       - `javascript:alert(1)` from an expression left the link without an address;
+       - Approve ran its handler and the any-click handler, and Other only the any-click one;
+       - its link to the Toasts page opened in the app.
+     - **The iframe:**
+       - the attributes `sandbox="allow-scripts allow-forms"`, `allow="fullscreen; clipboard-write"`
+         and `referrerpolicy=no-referrer`;
+       - `load` fired, and again after `reload()` and `setUrl()`.
+     - **Allowed sites:** saving a page with an evil.io iframe was refused, and www.example.com was
+       saved. The settings page showed the switch and the sites.
+     - **In the builder:** the canvas, the two code editors, and the same-origin warning.
+
+     The only console errors came from the framed app page, which can't load its scripts in the
+     sandbox without same origin (as expected).
+
+##### 4. Repeating sections: List view and Grid view
+
+Two components in the Containers group, sharing their workings:
+- **Their data:** a data item they can see.
+- **Their template:** the first section is built freely, as a container's body (a grid or a
+  stack), from any components. The builder shows it with the first row's values, and a few more
+  repetitions faded below so the spacing shows.
+- **Each repetition has its row:** `item` (the row) and `index`, read by its components'
+  expressions (`{{ item.Subject }}`). Bindable properties also get a "From the row" choice, so a
+  field can be picked without typing.
+- **List view:** one under another, with dividers or gaps, and the selected one shaded.
+- **Grid view:** cards in 1 to 6 columns, or as many as fit at a width; fewer on a phone.
+- **Narrowing the list:**
+  - its own filter, ANDed with the data item's, its values from the page;
+  - a search box (the data's text fields, on the server);
+  - filters for the app's user: fields chosen in the inspector, shown as a bar of choices above;
+  - sort choices.
+- **Paging:** pages, Load more, or loading as it scrolls; rows per page; an empty state.
+- **Handlers inside a repetition know its row:** a button's `click` in the third card has the third
+  row as `item`, so "Open" can show a side panel with it.
+- **Events:** `itemClick`, `load`, `error`, `pageChange`, `search`. **Methods:** `refresh`,
+  `setPage`, `selectItem`, `setSearch`, `clearFilters`. **Values:** `selectedItem`, `items`, `page`,
+  `total`.
+- **For showing, not editing:** a repetition holds components that show data, and buttons and
+  links. Inputs aren't allowed in the template (checked on save). A row is changed through a form:
+  a button in the repetition opens a panel with a Form (part 5) loaded with `item.Id`. Lists
+  inside lists come later.
+
+**Steps:**
+1. **List view:** the template, the repetitions and their row, paging and search.
+   *Built 2026-11-10, waiting for review:*
+   - **List view** (`listView`, Containers, 6 × 48):
+     - its data (a data item; rows per page is a page);
+     - a header and title, a border, Expand to fit, hidden;
+     - between rows (a line, a gap or nothing) and row padding;
+     - Select on click; Search (with its placeholder); the empty state.
+
+     Its template is its body (a grid or a stack, as a container's).
+   - **Each repetition has its row.** It draws copies of the template's components (and what's
+     inside them) carrying the row (`pages/rows.ts`). To the runtime they're those components (their
+     ids, properties and handlers), and expressions read `item` and `index` from them. So a button's
+     click in the third row has the third row as `item`. The list's own handlers have the clicked row
+     too (`itemClick`).
+   - **Search** is a filter over the rows' text fields (Contains, any of them), with the data's own,
+     run on the server. Pages use the pager. The selected row is shaded. A click on a button or
+     link in a row is the button's (it selects the row, without itemClick).
+   - **Events:** `itemClick`, `load`, `error`, `pageChange`, `search`. **Methods:** `refresh`,
+     `setPage`, `selectItem`, `clearSelection`, `setSearch`, `clearFilters` (Clear search), show
+     and hide. **Values:** `selectedItem`, `items`, `page`, `total`.
+   - **Checked on save:**
+     - `item` and `index` only in a list's template and its own handlers (`ExpressionScope.Row`), and
+       they're kept names;
+     - no inputs in a template (a row is changed through a form);
+     - no lists inside lists yet.
+   - **In the builder:**
+     - the template is marked "Template · row 1" and shows the data's first row (from
+       Development);
+     - the next two rows are faded below it;
+     - completion offers `item` and `index`, and `item.` the data item's fields.
+   - **Tests:** `PageRulesTests.List_views_show_their_rows_through_a_template`; Core 135; the
+     server's type list.
+   - **Checked in Chrome** (60 products, 10 a page):
+     - each row's text read its `item` and `index`;
+     - clicking the third row selected it, and its itemClick set a variable to "Product 03 at 2";
+     - the first row's button notified "Open Product 01";
+     - `setPage(2)` showed products 12–21, and `selectItem(1)` selected Product 13;
+     - the pager went back to page 1;
+     - searching "edited" left one row (total 1);
+     - `page`, `total`, `items` and `selectedItem` were read by an expression.
+
+     In the builder: the template with row 1, rows 2 and 3 faded, and `item.`'s fields in
+     completion. A save with an input in the template, or `item` outside one, was refused. There
+     were no console errors.
+2. **Grid view,** filters for the app's user, Load more and loading as it scrolls.
+   *Built 2026-11-10, waiting for review* (the Studio is on Gears UI 0.6.1, which brings the HTML and
+   CSS editors' workers):
+   - **Grid view** (`gridView`, Containers, 12 × 48): the List view's workings (one definition,
+     `ComponentCatalog.Repeating`, and one runtime component), as cards:
+     - 1 to 6 columns, or as many as fit at a card width (one on a phone);
+     - the gap, a card border and card padding;
+     - the selected card shaded and outlined.
+   - **Both views gain:**
+     - **Filters** (the new Fields kind): fields the app's user filters by, in a bar above.
+       - Each is a choice of that field's values: the server groups the rows (with the data's own
+         filter), the most common first, at most 100.
+       - A relation's key shows its record's name, yes/no as Yes and No, and "(none)" for rows
+         without one.
+       - The choice is ANDed with the search and the data's filter.
+     - **Sort choices:** fields the user sorts by, either way. Until they choose, it's the data's own
+       order.
+     - **Paging:**
+       - Pages (the pager);
+       - Load more (a button with how many are shown of how many);
+       - As it scrolls (more as the end comes into view, in its own scroll or the page's when it
+         expands to fit).
+
+       `setPage(n)` in the last two loads the first n pages.
+     - `clearFilters` (Clear filters) clears the search and the user's filters. `search` also
+       reports a filter's change; `pageChange` reports more loaded.
+     - **On save:** the fields chosen are checked against the data's model (`PageDataService`): "Colour
+       isn't in Product. Remove it from Filters."
+   - **In the builder:**
+     - the Filters and Sort choices pick from the data item's fields (`FieldsField`);
+     - the canvas shows the bar (search, a chip per filter, Sort) and the paging below;
+     - a Grid view's template is its first card, with the next two faded beside it.
+   - **Tests:** `PageRulesTests.List_views_show_their_rows_through_a_template` (Grid view, fields,
+     paging); Core 135; the server's type list.
+   - **Checked in Chrome** (60 products, 10 a page):
+     - the grid in 3 columns, 1 on a phone;
+     - Load more gave 20 cards (`page` 2), reporting pageChange;
+     - the Category filter offered Coffee, Mugs, Snacks, Tea and (none); Coffee left 15 rows and
+       reported search;
+     - In stock offered Yes and No;
+     - Price ↓ put the dearest coffee first;
+     - `clearFilters()` went back to 60;
+     - a list loading as it scrolls went from 10 to 20 to 30 rows.
+
+     In the builder: the cards, the bar and paging notes, and the Filters picker. A save with a field
+     that isn't in the model was refused. There were no console errors.
+
+##### 5. Forms and modules
+
+**The Form** (a container, in a new Forms group): its inputs edit one record of a model.
+- **Its data:** a data item on a model of the Project Database. A saved query and External Data
+  Sources can't be saved to, as with the Editable table.
+- **Mode:** Create, Edit, or View (read only). Edit and View load the record whose Id comes from a
+  value: a table's selected row, an address value, a variable.
+- **Fields:** each input in the form gets a **Field** setting, one of the model's properties.
+  Choosing it sets the input from the property: its kind (text, number, date, yes/no, a dataset's
+  select, a relation's select of the related model's records), label, Required, and the model's
+  rules (max length, min, max).
+- **Generate fields** fills the form's body from the model, one input per property.
+- **Saving:** through the app's API, as the Editable table, with its conflict check (`Version`). A
+  footer with Submit and Reset (or Cancel), labels changeable; or buttons call `submit`.
+- **Validation:** each input's rules and the model's. The server's errors show on their fields.
+- **Events:** `submit`, `success` (with the saved record), `error`, `reset`, `change`, `load`.
+  **Methods:** `submit`, `reset`, `clear`, `load(id)`, `setMode`, `validate`. **Values:** `values`,
+  `record`, `dirty`, `valid`, `mode`.
+- **After a save,** the data items on the model refresh (a setting, on by default).
+
+**Modules (the Module Builder):**
+- **A module** is a container's contents with its data and variables, kept as
+  `.gears/modules/<name>.json` (committed and promoted as pages are).
+- **Made from a container or panel:** its menu has Save as module. The container is replaced by a
+  **Module** component that shows it.
+- **Inputs:** a module declares its inputs (name, type, default, Required: `customerId`). Its data
+  items' filters and its components' expressions read them. On a page, the Module component's
+  inspector sets each one: fixed, a component's value or an expression.
+- **Values and events out** (*suggested*): a module can offer values (`customerSummary1.selectedOrder`)
+  and report events for the page's handlers (`orderOpened`), so it acts as one component.
+- **Names inside are its own,** read from the page as `customerSummary1.ordersTable`, so two copies
+  on a page don't clash.
+- **Changing a module changes every page it's on.** Detach copies it onto the page, no longer
+  following.
+- **The Module Builder** (App Builder › Module Builder): the Page Builder's canvas, inspector and
+  outline on a module, with its inputs, and a preview with values for them.
+- **The Modules tab** in the Page Builder (a stub today) lists the modules, to place as components
+  are.
+
+**Forms made from each model:**
+- **When a model is created,** Gears makes two modules in a Generated group of the Modules tab:
+  **`<Model> form`** (Create and Edit, every field but Id and keys, relations as selects) and
+  **`<Model> details`** (the same form in View mode). Each has a `recordId` input.
+- **While untouched, they follow the model:** a field added, removed or renamed changes them when
+  the model is saved. Once someone edits one, it's theirs: it stops following, and the Module
+  Builder lists the model's fields it lacks, with Add them.
+- **Deleting a model** deletes its untouched forms. Edited ones stay, marked ("Ticket is gone").
+- **An option** in the project's Settings, Make forms for models, on by default in projects that
+  have an Application. Turning it on makes the forms for the existing models once.
+
+**Steps:**
+1. **The Form,** with its Field settings, modes, saving and validation.
+   *Built 2026-11-10, waiting for review:*
+   - **Form** (`form`, the new Forms group, 6 × 48), a container (its body a grid or a stack):
+     - its data (a data item on a model of the Project Database, checked on save as the Editable
+       table's; the data editor hides rows per page, filter and sort for it);
+     - Mode (Create, Edit, View);
+     - Record (bindable: `{{ productsTable.selectedRow.Id ?? "" }}`, loaded again when it changes);
+     - a header and title;
+     - a footer with Submit and Reset (labels changeable; an empty Reset label hides it);
+     - Refresh after saving and Clear after creating (both on).
+   - **Field** (the FormField kind) on every input (`ComponentCatalog.WithFormFields`), first in
+     Content. In a form it names the model's property the input edits:
+     - **Required and the model's rules** (a maximum length, a number or date that reads) apply to it.
+     - **A relation (or dataset) as a select** offers the related records by name (the choices
+       endpoint, once per field).
+     - **Its label** follows the field until it's given one.
+     - **In View mode,** and while loading or saving, it can't be changed.
+
+     The inspector offers the form's model's fields (those other inputs edit marked), labels the
+     input after the field chosen, and notes a field its kind doesn't fit ("Released is date: a
+     single date fits it").
+   - **Generate fields** (the form's inspector): an input for each field no input edits yet:
+     - text a Text input, numbers a Number input, yes/no a Checkbox, dates theirs, and a relation a
+       Select;
+     - named after their fields (`inStockInput`, `supplierInput`) and labelled after them, one under
+       another.
+   - **Saving** through the app, as the Editable table:
+     - creating inserts;
+     - editing reads the record again, refuses it if its Version changed since it loaded ("Someone
+       else changed this record…"), and updates it whole.
+     - The app's own errors show on their fields.
+     - After a save the data items on its model load again.
+   - **Events:** `submit` (before saving), `success`, `error`, `reset`, `change`, `load`.
+     **Methods:** `submit` (fails when it doesn't save), `reset`, `clear`, `load(id)`, `setMode`,
+     `validate`, show and hide. **Values:** `values` and `record` (by the model's field names),
+     `dirty`, `valid`, `mode`.
+   - **Checked on save:**
+     - a Field only on an input in a form, each field once per form, none that isn't in the model,
+       and not Id;
+     - no form inside another.
+   - **Tests:** `PageRulesTests.Forms_edit_a_record_with_their_inputs_fields`; Core 136; the server's
+     type list.
+   - **Checked in Chrome** (Products, on the app):
+     - choosing a table row loaded it into an Edit form;
+     - changing the price made it dirty, and Reset put it back;
+     - an empty Name (required by the model) showed "Required." and "Some fields need attention.";
+     - a new name saved, its success handler read `editForm.record.Name`, and the table showed it;
+     - a change made elsewhere meanwhile was refused as a conflict;
+     - a Create form inserted a product and cleared;
+     - `setMode('view')` locked the inputs and hid the footer;
+     - a relation's select offered the suppliers by name, with the record's chosen.
+
+     In the builder: Generate fields made six inputs, and the Field setting listed the model's
+     fields. A save with a field that isn't in the model, or a Field outside a form, was refused.
+     There were no console errors.
+2. **Modules:** Save as module, the Module component, inputs, the Module Builder and the Modules
+   tab.
+   *Built 2026-11-10, waiting for review:*
+   - **A module** (`ModuleDocument`, `.gears/modules/<name>.json`, committed and promoted as pages are)
+     holds:
+     - its components on its own grid;
+     - its data items and variables;
+     - a description;
+     - the width and height it's placed at.
+
+     **Its inputs are variables marked `input`** (and `required`). Its expressions and its data items'
+     filters read them by name, and its handlers can't set them.
+   - **Checking:** `ModuleRules.Validate` checks it as a page (the page rules on its components, data,
+     variables and expressions), and its name, size and inputs. No module inside a module yet.
+     `ModuleService` lists, saves, renames and deletes:
+     - renaming renames it on the pages that place it, in the same commit;
+     - one a page places can't be deleted ("Product card is on Modules. Take it off (or detach it)
+       there first.").
+   - **The Module component** (`module`, Containers): the module, and each input's value (the
+     ModuleInputs kind: fixed, or an expression where the component is). On save the page is checked
+     against the modules (`PageRules.CheckModules`): the module is there, it gives only its inputs,
+     and it gives the required ones.
+   - **In the app**, a Module component runs its module with a runtime of its own (`PageModule`):
+     - its names are its own, so two copies on a page don't clash;
+     - its inputs follow the component's values (defaults when empty);
+     - its data items are read by the module's name (`PageDataRequest.Module`);
+     - the page reads into it (`card1.detailTable.total`).
+   - **The Module Builder** (App Builder › Module Builder) is the Page Builder on a module:
+     - the inspector has Data, Variables, Inputs (with Required) and Module (description, width,
+       height), and no address values or page events;
+     - the Components tab has no frames or modules;
+     - expressions preview the inputs' defaults.
+   - **The Page Builder:**
+     - the Modules tab lists the modules (description, size, inputs) to Add, or to open in the Module
+       Builder;
+     - a placed module shows its components (its tables reading its data);
+     - the inspector chooses the module (taking its size) and gives each input a value.
+     - A container's menu has **Save as module…**: its contents, its data items and those outside it
+       that they read, and the page's variables they use become a module, saved straight away, and a
+       Module component takes its place.
+     - A Module component's menu has **Detach**: a container with a copy of the module (new ids), its
+       variables and inputs becoming the page's (an input with its fixed value). It's refused while
+       one of its names is taken on the page.
+   - **Not yet:** values and events out of a module (the page reads into it instead); a module inside
+     a module.
+   - **Tests:** `PageRulesTests.Modules_are_checked_as_pages_and_placed_with_their_inputs`; Core 137;
+     the server's type list.
+   - **Checked in Chrome:**
+     - a module with two inputs saved, and one whose handler set an input was refused;
+     - a page placing it twice: choosing a product filtered both copies' tables to it (an input in
+       their data item's filter), and the page read `card1.detailTable.total` = 1;
+     - counting twice in card1 left card2 at 0;
+     - renaming the module renamed it on the page;
+     - deleting it while placed was refused;
+     - a page with an unknown module, a missing required input or an unknown input was refused.
+
+     In the builders: the Modules tab, the canvas preview, the inputs in the inspector, Detach (a
+     container with the module's components), Save as module (a box with its data item and variable
+     became "Saved box", 6 × 30, and a Module component), and the Module Builder (Inputs and Module
+     sections, no address values or frames). There were no console errors.
+3. **Forms made from each model.**
+   *Built 2026-11-11, waiting for review:*
+   - **`<Model> form` and `<Model> details`** (`ModelForms`), modules with a `recordId` input:
+     - a Form on the model, with an input for each field but Id (and lists), in the model's order;
+     - each input labelled after its field (or its property's label), and fitting it:
+       - long text in a text area;
+       - decimals as formatted numbers with their scale's decimals;
+       - dates and times in theirs;
+       - a relation (or dataset) as a select of its key.
+     - **The form is in Edit mode, with Record `{{ recordId }}`.** An empty `recordId` creates: a form
+       editing with no record loaded now creates one, then edits it. The details are in View mode.
+     - They're marked `generated` (the model, the kind), and listed in the Modules tab under Made from
+       models.
+   - **On every model save** (`ModelService.RunSaveAsync`, in the same commit, and reset with it on
+     failure), untouched forms follow their model:
+     - fields added, removed and renamed;
+     - the model renamed: they're renamed, and so are the pages placing them;
+     - the model deleted: they go, unless a page places them (then they're marked as gone).
+
+     Models added in the save get theirs, so a form someone deleted isn't brought back.
+   - **Once someone saves a change in the Module Builder, it's theirs** (`edited`): it no longer
+     follows the model.
+     - The Module Builder says so, and lists the model's fields it lacks, with **Add them** (on its
+       form).
+     - An untouched one says it follows the model until it's changed.
+     - One whose model is gone says "Ticket is gone".
+   - **Settings › Options › Make forms for models** (`MakeForms` in `.gears/application.json`; unset,
+     on when the project has an Application). Turning it on makes the forms for the models there
+     are, in one commit.
+   - **A save in a module refreshes the page's data on its model too:** a module's runtime passes it
+     on.
+   - **Tests:** `ModelFormsTests` (2: what's made, and following, editing, renaming and deleting);
+     Core 139.
+   - **Checked** (the check project, through the API and in Chrome):
+     - **The setting:** turning it on made forms for Note, Product and Supplier, with no issues.
+     - **A real model save:** adding a field to Product built in 25 s; the untouched Product form
+       gained the field, and the edited Product details didn't.
+     - **The Module Builder** listed the new field for Product details with Add them, and said Product
+       form follows its model.
+     - **On a page:** Product form with `recordId` from a table's selected row. With no row it created
+       a product (Price typed as 4.5), and the page's table went from 66 to 67. Choosing a row loaded
+       it.
+     - **The Modules tab** grouped them under Made from models, the edited one marked.
+     - **Settings** showed the switch on.
+
+     There were no console errors.
+
+##### 6. Scripts (JavaScript)
+
+The last part of phase 2, for what expressions can't do: reshaping rows for a chart, a calculation
+over rows, several steps in one handler.
+
+**Where scripts run.** Never in the page itself, and not on the server for now:
+- **A sandbox for each page:** a hidden iframe with `sandbox="allow-scripts"` and no
+  `allow-same-origin`, so it has no origin: no cookies, no storage, nothing of the app or its
+  session. Its Content Security Policy blocks every request (`default-src 'none'`).
+- **The script runs in a Worker inside it,** so a loop can't freeze the page, and is stopped after
+  a time limit (5 seconds by default, an option in the project's Settings, up to 30).
+- **It talks to the page only by messages,** through a small API: read values
+  (`ordersTable.selectedRow`), call a component's methods, set variables, refresh or read a data
+  item, show a notification, go to a page. The page checks each call: the component exists, and
+  the method is one of its type's.
+- **Data still comes through the server,** with the user's rights. A script can refresh or read a
+  data item, never send its own query or reach a database, so it can do nothing the user couldn't
+  do with handlers.
+- **Values are copied** in and out, never shared.
+
+**What uses it:**
+- **Run script,** an action in handlers. It can wait (`await`), and its result is there for Then.
+- **Transformers:** a script on a data item that reshapes the rows a component gets.
+- **Custom components** (later): HTML, CSS and a script in their own sandboxed iframe, with inputs
+  and events, as Retool's custom component.
+
+**Writing them:** the Code editor (Monaco) with hints for the API and the page's names.
+`console.log` goes to a panel in the builder's preview. Scripts are saved with the page, in git,
+by Builders. An Owner can turn scripts off for a project (Settings, on by default).
+
+**Steps:**
+1. **The sandbox and its API,** and Run script.
+   *Built 2026-11-11, waiting for review:*
+   - **Run script** (`runScript`, an action that can fail): its script (the body of an async
+     function, at most 20,000 characters; `{{ }}` in it is the script's own) and **Result in**, a
+     variable its return value goes in before Then runs. It fails when it throws, when a call it
+     makes is refused, or at the time limit, so If it fails runs.
+   - **The sandbox** (`runtime/page/sandbox.ts`), one per page (and per module on it), made the first
+     time a script runs and gone when the page closes:
+     - a hidden iframe with `sandbox="allow-scripts"` and no same origin;
+     - its CSP is `default-src 'none'; script-src 'unsafe-inline'; worker-src blob:`, so no requests
+       and no eval;
+     - each run is a Worker it makes, stopped at the time limit;
+     - messages only, with values copied as plain data both ways.
+   - **`gears`, each call checked by the page:**
+     - `get(path)`: as an expression reads it;
+     - `call(component, method, params)`: the component exists and the method is its type's; a data
+       item's is refresh;
+     - `set(variable, value)`: not an input;
+     - `refresh(item)` and `read(item, { skip, take })`: the data items it can read, through the
+       server as its components read them, at most 1,000 rows;
+     - `notify(title, message, look)` and `goTo(page, values)`.
+
+     `console` goes to the browser's console, named by the script's component. In a List or Grid
+     view, `item` and `index` are the row.
+   - **Settings › Options › Scripts:** on by default; Owners turn it off, and set a time limit of 1 to
+     30 seconds (5). Off, Run script doesn't run, and pages or modules with one can't be saved.
+   - **The handler editor:** Monaco (JavaScript), with hints for `gears` and the page's names, and the
+     variable for the result.
+   - **Tests:** `PageRulesTests.Run_script_handlers_are_checked`; Core 140.
+   - **Checked in Chrome** (a 2-second limit):
+     - a sum over the 67 products went into `total`, and its Then read it;
+     - inside, fetch, `document`, eval and importScripts were blocked, and a WebSocket never opened;
+     - `while (true) {}` was stopped at 2 seconds (If it fails ran) while the page kept answering;
+     - calling a component that isn't there was refused ("There's no component or data item
+       nobody.");
+     - `call('productsTable', 'setPage', { page: 2 })` and `get('productsTable.page')` gave 2;
+     - a script on a list row's button read its `item` and `index`;
+     - with scripts off, the page couldn't be saved and its script didn't run.
+
+     There were no console errors.
+2. **Transformers,** and the preview's panel.
+   *Built 2026-11-11, waiting for review:*
+   - **A data item's transformer** (`DataItem.Transform`, at most 20,000 characters; a script for
+     the Scripts setting):
+     - JavaScript in the page's sandbox, given `rows` (what a component read, each an object by
+       field: a page of rows, a chart's groups, a card's totals), returning the rows it gets;
+     - it may read values (`gears.get`) and log; anything else is refused while data loads;
+     - columns come from the returned rows (their types as read, or by their values), and the total
+       stays the data's;
+     - it runs per read (`pageData.readRows`): tables, List and Grid views, image grids, charts and
+       cards;
+     - filter choices and a script's `gears.read` get the rows as they are.
+   - **When it goes wrong,** the component shows why:
+     - not rows ("dear's transformer must return rows: a list of objects…");
+     - it threw, or ran past the limit ("…'s transformer failed: …");
+     - scripts are off.
+   - **In the builder:**
+     - the data item editor has a Transformer (Monaco, JavaScript);
+     - the canvas runs transformers in a sandbox of the builder's, with the project's time limit;
+     - a **Console** panel under the canvas shows their `console` output, rows in and out, and
+       failures (opening on one); it can be cleared.
+   - **Tests:** `PageRulesTests.Run_script_handlers_are_checked` (transformers too); Core 140.
+   - **Checked in Chrome:**
+     - a transformer reading `least` (20) kept 8 of a page's 10 products, uppercased with a Doubled
+       column, in the app and on the canvas;
+     - a card's count went through one (6,700);
+     - one returning 5, and one setting a variable, showed their reasons;
+     - the Console listed "rows in 10", "10 rows in, 8 out." and the two failures;
+     - with scripts off, the table said so.
+
+     There were no console errors.
+3. **Custom components** (later).
+
+##### Revisions (2026-11-11)
+
+- **Names:** Schema is **Schema Builder**; Model Builder is shown as **Models**.
+- **The canvas:** the page's grid (and the drop highlight) fills the page sheet, as do split
+  panels'.
+- **Modals and side panels:**
+  - an Extra large size (1140 px);
+  - on the canvas, drag the panel's edge to set a custom width (200 to 2,000 px; a modal grows on
+    both sides). Releasing outside the panel no longer closes it.
+- **The app's modal** no longer has a horizontal scrollbar: panel bodies, modules and List views
+  hide the grid's 4 px overhang.
+- **Width at 12, pressing +, gave 11:** the + button is disabled at its maximum, so the click fell
+  to the wrapping `<label>`, which passes it to its first control: the − button. The inspector's
+  Column, Width, Row and Height labels now name their input (`for`).
+- **Date pickers in a modal:** the calendar opened under the modal (z-index 1000). It's now above
+  modals (1090, in the Studio's main.css).
+- **`item` and `index`** are known names in the expression fields of components in a List or Grid
+  view's template (the false "no component… named item").
+- **Choices** with more than three options, or long labels (Paging), are a dropdown rather than a
+  segmented control.
+- **Checked in Chrome:** each of the above; there were no console errors. Core 140 and Server 29
+  tests pass.
+
+##### Decided (2026-11-08)
+
+- **The name:** data item.
+- **One definition, each component reading its own page, sort or totals,** not one shared fetch.
+- **The server reads data by page and name** (it closes reading any model).
+- **No conversion:** Helpdesk's one page (Dashboard) was for testing components, and is deleted.
+- **Toasts:** Neutral, Success, Warning and Error presets, or Custom; the action and a Toast
+  component.
+- **Date and time are always kept in UTC.**
+- **List and Grid views show data;** a row is edited through a custom form.
+- **Options for the rest:** forms made for models (on with an Application, existing models
+  included), the scripts' time limit and an Owner's switch for them, and allowed iframe domains,
+  each in the project's Settings.
+
+#### Model Builder tools (planned 2026-11-11)
+
+The Model Builder (shown as Models, under Schema Builder) gets a File kind, a Form tab for each
+property, and models parsed from CSV, XLSX, JSON, YAML and DBML. Each step pauses for review.
+
+##### Decided (2026-11-11)
+
+- **A File property's file lives in the environment's File Storage.** The record keeps a small
+  JSON value: the stored file's id, name, size and type. In the spec it's a string marked
+  `[DataType(DataType.Upload)]`, so the generated code needs no new types.
+- **The Form tab's settings are defaults, and its validations are checked by the server too:**
+  - **Validations** are DataAnnotations in the spec: `[Required]`, `[MinLength]`/`[MaxLength]`,
+    `[Range]`, `[RegularExpression]` (with its message), `[EmailAddress]`, `[Phone]` and `[Url]`.
+    Forms check them as they're filled in. The generated API checking them is a step in
+    Ternary.Data.Api (below).
+  - **Display options** (input kind, placeholder, help text, mask, number format and decimals,
+    hidden on forms) aren't C# attributes, so they're kept beside the spec in
+    `.gears/model-forms.json`, by model and property, following renames.
+  - Generated forms (`<Model> form`, `<Model> details`) follow both. An input bound to the field
+    in a hand-built form starts with them; anything set on the input itself wins.
+- **Parsing can make several models, with relations.** A review dialog lists each model found,
+  with its properties and inferred types. You can untick, rename and change types before they're
+  added to the draft. Nothing is saved until the draft is.
+- **Parsers live in Gears Core** (`Modeling/Import`), next to CsvPreview and XlsxPreview. Phase 7's
+  "CSV and spreadsheet → model" is done here. The rows aren't imported (that stays Phase 7).
+
+##### Steps
+
+1. **The File kind, and the fix.**
+   - **Fix:** the Text kind's length field has "chars" against its right edge; give it room.
+   - **The File kind** in the kind list (Values). Its choice is the file types it takes: Any,
+     Images, Documents (PDF, Office), or a custom list of extensions. Its inspector adds a largest
+     size (MB).
+   - **The spec:** `[DataType(DataType.Upload)]` on a string. Accepted types and the size limit
+     go in the Form settings (step 2); until then they're kept with the property in
+     `.gears/model-forms.json`.
+   - **A File input component** (Forms): upload by picking or dropping a file. It shows the
+     current file's name, size and type, with replace, remove and download. Files are uploaded to
+     File Storage (Editor, as File Storage's upload is), tagged with the model and property. The
+     value is the JSON above.
+   - **Generated forms** use the File input for File properties. Tables, List views and details
+     show the file's name as a download link.
+   - **Tests:** ModelMapper round trip (File ↔ `DataType.Upload`), ModelForms (File → fileInput),
+     the catalog and PageRules for fileInput. Checked in Chrome: upload, replace and remove in a
+     generated form, and the link in a table.
+
+   *Built 2026-11-11, waiting for review:*
+   - **The model:**
+     - `PropertyModel.File` maps to `[DataType(DataType.Upload)]`;
+     - `PropertyModel.Form` (`PropertyForm`: `Accept`, `MaxSize`) is read from and written to
+       `.gears/model-forms.json` (`ModelFormSettings`, following the `datasets.json` pattern), with
+       a change listed when it changes;
+     - Validate: a file is one String that isn't long text, at most 100 MB.
+   - **Models:**
+     - a File kind (Values, not for External Data Sources' models);
+     - its choice is Accepts (Any file, Images, Documents, Extensions…);
+     - the inspector has Extensions (custom) and Largest file (MB). There's no default, display
+       format or index.
+   - **The File input** (Forms):
+     - drop or choose a file, uploaded to File Storage tagged with its field;
+     - it shows the name, size and type with Replace, Remove and a download link;
+     - accepted types and size are checked before uploading;
+     - Required says "Choose a file.";
+     - generated forms use it with the property's settings, and Generate fields does too.
+   - **Tables** show a File value as its name, linked to the download.
+     (`PageDataField.File` tells the Studio which fields are files.)
+   - **Fixes:**
+     - the Text kind's "chars" has 12 px inside its box, and each line has 20 px at its right;
+     - with Advanced beside them (a decimal), the kind and choice shrink rather than overflow;
+     - the list's Property/Relation bar stays above the lines that scroll under it.
+   - **Tests:**
+     - `ModelMapperTests.File_properties_round_trip_as_upload_and_are_checked`;
+     - `ModelFormsTests.A_file_property_gets_a_file_input_with_its_settings` and
+       `Form_settings_are_kept_beside_the_spec_by_model_and_property`;
+     - the catalog list. Core 143 and Server 29 pass.
+   - **Checked in Chrome** (Product.Manual, Documents, 5 MB):
+     - the model saved and built, and read back with its settings;
+     - the generated input had `accept: documents` and `maxSize: 5`;
+     - a PNG was refused ("isn't a document");
+     - a PDF uploaded (manual.pdf · 45 B · PDF), and the record saved;
+     - the table linked manual.pdf, and it downloaded (200, application/pdf);
+     - margins were even at 1400 and 1900 px.
+
+     There were no console errors.
+   - **Not yet:** uploading takes File Storage's Editor role, so a Viewer using the app can't
+     attach files. Replacing or removing a file leaves the old one in File Storage.
+2. **The Form tab** (beside Properties and Conversions).
+   - **Validations,** by kind:
+     - text: required, min and max length, pattern (a preset of email, phone or URL, or a
+       regular expression), and its message;
+     - number: min and max;
+     - date: earliest and latest;
+     - file: types and largest size.
+   - **Display:**
+     - the input kind where there's a choice (text: input, text area, select from a list; number:
+       plain, stepper, currency, percent);
+     - placeholder, help text, mask (text), decimals (number), hidden on forms.
+   - **ModelMapper** reads and writes the DataAnnotations. ModelService reads and writes
+     `.gears/model-forms.json` with the spec, moving entries when a model or property is renamed
+     and dropping them when it's deleted.
+   - **ModelForms** applies both to generated forms. A form input bound to a field in the builder
+     starts with them. PageForm checks the validations as the form is filled in, with the model's
+     messages.
+   - **Tests:** mapper round trip for each annotation, renames in model-forms.json, ModelForms
+     output. Checked in Chrome: settings on Case's fields shown in its generated form, and each
+     validation's message.
+   - **2b. The generated API checks them** (Ternary.Data.Api, `DynamicController`: validate the
+     record against its type's DataAnnotations on insert and update, and answer 400 with each
+     field's message). This is in Ternary.Data, which has work in progress, so it waits for a
+     go-ahead.
+
+   *Built 2026-11-11, waiting for review:*
+   - **The checks** are on `PropertyModel`: `MinLength`, `Check` (Email, Phone, Url, Pattern),
+     `Pattern`, `PatternMessage`, `Minimum` and `Maximum` (invariant text). ModelMapper writes
+     and reads them as:
+     - `[MinLength]`, `[EmailAddress]`, `[Phone]` and `[Url]`;
+     - `[RegularExpression(pattern, ErrorMessage = …)]`;
+     - `[Range(typeof(T), "min", "max")]`, where an open end is written as the type's extreme and
+       reads back as none.
+   - **Validate:**
+     - checks apply to short text, and a pattern must be a regular expression;
+     - a least and most apply to numbers, dates and times, as values of the type, with the least
+       not above the most;
+     - the input must fit the kind (a stepper only for whole numbers);
+     - a mask only for short text, decimals 0 to 10 for numbers, and the lengths of the texts.
+   - **ModelDiff** lists them as settings changes.
+   - **Display options** are on `PropertyForm` in `.gears/model-forms.json`: Input (text area;
+     stepper, number, currency or percent), Placeholder, Help, Mask, Decimals and Hidden.
+     Environments other than Development read the file at their commit.
+   - **The Form tab** (`PropertyFormTab.vue`), between Properties and Conversions, for properties:
+     - Checks, by kind: least length and Must be (an email address, a phone number, a URL, or a
+       pattern with its message); least and most; earliest and latest (date and time in UTC);
+     - On forms: input, placeholder, help text, mask, decimals, and "Leave it off Gears' forms".
+   - **Generated forms** (`ModelForms.Apply`):
+     - take the input and look;
+     - pass the least and most to number, date and time inputs (their pickers keep to them);
+     - leave hidden properties out.
+   - **Builders' own forms:** `PageDataField.Form` carries the settings. Generate fields and
+     choosing an input's Field give it the ones it hasn't set (`startingProps`).
+   - **While a form is filled in** (and in Editable tables), `problemOf` checks:
+     - the least length;
+     - an email address, phone number or URL;
+     - the pattern (the whole value, with its message);
+     - the least and most.
+   - **Also:** the File input's default height is 11 rows (from 14).
+   - **Tests:**
+     - `ModelMapperTests`: `Form_checks_round_trip_as_data_annotations`, `Form_checks_compile` (the
+       generated code builds with them) and `Form_checks_and_settings_are_validated`;
+     - `ModelFormsTests.Generated_forms_follow_the_form_tab`.
+     - Core 147 and Server 29 pass.
+   - **Checked in Chrome** (the check project's Product; Helpdesk is left alone):
+     - a least above the most, with a stepper on a decimal, was refused with both reasons;
+     - Category (least 3, placeholder, help), Code (a pattern, mask aaa-0000), Price (0 to 1000,
+       currency) and Released (2020 on) saved, built and read back;
+     - the generated form had them;
+     - in the app, the placeholder and help showed, "ab" said "At least 3 characters.", and the
+       mask made ABC1234 into ABC-1234;
+     - abc-1234 gave the pattern's message, and the currency input stopped at the most;
+     - the Form tab showed each setting;
+     - Generate fields in a form of one's own gave the inputs the same settings.
+
+     There were no console errors.
+   - **2b, built 2026-11-11** (on the go-ahead):
+     - **Ternary.Data.Api** (`DynamicController`): every record read from a body (insert, update,
+       upsert, one or a list) is checked with `Validator.TryValidateObject` against its type's
+       DataAnnotations;
+     - a record that fails is refused with **400** `{ detail, errors }`. `RecordValidationException`
+       carries `errors` by field, under the JSON's names (`[1].price` in a list). Both the
+       controller base and `ApiExceptionMiddleware` write it;
+     - **ModelMapper** writes `[Range]` with `ParseLimitsInInvariantCulture` and
+       `ConvertValueInInvariantCulture`, so its limits read the same in any server culture;
+     - **forms** already put an `errors` map on their inputs; the form now says "Some fields need
+       attention." rather than repeating every message;
+     - **checked** with Ternary.Data packed into a scratchpad feed (`artifacts/packages` left
+       alone) and the check app updated to it:
+       - Category "ab", Code abc-12 and Price 5000 got 400, with the three messages by field;
+       - a list with a bad second record got `[1].price`;
+       - updating Price to 1001 got 400;
+       - a valid record saved (201);
+     - **tests:** the mapper test checks the Range settings, and `Form_checks_compile` builds
+       them. Core 157 and Server 29 pass.
+   - **Not yet:**
+     - a form's server-side messages weren't seen in Chrome, as the form's own checks stop a bad
+       record first;
+     - a project's nuget.config keeps the feed it was made with, so a server whose
+       `Gears:Workspaces:PackageFeed` moves doesn't take the new one there.
+3. **Parsing: the dialog, CSV and XLSX.**
+   - **"New from file…"** in Models (beside New model): drop or pick a file, or paste text. Its
+     kind comes from the extension or what's pasted.
+   - **Inference** (`ModelImport`, Gears Core) from up to 1,000 sampled rows:
+     - each column's type: Bool, Int/Long, Decimal (precision and scale from the widest value),
+       DateTime/Date/Time, Guid, otherwise String;
+     - String: max length rounded up (50, 100, 255, or Long Text past 4,000);
+     - nullable when a value is blank;
+     - names through IdentifierRules, with the header kept as the label.
+   - **CSV** reads with CsvPreview's options (separator, header row) shown in the dialog. **XLSX**
+     makes a model for each sheet (or its Table), with the header row as the data sources'
+     wizard has it.
+   - **The review:** each model with a checkbox, its name, and its properties (name, kind and
+     choice, as on the Models list), editable before Add. A name taken by a model gets a 2.
+   - **Endpoint:** `POST /projects/{id}/models/parse` (Builder), the file or text plus options,
+     returning models in the ModelDocument shape. It's read-only.
+   - **Tests:** inference for each type, blanks, mixed columns; CSV and XLSX fixtures. Checked in
+     Chrome: a CSV and a two-sheet workbook added and saved.
+
+   *Built 2026-11-11, waiting for review:*
+   - **`ModelImport`** (Gears Core, `Modeling/Import`) has three parts.
+     - **CSV:** read with CsvPreview (External Data Sources' reader), with the separator worked
+       out from the first line unless given. Without a header row, the columns are named Column 1…
+     - **XLSX:** a model per sheet (or its Excel Table), from the cells' own types: numbers,
+       dates, yes/no. A sheet without columns is left out, with a warning.
+     - **Inference** from up to 1,000 rows. Each column gets the narrowest type all its values fit:
+       - Bool (true, false, yes, no);
+       - Int, then Long. Leading zeros keep a value text (a zip code);
+       - Decimal (18 digits and the widest scale, at least 2);
+       - Guid;
+       - Date (ISO, M/d/yyyy and others), then DateTime, then Time;
+       - otherwise String, rounded up to 50, 100, 255, 500, 1,000, 2,000 or 4,000 characters, or
+         long text past that. A column of email addresses or URLs gets that check (step 2).
+
+       A column with a blank value is optional.
+   - **Names:**
+     - property names come from the headers through IdentifierRules, with the header kept as the
+       label;
+     - Id, Version and TimeStamp become SourceId and so on, with a warning;
+     - duplicates get 2, 3…;
+     - a model is named after its file or sheet, singular (`order lines.csv` → OrderLine).
+   - **Endpoint:** `POST /projects/{id}/models/parse?format=csv|xlsx` (Builder): the file as the
+     body, with fileName, separator ("tab" for a tab), header and headerRow. It's read-only.
+   - **Models › New from file…** (Project Database only):
+     - drop or choose a CSV or XLSX file, or paste CSV; a CSV's separator and header row, or a
+       workbook's header row, can be set;
+     - the review lists each model with a checkbox and its name, and a table of its columns:
+       keep or not, the property's name, its kind (changing it sets that kind's defaults), its
+       type and whether it's optional;
+     - names taken by the project, or used twice, are flagged;
+     - Add puts the models into the draft (named uniquely), to be saved as usual.
+   - **Tests:** `ModelImportTests`: each type, text lengths and blanks, a CSV named after its file
+     (a renamed Id, labels, valid for ModelMapper), CSV options and odd headers, and a workbook's
+     sheets from its cells' types. Core 152 and Server 29 pass.
+   - **Checked in Chrome:**
+     - orders.csv read as Order with:
+       - Id as SourceId, with its warning;
+       - Placed as DateTime, Total as Decimal(18,2) and Rush as Bool;
+     - in the review, Notes was left out, Order No was made Text, and the model was renamed
+       WebOrder;
+     - a two-sheet workbook made Store (Opened a Date, optional where blank; Monthly Rent a
+       Decimal) and Staff;
+     - all three were added, saved and built, and read back with those types.
+
+     There were no console errors.
+   - **Note:** a blank CSV header is named Empty, as the Csv library (and so External Data
+     Sources) names it.
+4. **JSON and YAML.**
+   - A top-level array of objects (or an object holding one) is a model's rows. A single object
+     is one record.
+   - **Nested objects** become their own model with Has one. **Arrays of objects** become one
+     with Has many. **Arrays of values** become an Array property. Types are inferred from every
+     object found, with nulls as optional.
+   - Model names come from property names, singular (`lineItems` → LineItem), with the root named
+     after the file.
+   - **YAML** reads into the same shape with YamlDotNet (a new package; MIT), so both share the
+     inference.
+   - **Tests:** nested and array fixtures for each. Checked in Chrome: an order with customer
+     and line items making three related models.
+
+   *Built 2026-11-11, waiting for review:*
+   - **`ModelImport.FromJson` / `FromYaml`** (`ModelImport.Tree.cs`): JSON (System.Text.Json,
+     trailing commas and comments allowed) and YAML (YamlDotNet 16.3.0, central package version)
+     are read into one shape: objects, lists, and values as invariant text.
+     - **What's records:**
+       - a list of objects is the rows of a model named after the file;
+       - an object whose members are all lists of objects is a model per member (named after it,
+         singular);
+       - any other object is one record.
+     - **Nested data:**
+       - nested objects make a model with Has one, and lists of objects a model with Has many
+         (single-sided, so valid without an inverse);
+       - lists of values make an Array property, its item type inferred;
+       - a field that's an object in one record and text in another is kept as JSON, with a
+         warning.
+     - Records met again under the same name (an address in two places) make one model. The
+       fields keep the file's order, with relations among the properties. The depth limit is 8.
+     - A has-one's key (CustomerId) is kept for it, so a field of that name takes another.
+     - Values are typed as in step 3: up to 1,000 records per model, with email and URL checks.
+   - **The endpoint** takes `format=json|yaml`.
+   - **The dialog:**
+     - takes .json, .yaml and .yml, or pasted text read as CSV, JSON or YAML (worked out from how
+       it starts, or chosen);
+     - the review lists each model's properties and relations in the file's order. A relation
+       shows Has one or Has many and its model's current name;
+     - renaming a model renames the relations to it; leaving a model out leaves its relations out;
+       a relation can be left out on its own.
+   - **Tests:** `ModelImportTests`:
+     - `Json_records_make_related_models`: Order, Customer and LineItem, with positions, an email
+       check, and valid for ModelMapper;
+     - `Yaml_reads_as_json_does`: the same models from the same data;
+     - `Tree_shapes_and_problems`: an object of lists, one object, mixed shapes, a has-one's key
+       field, and errors for non-records, bad JSON and bad YAML.
+     - Core 155 and Server 29 pass.
+   - **Checked in Chrome:**
+     - orders.json read as Order (Tags a String[] Array; Customer, Has one; LineItems, Has many),
+       Customer and LineItem;
+     - LineItem was renamed OrderLine (the relation followed), and Customer was left out (its
+       relation went with it);
+     - pasted YAML (an object of lists) was worked out as YAML and made Category and Supplier;
+     - Supplier was flagged as taken, and Add stayed off until it was renamed Vendor (Site got
+       the URL check);
+     - all four were saved and built (Succeeded), and read back with LineItems → OrderLine.
+
+     There were no console errors.
+5. **DBML.**
+   - A parser for `Table` (columns, types, `pk`, `not null`, `unique`, `default`, `note`, an
+     alias, indexes), `Ref` (inline and standalone: `>`, `<`, `-`), and `Enum` (as a dataset).
+     `Project` and `TableGroup` are read and skipped.
+   - **Types** map by name: int/integer/bigint/serial, decimal/numeric(p,s), float/double/real,
+     bool/boolean, date, time, timestamp/datetime, uuid, varchar(n)/char(n), text. Anything else
+     becomes String, listed as a warning.
+   - **Refs** become relations: many-to-one is Has one on the many side, one-to-one is Has one.
+     A table's own `id` primary key is the model's Id. Other primary keys become unique
+     properties, with a warning.
+   - **Tests:** a DBML fixture covering each construct, and parse errors with their line.
+     Checked in Chrome: a small schema with Refs and an Enum added and saved.
+
+   *Built 2026-11-11, waiting for review:*
+   - **`DbmlParser`** (Gears Core, `Modeling/Import`) reads DBML.
+     - **Syntax:** comments, '…', "…", '''…''' and `…`.
+     - **Table:** a schema in the name, an alias, settings, columns with types such as
+       varchar(255), decimal(10, 2), int[] and "timestamp with time zone", and column settings:
+       pk, primary key, not null, unique, increment, default, note and an inline ref. A table can
+       also have a Note and indexes.
+     - **Ref:** named or not, short or long form, with >, <, - and <>, and composite sides.
+     - **Enum:** values with notes.
+     - **Skipped:** Project, TableGroup, Note, TablePartial and Records are read and left out.
+     - **Errors** give their line ("Line 2: A [ isn't closed.").
+   - **`ModelImport.FromDbml`:**
+     - each Table is a model (singular PascalCase), its note the description;
+     - an `id` primary key is the model's own Id. Another primary key is kept unique, with a
+       warning, and so are composite keys and indexes;
+     - types map by name (`DbmlType`): whole numbers, decimals with precision and scale, floating
+       point, yes/no, date, time, timestamps, UUIDs, varchar(n) or long text for text, max and
+       citext, JSON, and arrays of values. Anything else becomes String(255), with a warning;
+     - not null, unique, a literal default (checked against the type; expressions such as `now()`
+       are left out, with a warning) and notes as descriptions are kept;
+     - a Ref is a relation on the table holding the key, replacing its column (customer_id becomes
+       Customer, in the column's place). Many-to-one and one-to-one are Has one; many-to-many is
+       Has many, with a warning. A Ref to a table that isn't there, or on several columns, is left
+       out;
+     - an Enum is a dataset (display values as words: on_hold → On hold), and a column of its type
+       is a field of that dataset.
+   - **`ModelParseResult.Datasets`** carries them, and the endpoint takes `format=dbml`.
+   - **The dialog:**
+     - takes .dbml files, or pasted DBML (worked out when a line starts Table, Ref, Enum or
+       Project);
+     - the review shows dataset fields as Dataset, and each dataset (its name and values) with its
+       own checkbox. Leaving one out leaves its fields out;
+     - Add adds the models and datasets.
+   - **Tests:**
+     - `Dbml_tables_refs_and_enums_make_models_and_datasets`: a fixture with each construct, valid
+       for ModelMapper with its dataset;
+     - `Dbml_types_and_problems`: the type table, errors with their line, and a Ref to a missing
+       table.
+     - Core 157 and Server 29 pass.
+   - **Checked in Chrome:**
+     - pasted DBML was worked out as DBML;
+     - billing.dbml made:
+       - Customer (Name String(120) not null, Email unique);
+       - Invoice (Customer, Has one; Status, the InvoiceStatus dataset; Total Decimal(12,2) = 0;
+         Notes long text);
+       - InvoiceLine (Invoice, Has one; Qty = 1; UnitPrice Decimal(10,2));
+       - the InvoiceStatus dataset (Draft, Sent, Paid, On hold);
+     - Project and `now()` were warned about;
+     - leaving the dataset out showed "Its dataset is left out" on Status;
+     - all of it was saved and built (Succeeded), with the dataset's four values written.
+
+     There were no console errors.
+
+##### Status (2026-11-11)
+
+Steps 1 to 5, and 2b, are built. **2b changes Ternary.Data.Api** (its own repository): generated apps
+get it when `build/pack-local.ps1` packs Ternary.Data again and a project takes the new version
+(Update database).
 
 ### Phase 7: Importers and connectors
 

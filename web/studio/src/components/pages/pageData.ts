@@ -1,0 +1,343 @@
+// Data components (tables, charts, cards, image grids), as the builder and the app share them
+// (PageDataService.cs on the server). The page has data items (a model of a data source, with its
+// filters and sort, or a shared saved query); a component's binding names one, with rows per page
+// and a filter and sort of its own. Pages of rows come from an environment's data: in the app, the
+// saved page's item by name; on the builder's canvas, the unsaved item itself. The schema (what can
+// be bound) is loaded once per Page Builder and provided to the inspector and the canvas; the data
+// items (the scope) are provided by the builder and by the app's page.
+import { computed, inject, ref, type ComputedRef, type InjectionKey, type Ref } from 'vue'
+import {
+  api, type DataBinding, type DataColumn, type DataFilter, type DataItem, type DataSort, type EnvironmentSlug, type FieldType, type FilterGroup,
+  type FilterOperator, type JsonValue, type PageComponent, type PageDataField, type PageDataRequest, type PageDataResult, type PageDataSchema,
+  type PageDocument, type QuerySort
+} from '../../api'
+import { transforms, type Transformer } from './transforms'
+
+/** Rows per page a table offers; 0 is no pages. */
+export const pageSizes = [10, 25, 50, 100, 250, 0]
+/** The most rows one request returns (QueryRunner.MaxRows). */
+export const maxRequestRows = 1000
+
+// ---- The data items a component can see ----
+
+/**
+ * The data items each component can read, by its id, nearest first: those of the containers and
+ * panels it's in (and its own), then the page's. An inner item's name hides an outer one's.
+ */
+export function visibleItems(page: PageDocument): Map<string, DataItem[]> {
+  const found = new Map<string, DataItem[]>()
+  const walk = (list: PageComponent[], outer: DataItem[]) => {
+    for (const c of list) {
+      const own = c.data ?? []
+      const visible = own.length ? [...own, ...outer.filter(o => !own.some(i => i.name === o.name))] : outer
+      found.set(c.id, visible)
+      for (const children of Object.values(c.slots ?? {})) walk(children, visible)
+    }
+  }
+  walk(page.components ?? [], page.data ?? [])
+  walk(page.frames ?? [], page.data ?? [])
+  return found
+}
+
+/**
+ * What the builder or the app's page provides: the items each component can read, the page's own,
+ * and the saved page's name (null on the builder's canvas, which sends the items themselves). The
+ * app's page also counts each item's refreshes (`version`: its readers load again when it changes)
+ * and is told when a component starts and finishes reading items (`reading`), for their state and events.
+ */
+export interface DataRoot {
+  visible: ComputedRef<Map<string, DataItem[]>>; pageItems: ComputedRef<DataItem[]>; page: ComputedRef<string | null>
+  /** In a module placed on a page: the module's name (its items are read by it). */
+  module?: ComputedRef<string | null>
+  /** Runs a data item's transformer on what was read (the app's sandbox, or the builder's). */
+  transform?: Transformer
+  version?: (id: string) => number
+  reading?: (items: DataItem[], reader: string) => (error?: string) => void
+}
+const finished = () => undefined
+export const dataScopeKey: InjectionKey<DataRoot> = Symbol('data-scope')
+const noRoot: DataRoot = { visible: computed(() => new Map()), pageItems: computed(() => []), page: computed(() => null) }
+
+/** The data items a component can read, the saved page's name, and the component's name (the server finds its item by it). */
+export interface DataScope {
+  items: ComputedRef<DataItem[]>; page: ComputedRef<string | null>; component: ComputedRef<string | null>
+  module?: ComputedRef<string | null>
+  transform?: Transformer
+  /** How many times an item has been refreshed. */
+  version: (id: string) => number
+  /** Says a component started reading its bindings' items; call what it returns when it's done (with the error, if it failed). */
+  reading: (bindings: BoundData[], reader: string) => (error?: string) => void
+}
+export function useDataScope(component?: () => PageComponent | null | undefined): DataScope {
+  const root = inject(dataScopeKey, noRoot)
+  return {
+    items: computed(() => {
+      const c = component?.()
+      return c ? root.visible.value.get(c.id) ?? root.pageItems.value : root.pageItems.value
+    }),
+    page: root.page,
+    module: root.module,
+    transform: root.transform,
+    component: computed(() => component?.()?.name ?? null),
+    version: id => root.version?.(id) ?? 0,
+    reading: (bindings, reader) => {
+      const items = bindings.map(b => b.dataItem).filter((i): i is DataItem => !!i)
+      return items.length && root.reading ? root.reading(items, reader) : finished
+    }
+  }
+}
+const noScope: DataScope = {
+  items: computed(() => []), page: computed(() => null), component: computed(() => null), version: () => 0, reading: () => finished
+}
+
+/** A component's binding read from its data property, with every setting filled in. */
+export function ownBindingOf(value: JsonValue | undefined): DataBinding {
+  const v = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, JsonValue> : {}
+  const filter = v.filter && typeof v.filter === 'object' && !Array.isArray(v.filter) ? v.filter as unknown as DataFilter : null
+  const sort = v.sort && typeof v.sort === 'object' && !Array.isArray(v.sort) ? v.sort as unknown as { field: string; descending?: boolean } : null
+  return {
+    item: typeof v.item === 'string' && v.item ? v.item : null,
+    pageSize: typeof v.pageSize === 'number' && pageSizes.includes(v.pageSize) ? v.pageSize : 25,
+    filter: filter?.field ? filter : null,
+    sort: sort?.field ? { field: sort.field, descending: sort.descending === true } : null
+  }
+}
+
+/**
+ * A component's binding with its data item: what the item reads (`source`, `model`, `query`), its
+ * sort, how the server finds it (`read`), and the values its filters take from other components.
+ */
+export interface BoundData extends DataBinding {
+  dataItem: DataItem | null
+  source: string | null; model: string | null; query: string | null
+  itemSort: DataSort | null
+  read: { page: string; item: string; component: string | null; module?: string | null } | { definition: DataItem } | null
+  values: Record<string, JsonValue>
+  /** How many times its item has been refreshed: its readers load again (keeping their page) when it changes. */
+  version: number
+  /** What runs its item's transformer (left out of bindingKey: its script is in dataItem). */
+  transformer?: Transformer
+}
+
+/**
+ * A component's binding and the data item it names, from `scope`. `valueOf` reads a component's
+ * value by name (for the item's filters that take one); without it, they're left out.
+ */
+export function bindingOf(value: JsonValue | undefined, scope: DataScope = noScope, valueOf?: (name: string) => JsonValue | undefined): BoundData {
+  const own = ownBindingOf(value)
+  const item = own.item ? scope.items.value.find(i => i.name === own.item) ?? null : null
+  const page = scope.page.value
+  const values: Record<string, JsonValue> = {}
+  if (item && valueOf)
+    for (const f of item.filters ?? []) if (f.component) {
+      const v = valueOf(f.component)
+      if (v !== undefined) values[f.component] = v
+    }
+  return {
+    ...own, dataItem: item,
+    source: item?.source ?? null, model: item && !item.query ? item.model : null, query: item?.query || null,
+    itemSort: item && !item.query && item.sort?.field ? item.sort : null,
+    read: !item ? null : page ? { page, item: item.name, component: scope.component.value, module: scope.module?.value ?? null } : { definition: item },
+    values,
+    version: item ? scope.version(item.id) : 0,
+    ...(scope.transform ? { transformer: scope.transform } : {})
+  }
+}
+
+/** Whether it reads something: its data item names a model or a query. */
+export const isBound = (binding: BoundData) => !!(binding.model || binding.query)
+
+/** What the server needs to find a binding's data item, and its filters' values. */
+export function readOf(binding: BoundData): Pick<PageDataRequest, 'page' | 'item' | 'component' | 'definition' | 'values' | 'module'> {
+  const read = binding.read
+  if (!read) return {}
+  return 'definition' in read
+    ? { definition: read.definition, values: binding.values }
+    : { page: read.page, item: read.item, component: read.component, values: binding.values, ...(read.module ? { module: read.module } : {}) }
+}
+
+/** What a reload follows: the binding without its filters' values (which follow `filterKey`, waiting while they're typed). */
+export const bindingKey = (binding: BoundData) => JSON.stringify({ ...binding, values: undefined, version: undefined })
+/** A filter and the values of the data item's filters, as one key to wait on. */
+export const filterKey = (filter: FilterGroup | null, binding: BoundData) => JSON.stringify([filter, binding.values])
+
+/** A name for a new data item, from what it reads: Ticket → tickets, then tickets2. */
+export function itemNameFor(model: string | null, taken: Set<string>): string {
+  const base = model ? model[0]!.toLowerCase() + model.slice(1).replace(/[^A-Za-z0-9_]/g, '') : 'data'
+  const plural = /s$/.test(base) || base === 'data' ? base : /y$/.test(base) && !/[aeiou]y$/.test(base) ? `${base.slice(0, -1)}ies` : `${base}s`
+  for (let n = 1; ; n++) {
+    const name = n === 1 && plural !== 'data' ? plural : `${plural}${n}`
+    if (!taken.has(name.toLowerCase())) return name
+  }
+}
+
+/** A table's columns setting, as a list. */
+export function columnsOf(value: JsonValue | undefined): DataColumn[] {
+  return Array.isArray(value)
+    ? value.flatMap(c => (c && typeof c === 'object' && !Array.isArray(c) && typeof c.field === 'string' && c.field ? [c as unknown as DataColumn] : []))
+    : []
+}
+
+/** A field's name as a heading: CreatedAt → Created at, customer_id → Customer id; a relation's key (`type` Key) by its relation: SupplierId → Supplier. */
+export function labelOf(field: string, type?: FieldType | null) {
+  if (type === 'Key' && field !== 'Id' && /[a-z0-9]Id$/.test(field)) field = field.slice(0, -2)
+  const words = field.replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').trim()
+  return words ? words[0]!.toUpperCase() + words.slice(1).toLowerCase() : field
+}
+
+/** A column as it's shown: its field, heading, type, whether its field is gone from the model, and its settings. */
+export interface ShownColumn { field: string; label: string; type: FieldType | null; missing: boolean; settings: DataColumn }
+
+/**
+ * The columns shown, in order: the listed ones that aren't hidden (marked missing when their field
+ * is gone), then every field not listed, apart from keys (Id and relations' keys).
+ */
+export function shownColumns(fields: { name: string; type: FieldType | null }[], columns: DataColumn[]): ShownColumn[] {
+  const byName = new Map(fields.map(f => [f.name, f]))
+  const listed = new Set(columns.map(c => c.field))
+  return [
+    ...columns.filter(c => !c.hidden).map(c => ({
+      field: c.field, label: c.label || labelOf(c.field, byName.get(c.field)?.type), type: byName.get(c.field)?.type ?? null, missing: !byName.has(c.field), settings: c
+    })),
+    ...fields.filter(f => !listed.has(f.name) && f.type !== 'Key')
+      .map(f => ({ field: f.name, label: labelOf(f.name), type: f.type, missing: false, settings: { field: f.name } }))
+  ]
+}
+
+/** Comparisons that take no value, two (Between), or a list. */
+export const noValue = (operator: FilterOperator) => operator === 'IsEmpty' || operator === 'IsNotEmpty'
+export const twoValues = (operator: FilterOperator) => operator === 'Between'
+export const listValues = (operator: FilterOperator) => operator === 'In' || operator === 'NotIn'
+
+export const operatorLabels: Record<FilterOperator, string> = {
+  Equals: 'is', NotEquals: 'is not', Contains: 'contains', NotContains: "doesn't contain", StartsWith: 'starts with', EndsWith: 'ends with',
+  GreaterThan: 'is greater than', GreaterThanOrEqual: 'is at least', LessThan: 'is less than', LessThanOrEqual: 'is at most', Between: 'is between',
+  In: 'is one of', NotIn: 'is none of', IsEmpty: 'is empty', IsNotEmpty: 'is not empty'
+}
+
+/** A value as the server reads it (invariant text); null when it's empty. */
+function asText(value: JsonValue | undefined): string | null {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'string') return value.trim() ? value : null
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return null
+}
+
+/**
+ * The binding's filter as the server takes it; null for none. With a component's value, the
+ * filter is left out while the value is empty. `valueOf` reads a component's value by name.
+ */
+export function filterOf(binding: BoundData, valueOf: (name: string) => JsonValue | undefined): FilterGroup | null {
+  const filter = binding.filter
+  if (!filter || binding.query) return null
+  const condition = { kind: 'condition' as const, field: filter.field, operator: filter.operator }
+  if (noValue(filter.operator)) return { kind: 'group', logic: 'And', children: [condition] }
+  if (filter.component) {
+    const value = valueOf(filter.component)
+    if (Array.isArray(value)) {
+      const values = value.map(asText).filter((v): v is string => v !== null)
+      if (!values.length) return null
+      if (twoValues(filter.operator)) return values.length === 2 ? { kind: 'group', logic: 'And', children: [{ ...condition, values }] } : null
+      if (listValues(filter.operator)) return { kind: 'group', logic: 'And', children: [{ ...condition, values }] }
+      return { kind: 'group', logic: 'And', children: [{ ...condition, value: values[0] }] }
+    }
+    const text = asText(value)
+    if (text === null) return null
+    return { kind: 'group', logic: 'And', children: [listValues(filter.operator) ? { ...condition, values: [text] } : { ...condition, value: text }] }
+  }
+  if (twoValues(filter.operator) || listValues(filter.operator)) {
+    const values = (filter.values ?? []).filter(v => v !== '')
+    return values.length ? { kind: 'group', logic: 'And', children: [{ ...condition, values }] } : null
+  }
+  return { kind: 'group', logic: 'And', children: [{ ...condition, value: filter.value ?? '' }] }
+}
+
+/** The order: a heading the user sorted by, else the component's sort, else its data item's (a query's own when none). */
+export function sortOf(binding: BoundData, chosen: { field: string; descending: boolean } | null): QuerySort[] {
+  if (chosen) return [chosen]
+  if (binding.query) return []
+  const sort = binding.sort ?? binding.itemSort
+  return sort ? [sort] : []
+}
+
+/** What a binding reads for `request`, through its data item's transformer when it has one. */
+export async function readRows(projectId: string, environment: EnvironmentSlug, binding: BoundData, request: PageDataRequest): Promise<PageDataResult> {
+  const result = await api.pageData(projectId, environment, request)
+  return binding.dataItem && binding.transformer && transforms(binding.dataItem) ? binding.transformer(binding.dataItem, result) : result
+}
+
+/** A page of rows for a binding; `related` names the relation keys' records in those columns. */
+export function loadPage(projectId: string, environment: EnvironmentSlug, binding: BoundData, filter: FilterGroup | null, sort: QuerySort[],
+  skip: number, take: number, related: string[] = []): Promise<PageDataResult> {
+  return readRows(projectId, environment, binding, {
+    ...readOf(binding), filter, sort, skip, take: Math.min(take, maxRequestRows),
+    ...(related.length ? { related } : {})
+  })
+}
+
+/** Up to `limit` rows (the environment's result limit), in requests of at most 1,000. */
+export async function loadUpTo(projectId: string, environment: EnvironmentSlug, binding: BoundData, filter: FilterGroup | null, sort: QuerySort[],
+  limit: number, related: string[] = []): Promise<PageDataResult> {
+  const first = await loadPage(projectId, environment, binding, filter, sort, 0, Math.min(limit, maxRequestRows), related)
+  const rows = [...first.rows]
+  const names: Record<string, Record<string, string | null>> = { ...(first.related ?? {}) }
+  const total = first.total ?? rows.length
+  while (rows.length < Math.min(limit, total)) {
+    const next = await loadPage(projectId, environment, binding, filter, sort, rows.length, Math.min(limit - rows.length, maxRequestRows), related)
+    if (!next.rows.length) break
+    rows.push(...next.rows)
+    for (const [column, keys] of Object.entries(next.related ?? {})) names[column] = { ...names[column], ...keys }
+  }
+  return { columns: first.columns, rows, total: first.total, related: names }
+}
+
+/** Rows as objects by column name. */
+export function rowObjects(result: PageDataResult): Record<string, unknown>[] {
+  return result.rows.map((row, index) => {
+    const record: Record<string, unknown> = { __row: index }
+    result.columns.forEach((c, i) => { record[c.name] = row[i] })
+    return record
+  })
+}
+
+// ---- The builder's schema ----
+
+export interface PageDataContext {
+  projectId: string
+  schema: Ref<PageDataSchema | null>
+  error: Ref<string>
+  reload: () => Promise<void>
+}
+export const pageDataKey: InjectionKey<PageDataContext> = Symbol('page-data')
+
+/** Loads what tables can be bound to, for the builder. */
+export function createPageData(projectId: string): PageDataContext {
+  const schema = ref<PageDataSchema | null>(null)
+  const error = ref('')
+  async function reload() {
+    try {
+      schema.value = await api.pageDataSchema(projectId)
+      error.value = ''
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : 'The data sources could not be loaded.'
+    }
+  }
+  void reload()
+  return { projectId, schema, error, reload }
+}
+
+export function usePageData(): PageDataContext | null {
+  return inject(pageDataKey, null)
+}
+
+/** The fields a binding (or a data item) offers: its model's, or its query's columns (all its model's when it names none). */
+export function fieldsFor(schema: PageDataSchema | null, binding: Pick<BoundData, 'source' | 'model' | 'query'>): PageDataField[] {
+  if (!schema) return []
+  if (binding.query) {
+    const query = schema.queries.find(q => q.id === binding.query)
+    if (!query) return []
+    const fields = schema.sources.find(s => s.name === query.source)?.models.find(m => m.name === query.model)?.fields ?? []
+    return query.columns.length ? query.columns.flatMap(c => fields.filter(f => f.name === c)) : fields
+  }
+  return schema.sources.find(s => s.name === binding.source)?.models.find(m => m.name === binding.model)?.fields ?? []
+}

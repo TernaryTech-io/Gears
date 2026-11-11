@@ -7,7 +7,8 @@ import type { GridLayout, PageComponent } from '../../api'
 import { GHOST, useBuilder } from './builder'
 import BuilderItem from './BuilderItem.vue'
 
-const props = withDefaults(defineProps<{ owner: string; slotName?: string; list: PageComponent[]; minRows?: number; fill?: boolean }>(),
+// `grow`: in a column (the page's sheet, a split panel), it takes the height left, its dots and drop area to the bottom.
+const props = withDefaults(defineProps<{ owner: string; slotName?: string; list: PageComponent[]; minRows?: number; fill?: boolean; grow?: boolean }>(),
   { slotName: 'body', minRows: 12 })
 const builder = useBuilder()
 const { drag, catalog } = builder
@@ -44,7 +45,7 @@ const place = (layout: GridLayout) => ({
 </script>
 
 <template>
-  <div :class="['grid-surface', { targeted, fill }]" :style="{ minHeight, '--row': `${catalog.rowHeight}px` }"
+  <div :class="['grid-surface', { targeted, fill, grow }]" :style="{ minHeight, '--row': `${catalog.rowHeight}px` }"
     data-surface-layout="Grid" :data-surface-owner="owner" :data-surface-slot="slotName">
     <BuilderItem v-for="component in list" :key="component.id" :component="component" layout="Grid" :style="place(layoutOf(component))" />
     <div v-if="ghost" class="grid-ghost" :style="place(ghost)" />
@@ -61,8 +62,10 @@ const place = (layout: GridLayout) => ({
   background-image: radial-gradient(circle, color-mix(in srgb, var(--tblr-border-color) 90%, transparent) 1px, transparent 1.2px);
   background-size: calc(100% / 12) calc(var(--row) * 2);
   background-position: 0 0;
+
 }
 .grid-surface.fill { height: auto; }
+.grid-surface.grow { flex: 1 1 auto; }
 .grid-surface.targeted { background-color: color-mix(in srgb, var(--tblr-primary) 4%, transparent); outline: 1px dashed color-mix(in srgb, var(--tblr-primary) 50%, transparent); outline-offset: -1px; }
 .grid-ghost {
   position: absolute; z-index: 3; padding: 4px; pointer-events: none;

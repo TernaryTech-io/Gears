@@ -26,7 +26,7 @@ import SummaryEditor from './SummaryEditor.vue'
 
 const props = defineProps<{ projectId: string }>()
 
-// The data source queried: the Project Database, or an external one (as the Model Builder's draft has
+// The data source queried: the Project Database, or an external one (as the Models draft has
 // them), queried in memory against the builder's load of its file.
 const dataSource = ref(projectDatabase)
 const document = ref<ModelDocument | null>(null)
@@ -441,7 +441,7 @@ function addSort() {
           <TButton icon="database-import" :label="`Load the first ${(loadFirst || 1).toLocaleString()} rows`" :loading="loading" @click="loadFile(false)" />
           <TButton color="neutral" variant="outline" label="Load every row" :disabled="loading" @click="loadFile(true)" />
         </div>
-        <span v-else class="small text-secondary">{{ dataSource }} has no model yet. Build it in the Model Builder.</span>
+        <span v-else class="small text-secondary">{{ dataSource }} has no model yet. Build it in Models.</span>
       </TEmpty>
       <div v-else class="d-flex flex-wrap align-items-center gap-2 small flex-shrink-0">
         <TBadge color="neutral" icon="database" :label="`${load.rows.toLocaleString()} rows loaded`" />
@@ -453,7 +453,7 @@ function addSort() {
     </template>
     <TAlert v-else-if="schema && !schema.sources.length" color="info" class="mb-0 flex-shrink-0"
       :title="environment === 'development' ? 'No models yet' : `Nothing in ${environmentName(environment)} yet`"
-      :description="environment === 'development' ? 'Design and save a model in the Model Builder, then query its data here.' : `Promote to ${environmentName(environment)} from the Environment's Overview, then query its data here.`" />
+      :description="environment === 'development' ? 'Design and save a model in Models, then query its data here.' : `Promote to ${environmentName(environment)} from the Environment's Overview, then query its data here.`" />
 
     <QueryResults v-if="schema?.sources.length && maximized" v-model:maximized="maximized" :result="result" :paged="mode === 'builder'"
       :page="page" :page-size="pageSize" @update:page="setPage" />

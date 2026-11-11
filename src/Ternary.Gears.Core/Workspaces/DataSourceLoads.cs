@@ -60,6 +60,11 @@ public sealed record DataSourceLoadRows(IReadOnlyList<string> Columns, IReadOnly
 /// file through the converters the Csv provider uses, a workbook's sheets through the Spreadsheet
 /// provider's. A load is kept until it's unloaded or Gears restarts, and is reused rather than read
 /// again. Queries run on a model's load in memory (<see cref="Query"/>).
+/// <para>
+/// Pages' components share one load per environment and data source (<see cref="QueryForPagesAsync"/>):
+/// every row, typed by the models at the environment's commit, read again when the file or the data
+/// source changes.
+/// </para>
 /// </summary>
 /// <remarks>Disposing of idle loads, and a limit on the memory loads hold, are still to be worked out.</remarks>
 public sealed class DataSourceLoads(DataSourceFiles files)
@@ -73,6 +78,14 @@ public sealed class DataSourceLoads(DataSourceFiles files)
 
     private readonly ConcurrentDictionary<LoadKey, IReadOnlyList<ModelLoad>> loads = new();
     private readonly ConcurrentDictionary<LoadKey, SemaphoreSlim> locks = new();
+
+    /// <summary>What pages' loads were read from: the file and the data source's options.</summary>
+    private readonly ConcurrentDictionary<LoadKey, string> pageSignatures = new();
+
+    /// <summary>The user pages' loads are kept under: never a real user's id.</summary>
+    private const string PagesUser = "(pages)";
+
+    private static readonly System.Text.Json.JsonSerializerOptions SignatureJson = new(System.Text.Json.JsonSerializerDefaults.Web);
 
     /// <summary>The builder's loads in the environment, a model each, marked when their file has changed since.</summary>
     public IReadOnlyList<DataSourceLoadInfo> List(GearsProject project, GearsUser user, EnvironmentSlug slug)
@@ -106,13 +119,7 @@ public sealed class DataSourceLoads(DataSourceFiles files)
         await gate.WaitAsync(token);
         try
         {
-            var loaded = await Task.Run(() =>
-            {
-                using var content = files.Open(project, slug, file);
-                return source.Kind == DataSourceKind.Xlsx
-                    ? ReadWorkbook(file, content, source.Xlsx ?? new XlsxSettings(), reads, request.Take, token)
-                    : [ReadCsv(file, content, source.Csv ?? new CsvSettings(), reads[0], request.Take, token)];
-            }, token);
+            var loaded = await ReadAsync(project, slug, file, source, reads, request.Take, token);
             loads[key] = loaded;
             return [.. loaded.Select(l => l.Info)];
         }
@@ -121,6 +128,56 @@ public sealed class DataSourceLoads(DataSourceFiles files)
             gate.Release();
         }
     }
+
+    /// <summary>
+    /// Runs a page's query on the environment's shared load of <paramref name="source"/> (as it is
+    /// at the environment's commit), in memory: at most <see cref="QueryRunner.MaxRows"/> rows. The
+    /// first query reads every row of the file; later ones reuse it until the file or the data
+    /// source changes.
+    /// </summary>
+    /// <exception cref="GearsException">There's no file, the data source can't read it, or the query doesn't fit the model.</exception>
+    public async Task<QueryResult> QueryForPagesAsync(GearsProject project, EnvironmentSlug slug, DataSourceOptions source, QueryModel query,
+        CancellationToken token = default)
+    {
+        IReadOnlyList<RecordModel> models = source.Models is { Count: > 0 } many ? many : source.Model is { } one ? [one] : [];
+        if (models.Count == 0)
+            throw new GearsException(GearsError.Validation, $"{source.Name} has no model to read its file with.");
+        if (files.Find(project, slug, source.Name) is not { } file)
+            throw new GearsException(GearsError.Validation, $"{source.Name} has no file in {slug} yet. Upload one on its External Data Sources page.");
+
+        var key = new LoadKey(project.Id.ToString(), PagesUser, slug.Value, source.Name);
+        var signature = $"{file.Id}|{file.UploadedAt:O}|{file.FileName}|{System.Text.Json.JsonSerializer.Serialize(source, SignatureJson)}";
+        if (!loads.ContainsKey(key) || pageSignatures.GetValueOrDefault(key) != signature)
+        {
+            var gate = locks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(token);
+            try
+            {
+                if (!loads.ContainsKey(key) || pageSignatures.GetValueOrDefault(key) != signature)
+                {
+                    var model = new DataSourceModel { Name = source.Name, Kind = source.Kind, Csv = source.Csv, Xlsx = source.Xlsx, FileName = source.FileName };
+                    var reads = models.Select(m => new ModelRead(m.Name, source.Kind == DataSourceKind.Xlsx ? Sheet(m) : null, Properties(source.Name, m))).ToList();
+                    loads[key] = await ReadAsync(project, slug, file, model, reads, null, token);
+                    pageSignatures[key] = signature;
+                }
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+        return Run(Get(key, source.Name, string.IsNullOrEmpty(query.Source) ? null : query.Source), query);
+    }
+
+    private Task<IReadOnlyList<ModelLoad>> ReadAsync(GearsProject project, EnvironmentSlug slug, DataSourceFileInfo file, DataSourceModel source,
+        List<ModelRead> reads, int? take, CancellationToken token)
+        => Task.Run<IReadOnlyList<ModelLoad>>(() =>
+        {
+            using var content = files.Open(project, slug, file);
+            return source.Kind == DataSourceKind.Xlsx
+                ? ReadWorkbook(file, content, source.Xlsx ?? new XlsxSettings(), reads, take, token)
+                : [ReadCsv(file, content, source.Csv ?? new CsvSettings(), reads[0], take, token)];
+        }, token);
 
     /// <summary>A page of the builder's load of a model (<paramref name="model"/>, or the data source's only one).</summary>
     /// <exception cref="GearsException">Nothing is loaded (<see cref="GearsError.NotFound"/>).</exception>
@@ -140,8 +197,10 @@ public sealed class DataSourceLoads(DataSourceFiles files)
     /// <summary>Runs a builder query on the builder's load of a model, in memory: at most <see cref="QueryRunner.MaxRows"/> rows.</summary>
     /// <exception cref="GearsException">Nothing is loaded (<see cref="GearsError.NotFound"/>), or the query doesn't fit the model.</exception>
     public QueryResult Query(GearsProject project, GearsUser user, EnvironmentSlug slug, string source, string? model, QueryModel query)
+        => Run(Get(project, user, slug, source, model ?? query.Source), query);
+
+    private static QueryResult Run(ModelLoad load, QueryModel query)
     {
-        var load = Get(project, user, slug, source, model ?? query.Source);
         var watch = Stopwatch.StartNew();
         var index = load.Info.Properties.Select((p, i) => (p.Name, i)).ToDictionary(p => p.Name, p => p.i, StringComparer.OrdinalIgnoreCase);
         query.Take = Math.Min(query.Take ?? QueryRunner.MaxRows, QueryRunner.MaxRows);
@@ -165,12 +224,18 @@ public sealed class DataSourceLoads(DataSourceFiles files)
     public void UnloadAll(GearsProject project)
     {
         foreach (var key in loads.Keys.Where(k => k.Project == project.Id.ToString()))
+        {
             loads.TryRemove(key, out _);
+            pageSignatures.TryRemove(key, out _);
+        }
     }
 
     private ModelLoad Get(GearsProject project, GearsUser user, EnvironmentSlug slug, string source, string? model)
+        => Get(Key(project, user, slug, source), source, model);
+
+    private ModelLoad Get(LoadKey key, string source, string? model)
     {
-        var loaded = loads.GetValueOrDefault(Key(project, user, slug, source))
+        var loaded = loads.GetValueOrDefault(key)
             ?? throw new GearsException(GearsError.NotFound, $"{source} isn't loaded. Load its file first.");
         if (string.IsNullOrEmpty(model) && loaded.Count == 1)
             return loaded[0];

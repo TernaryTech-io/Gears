@@ -9,11 +9,26 @@ namespace Ternary.Gears.Server.Endpoints;
 
 /// <summary>The App Builder's settings, as the Studio and the app runtime get them.</summary>
 /// <param name="Logo">Whether there's a logo (fetched from <c>…/app-builder/logo</c>).</param>
-public sealed record AppBuilderDto(string? Commit, bool HasApplication, AppTheme Theme, AppNavigation Navigation, bool Logo)
+/// <param name="FrameDomains">The sites iframes may show; <see langword="null"/> for any.</param>
+/// <param name="MakeForms">Whether Gears makes a form and details module for each model.</param>
+/// <param name="Scripts">Whether pages' Run script handlers run; <paramref name="ScriptSeconds"/> how long one may.</param>
+public sealed record AppBuilderDto(string? Commit, bool HasApplication, AppTheme Theme, AppNavigation Navigation, bool Logo, IReadOnlyList<string>? FrameDomains,
+    bool MakeForms, bool Scripts, int ScriptSeconds)
 {
     public static AppBuilderDto From(AppBuilderState state)
-        => new(state.Commit, state.Application.HasApplication, state.Theme, state.Navigation, state.Logo is not null);
+        => new(state.Commit, state.Application.HasApplication, state.Theme, state.Navigation, state.Logo is not null, state.Application.FrameDomains,
+            Pages.ModelForms.Enabled(state.Application), state.Application.Scripts != false,
+            state.Application.ScriptSeconds ?? AppBuilderRules.DefaultScriptSeconds);
 }
+
+/// <summary>Turns pages' scripts on or off, and sets their time limit in seconds.</summary>
+public sealed record ScriptsRequest(bool On, int Seconds);
+
+/// <summary>Turns "Make forms for models" on or off.</summary>
+public sealed record MakeFormsRequest(bool On);
+
+/// <summary>Limits the sites iframes may show (<see langword="null"/>: any).</summary>
+public sealed record FrameDomainsRequest(List<string>? Domains);
 
 /// <summary>Turns the Application on or off.</summary>
 public sealed record ApplicationRequest(bool HasApplication);
@@ -33,6 +48,15 @@ internal static class AppBuilderEndpoints
 
         builder.MapPut("/application", async (string id, ApplicationRequest request, ProjectService projects, AppBuilderService app, HttpContext context, CancellationToken token) =>
             Results.Ok(AppBuilderDto.From(await app.SetApplicationAsync(Access(projects, context, id, ProjectRole.Owner).Project, context.CurrentUser(), request.HasApplication, token))));
+
+        builder.MapPut("/scripts", async (string id, ScriptsRequest request, ProjectService projects, AppBuilderService app, HttpContext context, CancellationToken token) =>
+            Results.Ok(AppBuilderDto.From(await app.SetScriptsAsync(Access(projects, context, id, ProjectRole.Owner).Project, context.CurrentUser(), request.On, request.Seconds, token))));
+
+        builder.MapPut("/make-forms", async (string id, MakeFormsRequest request, ProjectService projects, AppBuilderService app, HttpContext context, CancellationToken token) =>
+            Results.Ok(AppBuilderDto.From(await app.SetMakeFormsAsync(Access(projects, context, id, ProjectRole.Owner).Project, context.CurrentUser(), request.On, token))));
+
+        builder.MapPut("/frame-domains", async (string id, FrameDomainsRequest request, ProjectService projects, AppBuilderService app, HttpContext context, CancellationToken token) =>
+            Results.Ok(AppBuilderDto.From(await app.SaveFrameDomainsAsync(Access(projects, context, id, ProjectRole.Owner).Project, context.CurrentUser(), request.Domains, token))));
 
         builder.MapPut("/theme", async (string id, AppTheme theme, ProjectService projects, AppBuilderService app, HttpContext context, CancellationToken token) =>
             Results.Ok(AppBuilderDto.From(await app.SaveThemeAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), theme, token))));

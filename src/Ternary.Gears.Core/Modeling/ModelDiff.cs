@@ -103,6 +103,13 @@ public static class ModelDiff
                 || previous.Format != property.Format
                 || previous.TextFormat != property.TextFormat && property.TextFormat != TextFormat.Json
                 || previous.Description != property.Description
+                || previous.File != property.File
+                || previous.MinLength != property.MinLength
+                || previous.Check != property.Check
+                || previous.Pattern != property.Pattern
+                || previous.PatternMessage != property.PatternMessage
+                || previous.Minimum != property.Minimum
+                || previous.Maximum != property.Maximum
                 || previous.Indexed != property.Indexed
                 || previous.IndexDescending != property.IndexDescending
                 || previous.Unique && !property.Unique;

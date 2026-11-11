@@ -1,0 +1,23 @@
+/* Text and Button, in the builder and the app (see look.ts). Text has a little padding inside its
+   place and sits in the middle of it, top-aligned when it's taller than its place. */
+.page-text { overflow-wrap: anywhere; display: flex; flex-direction: column; justify-content: safe center; padding: 0 0.5rem; }
+.page-text.size-small { font-size: 0.8125rem; }
+.page-text.size-large { font-size: 1.125rem; }
+.page-text.size-heading { font-size: 1.5rem; font-weight: 600; line-height: 1.25; }
+.page-text .page-plain { white-space: pre-wrap; }
+/* A text block reads from the top, with a little room above. */
+.page-text.page-text-block { justify-content: flex-start; padding-top: 0.25rem; }
+.page-text .page-markdown > :last-child { margin-bottom: 0; }
+.page-text .page-markdown h1, .page-text .page-markdown h2, .page-text .page-markdown h3 { margin-bottom: 0.25rem; }
+/* A button takes its place's height (and its width, unless Full width is off). */
+.page-button { height: 100%; display: flex; align-items: stretch; }
+.page-button > .btn { height: 100%; }
+
+/* A Link: text (underlined on hover or always) or a button, at its side of its place. */
+.page-link { display: flex; align-items: center; height: 100%; }
+.page-link.align-center { justify-content: center; }
+.page-link.align-end { justify-content: flex-end; }
+.page-link-text { display: inline-flex; align-items: center; gap: 0.35rem; text-decoration: none; cursor: pointer; }
+.page-link-text.underline-always, .page-link-text.underline-hover:hover { text-decoration: underline; }
+.page-link-text.disabled { opacity: 0.5; pointer-events: none; }
+.page-button-group, .page-split-button { height: 100%; display: flex; align-items: flex-start; }

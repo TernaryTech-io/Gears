@@ -8,15 +8,14 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useToast, type DropdownItem, type SelectItem } from '@ternarytech-io/gears-ui'
 import TSortableTree from '@ternarytech-io/gears-ui/components/TSortableTree.vue'
-import { api, errorText, type PageView, type Project } from '../api'
-import { arrange, byPageOrder, type AppNavigation, type MenuNode } from '../appNavigation'
-import { pageIcon } from '../viewIcons'
+import { api, errorText, type Project } from '../api'
+import { arrange, byPageOrder, menuPages, type AppNavigation, type MenuNode, type MenuPage } from '../appNavigation'
 
 const props = defineProps<{ project: Project }>()
 const router = useRouter()
 const toast = useToast()
 
-const pages = ref<PageView[]>([])
+const pages = ref<MenuPage[]>([])
 const loaded = ref(false)
 const error = ref('')
 const nav = ref<AppNavigation>({ menu: [], hidden: [], access: {} })
@@ -40,14 +39,8 @@ function apply(navigation: AppNavigation) {
 async function load() {
   error.value = ''
   try {
-    const [set, built, settings] = await Promise.all([api.views(props.project.id), api.pages(props.project.id), api.appBuilder(props.project.id)])
-    // The View builder's pages, then the Page Builder's (after them in the default order).
-    const viewPages = set.views.filter((v): v is PageView => v.kind === 'page')
-    builderPages.value = new Set(built.pages.map(p => p.name))
-    pages.value = [...viewPages, ...built.pages.map((p, i): PageView => ({
-      kind: 'page', name: p.name, title: typeof p.props?.title === 'string' && p.props.title ? p.props.title : null,
-      icon: 'layout-dashboard', order: viewPages.length + i, items: []
-    }))]
+    const [built, settings] = await Promise.all([api.pages(props.project.id), api.appBuilder(props.project.id)])
+    pages.value = menuPages(built.pages)
     apply(settings.navigation)
     selected.value ??= nav.value.menu[0]?.name ?? null
   } catch (e) {
@@ -137,12 +130,8 @@ function rowMenu(item: MenuNode, depth: number): DropdownItem[][] {
   ]
 }
 
-// Pages built in the Page Builder open there; the View builder's in the View builder.
-const builderPages = ref(new Set<string>())
 function editPage(name: string) {
-  router.push(builderPages.value.has(name)
-    ? { path: `/projects/${props.project.id}/pages`, query: { page: name } }
-    : { path: `/projects/${props.project.id}/views`, query: { view: name } })
+  router.push({ path: `/projects/${props.project.id}/pages`, query: { page: name } })
 }
 function newPage() {
   router.push({ path: `/projects/${props.project.id}/pages`, query: { new: 'page' } })
@@ -154,7 +143,6 @@ function reset() {
 
 // The selected page's settings.
 const current = computed(() => selected.value ? locate(selected.value) : null)
-const currentPage = computed(() => selected.value ? pageOf(selected.value) : undefined)
 const parentItems = computed<SelectItem<string>[]>(() => [
   { label: 'Top level', value: '' },
   ...nav.value.menu.filter(n => n.name !== selected.value).map(n => ({ label: titleOf(n.name), value: n.name }))
@@ -199,7 +187,7 @@ const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n
             <template #item="{ item, depth }">
               <div :class="['menu-row', { active: selected === item.name, muted: hidden(item.name) }]" @click="selected = item.name">
                 <TIcon name="grip-vertical" :class="['text-secondary', { 'sortable-handle': canEdit }]" :aria-label="canEdit ? 'Drag to move' : undefined" />
-                <TIcon :name="pageIcon(pageOf(item.name)?.icon)" class="text-secondary" />
+                <TIcon name="layout-dashboard" class="text-secondary" />
                 <div class="min-w-0 flex-fill">
                   <div class="text-truncate fw-medium">{{ titleOf(item.name) }}</div>
                   <div v-if="titleOf(item.name) !== item.name" class="text-truncate small text-secondary">{{ item.name }}</div>
@@ -221,7 +209,7 @@ const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n
       <template v-if="selected && current">
         <div class="card-header">
           <div class="d-flex align-items-center gap-2 min-w-0">
-            <TIcon :name="pageIcon(currentPage?.icon)" class="text-secondary" />
+            <TIcon name="layout-dashboard" class="text-secondary" />
             <h3 class="card-title text-truncate">{{ titleOf(selected) }}</h3>
           </div>
         </div>

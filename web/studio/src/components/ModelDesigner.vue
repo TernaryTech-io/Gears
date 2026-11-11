@@ -24,13 +24,15 @@ import {
 import { checkValue, typeLabel } from '../values'
 import { identifierProblem, toIdentifier, toKebabCase } from '../casing'
 import {
-  applyKind, arrayTypes, dateTypes, defaultTextLength, kindItems, kindOf, numberTypes, textFormats,
+  applyKind, arrayTypes, dateTypes, defaultTextLength, fileAccepts, kindItems, kindOf, numberTypes, textFormats,
   type PropertyKind, type ValueKind
 } from '../propertyKinds'
 import { draftModel, kindLabels, projectDatabase, sourceColumns, sourceInterface } from '../dataSources'
 import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type Draft } from '../modelDraft'
 import BuildLog from './BuildLog.vue'
 import DatasetEditor from './DatasetEditor.vue'
+import PropertyFormTab from './PropertyFormTab.vue'
+import ModelImportDialog from './ModelImportDialog.vue'
 
 const props = withDefaults(defineProps<{ projectId: string; mode?: 'models' | 'datasets' }>(), { mode: 'models' })
 const router = useRouter()
@@ -46,7 +48,7 @@ const doc = ref<ModelDocument>({ baseCommit: null, interface: null, models: [], 
 const saved = ref('')
 const sel = ref<{ m: number | null; member: Member | null }>({ m: null, member: null })
 const modelSearch = ref('')
-const inspectorTab = ref<'properties' | 'conversions'>('properties')
+const inspectorTab = ref<'properties' | 'form' | 'conversions'>('properties')
 const issues = ref<ModelIssue[]>([])
 const error = ref('')
 const changes = ref<ModelChange[]>([])
@@ -246,6 +248,15 @@ function addModel() {
     ...(source.value ? { source: source.value } : {}), properties: [], relations: [] })
   select(doc.value.models.length - 1)
 }
+// ---- New from file: models read from a CSV or workbook, reviewed, then added to the draft ----
+const importOpen = ref(false)
+function addImported(models: RecordModel[], datasets: DatasetModel[]) {
+  const first = doc.value.models.length
+  // The dialog refuses names the project has, so these keep theirs (and the relations to them stay right).
+  for (const d of datasets) doc.value.datasets.push(d)
+  for (const m of models) doc.value.models.push({ ...m, name: uniqueName(m.name, allModels.value) })
+  select(first)
+}
 function memberNames(r: RecordModel) { return [...r.properties.map(p => p.name), ...r.relations.map(x => x.name)] }
 function addProperty() {
   if (!record.value) return
@@ -355,7 +366,19 @@ function presenceLabel(p: PropertyModel) {
 }
 /** The label of a kind's main choice. */
 function choiceLabel(row: Row) {
-  return ({ HasOne: 'Target model', HasMany: 'Target model', Dataset: 'Dataset', Text: 'Max length', Number: 'Number type', Date: 'Date type', Array: 'Item type', LongText: 'Format' } as Partial<Record<PropertyKind, string>>)[rowKind(row)]
+  return ({ HasOne: 'Target model', HasMany: 'Target model', Dataset: 'Dataset', Text: 'Max length', Number: 'Number type', Date: 'Date type', Array: 'Item type', LongText: 'Format', File: 'Accepts' } as Partial<Record<PropertyKind, string>>)[rowKind(row)]
+}
+/** A File property's accepted files, as the choice shows them: any, images, documents, or extensions typed. */
+function acceptOf(p: PropertyModel) {
+  const accept = p.form?.accept?.trim() ?? ''
+  return accept === '' || accept === 'images' || accept === 'documents' ? accept : 'custom'
+}
+function setAccept(p: PropertyModel, choice: string) {
+  const accept = choice === 'custom' ? (acceptOf(p) === 'custom' ? p.form!.accept! : '.pdf') : choice
+  p.form = { ...p.form, accept: accept || null }
+}
+function setFormSetting(p: PropertyModel, key: 'accept' | 'maxSize', value: string | number | null) {
+  p.form = { ...p.form, [key]: value === '' ? null : value }
 }
 /** Number rows with Double or Decimal have advanced settings. */
 function hasAdvanced(p: PropertyModel) { return !p.array && (p.type === 'Double' || p.type === 'Decimal') }
@@ -676,14 +699,19 @@ function restoreStale() {
   restored.value = staleDraft.value.at
   staleDraft.value = null
 }
-const inspectorTabs: TabItem[] = [{ label: 'Properties', value: 'properties' }, { label: 'Conversions', value: 'conversions' }]
+// The Form tab is a property's (a relation is edited by its key's select).
+const inspectorTabs = computed<TabItem[]>(() => [
+  { label: 'Properties', value: 'properties' }, ...(property.value ? [{ label: 'Form', value: 'form' }] : []), { label: 'Conversions', value: 'conversions' }
+])
+watch(property, p => { if (!p && inspectorTab.value === 'form') inspectorTab.value = 'properties' })
 
 // The inspector is the same whether it's docked or slides over the page.
 const [DefineInspector, Inspector] = createReusableTemplate()
 // A kind's main choice, on the line and in the inspector.
 const [DefineChoice, Choice] = createReusableTemplate<{ row: Row; size: 'sm' | 'md' }>()
 // The kinds a line can have: relations only where the database stores them; Dataset once there's one.
-const kinds = computed(() => (model.value?.references && !record.value?.source ? kindItems : kindItems.filter(k => k.group === 'Values' && k.value !== 'Dataset'))
+const kinds = computed(() => (model.value?.references && !record.value?.source ? kindItems
+  : kindItems.filter(k => k.group === 'Values' && k.value !== 'Dataset' && !(record.value?.source && k.value === 'File')))
   .map(k => k.value === 'Dataset' && !datasetNames.value.length ? { ...k, disabled: true, description: 'Make one under Datasets first' } : k))
 const inspecting = computed(() => !!sel.value.member && !!(property.value || relation.value))
 const slideoverOpen = computed({
@@ -693,7 +721,7 @@ const slideoverOpen = computed({
 </script>
 
 <template>
-  <TSectionLayout :title="mode === 'datasets' ? 'Datasets' : 'Model Builder'">
+  <TSectionLayout :title="mode === 'datasets' ? 'Datasets' : 'Models'">
     <template v-if="mode === 'datasets'" #panel-header>
       <div class="d-flex flex-column gap-2 p-3 border-bottom">
         <TButton block size="sm" :disabled="!canEdit || !model?.references" :color="doc.datasets.length ? 'neutral' : 'primary'" icon="plus" label="New dataset" @click="addDataset" />
@@ -714,6 +742,8 @@ const slideoverOpen = computed({
         </div>
         <TButton block size="sm" :disabled="!canAddModel" :color="sourceModels.length ? 'neutral' : 'primary'" icon="plus" label="New model"
           :title="addModelTitle" @click="addModel" />
+        <TButton v-if="!source" block size="sm" color="neutral" variant="outline" icon="file-import" label="New from file…" :disabled="!canEdit"
+          title="Models made from a CSV, XLSX, JSON, YAML or DBML file" @click="importOpen = true" />
         <TInput v-if="sourceModels.length > 1" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
       </div>
     </template>
@@ -789,6 +819,8 @@ const slideoverOpen = computed({
           :disabled="!canEdit" aria-label="Date type" @update:model-value="record!.properties[row.index].type = $event as PropertyType" />
         <TSelect v-else-if="kindOf(record.properties[row.index]) === 'Array'" :model-value="record.properties[row.index].type" :items="arrayTypes" :size="size"
           :disabled="!canEdit" aria-label="Item type" @update:model-value="setNumberType(record!.properties[row.index], $event as PropertyType)" />
+        <TSelect v-else-if="kindOf(record.properties[row.index]) === 'File'" :model-value="acceptOf(record.properties[row.index])" :items="fileAccepts" :size="size"
+          :disabled="!canEdit" aria-label="Accepted files" @update:model-value="setAccept(record!.properties[row.index], String($event ?? ''))" />
         <TSelect v-else-if="kindOf(record.properties[row.index]) === 'LongText'" :model-value="record.properties[row.index].textFormat" :items="textFormats" :size="size"
           :disabled="!canEdit" aria-label="Format" @update:model-value="record!.properties[row.index].textFormat = $event as TextFormat" />
       </template>
@@ -836,7 +868,20 @@ const slideoverOpen = computed({
           <TFormField v-if="!property.array" label="Value">
             <TSelect :model-value="presence(property)" :items="presenceItems" :disabled="!canEdit" @update:model-value="setPresence(property!, String($event))" />
           </TFormField>
-          <TFormField v-if="!property.array" label="Default value"
+          <template v-if="property.file">
+            <TFormField v-if="acceptOf(property) === 'custom'" label="Extensions" description="Separated by commas, such as .pdf, .docx."
+              :error="issue(`${memberPath}.form.accept`)">
+              <TInput :model-value="property.form?.accept ?? ''" :disabled="!canEdit" placeholder=".pdf, .docx"
+                @update:model-value="v => setFormSetting(property!, 'accept', String(v ?? '').trim() || '.pdf')" />
+            </TFormField>
+            <TFormField label="Largest file" description="Empty for File Storage's own limit." :error="issue(`${memberPath}.form.maxSize`)">
+              <TInput type="number" min="1" :model-value="property.form?.maxSize ?? null" :disabled="!canEdit" placeholder="No limit"
+                @update:model-value="v => setFormSetting(property!, 'maxSize', v == null || v === '' ? null : Number(v))">
+                <template #trailing><span class="small text-secondary">MB</span></template>
+              </TInput>
+            </TFormField>
+          </template>
+          <TFormField v-if="!property.array && !property.file" label="Default value"
             :error="issue(`${memberPath}.default`) ?? (property.default && !checkValue(property, property.default, true).ok ? checkValue(property, property.default, true).message : undefined)"
             :description="property.default ? checkValue(property, property.default, true).message : 'Stored by the database when a new record has no value.'">
             <TInput :model-value="property.default ?? ''" :disabled="!canEdit" placeholder="None" @update:model-value="v => property!.default = text(String(v ?? ''))" />
@@ -844,16 +889,16 @@ const slideoverOpen = computed({
           <TFormField label="Description">
             <TTextarea :model-value="property.description ?? ''" :disabled="!canEdit" :rows="2" autoresize @update:model-value="v => property!.description = text(v ?? '')" />
           </TFormField>
-          <TFormField v-if="!property.array && !property.textFormat" label="Display format">
+          <TFormField v-if="!property.array && !property.textFormat && !property.file" label="Display format">
             <TSelect :model-value="property.format ?? 'default'" :items="formatItems" :disabled="!canEdit"
               @update:model-value="property!.format = $event === 'default' ? null : String($event)" />
           </TFormField>
-          <div v-if="!property.array" class="d-flex gap-4">
+          <div v-if="!property.array && !property.file" class="d-flex gap-4">
             <TCheckbox v-model="property.unique" label="Unique" :disabled="!canEdit" class="mb-0" />
             <TCheckbox v-model="property.indexed" label="Indexed" :disabled="!canEdit || property.unique" class="mb-0" />
           </div>
-          <TAlert v-if="issue(`${memberPath}.array`) || issue(`${memberPath}.textFormat`) || issue(`${memberPath}.maxLength`)" color="error" class="mb-0"
-            :title="issue(`${memberPath}.array`) ?? issue(`${memberPath}.textFormat`) ?? issue(`${memberPath}.maxLength`)" />
+          <TAlert v-if="issue(`${memberPath}.array`) || issue(`${memberPath}.textFormat`) || issue(`${memberPath}.maxLength`) || issue(`${memberPath}.file`)" color="error" class="mb-0"
+            :title="issue(`${memberPath}.array`) ?? issue(`${memberPath}.textFormat`) ?? issue(`${memberPath}.maxLength`) ?? issue(`${memberPath}.file`)" />
         </template>
         <template v-else-if="relation">
           <TFormField label="Name" :error="issue(`${memberPath}.name`) ?? nameProblem(relation.name) ?? undefined" description='Type it any way: "first name" becomes FirstName.'>
@@ -882,6 +927,9 @@ const slideoverOpen = computed({
           <TButton size="sm" color="error" variant="ghost" icon="trash" label="Remove property" @click="removeMember" />
         </div>
       </div>
+
+      <!-- Form: what forms check, and how they show it. -->
+      <PropertyFormTab v-else-if="inspectorTab === 'form' && property" :property="property" :can-edit="canEdit" :issue="p => issue(p)" :path="memberPath" />
 
       <!-- Conversions -->
       <div v-else class="p-3">
@@ -1061,6 +1109,8 @@ const slideoverOpen = computed({
       </div>
     </TSlideover>
 
+    <ModelImportDialog v-model:open="importOpen" :project-id="projectId" :taken="[...allModels, ...doc.datasets.map(d => d.name)]" @add="addImported" />
+
     <TModal v-model:open="reviewOpen" title="Review changes" size="lg">
       <form id="review-form" class="vstack gap-3" @submit.prevent="save">
         <p v-if="!changes.length" class="small text-secondary mb-0">No changes to existing models. Saving regenerates the code.</p>
@@ -1168,11 +1218,12 @@ const slideoverOpen = computed({
   grid-template-areas: "grip title title" ". kind choice" ". extra extra";
   gap: 0.5rem 0.75rem;
   align-items: center;
-  padding: 0.625rem 1rem 0.625rem 0.5rem;
+  padding: 0.625rem 1.25rem 0.625rem 0.5rem;
 }
+/* With Advanced (a decimal's precision) beside them, the kind and choice give up some width rather than overflow. */
 @container (min-width: 26rem) {
   .member-line {
-    grid-template-columns: auto minmax(0, 1fr) auto 10rem 10rem;
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 10rem) minmax(0, 10rem);
     grid-template-areas: "grip title title title title" ". . extra kind choice";
   }
 }
@@ -1189,7 +1240,8 @@ const slideoverOpen = computed({
 .member-kind { grid-area: kind; min-width: 0; }
 .member-choice { grid-area: choice; min-width: 0; }
 /* Room for "chars" at the end, without the number arrows. */
-:deep(.option-length) { padding-inline-end: 3.25rem; appearance: textfield; -moz-appearance: textfield; }
+:deep(.option-length) { padding-inline-end: 3.75rem; appearance: textfield; -moz-appearance: textfield; }
+:deep(.option-length ~ .input-icon-addon) { padding-inline-end: 0.75rem; }
 :deep(.option-length::-webkit-inner-spin-button), :deep(.option-length::-webkit-outer-spin-button) { appearance: none; margin: 0; }
 .member-advanced { padding: 0 1rem 0.75rem 2.75rem; }
 .grip { font-size: 1.125rem; }
@@ -1201,6 +1253,8 @@ const slideoverOpen = computed({
 .model-actions {
   position: sticky;
   bottom: 0;
+  /* Above the lines' inputs scrolling under it (Tabler puts their icons at z-index 10). */
+  z-index: 11;
   display: flex;
   gap: 0.5rem;
   margin-top: auto;

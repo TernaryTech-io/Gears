@@ -325,10 +325,11 @@ public sealed class AppHostManager : IDisposable
         {
             try
             {
-                // Views are read by the runtime, not the app: a running app keeps going past them.
+                // The App Builder's files (pages, menu, theme) are read by the runtime, not the app: a
+                // running app keeps going past them.
                 if (Find(project, kind) is { Status: AppStatus.Running, Commit: { } running } host
                     && _environments.Info(project, kind).AppliedCommit is { } applied
-                    && (await _workspace.ChangedFilesAsync(project, running, applied)).All(f => f.StartsWith(Views.ViewRules.Folder + "/", StringComparison.Ordinal)))
+                    && (await _workspace.ChangedFilesAsync(project, running, applied)).All(Views.AppBuilderRules.IsRuntimeOnly))
                 {
                     host.Commit = applied;
                     return;

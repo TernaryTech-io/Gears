@@ -49,9 +49,14 @@ export function useDragging(builder: Builder) {
         y: Math.max(0, Math.round((y - rect.top) / row - drag.grabRow))
       }
     }
-    // A stack: before the first component whose middle is below the pointer.
+    // A stack: before the first component whose middle is past the pointer (to its right in a row,
+    // below it in a column; a row that wraps goes line by line).
+    const row = surface.dataset.surfaceDirection === 'row'
     const items = [...surface.querySelectorAll<HTMLElement>(':scope > [data-component-id]')].filter(e => e.dataset.componentId !== drag.id)
-    const index = items.findIndex(e => { const r = e.getBoundingClientRect(); return y < r.top + r.height / 2 })
+    const index = items.findIndex(e => {
+      const r = e.getBoundingClientRect()
+      return row ? (y < r.top ? true : y <= r.bottom && x < r.left + r.width / 2) : y < r.top + r.height / 2
+    })
     return { owner, slot, layout, x: 0, y: 0, index: index < 0 ? items.length : index }
   }
 
@@ -92,7 +97,7 @@ export function useDragging(builder: Builder) {
       // Frames belong to the page, wherever they're dropped on the canvas.
       if (type.placement === 'Frame') builder.add(type.type)
       else if (done.target) {
-        const component = builder.make(type)
+        const component = builder.make(type, undefined, done.preset || undefined)
         builder.drop(component, done.target, done.w, done.h)
         builder.select(component.id)
       }
@@ -118,12 +123,12 @@ export function useDragging(builder: Builder) {
     return true
   }
 
-  /** Starts dragging a new component of `type` from the Components tab. */
-  function startNew(event: PointerEvent, type: string) {
+  /** Starts dragging a new component of `type` (or a ready-made version of it) from the Components tab. */
+  function startNew(event: PointerEvent, type: string, preset = '') {
     const definition = builder.types.get(type)
     if (!definition || !builder.canAdd(definition)) return
     event.preventDefault()
-    begin(event, { mode: 'new', type, w: definition.width || builder.catalog.columns, h: definition.height || 5 })
+    begin(event, { mode: 'new', type, preset, w: definition.width || builder.catalog.columns, h: definition.height || 5 })
   }
 
   /** Starts moving a component; a click without moving just selects it. */

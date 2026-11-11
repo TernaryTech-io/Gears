@@ -1,0 +1,128 @@
+using Ternary.Data;
+using Ternary.Data.Code;
+using Ternary.Data.Conversion.Extensions;
+using Ternary.Gears.Hosting;
+using Ternary.Gears.Modeling;
+using Ternary.Gears.Pages;
+using Ternary.Gears.Projects;
+using Ternary.Gears.Records;
+using Ternary.Gears.Server.Auth;
+using Ternary.Gears.Views;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Server.Endpoints;
+
+/// <summary>A relation as the runtime uses it: what it points to, and the key it's set through.</summary>
+public sealed record RuntimeRelation(string Name, RelationKind Kind, string Target, string? InverseProperty, string? ForeignKey, string? InverseKey);
+
+/// <summary>A model as the runtime renders it.</summary>
+/// <param name="Name">The model's name.</param>
+/// <param name="Route">Its records in the app: <c>api/{project}/{model}</c>, from the base interface it implements.</param>
+/// <param name="Display">The property that names a record (in pickers and related columns); <c>Id</c> when none is text.</param>
+/// <param name="Properties">Its properties.</param>
+/// <param name="Relations">Its relations.</param>
+/// <param name="Dataset">When it's a dataset: how properties use it.</param>
+public sealed record RuntimeModel(string Name, string Route, string Display, IReadOnlyList<PropertyModel> Properties, IReadOnlyList<RuntimeRelation> Relations,
+    RuntimeDataset? Dataset = null);
+
+/// <summary>A dataset as the runtime uses it: whether properties hold several of its values, whether users can add values, and how they're sorted.</summary>
+public sealed record RuntimeDataset(bool Multiple, bool AllowNew, DatasetSort Sort);
+
+/// <summary>What the app runtime needs for an environment: its commit, the caller's role, the app, the models, the App Builder's settings and the pages.</summary>
+/// <param name="Builder">The App Builder's settings at that commit: the theme, logo and menu.</param>
+/// <param name="Pages">The Page Builder's pages at that commit.</param>
+/// <param name="ResultLimit">The most rows a page's component reads at once (a table without pages, a CSV download).</param>
+public sealed record RuntimeDto(EnvironmentSlug Environment, string? Commit, ProjectRole Role, AppDto App,
+    IReadOnlyList<RuntimeModel> Models, AppBuilderDto? Builder = null, IReadOnlyList<PageDocument>? Pages = null,
+    int ResultLimit = EnvironmentService.DefaultResultLimit, IReadOnlyList<ModuleDocument>? Modules = null);
+
+internal static class RuntimeEndpoints
+{
+    /// <summary>
+    /// <c>/api/projects/{id}/environments/{kind}/runtime</c>: what the app runtime renders, at the
+    /// environment's commit (Development's head), for anyone on the project.
+    /// </summary>
+    public static RouteGroupBuilder MapRuntimeEndpoints(this RouteGroupBuilder api)
+    {
+        var project = api.MapGroup("/projects/{id}").RequireAuthorization();
+
+        project.MapGet("/environments/{kind}/runtime", async (string id, string kind, ProjectService projects, AppBuilderService builder, PageService pages, ModuleService modules,
+            AppHostManager hosts, ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            var environment = HostingEndpoints.Kind(kind);
+            var app = AppDto.From(id, hosts.Info(access.Project, environment), hosts.IsWanted(access.Project, environment));
+            if (!workspace.Exists(access.Project))
+                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, []));
+
+            if (environment == EnvironmentSlug.Development)
+            {
+                ModelDocument model;
+                string head;
+                using (await queue.LockAsync(access.Project, TimeSpan.FromSeconds(30)))
+                {
+                    head = await workspace.HeadAsync(access.Project, token);
+                    model = ModelMapper.Read(workspace.ReadSpec(access.Project), head);
+                }
+                var datasets = await workspace.ReadDatasetsAtAsync(access.Project, head, token);
+                return Results.Ok(new RuntimeDto(environment, head, access.Role, app, Models(model, datasets),
+                    AppBuilderDto.From(await builder.GetAsync(access.Project, token)), (await pages.ListAsync(access.Project, token)).Pages,
+                    environments.ResultLimit(access.Project, environment), (await modules.ListAsync(access.Project, token)).Modules));
+            }
+
+            if (environments.Info(access.Project, environment).AppliedCommit is not { } commit)
+                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, []));
+            var spec = ModelMapper.Read(await workspace.ReadSpecAtAsync(access.Project, commit, token), commit);
+            var applied = await workspace.ReadDatasetsAtAsync(access.Project, commit, token);
+            return Results.Ok(new RuntimeDto(environment, commit, access.Role, app, Models(spec, applied),
+                AppBuilderDto.From(await builder.GetAtAsync(access.Project, commit, token)), (await pages.AtCommitAsync(access.Project, commit, token)).Pages,
+                environments.ResultLimit(access.Project, environment), (await modules.AtCommitAsync(access.Project, commit, token)).Modules));
+        });
+
+        return api;
+    }
+
+    private static List<RuntimeModel> Models(ModelDocument document, IReadOnlyList<DatasetOptions> datasets)
+    {
+        var models = document.Models.ToDictionary(m => m.Name);
+        var options = datasets.ToDictionary(d => d.Name);
+        return [.. from model in document.Models
+                   let recordInterface = model.Interface ?? document.Interface ?? "I"
+                   let dataset = options.GetValueOrDefault(model.Name)
+                   select new RuntimeModel(model.Name,
+                       $"api/{recordInterface[1..].ToKebabCase()}/{model.Name.ToKebabCase()}",
+                       dataset is null ? PageDataService.DisplayOf(model) : model.Properties.Any(p => p.Name == Datasets.DisplayProperty) ? Datasets.DisplayProperty : Datasets.ValueProperty,
+                       model.Properties,
+                       [.. model.Relations.Select(r => new RuntimeRelation(r.Name, r.Kind, r.Target, r.InverseProperty, ModelMapper.ForeignKeyOf(r),
+                           r.Kind == RelationKind.HasMany && models.TryGetValue(r.Target, out var target)
+                               ? target.Relations.FirstOrDefault(i => i.Name == r.InverseProperty) is { } inverse ? ModelMapper.ForeignKeyOf(inverse) : null
+                               : null))],
+                       dataset is null ? null : new RuntimeDataset(dataset.Multiple, dataset.AllowNew, dataset.Sort))];
+    }
+
+    private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
+        => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum);
+}
+
+/// <summary>Removes the retired View builder's views from every project once the server is up (see <see cref="ViewCleanup"/>).</summary>
+internal sealed class ViewCleanupService(ViewCleanup cleanup, Setup.SetupService setup, IHostApplicationLifetime lifetime, ILogger<ViewCleanupService> logger) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (setup.IsComplete)
+                    await cleanup.RunAsync(lifetime.ApplicationStopping);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Removing the View builder's views failed.");
+            }
+        }));
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}

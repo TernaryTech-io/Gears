@@ -32,6 +32,19 @@ internal static class FileEndpoints
         files.MapGet("/tags", (string id, string kind, ProjectService projects, ProjectFiles stored, HttpContext context) =>
             Results.Ok(stored.Tags(Project(projects, context, id, ProjectRole.Viewer), Kind(kind))));
 
+        // A file by its name, for a page that shows it: the newest one by that name. Images and PDFs
+        // are shown in place (an SVG sandboxed); anything else is downloaded.
+        files.MapGet("/named/{name}", (string id, string kind, string name, ProjectService projects, ProjectFiles stored, HttpContext context) =>
+        {
+            var download = stored.DownloadByName(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), name)
+                ?? throw new GearsException(GearsError.NotFound, $"There's no file named {name} in {kind}'s File Storage.");
+            download.Content.Position = 0;
+            var type = string.IsNullOrWhiteSpace(download.Info.MimeType) ? "application/octet-stream" : download.Info.MimeType;
+            var shown = type.StartsWith("image/", StringComparison.Ordinal) || type == "application/pdf";
+            PageEndpoints.SafeFile(context, type);
+            return shown ? Results.File(download.Content, type) : Results.File(download.Content, type, download.Info.FileName);
+        });
+
         files.MapGet("/{file}/content", (string id, string kind, string file, ProjectService projects, ProjectFiles stored, HttpContext context) =>
         {
             var download = stored.Download(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), file);

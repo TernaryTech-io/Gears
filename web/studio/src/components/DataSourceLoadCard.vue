@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // A data source's file loaded into memory on the Gears server: the builder's own load, read with
-// the data source's options and typed by its models as the Model Builder's draft has them (saved or
+// the data source's options and typed by its models as the Models draft has them (saved or
 // not), so types and conversions can be checked before saving. A workbook loads every model's
 // sheet at once, shown a model at a time. Shows what was read, the values that didn't convert, and
 // the rows a page at a time; Reload and Unload act on this builder's load only.
@@ -142,9 +142,9 @@ function duration(ms: number) {
       <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0" @close="error = ''" />
       <TAlert v-if="!file" color="warning" icon="file-off" class="mb-0" :title="`${environmentName(session.environment)} has no file for ${source.name} yet.`"
         description="Upload one from the list to load it." />
-      <TAlert v-else-if="!models.length" color="warning" class="mb-0" :title="`${source.name} has no model.`" description="Build it in the Model Builder first." />
+      <TAlert v-else-if="!models.length" color="warning" class="mb-0" :title="`${source.name} has no model.`" description="Build it in Models first." />
       <TAlert v-else-if="unread.length" color="warning" class="mb-0" :title="`${unread.join(', ')} doesn't say which sheet it reads.`"
-        description="Choose its sheet in the Model Builder first." />
+        description="Choose its sheet in Models first." />
 
       <TAlert v-if="loads.length && stale.length" color="warning" icon="refresh-alert" class="mb-0" title="This load is out of date."
         :description="stale.join(' ')">
@@ -184,7 +184,7 @@ function duration(ms: number) {
         <div v-if="load.problemCount">
           <TSeparator label="Values that didn't convert" />
           <p class="small text-secondary">
-            They're left empty. Change the property's type in the Model Builder, or the file, then reload.
+            They're left empty. Change the property's type in Models, or the file, then reload.
             <template v-if="load.problemCount > load.problems.length">The first {{ load.problems.length.toLocaleString() }} are listed.</template>
           </p>
           <div class="table-responsive border rounded" style="max-height: 20rem">

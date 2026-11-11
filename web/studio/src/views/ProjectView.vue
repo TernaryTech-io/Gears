@@ -24,7 +24,6 @@ import PlannedSection from '../components/PlannedSection.vue'
 import QueryPanel from '../components/QueryPanel.vue'
 import StudioPage from '../components/StudioPage.vue'
 import ThemeDesigner from '../components/ThemeDesigner.vue'
-import ViewBuilder from '../components/ViewBuilder.vue'
 import { initials } from '../format'
 import { sectionOf } from '../projectSections'
 import { loadEnvironments, loadLicense, session, setHasApplication } from '../session'
@@ -75,6 +74,12 @@ async function load() {
     edit.value = { name: project.value.name, description: project.value.description ?? '' }
     members.value = await api.members(props.id)
     if (isOwner.value) directory.value = await api.directory()
+    const settings = await api.appBuilder(props.id).catch(() => null)
+    frameDomains.value = settings?.frameDomains ?? null
+    makeForms.value = settings?.makeForms ?? false
+    scripts.value = settings?.scripts ?? true
+    scriptSeconds.value = settings?.scriptSeconds ?? 5
+    domainsDraft.value = [...(settings?.frameDomains ?? [])]
   } catch (e) {
     error.value = errorText(e, 'The project could not be loaded.')
   }
@@ -96,6 +101,25 @@ async function run(action: () => Promise<unknown>, success?: string) {
 }
 
 const save = () => run(() => api.updateProject(props.id, edit.value), 'Saved.')
+
+// Whether pages' scripts run, and how long one may (Owners).
+const scripts = ref(true)
+const scriptSeconds = ref(5)
+const setScripts = (on: boolean, seconds = scriptSeconds.value) => run(() => api.setScripts(props.id, on, seconds),
+  on ? `Scripts run, for ${seconds} seconds at most.` : 'Scripts are off: Run script handlers don\'t run, and pages with them can\'t be saved.')
+
+// Whether Gears makes a form and a details module for each model (Owners).
+const makeForms = ref(false)
+const setMakeForms = (on: boolean) => run(() => api.setMakeForms(props.id, on),
+  on ? 'Forms are made for models (the existing ones have theirs now).' : 'Forms are no longer made for new models.')
+
+// The sites a page's iframes may show (null: any); Owners set them, and pages are checked on save.
+const frameDomains = ref<string[] | null>(null)
+const domainsDraft = ref<string[]>([])
+const domainsChanged = computed(() => JSON.stringify([...domainsDraft.value].sort()) !== JSON.stringify([...(frameDomains.value ?? [])].sort()))
+const limitFrames = (on: boolean) => run(() => api.setFrameDomains(props.id, on ? domainsDraft.value : null),
+  on ? 'Iframes now show only the allowed sites.' : 'Iframes can show any site.')
+const saveDomains = () => run(() => api.setFrameDomains(props.id, domainsDraft.value), 'Saved the allowed sites.')
 const setRole = (member: Member, role: ProjectRole) => run(() => api.setMember(props.id, member.userId, role))
 const remove = (member: Member) => run(() => api.removeMember(props.id, member.userId))
 const add = () => run(async () => {
@@ -130,7 +154,7 @@ async function destroy() {
 
       <PageBuilder v-else-if="current.id === 'pages'" :key="`pages-${id}`" :project="project" />
 
-      <ViewBuilder v-else-if="current.id === 'views'" :key="`views-${id}`" :project="project" />
+      <PageBuilder v-else-if="current.id === 'modules'" :key="`modules-${id}`" :project="project" kind="module" />
 
       <NavigationBuilder v-else-if="current.id === 'navigation'" :key="`navigation-${id}`" :project="project" />
 
@@ -210,6 +234,28 @@ async function destroy() {
           <TSwitch :model-value="session.hasApplication" :disabled="!isOwner" label="Has Application"
             description="The project has a front-end Application. When it's off, the App Builder is hidden. Saved with the project's files, so it's promoted like them."
             class="mb-0" @update:model-value="v => run(() => setHasApplication(v), v ? 'The Application is on.' : 'The Application is off.')" />
+          <TSeparator class="my-3" />
+          <TSwitch :model-value="scripts" :disabled="!isOwner" label="Scripts"
+            description="Run script handlers: JavaScript in a sandbox with no access to the app, its session or the network, stopped at a time limit."
+            class="mb-0" @update:model-value="v => setScripts(!!v)" />
+          <div v-if="scripts" class="d-flex align-items-center gap-2 mt-2">
+            <span class="small text-secondary">Time limit</span>
+            <TInputNumber :model-value="scriptSeconds" size="sm" :min="1" :max="30" :disabled="!isOwner" style="width: 8rem" aria-label="Time limit in seconds"
+              @update:model-value="v => v != null && v !== scriptSeconds && setScripts(true, Math.max(1, Math.min(30, Math.round(v))))" />
+            <span class="small text-secondary">seconds (1 to 30)</span>
+          </div>
+          <TSeparator class="my-3" />
+          <TSwitch :model-value="makeForms" :disabled="!isOwner" label="Make forms for models"
+            description="Gears makes a form (create and edit) and a details module for each model, in the Module Builder's Made from models. They follow the model until they're edited. Turning it on makes them for the models there are."
+            class="mb-0" @update:model-value="setMakeForms" />
+          <TSeparator class="my-3" />
+          <TSwitch :model-value="frameDomains !== null" :disabled="!isOwner" label="Allowed sites for iframes"
+            description="When it's on, a page's iframes can only show these sites (and the sites under them) or paths on the app; pages are checked when they're saved. Saved with the project's files."
+            class="mb-0" @update:model-value="limitFrames" />
+          <div v-if="frameDomains !== null" class="d-flex gap-2 align-items-start mt-2">
+            <TInputTags v-model="domainsDraft" placeholder="example.com" :disabled="!isOwner" class="flex-fill" aria-label="Allowed sites" />
+            <TButton v-if="isOwner" label="Save" :disabled="!domainsChanged" @click="saveDomains" />
+          </div>
           <TSeparator class="my-3" />
           <div class="d-flex align-items-start justify-content-between gap-3">
             <div>

@@ -215,6 +215,26 @@ public class GearsEnvironment : RecordBase, IGearsRecord
 }
 
 /// <summary>
+/// An environment's settings that came after <see cref="GearsEnvironment"/> (the Gears database
+/// can add tables but not yet columns): one row per environment that has changed one.
+/// </summary>
+[DbTable("gears_environment_settings")]
+public class GearsEnvironmentSettings : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The most rows a page's component reads at once (a table without pages, a CSV download);
+    /// <see langword="null"/> for the default.
+    /// </summary>
+    public int? ResultLimit { get; set; }
+}
+
+/// <summary>
 /// Which environment of a project: its slug (<c>development</c>, <c>staging</c>). Written as the
 /// slug in JSON, addresses and folder names.
 /// </summary>
