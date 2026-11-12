@@ -4213,8 +4213,65 @@ shown whether or not the project has an Application.
      environment's `.gears/api.json` at its commit, and user keys against the role too;
    - tests for each tier, operation and default, and a check with a service key on the check
      server.
+
+   **Built 2026-11-11:**
+   - **`ApiCall.Of`** reads a call by Ternary.Data.Api's routes:
+     - **Read:** `GET`, `HEAD` and `OPTIONS`, and `POST {model}/query`.
+     - **Create:** `POST {model}`. **Update:** `PUT`. **Delete:** `DELETE`.
+     - **Create and Update:** `POST {model}/upsert`.
+     - **Relations:** `GET {model}/{key}/{relation}` and `POST {model}/related/{relation}` read;
+       `PUT {model}/{key}/{relation}` updates the model. Either way the relation's model must be
+       in the API and readable.
+     - `api/{category}/files…` keeps File Storage's rules. Anything else, outside `api/` or a
+       shape the API doesn't have, is refused to keys (404).
+   - **`ApiAccess`** checks key calls against `.gears/api.json` and the models at the
+     environment's applied commit, which is the one its app runs. It reads them once per commit.
+     Route names match as Ternary.Data.Api matches them (case, `-` and `_` aside).
+     - A model that's left out, or doesn't exist, is 404, so keys can't tell which models there
+       are.
+     - An operation that's off is 403 ("The API doesn't allow Delete on Product").
+   - **The proxy** checks service and user keys after their tier (a user key's role first). The
+     app's own pages aren't limited.
+   - **Checked** on the check server with the app running, using a service key:
+     - at the defaults, it queried Product and listed Category (200);
+     - with Product's Delete off and Category left out: the query still worked, delete got 403,
+       Category got 404, and a path outside the API got 404;
+     - the app's pages still listed Category;
+     - the app kept running: the settings are runtime-only. Back at the defaults, Category
+       answered again.
+   - **Tests:**
+     - `ApiCallTests` (Core): 20 route shapes;
+     - `ApiAccessTests` (Server, integration): defaults, an operation off, a model left out (also
+       through a relation), files, user keys, and the app's pages unaffected.
+     - Core 192 and Server 32 pass.
 4. **External models, read only:** included External Data Source models answer list, fetch and
    query through Gears from the environment's load, under the same tiers.
+
+   **Built 2026-11-11:**
+   - **Routes:** an external model is reached under its data source's category, as its
+     interface names it: `api/customer-list/customer` for `ICustomerList`. Under another
+     category it isn't found.
+   - **Gears answers it** without forwarding to the app, so the app needn't run. It uses the
+     environment's shared page load (`DataSourceLoads.QueryForPagesAsync`), as of the commit:
+     - `GET {model}?skip=&take=` lists rows, as the app's API does;
+     - `POST {model}/query` takes the app's query (filter, sort, skip, take) and answers
+       `{ items, total }`;
+     - rows come back by property name in camelCase, at most 1000 per page.
+   - **No fetch by key:** a file's rows have no keys. `GET {model}/{key}` and `?id=` point to
+     `…/query` instead. This differs from the plan's "fetch".
+   - **Tiers:**
+     - **Keys:** reach an external model only when it's included; writes get 403.
+     - **The app's own pages:** always read it; writes get 403.
+   - **`ApiAccess`** now also lists the external models at the commit (`.gears/datasources.json`),
+     with the same settings defaults: left out, read only.
+   - **Tests:** `ApiAccessTests` now also covers a CSV source:
+     - left out by default, while the pages still read it;
+     - included: list and query, with a filter and sort, by a service key and a user key;
+     - refused: writes, fetch by key, an oversized page, and the wrong category.
+   - **Not checked** on the check server: its project has no External Data Source. The
+     integration test runs the real proxy against a real uploaded file.
+   - Core 192 and Server 32 pass. One full Server run had `DatasetTests` fail; it passed alone and
+     in the next full run. The failure's message wasn't captured.
 5. **A spike on file-based data sources:** load the same CSV and XLSX files (10k, 100k and 1M
    rows) three ways:
    - the current in-memory load (`DataSourceLoads`);
@@ -4227,6 +4284,66 @@ shown whether or not the project has an Application.
    Storage), and whether the Query Builder gets SQL over files. File sources are mostly
    temporary, kept for later automations to read, so the current load stays unless the numbers
    say otherwise.
+
+   **Done 2026-11-11:**
+   - **StereoDB 0.7.0 has no SQL.** Its public API is transactions, get and set by key, and value
+     and range-scan indexes. SQL was measured with an in-memory **SQLite** table instead, copied
+     from Gears' load. SQLite is the flavor asked for, and Ternary.Data.SqlLite already ships it.
+   - **Setup:**
+     - The spike is a console app run on one machine, Release build. Each run is its own process.
+     - The file: 7 columns (3 text, a decimal, an int, a date, a bool), written as CSV and as XLSX
+       by `WorkbookDatabase` itself. At 1M rows that's 80 MB of CSV or 45 MB of XLSX.
+     - **The three ways:**
+       - **Gears' load:** `DataSourceLoads`' own reader and query, reached by reflection.
+       - **The providers' stores:** `CsvDatabaseWrapper` and `WorkbookDatabase`, which are what
+         the generated app's data sources would hold. They're queried with `LinqTranslator`.
+       - **SQLite:** Gears' load, then copied into SQLite.
+     - **Queries:** filter and sort, then text contains, then first page; median of 5.
+     - All three found the same rows every time.
+   - **Results, CSV:**
+
+     | Rows | Way | Load | Held (.NET) | Process | Filter+sort | Contains | Page |
+     |---|---|---|---|---|---|---|---|
+     | 100k | Gears' load | 0.6 s | 35 MB | 44 MB | 59 ms | 20 ms | 14 ms |
+     | 100k | Csv provider | 1.1 s | 51 MB | 119 MB | 32 ms | 43 ms | 3 ms |
+     | 100k | SQLite | 1.2 s | 0 | 50 MB | 18 ms | 21 ms | 0.4 ms |
+     | 1M | Gears' load | 3.3 s | 353 MB | 380 MB | 373 ms | 167 ms | 229 ms |
+     | 1M | Csv provider | 8.8 s | 505 MB | 1,057 MB | 244 ms | 190 ms | 8 ms |
+     | 1M | SQLite | 5.8 s | 0 | 457 MB | 144 ms | 127 ms | 4 ms |
+
+     At 10k rows every way loads in 0.1 to 0.2 s and queries in 0.2 to 6 ms.
+   - **Results, XLSX:**
+
+     | Rows | Way | Load | Held (.NET) | Process | Filter+sort | Contains | Page |
+     |---|---|---|---|---|---|---|---|
+     | 100k | Gears' load | 4.9 s | 41 MB | 129 MB | 43 ms | 23 ms | 15 ms |
+     | 100k | Spreadsheet provider | 5.3 s | 137 MB | 190 MB | 22 ms | 43 ms | 15 ms |
+     | 100k | SQLite | 5.3 s | 15 MB | 139 MB | 17 ms | 22 ms | 0.5 ms |
+     | 1M | Gears' load | 33 s | 280 MB | 943 MB | 233 ms | 123 ms | 171 ms |
+     | 1M | Spreadsheet provider | 36 s | 1,211 MB | 1,561 MB | 164 ms | 96 ms | 35 ms |
+     | 1M | SQLite | 41 s | 14 MB | 1,303 MB | 174 ms | 128 ms | 3 ms |
+
+     Opening the workbook with ClosedXML is most of an XLSX load, for every way: about 2 s at 10k
+     rows and 30 s at 1M. At 1M the process peaks at 1.3 to 1.6 GB.
+   - **What the numbers say:**
+     - **External sources stay out of the generated app.** The providers' stores take 2.6× as
+       long to load a CSV and hold up to 2.8× the memory. Their queries are only a little faster
+       (they work on typed objects). They'd also load inside every environment's app process,
+       adding to its start and memory. Gears' load stays, and step 4's API is the way to reach
+       file data.
+     - **SQL over files is feasible with SQLite, not StereoDB.** For a CSV it adds about 75% to
+       the load, holds about the same memory (natively), and gives the fastest queries. Paging is
+       about 50× faster at 1M rows, with no indexes yet.
+       - It should be loaded on demand: only when someone runs SQL on a file source, kept like
+         today's loads and dropped when the file changes.
+       - Its SQL would be SQLite's, with decimals as REAL.
+     - **XLSX is bounded by ClosedXML,** whatever is done after. A streaming reader (OpenXML SAX)
+       would help large workbooks. Excel tops out at 1,048,576 rows anyway.
+     - **Gears' load pages slowly without a filter** at 1M rows (229 ms for the first 100). The
+       in-memory query counts and copies every row before taking a page. A short cut for "no
+       filter, no sort" would fix it.
+   - **Not measured:** SQLite with indexes; a streaming XLSX reader; concurrent queries.
+   - The spike's source is in the session's scratchpad (`spike/Program.cs`), not the repo.
 
 ##### Not yet
 

@@ -1,5 +1,6 @@
 using System.Net;
 using Ternary.Data;
+using Ternary.Data.Query;
 using Ternary.Gears.ApiBuilder;
 using Ternary.Gears.Hosting;
 using Ternary.Gears.Projects;
@@ -71,7 +72,9 @@ internal static class HostingEndpoints
 /// <c>/apps/{project}/{environment}/…</c>: forwards to the environment's app (D5), as the Studio's
 /// signed-in user (the app's own pages) or an Api Key for the environment (a service, or a user);
 /// CLI tokens are refused. Reading (GET, HEAD, OPTIONS, and finding records with
-/// <c>POST api/{category}/{model}/query</c>) needs Viewer; anything else Editor. The app's builder routes (<c>api/{category}/builder</c>: create and drop the
+/// <c>POST api/{category}/{model}/query</c>) needs Viewer; anything else Editor. Api Keys reach only
+/// the app's API, and only the models and operations the API Builder offers (<see cref="ApiAccess"/>).
+/// The app's builder routes (<c>api/{category}/builder</c>: create and drop the
 /// database, tables and migrations) aren't forwarded: Gears manages the database.
 /// </summary>
 internal static class AppProxy
@@ -92,7 +95,7 @@ internal static class AppProxy
         // Authenticated here rather than by the endpoint: an Api Key reaches only this route, so it
         // isn't one of Gears' sign-in schemes (it can't call the rest of Gears' API).
         app.Map("/apps/{id}/{kind}/{**path}", async (string id, string kind, string? path, HttpContext context,
-            ProjectService projects, AppHostManager hosts, ApiKeyService keys, UserService users, IHttpForwarder forwarder) =>
+            ProjectService projects, AppHostManager hosts, ApiKeyService keys, UserService users, ApiAccess access, IHttpForwarder forwarder) =>
         {
             var segments = (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
             var read = Reads.Contains(context.Request.Method, StringComparer.OrdinalIgnoreCase) || IsQuery(context.Request.Method, segments);
@@ -102,6 +105,17 @@ internal static class AppProxy
 
             if (segments.Length >= 3 && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase) && segments[2].Equals("builder", StringComparison.OrdinalIgnoreCase))
                 throw new GearsException(GearsError.Forbidden, "Gears manages the database, so the app's builder routes aren't available.");
+
+            // Keys reach only the API, and only what the API Builder offers; the app's own pages reach everything.
+            // External Data Sources' models aren't in the app: Gears answers them, read only.
+            var call = ApiCall.Of(context.Request.Method, segments);
+            if (caller.ByKey && call is null)
+                throw new GearsException(GearsError.NotFound, "Api Keys reach the app's API: api/{category}/{model}.");
+            if (call is not null && await access.CheckAsync(caller.Project, environment, segments[1], call, caller.ByKey, context.RequestAborted) is { } external)
+            {
+                await ExternalAsync(context, access, caller.Project, environment, external, segments);
+                return;
+            }
 
             var target = hosts.Target(caller.Project, environment)
                 ?? throw new GearsException(GearsError.Unavailable, $"The {environment} app isn't running. A Builder can start it on the Environments page.");
@@ -116,8 +130,8 @@ internal static class AppProxy
         return app;
     }
 
-    /// <summary>Who's calling the app: the project, who the app is told it is, and their role (or <c>Service</c>).</summary>
-    private sealed record AppCaller(GearsProject Project, string Who, string Role);
+    /// <summary>Who's calling the app: the project, who the app is told it is, their role (or <c>Service</c>), and whether by an Api Key.</summary>
+    private sealed record AppCaller(GearsProject Project, string Who, string Role, bool ByKey = false);
 
     /// <summary>
     /// The caller, by tier (Gears-Plan.md, "API Builder"):
@@ -143,7 +157,7 @@ internal static class AppProxy
             if (key.Environment != environment.Value)
                 throw new GearsException(GearsError.Forbidden, $"This key is for the {key.Environment} environment's app.");
             if (key.Kind == ApiKeyKind.Service)
-                return new AppCaller(projects.Find(projectId), $"service:{key.Id}", "Service");
+                return new AppCaller(projects.Find(projectId), $"service:{key.Id}", "Service", true);
             GearsUser maker;
             try
             {
@@ -156,13 +170,54 @@ internal static class AppProxy
             if (maker.Disabled)
                 throw new GearsException(GearsError.Unauthorized, "The Api Key's user is disabled.");
             var access = projects.Get(maker, projectId, minimum);
-            return new AppCaller(access.Project, maker.Id.ToString(), access.Role.ToString());
+            return new AppCaller(access.Project, maker.Id.ToString(), access.Role.ToString(), true);
         }
         if (header.StartsWith("Bearer " + AccessTokenService.TokenPrefix, StringComparison.Ordinal))
             throw new GearsException(GearsError.Forbidden, "CLI access tokens don't reach apps. Make an Api Key for this environment (Api Builder, Api Keys).");
         var user = context.CurrentUser();
         var signedIn = projects.Get(user, projectId, minimum);
         return new AppCaller(signedIn.Project, user.Id.ToString(), signedIn.Role.ToString());
+    }
+
+    /// <summary>A query on an external model, as the app's <c>POST …/query</c> takes it.</summary>
+    private sealed record ExternalQuery(FilterGroup? Filter, List<QuerySort>? Sort, int Skip = 0, int Take = 100);
+
+    /// <summary>
+    /// Answers a read of an External Data Source's model from the environment's load of its file:
+    /// <c>GET {model}</c> (<c>?skip=&amp;take=</c>) lists rows, and <c>POST {model}/query</c> filters
+    /// and sorts them (<c>{ items, total }</c>), like the app's API. Rows have no keys, so there's no
+    /// fetch by key.
+    /// </summary>
+    private static async Task ExternalAsync(HttpContext context, ApiAccess access, GearsProject project, EnvironmentSlug environment, ApiEndpoint model, string[] segments)
+    {
+        var json = context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
+        var token = context.RequestAborted;
+        context.Response.Headers.XContentTypeOptions = "nosniff";
+        if (segments.Length == 3 && !HttpMethods.IsPost(context.Request.Method))
+        {
+            if (context.Request.Query.ContainsKey("id"))
+                throw new GearsException(GearsError.Validation, $"{model.Model}'s rows come from a file and have no keys. Find them with POST …/{segments[2]}/query.");
+            var skip = int.TryParse(context.Request.Query["skip"], out var s) ? s : 0;
+            var take = int.TryParse(context.Request.Query["take"], out var t) ? t : 100;
+            var page = await access.QueryExternalAsync(project, environment, model, null, null, skip, take, token);
+            await context.Response.WriteAsJsonAsync(page.Items, json, token);
+            return;
+        }
+        if (segments.Length == 4 && HttpMethods.IsPost(context.Request.Method))
+        {
+            ExternalQuery query;
+            try
+            {
+                query = await context.Request.ReadFromJsonAsync<ExternalQuery>(json, token) ?? new ExternalQuery(null, null);
+            }
+            catch (System.Text.Json.JsonException e)
+            {
+                throw new GearsException(GearsError.Validation, $"The query isn't valid: {e.Message}", e);
+            }
+            await context.Response.WriteAsJsonAsync(await access.QueryExternalAsync(project, environment, model, query.Filter, query.Sort, query.Skip, query.Take, token), json, token);
+            return;
+        }
+        throw new GearsException(GearsError.NotFound, $"{model.Model}'s rows come from a file and have no keys. Find them with POST …/{segments[2]}/query.");
     }
 
     /// <summary>Ternary.Data.Api's query route, which only reads: <c>POST api/{category}/{model}/query</c>.</summary>

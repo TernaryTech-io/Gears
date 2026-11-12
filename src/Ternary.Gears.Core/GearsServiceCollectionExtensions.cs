@@ -69,6 +69,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Views.AppBuilderService>();
         services.TryAddSingleton<ApiBuilder.ApiBuilderService>();
         services.TryAddSingleton<ApiBuilder.ApiKeyService>();
+        services.TryAddSingleton<ApiBuilder.ApiAccess>();
         services.TryAddSingleton<Pages.PageDataService>();
         services.TryAddSingleton<Pages.PageFileService>();
         services.TryAddSingleton<Pages.PageService>();
