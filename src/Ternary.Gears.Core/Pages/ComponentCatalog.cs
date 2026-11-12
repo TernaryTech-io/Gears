@@ -1380,7 +1380,7 @@ public static class ComponentCatalog
             [new("tab", "Tab", SlotLayout.Grid, LayoutProperty: "display", ListProperty: "tabs")]),
 
         new("fileInput", "File input", "file-upload", "Forms",
-            "A file, picked or dropped, kept in the environment's File Storage. Its value is the file's id, name, size and type, as JSON.",
+            "A file, picked or dropped, kept in the environment's File Storage. Its value is the file's id, name, size and type, as JSON; with Several files, a JSON list of them.",
             ComponentPlacement.Content, "fileInput", 6, 11,
             [
                 .. FieldProperties(labelPosition: true),
@@ -1393,6 +1393,7 @@ public static class ComponentCatalog
                     Help = "images, documents, or extensions such as .pdf, .docx. Empty for any file."
                 },
                 new("maxSize", "Largest file", Validation, PropertyKind.Number) { Min = 1, Max = 100, Unit = "MB", Help = "Up to 100 MB, File Storage's own limit. Empty for that." },
+                new("multiple", "Several files", Content, PropertyKind.Boolean) { Default = false, Help = "Takes a list of files, as a Files property keeps them." },
                 .. Editable(),
                 Required(),
                 Hidden(false),

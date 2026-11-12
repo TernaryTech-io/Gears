@@ -3,10 +3,13 @@
 // formats; yes/no as a tick; tags as colored badges; links and email addresses; and a relation's
 // key as the related record's name (found by the server, PageDataService).
 import type { ColumnFormat, DataColumn, FieldType } from '../../api'
-import { fileValueOf } from '../../files'
+import { fileValueOf, fileValuesOf } from '../../files'
 
-/** What a cell shows: text, a tick, a tag (with its color), or a link. */
-export interface CellView { kind: 'text' | 'tick' | 'tag' | 'link' | 'file'; text: string; href?: string; color?: string; fileId?: string }
+/** What a cell shows: text, a tick, a tag (with its color), a link, a file, or a Files property's files. */
+export interface CellView {
+  kind: 'text' | 'tick' | 'tag' | 'link' | 'file' | 'files'; text: string; href?: string; color?: string; fileId?: string
+  files?: { id: string; name: string }[]
+}
 
 /** The colors a tag can be (Tabler's; PageRules.TagColors), in the order tags take them. */
 export const tagColors = ['blue', 'green', 'orange', 'purple', 'teal', 'pink', 'yellow', 'azure', 'red', 'lime', 'indigo', 'cyan', 'secondary']
@@ -77,6 +80,11 @@ export function cellView(value: unknown, column: DataColumn, type: FieldType | n
   const format = formatOf(column, type)
   const empty: CellView = { kind: 'text', text: '' }
   if (value === null || value === undefined || value === '') return empty
+  // A Files property's value: a list (from the app), or its JSON text (from a query).
+  if (Array.isArray(value) || (typeof value === 'string' && /^\s*\[\s*["{]/.test(value))) {
+    const files = fileValuesOf(value)
+    if (files.length) return { kind: 'files', text: files.map(f => f.name).join(', '), files: files.map(f => ({ id: f.id, name: f.name })) }
+  }
   const text = String(value)
   switch (format) {
     case 'number': case 'currency': case 'percent': {

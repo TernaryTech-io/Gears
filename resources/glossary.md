@@ -106,6 +106,10 @@ Future implementations will include external file storage through s3 compatible 
 
 A harness for storing and retrieving files through another applications API.
 
+## File Properties
+
+A model's property of the **File** kind holds one file kept in the environment's File Storage: its value is the file's id, name, size and type, as JSON. One of the **Files** kind holds several: a list of those values, kept on the record as an Array is. A form edits either with a File input (several files with **Several files** on), and a table shows the files' names, each linked to its download. Files aren't filtered or sorted on.
+
 # Studio Terms
 
 ## Schema

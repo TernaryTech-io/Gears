@@ -60,7 +60,9 @@ const missingQuery = computed(() => !!schema.value && !!props.item.query && !que
 /** An Editable table can't edit what this reads. */
 const readOnlyForTable = computed(() => props.editsModel && (!!props.item.source || queryMode.value))
 
-const fields = computed(() => fieldsFor(schema.value, { source: props.item.source ?? null, model: props.item.query ? null : props.item.model, query: props.item.query || null }))
+// What it can filter and sort on (not Files).
+const fields = computed(() => fieldsFor(schema.value, { source: props.item.source ?? null, model: props.item.query ? null : props.item.model, query: props.item.query || null })
+  .filter(f => f.operators.length > 0))
 const fieldItems = computed(() => fields.value.map(f => ({ label: f.name, value: f.name, description: f.type })))
 
 // ---- Filters ----
@@ -103,7 +105,7 @@ function addSort() {
         <TSelect :model-value="item.query || null" :items="queryItems" size="sm" placeholder="Choose a saved query" :disabled="disabled" :invalid="missingQuery"
           aria-label="Saved query" @update:model-value="v => v && v !== item.query && reread({ query: v, model: null })" />
         <div v-if="missingQuery" class="small text-danger">That query is gone, or isn't shared any more.</div>
-        <div v-else-if="!queryItems.length" class="small text-secondary">No shared queries on {{ source?.label }}. Save one in the Query Builder and share it.</div>
+        <div v-else-if="!queryItems.length" class="small text-secondary">No shared queries on {{ source?.label }}. Save one in Queries and share it.</div>
         <div v-else-if="query" class="small text-secondary">Its filter and sort are the query's own{{ query.summarizes ? ', and its rows are its groups' : '' }}.</div>
       </template>
 

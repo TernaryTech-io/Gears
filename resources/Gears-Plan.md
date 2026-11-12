@@ -4352,6 +4352,239 @@ shown whether or not the project has an Application.
 - Rate limits.
 - Separate app sign-in, which waits for SSO (Phase 9).
 
+#### Converters (planned 2026-11-12)
+
+A Converter turns an incoming value into a property's type: `"1.234,50 €"` into the decimal
+1234.50, `"12/31/2026 23:59:59.9999999"` into a DateTime, `"  ADA lovelace "` into
+`"Ada Lovelace"`. A Builder builds one under **Schema › Converters**, saves it, and then uses it
+on a property's **Conversions** tab, on any property whose type matches the Converter's output.
+
+The two paths:
+- **Simple:** built in the Studio from a series of options. This plan.
+- **Advanced:** a script that builds the conversion in code. A stub (`planned`) until it's built
+  downstream.
+
+##### Decided
+
+- **The name is Converters.** "Transformer" is already a page data item's script
+  (`DataItem.Transform`), which keeps its name. The Schema menu's stub is renamed.
+- **What they're for.** Mainly moving data from one place to another:
+  - migrating data into the Project Database, by hand now and by automation later;
+  - later, sending data to an external destination, such as an API.
+
+  The destination's model owns the conversion. Each destination model (the Project Database's,
+  or an external connection's) has its own properties, types and Converters, converting from
+  the source to it. So a property takes **several Converters**:
+  - Each one can be tied to a **data source**: "from Customer List, use EU Money".
+  - Data from several sources often needs different work for each.
+- **A chain, tried in turn (try/catch).**
+  - First the property's Converters tied to the value's source, in their order, then the untied
+    ones.
+  - The first that succeeds wins.
+  - If none does, the value is left empty and the row's problem is reported, as a failed
+    conversion is today ("Can't be read as …").
+- **Where they run in this plan:**
+  - Reading an External Data Source's file in Gears' load (`DataSourceLoads`), which converts
+    each column with a plain `DataTypeConversionProvider` today. Queries, pages, and the
+    API's external routes (API Builder step 4) all read that load, so they all get converted
+    values. A consumer calling through Gears expects the converted values; otherwise it would
+    read the source directly.
+  - The Converters section's Test panel.
+- **The engine is Gears Core's.**
+  - It builds on Ternary.Data.Conversion's pieces: `DataTypeConversionProvider` (culture,
+    `NumberStyles`, `DateTimeStyles`, exact formats), `DateTimeExpressionBuilder` with
+    `DateTimeRegExParser`, and `CasingExtensions`.
+  - Nothing in Ternary.Data changes now.
+  - When converters reach the generated app (migration through the app's API, below), Gears
+    generates C# for each. That generated C# has to give the same answers as Gears Core's
+    engine: one set of shared test cases checks both.
+  - Note for later: `ConversionProviderAttribute.FormatProvider` is an `IFormatProvider`, which
+    an attribute can't take as an argument. Generated code would need a culture name instead.
+- **Saved** in `.gears/converters.json` in git, beside the pages, so it's promoted with the
+  project. It holds:
+  - each Converter's definition;
+  - each property's uses, by model and property, in order, each with an optional data source.
+
+  A renamed model, property or Converter keeps its uses.
+
+##### A Converter
+
+- **Output:** Text, Number (Int, Long, Double or Decimal), Date (DateTime, Date Only or Time
+  Only), Boolean or Identifier. It can be used on properties of that type.
+- **Interpreting the input, in order:**
+  1. **Prepare the value:** characters typed in, each either removed or replaced with other
+     text, in order. Then trim, on by default.
+  2. **Culture:** the incoming value's culture (`de-DE`, `en-US`, …), or Invariant. It's used
+     for numbers, dates and Booleans.
+  3. **By output:**
+     - **Numbers:** the `NumberStyles` flags, as a multi-select (Allow thousands, Allow
+       currency symbol, Allow parentheses, …), with the named sets (Any, Currency, Float) as
+       starting points.
+     - **Dates:** the `DateTimeStyles` flags, as a multi-select. Then either:
+       - **exact formats** (`dd.MM.yyyy`) for `TryParseExact`;
+       - **a date pattern** for values .NET doesn't read well (too many fractional digits,
+         words around the date, and so on).
+
+         The pattern is a format, such as `yyyy-MM-dd HH:mm:ss.fffffffff`.
+         `DateTimeExpressionBuilder` turns it into a regex and `DateTimeRegExParser` matches it.
+         Gears Core then builds the value from the match's named groups (year, month, day, hour,
+         minute, second, fractional, designator). Nothing does that last part yet, so it's new.
+     - **Text:** an optional **extract** regex. The `value` group, the first group, or the whole
+       match is kept. Fuzzy matching comes later.
+- **Formatting the output:**
+  - **Numbers, dates, Booleans and Identifiers:** none. The value is stored as the property's
+    type.
+  - **Text:** casing, with Ternary.Data's `CasingOption`s: UPPER, lower and Title, and the code
+    casings (PascalCase, camelCase, snake_case and so on). Sentence case isn't one yet.
+  - **Later:** string formats (`"{0}, {1}"`), splitting words to rearrange them ("FirstName
+    LastName" into "LastName, FirstName"), and the name tools you plan to bring into the
+    Conversion library.
+- **Test panel:** sample values in, with each step's result and the final value or the reason
+  it failed. It runs on the server with the same engine as the loads.
+
+##### Steps (each ends with a review pause)
+
+1. **Converters section and storage:**
+   - `ConverterDocument` and its checks, `GET`/`PUT /api/projects/{id}/converters`, and
+     `.gears/converters.json`, committed like the API Builder's settings;
+   - Schema › Converters: the list, and the editor for output, input preparation, culture,
+     styles and formats, the date pattern, extract and casing;
+   - the Advanced stub.
+
+   **Built 2026-11-12.**
+   - **Core:** `Converters/ConverterSettings.cs` (`ConverterDefinition`, `ConvertersFile`) and
+     `ConverterService`. The server's routes are in `ConverterEndpoints.cs`:
+     - `GET` and `PUT /api/projects/{id}/converters`. A save replaces the whole list, in order.
+     - Problems answer 400 `invalid_converters` with `issues` by path
+       (`converters[1].culture`), and nothing is saved.
+     - `GET /api/converters/options` lists the cultures .NET knows (868 here) and the single
+       `NumberStyles` and `DateTimeStyles` flags.
+   - **Saving:** a save first drops the settings the output doesn't use (a decimal's casing,
+     say), then checks:
+     - names: unique, ignoring case;
+     - culture: one .NET knows;
+     - flags: each one real, and for the right output;
+     - date formats and the date pattern: the pattern must build through
+       `DateTimeExpressionBuilder`;
+     - the extract regex: it must compile.
+
+     Then it commits `.gears/converters.json` to Development with no build ("Converters: Added
+     EU Money"). With no Converters left, the file is removed.
+   - **Studio:** `ConvertersPanel.vue`.
+     - The list (name, output, a summary) and Advanced "Coming later" on the left, the editor on
+       the right.
+     - The editor has these parts:
+       - name and description;
+       - **Gives** (the output);
+       - **1. Prepare the value:** remove or replace characters, and trim;
+       - **2. Read it:** culture, number styles (with Integer, Number, Float, Currency and Any as
+         starting points), date styles, exact formats, the date pattern, and extract;
+       - **3. Format it:** casing.
+     - The server's issues show on their fields, and the Converter that has them is selected.
+     - Converters can be moved up and down, and deleted. Save and Discard work as on Api
+       Endpoints.
+   - **Checked on the check server:**
+     - the menu's order;
+     - a bad save, which answered 400 with the culture's issue;
+     - a good save, its commit message and the file;
+     - a duplicate name, shown on its field.
+
+     At phone width the panel stacks. The page is still 624px wide, but that's the frame's top
+     bar, as on every section.
+2. **The engine and the Test panel:**
+   - `ConverterRunner` in Gears Core, with the steps above and the date pattern built from the
+     match;
+   - unit tests for each step, cultures included;
+   - `POST …/converters/test`, used by the Test panel.
+
+   **Built 2026-11-12.**
+   - **`ConverterRunner`** (Gears Core): built once per Converter and safe to use from several
+     threads.
+     - `Run(value)` gives a `ConverterResult`: success, the typed value, the problem, and each
+       step with the value after it.
+     - **Typed values:** values that already have the output's type are taken as they are
+       (a workbook's numbers and dates; a whole number for Int and Long).
+     - **Text:** characters are removed or replaced (ordinal), then the value is trimmed. An empty
+       value succeeds as nothing; the property's own nullability decides later.
+     - **Numbers:** read with the culture and styles. With no styles chosen, .NET's own defaults
+       for the type are used: Integer for Int and Long, Number for Decimal, Float with thousands
+       for Double.
+     - **Dates:** exact formats first, then the date pattern. Only when neither is given are
+       values read the way the culture writes dates.
+     - **Zones:** a value with a zone (Assume universal or local, or written with an offset) is
+       kept in **UTC**. .NET would otherwise return it in the server's zone, e.g. Assume
+       universal alone gave `18:59-05:00` here. Without a zone, a value is kept as written.
+     - **Booleans:** true, yes, y, 1 and on, and false, no, n, 0 and off, in any case. GUIDs
+       with or without dashes and braces.
+     - **Text output:** extract keeps the `value` group, else the first group, else the whole
+       match. Then casing is applied with `CasingExtensions.ToCase`.
+     - Regexes time out after 1 second, reported as a problem. Values are shown the same in every
+       culture (`1234.5`, ISO dates).
+   - **The date pattern.** `DateTimeExpressionBuilder` builds the regex. Gears turns the match
+     into a date:
+     - the year (`yy` through the culture's calendar);
+     - the month, as a number or an English name;
+     - the day;
+     - the hour, with am or pm;
+     - minutes, seconds, and the fraction's first 7 digits as ticks.
+
+     Impossible dates fail with "isn't a real date". Matching is anywhere in the text ("Delivered
+     12/31/2026 11:59 pm sharp").
+
+     **Gaps found in the builder** (Ternary.Data, left as they are). Gears works around them:
+     - **`H` and `HH` are dropped**, so a pattern with them never matches. Gears turns them into
+       `h` and `hh`, which already read 0–29.
+     - **Runs of `f` (`ff`, `fffffff`) are dropped**, and a single `f` needs 8 or more digits
+       (`[0-9]{7}\w+`). Gears turns any run into `f` and widens the group to `[0-9]+`.
+     - **Unknown letters are dropped silently.** A save refuses any letter but y, M, d, h, H, m,
+       s, f and t, and a pattern with no year, month, day or hour.
+     - Also seen: `ddd` uses the group name `dddd`, and month names are English only.
+   - **More checks at save:**
+     - Hexadecimal or binary only for Int and Long, and only with white space.
+     - Date styles .NET refuses together.
+     - Exact formats .NET can't use.
+     - The culture is kept only for numbers and dates; Booleans don't use it.
+   - **The server:** `POST /api/projects/{id}/converters/test` takes the Converter as it's being
+     edited, saved or not, and up to 50 values of at most 1,000 characters each. Settings
+     problems answer 400 `invalid_converters`. Any project member can test.
+   - **The Test panel:** sample values, one per line.
+     - Re-tested 400 ms after typing stops, or after any setting changes.
+     - Each value shows its result, "nothing (empty)", or its problem. Opening it lists the steps.
+     - Settings problems show in place of the results.
+   - **Tests:** 17 runner tests.
+     - Cultures: de-DE, en-US, fr-FR, de-CH, and Invariant with parentheses.
+     - Number styles and defaults, and hexadecimal.
+     - Exact formats in order; dates read in the culture.
+     - The date pattern: nine fractional digits, words around it, am and pm, month names, `yy`,
+       an impossible date.
+     - Zones; extract and casing; Booleans and GUIDs; typed values; how values are shown; the
+       new save checks.
+
+     Checked on the check server: the endpoint, the panel, and a bad extract shown live.
+3. **The Conversions tab:**
+   - a property's ordered Converters, offering those whose output fits its type;
+   - each tied to a data source, or to any;
+   - reordering, and the chain's order explained (the source's first, then the rest);
+   - the tab's "Coming later" text goes.
+4. **Converting External Data Source reads:**
+   - `DataSourceLoads` runs each property's chain instead of the plain provider. The source is
+     the External Data Source being read, so its own uses come first.
+   - Failed values are empty and reported, as today.
+   - A load is redone when the Converters change.
+   - An integration test: a CSV with European numbers and odd dates, read through the API's
+     external routes.
+
+##### Not yet
+
+- **Migrating into the Project Database.** It's the main use, but it comes with the import and
+  automation work. The Project Database properties' Converters are saved and testable from
+  step 3, and run once migration lands.
+- **Converters in the generated app,** as generated C#. That's needed when writes through the
+  app's API (`Ternary.Data.Api`) convert values.
+- **External destinations,** such as sending to an API through its own model.
+- String formats, name splitting and fuzzy matching.
+- The Advanced (script) path.
+
 ### Phase 7: Importers and connectors
 
 All three live in Ternary.Data (D12, D13). The Studio and CLI call them.

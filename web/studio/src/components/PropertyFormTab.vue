@@ -87,7 +87,7 @@ const decimalsShown = computed(() => kind.value === 'Number' && !(whole.value &&
         </div>
         <div v-if="p.type === 'DateTime'" class="col-12 small text-secondary">In UTC, as date and time values are kept.</div>
       </div>
-      <div v-else-if="kind === 'File'" class="small text-secondary">Its accepted files and largest size are on Properties.</div>
+      <div v-else-if="kind === 'File' || kind === 'Files'" class="small text-secondary">Its accepted files and largest size are on Properties.</div>
       <div v-else class="small text-secondary">Nothing more to check for {{ kind === 'Boolean' ? 'yes/no' : kind === 'LongText' ? 'long text' : 'an identifier' }}.</div>
 
       <!-- How forms show it. -->

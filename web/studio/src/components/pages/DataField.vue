@@ -71,7 +71,8 @@ const whereOf = (i: DataItem) => {
 }
 const readers = computed(() => (item.value ? builder.usersOf(item.value.id).length : 0))
 
-const fields = computed(() => fieldsFor(schema.value, binding.value))
+// What it can filter and sort on (not Files).
+const fields = computed(() => fieldsFor(schema.value, binding.value).filter(f => f.operators.length > 0))
 const fieldItems = computed(() => fields.value.map(f => ({ label: f.name, value: f.name, description: f.type })))
 const pageSizeItems = pageSizes.map(s => ({ label: s ? String(s) : 'No pages', value: s }))
 const missing = computed(() => !!own.value.item && !item.value)

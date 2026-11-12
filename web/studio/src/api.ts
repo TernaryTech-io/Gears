@@ -480,6 +480,33 @@ export type ApiModelKind = 'Model' | 'Dataset' | 'External'
 export interface ApiEndpoint { model: string; kind: ApiModelKind; source: string | null; include: boolean; create: boolean; read: boolean; update: boolean; delete: boolean; changed: boolean }
 export interface ApiEndpointSetting { model: string; include: boolean; create: boolean; read: boolean; update: boolean; delete: boolean }
 export interface ApiBuilderState { commit: string | null; endpoints: ApiEndpoint[] }
+
+// ---- Converters (Schema › Converters): turn an incoming value into a property's type ----
+/** A text Converter's casing (Ternary.Data's CasingOption). */
+export type ConverterCasing = 'PascalCase' | 'CamelCase' | 'UnderScoreCamelCase' | 'KebabCase' | 'SnakeCase' | 'MacroCase' | 'TrainCase'
+  | 'TitleCase' | 'LowerCase' | 'UpperCase'
+/** One preparing step: `find` removed (`with` null), or replaced with `with`. */
+export interface ConverterReplace { find: string; with: string | null }
+export interface ConverterDefinition {
+  name: string
+  description: string | null
+  output: PropertyType
+  replace: ConverterReplace[]
+  trim: boolean
+  /** The incoming value's culture; null for Invariant. */
+  culture: string | null
+  numberStyles: string[]
+  dateStyles: string[]
+  dateFormats: string[]
+  datePattern: string | null
+  extract: string | null
+  casing: ConverterCasing | null
+}
+export interface ConvertersState { commit: string | null; converters: ConverterDefinition[] }
+export interface ConverterIssue { path: string; message: string }
+export interface ConverterOptions { cultures: { name: string; label: string }[]; numberStyles: string[]; dateStyles: string[] }
+/** What a Converter made of a sample value: its value as text (the same in every culture), or why it failed, and each step. */
+export interface ConverterTestResult { input: string | null; success: boolean; value: string | null; problem: string | null; steps: { step: string; value: string }[] }
 /** Who an Api Key acts for: a service (made by a Builder), or the user who made it. */
 export type ApiKeyKind = 'Service' | 'User'
 /** An Api Key as listed: never the key itself, only its first characters. */
@@ -559,6 +586,8 @@ export interface PageDataRelation { target: string; display: string; dataset: bo
 export interface PageDataField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[]; relation?: PageDataRelation | null
   /** A File property: its value is a FileValue, as JSON. */
   file?: boolean
+  /** A Files property: a list of File values. It isn't filtered or sorted on. */
+  multiple?: boolean
   /** Its Form tab: how an input for it starts. */
   form?: PropertyForm | null }
 export interface PageDataModel { name: string; fields: PageDataField[] }
@@ -880,6 +909,15 @@ export const api = {
   apiBuilder: (id: string) => request<ApiBuilderState>('GET', `/projects/${id}/api-builder`),
   /** Saves these models' API settings; the others keep theirs. */
   saveApiEndpoints: (id: string, endpoints: ApiEndpointSetting[]) => request<ApiBuilderState>('PUT', `/projects/${id}/api-builder/endpoints`, { endpoints }),
+  /** The project's Converters, in order. */
+  converters: (id: string) => request<ConvertersState>('GET', `/projects/${id}/converters`),
+  /** Saves the Converters, in order (those left out are removed); 400 `invalid_converters` with `issues` when some have problems. */
+  saveConverters: (id: string, converters: ConverterDefinition[]) => request<ConvertersState>('PUT', `/projects/${id}/converters`, { converters }),
+  /** What a Converter can be set up with: cultures, number styles and date styles. */
+  converterOptions: () => request<ConverterOptions>('GET', '/converters/options'),
+  /** Runs a Converter as it's being edited on sample values; nothing is saved. 400 `invalid_converters` when its settings have problems. */
+  testConverter: (id: string, converter: ConverterDefinition, values: string[]) =>
+    request<ConverterTestResult[]>('POST', `/projects/${id}/converters/test`, { converter, values }),
   /** An environment's Api Keys the caller may see. */
   apiKeys: (id: string, kind: EnvironmentSlug) => request<ApiKey[]>('GET', `/projects/${id}/environments/${kind}/api-keys`),
   /** Makes a key; `key` is shown this once. */

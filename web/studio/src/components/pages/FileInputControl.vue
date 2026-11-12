@@ -2,16 +2,19 @@
 // A File input's control: a place to drop or pick a file, or, once there is one, its name, size and
 // type with Replace, Remove and a download link. The file goes to the environment's File Storage
 // (`upload`, given by the app); the value is the stored file's id, name, size and type, as JSON
-// (a File property's value). In the builder (`preview`) and when read only it can't be changed.
+// (a File property's value). With `multiple` (a Files property) it takes several: each is listed
+// with Remove, the place to drop stays below them, and the value is a JSON list of files (empty
+// text for none). In the builder (`preview`) and when read only it can't be changed.
 import { computed, ref } from 'vue'
 import type { FileValue } from '../../api'
 import { errorText } from '../../api'
-import { acceptAttribute, fileProblem, fileSize, fileType, fileValueOf } from '../../files'
+import { acceptAttribute, fileProblem, fileSize, fileType, fileValueOf, fileValuesOf } from '../../files'
 
 const props = defineProps<{
   placeholder?: string
   accept?: string | null
   maxSize?: number | null
+  multiple?: boolean
   disabled?: boolean
   readOnly?: boolean
   preview?: boolean
@@ -29,63 +32,89 @@ const uploading = ref(false)
 const problem = ref('')
 const over = ref(false)
 
-const file = computed(() => fileValueOf(model.value))
+const shown = computed(() => {
+  if (props.multiple) return fileValuesOf(model.value)
+  const one = fileValueOf(model.value)
+  return one ? [one] : []
+})
 const locked = computed(() => props.disabled || props.readOnly || props.preview || uploading.value)
+const changeable = computed(() => !props.readOnly && !props.disabled)
 const accepts = computed(() => acceptAttribute(props.accept))
+/** The place to drop: while there's no file, and always for several. */
+const dropShown = computed(() => props.multiple ? changeable.value || shown.value.length === 0 : shown.value.length === 0)
+// The input's starting placeholder reads as one file: for several, it's said for several.
+const single = 'Drop a file here, or choose one'
+const prompt = computed(() => (props.multiple && (!props.placeholder || props.placeholder === single) ? 'Drop files here, or choose them' : props.placeholder || single))
 
 function choose() {
   if (!locked.value) picker.value?.click()
 }
-async function take(chosen: File | undefined) {
-  if (!chosen || locked.value) return
-  problem.value = fileProblem(chosen, props.accept, props.maxSize) ?? ''
-  if (problem.value) return
+function keep(files: FileValue[]) {
+  model.value = files.length === 0 ? '' : props.multiple ? JSON.stringify(files) : JSON.stringify(files[0])
+}
+async function take(chosen: File[]) {
+  if (chosen.length === 0 || locked.value) return
+  const taking = props.multiple ? chosen : chosen.slice(0, 1)
+  const wrong = taking.map(f => fileProblem(f, props.accept, props.maxSize)).filter((p): p is string => p !== null)
+  problem.value = wrong.join(' ')
+  if (wrong.length) return
   if (!props.upload) {
     problem.value = 'Files can be uploaded in the app.'
     return
   }
   uploading.value = true
+  // One at a time: those stored stay when a later one fails.
+  const stored: FileValue[] = []
   try {
-    const stored = await props.upload(chosen)
-    model.value = JSON.stringify(stored)
-  } catch (e) {
-    problem.value = errorText(e, `${chosen.name} could not be uploaded.`)
+    for (const file of taking) {
+      try {
+        stored.push(await props.upload(file))
+      } catch (e) {
+        problem.value = errorText(e, `${file.name} could not be uploaded.`)
+        break
+      }
+    }
   } finally {
+    if (stored.length) keep(props.multiple ? [...shown.value, ...stored] : stored)
     uploading.value = false
     if (picker.value) picker.value.value = ''
   }
 }
 function dropped(event: DragEvent) {
   over.value = false
-  void take(event.dataTransfer?.files?.[0])
+  void take(Array.from(event.dataTransfer?.files ?? []))
 }
-function remove() {
+function picked(event: Event) {
+  void take(Array.from((event.target as HTMLInputElement).files ?? []))
+}
+function remove(file: FileValue) {
   problem.value = ''
-  model.value = ''
+  keep(shown.value.filter(f => f.id !== file.id))
 }
 </script>
 
 <template>
   <div :class="['file-input', { invalid, over, locked }]">
-    <input ref="picker" type="file" class="visually-hidden" :accept="accepts" tabindex="-1" aria-hidden="true"
-      @change="take(($event.target as HTMLInputElement).files?.[0])">
-    <div v-if="file" class="file-input-file">
+    <input ref="picker" type="file" class="visually-hidden" :accept="accepts" :multiple="multiple" tabindex="-1" aria-hidden="true"
+      @change="picked">
+    <div v-for="file in shown" :key="file.id" class="file-input-file">
       <TIcon name="file" class="file-input-icon" />
       <div class="file-input-text">
         <a v-if="href && !preview" :href="href(file)" class="file-input-name text-truncate" :download="file.name">{{ file.name }}</a>
         <span v-else class="file-input-name text-truncate">{{ file.name }}</span>
         <span class="small text-secondary text-truncate">{{ fileSize(file.size) }} · {{ fileType(file.type) }}</span>
       </div>
-      <template v-if="!readOnly && !disabled">
-        <TButton size="sm" variant="ghost" color="neutral" icon="replace" label="Replace" :disabled="locked" @click="choose" />
-        <TButton size="sm" variant="ghost" color="neutral" icon="x" square :aria-label="`Remove ${file.name}`" :disabled="locked" @click="remove" />
+      <template v-if="changeable">
+        <TButton v-if="!multiple" size="sm" variant="ghost" color="neutral" icon="replace" label="Replace" :disabled="locked" @click="choose" />
+        <TButton size="sm" variant="ghost" color="neutral" icon="x" square :aria-label="`Remove ${file.name}`" :disabled="locked" @click="remove(file)" />
       </template>
     </div>
-    <button v-else type="button" class="file-input-drop" :disabled="locked && !preview" :aria-label="label ? `${label}: choose a file` : 'Choose a file'"
+    <button v-if="dropShown" type="button" class="file-input-drop" :disabled="locked && !preview"
+      :aria-label="label ? `${label}: choose ${multiple ? 'files' : 'a file'}` : multiple ? 'Choose files' : 'Choose a file'"
       @click="choose" @dragover.prevent="over = !locked" @dragleave="over = false" @drop.prevent="dropped">
       <TSpinner v-if="uploading" size="sm" />
       <TIcon v-else name="cloud-upload" class="file-input-icon" />
-      <span class="text-truncate">{{ uploading ? 'Uploading…' : placeholder || 'Drop a file here, or choose one' }}</span>
+      <span class="text-truncate">{{ uploading ? 'Uploading…' : prompt }}</span>
     </button>
     <div v-if="problem" class="file-input-problem small text-danger">{{ problem }}</div>
   </div>

@@ -27,6 +27,7 @@ export const sectionGroups: SectionGroup[] = [
     sections: [
       { id: 'model', label: 'Models', icon: 'triangle-square-circle', workspace: true },
       { id: 'datasets', label: 'Datasets', icon: 'list-details', workspace: true },
+      { id: 'data', label: 'Queries', icon: 'table', workspace: true },
       {
         id: 'triggers', label: 'Event Triggers', icon: 'bolt',
         description: 'Logic that runs when records change or queries run.',
@@ -38,19 +39,16 @@ export const sectionGroups: SectionGroup[] = [
           'Queries: On Before Execute and On After Execute'
         ]
       },
+      {
+        id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
+        description: 'Data from outside the Project Database: files now, other databases and APIs later. The model of each is built in Models.'
+      },
+      {
+        id: 'converters', label: 'Converters', icon: 'transform',
+        description: "Converters turn incoming values into a property's type, such as '1.234,50 €' into a decimal. Built here, then used on a property's Conversions tab. Saved with the project's files, so they're promoted like them."
+      },
       { id: 'code', label: 'Code', icon: 'code', workspace: true }
     ]
-  },
-  {
-    id: 'data', label: 'Query Builder', icon: 'table',
-    sections: [{ id: 'data', label: 'Query Builder', icon: 'table', workspace: true }]
-  },
-  {
-    id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
-    sections: [{
-      id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
-      description: 'Data from outside the Project Database: files now, other databases and APIs later. The model of each is built in Models.'
-    }]
   },
   {
     id: 'files', label: 'File Storage', icon: 'folders',

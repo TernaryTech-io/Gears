@@ -62,9 +62,9 @@ public static class ModelForms
         var inputs = new List<PageComponent>();
         var y = 0;
         var kept = models is null ? [] : ModelMapper.KeptOn(new ModelDocument { Models = [.. models] }, model.Name).DistinctBy(k => k.Name).ToList();
-        // Each property but Id, lists and those hidden on forms (Form tab), then the relations' keys,
-        // then the keys other models keep on it.
-        var fields = model.Properties.Where(p => p.Name != "Id" && !p.Array && p.Form?.Hidden != true)
+        // Each property but Id, lists (Files aside) and those hidden on forms (Form tab), then the
+        // relations' keys, then the keys other models keep on it.
+        var fields = model.Properties.Where(p => p.Name != "Id" && (!p.Array || p.File) && p.Form?.Hidden != true)
             .Select(p => (p.Position, Field: p.Name, Label: p.Label, Type: InputOf(p), Property: (PropertyModel?)p))
             .Concat(model.Relations.Where(r => r.Kind == RelationKind.HasOne && ModelMapper.ForeignKeyOf(r) is not null)
                 .Select(r => (r.Position, Field: ModelMapper.ForeignKeyOf(r)!, Label: (string?)Words(r.Name), Type: "select", Property: (PropertyModel?)null)))
@@ -139,6 +139,8 @@ public static class ModelForms
             props["accept"] = accept;
         if (input.Type == "fileInput" && form?.MaxSize is { } maxSize)
             props["maxSize"] = maxSize;
+        if (input.Type == "fileInput" && p.Array)
+            props["multiple"] = true;
         // The pickers keep to the least and most (the form checks them either way).
         if (input.Type is "numberInput" or "dateInput" or "dateTimeInput" or "timeInput")
         {

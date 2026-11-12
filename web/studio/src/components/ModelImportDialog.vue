@@ -128,7 +128,26 @@ function nameProblem(entry: Entry | SetEntry) {
 const kept = (entry: Entry) => membersOf(entry.model).filter(m => !entry.skipped.has(keyOf(m)) && (m.kind === 'p' || targetOf(m.relation)?.included))
 const adding = computed(() => chosen.value.filter(c => c.included))
 const addingSets = computed(() => chosenSets.value.filter(c => c.included))
-const blocked = computed(() => !adding.value.length || adding.value.some(c => nameProblem(c) || !kept(c).some(m => m.kind === 'p')) || addingSets.value.some(c => nameProblem(c)))
+/**
+ * Why the models can't be added yet, each naming its model or dataset (shown beside the button, as
+ * the cards are many). A model keeps at least one field: a property, or a relation to a model
+ * being added (a link table keeps only its relations).
+ */
+const problems = computed(() => {
+  if (!adding.value.length) return ['Choose at least one model to add.']
+  return [
+    ...adding.value.flatMap(c => {
+      const name = nameProblem(c)
+      if (name) return [`${c.model.name || c.read}: ${name}`]
+      return kept(c).length ? [] : [`${c.model.name}: keep at least one field.`]
+    }),
+    ...addingSets.value.flatMap(c => {
+      const name = nameProblem(c)
+      return name ? [`${c.dataset.name || c.read}: ${name}`] : []
+    })
+  ]
+})
+const blocked = computed(() => problems.value.length > 0)
 const addLabel = computed(() => {
   const models = `${adding.value.length} ${adding.value.length === 1 ? 'model' : 'models'}`
   return addingSets.value.length ? `Add ${models} and ${addingSets.value.length} ${addingSets.value.length === 1 ? 'dataset' : 'datasets'}` : `Add ${models}`
@@ -260,6 +279,9 @@ function add() {
       </template>
     </div>
     <template #footer>
+      <div v-if="result && chosen.length && blocked" class="import-problems small text-danger me-auto" role="alert">
+        <TIcon name="alert-circle" class="me-1" />{{ problems[0] }}<template v-if="problems.length > 1"> (and {{ problems.length - 1 }} more)</template>
+      </div>
       <TButton color="neutral" variant="ghost" label="Cancel" @click="open = false" />
       <TButton v-if="!result || !chosen.length" :loading="reading" :disabled="!readable" icon="file-search" label="Read" @click="read" />
       <TButton v-else :disabled="blocked" icon="plus" :label="addLabel" @click="add" />

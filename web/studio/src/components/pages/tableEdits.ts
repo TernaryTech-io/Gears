@@ -7,6 +7,7 @@
 // rows deleted. What saved is cleared; what didn't stays, with the reason.
 import { computed, ref, type Ref } from 'vue'
 import { appData, errorText, type EnvironmentSlug, type FieldType, type PropertyModel, type RuntimeKey, type RuntimeModel } from '../../api'
+import { filesToApp } from '../../files'
 
 /** A field an Editable table can edit, with its model's rules. */
 export interface EditField {
@@ -22,13 +23,17 @@ export interface EditField {
 /** A row added in the browser, not saved yet: a key of its own, and its values. */
 export interface NewRow { key: string; values: Record<string, unknown> }
 
-/** The fields of `model` an Editable table can edit: its properties (not long text), and its relations' keys. */
+/**
+ * The fields of `model` an Editable table (or a form) can edit: its properties (not long text, and
+ * of the lists only Files, which a form's File input edits), and its relations' keys.
+ */
 export function editFields(model: RuntimeModel | null, types: Record<string, FieldType | null>): Map<string, EditField> {
   const found = new Map<string, EditField>()
   if (!model) return found
   for (const p of model.properties) {
-    if (p.name === 'Id' || p.array || (p.textFormat && p.textFormat !== 'Plain')) continue
-    found.set(p.name, { name: p.name, type: types[p.name] ?? typeOfProperty(p), property: p, relation: null, required: p.required || (!p.nullable && p.type === 'String') })
+    if (p.name === 'Id' || (p.array && !p.file) || (p.textFormat && p.textFormat !== 'Plain')) continue
+    found.set(p.name, { name: p.name, type: types[p.name] ?? typeOfProperty(p), property: p, relation: null,
+      required: !p.array && (p.required || (!p.nullable && p.type === 'String')) })
   }
   for (const k of keysOf(model))
     found.set(k.name, { name: k.name, type: 'Key', property: null, relation: k.target, required: false })
@@ -111,6 +116,8 @@ function rangeProblem<T extends number | string>(p: PropertyModel | null, value:
 
 /** A value as the app takes it: numbers as numbers, a time with its seconds, nothing as null. */
 export function toApp(field: EditField, value: unknown): unknown {
+  // Files: a list of File values (each JSON text), never missing.
+  if (field.property?.array && field.property.file) return filesToApp(value)
   if (empty(value)) return field.type === 'Boolean' ? false : null
   switch (field.type) {
     case 'Integer': case 'Decimal': case 'Double': return Number(value)

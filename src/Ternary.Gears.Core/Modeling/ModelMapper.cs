@@ -356,20 +356,19 @@ public static class ModelMapper
                 issues.Add(new($"{path}.required", "An array is never empty or missing: it starts as an empty list."));
             if (property.TextFormat is not null)
                 issues.Add(new($"{path}.textFormat", "An array's items can't be long text."));
-            if (property.File)
-                issues.Add(new($"{path}.file", "An array's items can't be files yet."));
+            // Files: a list of File Storage files, each kept as a File property's value is.
+            if (property.File && property.Type != PropertyType.String)
+                issues.Add(new($"{path}.file", "Files are kept as text: their items' type is String."));
             if (property.Unique || property.Indexed)
                 issues.Add(new($"{path}.indexed", "An array can't be indexed."));
+            ValidateFileForm(property, path, issues);
             return;
         }
         if (property.TextFormat is not null && property.Type != PropertyType.String)
             issues.Add(new($"{path}.textFormat", "Only text can be long text."));
         if (property.File && (property.Type != PropertyType.String || property.TextFormat is not null))
             issues.Add(new($"{path}.file", "A file is kept as text: its type is String, and it isn't long text."));
-        if (property.Form?.MaxSize is <= 0 or > 100)
-            issues.Add(new($"{path}.form.maxSize", "A file's largest size is 1 to 100 MB (File Storage's limit)."));
-        if (property.Form?.Accept is { Length: > 500 })
-            issues.Add(new($"{path}.form.accept", "The accepted file types are at most 500 characters."));
+        ValidateFileForm(property, path, issues);
         if (property.TextFormat is not null && property.MaxLength is not null)
             issues.Add(new($"{path}.maxLength", "Long text has no max length."));
         if (property.MaxLength is { } max && (property.Type != PropertyType.String || max <= 0))
@@ -388,6 +387,15 @@ public static class ModelMapper
         if (property.Required && property.Nullable)
             issues.Add(new($"{path}.required", "A property can't be both required and nullable."));
         ValidateRules(property, path, issues);
+    }
+
+    /// <summary>A File or Files property's Form tab: the largest file, and the types it takes.</summary>
+    private static void ValidateFileForm(PropertyModel property, string path, List<ModelIssue> issues)
+    {
+        if (property.Form?.MaxSize is <= 0 or > 100)
+            issues.Add(new($"{path}.form.maxSize", "A file's largest size is 1 to 100 MB (File Storage's limit)."));
+        if (property.Form?.Accept is { Length: > 500 })
+            issues.Add(new($"{path}.form.accept", "The accepted file types are at most 500 characters."));
     }
 
     /// <summary>The Form tab's settings: its checks (DataAnnotations) and how forms show it.</summary>

@@ -104,8 +104,9 @@ public sealed record DataSort(string Field, bool Descending = false);
 /// <param name="Relation">For a relation's key: what it points to, so a column can show the record's name.</param>
 /// <param name="File">A File property: its value is a File Storage file's id, name, size and type, as JSON.</param>
 /// <param name="Form">Its Form tab: how an input for it starts (placeholder, help, mask, format…).</param>
+/// <param name="Multiple">A Files property: a list of File property values. It can't be filtered or sorted on.</param>
 public sealed record PageDataField(string Name, QueryFieldType Type, bool Nullable, IReadOnlyList<FilterOperator> Operators, PageDataRelation? Relation = null,
-    bool File = false, PropertyForm? Form = null);
+    bool File = false, PropertyForm? Form = null, bool Multiple = false);
 
 /// <summary>What a relation's key points to: a model or a dataset, and the property that names its records.</summary>
 public sealed record PageDataRelation(string Target, string Display, bool Dataset);
@@ -200,7 +201,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         if (!string.IsNullOrEmpty(item.Query))
         {
             var found = saved.ForPage(project, item.Query)
-                ?? throw new GearsException(GearsError.NotFound, "The saved query is gone, or isn't shared. Choose a shared query made in the Query Builder.");
+                ?? throw new GearsException(GearsError.NotFound, "The saved query is gone, or isn't shared. Choose a shared query made in Queries.");
             (source, query) = Definition(found) ?? throw new GearsException(GearsError.Validation, $"{found.Name} couldn't be read.");
             if (Summarizes(request))
             {
@@ -443,7 +444,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             {
                 if (schema.Queries.FirstOrDefault(q => q.Id == item.Query) is not { } query)
                 {
-                    Issue("Its saved query is gone, or isn't shared. Choose a shared query made in the Query Builder.");
+                    Issue("Its saved query is gone, or isn't shared. Choose a shared query made in Queries.");
                     continue;
                 }
                 var model = schema.Sources.FirstOrDefault(s => s.Name == query.Source)?.Models.FirstOrDefault(m => m.Name == query.Model);
@@ -665,10 +666,12 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         [
             // The Project Database's models have an Id and the keys they hold (ForeignKeysOf); a file's only its columns.
             .. model.Source is null ? [new PageDataField("Id", QueryFieldType.Key, false, QueryValues.OperatorsFor(QueryFieldType.Key))] : Array.Empty<PageDataField>(),
-            .. model.Properties.Where(p => p.Name.Length > 0 && !p.Array).Select(p =>
+            // Lists aren't fields, but Files are: a form's File input takes several.
+            .. model.Properties.Where(p => p.Name.Length > 0 && (!p.Array || p.File)).Select(p =>
             {
                 var type = QuerySchema.FieldType(p.Type);
-                return new PageDataField(p.Name, type, p.Nullable || !p.Required, QueryValues.OperatorsFor(type), File: p.File, Form: p.Form is { IsEmpty: false } ? p.Form : null);
+                return new PageDataField(p.Name, type, p.Array || p.Nullable || !p.Required, p.Array ? [] : QueryValues.OperatorsFor(type), File: p.File,
+                    Form: p.Form is { IsEmpty: false } ? p.Form : null, Multiple: p.Array);
             }),
             .. model.Source is null
                 ? ModelMapper.ForeignKeysOf(document, model).DistinctBy(k => k.Name).Select(k =>

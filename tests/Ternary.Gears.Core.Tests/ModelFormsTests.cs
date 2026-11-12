@@ -118,6 +118,23 @@ public sealed class ModelFormsTests : IDisposable
         Assert.Equal("fileInput", scan.Type);
         Assert.Equal("images", scan.Props["accept"]!.GetValue<string>());
         Assert.Equal(5, scan.Props["maxSize"]!.GetValue<int>());
+        Assert.False(scan.Props.ContainsKey("multiple"));
+        Assert.Empty(ModuleRules.Validate(form));
+    }
+
+    [Fact]
+    public void A_files_property_gets_a_file_input_for_several()
+    {
+        var form = ModelForms.Make(Ticket(
+            new PropertyModel { Name = "Photos", Type = PropertyType.String, Array = true, File = true, Form = new() { Accept = "images" } },
+            new PropertyModel { Name = "Labels", Type = PropertyType.String, Array = true }), ModelForms.Form);
+        var inputs = form.Components.Single().Slots["body"];
+        var photos = inputs.Single(c => c.Props["field"]!.GetValue<string>() == "Photos");
+        Assert.Equal("fileInput", photos.Type);
+        Assert.True(photos.Props["multiple"]!.GetValue<bool>());
+        Assert.Equal("images", photos.Props["accept"]!.GetValue<string>());
+        // A plain list still isn't on forms.
+        Assert.DoesNotContain(inputs, c => c.Props["field"]!.GetValue<string>() == "Labels");
         Assert.Empty(ModuleRules.Validate(form));
     }
 

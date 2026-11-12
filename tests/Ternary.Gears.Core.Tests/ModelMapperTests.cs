@@ -381,16 +381,39 @@ public class ModelMapperTests
         var plain = Merge(document, spec).Classes.Single(c => c.Name == "Product").Properties.Single(p => p.Name == "Manual");
         Assert.DoesNotContain(plain.Attributes, a => a.Type.Name.StartsWith("DataType", StringComparison.Ordinal));
 
-        // A file is text, one value, and its largest size is within File Storage's.
+        // A file is text, and its largest size is within File Storage's; so are Files' items and theirs.
         var wrong = Shop();
         var model = wrong.Models.Single(m => m.Name == "Product");
         model.Properties.Add(new() { Name = "Scan", Type = PropertyType.Int, Nullable = true, File = true });
-        model.Properties.Add(new() { Name = "Scans", Type = PropertyType.String, Array = true, File = true });
+        model.Properties.Add(new() { Name = "Scans", Type = PropertyType.Int, Array = true, File = true });
         model.Properties.Add(new() { Name = "Photo", Type = PropertyType.String, Nullable = true, File = true, Form = new() { MaxSize = 500 } });
+        model.Properties.Add(new() { Name = "Photos", Type = PropertyType.String, Array = true, File = true, Form = new() { MaxSize = 500 } });
         var issues = ModelMapper.Validate(wrong, DataSourceProvider.PgSql);
-        Assert.Contains(issues, i => i.Path.EndsWith(".file", StringComparison.Ordinal) && i.Message.Contains("String", StringComparison.Ordinal));
-        Assert.Contains(issues, i => i.Path.EndsWith(".file", StringComparison.Ordinal) && i.Message.Contains("array", StringComparison.Ordinal));
-        Assert.Contains(issues, i => i.Path.EndsWith(".form.maxSize", StringComparison.Ordinal));
+        Assert.Contains(issues, i => i.Path.EndsWith(".file", StringComparison.Ordinal) && i.Message.StartsWith("A file is kept as text", StringComparison.Ordinal));
+        Assert.Contains(issues, i => i.Path.EndsWith(".file", StringComparison.Ordinal) && i.Message.StartsWith("Files are kept as text", StringComparison.Ordinal));
+        Assert.Equal(2, issues.Count(i => i.Path.EndsWith(".form.maxSize", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Files_properties_are_lists_of_uploads()
+    {
+        var document = Shop();
+        var product = document.Models.Single(m => m.Name == "Product");
+        product.Properties.Add(new() { Name = "Photos", Type = PropertyType.String, Array = true, File = true, Form = new() { Accept = "images", MaxSize = 5 } });
+        Assert.Empty(ModelMapper.Validate(document, DataSourceProvider.PgSql));
+        var spec = Merge(document);
+        Assert.True(spec.Validate().Success, spec.Validate().ToString());
+        var code = spec.Classes.Single(c => c.Name == "Product").Properties.Single(p => p.Name == "Photos");
+        Assert.Contains(code.Attributes, a => a.Type.Name.StartsWith("DataType", StringComparison.Ordinal) && a.Arguments.Any(x => x.Value!.EndsWith("Upload", StringComparison.Ordinal)));
+        Assert.Contains(code.Attributes, a => a.Type.Name.StartsWith("DbHasMany", StringComparison.Ordinal));
+        var read = ModelMapper.Read(spec).Models.Single(m => m.Name == "Product").Properties.Single(p => p.Name == "Photos");
+        Assert.Equal((true, true, PropertyType.String), (read.File, read.Array, read.Type));
+
+        // Back to a plain list: the attribute goes, the list stays.
+        product.Properties.Single(p => p.Name == "Photos").File = false;
+        var plain = Merge(document, spec).Classes.Single(c => c.Name == "Product").Properties.Single(p => p.Name == "Photos");
+        Assert.DoesNotContain(plain.Attributes, a => a.Type.Name.StartsWith("DataType", StringComparison.Ordinal));
+        Assert.True(ModelMapper.Read(Merge(document, spec)).Models.Single(m => m.Name == "Product").Properties.Single(p => p.Name == "Photos").Array);
     }
 
     private static ModelDocument Checked()

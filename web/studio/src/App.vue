@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The Studio frame, in the compact density: the sidebar (dark in both themes; inside a project, its menu groups: Schema,
-// Query Builder, External Data Sources, File Storage, App Builder, Environment and Project), the Ctrl+K search,
+// The Studio frame, in the compact density: the sidebar (dark in both themes; inside a project, its menu groups: Schema
+// Builder, File Storage, App Builder, Api Builder, Environment and Project), the Ctrl+K search,
 // toasts, and the current page. Sign-in, setup and password pages render bare.
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

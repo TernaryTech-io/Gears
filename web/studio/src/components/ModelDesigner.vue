@@ -711,7 +711,7 @@ const [DefineInspector, Inspector] = createReusableTemplate()
 const [DefineChoice, Choice] = createReusableTemplate<{ row: Row; size: 'sm' | 'md' }>()
 // The kinds a line can have: relations only where the database stores them; Dataset once there's one.
 const kinds = computed(() => (model.value?.references && !record.value?.source ? kindItems
-  : kindItems.filter(k => k.group === 'Values' && k.value !== 'Dataset' && !(record.value?.source && k.value === 'File')))
+  : kindItems.filter(k => k.group === 'Values' && k.value !== 'Dataset' && !(record.value?.source && (k.value === 'File' || k.value === 'Files'))))
   .map(k => k.value === 'Dataset' && !datasetNames.value.length ? { ...k, disabled: true, description: 'Make one under Datasets first' } : k))
 const inspecting = computed(() => !!sel.value.member && !!(property.value || relation.value))
 const slideoverOpen = computed({
@@ -819,7 +819,7 @@ const slideoverOpen = computed({
           :disabled="!canEdit" aria-label="Date type" @update:model-value="record!.properties[row.index].type = $event as PropertyType" />
         <TSelect v-else-if="kindOf(record.properties[row.index]) === 'Array'" :model-value="record.properties[row.index].type" :items="arrayTypes" :size="size"
           :disabled="!canEdit" aria-label="Item type" @update:model-value="setNumberType(record!.properties[row.index], $event as PropertyType)" />
-        <TSelect v-else-if="kindOf(record.properties[row.index]) === 'File'" :model-value="acceptOf(record.properties[row.index])" :items="fileAccepts" :size="size"
+        <TSelect v-else-if="record.properties[row.index].file" :model-value="acceptOf(record.properties[row.index])" :items="fileAccepts" :size="size"
           :disabled="!canEdit" aria-label="Accepted files" @update:model-value="setAccept(record!.properties[row.index], String($event ?? ''))" />
         <TSelect v-else-if="kindOf(record.properties[row.index]) === 'LongText'" :model-value="record.properties[row.index].textFormat" :items="textFormats" :size="size"
           :disabled="!canEdit" aria-label="Format" @update:model-value="record!.properties[row.index].textFormat = $event as TextFormat" />
