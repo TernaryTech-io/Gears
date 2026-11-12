@@ -112,11 +112,12 @@ public static class AppBuilderRules
 
     /// <summary>
     /// Whether a file is one only the Studio and the app runtime read (the App Builder's: pages,
-    /// menu, theme, logo, the Application setting), so a running app needn't restart for it.
+    /// menu, theme, logo, the Application setting; and the API Builder's, which Gears' proxy
+    /// reads), so a running app needn't restart for it.
     /// </summary>
     public static bool IsRuntimeOnly(string path)
         => path.StartsWith(Pages.PageRules.Folder + "/", StringComparison.Ordinal) || path.StartsWith(AssetsFolder + "/", StringComparison.Ordinal)
-            || path is NavigationPath or ThemePath or ApplicationPath;
+            || path is NavigationPath or ThemePath or ApplicationPath or ApiBuilder.ApiSettings.Path;
 
     /// <summary>How deep the menu goes: pages and their sub-pages.</summary>
     public const int MenuDepth = 2;

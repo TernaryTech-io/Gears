@@ -93,6 +93,7 @@ public static class GearsServer
         api.MapHostingEndpoints();
         api.MapRuntimeEndpoints();
         api.MapAppBuilderEndpoints();
+        api.MapApiBuilderEndpoints();
         api.MapPageEndpoints();
         api.MapDataSourceEndpoints();
         api.MapFileEndpoints();

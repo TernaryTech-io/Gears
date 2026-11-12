@@ -78,6 +78,27 @@ export const sectionGroups: SectionGroup[] = [
     ]
   },
   {
+    id: 'api', label: 'Api Builder', icon: 'api',
+    sections: [
+      {
+        id: 'api-endpoints', label: 'Api Endpoints', icon: 'route',
+        description: 'Which models the app\'s API offers to service and user keys, and what they may do with each. The app\'s own pages aren\'t limited by these. Saved with the project\'s files, so they\'re promoted like them.'
+      },
+      {
+        id: 'api-keys', label: 'Api Keys', icon: 'key',
+        description: 'Keys that call the app\'s API from outside the Studio, for the environment selected in the top bar. Each is shown once, when it\'s made.'
+      },
+      {
+        id: 'webhooks', label: 'Web Hooks', icon: 'webhook',
+        description: 'Calls to other services when records change.',
+        planned: [
+          'Call a URL when a model\'s records are created, updated or deleted',
+          'Signed requests, retries and a delivery log'
+        ]
+      }
+    ]
+  },
+  {
     id: 'environment', label: 'Environment', icon: 'stack-2',
     sections: [
       { id: 'environments', label: 'Overview', icon: 'stack-2', workspace: true },

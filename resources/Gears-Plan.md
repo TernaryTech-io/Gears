@@ -4073,6 +4073,168 @@ wording (views are gone).
     doesn't set yet. Linking files to records on save would let the server find orphans itself.
     That belongs with the next Ternary.Data change.
 
+#### API Builder (planned 2026-11-11)
+
+A new top-level menu group, Api Builder, right after App Builder and at the same level: what the
+environment's app API exposes, who can call it, and (later) web hooks. Unlike App Builder, it's
+shown whether or not the project has an Application.
+
+##### Decided
+
+- **Sections:**
+  - **Api Endpoints:** every model, from the Project Database and from External Data
+    Sources, with **Include in API**. Included models get Create, Read, Update and Delete toggles.
+  - **API Keys:** service keys, and the signed-in user's own keys.
+  - **Web Hooks:** a stub for now (`planned`, "Coming soon").
+- **Defaults:**
+  - Project Database models are included, with all four operations.
+  - External Data Source models are left out, and only offer Read (below).
+- **Settings:** `.gears/api.json` in git beside the pages, by model, so they're promoted with the
+  project and each environment follows its own commit. A model with no entry takes the default,
+  so new models are covered. A renamed model keeps its settings.
+- **Three tiers of access**, all enforced by Gears' app proxy (`/apps/{project}/{environment}/…`).
+  The app itself is only reachable through the proxy (its host key):
+  - **App:** the app's own pages, signed in with the Gears session cookie.
+    - Every model and operation, whatever the API Builder exposes.
+    - Still within the user's project role: Viewer reads, Editor writes.
+    - Not a key the browser holds: anything sent to the page can be copied from it. Behind the
+      proxy, the app's host key is the app-tier key, and nobody outside sees it.
+  - **Service key:** made by a Builder, for a service such as an automation or another system.
+    - Per environment.
+    - Limited to what the API Builder exposes.
+    - Acts as the named service: the app sees the key's name in `X-Gears-User`.
+  - **User key:** made by a user for their own scripts.
+    - Per environment.
+    - Limited to what's exposed and to the user's role, so a Viewer's key reads exposed models
+      only.
+    - Separate from the CLI's personal access tokens (`gears_…`). Those sign in to all of Gears,
+      the Studio's API included. An app key only reaches `/apps/…`, so a leaked key can't change
+      models or members. App keys get their own prefix, and CLI tokens stop reaching app APIs.
+- **Keys:** shown once when made, stored hashed, with a name, who made it, when it was last used,
+  and revoking.
+- **API calls by operation:**
+  - **Read:** fetching a record or a list, `POST …/query`, and related records.
+  - **Create:** `POST {record}`.
+  - **Update:** `PUT {record}` and `PUT {record}/{key}`.
+  - **Create and Update:** `POST {record}/upsert` needs both.
+  - **Delete:** `DELETE`.
+  - A model that isn't included answers 404 to keys, so they can't tell whether it exists.
+  - The app's builder routes stay refused, and its file routes keep File Storage's own rules.
+- **External Data Sources:**
+  - Read only. Writes to an uploaded file don't fit, since the next upload replaces them.
+  - When included, Gears serves list, fetch and query from the in-memory load pages already use
+    (`DataSourceLoads.QueryForPagesAsync`). It's fast, and doesn't touch the app.
+  - Whether they move into the generated app is the spike's question (step 5).
+
+##### Steps (each ends with a review pause)
+
+1. **The API Builder section:**
+   - the menu group with Api Endpoints, API Keys (a stub until step 2) and the Web Hooks stub;
+   - Api Endpoints lists the models of the Development working copy, Project Database then
+     External Data Sources, with Include in API and the operation toggles;
+   - saved to `.gears/api.json` and committed like the App Builder's files;
+   - `ApiSettings` with its defaults, and tests.
+
+   **Built 2026-11-11:**
+   - **Server:**
+     - `ApiBuilder/ApiSettings.cs`: the file, defaults, `Endpoints`, `Apply`, `Rename` and
+       `Describe`;
+     - `ApiBuilderService`: lists the Model Builder's document at Development's head, and commits
+       without a build ("API: Category: Delete off"), keeping Development applied;
+     - `GET /api/projects/{id}/api-builder` (Viewer) and `PUT …/api-builder/endpoints` (Builder);
+     - a model save carries renamed models' settings over;
+     - `.gears/api.json` is runtime-only, so saving it doesn't restart the app.
+   - **The file** keeps only models that differ from the defaults, and is removed when none do.
+     Datasets are listed too, as Project Database models. An external model given writes is
+     refused, and reads as read only even when the file was edited by hand.
+   - **Studio:**
+     - the Api Builder group after App Builder, always shown: Api Endpoints, Api Keys and Web
+       Hooks, the last two as "Coming soon";
+     - `ApiEndpointsPanel`: a row per model with its kind, Include in API, and Create, Read,
+       Update and Delete when included (external models: Read only). It has search, Save and
+       Discard, Default per row, and a note that the settings limit keys, not the app's pages.
+   - **Checked in Chrome** on the check server:
+     - the menu order, and the 14 models listed;
+     - Category's Delete turned off and saved, giving `.gears/api.json` and the commit "API:
+       Category: Delete off";
+     - Default, which removed the file again;
+     - a model left out hides its operations;
+     - both stubs. No console errors.
+   - **Not seen in Chrome:** an External Data Source's row (the check project has none). The
+     tests cover it.
+   - **Tests:** `ApiSettingsTests`, six of them. Core 172 and Server 29 pass.
+2. **Keys:**
+   - service keys (Builder) and user keys, per environment, in the Gears database, hashed, with
+     their own prefix;
+   - the API Keys page: make (shown once), list, last used, revoke;
+   - the proxy authenticates them, and CLI tokens no longer reach `/apps/…`.
+
+   **Built 2026-11-11:**
+   - **Storage:** `ApiKey` (`gears_api_keys`): project, environment, kind (Service or User), name,
+     maker, the key's SHA-256 hash, its first characters, and last used (to within 5 minutes).
+     The table is made on start, like the rest of the Gears database. A project's keys go with it.
+   - **`ApiKeyService`:**
+     - **Keys** start `gak_` (32 random bytes), apart from the CLI's `gears_`.
+     - **Making:** any member makes their own user key; Builders also make service keys.
+     - **Seeing:** each member sees their own, Builders also see service keys, and Owners see
+       everyone's.
+     - **Revoking:** a user revokes their own, Builders revoke service keys, and Owners revoke any.
+       Revoking deletes the key.
+   - **Endpoints:** `GET`, `POST` and `DELETE /api/projects/{id}/environments/{kind}/api-keys`.
+     The key itself is returned only by `POST`.
+   - **The proxy** (`AppProxy.Caller`) authenticates `/apps/…` itself, so an app key isn't one of
+     Gears' sign-in schemes and can't call the rest of Gears' API (401 there):
+     - `Bearer gak_…` must be for this project (otherwise 404) and environment (otherwise 403).
+       Revoked or unknown keys get 401.
+     - A **service key** is sent to the app as `X-Gears-User: service:{keyId}` and
+       `X-Gears-Role: Service`.
+     - A **user key** acts as its maker. Their current role applies each time: a Viewer's key reads
+       only, and a removed member's key stops working.
+     - `Bearer gears_…` (CLI tokens) gets 403: "Make an Api Key for this environment".
+     - Otherwise it's the Studio's sign-in, as before.
+   - **Studio:** `ApiKeysPanel` for the environment in the top bar:
+     - Your keys, Service keys (Builders), and Members' keys (Owners);
+     - make a key: it's shown once, with Copy and a `curl` example;
+     - name, first characters, maker, made, last used, Revoke.
+   - **Checked** on the check server with the app running:
+     - a user key and a service key made on the page read products (200);
+     - a CLI token got 403, and a key on `/api/projects` got 401;
+     - the keys were listed, then revoked, after which they got 401;
+     - no console errors. A watch that ran before its variable existed, so the list didn't load,
+       was found and fixed.
+   - **Not yet:** keys get the full app, within the user's role for user keys. The Api Endpoints
+     settings apply from step 3.
+   - **Tests:** `ApiKeysTests`, two of them. They cover making, seeing and revoking by role, and
+     the proxy by tier: the app isn't started, so a key let through gets 503. Core 172 and Server
+     31 pass.
+3. **The proxy enforces the settings by tier:**
+   - each request's route mapped to its model and operation;
+   - app (cookie) requests pass as before; service and user keys are checked against the
+     environment's `.gears/api.json` at its commit, and user keys against the role too;
+   - tests for each tier, operation and default, and a check with a service key on the check
+     server.
+4. **External models, read only:** included External Data Source models answer list, fetch and
+   query through Gears from the environment's load, under the same tiers.
+5. **A spike on file-based data sources:** load the same CSV and XLSX files (10k, 100k and 1M
+   rows) three ways:
+   - the current in-memory load (`DataSourceLoads`);
+   - Ternary.Data.Csv, whose `CsvDatabaseWrapper` keeps the rows in a StereoDB table, and
+     Ternary.Data.Spreadsheet as data sources;
+   - StereoDB's SQL over the loaded rows.
+
+   Compare load time, memory and query time. The numbers decide two things: whether external
+   sources move into the generated app's API (their classes generated, the file read from File
+   Storage), and whether the Query Builder gets SQL over files. File sources are mostly
+   temporary, kept for later automations to read, so the current load stays unless the numbers
+   say otherwise.
+
+##### Not yet
+
+- Web hooks themselves.
+- Per-key scopes narrower than the API Builder's settings.
+- Rate limits.
+- Separate app sign-in, which waits for SSO (Phase 9).
+
 ### Phase 7: Importers and connectors
 
 All three live in Ternary.Data (D12, D13). The Studio and CLI call them.

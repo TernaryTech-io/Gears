@@ -319,6 +319,9 @@ public sealed class ModelService(
             var forms = Pages.ModelForms.Sync(workspace.Root(project), models, added);
             if (forms.Count > 0)
                 context.Log($"  Forms: {string.Join("; ", forms)}.");
+            // Renamed models keep their API Builder settings.
+            if (ApiBuilder.ApiSettings.Rename(workspace.Root(project), renames))
+                context.Log("  The API Builder's settings follow the renamed models.");
 
             context.Log("Committing.");
             var body = string.Join("\n", changes.Select(c => $"- [{c.Risk}] {c.Target}: {c.Description}").Concat(forms.Select(f => $"- {f}")));

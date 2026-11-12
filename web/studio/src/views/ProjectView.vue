@@ -21,6 +21,8 @@ import ModelDesigner from '../components/ModelDesigner.vue'
 import NavigationBuilder from '../components/NavigationBuilder.vue'
 import PageBuilder from '../components/PageBuilder.vue'
 import PlannedSection from '../components/PlannedSection.vue'
+import ApiEndpointsPanel from '../components/ApiEndpointsPanel.vue'
+import ApiKeysPanel from '../components/ApiKeysPanel.vue'
 import QueryPanel from '../components/QueryPanel.vue'
 import StudioPage from '../components/StudioPage.vue'
 import ThemeDesigner from '../components/ThemeDesigner.vue'
@@ -167,6 +169,10 @@ async function destroy() {
       <FilesPanel v-else-if="current.id === 'files'" :key="`files-${id}`" :project-id="id" :can-edit="isEditor" :can-purge="isBuilder" />
 
       <VaultPanel v-else-if="current.id === 'vault'" :key="`vault-${id}`" :project-id="id" :can-edit="isBuilder" />
+
+      <ApiEndpointsPanel v-else-if="current.id === 'api-endpoints'" :key="`api-${id}`" :project-id="id" :can-edit="isBuilder" />
+
+      <ApiKeysPanel v-else-if="current.id === 'api-keys'" :key="`api-keys-${id}`" :project-id="id" :can-build="isBuilder" :is-owner="isOwner" />
 
       <PlannedSection v-else-if="current.planned" :section="current" />
 

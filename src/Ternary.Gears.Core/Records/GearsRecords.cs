@@ -384,6 +384,48 @@ public class AccessToken : RecordBase, IGearsRecord
     public DateTime? LastUsed { get; set; }
 }
 
+/// <summary>Who an Api Key acts for (see Gears-Plan.md, "API Builder").</summary>
+public enum ApiKeyKind
+{
+    /// <summary>A service, such as an automation: made by a Builder, limited to the Api Endpoints.</summary>
+    Service,
+    /// <summary>The user who made it: limited to the Api Endpoints and their role on the project.</summary>
+    User
+}
+
+/// <summary>
+/// A key that calls an environment's app API from outside the Studio, through Gears' proxy. Only
+/// its hash is stored. It reaches only <c>/apps/…</c>, never the rest of Gears' API.
+/// </summary>
+[DbTable("gears_api_keys")]
+public class ApiKey : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug: the key only reaches that environment's app.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>Who it acts for.</summary>
+    public ApiKeyKind Kind { get; set; }
+
+    /// <summary>A label, such as the service it's for.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Who made it; for a user key, also who it acts as.</summary>
+    public Key CreatedBy { get; set; } = Key.NewKey();
+
+    /// <summary>The SHA-256 hash of the key, hex.</summary>
+    [DbIndex(Unique = true)]
+    public string KeyHash { get; set; } = string.Empty;
+
+    /// <summary>The first characters of the key, to recognize it in lists.</summary>
+    public string Prefix { get; set; } = string.Empty;
+
+    /// <summary>When it was last used (to within a few minutes).</summary>
+    public DateTime? LastUsed { get; set; }
+}
+
 /// <summary>Where a saved query came from in the query page.</summary>
 public enum SavedQueryMode
 {

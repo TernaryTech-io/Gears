@@ -113,8 +113,22 @@ public sealed class ProjectService(
         var queries = db.Find<SavedQuery>(q => q.ToList()).Where(q => q.ProjectId == project.Id).ToList();
         if (queries.Count > 0)
             db.Delete<SavedQuery>(queries);
+        var keys = db.Find<ApiKey>(q => q.ToList()).Where(k => k.ProjectId == project.Id).ToList();
+        if (keys.Count > 0)
+            db.Delete<ApiKey>(keys);
         db.Delete(project);
     }
+
+    /// <summary>
+    /// A project by id, without a user's access check: for a service key, which acts for no user
+    /// and was checked against its own project.
+    /// </summary>
+    /// <exception cref="GearsException">Not found (<see cref="GearsError.NotFound"/>).</exception>
+    public GearsProject Find(Key projectId)
+        => Projects().FirstOrDefault(p => p.Id == projectId) ?? throw new GearsException(GearsError.NotFound, "No such project.");
+
+    /// <summary>A user's role on a project, or <see langword="null"/> when they're not on it.</summary>
+    public ProjectRole? RoleOf(GearsUser user, Key projectId) => RoleOf(user, projectId, Members());
 
     /// <summary>A project's members. Anyone on the project can see them.</summary>
     public IReadOnlyList<ProjectMember> ListMembers(GearsUser user, Key projectId)

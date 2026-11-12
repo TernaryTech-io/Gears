@@ -474,6 +474,17 @@ export interface AppMenuItem { name: string; children: AppMenuItem[] }
 export interface AppNavigation { menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]> }
 /** `logo`: whether there is one, fetched from `logoUrl`. */
 /** `frameDomains`: the sites a page's iframes may show (null: any). */
+/** What a model in the API Builder is: the Project Database's, a dataset, or an External Data Source's (read only). */
+export type ApiModelKind = 'Model' | 'Dataset' | 'External'
+/** A model as the API Builder lists it, with what service and user keys may do with it; `changed` when it isn't the default. */
+export interface ApiEndpoint { model: string; kind: ApiModelKind; source: string | null; include: boolean; create: boolean; read: boolean; update: boolean; delete: boolean; changed: boolean }
+export interface ApiEndpointSetting { model: string; include: boolean; create: boolean; read: boolean; update: boolean; delete: boolean }
+export interface ApiBuilderState { commit: string | null; endpoints: ApiEndpoint[] }
+/** Who an Api Key acts for: a service (made by a Builder), or the user who made it. */
+export type ApiKeyKind = 'Service' | 'User'
+/** An Api Key as listed: never the key itself, only its first characters. */
+export interface ApiKey { id: string; kind: ApiKeyKind; name: string; prefix: string; createdAt: string; createdBy: string; lastUsed: string | null; mine: boolean }
+
 export interface AppBuilderSettings {
   commit: string | null; hasApplication: boolean; theme: AppTheme; navigation: AppNavigation; logo: boolean; frameDomains: string[] | null
   /** Whether Gears makes a form and a details module for each model. */
@@ -865,6 +876,16 @@ export const api = {
     request<QueryResult>('POST', `/projects/${id}/query/raw`, { text, allowWrites, environment }),
 
   appBuilder: (id: string) => request<AppBuilderSettings>('GET', `/projects/${id}/app-builder`),
+  /** The API Builder: every model, with what service and user keys may do with it. */
+  apiBuilder: (id: string) => request<ApiBuilderState>('GET', `/projects/${id}/api-builder`),
+  /** Saves these models' API settings; the others keep theirs. */
+  saveApiEndpoints: (id: string, endpoints: ApiEndpointSetting[]) => request<ApiBuilderState>('PUT', `/projects/${id}/api-builder/endpoints`, { endpoints }),
+  /** An environment's Api Keys the caller may see. */
+  apiKeys: (id: string, kind: EnvironmentSlug) => request<ApiKey[]>('GET', `/projects/${id}/environments/${kind}/api-keys`),
+  /** Makes a key; `key` is shown this once. */
+  createApiKey: (id: string, kind: EnvironmentSlug, keyKind: ApiKeyKind, name: string) =>
+    request<{ record: ApiKey; key: string }>('POST', `/projects/${id}/environments/${kind}/api-keys`, { kind: keyKind, name }),
+  revokeApiKey: (id: string, kind: EnvironmentSlug, keyId: string) => request<void>('DELETE', `/projects/${id}/environments/${kind}/api-keys/${keyId}`),
   setApplication: (id: string, hasApplication: boolean) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/application`, { hasApplication }),
   setScripts: (id: string, on: boolean, seconds: number) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/scripts`, { on, seconds }),
   setMakeForms: (id: string, on: boolean) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/make-forms`, { on }),
