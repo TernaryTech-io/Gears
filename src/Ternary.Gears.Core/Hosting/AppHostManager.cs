@@ -150,6 +150,19 @@ public sealed class AppHostManager : IDisposable
         TryDelete(Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug)));
     }
 
+    /// <summary>
+    /// Ends the apps a Gears that didn't stop cleanly left running (<see cref="AppProcessRecord"/>).
+    /// Run it once, as Gears starts, before <see cref="ResumeAsync"/>.
+    /// </summary>
+    /// <returns>How many it ended.</returns>
+    public int EndLeftovers()
+    {
+        var ended = AppProcessRecord.EndLeftovers(Path.GetFullPath(_options.HostsPath));
+        foreach (var app in ended)
+            _logger.LogWarning("Ended an app left running by an earlier Gears: {App}", app);
+        return ended.Count;
+    }
+
     /// <summary>Starts the apps that were running when Gears last stopped.</summary>
     public async Task ResumeAsync(CancellationToken token = default)
     {
@@ -229,7 +242,8 @@ public sealed class AppHostManager : IDisposable
             var port = FreePort();
             var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
             context.Log($"Starting the {Name(project, kind)} app on {Short(commit)}.");
-            host.Launch(StartInfo(project, kind, Path.Combine(copy, dll), copy, port, key, connection), new Uri($"http://127.0.0.1:{port}/"), key, context.Log);
+            if (host.Launch(StartInfo(project, kind, Path.Combine(copy, dll), copy, port, key, connection), new Uri($"http://127.0.0.1:{port}/"), key, context.Log, hosts) is { } jobProblem)
+                _logger.LogWarning("The {Environment} app of {Project} isn't in Gears' job object, so it outlives Gears if Gears is killed: {Reason}", kind, project.Slug, jobProblem);
 
             if (await WaitUntilReadyAsync(host, context) is { } problem)
                 return host.Fail(context, problem);
@@ -423,6 +437,7 @@ public sealed class AppHostManager : IDisposable
         private long _next = 1;
         private Process? _process;
         private Action<string>? _echo;
+        private string? _recordFolder;
 
         public AppStatus Status { get; private set; }
         public string? Commit { get; set; }
@@ -450,7 +465,12 @@ public sealed class AppHostManager : IDisposable
             Append($"--- Starting on {Short(commit)} ---", false);
         }
 
-        public void Launch(ProcessStartInfo start, Uri address, string key, Action<string> echo)
+        /// <summary>
+        /// Starts the process, in Gears' job object (<see cref="ChildProcessJob"/>), and notes it in
+        /// <paramref name="recordFolder"/> (<see cref="AppProcessRecord"/>). Returns why it isn't in the
+        /// job on Windows, or <see langword="null"/>.
+        /// </summary>
+        public string? Launch(ProcessStartInfo start, Uri address, string key, Action<string> echo, string recordFolder)
         {
             var process = new Process { StartInfo = start, EnableRaisingEvents = true };
             process.OutputDataReceived += (_, e) => { if (e.Data is not null) Append(e.Data, false); };
@@ -460,12 +480,34 @@ public sealed class AppHostManager : IDisposable
             {
                 _process = process;
                 _echo = echo;
+                _recordFolder = recordFolder;
                 Address = address;
                 Key = key;
             }
             process.Start();
+            // As soon as it's started: it's ended with Gears from here on.
+            var problem = OperatingSystem.IsWindows() ? ChildProcessJob.Shared.Add(process) : null;
+            AppProcessRecord.Write(recordFolder, process);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
+            return problem;
+        }
+
+        private void Forget(Process process)
+        {
+            string? folder;
+            lock (_sync)
+                folder = _recordFolder;
+            if (folder is null)
+                return;
+            try
+            {
+                AppProcessRecord.Clear(folder, process.Id);
+            }
+            catch (InvalidOperationException)
+            {
+                // Never started.
+            }
         }
 
         public void Ready()
@@ -517,6 +559,7 @@ public sealed class AppHostManager : IDisposable
             }
             finally
             {
+                Forget(process);
                 process.Dispose();
             }
             if (reason is not null)
@@ -548,6 +591,7 @@ public sealed class AppHostManager : IDisposable
                     Message = $"The app stopped on its own (exit code {code}).";
                 }
             }
+            Forget(process);
             if (Message is not null && Status == AppStatus.Failed)
                 Append($"--- {Message} ---", true);
         }

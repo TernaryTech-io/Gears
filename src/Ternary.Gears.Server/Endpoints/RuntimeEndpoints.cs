@@ -22,8 +22,12 @@ public sealed record RuntimeRelation(string Name, RelationKind Kind, string Targ
 /// <param name="Properties">Its properties.</param>
 /// <param name="Relations">Its relations.</param>
 /// <param name="Dataset">When it's a dataset: how properties use it.</param>
+/// <param name="Keys">The keys its records hold (<see cref="ModelMapper.ForeignKeysOf"/>): its has-ones', and those other models' single-sided has-manys keep on it.</param>
 public sealed record RuntimeModel(string Name, string Route, string Display, IReadOnlyList<PropertyModel> Properties, IReadOnlyList<RuntimeRelation> Relations,
-    RuntimeDataset? Dataset = null);
+    RuntimeDataset? Dataset = null, IReadOnlyList<RuntimeKey>? Keys = null);
+
+/// <summary>A key a model's records hold, and the model (or dataset) it points to.</summary>
+public sealed record RuntimeKey(string Name, string Target);
 
 /// <summary>A dataset as the runtime uses it: whether properties hold several of its values, whether users can add values, and how they're sorted.</summary>
 public sealed record RuntimeDataset(bool Multiple, bool AllowNew, DatasetSort Sort);
@@ -95,9 +99,11 @@ internal static class RuntimeEndpoints
                        model.Properties,
                        [.. model.Relations.Select(r => new RuntimeRelation(r.Name, r.Kind, r.Target, r.InverseProperty, ModelMapper.ForeignKeyOf(r),
                            r.Kind == RelationKind.HasMany && models.TryGetValue(r.Target, out var target)
-                               ? target.Relations.FirstOrDefault(i => i.Name == r.InverseProperty) is { } inverse ? ModelMapper.ForeignKeyOf(inverse) : null
+                               ? ModelMapper.IsSingleSidedHasMany(r) ? ModelMapper.KeptKeyOf(model.Name)
+                               : target.Relations.FirstOrDefault(i => i.Name == r.InverseProperty) is { } inverse ? ModelMapper.ForeignKeyOf(inverse) : null
                                : null))],
-                       dataset is null ? null : new RuntimeDataset(dataset.Multiple, dataset.AllowNew, dataset.Sort))];
+                       dataset is null ? null : new RuntimeDataset(dataset.Multiple, dataset.AllowNew, dataset.Sort),
+                       [.. ModelMapper.ForeignKeysOf(document, model).DistinctBy(k => k.Name).Select(k => new RuntimeKey(k.Name, k.Target))])];
     }
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)

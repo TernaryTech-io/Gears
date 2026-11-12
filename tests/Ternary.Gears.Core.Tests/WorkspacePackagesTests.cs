@@ -1,0 +1,43 @@
+using Microsoft.Extensions.DependencyInjection;
+using Ternary.Data;
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Core.Tests;
+
+/// <summary>Update database moves a project to the current Ternary.Data and the server's current package feed.</summary>
+public class WorkspacePackagesTests
+{
+    [Fact]
+    public async Task UpdatePackages_points_nuget_config_at_the_current_feed()
+    {
+        Assert.SkipUnless(Directory.Exists(Path.Combine(GearsHost.GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
+        using var host = new GearsHost(Edition.Enterprise);
+        var admin = await host.ActivateAsync();
+        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.SqlLite);
+        var workspace = host.Services.GetRequiredService<ProjectWorkspace>();
+        var root = workspace.Root(project);
+        Directory.CreateDirectory(root);
+
+        // As a project made when the feed was elsewhere (another machine, a moved folder) has them.
+        var template = Path.Combine(GearsHost.GearsRoot, "src", "Ternary.Gears.Templates", "content", "gears-solution", "nuget.config");
+        File.WriteAllText(Path.Combine(root, "nuget.config"), File.ReadAllText(template).Replace("GEARS_PACKAGE_FEED", "D:/old/packages"));
+        File.WriteAllText(Path.Combine(root, "Directory.Packages.props"),
+            """<Project><ItemGroup><PackageVersion Include="Ternary.Data.Core" Version="0.0.1" /></ItemGroup></Project>""");
+
+        var changed = workspace.UpdatePackages(project);
+
+        var feed = Path.GetFullPath(Path.Combine(GearsHost.GearsRoot, "artifacts", "packages")).Replace('\\', '/');
+        Assert.NotNull(changed);
+        Assert.Contains($"Pointed nuget.config at the package feed {feed}.", changed);
+        Assert.Contains("Updated Ternary.Data to ", changed);
+        var config = File.ReadAllText(Path.Combine(root, "nuget.config"));
+        Assert.Contains($"<add key=\"gears\" value=\"{feed}\" />", config);
+        Assert.DoesNotContain("D:/old/packages", config);
+        // nuget.org stays as it was.
+        Assert.Contains("<add key=\"nuget.org\" value=\"https://api.nuget.org/v3/index.json\" protocolVersion=\"3\" />", config);
+
+        // Current: nothing to do.
+        Assert.Null(workspace.UpdatePackages(project));
+    }
+}

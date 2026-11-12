@@ -179,14 +179,16 @@ use the earlier names; the Studio and code are to be renamed to match (added 202
        foreign key property and `LinqTranslator`.
   4. App appearance settings and rename handling.
 - **Known gaps:**
-  - Single-sided has-many relations (no has-one back) can't be listed in views: their foreign
-    key is a shadow property.
-  - One-to-one relations get no foreign key property, so views can't show or set them.
+  - ~~Single-sided has-many relations (no has-one back) can't be listed in views: their foreign
+    key is a shadow property.~~ **Fixed 2026-11-11** (below, "Single-sided has-many keys").
+  - One-to-one relations get no foreign key property. The designer refuses one-to-one anyway.
   - A Studio user who isn't a project member can't open its app; there's no separate app sign-in.
-  - App processes aren't in a Windows job object, so if Gears is killed they outlive it, until
-    the next start replaces them.
-  - Rows written with a raw query need a valid `Version` (JSON). Otherwise the app's list route
-    fails for the whole table.
+  - ~~App processes aren't in a Windows job object, so if Gears is killed they outlive it, until
+    the next start replaces them.~~ **Fixed 2026-11-11** (below, "Apps end with Gears"). The
+    next start never replaced them: a stray kept its own port until the machine restarted.
+  - ~~Rows written with a raw query need a valid `Version` (JSON). Otherwise the app's list route
+    fails for the whole table.~~ **Fixed 2026-11-11** in Ternary.Data.Core (below, "Versions
+    written outside Ternary.Data"). Apps get it when Ternary.Data is next packed.
   - The Gears database has no migrations yet (Phase 10).
   - The CLI signs in only with a pasted token. Device sign-in for `gears login` would reuse the
     platform flow.
@@ -3900,6 +3902,176 @@ property, and models parsed from CSV, XLSX, JSON, YAML and DBML. Each step pause
 Steps 1 to 5, and 2b, are built. **2b changes Ternary.Data.Api** (its own repository): generated apps
 get it when `build/pack-local.ps1` packs Ternary.Data again and a project takes the new version
 (Update database).
+
+#### Known gaps, reviewed 2026-11-11
+
+Fixing in this order, with a review pause after each:
+
+1. **Single-sided has-many keys.** Built, below.
+2. **App processes in a Windows job object**, so they stop when Gears does. Built, below.
+3. Built, below. **A `Version` that isn't Ternary.Data's JSON reads as a fresh version.** This is
+   `VersionJsonConverter` in Ternary.Data.Core, and only its read side changes. That file is
+   committed on its own, as Core has work in progress.
+4. **nuget.config follows `Gears:Workspaces:PackageFeed`**, rewritten on Update database.
+   Built, below.
+5. **Uploads from the app**: any user who can edit the record, not just Editors. A file that's
+   replaced or removed is deleted from File Storage. Built, below. Only Editors can save records
+   through the app anyway, so the upload rule already matched; the cleanup was what was missing.
+
+Left for later:
+
+- separate app sign-in, which waits for real auth and SSO (Phase 9);
+- editing owned types and enums in the designer;
+- device sign-in for the CLI;
+- Gears database migrations (Phase 10);
+- the `double` suffix in Ternary.Code;
+- the import review's relation label.
+
+Dropped: moving a model to another category (categories are gone), and the view-specific
+wording (views are gone).
+
+##### Single-sided has-many keys (built 2026-11-11)
+
+- **The problem:** a has many with no other side (`Order.Lines`, no `OrderLine.Order`) kept its
+  key on the target as an EF shadow property. Pages couldn't filter, show or set it, so "this
+  order's lines" couldn't be built. The JSON/YAML importer makes this shape for every nested
+  list.
+- **The target gets a real `OrderId`** (`Key?`). `ModelMapper.KeptKeyOf` gives the name EF's
+  conventions already gave the shadow key, `{Owner}Id`. EF takes the real property as the
+  relation's key, so the column and the migration snapshot are unchanged and existing databases
+  need no migration. `Merge` removes the keys the spec's single-sided has-manys kept, then
+  writes them again after the target's members. They aren't read back as properties.
+- **`ModelMapper.ForeignKeysOf`** lists every key a model holds: its has-ones' and those kept on
+  it (`RecordKey`). The query schema, the page data fields, related names, a key's choices,
+  generated forms (an Order picker on OrderLine's form) and the runtime (`RuntimeModel.Keys`,
+  and the has many's `InverseKey`) use it. Studio's Editable table and forms read
+  `keys`.
+- **Validation:** the target can't use the name for a property or relation. A second
+  single-sided has many from the same model to the same target, or an unpaired has-one back,
+  is refused: "Make it the other side of Order.Lines".
+- **The importer** gives a nested field named for the kept key another name (`OrderId2`).
+- **Tests:**
+  - mapper: the key, read-back, re-merge, pairing, dropping, compiling, name conflicts;
+  - forms: OrderLine's form gets the picker;
+  - import: the renamed field;
+  - a SQLite pipeline test: `OrderId` with no `OrderId1`, and
+    `HasForeignKey("OrderId")` in the snapshot.
+
+  Core 162 and Server 29 pass. Not yet checked in Chrome.
+
+##### Apps end with Gears (built 2026-11-11)
+
+- **The problem:** an app was ended only when Gears stopped cleanly (`Dispose`). If Gears was
+  killed, by a crash, Task Manager or a debugger, the app kept running on its own port, and
+  nothing ended it. Two check apps from Nov 8 were still running on Nov 11.
+- **A job object** (`ChildProcessJob`, Windows): Gears keeps one open for its life, with
+  `KILL_ON_JOB_CLOSE`, and puts each app in it as soon as it starts. When Gears' process
+  ends, however it ends, Windows ends the apps and anything they started. A process the job
+  can't take is logged as a warning.
+- **A record of each app's process** (`AppProcessRecord`, any system): `process.json` next to
+  `app.json`, holding the process id and when it started, while the app runs. It's cleared when
+  the app is stopped or exits. When Gears starts (`AppResumeService`), `EndLeftovers` ends any
+  process the records still name, before the wanted apps start again. The start time must match,
+  so a reused process id ends nothing else. This covers Linux and macOS, where there's no job
+  object.
+- **Checked** on the check server: the Development app was started and its process recorded,
+  then the server was killed with `Stop-Process -Force`. The app ended with it. On restart the
+  stale record was cleared, the app started again on a new process, and a clean stop removed the
+  record.
+- **Tests:** `AppProcessTests` checks three things: closing the job ends its process; leftovers
+  are ended, but not a process whose id was reused; and a record is cleared only by its own
+  process. Core 165 and Server 29 pass.
+- **Still:** strays from before this change have no record, so they're not found. End them by
+  hand, or restart the machine.
+
+##### Versions written outside Ternary.Data (built 2026-11-11)
+
+- **The problem:** a record's `Version` is stored as Ternary.Data's JSON, and
+  `VersionJsonConverter` read it strictly. One row written another way failed every query of
+  its table with "could not be converted to Ternary.Data.Version", the app's list route
+  included. That covers a hand-written `INSERT … 'Version' = '1'`, an import or another tool.
+- **The fix** (Ternary.Data.Core, `VersionJsonConverter.Read`): only the read side changed.
+  - The JSON object reads as before.
+  - A number is that version number, and a date is version 1 updated then.
+  - Empty or unreadable text is version 1.
+  - Those carry no time or user, so two reads of a row are equal. The Editable table's conflict
+    check compares them, so it isn't set off.
+  - The next save writes the JSON, one up.
+  - `Version` isn't the concurrency token (`TimeStamp` is), so saving isn't affected.
+- **Tests** (Ternary.Data, SQLite):
+  - rows with `7`, a date, empty and junk read;
+  - they read the same twice;
+  - a saved one is JSON at version 8;
+  - `Read`'s cases.
+
+  SQLite 111, Code 15 and Query 37 pass on net9.0 and net10.0.
+  `Delete_ByIdAndByRecord_RemovesRows` and `UniqueIndex_Violation_Throws` failed once each in
+  a full run, then passed on their own and in two more full runs. They're flaky, not from this
+  change.
+- **Committed on its own:** Core `6fb03a1` (only `KeyValueConverters.cs`) and the parent
+  `16d50de` (the test and Core's pointer), both on their branches and not pushed. Core's
+  `EFCoreDataSource-IDataSource.cs`, Conversion and the Csv test are work in progress and were
+  left out.
+- **Reaching apps:** Gears' server builds Ternary.Data from source, so it has the fix now.
+  Generated apps get it from the package feed. `build/pack-local.ps1` packs Core from the
+  working copy, work in progress included, so it should be packed after that work is committed.
+
+##### nuget.config follows the package feed (built 2026-11-11)
+
+- **The problem:** a project's `nuget.config` gets its `gears` source (where every `Ternary.*`
+  package comes from) once, when the project is made. Update database picks the Ternary.Data
+  version from the server's current `Gears:Workspaces:PackageFeed`. When the feed moved, restore
+  looked for that version in the old place and failed. The feed moves when the folder is renamed,
+  when a real feed takes over at release, or when the repository is cloned elsewhere, since the
+  path is committed. The 2b check hit this, and the check project's file was edited by hand.
+- **The fix:** `ProjectWorkspace.UpdatePackages` also points the `gears` source at the current
+  feed. That's the same absolute path, or URL, a new project gets, XML-escaped. nuget.org and
+  the rest of the file stay as they are. It returns what changed, for the run's log ("Pointed
+  nuget.config at the package feed …", "Updated Ternary.Data to …"), and either change is
+  committed. It runs where the packages already moved:
+  - Update database on Development;
+  - an older project's first save;
+  - each environment's checkout before a build or promotion. That copy isn't committed.
+- **Not on every save:** a save leaves the feed alone unless the Gears files changed too. Update
+  database is the step that brings a project up to the server.
+- **Tests:** `WorkspacePackagesTests` checks that an old feed and version are both moved and
+  nuget.org is kept, and that a second run changes nothing. Core 166 and Server 29 pass.
+
+##### Files a record lets go of (built 2026-11-11)
+
+- **Who uploads:** the app proxy lets only Editors (and above) write records. Viewers read. File
+  inputs upload with the same role, so "anyone who can save the record can attach a file" was
+  already the rule and stays as it is.
+- **What was missing:** a file replaced or removed in a form, uploaded into a form that was never
+  saved, or held by a deleted record stayed in File Storage.
+- **The fix**, in the app runtime (`pageRuntime.ts`), using File Storage's own delete. That's a
+  soft delete: the file is hidden and kept until a Builder purges it, so it can be restored.
+  - Each form keeps the files uploaded into it until it saves.
+  - **On a save:** the files the record's File fields held before and not after are deleted
+    (`filesIn`, `letGo` in `files.ts`), and so are the form's uploads the saved record didn't
+    keep (a file replaced twice before saving).
+  - **When a form drops its changes:** Reset, loading a record, opening it to create, or the page
+    closing (`dispose`) deletes its unsaved uploads.
+  - **The Editable table:** rows deleted by a save have their files deleted, from the values the
+    rows had when they were loaded.
+  - Only files named in the record's own File fields, or uploaded by that form, are ever deleted.
+- **Fixed on the way:** the Editable table offered a File property as a text cell (its value is the
+  file's JSON). File properties are now read-only in tables, shown as their download link; the
+  file is chosen in a form.
+- **Checked in Chrome** on the check server (an Editable table and two Product forms):
+  1. A uploaded, replaced by B, saved: the record has B, and A is deleted.
+  2. Editing, B replaced by C and saved: B is deleted.
+  3. D chosen, then Reset: D is deleted, and the record and form keep C.
+  4. The row deleted in the Editable table and saved: the record and C are gone.
+
+  No console errors.
+- **Still:**
+  - this runs in the browser, so a tab closed mid-edit (without the page's `dispose`) leaves its
+    unsaved uploads;
+  - so does a record changed or deleted outside the app's forms and tables (the API, a script);
+  - Ternary.Data's File Storage has file links (`FileStatus.Attached` and `Orphaned`) that Gears
+    doesn't set yet. Linking files to records on save would let the server find orphans itself.
+    That belongs with the next Ternary.Data change.
 
 ### Phase 7: Importers and connectors
 

@@ -51,18 +51,25 @@ public static class ModelForms
     /// <summary>The module's name for a model's form or details.</summary>
     public static string NameOf(string model, string kind) => kind == Form ? $"{model} form" : $"{model} details";
 
-    /// <summary>A model's form (or details) as Gears makes it.</summary>
-    public static ModuleDocument Make(RecordModel model, string kind)
+    /// <summary>
+    /// A model's form (or details) as Gears makes it. With <paramref name="models"/> (the project's),
+    /// it also picks the record the model's in for other models' single-sided has-manys
+    /// (<c>OrderLine</c>'s Order, for <c>Order.Lines</c>).
+    /// </summary>
+    public static ModuleDocument Make(RecordModel model, string kind, IReadOnlyList<RecordModel>? models = null)
     {
         var form = kind == Form;
         var inputs = new List<PageComponent>();
         var y = 0;
-        // Each property but Id, lists and those hidden on forms (Form tab), then the relations' keys.
+        var kept = models is null ? [] : ModelMapper.KeptOn(new ModelDocument { Models = [.. models] }, model.Name).DistinctBy(k => k.Name).ToList();
+        // Each property but Id, lists and those hidden on forms (Form tab), then the relations' keys,
+        // then the keys other models keep on it.
         var fields = model.Properties.Where(p => p.Name != "Id" && !p.Array && p.Form?.Hidden != true)
             .Select(p => (p.Position, Field: p.Name, Label: p.Label, Type: InputOf(p), Property: (PropertyModel?)p))
             .Concat(model.Relations.Where(r => r.Kind == RelationKind.HasOne && ModelMapper.ForeignKeyOf(r) is not null)
                 .Select(r => (r.Position, Field: ModelMapper.ForeignKeyOf(r)!, Label: (string?)Words(r.Name), Type: "select", Property: (PropertyModel?)null)))
-            .Select((f, i) => (f, i)).OrderBy(x => x.f.Position ?? int.MaxValue).ThenBy(x => x.i).Select(x => x.f);
+            .Select((f, i) => (f, i)).OrderBy(x => x.f.Position ?? int.MaxValue).ThenBy(x => x.i).Select(x => x.f)
+            .Concat(kept.Select(k => ((int?)null, Field: k.Name, Label: (string?)Words(k.Model), Type: "select", Property: (PropertyModel?)null)));
         foreach (var (_, field, label, type, property) in fields)
         {
             var height = ComponentCatalog.Find(type)!.Height;
@@ -220,7 +227,7 @@ public static class ModelForms
                 }
                 continue;
             }
-            var fresh = Make(model, made.Kind);
+            var fresh = Make(model, made.Kind, after);
             if (fresh.Name != module.Name)
             {
                 // The model was renamed: so are its forms, on the pages too (unless the name's taken).
@@ -243,7 +250,7 @@ public static class ModelForms
                 var name = NameOf(model.Name, kind);
                 if (modules.Any(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase) || (m.Generated?.Model == model.Name && m.Generated.Kind == kind)))
                     continue;
-                Write(Make(model, kind));
+                Write(Make(model, kind, after));
                 done.Add($"made {name}");
             }
         return done;

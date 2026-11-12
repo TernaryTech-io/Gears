@@ -172,4 +172,16 @@ public sealed class ModelFormsTests : IDisposable
         Assert.Equal("2026-01-01", body["Starts"].Props["min"]!.GetValue<string>());
         Assert.Empty(ModuleRules.Validate(form));
     }
+    [Fact]
+    public void A_form_picks_the_record_a_single_sided_has_many_lists_it_in()
+    {
+        RecordModel order = new() { Name = "Order", Relations = [new() { Name = "Lines", Kind = RelationKind.HasMany, Target = "OrderLine" }] };
+        RecordModel line = new() { Name = "OrderLine", Properties = [new() { Name = "Item", Type = PropertyType.String, Nullable = true }] };
+
+        var body = ModelForms.Make(line, ModelForms.Form, [order, line]).Components.Single().Slots["body"];
+
+        Assert.Equal(["itemInput:textInput:Item", "orderInput:select:OrderId:Order"], body.Select(c => $"{c.Name}:{c.Type}:{c.Props["field"]}" + (c.Type == "select" ? $":{c.Props["label"]}" : "")));
+        // Without the project's models, only its own fields.
+        Assert.Single(ModelForms.Make(line, ModelForms.Form).Components.Single().Slots["body"]);
+    }
 }

@@ -474,4 +474,91 @@ public class ModelMapperTests
         // C's least is above its most, D's isn't a date, and G is text.
         Assert.Equal(3, issues.Count(i => i == "minimum"));
     }
+
+    /// <summary>Order.Lines with no OrderLine.Order: the lines hold the order's key.</summary>
+    private static ModelDocument OneSidedLines() => new()
+    {
+        Interface = "IOnlineShop",
+        Models =
+        [
+            new RecordModel
+            {
+                Name = "Order",
+                Properties = [new() { Name = "Placed", Type = PropertyType.DateTime }],
+                Relations = [new() { Name = "Lines", Kind = RelationKind.HasMany, Target = "OrderLine" }]
+            },
+            new RecordModel { Name = "OrderLine", Properties = [new() { Name = "Quantity", Type = PropertyType.Int }] }
+        ]
+    };
+
+    [Fact]
+    public void Single_sided_has_many_keeps_a_key_property_on_its_target()
+    {
+        var document = OneSidedLines();
+        Assert.Empty(ModelMapper.Validate(document, DataSourceProvider.PgSql));
+        var key = Assert.Single(ModelMapper.ForeignKeysOf(document, document.Models[1]));
+        Assert.Equal(("OrderId", "Order", "Order", true), (key.Name, key.Target, key.Model, key.Kept));
+        Assert.Empty(ModelMapper.ForeignKeysOf(document, document.Models[0]));
+
+        var spec = Merge(document);
+        var line = spec.Classes.Single(c => c.Name == "OrderLine");
+        var orderId = Assert.Single(line.Properties, p => p.Name == "OrderId");
+        Assert.Equal((nameof(Key), true), (orderId.Type.Name, orderId.Type.Nullable));
+        Assert.True(spec.Validate().Success, spec.Validate().ToString());
+
+        // The key isn't one of the model's properties, and saving again doesn't add a second.
+        var read = ModelMapper.Read(spec);
+        Assert.DoesNotContain(read.Models.Single(m => m.Name == "OrderLine").Properties, p => p.Name == "OrderId");
+        var again = Merge(read, spec);
+        Assert.Single(again.Classes.Single(c => c.Name == "OrderLine").Properties, p => p.Name == "OrderId");
+
+        // Pairing the relation (OrderLine.Order) gives the line its has-one's OrderId instead; dropping it, none.
+        var paired = ModelMapper.Read(again);
+        paired.Models.Single(m => m.Name == "Order").Relations[0].InverseProperty = "Order";
+        paired.Models.Single(m => m.Name == "Order").Relations[0].InverseRelation = null;
+        paired.Models.Single(m => m.Name == "OrderLine").Relations.Add(new() { Name = "Order", Kind = RelationKind.HasOne, Target = "Order", InverseProperty = "Lines" });
+        Assert.Empty(ModelMapper.Validate(paired, DataSourceProvider.PgSql));
+        var pairedSpec = Merge(paired, again);
+        Assert.Single(pairedSpec.Classes.Single(c => c.Name == "OrderLine").Properties, p => p.Name == "OrderId");
+        var dropped = ModelMapper.Read(again);
+        dropped.Models.Single(m => m.Name == "Order").Relations.Clear();
+        Assert.DoesNotContain(Merge(dropped, again).Classes.Single(c => c.Name == "OrderLine").Properties, p => p.Name == "OrderId");
+    }
+
+    [Fact]
+    public void Single_sided_has_many_key_compiles()
+    {
+        _ = typeof(Ternary.Data.PgSql.PgSqlDataSourceFactory).Assembly;
+        _ = typeof(Microsoft.EntityFrameworkCore.DbContext).Assembly;
+        _ = typeof(Microsoft.Extensions.Logging.ILogger).Assembly;
+        _ = typeof(System.ComponentModel.DataAnnotations.RequiredAttribute).Assembly;
+
+        var result = CodeCompiler.Compile(Merge(OneSidedLines()));
+
+        Assert.True(result.Success, result.ToString());
+    }
+
+    [Fact]
+    public void Single_sided_has_many_key_name_must_be_free()
+    {
+        // A property of that name on the target.
+        var named = OneSidedLines();
+        named.Models[1].Properties.Add(new() { Name = "OrderId", Type = PropertyType.String, Nullable = true });
+        Assert.Contains(ModelMapper.Validate(named, DataSourceProvider.PgSql), i => i.Path == "models[0].relations[0].target" && i.Message.Contains("OrderLine.OrderId"));
+
+        // A second one from the same model.
+        var twice = OneSidedLines();
+        twice.Models[0].Relations.Add(new() { Name = "Returns", Kind = RelationKind.HasMany, Target = "OrderLine" });
+        Assert.Contains(ModelMapper.Validate(twice, DataSourceProvider.PgSql), i => i.Path == "models[0].relations[1].inverseProperty" && i.Message.Contains("Returns"));
+
+        // A has-one back to the owner that isn't paired with it.
+        var unpaired = OneSidedLines();
+        unpaired.Models[1].Relations.Add(new() { Name = "Order", Kind = RelationKind.HasOne, Target = "Order" });
+        Assert.Contains(ModelMapper.Validate(unpaired, DataSourceProvider.PgSql), i => i.Message.Contains("Make it the other side of Order.Lines"));
+
+        // A has many to a dataset, or a many-to-many, keeps no key.
+        var toMany = OneSidedLines();
+        toMany.Models[0].Relations[0].InverseRelation = InverseKind.ToMany;
+        Assert.Empty(ModelMapper.ForeignKeysOf(toMany, toMany.Models[1]));
+    }
 }

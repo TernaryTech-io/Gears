@@ -159,6 +159,9 @@ public static partial class ModelImport
             foreach (var (field, nested) in shape.Nested)
                 if (!nested.Many && IdentifierName(field) is { } relation)
                     taken.Add($"{relation}Id");
+            // So is the key a list it's nested in keeps on it (OrderId, for an order's lines).
+            foreach (var owner in shapes.Where(s => s.Nested.Values.Any(n => n.Many && n.Target == shape.Name)))
+                taken.Add(ModelMapper.KeptKeyOf(owner.Name));
             for (var i = 0; i < shape.Fields.Count; i++)
             {
                 var field = shape.Fields[i];

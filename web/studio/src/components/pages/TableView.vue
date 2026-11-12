@@ -18,6 +18,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { EnvironmentSlug, FieldType, JsonValue, PageComponent, PageDataChoices, PageDataResult, RuntimeModel } from '../../api'
 import { api, errorText } from '../../api'
 import CellEditor from './CellEditor.vue'
+import { filesIn } from '../../files'
 import { editFields, useTableEdits } from './tableEdits'
 import { alignOf, cellView, formatOf } from './cellFormat'
 import TableCell from './TableCell.vue'
@@ -176,7 +177,8 @@ const total = computed(() => result.value?.total ?? rows.value.length)
 // ---- Editing (the Editable table) ----
 const runtimeModel = computed(() => (binding.value.model ? props.models?.find(m => m.name === binding.value.model) ?? null : null))
 const fieldTypes = computed(() => Object.fromEntries(allColumns.value.map(c => [c.field, c.type])))
-const editable = computed(() => editFields(runtimeModel.value, fieldTypes.value))
+// A File property isn't edited in a cell: its file is chosen in a form's File input.
+const editable = computed(() => new Map([...editFields(runtimeModel.value, fieldTypes.value)].filter(([, f]) => !f.property?.file)))
 /** Why this table's rows can't be changed now; null when they can (or it isn't an Editable table). */
 const readOnlyReason = computed(() => {
   if (!editing.value || props.preview || !isBound(binding.value)) return null
@@ -192,7 +194,12 @@ const original = (key: string) => loadedRows.get(key) ?? (() => {
   const row = rows.value.find(r => r.__key === key)
   return row ? plain(row) : null
 })()
-const changes = useTableEdits(editable, original)
+// Deleted rows' files go too (File Storage keeps them, hidden, until a Builder purges them).
+const changes = useTableEdits(editable, original, deletedRows => {
+  for (const row of deletedRows)
+    for (const id of filesIn(row, runtimeModel.value))
+      void api.deleteFile(props.projectId, props.environment, id).catch(() => undefined)
+})
 function setCell(key: string, field: string, value: unknown) {
   if (!changes.isNew(key) && !loadedRows.has(key)) {
     const row = original(key)

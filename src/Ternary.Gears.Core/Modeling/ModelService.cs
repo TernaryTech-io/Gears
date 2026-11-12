@@ -200,9 +200,9 @@ public sealed class ModelService(
                 var refreshed = workspace.RefreshInfrastructure(project);
                 if (refreshed)
                     context.Log("Updated the Gears files (GearsDb.cs, GearsHost.cs, the vault, .gitattributes) to the current template.");
-                if (workspace.UpdatePackages(project) is { } version)
+                if (workspace.UpdatePackages(project) is { } packages)
                 {
-                    context.Log($"Updated Ternary.Data to {version}.");
+                    context.Log(packages);
                     refreshed = true;
                 }
                 if (!await BuildAsync(project, context))
@@ -281,8 +281,8 @@ public sealed class ModelService(
             {
                 context.Log("  Updated the Gears files (GearsDb.cs, GearsHost.cs, the vault, .gitattributes) to the current template.");
                 // They're written against the current Ternary.Data, so its packages move with them.
-                if (workspace.UpdatePackages(project) is { } version)
-                    context.Log($"  Updated Ternary.Data to {version}.");
+                if (workspace.UpdatePackages(project) is { } packages)
+                    context.Log($"  {packages}");
             }
             if (!await BuildAsync(project, context))
                 return await FailAsync(project, context, null, resetTo);

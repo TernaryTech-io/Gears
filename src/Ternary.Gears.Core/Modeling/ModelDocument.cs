@@ -470,6 +470,21 @@ public enum InverseKind
 }
 
 /// <summary>
+/// A key a model's records hold (<see cref="ModelMapper.ForeignKeysOf"/>): a has-one's on its own
+/// model (<c>Order.CustomerId</c>), or the one a single-sided has many keeps on its target
+/// (<c>OrderLine.OrderId</c>, for <c>Order.Lines</c>).
+/// </summary>
+/// <param name="Name">The key property.</param>
+/// <param name="Target">The model (or dataset) it points to.</param>
+/// <param name="Model">The model the relation is on.</param>
+/// <param name="Relation">The relation.</param>
+public sealed record RecordKey(string Name, string Target, string Model, RelationModel Relation)
+{
+    /// <summary>Whether a single-sided has many on <see cref="Model"/> keeps it (rather than a has-one).</summary>
+    public bool Kept => Relation.Kind == RelationKind.HasMany;
+}
+
+/// <summary>
 /// How forms show and check a property, beyond what the spec holds. Kept in
 /// <c>.gears/model-forms.json</c> by model and property (<see cref="ModelFormSettings"/>).
 /// </summary>

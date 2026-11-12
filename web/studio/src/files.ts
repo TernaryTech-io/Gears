@@ -1,5 +1,5 @@
 // Helpers for File Storage: sizes and MIME types as people read them.
-import type { FileValue } from './api'
+import type { FileValue, RuntimeModel } from './api'
 
 /** A size in bytes, as B, KB, MB or GB. */
 export function fileSize(bytes: number): string {
@@ -86,4 +86,23 @@ export function fileValueOf(value: unknown): FileValue | null {
 
 function asFileValue(o: Record<string, unknown>): FileValue | null {
   return typeof o.id === 'string' && o.id ? { id: o.id, name: String(o.name ?? o.id), size: Number(o.size) || 0, type: String(o.type ?? '') } : null
+}
+
+/** The ids of the stored files a record's File fields hold (its fields matched by name, in any case). */
+export function filesIn(record: Record<string, unknown> | null | undefined, model: RuntimeModel | null | undefined): Set<string> {
+  const found = new Set<string>()
+  if (!record || !model) return found
+  const keys = Object.keys(record)
+  for (const p of model.properties) {
+    if (!p.file || p.array) continue
+    const key = keys.find(k => k.toLowerCase() === p.name.toLowerCase())
+    const file = key === undefined ? null : fileValueOf(record[key])
+    if (file) found.add(file.id)
+  }
+  return found
+}
+
+/** What's in `before` and not in `after`: the files a save let go of. */
+export function letGo(before: Set<string>, after: Set<string>): string[] {
+  return [...before].filter(id => !after.has(id))
 }
