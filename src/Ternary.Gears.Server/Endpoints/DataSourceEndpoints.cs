@@ -82,9 +82,14 @@ internal static class DataSourceEndpoints
         loads.MapGet("", (string id, string kind, ProjectService projects, DataSourceLoads loaded, HttpContext context) =>
             Results.Ok(loaded.List(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind))));
 
-        loads.MapPost("", async (string id, string kind, DataSourceLoadRequest request, ProjectService projects, DataSourceLoads loaded,
+        // A builder's load reads with the saved Converters; the request's models (perhaps a draft) say which each property uses.
+        loads.MapPost("", async (string id, string kind, DataSourceLoadRequest request, ProjectService projects, DataSourceLoads loaded, ProjectWorkspace workspace,
             HttpContext context, CancellationToken token) =>
-            Results.Ok(await loaded.LoadAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), Kind(kind), request, token)));
+        {
+            var project = Access(projects, context, id, ProjectRole.Builder).Project;
+            var converters = workspace.Exists(project) ? Converters.ConverterSettings.Read(workspace.Root(project)) : null;
+            return Results.Ok(await loaded.LoadAsync(project, context.CurrentUser(), Kind(kind), request, converters, token));
+        });
 
         loads.MapGet("/{source}/rows", (string id, string kind, string source, string? model, int? skip, int? take, ProjectService projects,
             DataSourceLoads loaded, HttpContext context) =>

@@ -95,7 +95,7 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
         var source = table.Sources.FirstOrDefault(s => s.Name == model.Source)
             ?? throw NotFound(model.Model);
         var result = await loads.QueryForPagesAsync(project, environment, source,
-            new QueryModel { Source = model.Model, Filter = filter, Sort = [.. sort ?? []], Skip = skip, Take = take }, token);
+            new QueryModel { Source = model.Model, Filter = filter, Sort = [.. sort ?? []], Skip = skip, Take = take }, table.Converters, token);
         var keys = result.Columns.Select(c => Names.ConvertName(c.Name)).ToList();
         return new ApiRecordPage([.. result.Rows.Select(row =>
         {
@@ -130,14 +130,19 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
             sources);
         var bytes = await workspace.ReadBytesAtAsync(project, commit, ApiSettings.Path, token);
         var settings = ApiSettings.Parse(bytes is null ? null : System.Text.Encoding.UTF8.GetString(bytes));
-        var table = new Table(commit, document, sources, ApiSettings.Endpoints(document, settings));
+        var converters = Converters.ConverterSettings.Parse(await workspace.ReadBytesAtAsync(project, commit, Converters.ConverterSettings.Path, token));
+        var table = new Table(commit, document, sources, ApiSettings.Endpoints(document, settings), converters);
         _tables[(project.Id, environment)] = table;
         return table;
     }
 
     /// <summary>The models at a commit, by the names routes use.</summary>
-    private sealed class Table(string commit, ModelDocument document, IReadOnlyList<DataSourceOptions> sources, IReadOnlyList<ApiEndpoint> endpoints)
+    private sealed class Table(string commit, ModelDocument document, IReadOnlyList<DataSourceOptions> sources, IReadOnlyList<ApiEndpoint> endpoints,
+        Converters.ConvertersFile converters)
     {
+        /// <summary>The Converters at the commit, with the properties' uses: external models' values go through them.</summary>
+        public Converters.ConvertersFile Converters { get; } = converters;
+
         private readonly Dictionary<string, ApiEndpoint> _models = endpoints.GroupBy(e => Normal(e.Model)).ToDictionary(g => g.Key, g => g.First());
 
         public string Commit { get; } = commit;

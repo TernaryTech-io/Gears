@@ -32,6 +32,8 @@ const workbook = computed(() => props.source.kind === 'Xlsx')
 const shownName = ref('')
 const model = computed(() => props.models.find(m => m.name === shownName.value) ?? props.models[0] ?? null)
 const load = computed(() => props.loads.find(l => l.model === model.value?.name))
+/** The properties read through Converters, with them in the order tried. */
+const converted = computed(() => (load.value?.properties ?? []).filter(p => p.converters?.length))
 const modelTabs = computed<TabItem[]>(() => props.models.map(m => ({
   value: m.name, label: m.sheet ? `${m.name} · ${m.sheet}` : m.name,
   badge: props.loads.find(l => l.model === m.name)?.rows.toLocaleString()
@@ -181,10 +183,15 @@ function duration(ms: number) {
           <TDataGridItem label="Values that didn't convert" :value="load.problemCount.toLocaleString()" />
         </TDataGrid>
 
+        <div v-if="converted.length" class="small text-secondary">
+          Read with Converters:
+          <span v-for="(p, i) in converted" :key="p.name">{{ i ? '; ' : '' }}<strong>{{ p.name }}</strong> ({{ p.converters!.join(', then ') }})</span>.
+        </div>
+
         <div v-if="load.problemCount">
           <TSeparator label="Values that didn't convert" />
           <p class="small text-secondary">
-            They're left empty. Change the property's type in Models, or the file, then reload.
+            They're left empty. Change the property's type or its Converters in Models, or the file, then reload.
             <template v-if="load.problemCount > load.problems.length">The first {{ load.problems.length.toLocaleString() }} are listed.</template>
           </p>
           <div class="table-responsive border rounded" style="max-height: 20rem">

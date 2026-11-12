@@ -116,6 +116,10 @@ public static class ConverterSettings
     /// <exception cref="GearsException">It isn't valid JSON (<see cref="GearsError.Validation"/>).</exception>
     public static ConvertersFile Parse(string? json) => AppBuilderRules.Parse<ConvertersFile>(json, Path);
 
+    /// <summary>The file's bytes at a commit; none when it's missing there.</summary>
+    /// <exception cref="GearsException">It isn't valid JSON (<see cref="GearsError.Validation"/>).</exception>
+    public static ConvertersFile Parse(byte[]? bytes) => Parse(bytes is null ? null : System.Text.Encoding.UTF8.GetString(bytes));
+
     /// <summary>The file in a working copy.</summary>
     public static ConvertersFile Read(string root)
     {

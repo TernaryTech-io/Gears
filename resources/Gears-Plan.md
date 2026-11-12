@@ -4616,6 +4616,48 @@ The two paths:
    - An integration test: a CSV with European numbers and odd dates, read through the API's
      external routes.
 
+   **Built 2026-11-12.**
+   - **`DataSourceLoads`:**
+     - Each property's chain is built once per read: its Converters for the source being read,
+       then those for any source (`ConverterUses.Chain`).
+     - Converters that are gone, or don't give the property's type, are skipped.
+     - A property with no Converters is read as before, with the plain provider.
+     - A builder's load takes the draft's Converters (`PropertyModel.Conversions`) with the saved
+       definitions. Pages and the API's external routes take the uses and definitions at the
+       environment's commit.
+   - **Reading a value:**
+     - The Converters are tried in turn on the CSV text, or on a workbook's typed cell, which a
+       Converter takes as it is when it's already the output's type.
+     - The first that succeeds wins.
+     - An empty cell is empty, as before.
+     - A Converter that leaves the value empty makes it empty: a required property reports it.
+   - **Failed values** are left empty and listed like other problems:
+     - "EU Money couldn't read it: …" for one Converter;
+     - "None of its Converters could read it. ISO stamp: … Delivery stamp: …" for several.
+   - **Read again when the Converters change.** Pages' shared loads include, in what they were
+     read from, each property's chain and the definitions it uses. Saving a used Converter, or a
+     property's Converters, reads the file again on the next query. A builder's own load is read
+     again when they reload it, as with a changed model.
+   - **The load's properties** list the Converters each went through
+     (`DataSourceLoadProperty.Converters`). The Studio's load card shows "Read with Converters: …".
+   - **Callers:**
+     - `PageDataService` reads `.gears/converters.json` like the data sources (the working copy in
+       Development, else at the applied commit).
+     - `ApiAccess` reads it at the commit into its cached table.
+     - The load endpoint reads the working copy.
+   - **Test:** `ConverterLoadTests`, with one CSV:
+     - `1.234,50 €`, `-12,5` and `n/a`;
+     - "Delivered 31.12.2026 23:59 sharp", an ISO stamp, and "soon".
+
+     The test checks:
+     - read plainly, the values don't convert;
+     - a builder's load with the draft's Converters: the source's ISO stamp tried first, and the
+       problems' messages;
+     - the API's external route after saving them with the model;
+     - after a Converter changes, the same route reads the file again.
+
+     The data source, page data and API access integration tests still pass.
+
 ##### Not yet
 
 - **Migrating into the Project Database.** It's the main use, but it comes with the import and

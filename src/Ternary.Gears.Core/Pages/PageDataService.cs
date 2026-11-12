@@ -250,7 +250,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         {
             var options = (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source)
                 ?? throw new GearsException(GearsError.NotFound, $"There's no External Data Source {source} in {environment}.");
-            result = await loads.QueryForPagesAsync(project, environment, options, query, token);
+            result = await loads.QueryForPagesAsync(project, environment, options, query, await ConvertersAsync(project, environment, token), token);
         }
         var related = source is null && request.Related is { Count: > 0 } asked
             ? await RelatedAsync(project, environment, query.Source, result, asked, token)
@@ -650,6 +650,16 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         {
             return null;
         }
+    }
+
+    /// <summary>The Converters and their uses as the environment has them, like <see cref="DataSourcesAsync"/>.</summary>
+    private async Task<Converters.ConvertersFile> ConvertersAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
+    {
+        if (environment.IsDevelopment)
+            return Converters.ConverterSettings.Read(workspace.Root(project));
+        return environments.Info(project, environment).AppliedCommit is { } commit
+            ? Converters.ConverterSettings.Parse(await workspace.ReadBytesAtAsync(project, commit, Converters.ConverterSettings.Path, token))
+            : new Converters.ConvertersFile();
     }
 
     private async Task<IReadOnlyList<DataSourceOptions>> DataSourcesAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)

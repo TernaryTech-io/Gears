@@ -5,6 +5,7 @@ using Ternary.Data;
 using Ternary.Data.Conversion.Providers;
 using Ternary.Data.Query;
 using Ternary.Data.Spreadsheet;
+using Ternary.Gears.Converters;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Querying;
 using Ternary.Gears.Records;
@@ -18,7 +19,8 @@ namespace Ternary.Gears.Workspaces;
 public sealed record DataSourceLoadRequest(DataSourceModel Source, IReadOnlyList<RecordModel> Models, int? Take);
 
 /// <summary>A property as a load read it.</summary>
-public sealed record DataSourceLoadProperty(string Name, PropertyType Type, int Column, bool Required);
+/// <param name="Converters">The Converters its values went through, in the order they were tried; none for the plain reading.</param>
+public sealed record DataSourceLoadProperty(string Name, PropertyType Type, int Column, bool Required, IReadOnlyList<string>? Converters = null);
 
 /// <summary>A value that didn't convert to its property's type.</summary>
 /// <param name="Line">The file's line, or the sheet's row (1-based).</param>
@@ -99,8 +101,9 @@ public sealed class DataSourceLoads(DataSourceFiles files)
     /// load: it's left empty and listed.
     /// </summary>
     /// <exception cref="GearsException">There's no file, the request doesn't fit, or the file can't be read with these settings.</exception>
+    /// <param name="converters">The project's Converters, for the properties that use them (<see cref="PropertyModel.Conversions"/>).</param>
     public async Task<IReadOnlyList<DataSourceLoadInfo>> LoadAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, DataSourceLoadRequest request,
-        CancellationToken token = default)
+        ConvertersFile? converters = null, CancellationToken token = default)
     {
         var source = request.Source ?? throw new GearsException(GearsError.Validation, "Say which data source to load.");
         if (request.Take is <= 0)
@@ -110,7 +113,7 @@ public sealed class DataSourceLoads(DataSourceFiles files)
             throw new GearsException(GearsError.Validation, $"{source.Name} has no model to read its file with.");
         if (source.Kind == DataSourceKind.Csv && models.Count > 1)
             throw new GearsException(GearsError.Validation, $"{source.Name} holds one record type, so it has one model.");
-        var reads = models.Select(m => new ModelRead(m.Name, source.Kind == DataSourceKind.Xlsx ? Sheet(m) : null, Properties(source.Name, m))).ToList();
+        var reads = models.Select(m => Read(source.Name, source.Kind, m, converters)).ToList();
         if (files.Find(project, slug, source.Name) is not { } file)
             throw new GearsException(GearsError.Validation, $"{source.Name} has no file in this environment; upload one first.");
 
@@ -132,12 +135,13 @@ public sealed class DataSourceLoads(DataSourceFiles files)
     /// <summary>
     /// Runs a page's query on the environment's shared load of <paramref name="source"/> (as it is
     /// at the environment's commit), in memory: at most <see cref="QueryRunner.MaxRows"/> rows. The
-    /// first query reads every row of the file; later ones reuse it until the file or the data
-    /// source changes.
+    /// first query reads every row of the file; later ones reuse it until the file, the data
+    /// source, or the Converters its properties use change.
     /// </summary>
+    /// <param name="converters">The project's Converters at the same commit as <paramref name="source"/>, with the properties' uses.</param>
     /// <exception cref="GearsException">There's no file, the data source can't read it, or the query doesn't fit the model.</exception>
     public async Task<QueryResult> QueryForPagesAsync(GearsProject project, EnvironmentSlug slug, DataSourceOptions source, QueryModel query,
-        CancellationToken token = default)
+        ConvertersFile? converters = null, CancellationToken token = default)
     {
         IReadOnlyList<RecordModel> models = source.Models is { Count: > 0 } many ? many : source.Model is { } one ? [one] : [];
         if (models.Count == 0)
@@ -146,7 +150,13 @@ public sealed class DataSourceLoads(DataSourceFiles files)
             throw new GearsException(GearsError.Validation, $"{source.Name} has no file in {slug} yet. Upload one on its External Data Sources page.");
 
         var key = new LoadKey(project.Id.ToString(), PagesUser, slug.Value, source.Name);
-        var signature = $"{file.Id}|{file.UploadedAt:O}|{file.FileName}|{System.Text.Json.JsonSerializer.Serialize(source, SignatureJson)}";
+        var reads = models.Select(m => Read(source.Name, source.Kind, m, converters)).ToList();
+        // The Converters each property reads with, as they're set: a change to one means reading again.
+        var used = reads.SelectMany(r => r.Chains.SelectMany(c => c ?? []).Select(runner => runner.Definition))
+            .DistinctBy(d => d.Name).OrderBy(d => d.Name, StringComparer.Ordinal).ToList();
+        var signature = $"{file.Id}|{file.UploadedAt:O}|{file.FileName}|{System.Text.Json.JsonSerializer.Serialize(source, SignatureJson)}"
+            + $"|{System.Text.Json.JsonSerializer.Serialize(reads.Select(r => r.Properties.Select(p => p.Converters)), SignatureJson)}"
+            + $"|{System.Text.Json.JsonSerializer.Serialize(used, SignatureJson)}";
         if (!loads.ContainsKey(key) || pageSignatures.GetValueOrDefault(key) != signature)
         {
             var gate = locks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
@@ -156,7 +166,6 @@ public sealed class DataSourceLoads(DataSourceFiles files)
                 if (!loads.ContainsKey(key) || pageSignatures.GetValueOrDefault(key) != signature)
                 {
                     var model = new DataSourceModel { Name = source.Name, Kind = source.Kind, Csv = source.Csv, Xlsx = source.Xlsx, FileName = source.FileName };
-                    var reads = models.Select(m => new ModelRead(m.Name, source.Kind == DataSourceKind.Xlsx ? Sheet(m) : null, Properties(source.Name, m))).ToList();
                     loads[key] = await ReadAsync(project, slug, file, model, reads, null, token);
                     pageSignatures[key] = signature;
                 }
@@ -260,6 +269,42 @@ public sealed class DataSourceLoads(DataSourceFiles files)
     private static string Sheet(RecordModel model)
         => model.Sheet?.Trim() is { Length: > 0 } sheet ? sheet : throw new GearsException(GearsError.Validation, $"{model.Name} doesn't say which sheet it reads.");
 
+    /// <summary>
+    /// What reading <paramref name="model"/> takes: its sheet, its properties, and each property's
+    /// chain of Converters for values from <paramref name="source"/> (<see cref="ConverterUses.Chain"/>).
+    /// A property's own <see cref="PropertyModel.Conversions"/> (a builder's draft) win over the
+    /// saved uses. Converters that are gone or don't give the property's type are skipped.
+    /// </summary>
+    private static ModelRead Read(string source, DataSourceKind kind, RecordModel model, ConvertersFile? converters)
+    {
+        var properties = Properties(source, model);
+        var byName = (converters?.Converters ?? []).ToDictionary(c => c.Name, StringComparer.Ordinal);
+        Dictionary<string, ConverterRunner> runners = new(StringComparer.Ordinal);
+        var chains = new ConverterRunner[]?[properties.Count];
+        for (var i = 0; i < properties.Count; i++)
+        {
+            var property = model.Properties[i];
+            var conversions = property.Conversions
+                ?? converters?.Uses.FirstOrDefault(u => u.Model == model.Name && u.Property == property.Name)?.Converters;
+            if (conversions is not { Count: > 0 })
+                continue;
+            List<ConverterRunner> chain = [];
+            foreach (var conversion in ConverterUses.Chain(conversions, source))
+            {
+                if (byName.GetValueOrDefault(conversion.Converter) is not { } definition || definition.Output != property.Type || chain.Any(r => r.Definition.Name == definition.Name))
+                    continue;
+                if (!runners.TryGetValue(definition.Name, out var runner))
+                    runners[definition.Name] = runner = new ConverterRunner(definition);
+                chain.Add(runner);
+            }
+            if (chain.Count == 0)
+                continue;
+            chains[i] = [.. chain];
+            properties[i] = properties[i] with { Converters = [.. chain.Select(r => r.Definition.Name)] };
+        }
+        return new ModelRead(model.Name, kind == DataSourceKind.Xlsx ? Sheet(model) : null, properties, chains);
+    }
+
     private static List<DataSourceLoadProperty> Properties(string source, RecordModel? model)
     {
         if (model is null || model.Properties.Count == 0)
@@ -276,8 +321,27 @@ public sealed class DataSourceLoads(DataSourceFiles files)
         return properties;
     }
 
-    /// <summary>A model to read: its name, its sheet (for a workbook), and its properties.</summary>
-    private sealed record ModelRead(string Model, string? Sheet, List<DataSourceLoadProperty> Properties);
+    /// <summary>A model to read: its name, its sheet (for a workbook), its properties, and each one's Converters (null: read plainly).</summary>
+    private sealed record ModelRead(string Model, string? Sheet, List<DataSourceLoadProperty> Properties, ConverterRunner[]?[] Chains);
+
+    /// <summary>
+    /// Runs a property's Converters on a value in turn: the first that reads it wins. When none
+    /// does, the problem says what each one found.
+    /// </summary>
+    private static (bool Success, object? Value, string? Problem) Convert(ConverterRunner[] chain, object value)
+    {
+        List<string> problems = [];
+        foreach (var runner in chain)
+        {
+            var result = runner.Run(value);
+            if (result.Success)
+                return (true, result.Value, null);
+            problems.Add(chain.Length == 1 ? result.Problem ?? "It couldn't be read." : $"{runner.Definition.Name}: {result.Problem}");
+        }
+        return (false, null, chain.Length == 1
+            ? $"{chain[0].Definition.Name} couldn't read it: {problems[0]}"
+            : $"None of its Converters could read it. {string.Join(" ", problems)}");
+    }
 
     private static ModelLoad ReadCsv(DataSourceFileInfo file, Stream content, CsvSettings settings, ModelRead read, int? take, CancellationToken token)
     {
@@ -311,7 +375,17 @@ public sealed class DataSourceLoads(DataSourceFiles files)
                             reading.Problem(property, text ?? string.Empty, "It's required, but empty.");
                         continue;
                     }
-                    if (types[i] == typeof(string))
+                    if (read.Chains[i] is { } chain)
+                    {
+                        var (success, value, problem) = Convert(chain, text);
+                        if (!success)
+                            reading.Problem(property, text, problem!);
+                        else if (value is not null)
+                            reading.Set(row, i, value);
+                        else if (property.Required)
+                            reading.Problem(property, text, "It's required, but its Converter left it empty.");
+                    }
+                    else if (types[i] == typeof(string))
                         reading.Set(row, i, text);
                     else if (provider.TryParse(text, types[i], out var value) && value is not null)
                         reading.Set(row, i, value);
@@ -375,6 +449,17 @@ public sealed class DataSourceLoads(DataSourceFiles files)
                     {
                         if (property.Required)
                             reading.Problem(property, string.Empty, "It's required, but empty.");
+                        continue;
+                    }
+                    if (read.Chains[i] is { } chain)
+                    {
+                        var (success, value, problem) = Convert(chain, raw);
+                        if (!success)
+                            reading.Problem(property, CellValueConverter.FormatText(raw), problem!);
+                        else if (value is not null)
+                            reading.Set(row, i, value);
+                        else if (property.Required)
+                            reading.Problem(property, CellValueConverter.FormatText(raw), "It's required, but its Converter left it empty.");
                         continue;
                     }
                     try

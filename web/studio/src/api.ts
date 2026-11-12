@@ -383,7 +383,8 @@ export const hasFileStatus = (file: StoredFile, flag: 'Attached' | 'Orphaned' | 
 
 /** An environment's file for a data source, in its Project Database file store; `id` is the file's there. */
 export interface DataSourceFile { source: string; fileName: string; size: number; uploadedAt: string; id: string }
-export interface DataSourceLoadProperty { name: string; type: PropertyType; column: number; required: boolean }
+/** A property as a load read it; `converters`: the Converters its values went through, in the order tried (none: read plainly). */
+export interface DataSourceLoadProperty { name: string; type: PropertyType; column: number; required: boolean; converters?: string[] | null }
 export interface DataSourceLoadProblem { line: number; column: number; property: string; value: string; message: string }
 /** A builder's own load of one of a data source's models (a workbook's sheet) into memory on the Gears server. */
 export interface DataSourceLoad {
