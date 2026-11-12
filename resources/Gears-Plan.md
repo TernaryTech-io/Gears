@@ -4566,6 +4566,48 @@ The two paths:
    - each tied to a data source, or to any;
    - reordering, and the chain's order explained (the source's first, then the rest);
    - the tab's "Coming later" text goes.
+
+   **Built 2026-11-12.**
+   - **Kept on the property.** `PropertyModel.Conversions` (a list of `PropertyConversion`: a
+     Converter by name, and a data source or none for any). The model document carries them, as
+     it carries form settings, so a model or property rename keeps them and removing the property
+     drops them. A model save writes them to `.gears/converters.json`'s `uses` (by model and
+     property), keeping its Converters; the Converters' save keeps the uses.
+   - **Checked when the model is saved** (`ConverterUses.Validate`), on
+     `models[i].properties[j].conversions[k]`:
+     - the Converter exists, and its output is the property's type exactly;
+     - no Converter twice for the same source;
+     - lists and files take none; at most 20 per property.
+
+     A changed set of Converters is a safe change ("Its Converters changed."), so it saves like a
+     form setting change: through the model's save and build.
+   - **Data sources.** A renamed External Data Source is followed. Converters tied to a data source
+     that's gone are dropped, since they could never be used.
+   - **Converters' renames and removals** (Schema › Converters):
+     - Each Converter is sent with the name it was read with (`originalName`, never saved), so a
+       rename moves its uses. The commit says "Converters: Renamed EU Money to Euro Money".
+     - Removing a used Converter asks first, then drops its uses.
+     - Changing a used Converter's output is refused on Gives: "It's used by Category.Name
+       (String): remove it there first, or keep its output."
+     - The editor says which properties use the Converter.
+   - **The chain** (`ConverterUses.Chain`): a source's own Converters, then those for any source,
+     each in their order. Step 4 runs it.
+   - **Studio:** `PropertyConversionsTab.vue`, the Conversions tab, now shown only for properties.
+     - Each row: the Converter (only those whose output fits), the source ("Any source" or an
+       External Data Source), up, down, remove.
+     - "Add a Converter" picks one not used yet, for any source first. With none left it's
+       disabled and says why. With no fitting Converter, it links to Schema › Converters.
+     - "Tried in this order" lists the chain for each source, then the rest.
+     - A save's issue on a Converter opens the property's Conversions tab.
+   - **Tests:** 7 in `ConverterUsesTests`.
+   - **Checked on the check server:**
+     - a bad save (a wrong type, a missing Converter);
+     - a good save, and the uses in the file and back on the model;
+     - a refused output change, and a rename there and back;
+     - the tab at desktop and phone width.
+
+     There's no External Data Source in the check project, so tying a Converter to a source is
+     covered by the unit tests only.
 4. **Converting External Data Source reads:**
    - `DataSourceLoads` runs each property's chain instead of the plain provider. The source is
      the External Data Source being read, so its own uses come first.

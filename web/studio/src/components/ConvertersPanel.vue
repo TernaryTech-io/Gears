@@ -10,7 +10,10 @@
 // shows each value's result or why it failed, and the steps it went through.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useToast, type SelectItem } from '@ternarytech-io/gears-ui'
-import { api, ApiError, errorText, type ConverterCasing, type ConverterDefinition, type ConverterIssue, type ConverterOptions, type ConverterTestResult, type PropertyType } from '../api'
+import {
+  api, ApiError, errorText,
+  type ConverterCasing, type ConverterDefinition, type ConverterIssue, type ConverterOptions, type ConverterTestResult, type ConverterUse, type PropertyType
+} from '../api'
 
 const props = defineProps<{ projectId: string; canEdit: boolean }>()
 const toast = useToast()
@@ -23,8 +26,15 @@ const saving = ref(false)
 const error = ref('')
 const issues = ref<ConverterIssue[]>([])
 const options = ref<ConverterOptions | null>(null)
+/** The properties that use the saved Converters (their Conversions tabs). */
+const uses = ref<ConverterUse[]>([])
 
-const copy = (list: ConverterDefinition[]) => list.map(c => JSON.parse(JSON.stringify(c)) as ConverterDefinition)
+/** Copies for editing, each with the name it was read with, so a rename keeps its properties' uses. */
+const copy = (list: ConverterDefinition[]) => list.map(c => ({ ...JSON.parse(JSON.stringify(c)), originalName: c.name }) as ConverterDefinition)
+/** The properties using a Converter, by its saved name: "Order.Total". */
+const usedBy = (c: ConverterDefinition) => c.originalName
+  ? uses.value.filter(u => u.converters.some(x => x.converter === c.originalName)).map(u => `${u.model}.${u.property}`)
+  : []
 
 async function load() {
   loading.value = true
@@ -33,6 +43,7 @@ async function load() {
     const [state, choices] = await Promise.all([api.converters(props.projectId), options.value ? Promise.resolve(options.value) : api.converterOptions()])
     options.value = choices
     loaded.value = state.converters
+    uses.value = state.uses ?? []
     rows.value = copy(state.converters)
     selected.value = rows.value.length ? 0 : null
     issues.value = []
@@ -44,7 +55,7 @@ async function load() {
 }
 watch(() => props.projectId, load, { immediate: true })
 
-const dirty = computed(() => JSON.stringify(rows.value) !== JSON.stringify(loaded.value))
+const dirty = computed(() => JSON.stringify(rows.value) !== JSON.stringify(copy(loaded.value)))
 const converter = computed(() => (selected.value === null ? null : rows.value[selected.value] ?? null))
 const path = computed(() => `converters[${selected.value}]`)
 /** What's wrong with a setting of the selected Converter (the server's, after a save). */
@@ -57,6 +68,7 @@ async function save() {
   try {
     const state = await api.saveConverters(props.projectId, rows.value)
     loaded.value = state.converters
+    uses.value = state.uses ?? []
     rows.value = copy(state.converters)
     if (selected.value !== null && selected.value >= rows.value.length) selected.value = rows.value.length ? rows.value.length - 1 : null
     issues.value = []
@@ -89,6 +101,8 @@ function add() {
   selected.value = rows.value.length - 1
 }
 function remove(index: number) {
+  const used = usedBy(rows.value[index]!)
+  if (used.length && !confirm(`${rows.value[index]!.name} is used by ${used.join(', ')}. Saving removes it there too.`)) return
   rows.value.splice(index, 1)
   issues.value = []
   selected.value = rows.value.length ? Math.min(index, rows.value.length - 1) : null
@@ -282,6 +296,10 @@ function summary(c: ConverterDefinition) {
               <TTextarea :model-value="converter.description ?? ''" :rows="2" autoresize :disabled="!canEdit" placeholder="What it's for"
                 @update:model-value="v => converter!.description = blank(v)" />
             </TFormField>
+            <div class="small text-secondary">
+              <template v-if="usedBy(converter).length">Used by {{ usedBy(converter).join(', ') }}.</template>
+              <template v-else>Not used yet: properties pick it on their Conversions tab, in Models.</template>
+            </div>
 
             <!-- 1. Prepare the value -->
             <h4 class="converters-title">1. Prepare the value</h4>

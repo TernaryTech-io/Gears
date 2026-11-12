@@ -32,6 +32,7 @@ import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type D
 import BuildLog from './BuildLog.vue'
 import DatasetEditor from './DatasetEditor.vue'
 import PropertyFormTab from './PropertyFormTab.vue'
+import PropertyConversionsTab from './PropertyConversionsTab.vue'
 import ModelImportDialog from './ModelImportDialog.vue'
 
 const props = withDefaults(defineProps<{ projectId: string; mode?: 'models' | 'datasets' }>(), { mode: 'models' })
@@ -624,6 +625,7 @@ function go(path: string) {
   if (!match) return
   const member: Member | null = match[2] ? { kind: match[2] === 'properties' ? 'property' : 'relation', index: Number(match[3]) } : null
   select(Number(match[1]), member)
+  if (member?.kind === 'property' && /\.conversions(\[|$)/.test(path)) inspectorTab.value = 'conversions'
 }
 
 // ---- Saving ----
@@ -699,11 +701,12 @@ function restoreStale() {
   restored.value = staleDraft.value.at
   staleDraft.value = null
 }
-// The Form tab is a property's (a relation is edited by its key's select).
+// The Form and Conversions tabs are a property's (a relation is edited by its key's select, and isn't converted).
 const inspectorTabs = computed<TabItem[]>(() => [
-  { label: 'Properties', value: 'properties' }, ...(property.value ? [{ label: 'Form', value: 'form' }] : []), { label: 'Conversions', value: 'conversions' }
+  { label: 'Properties', value: 'properties' },
+  ...(property.value ? [{ label: 'Form', value: 'form' }, { label: 'Conversions', value: 'conversions' }] : [])
 ])
-watch(property, p => { if (!p && inspectorTab.value === 'form') inspectorTab.value = 'properties' })
+watch(property, p => { if (!p && inspectorTab.value !== 'properties') inspectorTab.value = 'properties' })
 
 // The inspector is the same whether it's docked or slides over the page.
 const [DefineInspector, Inspector] = createReusableTemplate()
@@ -931,10 +934,10 @@ const slideoverOpen = computed({
       <!-- Form: what forms check, and how they show it. -->
       <PropertyFormTab v-else-if="inspectorTab === 'form' && property" :property="property" :can-edit="canEdit" :issue="p => issue(p)" :path="memberPath" />
 
-      <!-- Conversions -->
-      <div v-else class="p-3">
-        <p class="small text-secondary mb-0">Coming later: how incoming data is transformed before it's stored, such as trimming text, parsing dates in a given format, or mapping codes to values.</p>
-      </div>
+      <!-- Conversions: the property's Converters, in the order they're tried. -->
+      <PropertyConversionsTab v-else-if="property" :project-id="projectId" :property="property" :sources="externalSources" :can-edit="canEdit"
+        :issue="p => issue(p)" :path="memberPath" />
+
     </DefineInspector>
 
     <section v-if="model && mode === 'datasets'" class="card mb-0 datasets-panel">

@@ -352,6 +352,12 @@ public sealed class PropertyModel
     public PropertyForm? Form { get; set; }
 
     /// <summary>
+    /// The Converters that turn incoming values into its type, tried in turn (<c>.gears/converters.json</c>);
+    /// <see langword="null"/> for none. See Gears-Plan.md, "Converters".
+    /// </summary>
+    public List<PropertyConversion>? Conversions { get; set; }
+
+    /// <summary>
     /// Where it's listed among the model's properties and relations (the class's member order).
     /// <see langword="null"/>: after the others, in list order.
     /// </summary>
@@ -482,6 +488,19 @@ public sealed record RecordKey(string Name, string Target, string Model, Relatio
 {
     /// <summary>Whether a single-sided has many on <see cref="Model"/> keeps it (rather than a has-one).</summary>
     public bool Kept => Relation.Kind == RelationKind.HasMany;
+}
+
+/// <summary>
+/// One of a property's Converters: <see cref="Converter"/> (by name), for values from
+/// <see cref="Source"/> (an External Data Source, by name) or, without one, from any source.
+/// </summary>
+public sealed class PropertyConversion
+{
+    /// <summary>The Converter's name (Schema › Converters).</summary>
+    public string Converter { get; set; } = "";
+
+    /// <summary>The data source it's for; <see langword="null"/> for any.</summary>
+    public string? Source { get; set; }
 }
 
 /// <summary>

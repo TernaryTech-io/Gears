@@ -47,6 +47,7 @@ public sealed class ModelService(
                 workspace.ReadDataSources(project));
             document.Interface = BaseInterface(project);
             ModelFormSettings.Apply(document.Models, ModelFormSettings.Read(workspace.Root(project)));
+            Converters.ConverterUses.Apply(document.Models, Converters.ConverterSettings.Read(workspace.Root(project)).Uses);
             return new ProjectModel(document, project.Provider);
         }
     }
@@ -71,6 +72,7 @@ public sealed class ModelService(
     {
         licenses.EnsureWritable();
         document.Interface = BaseInterface(project);
+        Converters.ConverterUses.Remap(document);
         // An invalid document changes nothing, not even creating the repository.
         var issues = ModelMapper.Validate(document, project.Provider);
         if (issues.Count > 0)
@@ -91,9 +93,11 @@ public sealed class ModelService(
             var datasets = Datasets.Options(document);
             var sources = ExternalDataSources.Options(document);
             var formSettings = ModelFormSettings.Options(document);
+            var uses = Converters.ConverterUses.Options(document);
             if (result.Changes.Count == 0 && existed && CodeSpecJson.Serialize(spec!) == CodeSpecJson.Serialize(workspace.ReadSpec(project))
                 && Datasets.Same(datasets, workspace.ReadDatasets(project)) && ExternalDataSources.Same(sources, workspace.ReadDataSources(project))
-                && ModelFormSettings.Same(formSettings, ModelFormSettings.Read(workspace.Root(project))))
+                && ModelFormSettings.Same(formSettings, ModelFormSettings.Read(workspace.Root(project)))
+                && Converters.ConverterUses.Same(uses, Converters.ConverterSettings.Read(workspace.Root(project)).Uses))
             {
                 projectLock.Dispose();
                 return result;
@@ -103,7 +107,7 @@ public sealed class ModelService(
             // The values to write: worked out against the options the save replaces.
             var syncs = Datasets.Sync(existed ? workspace.ReadDatasets(project) : [], document);
             var run = queue.Start(project, user, "Save model", projectLock,
-                context => RunSaveAsync(project, user, spec!, title, result.Changes, context, datasets: datasets, syncs: syncs, sources: sources, formSettings: formSettings,
+                context => RunSaveAsync(project, user, spec!, title, result.Changes, context, datasets: datasets, syncs: syncs, sources: sources, formSettings: formSettings, uses: uses,
                     renames: document.Models.Where(m => m.OriginalName is { Length: > 0 } && m.OriginalName != m.Name).ToDictionary(m => m.Name, m => m.OriginalName!)));
             return result with { Run = run };
         }
@@ -232,6 +236,7 @@ public sealed class ModelService(
             throw new GearsException(GearsError.Conflict, "The model changed since you opened it (someone saved or pushed). Reload it, then make your change again.");
 
         document.Interface = BaseInterface(project);
+        Converters.ConverterUses.Remap(document);
         var issues = ModelMapper.Validate(document, project.Provider);
         if (issues.Count > 0)
             return (new SaveResult(issues, [], false), null);
@@ -244,6 +249,9 @@ public sealed class ModelService(
         changes.AddRange(Datasets.CompareOptions(exists ? workspace.ReadDatasets(project) : [], document));
         changes.AddRange(ExternalDataSources.CompareOptions(exists ? workspace.ReadDataSources(project) : [], document));
         changes.AddRange(ModelFormSettings.CompareOptions(exists ? ModelFormSettings.Read(workspace.Root(project)) : [], document));
+        var converters = exists ? Converters.ConverterSettings.Read(workspace.Root(project)) : new Converters.ConvertersFile();
+        changes.AddRange(Converters.ConverterUses.CompareOptions(converters.Uses, document));
+        issues.AddRange(Converters.ConverterUses.Validate(document, converters.Converters));
         var spec = ModelMapper.Merge(baseSpec, expanded, project.Provider);
         var validation = spec.Validate();
         if (!validation.Success)
@@ -260,7 +268,7 @@ public sealed class ModelService(
     private async Task<BuildOutcome> RunSaveAsync(GearsProject project, GearsUser user, CodeAssembly spec, string message, List<ModelChange> changes, BuildContext context,
         string origin = "studio", string resetTo = "HEAD",
         IReadOnlyList<DatasetOptions>? datasets = null, IReadOnlyList<DatasetSync>? syncs = null, IReadOnlyList<DataSourceOptions>? sources = null,
-        IReadOnlyDictionary<string, string>? renames = null, IReadOnlyList<ModelFormEntry>? formSettings = null)
+        IReadOnlyDictionary<string, string>? renames = null, IReadOnlyList<ModelFormEntry>? formSettings = null, IReadOnlyList<Converters.ConverterUse>? uses = null)
     {
         try
         {
@@ -275,6 +283,13 @@ public sealed class ModelService(
                 workspace.WriteDataSources(project, sources);
             if (formSettings is not null)
                 ModelFormSettings.Write(workspace.Root(project), formSettings);
+            if (uses is not null)
+            {
+                // The Converters stay as they are; only the properties' uses are the model's.
+                var file = Converters.ConverterSettings.Read(workspace.Root(project));
+                file.Uses = [.. uses];
+                Converters.ConverterSettings.Write(workspace.Root(project), file);
+            }
             var written = workspace.WriteCode(project, spec);
             context.Log($"  {written.Written.Count} written, {written.Deleted.Count} deleted, {written.Scaffolded.Count} new partial class files.");
             if (workspace.RefreshInfrastructure(project))

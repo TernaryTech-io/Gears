@@ -75,6 +75,8 @@ export interface PropertyModel {
   file?: boolean
   /** How forms show and check it (.gears/model-forms.json); null for the defaults. */
   form?: PropertyForm | null
+  /** The Converters that turn incoming values into its type, tried in turn (.gears/converters.json); null for none. */
+  conversions?: PropertyConversion[] | null
   /** Short text's least length ([MinLength]). */
   minLength?: number | null
   /** What short text must look like: an email address, a phone number, a URL, or `pattern`. */
@@ -487,8 +489,14 @@ export type ConverterCasing = 'PascalCase' | 'CamelCase' | 'UnderScoreCamelCase'
   | 'TitleCase' | 'LowerCase' | 'UpperCase'
 /** One preparing step: `find` removed (`with` null), or replaced with `with`. */
 export interface ConverterReplace { find: string; with: string | null }
+/** One of a property's Converters (by name), for values from `source` (an External Data Source) or, when null, any source. */
+export interface PropertyConversion { converter: string; source: string | null }
+/** A property's Converters, in the order they're tried. */
+export interface ConverterUse { model: string; property: string; converters: PropertyConversion[] }
 export interface ConverterDefinition {
   name: string
+  /** On a save: its name when read (null when new), so a rename keeps the properties' uses. Never saved. */
+  originalName?: string | null
   description: string | null
   output: PropertyType
   replace: ConverterReplace[]
@@ -502,7 +510,7 @@ export interface ConverterDefinition {
   extract: string | null
   casing: ConverterCasing | null
 }
-export interface ConvertersState { commit: string | null; converters: ConverterDefinition[] }
+export interface ConvertersState { commit: string | null; converters: ConverterDefinition[]; uses: ConverterUse[] }
 export interface ConverterIssue { path: string; message: string }
 export interface ConverterOptions { cultures: { name: string; label: string }[]; numberStyles: string[]; dateStyles: string[] }
 /** What a Converter made of a sample value: its value as text (the same in every culture), or why it failed, and each step. */

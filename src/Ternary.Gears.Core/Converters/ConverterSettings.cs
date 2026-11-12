@@ -28,6 +28,12 @@ public sealed class ConverterDefinition
     /// <summary>Its name, unique in the project; properties use it by name.</summary>
     public string Name { get; set; } = "";
 
+    /// <summary>
+    /// On a save, its name when it was read (<see langword="null"/> when new), so a rename moves the
+    /// properties' uses. Never saved.
+    /// </summary>
+    public string? OriginalName { get; set; }
+
     /// <summary>What it's for.</summary>
     public string? Description { get; set; }
 
@@ -72,7 +78,16 @@ public sealed class ConvertersFile
 {
     /// <summary>The Converters, in the order they're listed.</summary>
     public List<ConverterDefinition> Converters { get; set; } = [];
+
+    /// <summary>The properties that use them (each property's Conversions tab), by model and property.</summary>
+    public List<ConverterUse> Uses { get; set; } = [];
 }
+
+/// <summary>A property's Converters, in the order they're tried (<see cref="ConverterUses"/>).</summary>
+/// <param name="Model">The model's name.</param>
+/// <param name="Property">The property's name.</param>
+/// <param name="Converters">Its Converters, each for one data source or any.</param>
+public sealed record ConverterUse(string Model, string Property, List<PropertyConversion> Converters);
 
 /// <summary>Something wrong with a Converter: where (<c>converters[2].culture</c>) and what.</summary>
 public sealed record ConverterIssue(string Path, string Message);
@@ -108,11 +123,11 @@ public static class ConverterSettings
         return Parse(File.Exists(file) ? File.ReadAllText(file) : null);
     }
 
-    /// <summary>Writes the file to a working copy; with no Converters left, removes it.</summary>
+    /// <summary>Writes the file to a working copy; with no Converters or uses left, removes it.</summary>
     public static void Write(string root, ConvertersFile settings)
     {
         var file = System.IO.Path.Combine(root, Path);
-        if (settings.Converters.Count == 0)
+        if (settings.Converters.Count == 0 && settings.Uses.Count == 0)
         {
             if (File.Exists(file))
                 File.Delete(file);
