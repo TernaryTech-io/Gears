@@ -212,7 +212,7 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
         {
             // Pooled connections keep a SQLite file open, and the recreate deletes it.
             if (project.Provider == DataSourceProvider.SqlLite)
-                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                Data.SqlitePools.Release(environments.ConnectionString(project, slug));
         }
     }
 

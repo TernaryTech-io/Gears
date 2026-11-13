@@ -240,9 +240,8 @@ public sealed partial class QueryRunner
         _ => throw new GearsException(GearsError.Validation, $"{provider} databases can't be queried.")
     };
 
-    /// <summary>The SQLite file opened read-only, which also fails, rather than creating it, when it's missing.</summary>
-    private static string ReadOnlySqlite(string connectionString)
-        => new SqliteConnectionStringBuilder(connectionString) { Mode = SqliteOpenMode.ReadOnly }.ToString();
+    /// <summary>The SQLite file opened read-only (<see cref="Data.SqlitePools.ReadOnly"/>), which also fails, rather than creating it, when it's missing.</summary>
+    private static string ReadOnlySqlite(string connectionString) => Data.SqlitePools.ReadOnly(connectionString);
 
     /// <summary>Raw SQL that may only read: one statement, no keywords that change data or settings.</summary>
     private static string CheckSql(string text, bool allowWrites)

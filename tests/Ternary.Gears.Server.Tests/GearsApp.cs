@@ -136,7 +136,14 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        SqliteConnection.ClearAllPools();
+        // This app's files only: the Gears database, and environments' as Gears names them.
+        // ClearAllPools would close the connections of tests running beside this one.
+        if (Directory.Exists(_folder))
+            foreach (var file in Directory.EnumerateFiles(_folder, "*.db", SearchOption.AllDirectories))
+            {
+                Ternary.Gears.Data.SqlitePools.Release($"Data Source={file}");
+                Ternary.Gears.Data.SqlitePools.Release($"Data Source={file.Replace('\\', '/')};Foreign Keys=True");
+            }
         try { Directory.Delete(_folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 }

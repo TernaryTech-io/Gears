@@ -70,7 +70,7 @@ public class ModelPipelineTests
 
         // Every save is a commit: create, plus three saves.
         Assert.Equal(4, (await workspace.LogAsync(project, 10, token)).Count);
-        SqliteConnection.ClearAllPools();
+        Ternary.Gears.Data.SqlitePools.Release(connection);
     }
 
     [Fact]
@@ -107,7 +107,7 @@ public class ModelPipelineTests
         var snapshot = File.ReadAllText(Directory.GetFiles(workspace.ModelsFolder(project), "*ModelSnapshot.cs", SearchOption.AllDirectories).Single());
         Assert.Contains("HasForeignKey(\"OrderId\")", snapshot);
         Assert.DoesNotContain("OrderId1", snapshot);
-        SqliteConnection.ClearAllPools();
+        Ternary.Gears.Data.SqlitePools.Release(connection);
     }
 
     private static List<string> Tables(string connection)

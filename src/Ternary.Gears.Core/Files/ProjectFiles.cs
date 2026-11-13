@@ -229,7 +229,7 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
         {
             // Pooled connections keep a SQLite file open, and the recreate deletes it.
             if (project.Provider == DataSourceProvider.SqlLite)
-                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                Data.SqlitePools.Release(environments.ConnectionString(project, slug));
         }
     }
 

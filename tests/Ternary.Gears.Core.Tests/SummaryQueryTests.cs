@@ -193,7 +193,7 @@ public sealed class SummaryQueryTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
+        Ternary.Gears.Data.SqlitePools.Release($"Data Source={Path.Combine(_folder, "shop.db")}");
         try { Directory.Delete(_folder, recursive: true); } catch (IOException) { }
     }
 }
