@@ -4744,6 +4744,49 @@ Each ends with a review before the next.
 1. **Ternary.Data groundwork:** the external record base, `[Key]` options, schema-qualified
    names and read-only enforcement, in Ternary.Data.Core and the four SQL providers, with tests
    on SQLite and on the providers the test setup can reach.
+
+   **Built 2026-11-13** (Ternary.Data.Core; the providers needed no change):
+   - **`ExternalRecord`:** the base for a table Ternary.Data doesn't own.
+     - Its key is its own columns, typed as stored and marked `[Key]`: `int`, `long`, `Guid`,
+       `string`, or several for a composite key (`[Key(Order = n)]`).
+     - `Id` isn't a column: it gets and sets those values as a `Key`, so every data source call
+       works with it.
+     - No `Version` or `TimeStamp` columns.
+     - With no `[Key]` property (a view) it has no key: it can be queried, but not fetched by
+       key or written.
+   - **`[Key]` options:** `Order`, and `Generated`:
+     - `Default`: EF's conventions (a single whole number is the database's, a single Guid is
+       made by EF);
+     - `Database`: an identity, sequence or default, read back after the insert;
+     - `None`: the application gives it.
+   - **`Key`** also holds a text key (`Key.Of("NZ")`) and a composite (`Key.Of(7, 2)`). Keys
+     holding an existing store's values now compare by value. Before, two such keys were never
+     equal, and an `int` one serialized as -1.
+   - **Writes:** an external record's insert adds it, an update updates it, and an upsert looks
+     it up by its key. A `Key`ed record's "has a key means it exists" doesn't fit keys the
+     application gives.
+   - **Relations:** `ForeignKey` on `DbHasOne`/`DbHasMany`, for foreign keys EF's conventions
+     wouldn't find (`cust` for a customer).
+   - **Schema-qualified names:** `DbTable(Schema = ...)` already did it.
+   - **Read-only:** `[ReadOnlyAccess]` was checked only by the provider. Now the data source's own
+     write calls refuse too, saving changes made to its tracked records throws, and disposing it
+     discards them.
+   - **Found on the way:** one provider kept only the last-registered settings. A Postgres
+     Project Database and a Postgres Database Data Source in one app would have shared one
+     connection. Each record interface now keeps its own settings; a file store uses the first
+     registered. The LiteDB, CSV and Spreadsheet factories still share one (step 7 for LiteDB).
+   - **Tests:**
+     - A shared suite, `ExternalRecordTestsBase`. Each SQL host makes the tables with its own
+       SQL, as an existing database would have them:
+       - an identity key, a text key and a Guid key;
+       - a composite key with an unconventional foreign key;
+       - a view.
+     - It passes on SQLite, SQL Server (LocalDB), PostgreSQL and MySQL (containers).
+     - Also tested: `Key`, the data source's read-only refusals, and two interfaces keeping their
+       own settings.
+     - Every Ternary.Data test project passes.
+     - In a full-solution run a few tests can fail at random: the test hosts' `ClearAllPools()`
+       is process-wide. That was already there; they pass when run alone.
 2. **Adding a connection:**
    - `DataSourceKind.Database` in `.gears/datasources.json`: the provider, Read-Only, and the
      name of the Vault secret holding each environment's connection string. Connection strings
