@@ -4839,6 +4839,71 @@ Each ends with a review before the next.
    - Pick tables and views from the live database; Gears makes their models: keys, relations
      from foreign keys, indexes, and Title Case labels (`ModelImport.Label`).
    - Reviewed in the Model Builder like a file import, then saved with the data source.
+
+   **Built 2026-11-13:**
+   - **`DatabaseSchemaReader`** (Gears Core) reads the schema with EF Core's
+     `IDatabaseModelFactory`. It's built from each provider's own design-time services, so the
+     `Microsoft.EntityFrameworkCore.Design` package (and its Roslyn) isn't needed. Oracle's MySQL
+     provider keeps its services internal, so they're loaded by name.
+   - **What becomes a model:**
+     - A table or view, PascalCase and singular, keeping its table's name and schema. MySQL's
+       "schema" is the database itself, which each environment names its own way, so it's
+       dropped.
+     - A column becomes a property:
+       - its type comes from the provider's own type mapping, as scaffolding does;
+       - SQLite, which takes any declared type, falls back to its affinity rules
+         (`NUMERIC(10, 2)` is a decimal);
+       - it keeps its nullability, length, and precision and scale;
+       - text that's NOT NULL with no default is required;
+       - it keeps the column's name;
+       - its label is in Title Case, and its description is the column's comment.
+     - A column named `id` becomes `{Model}Id`, since every record has an `Id`.
+     - A column of a type models don't hold (binary, spatial) is left out with a warning. If it's
+       in the key, the model has no key.
+   - **New model fields** (kept in `.gears/datasources.json`):
+     - `RecordModel.Schema` and `View`;
+     - `PropertyModel.Key` (its place in the primary key), `Generated` (`Database` or `None`) and
+       `StoreType`;
+     - `RelationModel.ForeignKey`.
+   - **Keys:**
+     - an identity, a sequence or a default is `Database`;
+     - a text key or a composite key is `None`;
+     - other single keys keep EF's convention;
+     - a view or a table without a key has none, and a warning says it's read-only.
+   - **Indexes and relations:**
+     - Single-column indexes and unique constraints are kept.
+     - A single-column foreign key becomes a has-one (single-sided, with `ForeignKey`) to a model
+       read now or before (`existing`). A key to a table not read yet, or a composite key, gives a
+       warning instead.
+   - **Checks on save, for a database's models:**
+     - values only, each column read once;
+     - a table named, not read by two models;
+     - the key numbered from 0;
+     - relations to the same database's models, through a property of the model.
+   - **Endpoints** (Builders, using the connection string typed or the environment's Vault value):
+     `POST …/environments/{kind}/data-sources/schema` lists the tables and views, and
+     `…/schema/models` reads models for those picked. Nothing is saved.
+   - **The Studio:**
+     - A database's row gets **Tables**, which the wizard also opens after adding a database. It
+       lists the live tables and views, and those already read show their model.
+     - Picking some reads them into models in the Models draft and lists the warnings.
+     - The Model Builder says where a database's model and properties read from, and links to
+       Tables while there are none.
+   - **Tests:**
+     - On SQLite (`DatabaseSchemaTests`): the listing, types, keys, composite and text keys,
+       `id`, indexes, foreign keys (also to a model read before), a BLOB left out, a view, and
+       nothing made or changed.
+     - On SQL Server (LocalDB), PostgreSQL and MySQL (`DatabaseSchemaServerTests`, needing
+       `TERNARY_PGSQL`/`TERNARY_MYSQL`): a `crm` schema with an identity key, a Guid, a decimal, a
+       composite key, a foreign key and a view. All passed, PostgreSQL and MySQL in throwaway
+       containers.
+     - End to end, the server test now also lists the tables, reads two into models, and saves
+       them.
+   - **Not yet:**
+     - Properties are still editable in the Model Builder; step 4 makes the schema's parts
+       read-only and adds Check again.
+     - Relations on composite foreign keys.
+     - A has-many on the other side.
 4. **The Model Builder for database models:** read-only schema properties, the Form tab's
    read-write or read-only setting, the Conversions tab on read-write connections only, and
    Check again.

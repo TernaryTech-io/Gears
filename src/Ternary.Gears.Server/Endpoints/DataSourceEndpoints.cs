@@ -22,6 +22,16 @@ public sealed record CsvPreviewRequest(string Text, bool Truncated, CsvSettings 
 /// <param name="Secret">The Vault secret with the environment's connection string.</param>
 public sealed record ConnectionTestRequest(DataSourceProvider Provider, string? ConnectionString, string? Secret);
 
+/// <summary>Tables of a database to read into models, and what they must be named apart from.</summary>
+/// <param name="Provider">The database's provider.</param>
+/// <param name="ConnectionString">The connection string; <see langword="null"/> uses <paramref name="Secret"/>'s value.</param>
+/// <param name="Secret">The Vault secret with the environment's connection string.</param>
+/// <param name="Tables">The tables and views to read.</param>
+/// <param name="Taken">Model and dataset names already used (the draft's).</param>
+/// <param name="Existing">The data source's models already read, which foreign keys can point to.</param>
+public sealed record SchemaModelsRequest(DataSourceProvider Provider, string? ConnectionString, string? Secret, IReadOnlyList<Modeling.Import.SchemaTableName>? Tables,
+    IReadOnlyList<string>? Taken, IReadOnlyList<Modeling.Import.SchemaModel>? Existing);
+
 internal static class DataSourceEndpoints
 {
     /// <summary>
@@ -34,7 +44,8 @@ internal static class DataSourceEndpoints
     /// Query Builder's queries on them (<c>…/{source}/schema</c>, <c>…/{source}/query</c>). A
     /// workbook's load holds a model per sheet: <c>?model=</c> says which.
     /// <c>…/environments/{kind}/data-sources/test-connection</c> tries a Database Data Source's
-    /// connection (Builders).
+    /// connection, <c>…/data-sources/schema</c> lists its tables and views, and
+    /// <c>…/data-sources/schema/models</c> reads models for those picked (Builders).
     /// </summary>
     public static RouteGroupBuilder MapDataSourceEndpoints(this RouteGroupBuilder api)
     {
@@ -92,17 +103,27 @@ internal static class DataSourceEndpoints
             ProjectService projects, ProjectVault vault, Querying.QueryRunner runner, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
-            if (!ExternalDataSources.DatabaseProviders.Contains(request.Provider))
-                throw new GearsException(GearsError.Validation, $"Gears connects to SQL Server, PostgreSQL, MySQL and SQLite databases so far, not {ExternalDataSources.ProviderName(request.Provider)}.");
-            var connection = request.ConnectionString;
-            if (string.IsNullOrWhiteSpace(connection))
-            {
-                if (string.IsNullOrWhiteSpace(request.Secret))
-                    throw new GearsException(GearsError.Validation, "Enter the connection string.");
-                connection = vault.Reveal(access.Project, Kind(kind), request.Secret)
-                    ?? throw new GearsException(GearsError.Validation, $"The Vault secret {request.Secret} has no value in this environment yet.");
-            }
+            var connection = Connection(access, kind, vault, request.Provider, request.ConnectionString, request.Secret);
             return Results.Ok(await runner.TestConnectionAsync(request.Provider, connection, token));
+        });
+
+        // A database's tables and views, then models for those picked (Builders; nothing is saved:
+        // the models go to the Models draft). Read live from the environment's connection.
+        project.MapPost("/environments/{kind}/data-sources/schema", async (string id, string kind, ConnectionTestRequest request,
+            ProjectService projects, ProjectVault vault, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var connection = Connection(access, kind, vault, request.Provider, request.ConnectionString, request.Secret);
+            return Results.Ok(await Task.Run(() => Modeling.Import.DatabaseSchemaReader.Tables(request.Provider, connection), token));
+        });
+
+        project.MapPost("/environments/{kind}/data-sources/schema/models", async (string id, string kind, SchemaModelsRequest request,
+            ProjectService projects, ProjectVault vault, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var connection = Connection(access, kind, vault, request.Provider, request.ConnectionString, request.Secret);
+            return Results.Ok(await Task.Run(() => Modeling.Import.DatabaseSchemaReader.Models(request.Provider, connection, request.Tables ?? [],
+                request.Taken, request.Existing), token));
         });
 
         var loads = project.MapGroup("/environments/{kind}/data-source-loads");
@@ -146,6 +167,19 @@ internal static class DataSourceEndpoints
         });
 
         return api;
+    }
+
+    /// <summary>A Database Data Source's connection string: the one given, or the environment's value of the Vault secret.</summary>
+    private static string Connection(ProjectAccess access, string kind, ProjectVault vault, DataSourceProvider provider, string? connection, string? secret)
+    {
+        if (!ExternalDataSources.DatabaseProviders.Contains(provider))
+            throw new GearsException(GearsError.Validation, $"Gears connects to SQL Server, PostgreSQL, MySQL and SQLite databases so far, not {ExternalDataSources.ProviderName(provider)}.");
+        if (!string.IsNullOrWhiteSpace(connection))
+            return connection;
+        if (string.IsNullOrWhiteSpace(secret))
+            throw new GearsException(GearsError.Validation, "Enter the connection string.");
+        return vault.Reveal(access.Project, Kind(kind), secret)
+            ?? throw new GearsException(GearsError.Validation, $"The Vault secret {secret} has no value in this environment yet.");
     }
 
     /// <summary>The request body (a file), up to <see cref="DataSourceFiles.MaxBytes"/>.</summary>

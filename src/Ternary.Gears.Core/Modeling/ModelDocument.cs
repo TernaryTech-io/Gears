@@ -278,6 +278,12 @@ public sealed class RecordModel
     /// <summary>For an XLSX data source's model: the sheet it reads (the generated <c>[DbTable]</c>).</summary>
     public string? Sheet { get; set; }
 
+    /// <summary>For a database's model: its table's schema (<c>dbo</c>, <c>public</c>, <c>crm</c>); <see langword="null"/> for the default.</summary>
+    public string? Schema { get; set; }
+
+    /// <summary>For a database's model: it reads a view. Without a key it's read-only.</summary>
+    public bool View { get; set; }
+
     /// <summary>The scalar and array properties.</summary>
     public List<PropertyModel> Properties { get; set; } = [];
 
@@ -441,8 +447,30 @@ public sealed class PropertyModel
     /// <summary>The index is in descending order (<c>[DbIndex(IsDecendng = true)]</c>), such as a dataset sorted by it, largest first.</summary>
     public bool IndexDescending { get; set; }
 
+    /// <summary>
+    /// For a database's model: its place in the table's primary key, from 0 (<c>[Key(Order = n)]</c>);
+    /// <see langword="null"/> when it isn't part of it.
+    /// </summary>
+    public int? Key { get; set; }
+
+    /// <summary>For a key property: who makes a new record's value (<c>[Key(Generated = …)]</c>).</summary>
+    public KeyGenerated? Generated { get; set; }
+
+    /// <summary>For a database's model: the column's type as the database has it (<c>nvarchar(100)</c>). Read-only.</summary>
+    public string? StoreType { get; set; }
+
     /// <summary>The stored column name when it differs from <see cref="Name"/> (kept by renames). Read-only.</summary>
     public string? StoredName { get; set; }
+}
+
+/// <summary>Who makes a new record's key (Ternary.Data's <c>KeyGeneration</c>).</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<KeyGenerated>))]
+public enum KeyGenerated
+{
+    /// <summary>The database: an identity, a sequence or a default.</summary>
+    Database,
+    /// <summary>The app gives it.</summary>
+    None
 }
 
 /// <summary>How a relation's property holds the target.</summary>
@@ -482,6 +510,12 @@ public sealed class RelationModel
 
     /// <summary>Has-many only: store the targets inline with the record instead of as linked rows (<c>DbHasMany.StoreAsCollection</c>).</summary>
     public bool StoreAsCollection { get; set; }
+
+    /// <summary>
+    /// For a database's model: the property holding the target's key, as the table's foreign key
+    /// has it (<c>DbHasOne(ForeignKey = …)</c>).
+    /// </summary>
+    public string? ForeignKey { get; set; }
 
     /// <summary>Where it's listed among the model's properties and relations; see <see cref="PropertyModel.Position"/>.</summary>
     public int? Position { get; set; }

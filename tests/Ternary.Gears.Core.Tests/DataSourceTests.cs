@@ -223,8 +223,13 @@ public class DataSourceTests
         document.Models.Add(new()
         {
             Name = "Account", Source = "CRM Database", StoredName = "crm_accounts",
-            Properties = [new() { Name = "FullName", Type = PropertyType.String, StoredName = "full_name" }],
-            Relations = [new() { Name = "Owner", Kind = RelationKind.HasOne, Target = "Account" }]
+            Properties =
+            [
+                new() { Name = "AccountId", Type = PropertyType.Int, StoredName = "account_id", Key = 0, Generated = KeyGenerated.Database },
+                new() { Name = "FullName", Type = PropertyType.String, StoredName = "full_name" },
+                new() { Name = "OwnerId", Type = PropertyType.Int, StoredName = "owner_id", Nullable = true }
+            ],
+            Relations = [new() { Name = "Owner", Kind = RelationKind.HasOne, Target = "Account", ForeignKey = "OwnerId" }]
         });
         return document;
     }
@@ -254,7 +259,7 @@ public class DataSourceTests
         Assert.True(ExternalDataSources.Same(options, ExternalDataSources.Options(read)));
 
         var added = ExternalDataSources.CompareOptions(ExternalDataSources.Options(Shop()), document).Single();
-        Assert.Equal("New read-only PostgreSQL database, connected with the Vault secret CrmDatabase.ConnectionString, read as Account (1 columns).", added.Description);
+        Assert.Equal("New read-only PostgreSQL database, connected with the Vault secret CrmDatabase.ConnectionString, read as Account (3 columns).", added.Description);
         read.DataSources.RemoveAll(s => s.Name == "CRM Database");
         Assert.Contains("isn't touched", ExternalDataSources.CompareOptions(options, read).Single().Description);
     }
@@ -272,6 +277,17 @@ public class DataSourceTests
 
         crm.Database = null;
         Assert.Contains(ModelMapper.Validate(document, DataSourceProvider.SqlLite), i => i.Path == "dataSources[1].database");
+
+        // Its models follow the schema: a column read once, a key numbered from 0, a relation through a property.
+        document = Crm();
+        var account = document.Models.Single(m => m.Name == "Account");
+        account.Properties[2].StoredName = "full_name";
+        account.Properties[1].Key = 2;
+        account.Relations[0].ForeignKey = "Missing";
+        issues = ModelMapper.Validate(document, DataSourceProvider.SqlLite);
+        Assert.Contains(issues, i => i.Message.Contains("more than one property reads the column full_name"));
+        Assert.Contains(issues, i => i.Message.Contains("numbered from 0"));
+        Assert.Contains(issues, i => i.Path == "models[2].relations[0].name");
 
         Assert.Equal("SalesDatabase.ConnectionString", ExternalDataSources.DefaultSecret("Sales Database"));
         Assert.Equal(ExternalDataSources.InterfaceName("CRM Database")[1..] + ".ConnectionString", ExternalDataSources.DefaultSecret("CRM Database"));

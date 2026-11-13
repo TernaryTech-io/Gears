@@ -227,7 +227,13 @@ public static partial class ExternalDataSources
                 else if (property.Name == "Id" || !properties.Add(property.Name))
                     issues.Add(new ModelIssue($"{at}.name", $"{model.Name} has another property named {property.Name}."));
                 if (!file)
+                {
+                    if (property.Array || !ValueTypes.Contains(property.Type))
+                        issues.Add(new ModelIssue($"{at}.type", $"{property.Name}: a database's columns are single values (text, numbers, dates, yes/no)."));
+                    if (string.IsNullOrWhiteSpace(property.StoredName))
+                        issues.Add(new ModelIssue($"{at}.name", $"{property.Name}: say which column it reads."));
                     continue;
+                }
                 if (property.Array || !ValueTypes.Contains(property.Type))
                     issues.Add(new ModelIssue($"{at}.type", $"{property.Name}: a file's columns are single values (text, numbers, dates, yes/no)."));
                 if (property.Column is not { } column || column < 0)
@@ -235,6 +241,37 @@ public static partial class ExternalDataSources
                 else if (!columns.Add(column))
                     issues.Add(new ModelIssue($"{at}.column", $"{property.Name}: another property reads column {column}."));
             }
+            if (!file)
+                ValidateTable(document, model, path, issues);
+        }
+    }
+
+    /// <summary>
+    /// A database's model, as its schema has it: a table, each column read once, a key in order
+    /// (none for a view or a table without one, which is read-only), and relations to the same
+    /// database's models through a property of the model.
+    /// </summary>
+    private static void ValidateTable(ModelDocument document, RecordModel model, string path, List<ModelIssue> issues)
+    {
+        if (string.IsNullOrWhiteSpace(model.StoredName))
+            issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: say which table or view it reads."));
+        else if (document.Models.Count(o => o.Source == model.Source && string.Equals(o.StoredName, model.StoredName, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(o.Schema ?? "", model.Schema ?? "", StringComparison.OrdinalIgnoreCase)) > 1)
+            issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: another model reads {model.StoredName}."));
+        var columns = model.Properties.Where(p => !string.IsNullOrWhiteSpace(p.StoredName)).GroupBy(p => p.StoredName!, StringComparer.OrdinalIgnoreCase);
+        foreach (var twice in columns.Where(g => g.Count() > 1))
+            issues.Add(new ModelIssue($"{path}.properties[{model.Properties.IndexOf(twice.Last())}].name", $"{model.Name}: more than one property reads the column {twice.Key}."));
+        var keys = model.Properties.Where(p => p.Key is not null).Select(p => p.Key!.Value).Order().ToList();
+        if (!keys.SequenceEqual(Enumerable.Range(0, keys.Count)))
+            issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: its key columns are numbered from 0, once each."));
+        for (var r = 0; r < model.Relations.Count; r++)
+        {
+            var relation = model.Relations[r];
+            var at = $"{path}.relations[{r}]";
+            if (!document.Models.Any(o => o.Name == relation.Target && o.Source == model.Source))
+                issues.Add(new ModelIssue($"{at}.target", $"{relation.Name}: a database's model relates to models of the same database."));
+            if (relation.Kind == RelationKind.HasOne && !model.Properties.Any(p => p.Name == relation.ForeignKey))
+                issues.Add(new ModelIssue($"{at}.name", $"{relation.Name}: say which of {model.Name}'s properties holds {relation.Target}'s key."));
         }
     }
 

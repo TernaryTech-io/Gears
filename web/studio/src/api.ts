@@ -64,6 +64,12 @@ export type TextFormat = 'Plain' | 'Markdown' | 'Code' | 'Json'
 export interface PropertyModel {
   /** For a file data source's model: the column it reads, by position (`[DbColumn(n)]`), so renaming it keeps the column. */
   column?: number | null
+  /** For a database's model: its place in the table's primary key, from 0; null when it isn't part of it. */
+  key?: number | null
+  /** For a key property: who makes a new record's value. */
+  generated?: 'Database' | 'None' | null
+  /** For a database's model: the column's type as the database has it (`nvarchar(100)`). */
+  storeType?: string | null
   name: string
   originalName: string | null
   type: PropertyType
@@ -130,6 +136,8 @@ export interface RelationModel {
   inverseProperty: string | null
   inverseRelation: InverseKind | null
   storeAsCollection: boolean
+  /** For a database's model: the property holding the target's key, as the table's foreign key has it. */
+  foreignKey?: string | null
   /** Where it's listed among the model's properties and relations; null lists it last. */
   position: number | null
 }
@@ -144,6 +152,10 @@ export interface RecordModel {
   source?: string | null
   /** For a workbook data source's model: the sheet it reads. */
   sheet?: string | null
+  /** For a database's model: its table's schema; null for the default (SQLite and MySQL have none). */
+  schema?: string | null
+  /** For a database's model: it reads a view. */
+  view?: boolean
   properties: PropertyModel[]
   relations: RelationModel[]
 }
@@ -184,6 +196,10 @@ export interface DatabaseConnection {
   /** The Vault secret with the connection string: one name, each environment's own value. */
   secret: string
 }
+/** A table or view of a database, for picking which become models. */
+export interface SchemaTable { schema: string | null; name: string; view: boolean; columns: number; keyed: boolean; comment: string | null }
+/** A model already read from a database, which new models' foreign keys can point to. */
+export interface SchemaModel { schema: string | null; table: string; model: string }
 /** What a connection test found. */
 export interface ConnectionTest { serverVersion: string | null; database: string | null; milliseconds: number }
 /** An external data source: a file the app reads as data, or a database it connects to, kept with the schema (`.gears/datasources.json`). */
@@ -892,6 +908,14 @@ export const api = {
   /** Tries a Database Data Source's connection from Gears' server: `connectionString`, or the environment's value of `secret`. Builders. */
   testConnection: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, connectionString: string | null, secret: string | null = null) =>
     request<ConnectionTest>('POST', `/projects/${id}/environments/${kind}/data-sources/test-connection`, { provider, connectionString, secret }),
+  /** A database's tables and views, read live with the environment's connection string (Builders). */
+  schemaTables: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string) =>
+    request<SchemaTable[]>('POST', `/projects/${id}/environments/${kind}/data-sources/schema`, { provider, connectionString: null, secret }),
+  /** Models for a database's tables and views, named apart from `taken`; nothing is saved (Builders). */
+  schemaModels: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string,
+    tables: { schema: string | null; name: string }[], taken: string[], existing: SchemaModel[]) =>
+    request<ModelParseResult>('POST', `/projects/${id}/environments/${kind}/data-sources/schema/models`,
+      { provider, connectionString: null, secret, tables, taken, existing }),
   dataSourceFiles: (id: string, kind: EnvironmentSlug) =>
     request<DataSourceFile[]>('GET', `/projects/${id}/environments/${kind}/data-source-files`),
   /** Uploads a data source's file straight into an environment's file store; the file it replaces is deleted (kept until it's purged). `run` is always null now. */

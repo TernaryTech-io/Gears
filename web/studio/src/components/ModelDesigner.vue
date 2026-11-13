@@ -402,6 +402,9 @@ function columnLabel(p: PropertyModel) {
 }
 function nameHelp(kind: 'model' | 'member', storedName: string | null, p?: PropertyModel) {
   if (p?.column !== undefined && p.column !== null) return `Reads ${columnLabel(p)}, by position: renaming it keeps the column.`
+  if (selectedSource.value?.kind === 'Database' && storedName)
+    return kind === 'model' ? `Reads ${record.value?.schema ? `${record.value.schema}.` : ''}${storedName}: renaming it keeps the ${record.value?.view ? 'view' : 'table'}.`
+      : `Reads the column ${storedName}${p?.storeType ? ` (${p.storeType})` : ''}: renaming it keeps the column.`
   return storedName ? `Stored as ${storedName} (kept from a rename).`
     : kind === 'model' ? 'Type it any way: "order line" becomes OrderLine.' : 'Filled in from the label: "first name" becomes FirstName. Change it to choose another.'
 }
@@ -754,13 +757,21 @@ const slideoverOpen = computed({
       </div>
     </template>
     <template v-if="mode === 'models'" #panel>
-      <p v-if="!sourceModels.length && selectedSource" class="p-3 small text-secondary mb-0">
+      <p v-if="!sourceModels.length && selectedSource?.kind === 'Database'" class="p-3 small text-secondary mb-0">
+        No models yet. Pick its tables and views in
+        <RouterLink :to="{ path: `/projects/${projectId}/sources`, query: { tables: selectedSource.name } }">External Data Sources</RouterLink>.
+      </p>
+      <p v-else-if="!sourceModels.length && selectedSource" class="p-3 small text-secondary mb-0">
         No model yet. {{ selectedSource.kind === 'Xlsx' ? 'Add a model for a sheet of the workbook.' : 'Add the one model this file holds.' }}
       </p>
       <p v-else-if="!sourceModels.length" class="p-3 small text-secondary mb-0">No models yet. A model is one kind of record, such as Product or Ticket.</p>
       <p v-else-if="!modelItems.length" class="p-3 small text-secondary mb-0">No models match.</p>
       <TPanelList v-else :model-value="sel.m ?? undefined" :items="modelItems" @update:model-value="m => m !== undefined && select(m)" />
-      <p v-if="selectedSource" class="px-3 pb-3 small text-secondary mb-0">
+      <p v-if="selectedSource?.kind === 'Database'" class="px-3 pb-3 small text-secondary mb-0">
+        Its models implement <code>{{ sourceInterface(selectedSource.name) }}</code> and read its tables and views live,
+        {{ selectedSource.database?.readOnly ? 'read-only' : 'read and written' }}. Each keeps its table's and columns' names, so models and properties can be renamed freely.
+      </p>
+      <p v-else-if="selectedSource" class="px-3 pb-3 small text-secondary mb-0">
         <template v-if="selectedSource.kind === 'Xlsx'">
           Its models implement <code>{{ sourceInterface(selectedSource.name) }}</code> and each read a sheet of {{ selectedSource.fileName ?? 'its workbook' }}, read-only.
         </template>

@@ -9,7 +9,8 @@
 // "Data" on a row opens the builder's own load of the file into memory (`DataSourceLoadCard`).
 // A database (Database Data Sources) is connected live instead: the wizard takes its provider,
 // the environment's connection string (tested from Gears' server, then kept in its Vault) and
-// whether it's read-only; its tables become models in the next step of that plan.
+// whether it's read-only. "Tables" on its row (`?tables=`, opened after the wizard too) reads
+// the tables and views picked into models in the Models draft (`DatabaseTablesModal`).
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast, type SelectItem, type StepItem, type TabItem, type TableColumn } from '@ternarytech-io/gears-ui'
@@ -20,6 +21,7 @@ import {
 } from '../api'
 import ConnectionStringField from './ConnectionStringField.vue'
 import DataSourceLoadCard from './DataSourceLoadCard.vue'
+import DatabaseTablesModal from './DatabaseTablesModal.vue'
 import { toIdentifier } from '../casing'
 import {
   defaultCsvSettings, defaultSecret, defaultXlsxSettings, draftModel, isSecretName, previewBytes, providerLabels, sourceInterface, sourceLabel,
@@ -132,6 +134,17 @@ async function uploadFile(source: string, chosen: File) {
   } finally {
     uploading.value = null
   }
+}
+
+// ---- A database's tables (`?tables=`): read into models ----
+const tablesFor = computed(() => typeof route.query.tables === 'string'
+  ? current.value?.dataSources.find(s => s.name === route.query.tables && s.kind === 'Database') ?? null : null)
+const tablesOpen = computed({
+  get: () => !!tablesFor.value,
+  set: value => { if (!value) router.replace({ query: { ...route.query, tables: undefined } }) }
+})
+function openTables(source: DataSourceModel) {
+  router.replace({ query: { ...route.query, tables: source.name } })
 }
 
 const testingSource = ref<string | null>(null)
@@ -416,8 +429,9 @@ async function finishDatabase() {
       title: `${source.name} is in the Models draft.`, color: 'success', icon: 'database-share',
       description: `Its connection string is in ${environmentName(session.environment)}'s Vault. Save in Models to add it to the project.`
     })
-    cancel()
     await load()
+    // Straight on to its tables.
+    router.replace({ query: { ...route.query, new: undefined, tables: source.name } })
   } catch (e) {
     error.value = errorText(e, 'The data source couldn\'t be added.')
   } finally {
@@ -520,6 +534,8 @@ async function finish() {
             <template v-if="row.source.kind === 'Database'">
               <TButton v-if="canEdit" size="sm" color="neutral" variant="ghost" icon="plug-connected" label="Test" :loading="testingSource === row.source.name"
                 :disabled="!secretOf(row.source)?.hasValue" @click="testSaved(row.source)" />
+              <TButton v-if="canEdit" size="sm" color="neutral" variant="ghost" icon="table-import" label="Tables"
+                :disabled="!secretOf(row.source)?.hasValue" title="Read its tables and views into models" @click="openTables(row.source)" />
               <TButton v-if="canEdit" size="sm" color="neutral" variant="ghost" icon="settings" label="Connection" @click="editConnection(row.source)" />
             </template>
             <template v-else>
@@ -535,6 +551,7 @@ async function finish() {
         </template>
       </TTable>
     </TCard>
+    <DatabaseTablesModal v-if="canEdit" v-model:open="tablesOpen" :project-id="projectId" :source="tablesFor" :document="current" @added="load" />
     <TModal v-model:open="editOpen" :title="`${editing?.name}'s connection`" size="lg">
       <div v-if="editing?.database" class="vstack gap-3">
         <ConnectionStringField v-model="editString" :project-id="projectId" :provider="editing.database.provider"
