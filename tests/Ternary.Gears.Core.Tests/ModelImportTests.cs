@@ -43,6 +43,25 @@ public sealed class ModelImportTests
         Assert.Null(Infer("ana@example.com", "Ben").Check);
     }
 
+    [Theory]
+    [InlineData("first_name", "FirstName", "First Name")]
+    [InlineData("first-name", "FirstName", "First Name")]
+    [InlineData("firstName", "FirstName", "First Name")]
+    [InlineData("FIRST_NAME", "FirstName", "First Name")]
+    [InlineData("first name", "FirstName", "First Name")]
+    [InlineData("date_of_birth", "DateOfBirth", "Date of Birth")]
+    [InlineData("customer_id", "CustomerId", "Customer ID")]
+    [InlineData("HTTPStatus", "HttpStatus", "HTTP Status")]
+    [InlineData("address_line2", "AddressLine2", "Address Line2")]
+    [InlineData("ID", "SourceId", "ID")]
+    [InlineData("Price (USD)", "PriceUsd", "Price (USD)")]
+    [InlineData("  e-Mail  address ", "EMailAddress", "e-Mail address")]
+    [InlineData("email", "Email", null)]
+    [InlineData("Name", "Name", null)]
+    [InlineData("", "Column1", null)]
+    public void Labels_from_files_are_in_title_case(string text, string property, string? label)
+        => Assert.Equal(label, ModelImport.Label(text, property));
+
     [Fact]
     public void A_csv_file_becomes_a_model_named_after_it()
     {
@@ -263,7 +282,7 @@ public sealed class ModelImportTests
         Assert.Equal("Everyone with an account", user.Description);
         var email = user.Properties.Single(p => p.Name == "Email");
         Assert.Equal((320, true, false, "Where receipts go"), (email.MaxLength, email.Unique, email.Nullable, email.Description));
-        Assert.Equal(("first name", 255), (user.Properties[1].Label, user.Properties[1].MaxLength));
+        Assert.Equal(("First Name", 255), (user.Properties[1].Label, user.Properties[1].MaxLength));
         var order = result.Models[1];
         Assert.Equal((10, 2, "0"), (order.Properties[0].Precision, order.Properties[0].Scale, order.Properties[0].Default));
         Assert.Equal((TextFormat.Plain, TextFormat.Json), (order.Properties.Single(p => p.Name == "Notes").TextFormat, order.Properties.Single(p => p.Name == "Meta").TextFormat));

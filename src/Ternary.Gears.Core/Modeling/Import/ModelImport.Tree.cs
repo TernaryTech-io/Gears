@@ -193,8 +193,7 @@ public static partial class ModelImport
                 else
                     property = Infer(name, values.Select(v => v as string));
                 property.Position = i;
-                if (field.Trim() != name && field.Trim().Length is > 0 and <= 200)
-                    property.Label = field.Trim();
+                property.Label = Label(field, name);
                 model.Properties.Add(property);
             }
             return model;

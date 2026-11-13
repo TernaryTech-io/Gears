@@ -131,8 +131,7 @@ public static partial class ModelImport
             var header = columns[i].Trim();
             var property = Infer(PropertyName(header, i, name, taken, warnings), rows.Select(r => i < r.Count ? r[i] : null));
             property.Position = i;
-            if (header.Length > 0 && header != property.Name)
-                property.Label = header.Length > 200 ? header[..200] : header;
+            property.Label = Label(header, property.Name);
             properties.Add(property);
         }
         return new RecordModel { Name = name, Properties = properties };
@@ -152,6 +151,60 @@ public static partial class ModelImport
         for (var n = 2; !taken.Add(unique); n++)
             unique = $"{name}{n}";
         return unique;
+    }
+
+    /// <summary>Short words kept lower case inside a title: Date of Birth, Terms and Conditions.</summary>
+    private static readonly HashSet<string> MinorWords = new(StringComparer.OrdinalIgnoreCase)
+        { "a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "nor", "of", "on", "or", "per", "the", "to", "via", "vs", "with" };
+
+    /// <summary>Common acronyms, written as such in any case: customer_id → Customer ID.</summary>
+    private static readonly Dictionary<string, string> Acronyms = new(StringComparer.OrdinalIgnoreCase)
+        { ["id"] = "ID", ["url"] = "URL", ["uri"] = "URI", ["api"] = "API", ["uuid"] = "UUID", ["guid"] = "GUID", ["ip"] = "IP", ["sku"] = "SKU", ["utc"] = "UTC" };
+
+    /// <summary>
+    /// A property's label from a file's column or field name, in Title Case:
+    /// <c>first_name</c>, <c>first-name</c>, <c>firstName</c> and <c>FIRST NAME</c> → First Name;
+    /// <c>date_of_birth</c> → Date of Birth; <c>customer_ID</c> → Customer ID. A name with spaces in
+    /// mixed case was written by a person (<c>Price (USD)</c>, <c>e-Mail</c>), so it's kept as it is.
+    /// Null when it would only repeat the property's name (<c>email</c> as Email).
+    /// </summary>
+    public static string? Label(string text, string property)
+    {
+        var label = Title(text.Trim());
+        if (label.Length > 200)
+            label = label[..200].TrimEnd();
+        return label.Length == 0 || label == property ? null : label;
+    }
+
+    /// <summary>Text in Title Case (see <see cref="Label"/>); a person's mixed-case wording is kept.</summary>
+    public static string Title(string text)
+    {
+        var spaced = text.Contains(' ');
+        var mixed = text.Any(char.IsUpper) && text.Any(char.IsLower);
+        if (spaced && mixed)
+            return Regex.Replace(text, @"\s+", " ");
+        var words = Regex.Replace(text, @"[_\-.\s]+", " ");
+        // camelCase and PascalCase: firstName → first Name, HTTPStatus → HTTP Status, line2 stays.
+        words = Regex.Replace(words, @"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ");
+        var parts = words.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        // A word that's all capitals among mixed ones is an acronym (customer_ID), as is a short one on
+        // its own (SKU); in all-capital text (FIRST_NAME) it's not.
+        var shouting = !text.Any(char.IsLower) && !(parts.Length == 1 && parts[0].Length <= 4);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var word = parts[i];
+            if (Acronyms.TryGetValue(word, out var acronym))
+            {
+                parts[i] = acronym;
+                continue;
+            }
+            if (!shouting && word.Length > 1 && word.All(c => !char.IsLetter(c) || char.IsUpper(c)))
+                continue;
+            parts[i] = i > 0 && i < parts.Length - 1 && MinorWords.Contains(word)
+                ? word.ToLowerInvariant()
+                : char.ToUpperInvariant(word[0]) + word[1..].ToLowerInvariant();
+        }
+        return string.Join(' ', parts);
     }
 
     /// <summary>
