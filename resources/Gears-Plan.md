@@ -372,7 +372,8 @@ None of these folders is a git repository yet.
   - An optional JSON snapshot is committed on promote, for history and diffs.
 - **D11b. External databases support both import and live connections.** Import copies the schema
   (optionally with data) into the project's database. A live connection uses
-  `Mode = ExistingDatabase` and is **read-only**.
+  `Mode = ExistingDatabase`: Gears never changes its schema. It's read-only when the Builder marks
+  it so (revised 2026-11-13, see [Database Data Sources](#database-data-sources-planned-2026-11-13)).
 - **D11c. v1 has a minimal view builder.**
   - **View types:** table (columns, labels, order, default sort and filters, page size), form
     (fields, labels, sections, one or two columns, read-only fields; validation comes from the
@@ -4669,6 +4670,109 @@ The two paths:
 - String formats, name splitting and fuzzy matching.
 - The Advanced (script) path.
 
+#### Database Data Sources (planned 2026-11-13)
+
+A **Database Data Source** is an External Data Source that connects live to another database: one
+Gears doesn't own, such as a CRM's SQL Server or a warehouse's Postgres. Unlike a file, it's often
+a long-lived integration that supplements or complements the project's own data.
+
+##### Decided
+
+- **Connect live.** Copying an external database into the Project Database belongs to the
+  automations and data migration work, later.
+- **Read-only is the Builder's choice.** They mark the connection a **Read-Only Data Source** as
+  they add it (glossary), or leave it read-write, because data sometimes needs to move to an
+  external connection.
+  - **Read-only:** no create, update or delete anywhere: in the API, in forms, or in the
+    generated data source (`[ReadOnlyAccess]`).
+  - **Read-write:** writes go to the external database through its models.
+- **Gears never changes the external schema.** `DatabaseSettings.Mode = ExistingDatabase`: no
+  migrations and no drops, whether the connection is read-only or not.
+- **Typed models, built on Ternary.Data.** Gears reads the schema into models, and the
+  generated app gets their classes and a data source. These are the classes that automations and
+  worker services share later.
+  - **Where the code goes:** the app's Models library, which the API and the Worker already
+    reference. Each Database Data Source gets its own record interface and data source in
+    `Data/Generated/`, as each category does, with its own connection string.
+  - **Providers first:** the current ones (SQL Server, PostgreSQL, MySQL, SQLite, then MongoDB
+    and LiteDB). Ternary.Data's libraries are improved as needed.
+  - **Durable** (github.com/jchristn/Durable) is looked at again after them, for a provider EF
+    Core doesn't cover. It's beta, with breaking minor versions, and has no change tracking, which
+    Ternary.Data's providers rely on.
+- **The external schema is the truth.** The models follow the database, not the other way round.
+  - A model's properties are read-only in the Model Builder: their names in the database, types,
+    nullability and keys come from the schema. The property's name in C# and its label can still
+    change; its column name stays.
+  - **Form tab:** each property can be read-write or read-only on forms (always read-only when the
+    connection is read-only).
+  - **Conversions tab:** only on a read-write connection, for values written to it.
+  - **Check again:** reads the live schema, compares it with the models, and shows the
+    differences the way a model save does (added, changed, removed), for the Builder to accept.
+- **Detecting the schema, by provider:**
+
+  | Provider | How | What it gives |
+  |---|---|---|
+  | SQL Server, PostgreSQL, MySQL, SQLite | EF Core's design-time model factory (`IDatabaseModelFactory`, what `dotnet ef dbcontext scaffold` uses), called in code | tables and views, columns, store types, nullability, primary keys, foreign keys, indexes and unique constraints, defaults, comments |
+  | MongoDB | sampling documents per collection, read with the JSON importer's shape inference (`ModelImport.Tree`); the collection's `$jsonSchema` validator when it has one; `listIndexes` | inferred types, nested shapes as relations, indexes |
+  | LiteDB | sampling, as for MongoDB, with its collections and indexes | the same |
+  | none reachable | a script the Builder provides: DBML (built), later SQL `CREATE TABLE` per dialect | what it declares |
+
+  Each provider's options are checked when its step comes. Detection needs only a login that
+  reads the database's catalog.
+
+##### Ternary.Data changes
+
+Ternary.Data's records assume tables it made: `IRecord` has a `Key Id`, a `Version` and a
+`TimeStamp`, and `[Key]` is an empty marker. An existing table has its own key (an `int`
+identity, a `char(10)` code, a composite, or none for most views) and none of Gears' columns.
+
+- **A record base for tables Ternary.Data doesn't own** (name to settle, such as
+  `IExternalRecord`): no `Version` or `TimeStamp`, and the key with the column's real type.
+- **Options on `[Key]`:** the kind (Int, Long, Guid, String, ObjectId), how it's generated
+  (identity, sequence, the database's default, or none), and an order for composite keys. `Key`
+  stays the default for Gears' own databases. Keyless tables and views are read-only models.
+- **Names:** `DbTable` and `DbColumn` carry the schema's own names (and the schema, `dbo`,
+  `public`) so the C# names can be PascalCase.
+- **Read-only enforcement** on the data source for a Read-Only Data Source.
+- Ternary.Data is its own repository, and its Conversion library and Core pointer have your
+  work in progress: changes there are made beside it, not over it.
+
+##### Steps
+
+Each ends with a review before the next.
+
+1. **Ternary.Data groundwork:** the external record base, `[Key]` options, schema-qualified
+   names and read-only enforcement, in Ternary.Data.Core and the four SQL providers, with tests
+   on SQLite and on the providers the test setup can reach.
+2. **Adding a connection:**
+   - `DataSourceKind.Database` in `.gears/datasources.json`: the provider, Read-Only, and the
+     name of the Vault secret holding each environment's connection string. Connection strings
+     are never in git.
+   - The External Data Sources page: "Add a database", a Test connection button, and the
+     read-only choice.
+3. **Detecting the schema (SQL providers):**
+   - Pick tables and views from the live database; Gears makes their models: keys, relations
+     from foreign keys, indexes, and Title Case labels (`ModelImport.Label`).
+   - Reviewed in the Model Builder like a file import, then saved with the data source.
+4. **The Model Builder for database models:** read-only schema properties, the Form tab's
+   read-write or read-only setting, the Conversions tab on read-write connections only, and
+   Check again.
+5. **Reading live in Gears:** the Query Builder, pages and the API's external routes read the
+   database with `QueryRunner`, as they read the Project Database, under the schema's names
+   (`QuerySchema`), with the connection's string.
+6. **Generated code and writes:** the models, record interface and data source in the app's
+   Models library. The API serves them, with create, update and delete on read-write connections
+   only. Converters run on writes.
+7. **MongoDB and LiteDB:** detecting by sampling, then the same steps 4 to 6.
+
+##### Open
+
+- The external record base's name, and whether a Database Data Source's models live in their own
+  category.
+- Whether a read-write connection's writes go through the Project Database's audit (who changed
+  what), since the external table has no `Version`.
+- How Check again treats a removed column that pages or the API still use.
+
 ### Phase 7: Importers and connectors
 
 All three live in Ternary.Data (D12, D13). The Studio and CLI call them.
@@ -4686,8 +4790,9 @@ All three live in Ternary.Data (D12, D13). The Studio and CLI call them.
     keys, indexes) and turn it into a spec with `Db*` attributes.
   - The project can **import** the schema (optionally with data) into its own database, or
     **connect** live as an `ExternalConnection` (D11b).
-  - A live connection uses `Mode = ExistingDatabase` and is always read-only:
-    `[ReadOnlyAccess]` on the generated data source, no migrations, no drops.
+  - A live connection uses `Mode = ExistingDatabase`: no migrations, no drops. It's read-only
+    (`[ReadOnlyAccess]` on the generated data source) when the Builder marks it so. See
+    [Database Data Sources](#database-data-sources-planned-2026-11-13).
   - Its models are a separate category, and views can show it like any other.
 - **API connector framework** (new `Ternary.Data.Http`, name TBD):
   - An `ApiDataSource<TRecord>` base that maps the CRUD subset onto REST calls.
