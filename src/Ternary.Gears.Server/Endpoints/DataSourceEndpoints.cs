@@ -32,6 +32,13 @@ public sealed record ConnectionTestRequest(DataSourceProvider Provider, string? 
 public sealed record SchemaModelsRequest(DataSourceProvider Provider, string? ConnectionString, string? Secret, IReadOnlyList<Modeling.Import.SchemaTableName>? Tables,
     IReadOnlyList<string>? Taken, IReadOnlyList<Modeling.Import.SchemaModel>? Existing);
 
+/// <summary>A database's models (perhaps a draft's), to compare with its live schema.</summary>
+/// <param name="Provider">The database's provider.</param>
+/// <param name="ConnectionString">The connection string; <see langword="null"/> uses <paramref name="Secret"/>'s value.</param>
+/// <param name="Secret">The Vault secret with the environment's connection string.</param>
+/// <param name="Models">The data source's models.</param>
+public sealed record SchemaCheckRequest(DataSourceProvider Provider, string? ConnectionString, string? Secret, IReadOnlyList<RecordModel>? Models);
+
 internal static class DataSourceEndpoints
 {
     /// <summary>
@@ -45,7 +52,8 @@ internal static class DataSourceEndpoints
     /// workbook's load holds a model per sheet: <c>?model=</c> says which.
     /// <c>…/environments/{kind}/data-sources/test-connection</c> tries a Database Data Source's
     /// connection, <c>…/data-sources/schema</c> lists its tables and views, and
-    /// <c>…/data-sources/schema/models</c> reads models for those picked (Builders).
+    /// <c>…/data-sources/schema/models</c> reads models for those picked, and
+    /// <c>…/data-sources/schema/check</c> compares a data source's models with the live schema (Builders).
     /// </summary>
     public static RouteGroupBuilder MapDataSourceEndpoints(this RouteGroupBuilder api)
     {
@@ -124,6 +132,15 @@ internal static class DataSourceEndpoints
             var connection = Connection(access, kind, vault, request.Provider, request.ConnectionString, request.Secret);
             return Results.Ok(await Task.Run(() => Modeling.Import.DatabaseSchemaReader.Models(request.Provider, connection, request.Tables ?? [],
                 request.Taken, request.Existing), token));
+        });
+
+        // Check again: the models compared with the live schema, and updated (nothing is saved).
+        project.MapPost("/environments/{kind}/data-sources/schema/check", async (string id, string kind, SchemaCheckRequest request,
+            ProjectService projects, ProjectVault vault, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var connection = Connection(access, kind, vault, request.Provider, request.ConnectionString, request.Secret);
+            return Results.Ok(await Task.Run(() => Modeling.Import.DatabaseSchemaReader.Check(request.Provider, connection, request.Models ?? []), token));
         });
 
         var loads = project.MapGroup("/environments/{kind}/data-source-loads");

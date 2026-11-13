@@ -242,7 +242,7 @@ public static partial class ExternalDataSources
                     issues.Add(new ModelIssue($"{at}.column", $"{property.Name}: another property reads column {column}."));
             }
             if (!file)
-                ValidateTable(document, model, path, issues);
+                ValidateTable(document, modelSource!, model, path, issues);
         }
     }
 
@@ -251,8 +251,14 @@ public static partial class ExternalDataSources
     /// (none for a view or a table without one, which is read-only), and relations to the same
     /// database's models through a property of the model.
     /// </summary>
-    private static void ValidateTable(ModelDocument document, RecordModel model, string path, List<ModelIssue> issues)
+    private static void ValidateTable(ModelDocument document, DataSourceModel source, RecordModel model, string path, List<ModelIssue> issues)
     {
+        // Converters turn values written to it; a Read-Only Data Source isn't written.
+        if (source.Database is { ReadOnly: true })
+            for (var p = 0; p < model.Properties.Count; p++)
+                if (model.Properties[p].Conversions is { Count: > 0 })
+                    issues.Add(new ModelIssue($"{path}.properties[{p}].conversions",
+                        $"{model.Properties[p].Name}: {source.Name} is read-only, so nothing is written to it to convert. Remove its Converters, or make the connection read and write."));
         if (string.IsNullOrWhiteSpace(model.StoredName))
             issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: say which table or view it reads."));
         else if (document.Models.Count(o => o.Source == model.Source && string.Equals(o.StoredName, model.StoredName, StringComparison.OrdinalIgnoreCase)

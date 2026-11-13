@@ -42,7 +42,7 @@ public sealed record SchemaModel(string? Schema, string Table, string Model);
 /// </list>
 /// Nothing is written to the database: a SQLite file is opened read-only.
 /// </remarks>
-public static class DatabaseSchemaReader
+public static partial class DatabaseSchemaReader
 {
     /// <summary>The tables and views of the database, by schema and name.</summary>
     /// <exception cref="GearsException">It couldn't be reached or read.</exception>
@@ -64,6 +64,13 @@ public static class DatabaseSchemaReader
         if (tables.Count == 0)
             throw new GearsException(GearsError.Validation, "Choose the tables and views to read.");
         var (database, mappings) = Read(provider, connectionString, null);
+        return Build(provider, database, mappings, tables, taken, existing);
+    }
+
+    /// <summary><see cref="Models"/> on a schema already read.</summary>
+    private static ModelParseResult Build(DataSourceProvider provider, DatabaseModel database, IRelationalTypeMappingSource mappings,
+        IReadOnlyList<SchemaTableName> tables, IEnumerable<string>? taken, IReadOnlyList<SchemaModel>? existing)
+    {
         ColumnType Types(string? storeType) => Resolve(provider, mappings, storeType);
         List<string> warnings = [];
         Dictionary<DatabaseColumn, PropertyModel> columns = [];
@@ -248,7 +255,12 @@ public static class DatabaseSchemaReader
             mapping = null;
         }
         if (mapping is not null && TypeOf(mapping.ClrType) is { } type)
+        {
+            // SQLite's mapping doesn't keep a declared length (VARCHAR(50)), though people declare one.
+            if (provider == DataSourceProvider.SqlLite && type == PropertyType.String && mapping.Size is null)
+                return new(type, SqliteAffinity(storeType).Size);
             return new(type, mapping.Size, mapping.Precision, mapping.Scale);
+        }
         return provider == DataSourceProvider.SqlLite ? SqliteAffinity(storeType) : new(null);
     }
 

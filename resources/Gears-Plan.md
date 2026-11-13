@@ -4907,6 +4907,48 @@ Each ends with a review before the next.
 4. **The Model Builder for database models:** read-only schema properties, the Form tab's
    read-write or read-only setting, the Conversions tab on read-write connections only, and
    Check again.
+
+   **Built 2026-11-13:**
+   - **Read-only schema parts.** For a database's models, these can't be changed:
+     - the kind and type;
+     - length, precision and scale;
+     - optional or required;
+     - unique and indexed;
+     - relation targets and the other side.
+
+     The default value isn't shown, and the Property and Relation buttons give way to **Check
+     again**. These stay editable: name, label, description, display format and long text's
+     format.
+   - **Each property shows its column**, with the database's type and its place in the key ("made
+     by the database"). A relation says which property holds the key. "Remove property" becomes
+     "Don't read it": the column stays in the database, and Check again adds it back.
+   - **Form tab:** an "On forms" setting, read and write or read-only (`PropertyForm.ReadOnly`).
+     - It's always read-only on a read-only connection.
+     - It's always read-only for a key the database makes.
+     - Gears' generated forms follow it once they're made for databases (steps 5 and 6).
+   - **Conversions tab:** only on a read-write connection. Saving refuses Converters on a
+     read-only one.
+   - **Check again** (`DatabaseSchemaReader.Check`, `POST …/data-sources/schema/check`,
+     Builders):
+     - It reads the live schema and compares the draft's models with it, by table and column
+       names.
+     - The schema's parts follow the database. The Builder's names, labels, descriptions, form
+       settings and Converters are kept.
+     - New columns and new single-column foreign keys are added.
+     - A table, column or foreign key that's gone is kept, marked missing (`Missing`), and is
+       Risky: nothing that uses it changes unseen, and it isn't read or written. The Builder
+       changes the pages and forms that use it, then removes it. If it comes back, Check again
+       clears the mark. If it's still gone, Check again gives a warning, not a change. (User's
+       decision, 2026-11-13.)
+     - A narrower or stricter column is Risky.
+     - The changes show as a save's review does. Accepting puts the updated models in the draft;
+       nothing is saved until the Builder saves in Models.
+   - **Tests:**
+     - Core: Check again on SQLite. It covers a renamed and relabelled property, a form setting
+       kept, a new column, a recreated table (narrower, optional, a column gone), a dropped table,
+       no changes when nothing changed, warnings for what's still missing, and a column coming
+       back. Also Converters refused on a read-only connection.
+     - Server: the check endpoint after the CRM adds a column, Builders only.
 5. **Reading live in Gears:** the Query Builder, pages and the API's external routes read the
    database with `QueryRunner`, as they read the Project Database, under the schema's names
    (`QuerySchema`), with the connection's string.
@@ -4921,7 +4963,7 @@ Each ends with a review before the next.
   category.
 - Whether a read-write connection's writes go through the Project Database's audit (who changed
   what), since the external table has no `Version`.
-- How Check again treats a removed column that pages or the API still use.
+- What pages, forms and the API show for a property marked missing (steps 5 and 6).
 
 ### Phase 7: Importers and connectors
 

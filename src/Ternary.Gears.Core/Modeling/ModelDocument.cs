@@ -284,6 +284,12 @@ public sealed class RecordModel
     /// <summary>For a database's model: it reads a view. Without a key it's read-only.</summary>
     public bool View { get; set; }
 
+    /// <summary>
+    /// For a database's model: Check again didn't find its table. It's kept, so pages and the API
+    /// that use it aren't changed unseen; nothing reads it until the table is back or it's removed.
+    /// </summary>
+    public bool Missing { get; set; }
+
     /// <summary>The scalar and array properties.</summary>
     public List<PropertyModel> Properties { get; set; } = [];
 
@@ -459,6 +465,12 @@ public sealed class PropertyModel
     /// <summary>For a database's model: the column's type as the database has it (<c>nvarchar(100)</c>). Read-only.</summary>
     public string? StoreType { get; set; }
 
+    /// <summary>
+    /// For a database's model: Check again didn't find its column. It's kept for the pages and
+    /// forms that use it; it isn't read or written until the column is back or it's removed.
+    /// </summary>
+    public bool Missing { get; set; }
+
     /// <summary>The stored column name when it differs from <see cref="Name"/> (kept by renames). Read-only.</summary>
     public string? StoredName { get; set; }
 }
@@ -516,6 +528,9 @@ public sealed class RelationModel
     /// has it (<c>DbHasOne(ForeignKey = …)</c>).
     /// </summary>
     public string? ForeignKey { get; set; }
+
+    /// <summary>For a database's model: Check again didn't find its foreign key (or its column). Kept, but not read.</summary>
+    public bool Missing { get; set; }
 
     /// <summary>Where it's listed among the model's properties and relations; see <see cref="PropertyModel.Position"/>.</summary>
     public int? Position { get; set; }
@@ -594,8 +609,14 @@ public sealed class PropertyForm
     /// <summary>Left out of the forms Gears makes.</summary>
     public bool Hidden { get; set; }
 
+    /// <summary>
+    /// Shown but not changed on forms: a Database Data Source's column the app reads but leaves to
+    /// the other application. Always so on a Read-Only Data Source.
+    /// </summary>
+    public bool ReadOnly { get; set; }
+
     /// <summary>Whether nothing is set (it's left out of the file).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsEmpty => string.IsNullOrWhiteSpace(Accept) && MaxSize is null && string.IsNullOrWhiteSpace(Input) && string.IsNullOrWhiteSpace(Placeholder)
-        && string.IsNullOrWhiteSpace(Help) && string.IsNullOrWhiteSpace(Mask) && Decimals is null && !Hidden;
+        && string.IsNullOrWhiteSpace(Help) && string.IsNullOrWhiteSpace(Mask) && Decimals is null && !Hidden && !ReadOnly;
 }

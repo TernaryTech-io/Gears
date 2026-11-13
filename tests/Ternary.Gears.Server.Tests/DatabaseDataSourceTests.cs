@@ -101,6 +101,21 @@ public class DatabaseDataSourceTests
         Assert.DoesNotContain(crm.Replace("\\", "\\\\"), text);
         Assert.DoesNotContain("Data Source", text);
 
+        // Check again: the CRM adds a column; the saved models are compared with the live schema.
+        using (var alter = new SqliteConnection(connection))
+        {
+            alter.Open();
+            using var command = alter.CreateCommand();
+            command.CommandText = "ALTER TABLE crm_contacts ADD COLUMN phone VARCHAR(30) NULL";
+            command.ExecuteNonQuery();
+        }
+        var sourceModels = document.GetProperty("models").EnumerateArray().Where(m => m.TryGetProperty("source", out var s) && s.GetString() == "CRM Database").ToList();
+        var check = await Ok<JsonElement>(await owner.PostAsJsonAsync($"{schema}/check", new { provider = "SqlLite", secret = "CrmDatabase.ConnectionString", models = sourceModels }, Json));
+        var change = check.GetProperty("changes").EnumerateArray().Single();
+        Assert.Equal(("Safe", "CrmContact.Phone"), (change.GetProperty("risk").GetString(), change.GetProperty("target").GetString()));
+        Assert.Contains(check.GetProperty("models")[1].GetProperty("properties").EnumerateArray(), p => p.GetProperty("storedName").GetString() == "phone");
+        await Problem(await editor.PostAsJsonAsync($"{schema}/check", new { provider = "SqlLite", secret = "CrmDatabase.ConnectionString", models = sourceModels }, Json), 403, "forbidden");
+
         // A secret's name is checked on save.
         var bad = new { source.name, source.kind, database = new { provider = "SqlLite", readOnly = false, secret = "1 bad" } };
         baseCommit = document.GetProperty("baseCommit").GetString();

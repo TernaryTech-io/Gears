@@ -105,6 +105,71 @@ public sealed class DatabaseSchemaTests : IDisposable
     }
 
     [Fact]
+    public void Check_again_follows_the_database_and_keeps_the_builders_names()
+    {
+        Execute("CREATE TABLE crm_regions (code TEXT NOT NULL PRIMARY KEY, label TEXT NOT NULL, legacy TEXT NULL)");
+        var models = DatabaseSchemaReader.Models(DataSourceProvider.SqlLite, _connection,
+            [new(null, "crm_customers"), new(null, "crm_order_lines"), new(null, "crm_regions")]).Models.ToList();
+        // The Builder's own: a name, a label, a form setting.
+        var customer = models[0];
+        customer.Name = "Customer";
+        models[1].Relations[0].Target = "Customer";
+        var fullName = customer.Properties.Single(p => p.StoredName == "full_name");
+        (fullName.Name, fullName.Label, fullName.Form) = ("Name", "Customer name", new PropertyForm { ReadOnly = true });
+
+        // Unchanged: nothing to say.
+        var same = DatabaseSchemaReader.Check(DataSourceProvider.SqlLite, _connection, models);
+        Assert.True(same.Changes.Count == 0, string.Join(" | ", same.Changes.Select(c => $"{c.Target}: {c.Description}")));
+
+        // The other application changes its database.
+        Execute("ALTER TABLE crm_customers ADD COLUMN phone VARCHAR(30) NULL");
+        Execute("DROP TABLE crm_regions");
+        Execute("CREATE TABLE crm_regions (code TEXT NOT NULL PRIMARY KEY, label VARCHAR(50) NULL)");
+        Execute("DROP TABLE crm_order_lines");
+
+        var checkedAgain = DatabaseSchemaReader.Check(DataSourceProvider.SqlLite, _connection, models);
+        var changes = checkedAgain.Changes;
+        Assert.Contains(changes, c => c is { Target: "Customer.Phone", Risk: ChangeRisk.Safe } && c.Description.StartsWith("New column phone"));
+        Assert.Contains(changes, c => c.Target == "CrmRegion.Label" && c.Risk == ChangeRisk.Risky && c.Description.Contains("now optional") && c.Description.Contains("length none → 50"));
+        Assert.Contains(changes, c => c.Target == "CrmRegion.Legacy" && c.Risk == ChangeRisk.Risky && c.Description.Contains("marked missing"));
+        Assert.Contains(changes, c => c.Target == "CrmOrderLine" && c.Risk == ChangeRisk.Risky && c.Description.Contains("isn't in the database"));
+
+        var after = checkedAgain.Models;
+        var name = after[0].Properties.Single(p => p.StoredName == "full_name");
+        Assert.Equal(("Name", "Customer name", true), (name.Name, name.Label, name.Form!.ReadOnly));
+        Assert.Equal(30, after[0].Properties.Single(p => p.Name == "Phone").MaxLength);
+        // A column that's gone keeps its property, marked missing.
+        Assert.Equal(["Code", "Label", "Legacy"], after[2].Properties.Select(p => p.Name));
+        Assert.True(after[2].Properties[1].Nullable);
+        Assert.Equal([false, false, true], after[2].Properties.Select(p => p.Missing));
+        // The table that's gone keeps its model, as it was, marked missing; the input isn't changed.
+        Assert.True(after[1].Missing);
+        Assert.Equal(models[1].Properties.Count, after[1].Properties.Count);
+        Assert.False(models[2].Properties[2].Missing);
+
+        // Still gone: warnings, not changes. Accepting again changes nothing.
+        var again = DatabaseSchemaReader.Check(DataSourceProvider.SqlLite, _connection, after);
+        Assert.True(again.Changes.Count == 0, string.Join(" | ", again.Changes.Select(c => $"{c.Target}: {c.Description}")));
+        Assert.Contains(again.Warnings, w => w.StartsWith("CrmRegion.Legacy:") && w.Contains("still missing"));
+        Assert.Contains(again.Warnings, w => w.StartsWith("CrmOrderLine:") && w.Contains("still missing"));
+
+        // The column comes back: the mark goes.
+        Execute("ALTER TABLE crm_regions ADD COLUMN legacy TEXT NULL");
+        var back = DatabaseSchemaReader.Check(DataSourceProvider.SqlLite, _connection, after);
+        Assert.Contains(back.Changes, c => c is { Target: "CrmRegion.Legacy", Risk: ChangeRisk.Safe } && c.Description.Contains("is back"));
+        Assert.False(back.Models[2].Properties[2].Missing);
+    }
+
+    private void Execute(string sql)
+    {
+        using var connection = new SqliteConnection(_connection);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    [Fact]
     public void Nothing_is_made_or_changed()
     {
         var missing = Path.Combine(_folder, "missing.db");

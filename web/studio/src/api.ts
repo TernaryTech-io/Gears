@@ -70,6 +70,8 @@ export interface PropertyModel {
   generated?: 'Database' | 'None' | null
   /** For a database's model: the column's type as the database has it (`nvarchar(100)`). */
   storeType?: string | null
+  /** A database's column Check again didn't find: kept for what uses it, not read or written. */
+  missing?: boolean
   name: string
   originalName: string | null
   type: PropertyType
@@ -118,6 +120,8 @@ export type TextCheck = 'Email' | 'Phone' | 'Url' | 'Pattern'
 export interface PropertyForm {
   accept?: string | null; maxSize?: number | null; input?: string | null; placeholder?: string | null; help?: string | null
   mask?: string | null; decimals?: number | null; hidden?: boolean
+  /** Shown but not changed on forms: a database's column the app reads but leaves to the other application. */
+  readOnly?: boolean
 }
 /** A File property's value: the File Storage file it names. */
 export interface FileValue { id: string; name: string; size: number; type: string }
@@ -138,6 +142,8 @@ export interface RelationModel {
   storeAsCollection: boolean
   /** For a database's model: the property holding the target's key, as the table's foreign key has it. */
   foreignKey?: string | null
+  /** A database's foreign key Check again didn't find: kept, not read. */
+  missing?: boolean
   /** Where it's listed among the model's properties and relations; null lists it last. */
   position: number | null
 }
@@ -156,6 +162,8 @@ export interface RecordModel {
   schema?: string | null
   /** For a database's model: it reads a view. */
   view?: boolean
+  /** A database's table Check again didn't find: kept for what uses it, not read. */
+  missing?: boolean
   properties: PropertyModel[]
   relations: RelationModel[]
 }
@@ -200,6 +208,8 @@ export interface DatabaseConnection {
 export interface SchemaTable { schema: string | null; name: string; view: boolean; columns: number; keyed: boolean; comment: string | null }
 /** A model already read from a database, which new models' foreign keys can point to. */
 export interface SchemaModel { schema: string | null; table: string; model: string }
+/** Check again: a database's models as its live schema has them now, and how they changed. */
+export interface SchemaCheckResult { models: RecordModel[]; changes: ModelChange[]; warnings: string[] }
 /** What a connection test found. */
 export interface ConnectionTest { serverVersion: string | null; database: string | null; milliseconds: number }
 /** An external data source: a file the app reads as data, or a database it connects to, kept with the schema (`.gears/datasources.json`). */
@@ -916,6 +926,9 @@ export const api = {
     tables: { schema: string | null; name: string }[], taken: string[], existing: SchemaModel[]) =>
     request<ModelParseResult>('POST', `/projects/${id}/environments/${kind}/data-sources/schema/models`,
       { provider, connectionString: null, secret, tables, taken, existing }),
+  /** Check again: a database's models (the draft's) compared with its live schema; nothing is saved (Builders). */
+  schemaCheck: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string, models: RecordModel[]) =>
+    request<SchemaCheckResult>('POST', `/projects/${id}/environments/${kind}/data-sources/schema/check`, { provider, connectionString: null, secret, models }),
   dataSourceFiles: (id: string, kind: EnvironmentSlug) =>
     request<DataSourceFile[]>('GET', `/projects/${id}/environments/${kind}/data-source-files`),
   /** Uploads a data source's file straight into an environment's file store; the file it replaces is deleted (kept until it's purged). `run` is always null now. */

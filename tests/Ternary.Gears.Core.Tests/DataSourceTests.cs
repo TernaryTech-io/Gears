@@ -289,6 +289,13 @@ public class DataSourceTests
         Assert.Contains(issues, i => i.Message.Contains("numbered from 0"));
         Assert.Contains(issues, i => i.Path == "models[2].relations[0].name");
 
+        // Converters turn values written to it: none on a read-only connection.
+        document = Crm();
+        document.Models.Single(m => m.Name == "Account").Properties[1].Conversions = [new() { Converter = "Trim" }];
+        Assert.Contains(ModelMapper.Validate(document, DataSourceProvider.SqlLite), i => i.Path == "models[2].properties[1].conversions");
+        document.DataSources[1].Database!.ReadOnly = false;
+        Assert.DoesNotContain(ModelMapper.Validate(document, DataSourceProvider.SqlLite), i => i.Path == "models[2].properties[1].conversions");
+
         Assert.Equal("SalesDatabase.ConnectionString", ExternalDataSources.DefaultSecret("Sales Database"));
         Assert.Equal(ExternalDataSources.InterfaceName("CRM Database")[1..] + ".ConnectionString", ExternalDataSources.DefaultSecret("CRM Database"));
         Assert.True(Vault.ProjectVault.IsSecretName(ExternalDataSources.DefaultSecret("crm_database")));
