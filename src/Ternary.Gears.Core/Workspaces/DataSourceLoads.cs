@@ -106,6 +106,8 @@ public sealed class DataSourceLoads(DataSourceFiles files)
         ConvertersFile? converters = null, CancellationToken token = default)
     {
         var source = request.Source ?? throw new GearsException(GearsError.Validation, "Say which data source to load.");
+        if (source.Kind == DataSourceKind.Database)
+            throw new GearsException(GearsError.Validation, $"{source.Name} is a database, read live: there's no file to load.");
         if (request.Take is <= 0)
             throw new GearsException(GearsError.Validation, "Load at least one row.");
         var models = request.Models ?? [];

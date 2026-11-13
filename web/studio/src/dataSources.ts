@@ -1,10 +1,11 @@
 // External data sources (External Data Sources): files, other databases and APIs a project reads
-// as data. The kinds so far are files: a CSV file, with one model, and an XLSX workbook, with a
-// model per sheet. A data source and its models are part of the model document (drafted, then
-// saved and built with it, into `.gears/datasources.json`); each environment's file is uploaded to
-// Gears, which writes it into that environment's Project Database.
+// as data. The kinds so far: a CSV file, with one model; an XLSX workbook, with a model per sheet;
+// and a database, connected live, with a model per table. A data source and its models are part of
+// the model document (drafted, then saved and built with it, into `.gears/datasources.json`); each
+// environment's file is uploaded to Gears, which writes it into that environment's Project
+// Database, and each environment's connection string is in its Vault.
 import { toIdentifier, toTitleCase } from './casing'
-import type { CsvSettings, DataSourceKind, DataSourceLoad, DataSourceModel, DataSourceSheet, PropertyModel, RecordModel, XlsxSettings } from './api'
+import type { CsvSettings, DatabaseProvider, DataSourceKind, DataSourceLoad, DataSourceModel, DataSourceSheet, PropertyModel, RecordModel, XlsxSettings } from './api'
 
 export const defaultCsvSettings = (): CsvSettings => ({
   rowsToSkip: 0, separator: '', trimData: false, headerMode: 'HeaderPresent', validateColumnCount: false,
@@ -14,7 +15,39 @@ export const defaultCsvSettings = (): CsvSettings => ({
 
 export const defaultXlsxSettings = (): XlsxSettings => ({ headerRow: 1 })
 
-export const kindLabels: Record<DataSourceKind, string> = { Csv: 'CSV file', Xlsx: 'XLSX workbook' }
+export const kindLabels: Record<DataSourceKind, string> = { Csv: 'CSV file', Xlsx: 'XLSX workbook', Database: 'Database' }
+
+/** The databases a Database Data Source can connect to so far, as people know them. */
+export const providerLabels: Record<DatabaseProvider, string> = { MsSql: 'SQL Server', PgSql: 'PostgreSQL', MySql: 'MySQL', SqlLite: 'SQLite' }
+
+/** What a data source is, for lists: the file's kind, or the database's provider. */
+export function sourceLabel(source: DataSourceModel) {
+  return source.kind === 'Database' && source.database ? `${providerLabels[source.database.provider] ?? source.database.provider} database` : kindLabels[source.kind]
+}
+
+/** A data source's icon in lists. */
+export function sourceIcon(source: DataSourceModel) {
+  return source.kind === 'Database' ? 'database-share' : 'file-spreadsheet'
+}
+
+/** The Vault secret a new database's connection string goes in: "CRM Database" → CrmDatabase.ConnectionString (as the server's rule). */
+export function defaultSecret(name: string) {
+  const pascal = toIdentifier(name)
+  return pascal ? `${pascal}.ConnectionString` : 'ConnectionString'
+}
+
+/** Whether a name can name a Vault secret (the server's rule). */
+export function isSecretName(name: string) {
+  return /^[A-Za-z][A-Za-z0-9._:-]{0,99}$/.test(name)
+}
+
+/** An example connection string for each database, as a placeholder. */
+export const connectionExamples: Record<DatabaseProvider, string> = {
+  MsSql: 'Server=crm.example.com;Database=Crm;User Id=gears_reader;Password=…;TrustServerCertificate=true',
+  PgSql: 'Host=crm.example.com;Port=5432;Database=crm;Username=gears_reader;Password=…',
+  MySql: 'Server=crm.example.com;Port=3306;Database=crm;Uid=gears_reader;Pwd=…',
+  SqlLite: 'Data Source=C:\\data\\crm.db'
+}
 
 /** The Project Database's value in the Data Source selects (a select treats an empty value as no choice). */
 export const projectDatabase = '@project'

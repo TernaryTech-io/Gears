@@ -284,6 +284,9 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
         return name;
     }
 
+    /// <summary>Whether <paramref name="name"/> can name a secret (see <see cref="CheckName"/>).</summary>
+    public static bool IsSecretName(string? name) => name is not null && NamePattern().IsMatch(name);
+
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9._:\-]{0,99}$")]
     private static partial Regex NamePattern();
 

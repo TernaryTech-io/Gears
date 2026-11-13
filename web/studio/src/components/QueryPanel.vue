@@ -18,7 +18,7 @@ import {
 } from '../api'
 import { completeFilter } from '../filters'
 import { environmentName, session } from '../session'
-import { kindLabels, projectDatabase, staleReasons } from '../dataSources'
+import { projectDatabase, sourceIcon, sourceLabel, staleReasons } from '../dataSources'
 import { currentDocument } from '../modelDraft'
 import FilterGroupEditor from './FilterGroupEditor.vue'
 import QueryResults from './QueryResults.vue'
@@ -34,7 +34,9 @@ onMounted(async () => { try { document.value = (await currentDocument(props.proj
 const external = computed(() => dataSource.value !== projectDatabase)
 const dataSourceItems = computed(() => [
   { value: projectDatabase, label: 'Project Database', icon: 'database' },
-  ...(document.value?.dataSources ?? []).map(s => ({ value: s.name, label: s.name, description: kindLabels[s.kind], icon: 'file-spreadsheet' }))
+  // Files only: a database is queried live once Gears reads it (Database Data Sources, step 5).
+  ...(document.value?.dataSources ?? []).filter(s => s.kind !== 'Database')
+    .map(s => ({ value: s.name, label: s.name, description: sourceLabel(s), icon: sourceIcon(s) }))
 ])
 const externalSource = computed(() => document.value?.dataSources.find(s => s.name === dataSource.value))
 /** The external data source's models: a CSV file's one, or a workbook's, a sheet each. Its load reads them all. */

@@ -16,6 +16,12 @@ namespace Ternary.Gears.Querying;
 /// <param name="Type">The field's type, when the query came from the builder.</param>
 public sealed record QueryColumn(string Name, QueryFieldType? Type);
 
+/// <summary>A database Gears connected to, as it describes itself.</summary>
+/// <param name="ServerVersion">The server's version, as its driver reports it.</param>
+/// <param name="Database">The database (or SQLite file) connected to.</param>
+/// <param name="Milliseconds">How long connecting took.</param>
+public sealed record ConnectionTest(string? ServerVersion, string? Database, long Milliseconds);
+
 /// <summary>Rows a query returned.</summary>
 /// <param name="Columns">The columns.</param>
 /// <param name="Rows">The rows, at most <see cref="QueryRunner.MaxRows"/>. Keys and binary values are hex text.</param>
@@ -71,6 +77,45 @@ public sealed partial class QueryRunner
             DataSourceProvider.LiteDb => RunLiteDbRaw(connectionString, text, allowWrites),
             _ => await RunSqlAsync(provider, connectionString, CheckSql(text, allowWrites), null, [], null, allowWrites, token)
         });
+    }
+
+    /// <summary>How long a connection test waits for the database.</summary>
+    public static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Connects to a database and reads what it is, changing nothing: a SQLite file is opened
+    /// read-only, so a missing one fails rather than being made.
+    /// </summary>
+    /// <exception cref="GearsException">It couldn't be reached, or refused the login.</exception>
+    public async Task<ConnectionTest> TestConnectionAsync(DataSourceProvider provider, string connectionString, CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(connectionString))
+            throw new GearsException(GearsError.Validation, "Enter the connection string.");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TestTimeout);
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            await using var connection = Factory(provider).CreateConnection()!;
+            connection.ConnectionString = provider == DataSourceProvider.SqlLite ? ReadOnlySqlite(connectionString) : connectionString;
+            await connection.OpenAsync(timeout.Token);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT 1";
+            command.CommandTimeout = (int)TestTimeout.TotalSeconds;
+            await command.ExecuteScalarAsync(timeout.Token);
+            var database = string.IsNullOrEmpty(connection.Database) && provider == DataSourceProvider.SqlLite
+                ? new SqliteConnectionStringBuilder(connectionString).DataSource
+                : connection.Database;
+            return new ConnectionTest(connection.ServerVersion, string.IsNullOrEmpty(database) ? null : database, watch.ElapsedMilliseconds);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new GearsException(GearsError.Validation, $"{provider}: no answer in {TestTimeout.TotalSeconds:0} seconds. Check the server's name and port, and that Gears' server can reach it.");
+        }
+        catch (Exception e) when (e is DbException or InvalidOperationException or ArgumentException or FormatException or KeyNotFoundException or System.Net.Sockets.SocketException)
+        {
+            throw new GearsException(GearsError.Validation, $"{provider}: {e.Message}", e);
+        }
     }
 
     /// <summary>Turns the database's own errors into messages for the Studio.</summary>

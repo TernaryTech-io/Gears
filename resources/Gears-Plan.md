@@ -4785,14 +4785,56 @@ Each ends with a review before the next.
      - Also tested: `Key`, the data source's read-only refusals, and two interfaces keeping their
        own settings.
      - Every Ternary.Data test project passes.
-     - In a full-solution run a few tests can fail at random: the test hosts' `ClearAllPools()`
-       is process-wide. That was already there; they pass when run alone.
+     - Full-solution runs failed at random because the test hosts called the drivers'
+       process-wide `ClearAllPools()`. Fixed: each clears only its own pool, as SQLite's
+       `DeleteDatabase` now does (it closed every SQLite connection in the process).
 2. **Adding a connection:**
    - `DataSourceKind.Database` in `.gears/datasources.json`: the provider, Read-Only, and the
      name of the Vault secret holding each environment's connection string. Connection strings
      are never in git.
    - The External Data Sources page: "Add a database", a Test connection button, and the
      read-only choice.
+
+   **Built 2026-11-13:**
+   - **In `.gears/datasources.json`:** `Kind: Database` with `database: { provider, readOnly,
+     secret }`. The connection string is only in each environment's Vault, under that secret.
+     - The default secret is named like the source's record interface:
+       `CrmDatabase.ConnectionString`.
+     - Read-only is on by default.
+     - SQL Server, PostgreSQL, MySQL and SQLite for now.
+     - A database's models keep their stored names and relations in the file. A file's models
+       still lose them.
+   - **Checks on save:** the provider is one Gears connects to, and the secret's name is one the
+     Vault takes. The review says "New read-only PostgreSQL database, connected with the Vault
+     secret …". A removal says the database isn't touched and the secret stays.
+   - **Test connection** (`POST …/environments/{kind}/data-sources/test-connection`, Builders):
+     - It tests the string typed, or the environment's value of the secret.
+     - It opens the connection, runs `SELECT 1`, and reports the server version and database.
+     - It gives up after 15 seconds.
+     - A SQLite file is opened read-only, so a missing one fails rather than being made.
+   - **The wizard:** External Database is no longer "coming soon". It has three steps:
+     - Kind and database.
+     - Connection: the connection string, Test connection, and read-only or read and write.
+     - Details: name, description and the Vault secret, with a warning when the secret already
+       exists.
+     - Finishing writes the connection string to the environment's Vault, then adds the data
+       source to the Models draft.
+   - **The list:**
+     - A database shows its provider, a Read-only badge, the secret and whether this environment's
+       Vault has a value.
+     - Test tries the saved connection.
+     - Connection sets this environment's connection string and changes read-only or read and
+       write, in the draft.
+   - **Not yet:**
+     - The Model Builder lists a database but can't add models to it: its tables come in step 3.
+     - The Query Builder leaves databases out until step 5.
+     - Loading a database like a file is refused.
+   - **Tests:**
+     - Core: options round trip, JSON without a connection string, validation, the review's
+       wording, the default secret, and the connection test on SQLite (missing file not made).
+     - Server, end to end (`DatabaseDataSourceTests`): the test typed and from the Vault,
+       Builders only, MongoDB refused, the save, the options file without the connection string,
+       and a bad secret name refused.
 3. **Detecting the schema (SQL providers):**
    - Pick tables and views from the live database; Gears makes their models: keys, relations
      from foreign keys, indexes, and Title Case labels (`ModelImport.Label`).

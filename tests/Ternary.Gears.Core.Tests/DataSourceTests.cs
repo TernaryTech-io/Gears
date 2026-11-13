@@ -209,4 +209,111 @@ public class DataSourceTests
 
         Assert.NotNull(XlsxPreview.Read(new MemoryStream("Name;Email\n"u8.ToArray()), new XlsxSettings()).Error);
     }
+
+    /// <summary>A shop connected to a "CRM Database" on PostgreSQL, read-only, with one table's model.</summary>
+    private static ModelDocument Crm()
+    {
+        var document = Shop();
+        document.DataSources.Add(new()
+        {
+            Name = "CRM Database", Kind = DataSourceKind.Database,
+            Database = new() { Provider = DataSourceProvider.PgSql, ReadOnly = true, Secret = " CrmDatabase.ConnectionString " }
+        });
+        // Detection (step 3) makes these: the table's own name and foreign keys are kept.
+        document.Models.Add(new()
+        {
+            Name = "Account", Source = "CRM Database", StoredName = "crm_accounts",
+            Properties = [new() { Name = "FullName", Type = PropertyType.String, StoredName = "full_name" }],
+            Relations = [new() { Name = "Owner", Kind = RelationKind.HasOne, Target = "Account" }]
+        });
+        return document;
+    }
+
+    [Fact]
+    public void A_database_is_kept_with_its_provider_access_and_vault_secret()
+    {
+        var document = Crm();
+        Assert.Empty(ModelMapper.Validate(document, DataSourceProvider.SqlLite));
+
+        var options = ExternalDataSources.Options(document);
+        var crm = options.Single(o => o.Kind == DataSourceKind.Database);
+        Assert.Equal((DataSourceProvider.PgSql, true, "CrmDatabase.ConnectionString"), (crm.Database!.Provider, crm.Database.ReadOnly, crm.Database.Secret));
+        Assert.Null(crm.Csv);
+        var account = Assert.Single(crm.Models!);
+        Assert.Equal("crm_accounts", account.StoredName);
+        Assert.Single(account.Relations);
+
+        // As the options file has it: the provider by name, no connection string anywhere.
+        var json = System.Text.Json.JsonSerializer.Serialize(crm, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        Assert.Contains("\"provider\":\"PgSql\"", json);
+        Assert.DoesNotContain("\"connectionString\":", json, StringComparison.OrdinalIgnoreCase);
+
+        var read = ExternalDataSources.Split(new ModelDocument { Interface = "IOnlineShop" }, options);
+        Assert.Equal("CrmDatabase.ConnectionString", read.DataSources.Single(s => s.Name == "CRM Database").Database!.Secret);
+        Assert.Equal(ExternalDataSources.InterfaceName("CRM Database"), read.Models.Single(m => m.Name == "Account").Interface);
+        Assert.True(ExternalDataSources.Same(options, ExternalDataSources.Options(read)));
+
+        var added = ExternalDataSources.CompareOptions(ExternalDataSources.Options(Shop()), document).Single();
+        Assert.Equal("New read-only PostgreSQL database, connected with the Vault secret CrmDatabase.ConnectionString, read as Account (1 columns).", added.Description);
+        read.DataSources.RemoveAll(s => s.Name == "CRM Database");
+        Assert.Contains("isn't touched", ExternalDataSources.CompareOptions(options, read).Single().Description);
+    }
+
+    [Fact]
+    public void A_database_needs_a_provider_gears_connects_to_and_a_vault_secret_name()
+    {
+        var document = Crm();
+        var crm = document.DataSources[1];
+        crm.Database!.Provider = DataSourceProvider.MongoDb;
+        crm.Database.Secret = "1 bad name";
+        var issues = ModelMapper.Validate(document, DataSourceProvider.SqlLite);
+        Assert.Contains(issues, i => i.Path == "dataSources[1].database.provider" && i.Message.Contains("not MongoDB"));
+        Assert.Contains(issues, i => i.Path == "dataSources[1].database.secret");
+
+        crm.Database = null;
+        Assert.Contains(ModelMapper.Validate(document, DataSourceProvider.SqlLite), i => i.Path == "dataSources[1].database");
+
+        Assert.Equal("SalesDatabase.ConnectionString", ExternalDataSources.DefaultSecret("Sales Database"));
+        Assert.Equal(ExternalDataSources.InterfaceName("CRM Database")[1..] + ".ConnectionString", ExternalDataSources.DefaultSecret("CRM Database"));
+        Assert.True(Vault.ProjectVault.IsSecretName(ExternalDataSources.DefaultSecret("crm_database")));
+    }
+
+    [Fact]
+    public async Task A_connection_test_reaches_the_database_and_changes_nothing()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "gears-connection-tests");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, $"{Guid.NewGuid():N}.db");
+        var connection = $"Data Source={path}";
+        var runner = new Querying.QueryRunner();
+        try
+        {
+            using (var create = new Microsoft.Data.Sqlite.SqliteConnection(connection))
+            {
+                create.Open();
+                using var command = create.CreateCommand();
+                command.CommandText = "CREATE TABLE crm_accounts (id INTEGER PRIMARY KEY)";
+                command.ExecuteNonQuery();
+            }
+            var test = await runner.TestConnectionAsync(DataSourceProvider.SqlLite, connection);
+            Assert.NotNull(test.ServerVersion);
+
+            // A missing file fails, rather than being made.
+            var missing = Path.Combine(folder, $"{Guid.NewGuid():N}.db");
+            var error = await Assert.ThrowsAsync<GearsException>(() => runner.TestConnectionAsync(DataSourceProvider.SqlLite, $"Data Source={missing}"));
+            Assert.StartsWith("SqlLite:", error.Message);
+            Assert.False(File.Exists(missing));
+
+            await Assert.ThrowsAsync<GearsException>(() => runner.TestConnectionAsync(DataSourceProvider.PgSql, "not a connection string"));
+            await Assert.ThrowsAsync<GearsException>(() => runner.TestConnectionAsync(DataSourceProvider.MsSql, " "));
+        }
+        finally
+        {
+            // Only these files' pools: the read-only test opens its own.
+            foreach (var used in new[] { connection, new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(connection) { Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly }.ToString() })
+                using (var own = new Microsoft.Data.Sqlite.SqliteConnection(used))
+                    Microsoft.Data.Sqlite.SqliteConnection.ClearPool(own);
+            File.Delete(path);
+        }
+    }
 }

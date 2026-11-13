@@ -37,10 +37,11 @@ public sealed class ModelDocument
     public List<DatasetModel> Datasets { get; set; } = [];
 
     /// <summary>
-    /// The external data sources: files (CSV and XLSX) the project's app reads as data. A CSV file has
-    /// one model in <see cref="Models"/> (its <see cref="RecordModel.Source"/>), a workbook one per
-    /// sheet; they're kept in
-    /// <c>.gears/datasources.json</c>, and each environment's file in its Project Database.
+    /// The external data sources: files (CSV and XLSX) the project's app reads as data, and other
+    /// databases it connects to. A CSV file has one model in <see cref="Models"/> (its
+    /// <see cref="RecordModel.Source"/>), a workbook one per sheet, a database one per table; they're
+    /// kept in <c>.gears/datasources.json</c>, each environment's file in its Project Database, and
+    /// each environment's connection string in its Vault.
     /// </summary>
     public List<DataSourceModel> DataSources { get; set; } = [];
 }
@@ -74,6 +75,27 @@ public sealed class DataSourceModel
 
     /// <summary>An XLSX workbook's sheets when it was made, with their columns: each model reads one (<see cref="RecordModel.Sheet"/>).</summary>
     public List<DataSourceSheet> Sheets { get; set; } = [];
+
+    /// <summary>How a database is reached; set for <see cref="DataSourceKind.Database"/>.</summary>
+    public DatabaseConnection? Database { get; set; }
+}
+
+/// <summary>
+/// A Database Data Source's connection: the database, whether the project only reads it, and the
+/// Vault secret holding each environment's connection string (never in git). See Gears-Plan.md,
+/// "Database Data Sources".
+/// </summary>
+public sealed class DatabaseConnection
+{
+    /// <summary>The database's provider.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<Ternary.Data.DataSourceProvider>))]
+    public Ternary.Data.DataSourceProvider Provider { get; set; } = Ternary.Data.DataSourceProvider.MsSql;
+
+    /// <summary>A Read-Only Data Source: no creates, updates or deletes, anywhere.</summary>
+    public bool ReadOnly { get; set; } = true;
+
+    /// <summary>The Vault secret with the connection string: one name, each environment's own value.</summary>
+    public string Secret { get; set; } = string.Empty;
 }
 
 /// <summary>A workbook's sheet when its data source was made: its name and columns, in order.</summary>
@@ -100,7 +122,9 @@ public enum DataSourceKind
     /// <summary>A CSV file: one model, a row per record.</summary>
     Csv,
     /// <summary>An Excel workbook: a sheet per model.</summary>
-    Xlsx
+    Xlsx,
+    /// <summary>Another database, connected live: a table or view per model.</summary>
+    Database
 }
 
 /// <summary>

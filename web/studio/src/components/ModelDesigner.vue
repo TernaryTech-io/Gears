@@ -27,7 +27,7 @@ import {
   applyKind, arrayTypes, dateTypes, defaultTextLength, fileAccepts, kindItems, kindOf, numberTypes, textFormats,
   type PropertyKind, type ValueKind
 } from '../propertyKinds'
-import { draftModel, kindLabels, projectDatabase, sourceColumns, sourceInterface } from '../dataSources'
+import { draftModel, projectDatabase, sourceColumns, sourceIcon, sourceInterface, sourceLabel } from '../dataSources'
 import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type Draft } from '../modelDraft'
 import BuildLog from './BuildLog.vue'
 import DatasetEditor from './DatasetEditor.vue'
@@ -95,7 +95,7 @@ function pickSource(value: unknown) {
 }
 const sourceItems = computed(() => [
   { value: projectDatabase, label: 'Project Database', description: model.value?.provider, icon: 'database' },
-  ...externalSources.value.map(s => ({ value: s.name, label: s.name, description: kindLabels[s.kind], icon: 'file-spreadsheet' }))
+  ...externalSources.value.map(s => ({ value: s.name, label: s.name, description: sourceLabel(s), icon: sourceIcon(s) }))
 ])
 /** The models in the selected data source, with their positions in the document. */
 const sourceModels = computed(() => doc.value.models.map((m, index) => ({ m, index })).filter(({ m }) => (m.source ?? '') === source.value))
@@ -104,10 +104,13 @@ const freeSheets = computed(() => selectedSource.value?.kind === 'Xlsx'
   ? (selectedSource.value.sheets ?? []).filter(s => !sourceModels.value.some(({ m }) => m.sheet === s.name))
   : [])
 /** A CSV file holds one record type, so it has one model; a workbook has one per sheet. */
-const canAddModel = computed(() => canEdit.value && !(selectedSource.value && (selectedSource.value.kind === 'Xlsx'
-  ? !freeSheets.value.length
-  : sourceModels.value.length)))
+const canAddModel = computed(() => canEdit.value && !(selectedSource.value && (selectedSource.value.kind === 'Database'
+  ? true
+  : selectedSource.value.kind === 'Xlsx'
+    ? !freeSheets.value.length
+    : sourceModels.value.length)))
 const addModelTitle = computed(() => !selectedSource.value || canAddModel.value ? undefined
+  : selectedSource.value.kind === 'Database' ? 'A database\'s models are its tables and views, read from the database itself.'
   : selectedSource.value.kind === 'Xlsx' ? 'Every sheet of the workbook has a model.' : 'A CSV file has one model.')
 watch(source, () => {
   modelSearch.value = ''

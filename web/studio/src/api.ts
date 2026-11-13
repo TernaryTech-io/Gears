@@ -173,8 +173,20 @@ export interface ModelDocument {
   /** External data sources: a CSV file has one model among `models` (its `source`), a workbook one per sheet. */
   dataSources: DataSourceModel[]
 }
-export type DataSourceKind = 'Csv' | 'Xlsx'
-/** An external data source: a file the app reads as data, kept with the schema (`.gears/datasources.json`). */
+export type DataSourceKind = 'Csv' | 'Xlsx' | 'Database'
+/** The providers a Database Data Source can use so far. */
+export type DatabaseProvider = 'MsSql' | 'PgSql' | 'MySql' | 'SqlLite'
+/** A Database Data Source's connection: each environment's connection string is in its Vault, under `secret`. */
+export interface DatabaseConnection {
+  provider: DatabaseProvider
+  /** A Read-Only Data Source: no creates, updates or deletes, anywhere. */
+  readOnly: boolean
+  /** The Vault secret with the connection string: one name, each environment's own value. */
+  secret: string
+}
+/** What a connection test found. */
+export interface ConnectionTest { serverVersion: string | null; database: string | null; milliseconds: number }
+/** An external data source: a file the app reads as data, or a database it connects to, kept with the schema (`.gears/datasources.json`). */
 export interface DataSourceModel {
   name: string
   /** Its name when read; null when new. */
@@ -189,6 +201,8 @@ export interface DataSourceModel {
   xlsx?: XlsxSettings | null
   /** A workbook's sheets when it was made, with their columns: each model reads one (its `sheet`). */
   sheets?: DataSourceSheet[]
+  /** How a database is reached; set for `Database`. */
+  database?: DatabaseConnection | null
 }
 /** How a workbook is read, as the Spreadsheet provider reads it. */
 export interface XlsxSettings {
@@ -875,6 +889,9 @@ export const api = {
     request<ModuleSet>('PUT', `/projects/${id}/modules/${encodeURIComponent(originalName ?? module.name)}`, { module, originalName: originalName ?? null }),
   deleteModule: (id: string, name: string) =>
     request<ModuleSet>('DELETE', `/projects/${id}/modules/${encodeURIComponent(name)}`),
+  /** Tries a Database Data Source's connection from Gears' server: `connectionString`, or the environment's value of `secret`. Builders. */
+  testConnection: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, connectionString: string | null, secret: string | null = null) =>
+    request<ConnectionTest>('POST', `/projects/${id}/environments/${kind}/data-sources/test-connection`, { provider, connectionString, secret }),
   dataSourceFiles: (id: string, kind: EnvironmentSlug) =>
     request<DataSourceFile[]>('GET', `/projects/${id}/environments/${kind}/data-source-files`),
   /** Uploads a data source's file straight into an environment's file store; the file it replaces is deleted (kept until it's purged). `run` is always null now. */

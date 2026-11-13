@@ -19,9 +19,11 @@ namespace Ternary.Gears.Modeling;
 /// <param name="Columns">A CSV file's columns when it was made.</param>
 /// <param name="Xlsx">How a workbook is read.</param>
 /// <param name="Sheets">A workbook's sheets when it was made, with their columns.</param>
-/// <param name="Models">A workbook's models, each reading its sheet's columns by position.</param>
+/// <param name="Models">A workbook's models, each reading its sheet's columns by position; a database's, a table or view each.</param>
+/// <param name="Database">How a database is reached.</param>
 public sealed record DataSourceOptions(string Name, string? Description, DataSourceKind Kind, CsvSettings? Csv, string? FileName, RecordModel? Model,
-    IReadOnlyList<string>? Columns = null, XlsxSettings? Xlsx = null, IReadOnlyList<DataSourceSheet>? Sheets = null, IReadOnlyList<RecordModel>? Models = null);
+    IReadOnlyList<string>? Columns = null, XlsxSettings? Xlsx = null, IReadOnlyList<DataSourceSheet>? Sheets = null, IReadOnlyList<RecordModel>? Models = null,
+    DatabaseConnection? Database = null);
 
 /// <summary>
 /// External data sources in a model document. Their models sit among the document's models (each
@@ -65,7 +67,8 @@ public static partial class ExternalDataSources
             {
                 Name = option.Name, OriginalName = option.Name, Description = option.Description, Kind = option.Kind,
                 Csv = option.Csv, FileName = option.FileName, Columns = [.. option.Columns ?? []], Xlsx = option.Xlsx,
-                Sheets = [.. (option.Sheets ?? []).Select(s => new DataSourceSheet { Name = s.Name, Columns = [.. s.Columns] })]
+                Sheets = [.. (option.Sheets ?? []).Select(s => new DataSourceSheet { Name = s.Name, Columns = [.. s.Columns] })],
+                Database = Copy(option.Database)
             });
             foreach (var stored in (option.Model is { } one ? [one] : option.Models ?? []))
             {
@@ -115,8 +118,12 @@ public static partial class ExternalDataSources
                 model.Source = null;
                 model.OriginalName = null;
                 model.Interface = null;
-                model.StoredName = null;
-                model.Relations = [];
+                if (source.Kind != DataSourceKind.Database)
+                {
+                    // A database's tables keep their own names and foreign keys; a file has neither.
+                    model.StoredName = null;
+                    model.Relations = [];
+                }
                 if (source.Kind != DataSourceKind.Xlsx)
                     model.Sheet = null;
                 foreach (var property in model.Properties)
@@ -124,6 +131,12 @@ public static partial class ExternalDataSources
                 return model;
             }).ToList();
             var options = new DataSourceOptions(source.Name.Trim(), Blank(source.Description), source.Kind, null, Blank(source.FileName), null);
+            if (source.Kind == DataSourceKind.Database)
+            {
+                var database = Copy(source.Database) ?? new DatabaseConnection();
+                database.Secret = database.Secret.Trim();
+                return options with { FileName = null, Database = database, Models = models };
+            }
             return source.Kind == DataSourceKind.Xlsx
                 ? options with
                 {
@@ -172,6 +185,8 @@ public static partial class ExternalDataSources
                 issues.Add(new ModelIssue($"{path}.xlsx.headerRow", $"{name}: the header row is 1 or more."));
             if (source.Kind == DataSourceKind.Csv && document.Models.Count(m => m.Source == source.Name) > 1)
                 issues.Add(new ModelIssue($"{path}.name", $"{name} holds one record type, so it has one model."));
+            if (source.Kind == DataSourceKind.Database)
+                ValidateConnection(source.Database, name, path, issues);
         }
 
         for (var m = 0; m < document.Models.Count; m++)
@@ -180,13 +195,16 @@ public static partial class ExternalDataSources
             if (model.Source is null)
                 continue;
             var path = $"models[{m}]";
-            if (!document.DataSources.Any(s => s.Name == model.Source))
+            var modelSource = document.DataSources.FirstOrDefault(s => s.Name == model.Source);
+            if (modelSource is null)
                 issues.Add(new ModelIssue($"{path}.name", $"{model.Name} reads {model.Source}, but there's no such data source."));
             if (!IdentifierRules.IsValidIdentifier(model.Name))
                 issues.Add(new ModelIssue($"{path}.name", $"{model.Name} isn't a valid name."));
             else if (otherNames.Contains(model.Name) || document.Models.Count(o => o.Name == model.Name) > 1)
                 issues.Add(new ModelIssue($"{path}.name", $"There's another model or dataset named {model.Name}."));
-            if (model.Relations.Count > 0)
+            // A database's models follow its schema, as detection reads it (Gears-Plan.md, Database Data Sources, step 3).
+            var file = modelSource?.Kind != DataSourceKind.Database;
+            if (file && model.Relations.Count > 0)
                 issues.Add(new ModelIssue($"{path}.relations[0].name", $"{model.Name} reads a file: it can't have relations."));
             if (document.DataSources.FirstOrDefault(s => s.Name == model.Source) is { Kind: DataSourceKind.Xlsx })
             {
@@ -208,6 +226,8 @@ public static partial class ExternalDataSources
                     issues.Add(new ModelIssue($"{at}.name", $"{property.Name} isn't a valid name."));
                 else if (property.Name == "Id" || !properties.Add(property.Name))
                     issues.Add(new ModelIssue($"{at}.name", $"{model.Name} has another property named {property.Name}."));
+                if (!file)
+                    continue;
                 if (property.Array || !ValueTypes.Contains(property.Type))
                     issues.Add(new ModelIssue($"{at}.type", $"{property.Name}: a file's columns are single values (text, numbers, dates, yes/no)."));
                 if (property.Column is not { } column || column < 0)
@@ -227,13 +247,56 @@ public static partial class ExternalDataSources
             var original = after.DataSources.FirstOrDefault(s => s.Name == source.Name)?.OriginalName;
             var old = before.FirstOrDefault(b => b.Name == (original ?? source.Name));
             if (old is null)
-                yield return new ModelChange(ChangeRisk.Safe, source.Name, $"New {source.Kind} data source{Read(source)}.");
+                yield return new ModelChange(ChangeRisk.Safe, source.Name, source.Database is { } database
+                    ? $"New {(database.ReadOnly ? "read-only " : "")}{ProviderName(database.Provider)} database, connected with the Vault secret {database.Secret}{Read(source)}."
+                    : $"New {source.Kind} data source{Read(source)}.");
             else if (!Same([old with { Name = source.Name }], [source]))
                 yield return new ModelChange(ChangeRisk.Safe, source.Name, old.Name != source.Name ? $"Renamed from {old.Name}." : "Changed its settings or model.");
         }
         foreach (var old in before.Where(b => !after.DataSources.Any(s => (s.OriginalName ?? s.Name) == b.Name)))
-            yield return new ModelChange(ChangeRisk.Safe, old.Name, "Removed. Its files stay in each environment's Project Database.");
+            yield return new ModelChange(ChangeRisk.Safe, old.Name, old.Kind == DataSourceKind.Database
+                ? $"Removed. The database isn't touched, and its connection string stays in each environment's Vault ({old.Database?.Secret})."
+                : "Removed. Its files stay in each environment's Project Database.");
     }
+
+    /// <summary>The providers a Database Data Source can use so far: the SQL ones (MongoDB and LiteDB come later).</summary>
+    public static readonly IReadOnlyList<DataSourceProvider> DatabaseProviders =
+        [DataSourceProvider.MsSql, DataSourceProvider.PgSql, DataSourceProvider.MySql, DataSourceProvider.SqlLite];
+
+    /// <summary>
+    /// The Vault secret a new Database Data Source's connection string goes in, named like its
+    /// record interface: "Sales Database" (<c>ISalesDatabase</c>) → <c>SalesDatabase.ConnectionString</c>.
+    /// </summary>
+    public static string DefaultSecret(string name)
+        => InterfaceName(name) is { Length: > 1 } found ? $"{found[1..]}.ConnectionString" : "ConnectionString";
+
+    /// <summary>A provider as people know it.</summary>
+    public static string ProviderName(DataSourceProvider provider) => provider switch
+    {
+        DataSourceProvider.MsSql => "SQL Server",
+        DataSourceProvider.PgSql => "PostgreSQL",
+        DataSourceProvider.MySql => "MySQL",
+        DataSourceProvider.SqlLite => "SQLite",
+        DataSourceProvider.MongoDb => "MongoDB",
+        DataSourceProvider.LiteDb => "LiteDB",
+        _ => provider.ToString()
+    };
+
+    private static void ValidateConnection(DatabaseConnection? database, string name, string path, List<ModelIssue> issues)
+    {
+        if (database is null)
+        {
+            issues.Add(new ModelIssue($"{path}.database", $"{name}: say which database it connects to."));
+            return;
+        }
+        if (!DatabaseProviders.Contains(database.Provider))
+            issues.Add(new ModelIssue($"{path}.database.provider", $"{name}: Gears connects to SQL Server, PostgreSQL, MySQL and SQLite databases so far, not {ProviderName(database.Provider)}."));
+        if (!Vault.ProjectVault.IsSecretName(database.Secret.Trim()))
+            issues.Add(new ModelIssue($"{path}.database.secret", $"{name}: the Vault secret's name starts with a letter and has only letters, digits, dots, dashes, underscores and colons, in at most 100 characters."));
+    }
+
+    private static DatabaseConnection? Copy(DatabaseConnection? database)
+        => database is null ? null : new DatabaseConnection { Provider = database.Provider, ReadOnly = database.ReadOnly, Secret = database.Secret };
 
     private static readonly char[] SheetNameCharacters = [':', '\\', '/', '?', '*', '[', ']'];
 

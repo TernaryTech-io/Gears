@@ -1,0 +1,87 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Ternary.Gears.Licensing;
+using static Ternary.Gears.Server.Tests.GearsApp;
+
+namespace Ternary.Gears.Server.Tests;
+
+/// <summary>
+/// Adding a Database Data Source end to end on SQLite (Gears-Plan.md, Database Data Sources,
+/// step 2): the wizard's connection test, typed or from the Vault; the connection string kept in
+/// the environment's Vault; and the data source saved with its provider, access and secret's
+/// name, never the connection string. Real builds; needs the local package feed.
+/// </summary>
+[Trait("Category", "Integration")]
+public class DatabaseDataSourceTests
+{
+    [Fact]
+    public async Task A_database_is_tested_kept_in_the_vault_and_saved_with_its_secrets_name()
+    {
+        Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
+        using var app = new GearsApp(Edition.Enterprise);
+        var owner = await app.ActivateAsync();
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Crm Link", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var note = new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } };
+        await SaveModelAsync(owner, id, new { models = new[] { note } });
+        var editor = await MemberAsync(app, owner, id, "editor@example.com", "Editor");
+
+        // The other database: a SQLite file of a CRM's own, outside the project.
+        var crm = Path.Combine(app.DataPath, "crm.db");
+        var connection = $"Data Source={crm}";
+        using (var create = new SqliteConnection(connection))
+        {
+            create.Open();
+            using var command = create.CreateCommand();
+            command.CommandText = "CREATE TABLE crm_accounts (account_id INTEGER PRIMARY KEY, full_name TEXT NOT NULL)";
+            command.ExecuteNonQuery();
+        }
+        var test = $"/api/projects/{id}/environments/development/data-sources/test-connection";
+
+        // The wizard's test, of the string typed: Builders only.
+        var tested = await Ok<JsonElement>(await owner.PostAsJsonAsync(test, new { provider = "SqlLite", connectionString = connection }, Json));
+        Assert.False(string.IsNullOrEmpty(tested.GetProperty("serverVersion").GetString()));
+        await Problem(await editor.PostAsJsonAsync(test, new { provider = "SqlLite", connectionString = connection }, Json), 403, "forbidden");
+        // A missing file fails rather than being made; MongoDB isn't connected to yet.
+        var missing = Path.Combine(app.DataPath, "missing.db");
+        await Problem(await owner.PostAsJsonAsync(test, new { provider = "SqlLite", connectionString = $"Data Source={missing}" }, Json), 400, "validation");
+        Assert.False(File.Exists(missing));
+        await Problem(await owner.PostAsJsonAsync(test, new { provider = "MongoDb", connectionString = "mongodb://localhost/crm" }, Json), 400, "validation");
+        // From the Vault: before the secret has a value, then after.
+        await Problem(await owner.PostAsJsonAsync(test, new { provider = "SqlLite", secret = "CrmDatabase.ConnectionString" }, Json), 404, "not_found");
+        var vault = $"/api/projects/{id}/environments/development/vault";
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"{vault}/CrmDatabase.ConnectionString", new { description = "The CRM", value = connection }, Json));
+        await Ok<JsonElement>(await owner.PostAsJsonAsync(test, new { provider = "SqlLite", secret = "CrmDatabase.ConnectionString" }, Json));
+
+        // Saved with the model: the provider, the access and the secret's name.
+        var source = new { name = "CRM Database", kind = "Database", database = new { provider = "SqlLite", readOnly = true, secret = "CrmDatabase.ConnectionString" } };
+        var baseCommit = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"))).GetProperty("document").GetProperty("baseCommit").GetString();
+        var saved = await owner.PutAsJsonAsync($"/api/projects/{id}/model", new { document = new { baseCommit, models = new[] { note }, dataSources = new[] { source } }, confirmed = true }, Json);
+        var started = await Ok<JsonElement>(saved);
+        if (started.TryGetProperty("run", out var run) && run.ValueKind == JsonValueKind.Object)
+            await RunSucceedsAsync(owner, id, started);
+
+        var document = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"))).GetProperty("document");
+        var read = document.GetProperty("dataSources").EnumerateArray().Single();
+        Assert.Equal("Database", read.GetProperty("kind").GetString());
+        var database = read.GetProperty("database");
+        Assert.Equal(("SqlLite", true, "CrmDatabase.ConnectionString"),
+            (database.GetProperty("provider").GetString(), database.GetProperty("readOnly").GetBoolean(), database.GetProperty("secret").GetString()));
+
+        // The options file in git names the secret; the connection string is only in the Vault.
+        var options = Directory.EnumerateFiles(app.DataPath, "datasources.json", SearchOption.AllDirectories)
+            .Single(f => !f.Contains(".deleted") && Path.GetFileName(Path.GetDirectoryName(f)) == ".gears");
+        var text = await File.ReadAllTextAsync(options);
+        Assert.Contains("CrmDatabase.ConnectionString", text);
+        Assert.DoesNotContain(crm.Replace("\\", "\\\\"), text);
+        Assert.DoesNotContain("Data Source", text);
+
+        // A secret's name is checked on save.
+        var bad = new { source.name, source.kind, database = new { provider = "SqlLite", readOnly = false, secret = "1 bad" } };
+        baseCommit = document.GetProperty("baseCommit").GetString();
+        await Problem(await owner.PutAsJsonAsync($"/api/projects/{id}/model", new { document = new { baseCommit, models = new[] { note }, dataSources = new[] { bad } }, confirmed = true }, Json), 400, "invalid_model");
+
+        using (var own = new SqliteConnection(connection))
+            SqliteConnection.ClearPool(own);
+    }
+}

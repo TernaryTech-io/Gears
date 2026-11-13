@@ -5,6 +5,7 @@ using Ternary.Gears.Modeling;
 using Ternary.Gears.Projects;
 using Ternary.Gears.Records;
 using Ternary.Gears.Server.Auth;
+using Ternary.Gears.Vault;
 using Ternary.Gears.Workspaces;
 
 namespace Ternary.Gears.Server.Endpoints;
@@ -14,6 +15,12 @@ namespace Ternary.Gears.Server.Endpoints;
 /// <param name="Truncated">Whether <paramref name="Text"/> is only the start, so its last line may be cut off.</param>
 /// <param name="Csv">How the data source reads it.</param>
 public sealed record CsvPreviewRequest(string Text, bool Truncated, CsvSettings Csv);
+
+/// <summary>A database to test: a connection string, or the Vault secret holding the environment's.</summary>
+/// <param name="Provider">The database's provider.</param>
+/// <param name="ConnectionString">The connection string to try; <see langword="null"/> uses <paramref name="Secret"/>'s value.</param>
+/// <param name="Secret">The Vault secret with the environment's connection string.</param>
+public sealed record ConnectionTestRequest(DataSourceProvider Provider, string? ConnectionString, string? Secret);
 
 internal static class DataSourceEndpoints
 {
@@ -26,6 +33,8 @@ internal static class DataSourceEndpoints
     /// are the builder's own loads of those files into memory (list, load, rows, unload), and the
     /// Query Builder's queries on them (<c>…/{source}/schema</c>, <c>…/{source}/query</c>). A
     /// workbook's load holds a model per sheet: <c>?model=</c> says which.
+    /// <c>…/environments/{kind}/data-sources/test-connection</c> tries a Database Data Source's
+    /// connection (Builders).
     /// </summary>
     public static RouteGroupBuilder MapDataSourceEndpoints(this RouteGroupBuilder api)
     {
@@ -75,6 +84,25 @@ internal static class DataSourceEndpoints
             using var body = await Body(context, token);
             var (file, run) = await databases.UploadFileAsync(access.Project, context.CurrentUser(), Kind(kind), source, fileName ?? string.Empty, body.ToArray(), token);
             return Results.Ok(new { file, run = run is null ? null : BuildRunDto.From(run, false) });
+        });
+
+        // A Database Data Source's connection, tried from Gears' server: the wizard's before it's
+        // saved, or the environment's from its Vault (Builders, who can read the Vault anyway).
+        project.MapPost("/environments/{kind}/data-sources/test-connection", async (string id, string kind, ConnectionTestRequest request,
+            ProjectService projects, ProjectVault vault, Querying.QueryRunner runner, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            if (!ExternalDataSources.DatabaseProviders.Contains(request.Provider))
+                throw new GearsException(GearsError.Validation, $"Gears connects to SQL Server, PostgreSQL, MySQL and SQLite databases so far, not {ExternalDataSources.ProviderName(request.Provider)}.");
+            var connection = request.ConnectionString;
+            if (string.IsNullOrWhiteSpace(connection))
+            {
+                if (string.IsNullOrWhiteSpace(request.Secret))
+                    throw new GearsException(GearsError.Validation, "Enter the connection string.");
+                connection = vault.Reveal(access.Project, Kind(kind), request.Secret)
+                    ?? throw new GearsException(GearsError.Validation, $"The Vault secret {request.Secret} has no value in this environment yet.");
+            }
+            return Results.Ok(await runner.TestConnectionAsync(request.Provider, connection, token));
         });
 
         var loads = project.MapGroup("/environments/{kind}/data-source-loads");
