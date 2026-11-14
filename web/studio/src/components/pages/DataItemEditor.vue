@@ -8,7 +8,7 @@ import type { DataFilter, DataItem } from '../../api'
 import { useBuilder } from './builder'
 import FilterEditor from './FilterEditor.vue'
 import HandlerList from './HandlerList.vue'
-import { fieldsFor, usePageData } from './pageData'
+import { fieldsFor, savesTo, usePageData } from './pageData'
 // The code editor's own entry; Monaco loads the first time an editor is shown.
 import { TCodeEditor } from '@ternarytech-io/gears-ui/code-editor'
 
@@ -38,7 +38,7 @@ function reread(change: Partial<DataItem>) {
 
 const PROJECT = '@project'
 const sourceItems = computed(() => (schema.value?.sources ?? []).map(s => ({
-  label: s.label, value: s.name ?? PROJECT, description: s.name == null ? undefined : s.kind === 'Database' ? 'Database, read live' : s.kind === 'Csv' ? 'CSV file' : 'Excel workbook'
+  label: s.label, value: s.name ?? PROJECT, description: s.name == null ? undefined : s.kind === 'Database' ? (s.writable ? 'Database, read and written live' : 'Database, read live') : s.kind === 'Csv' ? 'CSV file' : 'Excel workbook'
 })))
 const source = computed(() => schema.value?.sources.find(s => s.name === (props.item.source ?? null)) ?? null)
 function chooseSource(value: string | null | undefined) {
@@ -58,7 +58,7 @@ const query = computed(() => schema.value?.queries.find(q => q.id === props.item
 const missingModel = computed(() => !!schema.value && !!props.item.model && !modelItems.value.some(m => m.value === props.item.model))
 const missingQuery = computed(() => !!schema.value && !!props.item.query && !query.value)
 /** An Editable table can't edit what this reads. */
-const readOnlyForTable = computed(() => props.editsModel && (!!props.item.source || queryMode.value))
+const readOnlyForTable = computed(() => props.editsModel && !savesTo(schema.value, props.item))
 
 // What it can filter and sort on (not Files).
 const fields = computed(() => fieldsFor(schema.value, { source: props.item.source ?? null, model: props.item.query ? null : props.item.model, query: props.item.query || null })
@@ -93,7 +93,7 @@ function addSort() {
       <TSelect :model-value="item.source ?? PROJECT" :items="sourceItems" size="sm" :disabled="disabled" aria-label="Data source" @update:model-value="chooseSource" />
       <TTabs :model-value="queryMode ? 'query' : 'model'" :items="modeItems" variant="segmented" size="sm" :class="{ 'pe-none opacity-50': disabled }"
         @update:model-value="chooseMode" />
-      <div v-if="readOnlyForTable" class="small text-danger">An Editable table edits a model of the Project Database. This reads something read-only.</div>
+      <div v-if="readOnlyForTable" class="small text-danger">An Editable table edits a model of the Project Database or a read-write database. This reads something read-only.</div>
 
       <template v-if="!queryMode">
         <TSelect :model-value="item.model" :items="modelItems" size="sm" placeholder="Choose a model" :disabled="disabled" :invalid="missingModel" aria-label="Model"

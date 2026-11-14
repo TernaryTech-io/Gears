@@ -42,7 +42,7 @@ public static class DatabaseCode
     /// (<paramref name="assemblyName"/>), so the app, automations and workers use the classes
     /// beside the project's own.
     /// </summary>
-    public static CodeAssembly Spec(string assemblyName, IReadOnlyList<DataSourceOptions> sources)
+    public static CodeAssembly Spec(string assemblyName, IReadOnlyList<DataSourceOptions> sources, Converters.ConvertersFile? converters = null)
     {
         var spec = CodeAssembly.Create(assemblyName).WithVersion(1, 0, 0).AsRecordLibrary();
         foreach (var source in Databases(sources))
@@ -60,7 +60,13 @@ public static class DatabaseCode
                 var record = spec.HasExternalRecord(category, model.Name, model.StoredName!, model.Schema, Blank(model.Description));
                 records[model.Name] = record;
                 foreach (var property in model.Properties.Where(p => !p.Missing))
-                    record.HasProperty(Property(property, database.Provider));
+                {
+                    var code = Property(property, database.Provider);
+                    // Converters run on values written to a read-write connection (step 6c).
+                    if (!database.ReadOnly)
+                        DatabaseConversions.Apply(code, model.Name, property.Name, converters);
+                    record.HasProperty(code);
+                }
             }
             foreach (var model in models)
             {
@@ -108,6 +114,15 @@ public static class DatabaseCode
             });
         return code;
     }
+
+    /// <summary>
+    /// Whether the database makes a new record's value of <paramref name="property"/>: a key column
+    /// marked so, or, as EF's conventions have it, a table's single whole-number key with no
+    /// marking. Forms and tables don't edit it.
+    /// </summary>
+    public static bool MadeByDatabase(RecordModel model, PropertyModel property)
+        => property.Key is not null && (property.Generated == KeyGenerated.Database
+            || property.Generated is null && property.Type is PropertyType.Int or PropertyType.Long && model.Properties.Count(p => p.Key is not null) == 1);
 
     /// <summary>The providers the databases need packages for, beyond <paramref name="projectProvider"/>.</summary>
     public static IReadOnlyList<DataSourceProvider> ExtraProviders(IReadOnlyList<DataSourceOptions> sources, DataSourceProvider projectProvider)

@@ -105,8 +105,9 @@ public sealed record DataSort(string Field, bool Descending = false);
 /// <param name="File">A File property: its value is a File Storage file's id, name, size and type, as JSON.</param>
 /// <param name="Form">Its Form tab: how an input for it starts (placeholder, help, mask, format…).</param>
 /// <param name="Multiple">A Files property: a list of File property values. It can't be filtered or sorted on.</param>
+/// <param name="Generated">For a database's model: a key the database makes (an identity), which forms and tables don't edit.</param>
 public sealed record PageDataField(string Name, QueryFieldType Type, bool Nullable, IReadOnlyList<FilterOperator> Operators, PageDataRelation? Relation = null,
-    bool File = false, PropertyForm? Form = null, bool Multiple = false);
+    bool File = false, PropertyForm? Form = null, bool Multiple = false, bool Generated = false);
 
 /// <summary>What a relation's key points to: a model or a dataset, and the property that names its records.</summary>
 public sealed record PageDataRelation(string Target, string Display, bool Dataset);
@@ -116,7 +117,8 @@ public sealed record PageDataModel(string Name, IReadOnlyList<PageDataField> Fie
 
 /// <summary>A data source: the Project Database (<paramref name="Name"/> <see langword="null"/>) or an External Data Source, with its models.</summary>
 /// <param name="Kind"><c>Database</c>, <c>Csv</c> or <c>Xlsx</c>.</param>
-public sealed record PageDataSource(string? Name, string Label, string Kind, IReadOnlyList<PageDataModel> Models);
+/// <param name="Writable">A Database Data Source on a read-write connection: forms and Editable tables save its records, through the app.</param>
+public sealed record PageDataSource(string? Name, string Label, string Kind, IReadOnlyList<PageDataModel> Models, bool Writable = false);
 
 /// <summary>A saved query a data component can be bound to: shared, and made in the Query Builder.</summary>
 /// <param name="Source">Its data source; <see langword="null"/> for the Project Database.</param>
@@ -186,7 +188,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             [.. document.Models.Where(m => m.Source is null && m.Name.Length > 0).Select(m => ModelOf(m, document))])];
         // A database's models whose tables Check again marked missing aren't read.
         sources.AddRange(document.DataSources.Select(s => new PageDataSource(s.Name, s.Name, s.Kind.ToString(),
-            [.. document.Models.Where(m => m.Source == s.Name && m.Name.Length > 0 && !m.Missing).Select(m => ModelOf(m, document))])));
+            [.. document.Models.Where(m => m.Source == s.Name && m.Name.Length > 0 && !m.Missing).Select(m => ModelOf(m, document))],
+            s is { Kind: DataSourceKind.Database, Database.ReadOnly: false })));
         return new PageDataSchema(sources, [.. saved.ForPages(project).Select(Describe).OfType<PageDataQuery>()]);
     }
 
@@ -252,7 +255,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             var options = (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source)
                 ?? throw new GearsException(GearsError.NotFound, $"There's no External Data Source {source} in {environment}.");
             result = options.Kind == DataSourceKind.Database
-                ? (await databases.RunAsync(project, environment, options, query, token)).Result
+                ? WithKeys(options, query, (await databases.RunAsync(project, environment, options, query, token)).Result)
                 : await loads.QueryForPagesAsync(project, environment, options, query, await ConvertersAsync(project, environment, token), token);
         }
         var related = request.Related is { Count: > 0 } asked
@@ -261,6 +264,34 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 : await DatabaseRelatedAsync(project, environment, source, query.Source, result, asked, token)
             : null;
         return new PageDataResult(result.Columns, result.Rows, result.Total, related);
+    }
+
+    /// <summary>
+    /// A database model's rows with their <c>Id</c>: the key columns' values as text, a composite's
+    /// separated by commas (<c>7,2</c>), as the app's API routes and writes them, so forms and
+    /// Editable tables find each row's record there. Rows grouped and totalled, or without every
+    /// key column, have none.
+    /// </summary>
+    private static QueryResult WithKeys(DataSourceOptions options, QueryModel query, QueryResult result)
+    {
+        if (query.GroupBy.Count > 0 || query.Aggregates.Count > 0
+            || options.Models?.FirstOrDefault(m => m.Name == query.Source) is not { } model)
+            return result;
+        var names = result.Columns.Select(c => c.Name).ToList();
+        var keys = model.Properties.Where(p => p.Key is not null && !p.Missing).OrderBy(p => p.Key).Select(p => names.IndexOf(p.Name)).ToList();
+        if (keys.Count == 0 || keys.Contains(-1) || names.Contains("Id"))
+            return result;
+        static string Text(object? value) => value switch
+        {
+            null => "",
+            IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+            _ => value.ToString() ?? ""
+        };
+        return result with
+        {
+            Columns = [new QueryColumn("Id", QueryFieldType.Text), .. result.Columns],
+            Rows = [.. result.Rows.Select(row => (object?[])[string.Join(",", keys.Select(i => Text(row[i]))), .. row])]
+        };
     }
 
     /// <summary>
@@ -604,11 +635,18 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 }
                 var edits = component.Type == ComponentCatalog.EditableTable;
                 var form = component.Type == ComponentCatalog.Form;
-                if ((edits || form) && (!string.IsNullOrEmpty(read.Item.Query) || !string.IsNullOrEmpty(read.Item.Source)))
+                // A read-write database's models save through the app; files and saved queries are read-only.
+                var database = string.IsNullOrEmpty(read.Item.Query) && !string.IsNullOrEmpty(read.Item.Source)
+                    ? schema!.Sources.FirstOrDefault(s => s.Name == read.Item.Source && s.Kind == nameof(DataSourceKind.Database))
+                    : null;
+                if ((edits || form) && (!string.IsNullOrEmpty(read.Item.Query) || !string.IsNullOrEmpty(read.Item.Source)) && database is not { Writable: true })
                 {
+                    var what = read.Query is not null ? "a saved query, which is read-only"
+                        : database is not null ? $"{database.Name}, a database on a read-only connection"
+                        : "an External Data Source's file, which is read-only";
                     Add(edits
-                        ? $"An Editable table edits a model of the Project Database, and {read.Item.Name} reads {(read.Query is null ? "an External Data Source" : "a saved query")}, which is read-only. Use an Advanced table for it."
-                        : $"A form saves a record of a model of the Project Database, and {read.Item.Name} reads {(read.Query is null ? "an External Data Source" : "a saved query")}, which is read-only.");
+                        ? $"An Editable table edits a model of the Project Database or a read-write database, and {read.Item.Name} reads {what}. Use an Advanced table for it."
+                        : $"A form saves a record of a model of the Project Database or a read-write database, and {read.Item.Name} reads {what}.");
                     continue;
                 }
                 if (read.Query is { } query)
@@ -644,8 +682,10 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                         {
                             if (name == "Id")
                                 issues.Add(new(page.Name, $"{input.Name}.field", "Id is the record's key, which a form doesn't edit."));
-                            else if (fields.All(f => f.Name != name))
+                            else if (fields.FirstOrDefault(f => f.Name == name) is not { } edited)
                                 issues.Add(new(page.Name, $"{input.Name}.field", $"{name} isn't in {modelName}."));
+                            else if (edited.Generated)
+                                issues.Add(new(page.Name, $"{input.Name}.field", $"{name} is the record's key, which the database makes, so a form doesn't edit it."));
                         }
 
                 // A List or Grid view's filters and sort choices name the model's fields.
@@ -664,7 +704,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                             foreach (var name in list.Where(c => c?["editable"] is JsonValue e && e.TryGetValue<bool>(out var on) && on)
                                 .Select(c => c?["field"]?.GetValue<string>()).OfType<string>())
                                 if (fields.FirstOrDefault(f => f.Name == name) is { } field && !CanEdit(field))
-                                    issues.Add(new(page.Name, $"{component.Name}.{columns.Key}", $"{name} can't be edited in a table{(field.Name == "Id" ? ": it's the record's key" : ": it's a key that isn't a relation's")}."));
+                                    issues.Add(new(page.Name, $"{component.Name}.{columns.Key}", $"{name} can't be edited in a table{(field.Name == "Id" ? ": it's the record's key" : field.Generated ? ": it's the record's key, which the database makes" : ": it's a key that isn't a relation's")}."));
                     }
             }
         }
@@ -697,7 +737,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
 
     /// <summary>Whether an Editable table can edit a field: anything but the record's key and keys that aren't a relation's.</summary>
     public static bool CanEdit(PageDataField field)
-        => field.Name != "Id" && (field.Type is not (QueryFieldType.Key) || field.Relation is not null);
+        => field.Name != "Id" && !field.Generated && (field.Type is not (QueryFieldType.Key) || field.Relation is not null);
 
     /// <summary>A data property's value as a binding; <see langword="null"/> when it isn't one.</summary>
     public static DataBinding? BindingOf(JsonNode? value)
@@ -755,17 +795,22 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
 
     /// <summary>
     /// A Database Data Source's model: its columns (not those Check again marked missing), each
-    /// foreign key's naming the record it points to, and its form settings.
+    /// foreign key's naming the record it points to, and its form settings. With a key, also its
+    /// <c>Id</c>: the key as text (<see cref="WithKeys"/>), which can't be filtered or sorted on.
     /// </summary>
     private static PageDataModel DatabaseModelOf(RecordModel model, ModelDocument document)
-        => new(model.Name, [.. model.Properties.Where(p => p.Name.Length > 0 && !p.Missing).Select(p =>
-        {
-            var type = QuerySchema.FieldType(p.Type);
-            var target = DatabaseTargetOf(document.Models.Where(m => m.Source == model.Source), model, p.Name);
-            return new PageDataField(p.Name, type, p.Nullable || !p.Required, QueryValues.OperatorsFor(type),
-                target is var (to, _, display) ? new PageDataRelation(to.Name, display, false) : null,
-                Form: p.Form is { IsEmpty: false } ? p.Form : null);
-        })]);
+        => new(model.Name,
+        [
+            .. model.Properties.Any(p => p.Key is not null && !p.Missing) ? [new PageDataField("Id", QueryFieldType.Text, false, [])] : Array.Empty<PageDataField>(),
+            .. model.Properties.Where(p => p.Name.Length > 0 && !p.Missing).Select(p =>
+            {
+                var type = QuerySchema.FieldType(p.Type);
+                var target = DatabaseTargetOf(document.Models.Where(m => m.Source == model.Source), model, p.Name);
+                return new PageDataField(p.Name, type, p.Nullable || !p.Required, QueryValues.OperatorsFor(type),
+                    target is var (to, _, display) ? new PageDataRelation(to.Name, display, false) : null,
+                    Form: p.Form is { IsEmpty: false } ? p.Form : null, Generated: DatabaseCode.MadeByDatabase(model, p));
+            })
+        ]);
 
     private static PageDataRelation? RelationOf(string name, ModelDocument document)
         => document.Models.FirstOrDefault(m => m.Name == name && m.Source is null) is { } target

@@ -281,7 +281,8 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         folder ??= Root(project);
         var databases = Modeling.DatabaseCode.Databases(sources);
         var target = Path.Combine(ModelsFolder(project, folder), Modeling.DatabaseCode.Folder.Replace('/', Path.DirectorySeparatorChar));
-        var generated = CSharpGenerator.Generate(Modeling.DatabaseCode.Spec(AssemblyName(project), databases),
+        var converters = Converters.ConverterSettings.Read(folder);
+        var generated = CSharpGenerator.Generate(Modeling.DatabaseCode.Spec(AssemblyName(project), databases, converters),
             new CodeGenerationOptions { IncludeProject = false, IncludeScaffolds = false, HeaderNote = DatabaseHeaderNote, EndOfLine = "\n" });
         if (!generated.Success)
             throw new GearsException(GearsError.Validation, $"The Database Data Sources' code doesn't generate: {generated}");
@@ -292,6 +293,23 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         {
             var written = CodeWriter.WriteTo(target, generated.Value!, new CodeWriterOptions { WriteProject = false });
             result = written.Success ? written.Value! : throw new GearsException(GearsError.Conflict, $"The Database Data Sources' code couldn't be written: {written}");
+        }
+
+        // The Converters the databases' properties use, as C# beside them (step 6c).
+        var conversions = Path.Combine(target, Modeling.DatabaseConversions.FileName);
+        if (Modeling.DatabaseConversions.Code(project.RootNamespace, databases, converters) is { } conversionCode)
+        {
+            Directory.CreateDirectory(target);
+            if (!File.Exists(conversions) || File.ReadAllText(conversions) != conversionCode)
+            {
+                File.WriteAllText(conversions, conversionCode);
+                result.Written.Add(Modeling.DatabaseConversions.FileName);
+            }
+        }
+        else if (File.Exists(conversions))
+        {
+            File.Delete(conversions);
+            result.Deleted.Add(Modeling.DatabaseConversions.FileName);
         }
 
         var registration = Path.Combine(folder, "src", $"{project.RootNamespace}.Api", Modeling.DatabaseCode.RegistrationFile);

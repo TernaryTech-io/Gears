@@ -330,6 +330,16 @@ export function usePageData(): PageDataContext | null {
   return inject(pageDataKey, null)
 }
 
+/**
+ * Whether forms and Editable tables can save what a data item reads: a model of the Project
+ * Database, or of a database on a read-write connection. Saved queries and files are read-only.
+ */
+export function savesTo(schema: PageDataSchema | null, item: Pick<BoundData, 'source' | 'query'>): boolean {
+  if (item.query) return false
+  if (!item.source) return true
+  return !!schema?.sources.find(s => s.name === item.source)?.writable
+}
+
 /** The fields a binding (or a data item) offers: its model's, or its query's columns (all its model's when it names none). */
 export function fieldsFor(schema: PageDataSchema | null, binding: Pick<BoundData, 'source' | 'model' | 'query'>): PageDataField[] {
   if (!schema) return []

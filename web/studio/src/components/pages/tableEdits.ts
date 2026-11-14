@@ -31,13 +31,24 @@ export function editFields(model: RuntimeModel | null, types: Record<string, Fie
   const found = new Map<string, EditField>()
   if (!model) return found
   for (const p of model.properties) {
-    if (p.name === 'Id' || (p.array && !p.file) || (p.textFormat && p.textFormat !== 'Plain')) continue
+    // A database's key that the database makes (an identity) isn't edited.
+    if (p.name === 'Id' || (p.array && !p.file) || (p.textFormat && p.textFormat !== 'Plain') || madeByDatabase(model, p)) continue
     found.set(p.name, { name: p.name, type: types[p.name] ?? typeOfProperty(p), property: p, relation: null,
       required: !p.array && (p.required || (!p.nullable && p.type === 'String')) })
   }
   for (const k of keysOf(model))
     found.set(k.name, { name: k.name, type: 'Key', property: null, relation: k.target, required: false })
   return found
+}
+
+/**
+ * Whether a database's key column is made by the database: marked so, or (EF's conventions) a
+ * table's single whole-number key with no marking. As the server's DatabaseCode.MadeByDatabase.
+ */
+function madeByDatabase(model: RuntimeModel, p: PropertyModel): boolean {
+  if (p.key == null) return false
+  if (p.generated) return p.generated === 'Database'
+  return (p.type === 'Int' || p.type === 'Long') && model.properties.filter(x => x.key != null).length === 1
 }
 
 /** The keys a model's records hold: as the server lists them, else its has-ones'. */

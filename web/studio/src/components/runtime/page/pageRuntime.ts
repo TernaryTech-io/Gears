@@ -394,12 +394,15 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
   /** A form's inputs that edit a field. */
   const formInputs = (form: PageComponent) =>
     [...formOf].filter(([id, f]) => f.id === form.id && inputs.has(byId.get(id)?.type ?? '') && fieldOfInput(byId.get(id)!)).map(([id]) => byId.get(id)!)
-  /** A form's model (with what its fields take), from its data item; null when it reads no model of the Project Database. */
+  /**
+   * A form's model (with what its fields take), from its data item; null when it reads no model
+   * of the Project Database or of a read-write database (the runtime lists only those it saves).
+   */
   function formModel(form: PageComponent): { model: RuntimeModel; fields: Map<string, EditField> } | null {
     const binding = form.props?.data
     const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
     const item = name ? (visible.get(form.id) ?? page.data ?? []).find(i => i.name === name) : null
-    if (!item || item.query || item.source) return null
+    if (!item || item.query) return null
     const model = data.models?.find(m => m.name === item.model)
     return model ? { model, fields: editFields(model, {}) } : null
   }
@@ -473,7 +476,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       return true
     }
     if (!model) {
-      state.error = `${form.name} reads no model of the Project Database.`
+      state.error = `${form.name} reads no model of the Project Database or of a read-write database.`
       void fire(form, 'error')
       return false
     }
@@ -519,7 +522,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     }
     const model = formModel(form)
     if (!model) {
-      state.error = `${form.name} reads no model of the Project Database.`
+      state.error = `${form.name} reads no model of the Project Database or of a read-write database.`
       void fire(form, 'error')
       return false
     }

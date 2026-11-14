@@ -196,30 +196,98 @@ public class DatabaseDataSourceTests
         var queried = await Ok<JsonElement>(await owner.PostAsJsonAsync($"{contacts}/query", new { filter = Has("Email", "birch"), take = 10 }, Json));
         var bob = queried.GetProperty("items").EnumerateArray().Single();
         Assert.Equal(("bob@birch.test", 11, 2), (bob.GetProperty("email").GetString(), bob.GetProperty("contactId").GetInt32(), bob.GetProperty("accountId").GetInt32()));
-        // The record's key is its own column: fetched by it, with no Id, Version or TimeStamp of Gears'.
+        // The record's key is its own column: fetched by it, its id that key as text (as routes
+        // take it), and no Version or TimeStamp of Gears'.
         var fetched = await Ok<JsonElement>(await owner.GetAsync($"{contacts}/10"));
-        Assert.Equal("ann@acme.test", fetched.GetProperty("email").GetString());
-        Assert.False(fetched.TryGetProperty("id", out _) || fetched.TryGetProperty("version", out _));
+        Assert.Equal(("ann@acme.test", "10"), (fetched.GetProperty("email").GetString(), fetched.GetProperty("id").GetString()));
+        Assert.False(fetched.TryGetProperty("version", out _) || fetched.TryGetProperty("timeStamp", out _));
         await Problem(await owner.PostAsJsonAsync(contacts, new { email = "dee@new.test" }, Json), 403, "forbidden");
         await Problem(await owner.DeleteAsync($"{contacts}/10"), 403, "forbidden");
 
-        // Read and write: the Builder changes the connection; the app restarts on the new code.
+        // 6b: forms and Editable tables save a read-write database's records, not a read-only one's.
+        var pages = $"/api/projects/{id}/pages";
+        object Page(object[] columns) => new
+        {
+            page = new
+            {
+                name = "Contacts",
+                data = new[] { new { id = "d-contacts", name = "contacts", source = "CRM Database", model = "CrmContact", filters = Array.Empty<object>() } },
+                components = new object[]
+                {
+                    new { id = "t", type = "editableTable", name = "contactTable", layout = new { x = 0, y = 0, w = 12, h = 40 }, props = new { data = new { item = "contacts", pageSize = 25 }, columns } }
+                }
+            }
+        };
+        var refusedPage = await owner.PutAsJsonAsync($"{pages}/Contacts", Page([new { field = "Email", editable = true }]), Json);
+        Assert.Contains("a database on a read-only connection", await refusedPage.Content.ReadAsStringAsync());
+        await Problem(refusedPage, 400, "validation");
+
+        // Read and write: the Builder changes the connection, and (6c) gives two of its columns
+        // Converters for the values written to them; the app restarts on the new code.
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/converters", new
+        {
+            converters = new object[]
+            {
+                new { name = "Contact email", output = "String", casing = "LowerCase" },
+                new { name = "Hash number", output = "Long", replace = new[] { new { find = "#" } } }
+            }
+        }, Json));
+        // Saving Converters commits, so the running app restarts on that commit first.
+        var converted = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development"))).GetProperty("appliedCommit").GetString();
+        await WaitForAsync(async () =>
+        {
+            var hosted = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development/app"));
+            return hosted.GetProperty("status").GetString() == "Running" && hosted.GetProperty("commit").GetString() == converted;
+        });
         var current = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"));
         var draft = System.Text.Json.Nodes.JsonNode.Parse(current.GetProperty("document").GetRawText())!;
         draft["dataSources"]![0]!["database"]!["readOnly"] = false;
+        var contactProperties = draft["models"]!.AsArray().Single(m => (string?)m!["name"] == "CrmContact")!["properties"]!.AsArray();
+        contactProperties.Single(p => (string?)p!["name"] == "Email")!["conversions"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["converter"] = "Contact email" });
+        contactProperties.Single(p => (string?)p!["name"] == "AccountId")!["conversions"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["converter"] = "Hash number" });
         await SaveModelAsync(owner, id, JsonDocument.Parse(draft.ToJsonString()).RootElement);
         Assert.DoesNotContain("[ReadOnlyAccess]", await File.ReadAllTextAsync(Path.Combine(generated, "CRMDatabaseDb.g.cs")));
+        Assert.Contains("[JsonConverter(typeof(CrmContactEmailJson))]", await File.ReadAllTextAsync(Path.Combine(generated, "CrmContact.g.cs")));
+        Assert.Contains("public static readonly GearsConverter HashNumber", await File.ReadAllTextAsync(Path.Combine(generated, "GearsConversions.g.cs")));
         var head = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development"))).GetProperty("appliedCommit").GetString();
         await WaitForAsync(async () =>
         {
             var hosted = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development/app"));
             return hosted.GetProperty("status").GetString() == "Running" && hosted.GetProperty("commit").GetString() == head;
         });
-        // A new contact gets the database's key; it's changed and deleted by that key.
-        var added = await owner.PostAsJsonAsync(contacts, new { email = "dee@new.test", accountId = 1 }, Json);
+        // The page saves now, editing its columns but not the key the database makes.
+        var generatedKey = await owner.PutAsJsonAsync($"{pages}/Contacts", Page([new { field = "ContactId", editable = true }]), Json);
+        Assert.Contains("which the database makes", await generatedKey.Content.ReadAsStringAsync());
+        await Problem(generatedKey, 400, "validation");
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Contacts", Page([new { field = "Email", editable = true }, new { field = "AccountId", editable = true }]), Json));
+        // Its rows carry their Id, the key as the app's routes take it, and the runtime lists the
+        // model at its route in the app, where the table saves.
+        var keyed = await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
+        {
+            definition = new { id = "i1", name = "contacts", source = "CRM Database", model = "CrmContact", sort = new { field = "Email", descending = false } }, skip = 0, take = 25
+        }, Json));
+        Assert.Equal(["10", "11", "12"], Column(keyed, "Id"));
+        var runtime = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development/runtime"));
+        var runtimeContact = runtime.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmContact");
+        var route = runtimeContact.GetProperty("route").GetString();
+        Assert.Equal("api/crm-database/crm-contact", route);
+        // What an Editable table's save sends: the records read again by their ids, then updated whole.
+        var many = await Ok<JsonElement>(await owner.GetAsync($"/apps/{id}/development/{route}?id=10&id=11"));
+        var edited = System.Text.Json.Nodes.JsonNode.Parse(many.GetRawText())!.AsArray();
+        edited[0]!["email"] = "ann@acme.example";
+        Assert.Equal(2, (await Ok<JsonElement>(await owner.PutAsJsonAsync($"/apps/{id}/development/{route}", edited, Json))).GetArrayLength());
+        Assert.Equal("ann@acme.example", (await Ok<JsonElement>(await owner.GetAsync($"{contacts}/10"))).GetProperty("email").GetString());
+
+        // A new contact gets the database's key; it's changed and deleted by that key. Its values
+        // go through their Converters (6c): the email lower-cased and trimmed, the account read from "#1".
+        var unread = await owner.PostAsJsonAsync(contacts, new { email = "x@new.test", accountId = "one" }, Json);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, unread.StatusCode);
+        Assert.Contains("Hash number", await unread.Content.ReadAsStringAsync());
+        var added = await owner.PostAsJsonAsync(contacts, new { email = "  DEE@New.Test ", accountId = "#1" }, Json);
         Assert.True(added.StatusCode == System.Net.HttpStatusCode.Created, await added.Content.ReadAsStringAsync());
         var dee = await added.Content.ReadFromJsonAsync<JsonElement>(Json);
         var deeId = dee.GetProperty("contactId").GetInt32();
+        Assert.Equal(("dee@new.test", 1), (dee.GetProperty("email").GetString(), dee.GetProperty("accountId").GetInt32()));
         Assert.True(deeId > 12);
         Assert.EndsWith($"/crm-contact/{deeId}", added.Headers.Location!.ToString());
         var changed = await Ok<JsonElement>(await owner.PutAsJsonAsync($"{contacts}/{deeId}", new { email = "dee@acme.test", accountId = 1 }, Json));

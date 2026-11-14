@@ -634,6 +634,8 @@ export interface ChartMapping {
 /** What a relation's key points to: a model or a dataset, and the property that names its records. */
 export interface PageDataRelation { target: string; display: string; dataset: boolean }
 export interface PageDataField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[]; relation?: PageDataRelation | null
+  /** A database's key that the database makes, which forms and tables don't edit. */
+  generated?: boolean
   /** A File property: its value is a FileValue, as JSON. */
   file?: boolean
   /** A Files property: a list of File values. It isn't filtered or sorted on. */
@@ -642,7 +644,8 @@ export interface PageDataField { name: string; type: FieldType; nullable: boolea
   form?: PropertyForm | null }
 export interface PageDataModel { name: string; fields: PageDataField[] }
 /** A data source: the Project Database (`name` null) or an External Data Source. */
-export interface PageDataSource { name: string | null; label: string; kind: 'Database' | 'Csv' | 'Xlsx'; models: PageDataModel[] }
+/** `writable`: a database on a read-write connection, whose records forms and Editable tables save through the app. */
+export interface PageDataSource { name: string | null; label: string; kind: 'Database' | 'Csv' | 'Xlsx'; models: PageDataModel[]; writable?: boolean }
 /** A shared saved query made in the Query Builder; `columns` empty for all the model's fields. */
 /** A card's total of its data's rows; `trend` the same total over recent periods by a date field (a sparkline's). */
 export interface CardTotal {

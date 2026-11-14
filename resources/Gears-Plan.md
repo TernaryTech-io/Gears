@@ -5058,6 +5058,50 @@ Each ends with a review before the next.
          database's key comes back), updated, refused with a different key in the body, and
          deleted;
        - a text-keyed region created and fetched.
+
+   **6b built 2026-11-13:** forms and Editable tables save a read-write database's records.
+   - **Their `id`:** an external record's JSON has `id`, its key as text (`10`, `NZ`, `7,2`),
+     read only (`ExternalRecord.KeyText`, Ternary.Data.Core). A database model's page rows get the
+     same `Id` column, made from the key columns (it can't be filtered or sorted on). So forms
+     and tables find, fetch and update each row's record in the app as they do the Project
+     Database's.
+   - **The runtime** lists a read-write database's models once the commit has their code, at
+     their interface's route (`api/crm-database/crm-contact`; an acronym stays one word).
+     Relation keys aren't pickers there yet: a foreign key is edited as its value.
+   - **Page checks:** a form or Editable table on a read-only connection's model is refused
+     ("a database on a read-only connection"), as on a file or a saved query. A key the database
+     makes (marked so, or a single whole-number key, as EF's conventions have it) isn't edited by
+     a form input or a table column. A property marked missing isn't in the fields, so an input
+     on it gets the page check's "isn't in" issue.
+   - **The Page Builder** offers a read-write database's data items to forms and tables
+     (`savesTo`), lists its fields for a form's inputs (not a key the database makes), and
+     describes it as "Database, read and written live".
+   - **Tests (server, end to end):** a table page refused while read-only, then refused on the
+     generated key and saved on Email and AccountId; the rows' `Id`s; the runtime's route; a
+     table's save (the records read by their ids, then updated whole).
+
+   **6c built 2026-11-13:** Converters run on values written to a read-write database, as
+   generated C#.
+   - **`DatabaseConversions`** writes `GearsConversions.g.cs` beside the database's code:
+     - a `GearsConverter` per Converter its properties use: the same steps as Gears'
+       `ConverterRunner` (replace, trim, then read as the output with its culture and options;
+       the date pattern's regex is worked out by Gears and written in);
+     - `GearsValueJson<T>`, and a class per property (`CrmContactEmailJson`), which the property
+       names with `[JsonConverter(typeof(…))]`.
+   - **On a write** (the API, forms, tables), a text value is tried with the property's
+     Converters in order; the first that reads it gives the value. One none reads is refused (400,
+     each Converter's problem). A JSON number or yes/no is read as it is.
+   - **On a database, all of a property's Converters apply,** whichever data source each is tied
+     to: they're for values written to it. A read-only connection's properties get none.
+   - **Saving Converters** (Schema › Converters) writes the code again, in the same commit, so the
+     running app restarts on it.
+   - **Tests:**
+     - Core: the generated file compiled with Roslyn gives what `ConverterRunner` gives for
+       numbers in a culture, a date pattern, exact formats, extract and casing, yes/no and a
+       whole number; a property reads text through them, reads a number as it is, and refuses
+       what none reads; only a read-write database's properties get them.
+     - Server, end to end: Converters for the CRM's Email (lower case) and AccountId (`#1`), a
+       contact added with `"  DEE@New.Test "` and `"#1"`, and `"one"` refused naming Hash number.
 7. **MongoDB and LiteDB:** detecting by sampling, then the same steps 4 to 6.
 
 ##### Open
@@ -5066,8 +5110,8 @@ Each ends with a review before the next.
   category.
 - Whether a read-write connection's writes go through the Project Database's audit (who changed
   what), since the external table has no `Version`.
-- What forms do with a property marked missing (6b). The API's writes leave it out: it isn't in
-  the generated class.
+- Relation key pickers (and a has-one's choices) on a database's forms and tables: a foreign key
+  is edited as its value for now.
 - A running app keeps the connection string it started with: a new Vault value reaches it when it
   restarts.
 - Saving a query written by hand on a database: it would need to keep its data source.

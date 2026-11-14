@@ -24,7 +24,7 @@ import FieldsField from './FieldsField.vue'
 import FormFieldField from './FormFieldField.vue'
 import ModuleInputsField from './ModuleInputsField.vue'
 import { api, errorText } from '../../api'
-import { fieldsFor, usePageData, visibleItems } from './pageData'
+import { fieldsFor, savesTo, usePageData, visibleItems } from './pageData'
 
 const props = defineProps<{ pageNameProblem: (name: string) => string | null }>()
 const emit = defineEmits<{ renamePage: [name: string]; deletePage: []; error: [message: string] }>()
@@ -67,7 +67,7 @@ const formItem = computed(() => {
   const binding = c.props?.data
   const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
   const item = name ? (visibleItems(builder.page.value).get(c.id) ?? []).find(i => i.name === name) : null
-  return item && !item.query && !item.source ? item : null
+  return item && savesTo(pageData?.schema.value ?? null, item) ? item : null
 })
 const formModelName = computed(() => formItem.value?.model ?? '')
 const formFields = computed(() => (formItem.value ? fieldsFor(pageData?.schema.value ?? null, formItem.value) : []))

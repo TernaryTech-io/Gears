@@ -67,6 +67,10 @@ public sealed class ConverterService(ProjectWorkspace workspace, BuildQueue queu
             if (lines.Count == 0)
                 return new ConvertersSave(new ConvertersState(head, current.Converters, current.Uses), []);
             ConverterSettings.Write(root, next);
+            // A Database Data Source's properties run their Converters as generated C# (step 6c): it follows them.
+            var code = workspace.WriteDatabaseCode(project, workspace.ReadDataSources(project));
+            if (code.Written.Count + code.Deleted.Count > 0)
+                lines.Add("Regenerated the Database Data Sources' Converters");
             var title = lines.Count == 1 ? $"Converters: {lines[0]}" : "Save the Converters";
             var message = lines.Count == 1 ? title : $"{title}\n\n{string.Join("\n", lines.Select(l => $"- {l}"))}";
             var commit = await workspace.CommitAsync(project, user, message, null, token);

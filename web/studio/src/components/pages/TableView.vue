@@ -182,8 +182,10 @@ const editable = computed(() => new Map([...editFields(runtimeModel.value, field
 /** Why this table's rows can't be changed now; null when they can (or it isn't an Editable table). */
 const readOnlyReason = computed(() => {
   if (!editing.value || props.preview || !isBound(binding.value)) return null
-  if (binding.value.query || binding.value.source) return 'Saved queries and External Data Sources are read-only.'
+  if (binding.value.query) return 'Saved queries are read-only.'
   if (props.readOnly) return props.readOnly
+  // A read-write database's models are in the runtime's list; files' and read-only connections' aren't.
+  if (binding.value.source && !runtimeModel.value) return "External Data Sources' files and read-only databases are read-only."
   return runtimeModel.value ? null : `${binding.value.model} isn't in this environment's app yet.`
 })
 const canEdit = computed(() => editing.value && !props.preview && isBound(binding.value) && !readOnlyReason.value)
