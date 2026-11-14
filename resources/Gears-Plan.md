@@ -4993,6 +4993,71 @@ Each ends with a review before the next.
 6. **Generated code and writes:** the models, record interface and data source in the app's
    Models library. The API serves them, with create, update and delete on read-write connections
    only. Converters run on writes.
+
+   Split in three, each with a review (user's decision, 2026-11-13):
+   - **6a:** the generated code, and the app's API reading and writing through it.
+   - **6b:** forms and Editable tables on a database's models.
+   - **6c:** Converters on writes, as generated C#.
+
+   Gears owns `ModelLibrary.cs` from 6a (user's decision): it keeps the databases' interfaces off
+   the Project Database, so `gears-db` never migrates or drops another application's database.
+
+   **6a built 2026-11-13:**
+   - **Ternary.Data.Code:**
+     - `HasExternalRecord` (an `ExternalRecord` class with `[DbTable]` and its schema);
+     - `AsKey` (`[DbKey(Order, Generated)]`), `ForeignKey` and `StoreType`;
+     - `HasDataSource(…, readOnly)`, which adds `[ReadOnlyAccess]`.
+   - **Ternary.Data.Core:** `[DbKey]`, `[Key]` under a name of its own. Generated records import
+     DataAnnotations (`[Required]`, `[Display]`), whose `KeyAttribute` made `[Key]` ambiguous.
+     Ternary.Code only qualifies names the spec itself has twice. `ExternalRecord`'s `Id`,
+     `Version` and `TimeStamp` aren't in its JSON: its key columns are.
+   - **Ternary.Data.Api:** an external record's key in routes is its own columns' values, typed
+     as they are: `GET …/crm-contact/10`, `…/crm-region/NZ`, `…/order-line/7,2` (a composite's in
+     key order). Locations and JSON write text and composite keys the same way. A view has no key
+     and answers 400 by key.
+   - **`DatabaseCode`** (Gears Core) generates each Database Data Source into the Models library's
+     `Data/Generated`, apart from the spec's models (`.gears/datasources.json` is their truth,
+     and nothing reads this code back):
+     - an interface, `[DatabaseDataSource("CRM Database")]`;
+     - an `ExternalRecord` per model, with the columns, the store types, the keys and the foreign
+       keys' relations;
+     - a data source and provider for the database's own provider, `[ReadOnlyAccess]` on a
+       read-only connection;
+     - what Check again marked missing is left out: a missing table's model, a missing column, and
+       a relation whose key or target is missing.
+   - **The app:**
+     - `ModelLibrary.cs`, now Gears-owned, leaves the databases out of `Categories`. Its
+       `Databases` lists them, and `DatabaseSettings` makes their settings: `ExistingDatabase`,
+       never deleted, no migrations.
+     - `GearsDatabases.cs` (the API, written by Gears) registers each database with its
+       provider's `Use…DataSource`, when `TernaryData:DataSources:{Name}:ConnectionString` is set.
+     - `GearsDb.cs` skips them too.
+     - A provider the project doesn't use gets its package, in a labelled `ItemGroup` and
+       `Directory.Packages.props`.
+   - **Hosting:** Gears starts the app with each database's connection string from the
+     environment's Vault. One without a value is logged, and the app starts without it.
+   - **The API:**
+     - On a commit with the code, the app answers a database's models: list, query, fetch by key,
+       and on a read-write connection create, update and delete.
+     - Gears refuses writes on a read-only connection.
+     - A commit from before the code is still read live by Gears.
+     - The API Builder has a `Database` kind: left out and read only by default. Writes can be
+       turned on for keys only on a read-write connection.
+   - **Saving** writes the code. A save without changes still runs when `GearsDatabases.cs` isn't
+     what the data sources make.
+   - **Tests:**
+     - Ternary.Data.Code: the generated text, and a CRM library compiled and run on an existing
+       SQLite file: an identity key read back, a composite key, the foreign key, an update, and the
+       read-only data source refusing an insert.
+     - Core (`DatabaseCodeTests`): the classes, keys, columns, relations and what's missing, the
+       registration, and the API Builder's writes only on a read-write connection.
+     - Server, end to end:
+       - the generated files;
+       - the hosted app reading the CRM by its own keys, refusing writes while read-only;
+       - after switching to read-write and the app restarting, a contact created (the
+         database's key comes back), updated, refused with a different key in the body, and
+         deleted;
+       - a text-keyed region created and fetched.
 7. **MongoDB and LiteDB:** detecting by sampling, then the same steps 4 to 6.
 
 ##### Open
@@ -5001,7 +5066,10 @@ Each ends with a review before the next.
   category.
 - Whether a read-write connection's writes go through the Project Database's audit (who changed
   what), since the external table has no `Version`.
-- What forms and the API's writes do with a property marked missing (step 6).
+- What forms do with a property marked missing (6b). The API's writes leave it out: it isn't in
+  the generated class.
+- A running app keeps the connection string it started with: a new Vault value reaches it when it
+  restarts.
 - Saving a query written by hand on a database: it would need to keep its data source.
 
 ### Phase 7: Importers and connectors

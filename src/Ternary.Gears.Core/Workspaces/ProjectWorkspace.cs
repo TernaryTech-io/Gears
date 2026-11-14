@@ -77,7 +77,8 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     /// Brings the files Gears runs itself up to the current template, so older projects get new
     /// commands: the API host's <c>GearsDb.cs</c> (which the save, update and promote runs call)
     /// <c>GearsHost.cs</c> (which lets only Gears' proxy reach a hosted app), and the vault's
-    /// <c>GearsVault.cs</c> and <c>GearsVault.Data.cs</c> (for the project's provider). Also adds the
+    /// <c>GearsVault.cs</c> and <c>GearsVault.Data.cs</c> (for the project's provider), and the Models library's <c>ModelLibrary.cs</c>
+    /// (which keeps Database Data Sources off the project database). Also adds the
     /// template's <c>.gitattributes</c> (LF line endings for generated files) when the project has
     /// none. Returns whether anything changed.
     /// </summary>
@@ -86,17 +87,21 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     public bool RefreshInfrastructure(GearsProject project, string? folder = null)
     {
         folder ??= Root(project);
-        string[] owned = ["GearsDb.cs", "GearsHost.cs", Vault.VaultAppFiles.Source];
+        // Template paths, and where they land in this project.
+        string[] owned = ["src/GearsApp.Api/GearsDb.cs", "src/GearsApp.Api/GearsHost.cs", $"src/GearsApp.Api/{Vault.VaultAppFiles.Source}",
+            // Since Database Data Sources (step 6): it keeps their interfaces off the project database.
+            "src/GearsApp.Models/ModelLibrary.cs"];
+        string Local(string path) => Path.Combine(folder, path.Replace("GearsApp", project.RootNamespace).Replace('/', Path.DirectorySeparatorChar));
         var api = Path.Combine(folder, "src", $"{project.RootNamespace}.Api");
         var attributes = Path.Combine(folder, ".gitattributes");
         string? Read(string file) => File.Exists(file) ? File.ReadAllText(file) : null;
-        var before = owned.Select(f => Read(Path.Combine(api, f))).ToList();
+        var before = owned.Select(f => Read(Local(f))).ToList();
         var addAttributes = !File.Exists(attributes);
         TemplateEngine.Instantiate(Path.Combine(Options.TemplatesPath, "gears-solution"), folder, project.RootNamespace,
             new Dictionary<string, string> { ["provider"] = project.Provider.ToString() },
-            path => owned.Any(f => path == $"src/GearsApp.Api/{f}") || addAttributes && path == ".gitattributes");
+            path => owned.Contains(path) || addAttributes && path == ".gitattributes");
         var vaultData = Vault.VaultAppFiles.WriteData(api, project.RootNamespace, project.Provider);
-        return vaultData || !owned.Select(f => Read(Path.Combine(api, f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
+        return vaultData || !owned.Select(f => Read(Local(f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
     }
 
     /// <summary>
@@ -263,6 +268,107 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             ? written.Value!
             : throw new GearsException(GearsError.Conflict, $"The generated code couldn't be written: {written}");
     }
+
+    /// <summary>
+    /// Writes the Database Data Sources' code (<see cref="DatabaseCode"/>): their records, interfaces
+    /// and data sources into the Models library's <c>Data/Generated</c> (stale generated files
+    /// deleted), the API's <c>GearsDatabases.cs</c>, and package references for providers beyond
+    /// the project's. With no databases, the generated files go. Returns what was written, for the log.
+    /// </summary>
+    /// <exception cref="GearsException">The code doesn't generate or can't be written.</exception>
+    public CodeWriteResult WriteDatabaseCode(GearsProject project, IReadOnlyList<Modeling.DataSourceOptions> sources, string? folder = null)
+    {
+        folder ??= Root(project);
+        var databases = Modeling.DatabaseCode.Databases(sources);
+        var target = Path.Combine(ModelsFolder(project, folder), Modeling.DatabaseCode.Folder.Replace('/', Path.DirectorySeparatorChar));
+        var generated = CSharpGenerator.Generate(Modeling.DatabaseCode.Spec(AssemblyName(project), databases),
+            new CodeGenerationOptions { IncludeProject = false, IncludeScaffolds = false, HeaderNote = DatabaseHeaderNote, EndOfLine = "\n" });
+        if (!generated.Success)
+            throw new GearsException(GearsError.Validation, $"The Database Data Sources' code doesn't generate: {generated}");
+        CodeWriteResult result;
+        if (databases.Count == 0 && !Directory.Exists(target))
+            result = new CodeWriteResult { Directory = target };
+        else
+        {
+            var written = CodeWriter.WriteTo(target, generated.Value!, new CodeWriterOptions { WriteProject = false });
+            result = written.Success ? written.Value! : throw new GearsException(GearsError.Conflict, $"The Database Data Sources' code couldn't be written: {written}");
+        }
+
+        var registration = Path.Combine(folder, "src", $"{project.RootNamespace}.Api", Modeling.DatabaseCode.RegistrationFile);
+        if (databases.Count > 0)
+        {
+            var text = Modeling.DatabaseCode.Registration(project.RootNamespace, databases);
+            if (!File.Exists(registration) || File.ReadAllText(registration) != text)
+                File.WriteAllText(registration, text);
+        }
+        else if (File.Exists(registration))
+            File.Delete(registration);
+        AddProviderPackages(folder, project, Modeling.DatabaseCode.ExtraProviders(databases, project.Provider));
+        return result;
+    }
+
+    /// <summary>
+    /// Whether the API's <c>GearsDatabases.cs</c> is what <paramref name="sources"/> make (absent
+    /// with no databases), so a save without changes still writes the code an older Gears didn't.
+    /// </summary>
+    public bool DatabaseCodeIsCurrent(GearsProject project, IReadOnlyList<Modeling.DataSourceOptions> sources)
+    {
+        var databases = Modeling.DatabaseCode.Databases(sources);
+        var registration = Path.Combine(Root(project), "src", $"{project.RootNamespace}.Api", Modeling.DatabaseCode.RegistrationFile);
+        return databases.Count == 0
+            ? !File.Exists(registration)
+            : File.Exists(registration) && File.ReadAllText(registration) == Modeling.DatabaseCode.Registration(project.RootNamespace, databases);
+    }
+
+    /// <summary>The header note of the Database Data Sources' generated files.</summary>
+    public const string DatabaseHeaderNote = "Written from .gears/datasources.json: the database's schema is the truth. Gears doesn't read changes here back.";
+
+    /// <summary>
+    /// The Models library's references to the Ternary.Data packages of the databases' providers
+    /// (an <c>ItemGroup</c> Gears keeps, labelled <c>Gears databases</c>), and their versions in
+    /// <c>Directory.Packages.props</c>, at the version the project's Ternary.Data.Core has.
+    /// </summary>
+    private void AddProviderPackages(string folder, GearsProject project, IReadOnlyList<DataSourceProvider> providers)
+    {
+        var csproj = Path.Combine(ModelsFolder(project, folder), $"{project.RootNamespace}.Models.csproj");
+        if (File.Exists(csproj))
+        {
+            var text = File.ReadAllText(csproj);
+            var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+            var group = DatabasePackages().Replace(text, "");
+            if (providers.Count > 0)
+            {
+                var items = string.Concat(providers.Select(p => $"    <PackageReference Include=\"{Modeling.DatabaseCode.Package(p)}\" />{newline}"));
+                var block = $"  <ItemGroup Label=\"Gears databases\">{newline}{items}  </ItemGroup>{newline}{newline}";
+                var end = group.LastIndexOf("</Project>", StringComparison.Ordinal);
+                group = end < 0 ? group : group[..end] + block + group[end..];
+            }
+            if (group != text)
+                File.WriteAllText(csproj, group);
+        }
+
+        var props = Path.Combine(folder, "Directory.Packages.props");
+        if (providers.Count == 0 || !File.Exists(props))
+            return;
+        var packages = File.ReadAllText(props);
+        var version = CorePackageVersion().Match(packages) is { Success: true } match ? match.Groups[1].Value : TernaryDataVersion();
+        var nl = packages.Contains("\r\n") ? "\r\n" : "\n";
+        var added = packages;
+        foreach (var provider in providers.Where(p => !packages.Contains($"Include=\"{Modeling.DatabaseCode.Package(p)}\"", StringComparison.Ordinal)))
+        {
+            var at = added.IndexOf("  </ItemGroup>", StringComparison.Ordinal);
+            if (at >= 0)
+                added = added[..at] + $"    <PackageVersion Include=\"{Modeling.DatabaseCode.Package(provider)}\" Version=\"{version}\" />{nl}" + added[at..];
+        }
+        if (added != packages)
+            File.WriteAllText(props, added);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"[ \t]*<ItemGroup Label=""Gears databases"">.*?</ItemGroup>\r?\n(\r?\n)?", System.Text.RegularExpressions.RegexOptions.Singleline)]
+    private static partial System.Text.RegularExpressions.Regex DatabasePackages();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"<PackageVersion\s+Include=""Ternary\.Data\.Core""\s+Version=""([^""]*)""")]
+    private static partial System.Text.RegularExpressions.Regex CorePackageVersion();
 
     /// <summary><c>dotnet build</c> of the solution.</summary>
     public Task<ProcessResult> BuildAsync(GearsProject project, Action<string>? log, CancellationToken token = default)

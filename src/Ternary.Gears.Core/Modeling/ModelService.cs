@@ -97,7 +97,8 @@ public sealed class ModelService(
             if (result.Changes.Count == 0 && existed && CodeSpecJson.Serialize(spec!) == CodeSpecJson.Serialize(workspace.ReadSpec(project))
                 && Datasets.Same(datasets, workspace.ReadDatasets(project)) && ExternalDataSources.Same(sources, workspace.ReadDataSources(project))
                 && ModelFormSettings.Same(formSettings, ModelFormSettings.Read(workspace.Root(project)))
-                && Converters.ConverterUses.Same(uses, Converters.ConverterSettings.Read(workspace.Root(project)).Uses))
+                && Converters.ConverterUses.Same(uses, Converters.ConverterSettings.Read(workspace.Root(project)).Uses)
+                && workspace.DatabaseCodeIsCurrent(project, sources))
             {
                 projectLock.Dispose();
                 return result;
@@ -299,6 +300,10 @@ public sealed class ModelService(
                 if (workspace.UpdatePackages(project) is { } packages)
                     context.Log($"  {packages}");
             }
+            // The Database Data Sources' code, from the options file the save writes (or the push brought).
+            var databases = workspace.WriteDatabaseCode(project, sources ?? workspace.ReadDataSources(project));
+            if (databases.Written.Count + databases.Deleted.Count > 0)
+                context.Log($"  Database Data Sources: {databases.Written.Count} written, {databases.Deleted.Count} deleted.");
             if (!await BuildAsync(project, context))
                 return await FailAsync(project, context, null, resetTo);
 

@@ -36,7 +36,10 @@ type Operation = 'create' | 'read' | 'update' | 'delete'
 const operations: { key: Operation; label: string }[] = [
   { key: 'create', label: 'Create' }, { key: 'read', label: 'Read' }, { key: 'update', label: 'Update' }, { key: 'delete', label: 'Delete' }
 ]
-const readOnly = (row: ApiEndpoint) => row.kind === 'External'
+// A file's models, and a read-only connection's, can only be read.
+const readOnly = (row: ApiEndpoint) => row.kind === 'External' || (row.kind === 'Database' && !row.writable)
+/** An External Data Source's model (a file's or a database's): left out and read only by default. */
+const externalKind = (row: ApiEndpoint) => row.kind === 'External' || row.kind === 'Database'
 const sameAs = (a: ApiEndpoint, b: ApiEndpoint) => a.include === b.include && operations.every(o => a[o.key] === b[o.key])
 /** The rows changed since they were loaded. */
 const dirty = computed(() => rows.value.filter(r => {
@@ -46,15 +49,15 @@ const dirty = computed(() => rows.value.filter(r => {
 
 // What a row's defaults are (as the server's ApiSettings.Default): external models off and read only.
 function reset(row: ApiEndpoint) {
-  const external = readOnly(row)
+  const external = externalKind(row)
   row.include = !external
   row.create = !external
   row.read = true
   row.update = !external
   row.delete = !external
 }
-const isDefault = (row: ApiEndpoint) => readOnly(row)
-  ? !row.include && row.read
+const isDefault = (row: ApiEndpoint) => externalKind(row)
+  ? !row.include && row.read && !row.create && !row.update && !row.delete
   : row.include && operations.every(o => row[o.key])
 
 async function save() {
@@ -85,7 +88,8 @@ const included = computed(() => rows.value.filter(r => r.include).length)
 const kinds: Record<ApiModelKind, { label: string; color: 'neutral' | 'primary' | 'info' }> = {
   Model: { label: 'Project Database', color: 'primary' },
   Dataset: { label: 'Dataset', color: 'neutral' },
-  External: { label: 'External', color: 'info' }
+  External: { label: 'External', color: 'info' },
+  Database: { label: 'Database', color: 'info' }
 }
 
 const columns: TableColumn<ApiEndpoint>[] = [
@@ -132,7 +136,7 @@ const columns: TableColumn<ApiEndpoint>[] = [
             <div v-if="row.include" class="d-flex flex-wrap gap-3">
               <template v-for="op in operations" :key="op.key">
                 <TCheckbox v-if="!readOnly(row) || op.key === 'read'" v-model="row[op.key]" :disabled="!canEdit" :label="op.label" class="mb-0" />
-                <TTooltip v-else text="An External Data Source's model can only be read.">
+                <TTooltip v-else :text="row.kind === 'Database' ? 'Its database is on a read-only connection, so it can only be read.' : 'A file can only be read.'">
                   <TCheckbox :model-value="false" disabled :label="op.label" class="mb-0" />
                 </TTooltip>
               </template>
@@ -141,7 +145,7 @@ const columns: TableColumn<ApiEndpoint>[] = [
           </template>
           <template #actions-cell="{ row }">
             <TButton v-if="canEdit && !isDefault(row)" size="sm" variant="ghost" color="neutral" icon="arrow-back-up" label="Default"
-              :title="readOnly(row) ? 'Left out of the API, read only' : 'In the API, every operation'" @click="reset(row)" />
+              :title="externalKind(row) ? 'Left out of the API, read only' : 'In the API, every operation'" @click="reset(row)" />
             <span v-else aria-hidden="true">&nbsp;</span>
           </template>
         </TTable>

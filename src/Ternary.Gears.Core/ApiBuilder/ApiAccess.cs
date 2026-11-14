@@ -18,10 +18,12 @@ public sealed record ApiRecordPage(IReadOnlyList<Dictionary<string, object?>> It
 /// settings marks it applied), read once per commit.
 /// <list type="bullet">
 /// <item>Service and user keys reach only the models and operations the settings offer.</item>
-/// <item>External Data Sources' models aren't in the app: Gears answers them itself, read only, a
-/// file's from the environment's shared load (<see cref="DataSourceLoads.QueryForPagesAsync"/>) and
-/// a database's live (<see cref="DatabaseReads"/>), for keys when they're included and for the
-/// app's own pages always.</item>
+/// <item>A file's models aren't in the app: Gears answers them itself, read only, from the
+/// environment's shared load (<see cref="DataSourceLoads.QueryForPagesAsync"/>), for keys when
+/// they're included and for the app's own pages always.</item>
+/// <item>A Database Data Source's models are in the app's generated code (Database Data Sources,
+/// step 6): the app answers them, reads and, on a read-write connection, writes. A commit from
+/// before that code has them read live by Gears instead (<see cref="DatabaseReads"/>), read only.</item>
 /// </list>
 /// </summary>
 public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService environments, DataSourceLoads loads, DatabaseReads databases)
@@ -51,22 +53,24 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
             return null;
         var model = table.Find(call.Model);
         // An external model is reached under its data source's category, as its interface names it.
-        if (model is { Kind: ApiModelKind.External } && !table.IsCategoryOf(model, category))
+        if (model is { Kind: ApiModelKind.External or ApiModelKind.Database } && !table.IsCategoryOf(model, category))
             model = null;
+        // The app answers a database's models once its commit has their code.
+        var app = model is { Kind: ApiModelKind.Database } && table.HasDatabaseCode;
         if (!byKey)
         {
-            if (model is not { Kind: ApiModelKind.External })
+            if (model is not { Kind: ApiModelKind.External or ApiModelKind.Database })
                 return null;
-            if (call.Operation != ApiOperation.Read)
+            if (call.Operation != ApiOperation.Read && !(app && table.Writable(model)))
                 throw new GearsException(GearsError.Forbidden, $"{model.Model} reads {table.What(model)}: it can only be read.");
-            return model;
+            return app ? null : model;
         }
 
         if (model is not { Include: true })
             throw NotFound(call.Model);
         var missing = Enum.GetValues<ApiOperation>().Where(o => o != ApiOperation.None && call.Operation.HasFlag(o) && !Allows(model, o)).ToList();
         if (missing.Count > 0)
-            throw new GearsException(GearsError.Forbidden, model.Kind == ApiModelKind.External
+            throw new GearsException(GearsError.Forbidden, model.Kind == ApiModelKind.External || model.Kind == ApiModelKind.Database && !(app && table.Writable(model))
                 ? $"{model.Model} reads {table.What(model)}: the API only reads it."
                 : $"The API doesn't allow {string.Join(" or ", missing)} on {model.Model}.");
         if (call.Relation is not null)
@@ -78,7 +82,7 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
             if (!related.Read)
                 throw new GearsException(GearsError.Forbidden, $"The API doesn't allow Read on {related.Model}.");
         }
-        return model.Kind == ApiModelKind.External ? model : null;
+        return model.Kind == ApiModelKind.External || model.Kind == ApiModelKind.Database && !app ? model : null;
     }
 
     /// <summary>
@@ -135,15 +139,22 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
         var bytes = await workspace.ReadBytesAtAsync(project, commit, ApiSettings.Path, token);
         var settings = ApiSettings.Parse(bytes is null ? null : System.Text.Encoding.UTF8.GetString(bytes));
         var converters = Converters.ConverterSettings.Parse(await workspace.ReadBytesAtAsync(project, commit, Converters.ConverterSettings.Path, token));
-        var table = new Table(commit, document, sources, ApiSettings.Endpoints(document, settings), converters);
+        var code = await workspace.ReadBytesAtAsync(project, commit, $"src/{project.RootNamespace}.Api/{DatabaseCode.RegistrationFile}", token) is not null;
+        var table = new Table(commit, document, sources, ApiSettings.Endpoints(document, settings), converters, code);
         _tables[(project.Id, environment)] = table;
         return table;
     }
 
     /// <summary>The models at a commit, by the names routes use.</summary>
     private sealed class Table(string commit, ModelDocument document, IReadOnlyList<DataSourceOptions> sources, IReadOnlyList<ApiEndpoint> endpoints,
-        Converters.ConvertersFile converters)
+        Converters.ConvertersFile converters, bool databaseCode)
     {
+        /// <summary>Whether the commit has the Database Data Sources' code, so the app answers their models.</summary>
+        public bool HasDatabaseCode { get; } = databaseCode;
+
+        /// <summary>Whether a database's model is on a read-write connection.</summary>
+        public bool Writable(ApiEndpoint model) => ApiSettings.Writable(document, model.Source);
+
         /// <summary>The Converters at the commit, with the properties' uses: external models' values go through them.</summary>
         public Converters.ConvertersFile Converters { get; } = converters;
 
@@ -155,8 +166,10 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
 
         /// <summary>What an external model reads, in words: a file or a database.</summary>
         public string What(ApiEndpoint model)
-            => Sources.FirstOrDefault(s => s.Name == model.Source)?.Kind == DataSourceKind.Database
-                ? $"{model.Source}, an External Data Source's database"
+            => Sources.FirstOrDefault(s => s.Name == model.Source) is { Kind: DataSourceKind.Database } source
+                ? source.Database?.ReadOnly == false && HasDatabaseCode
+                    ? $"{model.Source}, an External Data Source's database"
+                    : $"{model.Source}, an External Data Source's database on a read-only connection"
                 : "an External Data Source's file";
 
         /// <summary>The model a route names, as Ternary.Data.Api matches it: case and '-' or '_' aside.</summary>

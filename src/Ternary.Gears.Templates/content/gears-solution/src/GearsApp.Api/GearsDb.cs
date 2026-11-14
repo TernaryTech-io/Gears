@@ -50,7 +50,8 @@ internal static class GearsDb
         foreach (var config in services.GetServices<DataSourceConfiguration>())
         {
             var category = config.DataSourceType.RecordInterfaceType();
-            if (category is null || category.Assembly != ModelLibrary.Assembly || config.BuilderType is null)
+            // A Database Data Source is another application's database: never created, migrated or dropped.
+            if (category is null || category.Assembly != ModelLibrary.Assembly || config.BuilderType is null || ModelLibrary.IsDatabase(category))
                 continue;
             var builder = (IDataSourceBuilder)services.GetRequiredService(config.BuilderType);
             var name = ModelLibrary.CategoryName(category);

@@ -242,7 +242,9 @@ public sealed class AppHostManager : IDisposable
             var port = FreePort();
             var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
             context.Log($"Starting the {Name(project, kind)} app on {Short(commit)}.");
-            if (host.Launch(StartInfo(project, kind, Path.Combine(copy, dll), copy, port, key, connection), new Uri($"http://127.0.0.1:{port}/"), key, context.Log, hosts) is { } jobProblem)
+            // Each Database Data Source's connection string, from the environment's Vault (GearsDatabases.cs).
+            var databases = DatabaseConnections(project, kind, await _workspace.ReadDataSourcesAtAsync(project, commit, context.Token), context.Log);
+            if (host.Launch(StartInfo(project, kind, Path.Combine(copy, dll), copy, port, key, connection, databases), new Uri($"http://127.0.0.1:{port}/"), key, context.Log, hosts) is { } jobProblem)
                 _logger.LogWarning("The {Environment} app of {Project} isn't in Gears' job object, so it outlives Gears if Gears is killed: {Reason}", kind, project.Slug, jobProblem);
 
             if (await WaitUntilReadyAsync(host, context) is { } problem)
@@ -267,7 +269,8 @@ public sealed class AppHostManager : IDisposable
         }
     }
 
-    private ProcessStartInfo StartInfo(GearsProject project, EnvironmentSlug kind, string dll, string folder, int port, string key, string connection)
+    private ProcessStartInfo StartInfo(GearsProject project, EnvironmentSlug kind, string dll, string folder, int port, string key, string connection,
+        IReadOnlyDictionary<string, string> databases)
     {
         var start = new ProcessStartInfo(_options.Dotnet)
         {
@@ -292,10 +295,30 @@ public sealed class AppHostManager : IDisposable
         start.Environment["ASPNETCORE_ENVIRONMENT"] = kind.IsDevelopment ? "Development" : Name(project, kind).Replace(" ", "");
         start.Environment["TernaryData__DataSources__Database__Provider"] = project.Provider.ToString();
         start.Environment["TernaryData__DataSources__Database__ConnectionString"] = connection;
+        foreach (var (name, value) in databases)
+            start.Environment[$"TernaryData__DataSources__{name}__ConnectionString"] = value;
         start.Environment["Gears__HostKey"] = key;
         // The environment's vault key, so the app decrypts its secrets (GearsVault.cs).
         start.Environment["Gears__VaultKey"] = _vault.AppKey(project, kind);
         return start;
+    }
+
+    /// <summary>
+    /// The Database Data Sources' connection strings for the app, by the name its configuration
+    /// gives them (<c>CrmDatabase</c>): the environment's Vault value of each one's secret. One
+    /// without a value is logged and left out, so the app starts without it.
+    /// </summary>
+    private Dictionary<string, string> DatabaseConnections(GearsProject project, EnvironmentSlug kind, IReadOnlyList<Modeling.DataSourceOptions> sources, Action<string> log)
+    {
+        Dictionary<string, string> result = new(StringComparer.Ordinal);
+        foreach (var source in Modeling.DatabaseCode.Databases(sources))
+        {
+            if (_vault.Reveal(project, kind, source.Database!.Secret) is { Length: > 0 } value)
+                result[Modeling.DatabaseCode.ConfigurationName(source)] = value;
+            else
+                log($"  {source.Name} has no connection string in {Name(project, kind)} (the Vault secret {source.Database.Secret} has no value), so the app can't reach it.");
+        }
+        return result;
     }
 
     /// <summary>

@@ -6,8 +6,11 @@ namespace GearsApp.Models;
 
 /// <summary>
 /// The model library's categories (record interfaces) and their settings. Hosts register a data
-/// source per category; every category shares the project's one database.
+/// source per category; every category shares the project's one database. The Database Data
+/// Sources' interfaces (<see cref="Databases"/>) are another application's databases instead,
+/// each on its own connection, and are never migrated or dropped.
 /// </summary>
+/// <remarks>Gears owns this file: it's brought up to the current template when the model is saved.</remarks>
 public static class ModelLibrary
 {
     /// <summary>The configuration entry, under <c>TernaryData:DataSources</c>, for the project database.</summary>
@@ -16,9 +19,16 @@ public static class ModelLibrary
     /// <summary>This assembly.</summary>
     public static Assembly Assembly => typeof(ModelLibrary).Assembly;
 
-    /// <summary>Every category: the public record interfaces declared in this assembly.</summary>
+    /// <summary>The project database's categories: the public record interfaces declared in this assembly, apart from <see cref="Databases"/>.</summary>
     public static IReadOnlyList<Type> Categories { get; } =
-        [.. Assembly.GetTypes().Where(t => t.IsInterface && t.IsPublic && typeof(IRecord).IsAssignableFrom(t)).OrderBy(t => t.Name)];
+        [.. Assembly.GetTypes().Where(t => t.IsInterface && t.IsPublic && typeof(IRecord).IsAssignableFrom(t) && !IsDatabase(t)).OrderBy(t => t.Name)];
+
+    /// <summary>The Database Data Sources' record interfaces (<see cref="DatabaseDataSourceAttribute"/>), generated in <c>Data/Generated</c>.</summary>
+    public static IReadOnlyList<Type> Databases { get; } =
+        [.. Assembly.GetTypes().Where(t => t.IsInterface && t.IsPublic && typeof(IRecord).IsAssignableFrom(t) && IsDatabase(t)).OrderBy(t => t.Name)];
+
+    /// <summary>Whether <paramref name="category"/> is a Database Data Source's: another application's database.</summary>
+    public static bool IsDatabase(Type category) => category.IsDefined(typeof(DatabaseDataSourceAttribute), false);
 
     /// <summary>
     /// The settings for one category: the project database, with migrations in
@@ -32,7 +42,37 @@ public static class ModelLibrary
         return settings;
     }
 
+    /// <summary>
+    /// The settings for a Database Data Source (<c>TernaryData:DataSources:{CategoryName}</c>): an
+    /// existing database, so nothing is migrated, created or dropped there.
+    /// </summary>
+    /// <returns><see langword="null"/> when its connection string isn't configured.</returns>
+    public static DatabaseSettings? DatabaseSettings(IConfiguration configuration, Type database)
+    {
+        var name = CategoryName(database);
+        if (string.IsNullOrWhiteSpace(configuration[$"TernaryData:DataSources:{name}:ConnectionString"]))
+            return null;
+        var settings = DependenctInjectionExtentions.ReadSettings(configuration, name);
+        settings.Mode = DataSourceMode.ExistingDatabase;
+        settings.Protection.NeverDeleteDatabase = true;
+        settings.Migrations.Enabled = false;
+        return settings;
+    }
+
     /// <summary><c>IOnlineShop</c> → <c>OnlineShop</c>.</summary>
     public static string CategoryName(Type category)
         => category.Name.Length > 1 && category.Name[0] == 'I' && char.IsUpper(category.Name[1]) ? category.Name[1..] : category.Name;
+}
+
+/// <summary>
+/// Marks a Database Data Source's record interface: another application's database, which
+/// <see cref="ModelLibrary.Categories"/> leaves out and the API registers on its own connection.
+/// Gears writes it on the interfaces it generates.
+/// </summary>
+/// <param name="name">The data source's name in Gears.</param>
+[AttributeUsage(AttributeTargets.Interface, AllowMultiple = false)]
+public sealed class DatabaseDataSourceAttribute(string name) : Attribute
+{
+    /// <summary>The data source's name in Gears.</summary>
+    public string Name { get; } = name;
 }

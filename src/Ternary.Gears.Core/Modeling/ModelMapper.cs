@@ -599,7 +599,7 @@ public static class ModelMapper
         record.Properties.RemoveAll(p => managed.Contains(p) && !kept.Contains(p));
     }
 
-    private static void ApplyProperty(CodeProperty target, PropertyModel property, DataSourceProvider provider)
+    internal static void ApplyProperty(CodeProperty target, PropertyModel property, DataSourceProvider provider)
     {
         target.Description = Blank(property.Description);
         target.Attributes.RemoveAll(RelationAttribute);

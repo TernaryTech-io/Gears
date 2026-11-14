@@ -13,7 +13,13 @@ public enum ApiModelKind
     /// <summary>A dataset: a model of the Project Database holding a list of values.</summary>
     Dataset,
     /// <summary>A model of an External Data Source (a file). Read only.</summary>
-    External
+    External,
+    /// <summary>
+    /// A model of a Database Data Source: another application's database, which the app reaches
+    /// through its generated code. Read only on a read-only connection; on a read-write one, keys
+    /// may write too once the Builder turns writes on.
+    /// </summary>
+    Database
 }
 
 /// <summary>A model's API settings as <c>.gears/api.json</c> keeps them.</summary>
@@ -55,7 +61,9 @@ public sealed class ApiSettingsFile
 /// <param name="Update">Whether keys may change records.</param>
 /// <param name="Delete">Whether keys may delete records.</param>
 /// <param name="Changed">Whether it differs from the defaults.</param>
-public sealed record ApiEndpoint(string Model, ApiModelKind Kind, string? Source, bool Include, bool Create, bool Read, bool Update, bool Delete, bool Changed);
+/// <param name="Writable">For a Database Data Source's model: its connection is read-write, so keys may be allowed to write.</param>
+public sealed record ApiEndpoint(string Model, ApiModelKind Kind, string? Source, bool Include, bool Create, bool Read, bool Update, bool Delete, bool Changed,
+    bool Writable = false);
 
 /// <summary>One model's settings, as the API Builder saves them.</summary>
 public sealed record ApiEndpointSetting(string Model, bool Include, bool Create, bool Read, bool Update, bool Delete);
@@ -66,7 +74,7 @@ public sealed record ApiEndpointSetting(string Model, bool Include, bool Create,
 /// Builder"). The app's own pages aren't limited by them. Only models that differ from the
 /// defaults are kept, so new models take the defaults: the Project Database's models and datasets
 /// are included with every operation; External Data Sources' models are left out, and can only
-/// ever be read.
+/// ever be read, but a read-write Database Data Source's can be written once the Builder allows it.
 /// </summary>
 public static class ApiSettings
 {
@@ -74,7 +82,7 @@ public static class ApiSettings
     public const string Path = ".gears/api.json";
 
     /// <summary>A model's settings when the file has none for it.</summary>
-    public static ApiModelSettings Default(ApiModelKind kind) => kind == ApiModelKind.External
+    public static ApiModelSettings Default(ApiModelKind kind) => kind is ApiModelKind.External or ApiModelKind.Database
         ? new() { Include = false, Read = true }
         : new() { Include = true, Create = true, Read = true, Update = true, Delete = true };
 
@@ -112,12 +120,13 @@ public static class ApiSettings
         var listed = document.Models.Where(m => m.Source is null && m.Name.Length > 0).OrderBy(m => m.Name, StringComparer.Ordinal).Select(m => (m.Name, ApiModelKind.Model, (string?)null))
             .Concat(document.Datasets.Where(d => d.Name.Length > 0).OrderBy(d => d.Name, StringComparer.Ordinal).Select(d => (d.Name, ApiModelKind.Dataset, (string?)null)))
             .Concat(document.Models.Where(m => m.Source is not null && m.Name.Length > 0).OrderBy(m => m.Source, StringComparer.Ordinal).ThenBy(m => m.Name, StringComparer.Ordinal)
-                .Select(m => (m.Name, ApiModelKind.External, m.Source)));
+                .Select(m => (m.Name, IsDatabase(document, m.Source) ? ApiModelKind.Database : ApiModelKind.External, m.Source)));
         return [.. listed.Select(m =>
         {
             var fallback = Default(m.Item2);
-            var set = settings.Models.TryGetValue(m.Name, out var saved) ? Allowed(saved, m.Item2) : fallback;
-            return new ApiEndpoint(m.Name, m.Item2, m.Item3, set.Include, set.Create, set.Read, set.Update, set.Delete, !set.SameAs(fallback));
+            var set = settings.Models.TryGetValue(m.Name, out var saved) ? Allowed(saved, m.Item2, Writable(document, m.Item3)) : fallback;
+            return new ApiEndpoint(m.Name, m.Item2, m.Item3, set.Include, set.Create, set.Read, set.Update, set.Delete, !set.SameAs(fallback),
+                m.Item2 == ApiModelKind.Database && Writable(document, m.Item3));
         })];
     }
 
@@ -129,7 +138,9 @@ public static class ApiSettings
     /// <exception cref="GearsException">A model isn't one of the document's, or an external model is given writes (<see cref="GearsError.Validation"/>).</exception>
     public static ApiSettingsFile Apply(ModelDocument document, ApiSettingsFile current, IEnumerable<ApiEndpointSetting> changes)
     {
-        var kinds = Endpoints(document, new()).ToDictionary(e => e.Model, e => e.Kind, StringComparer.Ordinal);
+        var endpoints = Endpoints(document, new());
+        var kinds = endpoints.ToDictionary(e => e.Model, e => e.Kind, StringComparer.Ordinal);
+        var sources = endpoints.ToDictionary(e => e.Model, e => e.Source, StringComparer.Ordinal);
         var next = new ApiSettingsFile();
         foreach (var (name, saved) in current.Models)
             if (kinds.ContainsKey(name))
@@ -145,6 +156,11 @@ public static class ApiSettings
             if (kind == ApiModelKind.External && (change.Create || change.Update || change.Delete))
             {
                 problems.Add($"{change.Model} is an External Data Source's model: it can only be read.");
+                continue;
+            }
+            if (kind == ApiModelKind.Database && !Writable(document, sources[change.Model]) && (change.Create || change.Update || change.Delete))
+            {
+                problems.Add($"{change.Model} reads {sources[change.Model]}, a read-only connection: it can only be read.");
                 continue;
             }
             var set = new ApiModelSettings { Include = change.Include, Create = change.Create, Read = change.Read, Update = change.Update, Delete = change.Delete };
@@ -205,7 +221,15 @@ public static class ApiSettings
         return lines;
     }
 
-    /// <summary>A saved setting as it's allowed: an external model can only be read.</summary>
-    private static ApiModelSettings Allowed(ApiModelSettings saved, ApiModelKind kind)
-        => kind == ApiModelKind.External ? new() { Include = saved.Include, Read = saved.Read } : saved;
+    /// <summary>A saved setting as it's allowed: a file's model, or a read-only connection's, can only be read.</summary>
+    private static ApiModelSettings Allowed(ApiModelSettings saved, ApiModelKind kind, bool writable)
+        => kind == ApiModelKind.External || kind == ApiModelKind.Database && !writable ? new() { Include = saved.Include, Read = saved.Read } : saved;
+
+    /// <summary>Whether the External Data Source named <paramref name="source"/> is a database.</summary>
+    private static bool IsDatabase(ModelDocument document, string? source)
+        => document.DataSources.Any(s => s.Name == source && s.Kind == DataSourceKind.Database);
+
+    /// <summary>Whether <paramref name="source"/> is a database on a read-write connection, so its models can be written.</summary>
+    public static bool Writable(ModelDocument document, string? source)
+        => document.DataSources.Any(s => s.Name == source && s is { Kind: DataSourceKind.Database, Database.ReadOnly: false });
 }

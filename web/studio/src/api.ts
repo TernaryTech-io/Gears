@@ -519,9 +519,9 @@ export interface AppNavigation { menu: AppMenuItem[]; hidden: string[]; access: 
 /** `logo`: whether there is one, fetched from `logoUrl`. */
 /** `frameDomains`: the sites a page's iframes may show (null: any). */
 /** What a model in the API Builder is: the Project Database's, a dataset, or an External Data Source's (read only). */
-export type ApiModelKind = 'Model' | 'Dataset' | 'External'
+export type ApiModelKind = 'Model' | 'Dataset' | 'External' | 'Database'
 /** A model as the API Builder lists it, with what service and user keys may do with it; `changed` when it isn't the default. */
-export interface ApiEndpoint { model: string; kind: ApiModelKind; source: string | null; include: boolean; create: boolean; read: boolean; update: boolean; delete: boolean; changed: boolean }
+export interface ApiEndpoint { model: string; kind: ApiModelKind; source: string | null; include: boolean; create: boolean; read: boolean; update: boolean; delete: boolean; changed: boolean; writable?: boolean }
 export interface ApiEndpointSetting { model: string; include: boolean; create: boolean; read: boolean; update: boolean; delete: boolean }
 export interface ApiBuilderState { commit: string | null; endpoints: ApiEndpoint[] }
 

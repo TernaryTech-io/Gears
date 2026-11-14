@@ -107,7 +107,7 @@ internal static class AppProxy
                 throw new GearsException(GearsError.Forbidden, "Gears manages the database, so the app's builder routes aren't available.");
 
             // Keys reach only the API, and only what the API Builder offers; the app's own pages reach everything.
-            // External Data Sources' models aren't in the app: Gears answers them, read only.
+            // A file's models aren't in the app: Gears answers them, read only (and a database's, on a commit before their code).
             var call = ApiCall.Of(context.Request.Method, segments);
             if (caller.ByKey && call is null)
                 throw new GearsException(GearsError.NotFound, "Api Keys reach the app's API: api/{category}/{model}.");
