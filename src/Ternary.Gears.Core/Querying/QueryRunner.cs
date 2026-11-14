@@ -96,6 +96,10 @@ public sealed partial class QueryRunner
         var watch = Stopwatch.StartNew();
         try
         {
+            if (provider == DataSourceProvider.MongoDb)
+                return await TestMongoAsync(connectionString, watch, timeout.Token);
+            if (provider == DataSourceProvider.LiteDb)
+                return await Task.Run(() => TestLiteDb(connectionString, watch), timeout.Token);
             await using var connection = Factory(provider).CreateConnection()!;
             connection.ConnectionString = provider == DataSourceProvider.SqlLite ? ReadOnlySqlite(connectionString) : connectionString;
             await connection.OpenAsync(timeout.Token);
@@ -112,10 +116,34 @@ public sealed partial class QueryRunner
         {
             throw new GearsException(GearsError.Validation, $"{provider}: no answer in {TestTimeout.TotalSeconds:0} seconds. Check the server's name and port, and that Gears' server can reach it.");
         }
-        catch (Exception e) when (e is DbException or InvalidOperationException or ArgumentException or FormatException or KeyNotFoundException or System.Net.Sockets.SocketException)
+        catch (Exception e) when (e is DbException or InvalidOperationException or ArgumentException or FormatException or KeyNotFoundException or System.Net.Sockets.SocketException
+            or MongoException or Mongo.BsonException or Lite.LiteException or TimeoutException or IOException or UnauthorizedAccessException)
         {
-            throw new GearsException(GearsError.Validation, $"{provider}: {e.Message}", e);
+            throw new GearsException(GearsError.Validation, $"{provider}: {e.GetBaseException().Message}", e);
         }
+    }
+
+    /// <summary>MongoDB: the database the connection string names, pinged, and the server's version.</summary>
+    private static async Task<ConnectionTest> TestMongoAsync(string connectionString, Stopwatch watch, CancellationToken token)
+    {
+        var url = MongoUrl.Create(connectionString);
+        if (string.IsNullOrEmpty(url.DatabaseName))
+            throw new GearsException(GearsError.Validation, "MongoDb: the connection string doesn't name a database (mongodb://…/crm).");
+        var settings = MongoClientSettings.FromUrl(url);
+        settings.ServerSelectionTimeout = TestTimeout;
+        var database = new MongoClient(settings).GetDatabase(url.DatabaseName);
+        await database.RunCommandAsync<Mongo.BsonDocument>(new Mongo.BsonDocument("ping", 1), cancellationToken: token);
+        var info = await database.RunCommandAsync<Mongo.BsonDocument>(new Mongo.BsonDocument("buildInfo", 1), cancellationToken: token);
+        return new ConnectionTest($"MongoDB {info.GetValue("version", "").AsString}", url.DatabaseName, watch.ElapsedMilliseconds);
+    }
+
+    /// <summary>LiteDB: the file opened read-only (a missing one isn't made) and its collections read.</summary>
+    private static ConnectionTest TestLiteDb(string connectionString, Stopwatch watch)
+    {
+        using var db = OpenLiteDb(connectionString, readOnly: true);
+        _ = db.GetCollectionNames().Count();
+        var version = typeof(Lite.LiteDatabase).Assembly.GetName().Version;
+        return new ConnectionTest($"LiteDB {version?.ToString(3)}", Path.GetFileName(new Lite.ConnectionString(connectionString).Filename), watch.ElapsedMilliseconds);
     }
 
     /// <summary>Turns the database's own errors into messages for the Studio.</summary>
@@ -365,7 +393,7 @@ public sealed partial class QueryRunner
         foreach (var parameter in spec.Parameters)
             parameters[parameter.Name] = ToLiteBson(parameter.Value);
 
-        using var db = new Lite.LiteDatabase(connectionString);
+        using var db = OpenLiteDb(connectionString, readOnly: true);
         var documents = new List<Lite.BsonDocument>();
         using (var reader = db.Execute(spec.Select, parameters))
         {
@@ -395,7 +423,7 @@ public sealed partial class QueryRunner
         foreach (var parameter in spec.Parameters)
             parameters[parameter.Name] = ToLiteBson(parameter.Value);
 
-        using var db = new Lite.LiteDatabase(connectionString);
+        using var db = OpenLiteDb(connectionString, readOnly: true);
         using var reader = db.Execute(spec.Select, parameters);
         IEnumerable<Func<string, object?>> Records()
         {
@@ -420,7 +448,7 @@ public sealed partial class QueryRunner
             if (code.Contains(';') || !Regex.IsMatch(code, @"^(select|explain)\b", RegexOptions.IgnoreCase))
                 throw new GearsException(GearsError.Forbidden, "Read-only: run one SELECT. Only project owners can change data, on Development.");
         }
-        using var db = new Lite.LiteDatabase(connectionString);
+        using var db = OpenLiteDb(connectionString, readOnly: !allowWrites);
         var documents = new List<Lite.BsonValue>();
         using (var reader = db.Execute(text))
         {
@@ -433,6 +461,25 @@ public sealed partial class QueryRunner
             ? v.AsDocument.Keys.Select(k => (k, FromLiteBson(v.AsDocument[k])))
             : new[] { ("value", FromLiteBson(v)) }), affected, watch.ElapsedMilliseconds);
         return result with { Truncated = documents.Count > MaxRows };
+    }
+
+    /// <summary>
+    /// Opens a LiteDB file shared (unless the connection string says how), as Ternary.Data does,
+    /// so the application using it isn't locked out; read-only, a missing file isn't made.
+    /// </summary>
+    /// <exception cref="GearsException">Read-only, and there's no file there.</exception>
+    private static Lite.LiteDatabase OpenLiteDb(string connectionString, bool readOnly)
+    {
+        var connection = new Lite.ConnectionString(connectionString);
+        if (!connectionString.Contains("Connection=", StringComparison.OrdinalIgnoreCase))
+            connection.Connection = Lite.ConnectionType.Shared;
+        if (readOnly)
+        {
+            if (!File.Exists(connection.Filename))
+                throw new GearsException(GearsError.Validation, $"There's no LiteDB file at {connection.Filename}.");
+            connection.ReadOnly = true;
+        }
+        return new Lite.LiteDatabase(connection);
     }
 
     private static Lite.BsonValue First(Lite.BsonValue value) => value.IsDocument ? value.AsDocument.Values.FirstOrDefault() ?? Lite.BsonValue.Null : value;

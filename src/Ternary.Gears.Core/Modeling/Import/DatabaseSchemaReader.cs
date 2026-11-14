@@ -40,14 +40,15 @@ public sealed record SchemaModel(string? Schema, string Table, string Model);
 /// <item>Single-column indexes; a has-one per single-column foreign key to a model read.</item>
 /// <item>Title Case labels and the database's comments.</item>
 /// </list>
-/// Nothing is written to the database: a SQLite file is opened read-only.
+/// Nothing is written to the database: a SQLite file is opened read-only. MongoDB and LiteDB
+/// are read by <see cref="DocumentSchemaReader"/>, by sampling.
 /// </remarks>
 public static partial class DatabaseSchemaReader
 {
     /// <summary>The tables and views of the database, by schema and name.</summary>
     /// <exception cref="GearsException">It couldn't be reached or read.</exception>
     public static IReadOnlyList<SchemaTable> Tables(DataSourceProvider provider, string connectionString)
-        => [.. Read(provider, connectionString, null).Model.Tables
+        => ExternalDataSources.IsDocumentDatabase(provider) ? DocumentSchemaReader.Tables(provider, connectionString) : [.. Read(provider, connectionString, null).Model.Tables
             .Select(t => new SchemaTable(Blank(t.Schema), t.Name, t is DatabaseView, t.Columns.Count, t.PrimaryKey is not null, Blank(t.Comment)))
             .OrderBy(t => t.Schema, StringComparer.OrdinalIgnoreCase).ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)];
 
@@ -61,6 +62,8 @@ public static partial class DatabaseSchemaReader
     public static ModelParseResult Models(DataSourceProvider provider, string connectionString, IReadOnlyList<SchemaTableName> tables,
         IEnumerable<string>? taken = null, IReadOnlyList<SchemaModel>? existing = null)
     {
+        if (ExternalDataSources.IsDocumentDatabase(provider))
+            return DocumentSchemaReader.Models(provider, connectionString, tables, taken);
         if (tables.Count == 0)
             throw new GearsException(GearsError.Validation, "Choose the tables and views to read.");
         var (database, mappings) = Read(provider, connectionString, null);
@@ -201,7 +204,7 @@ public static partial class DatabaseSchemaReader
     }
 
     /// <summary>A column's property name: its name as a C# name; <c>Id</c> is the model's (<c>CustomerId</c>), as every record has an <c>Id</c>.</summary>
-    private static string PropertyName(string column, int index, string model, HashSet<string> taken, List<string> warnings)
+    internal static string PropertyName(string column, int index, string model, HashSet<string> taken, List<string> warnings)
     {
         var name = ModelImport.IdentifierName(column) ?? $"Column{index + 1}";
         if (string.Equals(name, "Id", StringComparison.OrdinalIgnoreCase))
@@ -297,7 +300,7 @@ public static partial class DatabaseSchemaReader
     private static (DatabaseModel Model, IRelationalTypeMappingSource Mappings) Read(DataSourceProvider provider, string connectionString, IEnumerable<string>? tables)
     {
         if (!ExternalDataSources.DatabaseProviders.Contains(provider))
-            throw new GearsException(GearsError.Validation, $"Gears reads SQL Server, PostgreSQL, MySQL and SQLite databases so far, not {ExternalDataSources.ProviderName(provider)}.");
+            throw new GearsException(GearsError.Validation, $"Gears reads {ExternalDataSources.ProviderNames} databases, not {ExternalDataSources.ProviderName(provider)}.");
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new GearsException(GearsError.Validation, "There's no connection string to read the database with.");
         using var services = Services(provider);

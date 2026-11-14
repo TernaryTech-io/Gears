@@ -300,7 +300,9 @@ const providerItems: SelectItem<DatabaseProvider>[] = [
   { value: 'MsSql', label: 'SQL Server', description: 'Microsoft SQL Server and Azure SQL.' },
   { value: 'PgSql', label: 'PostgreSQL', description: 'PostgreSQL, and databases that speak it.' },
   { value: 'MySql', label: 'MySQL', description: 'MySQL and MariaDB.' },
-  { value: 'SqlLite', label: 'SQLite', description: 'A SQLite file Gears\' server can open.' }
+  { value: 'SqlLite', label: 'SQLite', description: 'A SQLite file Gears\' server can open.' },
+  { value: 'MongoDb', label: 'MongoDB', description: 'A MongoDB database: its collections, read by sampling their documents.' },
+  { value: 'LiteDb', label: 'LiteDB', description: 'A LiteDB file Gears\' server can open, shared with the application that uses it.' }
 ]
 const accessItems: SelectItem<'read' | 'write'>[] = [
   { value: 'read', label: 'Read-only', description: 'The project only reads it: no creates, updates or deletes, in the API, forms or the app\'s code.' },

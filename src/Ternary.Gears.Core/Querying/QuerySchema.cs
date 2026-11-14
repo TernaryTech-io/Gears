@@ -38,11 +38,20 @@ public static class QuerySchema
     /// property its column, typed as the model has it. It has no <c>Id</c>: its keys are its own
     /// columns. What Check again marked missing is left out.
     /// </summary>
+    /// <remarks>
+    /// A document database's model (MongoDB, LiteDB) is its collection: an ObjectId held as text
+    /// is matched as one (a key), and lists of values and embedded models aren't fields to
+    /// filter or sort on.
+    /// </remarks>
     public static QuerySource ForDatabase(RecordModel model)
         => new(model.Name, model.StoredName ?? model.Name,
-            [.. model.Properties.Where(p => p.Name.Length > 0 && !p.Missing)
-                .Select(p => new QueryField(p.Name, p.StoredName ?? p.Name, FieldType(p.Type), p.Nullable))],
+            [.. model.Properties.Where(p => p.Name.Length > 0 && !p.Missing && !p.Array)
+                .Select(p => new QueryField(p.Name, p.StoredName ?? p.Name, IsObjectId(p) ? QueryFieldType.Key : FieldType(p.Type), p.Nullable))],
             model.Schema);
+
+    /// <summary>Whether a document database's property is an ObjectId held as text (<c>[DbColumn(TypeName = "objectId")]</c>).</summary>
+    public static bool IsObjectId(PropertyModel property)
+        => property.Type == PropertyType.String && string.Equals(property.StoreType, ExternalDataSources.ObjectIdStoreType, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The dialect a provider's queries are written in.</summary>
     /// <exception cref="GearsException">The provider can't be queried.</exception>

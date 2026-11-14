@@ -5,7 +5,7 @@
 // environment's file is uploaded to Gears, which writes it into that environment's Project
 // Database, and each environment's connection string is in its Vault.
 import { toIdentifier, toTitleCase } from './casing'
-import type { CsvSettings, DatabaseProvider, DataSourceKind, DataSourceLoad, DataSourceModel, DataSourceSheet, PropertyModel, RecordModel, XlsxSettings } from './api'
+import type { CsvSettings, DatabaseProvider, DataSourceKind, DataSourceLoad, DataSourceModel, DataSourceSheet, PropertyModel, RecordModel, RelationModel, XlsxSettings } from './api'
 
 export const defaultCsvSettings = (): CsvSettings => ({
   rowsToSkip: 0, separator: '', trimData: false, headerMode: 'HeaderPresent', validateColumnCount: false,
@@ -17,8 +17,18 @@ export const defaultXlsxSettings = (): XlsxSettings => ({ headerRow: 1 })
 
 export const kindLabels: Record<DataSourceKind, string> = { Csv: 'CSV file', Xlsx: 'XLSX workbook', Database: 'Database' }
 
-/** The databases a Database Data Source can connect to so far, as people know them. */
-export const providerLabels: Record<DatabaseProvider, string> = { MsSql: 'SQL Server', PgSql: 'PostgreSQL', MySql: 'MySQL', SqlLite: 'SQLite' }
+/** The databases a Database Data Source can connect to, as people know them. */
+export const providerLabels: Record<DatabaseProvider, string> = { MsSql: 'SQL Server', PgSql: 'PostgreSQL', MySql: 'MySQL', SqlLite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB' }
+
+/** Whether a database keeps documents (MongoDB, LiteDB): collections, read by sampling, whose documents embed others. */
+export function isDocumentProvider(provider: DatabaseProvider | null | undefined) {
+  return provider === 'MongoDb' || provider === 'LiteDb'
+}
+
+/** A relation's kind in words: "Has one", "Embeds a list of". */
+export function relationKindLabel(kind: RelationModel['kind']) {
+  return ({ HasOne: 'Has one', HasMany: 'Has many', EmbedsOne: 'Embeds one', EmbedsMany: 'Embeds a list of' } as const)[kind]
+}
 
 /** What a data source is, for lists: the file's kind, or the database's provider. */
 export function sourceLabel(source: DataSourceModel) {
@@ -46,7 +56,9 @@ export const connectionExamples: Record<DatabaseProvider, string> = {
   MsSql: 'Server=crm.example.com;Database=Crm;User Id=gears_reader;Password=…;TrustServerCertificate=true',
   PgSql: 'Host=crm.example.com;Port=5432;Database=crm;Username=gears_reader;Password=…',
   MySql: 'Server=crm.example.com;Port=3306;Database=crm;Uid=gears_reader;Pwd=…',
-  SqlLite: 'Data Source=C:\\data\\crm.db'
+  SqlLite: 'Data Source=C:\\data\\crm.db',
+  MongoDb: 'mongodb://gears_reader:…@crm.example.com:27017/crm',
+  LiteDb: 'Filename=C:\\data\\crm.db'
 }
 
 /** The Project Database's value in the Data Source selects (a select treats an empty value as no choice). */

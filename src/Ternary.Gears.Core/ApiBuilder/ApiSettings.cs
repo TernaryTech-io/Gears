@@ -119,7 +119,7 @@ public static class ApiSettings
     {
         var listed = document.Models.Where(m => m.Source is null && m.Name.Length > 0).OrderBy(m => m.Name, StringComparer.Ordinal).Select(m => (m.Name, ApiModelKind.Model, (string?)null))
             .Concat(document.Datasets.Where(d => d.Name.Length > 0).OrderBy(d => d.Name, StringComparer.Ordinal).Select(d => (d.Name, ApiModelKind.Dataset, (string?)null)))
-            .Concat(document.Models.Where(m => m.Source is not null && m.Name.Length > 0).OrderBy(m => m.Source, StringComparer.Ordinal).ThenBy(m => m.Name, StringComparer.Ordinal)
+            .Concat(document.Models.Where(m => m.Source is not null && m.Name.Length > 0 && !m.Embedded).OrderBy(m => m.Source, StringComparer.Ordinal).ThenBy(m => m.Name, StringComparer.Ordinal)
                 .Select(m => (m.Name, IsDatabase(document, m.Source) ? ApiModelKind.Database : ApiModelKind.External, m.Source)));
         return [.. listed.Select(m =>
         {

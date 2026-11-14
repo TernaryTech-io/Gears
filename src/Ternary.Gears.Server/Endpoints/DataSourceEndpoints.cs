@@ -190,7 +190,7 @@ internal static class DataSourceEndpoints
     private static string Connection(ProjectAccess access, string kind, ProjectVault vault, DataSourceProvider provider, string? connection, string? secret)
     {
         if (!ExternalDataSources.DatabaseProviders.Contains(provider))
-            throw new GearsException(GearsError.Validation, $"Gears connects to SQL Server, PostgreSQL, MySQL and SQLite databases so far, not {ExternalDataSources.ProviderName(provider)}.");
+            throw new GearsException(GearsError.Validation, $"Gears connects to {ExternalDataSources.ProviderNames} databases, not {ExternalDataSources.ProviderName(provider)}.");
         if (!string.IsNullOrWhiteSpace(connection))
             return connection;
         if (string.IsNullOrWhiteSpace(secret))

@@ -205,7 +205,8 @@ public sealed class DatabaseSchemaTests : IDisposable
         Assert.Throws<GearsException>(() => DatabaseSchemaReader.Tables(DataSourceProvider.SqlLite, $"Data Source={missing}"));
         Assert.False(File.Exists(missing));
         Assert.Throws<GearsException>(() => DatabaseSchemaReader.Models(DataSourceProvider.SqlLite, _connection, [new(null, "no_such_table")]));
-        Assert.Throws<GearsException>(() => DatabaseSchemaReader.Tables(DataSourceProvider.MongoDb, "mongodb://localhost/crm"));
+        // A provider Gears doesn't read is refused before anything is reached.
+        Assert.Throws<GearsException>(() => DatabaseSchemaReader.Tables(DataSourceProvider.MariaDb, "Server=localhost;Database=crm"));
     }
 
     public void Dispose()

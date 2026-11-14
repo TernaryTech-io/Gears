@@ -82,6 +82,10 @@ An external database connection to another database.
 
 A qualifier for external data sources indicating there should be no modification of data, which will exclude functionality for CRUD operations.
 
+### Embedded Model
+
+A model for part of a document database's documents (MongoDB, LiteDB), such as an order's address or its lines: saved inside the documents of the model that embeds it, not in a collection of its own, so it has no key and is read and written with that model's records. Gears reads one from each nested object it finds when it samples a collection.
+
 # File Storage
 
 Gears can store and retrieve files from it’s own file storage systems, external file storage systems, or APIs.

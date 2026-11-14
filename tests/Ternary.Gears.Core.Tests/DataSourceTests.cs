@@ -269,10 +269,10 @@ public class DataSourceTests
     {
         var document = Crm();
         var crm = document.DataSources[1];
-        crm.Database!.Provider = DataSourceProvider.MongoDb;
+        crm.Database!.Provider = DataSourceProvider.MariaDb;
         crm.Database.Secret = "1 bad name";
         var issues = ModelMapper.Validate(document, DataSourceProvider.SqlLite);
-        Assert.Contains(issues, i => i.Path == "dataSources[1].database.provider" && i.Message.Contains("not MongoDB"));
+        Assert.Contains(issues, i => i.Path == "dataSources[1].database.provider" && i.Message.Contains("not MariaDb"));
         Assert.Contains(issues, i => i.Path == "dataSources[1].database.secret");
 
         crm.Database = null;

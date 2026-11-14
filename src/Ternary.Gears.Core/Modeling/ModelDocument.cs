@@ -290,6 +290,15 @@ public sealed class RecordModel
     /// </summary>
     public bool Missing { get; set; }
 
+    /// <summary>
+    /// For a document database's model (MongoDB, LiteDB): a part of another model's documents (an
+    /// order's address, its lines), saved inside them, not a collection of its own. It has no
+    /// key, no <see cref="StoredName"/>, and isn't queried, listed or given routes by itself; the
+    /// models that embed it name it with <see cref="RelationKind.EmbedsOne"/> or
+    /// <see cref="RelationKind.EmbedsMany"/>.
+    /// </summary>
+    public bool Embedded { get; set; }
+
     /// <summary>The scalar and array properties.</summary>
     public List<PropertyModel> Properties { get; set; } = [];
 
@@ -492,7 +501,11 @@ public enum RelationKind
     /// <summary>One target record (<c>[DbHasOne]</c>).</summary>
     HasOne,
     /// <summary>A list of target records (<c>[DbHasMany]</c>).</summary>
-    HasMany
+    HasMany,
+    /// <summary>A document database's: one embedded model, saved inside the record's document (<c>[DbOwnsOne]</c>).</summary>
+    EmbedsOne,
+    /// <summary>A document database's: a list of an embedded model, saved inside the record's document (<c>[DbOwnsMany]</c>).</summary>
+    EmbedsMany
 }
 
 /// <summary>A relation to another model.</summary>
@@ -531,6 +544,13 @@ public sealed class RelationModel
 
     /// <summary>For a database's model: Check again didn't find its foreign key (or its column). Kept, but not read.</summary>
     public bool Missing { get; set; }
+
+    /// <summary>For an embedded relation: the field of the document it's saved in (<c>ship_to</c>), when it differs from <see cref="Name"/>. Read-only.</summary>
+    public string? StoredName { get; set; }
+
+    /// <summary>Whether it's an embedded model's (<see cref="RelationKind.EmbedsOne"/>, <see cref="RelationKind.EmbedsMany"/>), saved inside the record.</summary>
+    [JsonIgnore]
+    public bool Embeds => Kind is RelationKind.EmbedsOne or RelationKind.EmbedsMany;
 
     /// <summary>Where it's listed among the model's properties and relations; see <see cref="PropertyModel.Position"/>.</summary>
     public int? Position { get; set; }

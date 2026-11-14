@@ -16,7 +16,9 @@ namespace Ternary.Gears.Modeling;
 /// </summary>
 /// <remarks>
 /// What Check again marked missing isn't generated: a missing table's model, a missing column's
-/// property, and a relation whose key or target is missing.
+/// property, and a relation whose key or target is missing. A document database's embedded models
+/// (MongoDB, LiteDB) are plain classes saved inside their records' documents
+/// (<c>[DbOwnsOne]</c>, <c>[DbOwnsMany]</c>), and its lists of values plain lists.
 /// </remarks>
 public static class DatabaseCode
 {
@@ -53,24 +55,40 @@ public static class DatabaseCode
             marker.HasPositionalArgument(source.Name);
             category.Attributes.Add(marker);
 
-            var models = (source.Models ?? []).Where(m => !m.Missing && m.StoredName is { Length: > 0 }).ToList();
+            var models = (source.Models ?? []).Where(m => !m.Missing && !m.Embedded && m.StoredName is { Length: > 0 }).ToList();
+            var embedded = (source.Models ?? []).Where(m => m.Embedded && !m.Missing && m.Name.Length > 0).ToList();
             Dictionary<string, CodeClass> records = new(StringComparer.Ordinal);
-            foreach (var model in models)
+            foreach (var model in models.Concat(embedded))
             {
-                var record = spec.HasExternalRecord(category, model.Name, model.StoredName!, model.Schema, Blank(model.Description));
+                CodeClass record;
+                if (model.Embedded)
+                {
+                    record = spec.HasClass(model.Name);
+                    record.Description = Blank(model.Description) ?? $"Part of a document in {source.Name}, saved inside it.";
+                }
+                else
+                    record = spec.HasExternalRecord(category, model.Name, model.StoredName!, model.Schema, Blank(model.Description));
                 records[model.Name] = record;
                 foreach (var property in model.Properties.Where(p => !p.Missing))
                 {
                     var code = Property(property, database.Provider);
                     // Converters run on values written to a read-write connection (step 6c).
-                    if (!database.ReadOnly)
+                    if (!database.ReadOnly && !model.Embedded)
                         DatabaseConversions.Apply(code, model.Name, property.Name, converters);
                     record.HasProperty(code);
                 }
             }
-            foreach (var model in models)
+            foreach (var model in models.Concat(embedded))
             {
                 var record = records[model.Name];
+                // A document's embedded models, saved inside it under their fields.
+                foreach (var relation in model.Relations.Where(r => !r.Missing && r.Embeds))
+                {
+                    if (!records.TryGetValue(relation.Target, out var part) || !embedded.Any(m => m.Name == relation.Target))
+                        continue;
+                    var code = relation.Kind == RelationKind.EmbedsMany ? record.OwnsMany(relation.Name, part) : record.OwnsOne(relation.Name, part);
+                    code.Column(relation.StoredName ?? relation.Name);
+                }
                 foreach (var relation in model.Relations.Where(r => !r.Missing && r.Kind == RelationKind.HasOne && r.ForeignKey is { Length: > 0 }))
                 {
                     // A key or target that's missing (or not read) leaves the relation out.
@@ -95,15 +113,18 @@ public static class DatabaseCode
         // Values the schema gives; a database's model has no default of Gears' own.
         ModelMapper.ApplyProperty(code, new PropertyModel
         {
-            Name = property.Name, Type = property.Type, Nullable = property.Nullable, Required = property.Required,
+            Name = property.Name, Type = property.Type, Array = property.Array, Nullable = property.Nullable && !property.Array, Required = property.Required,
             MaxLength = property.MaxLength, Label = property.Label, Description = property.Description,
-            Format = property.Format, TextFormat = property.TextFormat, Indexed = property.Indexed, Unique = property.Unique
+            Format = property.Format, TextFormat = property.TextFormat, Indexed = property.Indexed && !property.Array, Unique = property.Unique && !property.Array
         }, provider);
-        code.Attributes.RemoveAll(a => a.Type.Name is "DbColumnAttribute" or "DbColumn");
+        // A document's list of values is a field of its own, not Ternary.Data's inline collection.
+        code.Attributes.RemoveAll(a => a.Type.Name is "DbColumnAttribute" or "DbColumn" or "DbHasManyAttribute" or "DbHasMany");
         code.Column(property.StoredName ?? property.Name);
         if (property.Precision is { } precision)
             code.Precision(precision, property.Scale);
-        if (!string.IsNullOrWhiteSpace(property.StoreType))
+        // A document's store types are for people, but an ObjectId held as text is stored as one.
+        if (!string.IsNullOrWhiteSpace(property.StoreType)
+            && (!ExternalDataSources.IsDocumentDatabase(provider) || Querying.QuerySchema.IsObjectId(property)))
             code.StoreType(property.StoreType);
         if (property.Key is { } order)
             code.AsKey(order, property.Generated switch

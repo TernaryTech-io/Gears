@@ -228,10 +228,14 @@ public static partial class ExternalDataSources
                     issues.Add(new ModelIssue($"{at}.name", $"{model.Name} has another property named {property.Name}."));
                 if (!file)
                 {
-                    if (property.Array || !ValueTypes.Contains(property.Type))
+                    // A document's field can hold a list of values; a table's column holds one.
+                    var documents = IsDocumentDatabase(modelSource!.Database?.Provider);
+                    if ((property.Array && !documents) || !ValueTypes.Contains(property.Type))
                         issues.Add(new ModelIssue($"{at}.type", $"{property.Name}: a database's columns are single values (text, numbers, dates, yes/no)."));
                     if (string.IsNullOrWhiteSpace(property.StoredName))
-                        issues.Add(new ModelIssue($"{at}.name", $"{property.Name}: say which column it reads."));
+                        issues.Add(new ModelIssue($"{at}.name", documents ? $"{property.Name}: say which field it reads." : $"{property.Name}: say which column it reads."));
+                    if (model.Embedded && property.Key is not null)
+                        issues.Add(new ModelIssue($"{at}.name", $"{property.Name}: {model.Name} is saved inside another model's documents, so it has no key."));
                     continue;
                 }
                 if (property.Array || !ValueTypes.Contains(property.Type))
@@ -259,8 +263,16 @@ public static partial class ExternalDataSources
                 if (model.Properties[p].Conversions is { Count: > 0 })
                     issues.Add(new ModelIssue($"{path}.properties[{p}].conversions",
                         $"{model.Properties[p].Name}: {source.Name} is read-only, so nothing is written to it to convert. Remove its Converters, or make the connection read and write."));
-        if (string.IsNullOrWhiteSpace(model.StoredName))
-            issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: say which table or view it reads."));
+        var documents = IsDocumentDatabase(source.Database?.Provider);
+        if (model.Embedded)
+        {
+            if (!documents)
+                issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: only a document database (MongoDB, LiteDB) saves models inside others."));
+            else if (!document.Models.Any(o => o.Source == model.Source && o.Relations.Any(r => r.Embeds && r.Target == model.Name)))
+                issues.Add(new ModelIssue($"{path}.name", $"{model.Name} is saved inside another model's documents, but no model embeds it."));
+        }
+        else if (string.IsNullOrWhiteSpace(model.StoredName))
+            issues.Add(new ModelIssue($"{path}.name", documents ? $"{model.Name}: say which collection it reads." : $"{model.Name}: say which table or view it reads."));
         else if (document.Models.Count(o => o.Source == model.Source && string.Equals(o.StoredName, model.StoredName, StringComparison.OrdinalIgnoreCase)
             && string.Equals(o.Schema ?? "", model.Schema ?? "", StringComparison.OrdinalIgnoreCase)) > 1)
             issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: another model reads {model.StoredName}."));
@@ -274,8 +286,15 @@ public static partial class ExternalDataSources
         {
             var relation = model.Relations[r];
             var at = $"{path}.relations[{r}]";
-            if (!document.Models.Any(o => o.Name == relation.Target && o.Source == model.Source))
+            var target = document.Models.FirstOrDefault(o => o.Name == relation.Target && o.Source == model.Source);
+            if (target is null)
                 issues.Add(new ModelIssue($"{at}.target", $"{relation.Name}: a database's model relates to models of the same database."));
+            else if (relation.Embeds != target.Embedded)
+                issues.Add(new ModelIssue($"{at}.kind", relation.Embeds
+                    ? $"{relation.Name}: {relation.Target} has documents of its own, so {model.Name} relates to it rather than embedding it."
+                    : $"{relation.Name}: {relation.Target} is saved inside documents, so {model.Name} embeds it."));
+            if (relation.Embeds && string.IsNullOrWhiteSpace(relation.StoredName))
+                issues.Add(new ModelIssue($"{at}.name", $"{relation.Name}: say which field it's saved in."));
             if (relation.Kind == RelationKind.HasOne && !model.Properties.Any(p => p.Name == relation.ForeignKey))
                 issues.Add(new ModelIssue($"{at}.name", $"{relation.Name}: say which of {model.Name}'s properties holds {relation.Target}'s key."));
         }
@@ -302,9 +321,24 @@ public static partial class ExternalDataSources
                 : "Removed. Its files stay in each environment's Project Database.");
     }
 
-    /// <summary>The providers a Database Data Source can use so far: the SQL ones (MongoDB and LiteDB come later).</summary>
+    /// <summary>The providers a Database Data Source can use: the SQL ones, and the document databases (<see cref="IsDocumentDatabase"/>).</summary>
     public static readonly IReadOnlyList<DataSourceProvider> DatabaseProviders =
-        [DataSourceProvider.MsSql, DataSourceProvider.PgSql, DataSourceProvider.MySql, DataSourceProvider.SqlLite];
+        [DataSourceProvider.MsSql, DataSourceProvider.PgSql, DataSourceProvider.MySql, DataSourceProvider.SqlLite, DataSourceProvider.MongoDb, DataSourceProvider.LiteDb];
+
+    /// <summary>
+    /// A document database's store type for an ObjectId held as text (Ternary.Data's
+    /// <c>DbColumnAttribute.ObjectId</c>): the property is a String of 24 hex digits.
+    /// </summary>
+    public const string ObjectIdStoreType = "objectId";
+
+    /// <summary>
+    /// Whether a database keeps documents (MongoDB, LiteDB): collections rather than tables, read
+    /// by sampling, whose documents can embed others and hold lists of values.
+    /// </summary>
+    public static bool IsDocumentDatabase(DataSourceProvider? provider) => provider is DataSourceProvider.MongoDb or DataSourceProvider.LiteDb;
+
+    /// <summary>The providers as people know them, listed: "SQL Server, PostgreSQL, MySQL, SQLite, MongoDB and LiteDB".</summary>
+    public static string ProviderNames => string.Join(", ", DatabaseProviders.SkipLast(1).Select(ProviderName)) + " and " + ProviderName(DatabaseProviders[^1]);
 
     /// <summary>
     /// The Vault secret a new Database Data Source's connection string goes in, named like its
@@ -333,7 +367,7 @@ public static partial class ExternalDataSources
             return;
         }
         if (!DatabaseProviders.Contains(database.Provider))
-            issues.Add(new ModelIssue($"{path}.database.provider", $"{name}: Gears connects to SQL Server, PostgreSQL, MySQL and SQLite databases so far, not {ProviderName(database.Provider)}."));
+            issues.Add(new ModelIssue($"{path}.database.provider", $"{name}: Gears connects to {ProviderNames} databases, not {ProviderName(database.Provider)}."));
         if (!Vault.ProjectVault.IsSecretName(database.Secret.Trim()))
             issues.Add(new ModelIssue($"{path}.database.secret", $"{name}: the Vault secret's name starts with a letter and has only letters, digits, dots, dashes, underscores and colons, in at most 100 characters."));
     }

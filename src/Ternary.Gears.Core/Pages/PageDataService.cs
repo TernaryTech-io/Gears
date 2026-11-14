@@ -188,7 +188,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             [.. document.Models.Where(m => m.Source is null && m.Name.Length > 0).Select(m => ModelOf(m, document))])];
         // A database's models whose tables Check again marked missing aren't read.
         sources.AddRange(document.DataSources.Select(s => new PageDataSource(s.Name, s.Name, s.Kind.ToString(),
-            [.. document.Models.Where(m => m.Source == s.Name && m.Name.Length > 0 && !m.Missing).Select(m => ModelOf(m, document))],
+            [.. document.Models.Where(m => m.Source == s.Name && m.Name.Length > 0 && !m.Missing && !m.Embedded).Select(m => ModelOf(m, document))],
             s is { Kind: DataSourceKind.Database, Database.ReadOnly: false })));
         return new PageDataSchema(sources, [.. saved.ForPages(project).Select(Describe).OfType<PageDataQuery>()]);
     }
@@ -802,9 +802,10 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         => new(model.Name,
         [
             .. model.Properties.Any(p => p.Key is not null && !p.Missing) ? [new PageDataField("Id", QueryFieldType.Text, false, [])] : Array.Empty<PageDataField>(),
-            .. model.Properties.Where(p => p.Name.Length > 0 && !p.Missing).Select(p =>
+            // As its query source has them: a document's lists of values aren't fields, an ObjectId is a key.
+            .. model.Properties.Where(p => p.Name.Length > 0 && !p.Missing && !p.Array).Select(p =>
             {
-                var type = QuerySchema.FieldType(p.Type);
+                var type = QuerySchema.IsObjectId(p) ? QueryFieldType.Key : QuerySchema.FieldType(p.Type);
                 var target = DatabaseTargetOf(document.Models.Where(m => m.Source == model.Source), model, p.Name);
                 return new PageDataField(p.Name, type, p.Nullable || !p.Required, QueryValues.OperatorsFor(type),
                     target is var (to, _, display) ? new PageDataRelation(to.Name, display, false) : null,

@@ -47,11 +47,11 @@ public class DatabaseDataSourceTests
         var tested = await Ok<JsonElement>(await owner.PostAsJsonAsync(test, new { provider = "SqlLite", connectionString = connection }, Json));
         Assert.False(string.IsNullOrEmpty(tested.GetProperty("serverVersion").GetString()));
         await Problem(await editor.PostAsJsonAsync(test, new { provider = "SqlLite", connectionString = connection }, Json), 403, "forbidden");
-        // A missing file fails rather than being made; MongoDB isn't connected to yet.
+        // A missing file fails rather than being made; a MongoDB string must name its database (refused before connecting).
         var missing = Path.Combine(app.DataPath, "missing.db");
         await Problem(await owner.PostAsJsonAsync(test, new { provider = "SqlLite", connectionString = $"Data Source={missing}" }, Json), 400, "validation");
         Assert.False(File.Exists(missing));
-        await Problem(await owner.PostAsJsonAsync(test, new { provider = "MongoDb", connectionString = "mongodb://localhost/crm" }, Json), 400, "validation");
+        await Problem(await owner.PostAsJsonAsync(test, new { provider = "MongoDb", connectionString = "mongodb://localhost:1" }, Json), 400, "validation");
         // From the Vault: before the secret has a value, then after.
         await Problem(await owner.PostAsJsonAsync(test, new { provider = "SqlLite", secret = "CrmDatabase.ConnectionString" }, Json), 404, "not_found");
         var vault = $"/api/projects/{id}/environments/development/vault";

@@ -31,6 +31,8 @@ public static partial class DatabaseSchemaReader
     /// <exception cref="GearsException">The database couldn't be reached or read.</exception>
     public static SchemaCheckResult Check(DataSourceProvider provider, string connectionString, IReadOnlyList<RecordModel> models)
     {
+        if (ExternalDataSources.IsDocumentDatabase(provider))
+            return DocumentSchemaReader.Check(provider, connectionString, models);
         var (database, mappings) = Read(provider, connectionString, null);
         List<ModelChange> changes = [];
         List<string> warnings = [];
@@ -67,7 +69,12 @@ public static partial class DatabaseSchemaReader
         return new SchemaCheckResult(result, changes, warnings);
     }
 
-    private static void Merge(RecordModel model, RecordModel fresh, string table, List<ModelChange> changes, List<string> warnings)
+    /// <summary>
+    /// Merges <paramref name="fresh"/> (the schema as it is now) into <paramref name="model"/> by
+    /// stored names, recording the changes; <paramref name="word"/> is what the store calls a
+    /// column (a document's "field").
+    /// </summary>
+    internal static void Merge(RecordModel model, RecordModel fresh, string table, List<ModelChange> changes, List<string> warnings, string word = "column")
     {
         // Fresh property names are the reader's; the model's own name each column.
         Dictionary<string, string> names = new(StringComparer.OrdinalIgnoreCase);
@@ -79,7 +86,7 @@ public static partial class DatabaseSchemaReader
                 column.Name = Unique(column.Name, model);
                 column.Position = model.Properties.Count + model.Relations.Count;
                 model.Properties.Add(column);
-                changes.Add(new(ChangeRisk.Safe, $"{model.Name}.{column.Name}", $"New column {column.StoredName} ({column.StoreType})."));
+                changes.Add(new(ChangeRisk.Safe, $"{model.Name}.{column.Name}", $"New {word} {column.StoredName} ({column.StoreType})."));
                 names[column.StoredName!] = column.Name;
                 continue;
             }
@@ -87,25 +94,25 @@ public static partial class DatabaseSchemaReader
             if (mine.Missing)
             {
                 mine.Missing = false;
-                changes.Add(new(ChangeRisk.Safe, $"{model.Name}.{mine.Name}", $"The column {column.StoredName} is back."));
+                changes.Add(new(ChangeRisk.Safe, $"{model.Name}.{mine.Name}", $"The {word} {column.StoredName} is back."));
             }
             var differences = Differences(mine, column).ToList();
             if (differences.Count == 0)
                 continue;
-            var risky = mine.Type != column.Type || (mine.Nullable && !column.Nullable) || (column.MaxLength ?? int.MaxValue) < (mine.MaxLength ?? int.MaxValue);
-            (mine.Type, mine.Nullable, mine.MaxLength, mine.Precision, mine.Scale) = (column.Type, column.Nullable, column.MaxLength, column.Precision, column.Scale);
+            var risky = mine.Type != column.Type || mine.Array != column.Array || (mine.Nullable && !column.Nullable) || (column.MaxLength ?? int.MaxValue) < (mine.MaxLength ?? int.MaxValue);
+            (mine.Type, mine.Array, mine.Nullable, mine.MaxLength, mine.Precision, mine.Scale) = (column.Type, column.Array, column.Nullable, column.MaxLength, column.Precision, column.Scale);
             (mine.Key, mine.Generated, mine.StoreType) = (column.Key, column.Generated, column.StoreType);
             (mine.Indexed, mine.Unique, mine.IndexDescending) = (column.Indexed, column.Unique, column.IndexDescending);
             mine.Required |= column.Required;
-            changes.Add(new(risky ? ChangeRisk.Risky : ChangeRisk.Safe, $"{model.Name}.{mine.Name}", $"The column {column.StoredName} changed: {string.Join("; ", differences)}."));
+            changes.Add(new(risky ? ChangeRisk.Risky : ChangeRisk.Safe, $"{model.Name}.{mine.Name}", $"The {word} {column.StoredName} changed: {string.Join("; ", differences)}."));
         }
         foreach (var gone in model.Properties.Where(p => !fresh.Properties.Any(c => string.Equals(c.StoredName, p.StoredName, StringComparison.OrdinalIgnoreCase))))
         {
             if (gone.Missing)
-                warnings.Add($"{model.Name}.{gone.Name}: the column {gone.StoredName ?? gone.Name} is still missing. Remove the property once nothing uses it.");
+                warnings.Add($"{model.Name}.{gone.Name}: the {word} {gone.StoredName ?? gone.Name} is still missing. Remove the property once nothing uses it.");
             else
                 changes.Add(new(ChangeRisk.Risky, $"{model.Name}.{gone.Name}",
-                    $"The column {gone.StoredName ?? gone.Name} isn't in {table} any more. The property is kept, marked missing, and isn't read or written; pages and forms that use it need a look, then remove it."));
+                    $"The {word} {gone.StoredName ?? gone.Name} isn't in {table} any more. The property is kept, marked missing, and isn't read or written; pages and forms that use it need a look, then remove it."));
             gone.Missing = true;
         }
 
@@ -152,6 +159,8 @@ public static partial class DatabaseSchemaReader
     {
         if (mine.Type != column.Type)
             yield return $"{mine.Type} → {column.Type}";
+        if (mine.Array != column.Array)
+            yield return column.Array ? "now a list of values" : "no longer a list";
         if (!string.Equals(mine.StoreType, column.StoreType, StringComparison.OrdinalIgnoreCase) && mine.StoreType is not null)
             yield return $"{mine.StoreType} → {column.StoreType}";
         if (mine.Nullable != column.Nullable)
@@ -172,7 +181,7 @@ public static partial class DatabaseSchemaReader
 
     private static string Shown(int? length) => length?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none";
 
-    private static string Unique(string name, RecordModel model)
+    internal static string Unique(string name, RecordModel model)
     {
         var unique = name;
         for (var n = 2; model.Properties.Any(p => p.Name == unique) || model.Relations.Any(r => r.Name == unique); n++)

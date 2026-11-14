@@ -132,10 +132,12 @@ export interface ModelParseResult { models: RecordModel[]; warnings: string[]; e
   /** Datasets found (a DBML Enum), which the models' dataset fields point to. */
   datasets?: DatasetModel[] | null }
 export type InverseKind = 'ToMany' | 'ToOne' | 'SingleSided'
+/** How a relation holds its target: records it points to, or (a document database's) embedded models saved inside the record. */
+export type RelationKind = 'HasOne' | 'HasMany' | 'EmbedsOne' | 'EmbedsMany'
 export interface RelationModel {
   name: string
   originalName: string | null
-  kind: 'HasOne' | 'HasMany'
+  kind: RelationKind
   target: string
   inverseProperty: string | null
   inverseRelation: InverseKind | null
@@ -144,6 +146,8 @@ export interface RelationModel {
   foreignKey?: string | null
   /** A database's foreign key Check again didn't find: kept, not read. */
   missing?: boolean
+  /** For an embedded relation: the document's field it's saved in (ship_to). */
+  storedName?: string | null
   /** Where it's listed among the model's properties and relations; null lists it last. */
   position: number | null
 }
@@ -164,6 +168,8 @@ export interface RecordModel {
   view?: boolean
   /** A database's table Check again didn't find: kept for what uses it, not read. */
   missing?: boolean
+  /** A document database's (MongoDB, LiteDB): part of another model's documents, saved inside them, with no collection or key of its own. */
+  embedded?: boolean
   properties: PropertyModel[]
   relations: RelationModel[]
 }
@@ -194,8 +200,8 @@ export interface ModelDocument {
   dataSources: DataSourceModel[]
 }
 export type DataSourceKind = 'Csv' | 'Xlsx' | 'Database'
-/** The providers a Database Data Source can use so far. */
-export type DatabaseProvider = 'MsSql' | 'PgSql' | 'MySql' | 'SqlLite'
+/** The providers a Database Data Source can use: SQL databases, and the document databases MongoDB and LiteDB. */
+export type DatabaseProvider = 'MsSql' | 'PgSql' | 'MySql' | 'SqlLite' | 'MongoDb' | 'LiteDb'
 /** A Database Data Source's connection: each environment's connection string is in its Vault, under `secret`. */
 export interface DatabaseConnection {
   provider: DatabaseProvider

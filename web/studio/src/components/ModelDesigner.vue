@@ -27,7 +27,7 @@ import {
   applyKind, arrayTypes, dateTypes, defaultTextLength, fileAccepts, kindItems, kindOf, numberTypes, textFormats,
   type PropertyKind, type ValueKind
 } from '../propertyKinds'
-import { draftModel, projectDatabase, sourceColumns, sourceIcon, sourceInterface, sourceLabel } from '../dataSources'
+import { draftModel, isDocumentProvider, projectDatabase, relationKindLabel, sourceColumns, sourceIcon, sourceInterface, sourceLabel } from '../dataSources'
 import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type Draft } from '../modelDraft'
 import BuildLog from './BuildLog.vue'
 import DatasetEditor from './DatasetEditor.vue'
@@ -100,12 +100,20 @@ const schemaLocked = computed(() => selectedSource.value?.kind === 'Database')
 /** Whether the schema's parts of the selected model can be changed. */
 const schemaEdit = computed(() => canEdit.value && !schemaLocked.value)
 const checkOpen = ref(false)
-/** Check again's result: the source's models, in their order in the document, replaced. */
+/**
+ * Check again's result: the source's models, in their order in the document, replaced, and any it
+ * adds after them (a document database's new embedded models).
+ */
 function acceptCheck(updated: RecordModel[]) {
   const at = doc.value.models.map((m, i) => ({ m, i })).filter(({ m }) => m.source === source.value)
   at.forEach(({ i }, k) => { if (updated[k]) doc.value.models[i] = updated[k] })
+  for (const extra of updated.slice(at.length)) doc.value.models.push({ ...extra, source: source.value })
   select(sel.value.m)
 }
+/** Whether the selected source keeps documents (MongoDB, LiteDB): collections, whose documents embed models. */
+const documentSource = computed(() => isDocumentProvider(selectedSource.value?.database?.provider))
+/** Whether a relation is an embedded model's, saved inside the record's documents. */
+const embeds = (r: RelationModel) => r.kind === 'EmbedsOne' || r.kind === 'EmbedsMany'
 /** What a database's property reads: its column, the database's type, its place in the key. */
 function columnOf(p: PropertyModel) {
   const key = p.key == null ? '' : ` · key${(record.value?.properties.filter(x => x.key != null).length ?? 0) > 1 ? ` ${p.key + 1}` : ''}${p.generated === 'Database' ? ', made by the database' : ''}`
@@ -131,7 +139,9 @@ const canAddModel = computed(() => canEdit.value && !(selectedSource.value && (s
     ? !freeSheets.value.length
     : sourceModels.value.length)))
 const addModelTitle = computed(() => !selectedSource.value || canAddModel.value ? undefined
-  : selectedSource.value.kind === 'Database' ? 'A database\'s models are its tables and views, read from the database itself.'
+  : selectedSource.value.kind === 'Database' ? (documentSource.value
+    ? 'A document database\'s models are its collections, and the parts their documents embed, read from the database itself.'
+    : 'A database\'s models are its tables and views, read from the database itself.')
   : selectedSource.value.kind === 'Xlsx' ? 'Every sheet of the workbook has a model.' : 'A CSV file has one model.')
 watch(source, () => {
   modelSearch.value = ''
@@ -208,7 +218,8 @@ function isSelected(row: Row) {
 const visibleModels = computed(() => sourceModels.value
   .filter(({ m }) => m.name.toLowerCase().includes(modelSearch.value.trim().toLowerCase())))
 const modelItems = computed<PanelListItem<number>[]>(() => visibleModels.value.map(({ m, index }) => ({
-  value: index, label: m.name || 'Unnamed model', icon: 'table', trailing: String(m.properties.length + m.relations.length),
+  value: index, label: m.name || 'Unnamed model', icon: m.embedded ? 'box-model-2' : 'table', trailing: String(m.properties.length + m.relations.length),
+  description: m.embedded ? 'Embedded' : undefined,
   invalid: hasIssueUnder(`models[${index}]`)
 })))
 
@@ -743,8 +754,10 @@ const [DefineInspector, Inspector] = createReusableTemplate()
 // A kind's main choice, on the line and in the inspector.
 const [DefineChoice, Choice] = createReusableTemplate<{ row: Row; size: 'sm' | 'md' }>()
 // The kinds a line can have: relations only where the database stores them; Dataset once there's one.
-const kinds = computed(() => (model.value?.references && !record.value?.source ? kindItems
-  : kindItems.filter(k => k.group === 'Values' && k.value !== 'Dataset' && !(record.value?.source && (k.value === 'File' || k.value === 'Files'))))
+// A database's lines follow its schema (the select is locked), so its relations and embedded models show as they are.
+const kinds = computed(() => (model.value?.references && !record.value?.source ? kindItems.filter(k => k.group !== 'Embedded')
+  : kindItems.filter(k => (k.group === 'Values' || (schemaLocked.value && k.value !== 'Dataset' && (k.group === 'Relations' || documentSource.value)))
+    && k.value !== 'Dataset' && !(record.value?.source && (k.value === 'File' || k.value === 'Files'))))
   .map(k => k.value === 'Dataset' && !datasetNames.value.length ? { ...k, disabled: true, description: 'Make one under Datasets first' } : k))
 const inspecting = computed(() => !!sel.value.member && !!(property.value || relation.value))
 const slideoverOpen = computed({
@@ -792,8 +805,15 @@ const slideoverOpen = computed({
       <p v-else-if="!modelItems.length" class="p-3 small text-secondary mb-0">No models match.</p>
       <TPanelList v-else :model-value="sel.m ?? undefined" :items="modelItems" @update:model-value="m => m !== undefined && select(m)" />
       <p v-if="selectedSource?.kind === 'Database'" class="px-3 pb-3 small text-secondary mb-0">
-        Its models implement <code>{{ sourceInterface(selectedSource.name) }}</code> and read its tables and views live,
-        {{ selectedSource.database?.readOnly ? 'read-only' : 'read and written' }}. Each keeps its table's and columns' names, so models and properties can be renamed freely.
+        <template v-if="documentSource">
+          Its models implement <code>{{ sourceInterface(selectedSource.name) }}</code> and read its collections live,
+          {{ selectedSource.database?.readOnly ? 'read-only' : 'read and written' }}; embedded models are saved inside their documents.
+          Each keeps its collection's and fields' names, so models and properties can be renamed freely.
+        </template>
+        <template v-else>
+          Its models implement <code>{{ sourceInterface(selectedSource.name) }}</code> and read its tables and views live,
+          {{ selectedSource.database?.readOnly ? 'read-only' : 'read and written' }}. Each keeps its table's and columns' names, so models and properties can be renamed freely.
+        </template>
       </p>
       <p v-else-if="selectedSource" class="px-3 pb-3 small text-secondary mb-0">
         <template v-if="selectedSource.kind === 'Xlsx'">
@@ -952,7 +972,13 @@ const slideoverOpen = computed({
           <TFormField label="Name" :error="issue(`${memberPath}.name`) ?? nameProblem(relation.name) ?? undefined" description='Type it any way: "first name" becomes FirstName.'>
             <TInput v-model="relation.name" :disabled="!canEdit" @focus="noteName(relation.name)" @blur="renameRelation(record!, relation!, relation!.name, nameBefore)" />
           </TFormField>
-          <p v-if="datasetOf(relation)" class="small text-secondary bg-surface-secondary rounded p-3 mb-0">
+          <p v-if="embeds(relation)" class="small text-secondary bg-surface-secondary rounded p-3 mb-0">
+            {{ relation.kind === 'EmbedsMany'
+              ? `Each ${record!.name}'s document holds a list of ${relation.target} in its field ${relation.storedName ?? relation.name}.`
+              : `Each ${record!.name}'s document holds one ${relation.target} in its field ${relation.storedName ?? relation.name}.` }}
+            It's read and written with the {{ record!.name }}, not on its own.
+          </p>
+          <p v-else-if="datasetOf(relation)" class="small text-secondary bg-surface-secondary rounded p-3 mb-0">
             {{ relation.kind === 'HasMany'
               ? `Multi-select: each ${record!.name} picks any number of ${relation.target} values (a join table).`
               : `Select one: each ${record!.name} picks one ${relation.target} value.` }}
@@ -1059,7 +1085,7 @@ const slideoverOpen = computed({
                         <TButton v-if="canEdit" size="xs" color="neutral" variant="ghost" icon="pencil" aria-label="Rename" class="rename" @click.stop="startRename(row)" />
                       </div>
                       <span v-if="datasetOf(record.relations[row.index])" class="text-truncate font-monospace small text-secondary">{{ record.relations[row.index].name }} · {{ record.relations[row.index].target }} · {{ record.relations[row.index].kind === 'HasMany' ? 'several' : 'one' }}</span>
-                      <span v-else class="text-truncate font-monospace small text-secondary">{{ record.relations[row.index].kind === 'HasMany' ? 'Has many' : 'Has one' }} {{ record.relations[row.index].target }}<template v-if="record.relations[row.index].inverseProperty"> · ↔ {{ record.relations[row.index].target }}.{{ record.relations[row.index].inverseProperty }}</template></span>
+                      <span v-else class="text-truncate font-monospace small text-secondary">{{ relationKindLabel(record.relations[row.index].kind) }} {{ record.relations[row.index].target }}<template v-if="record.relations[row.index].inverseProperty"> · ↔ {{ record.relations[row.index].target }}.{{ record.relations[row.index].inverseProperty }}</template></span>
                     </template>
                   </div>
 

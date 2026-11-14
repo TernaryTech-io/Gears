@@ -5104,6 +5104,69 @@ Each ends with a review before the next.
        contact added with `"  DEE@New.Test "` and `"#1"`, and `"one"` refused naming Hash number.
 7. **MongoDB and LiteDB:** detecting by sampling, then the same steps 4 to 6.
 
+   **Decided 2026-11-14:** one step, with one review. A nested object or an array of objects is
+   an **Embedded Model** (glossary), saved inside the document; an array of values is an Array
+   property. A MongoDB ObjectId is held as text (a String with store type `objectId`), not a new
+   property type.
+
+   **Built 2026-11-14:**
+   - **Ternary.Data:** `ExternalRecord` on MongoDB and LiteDB (see its CLAUDE.md).
+     - The key property is `_id`. `[DbColumn(TypeName = "objectId")]` on a string stores an
+       ObjectId, and a key with it is made on insert. Text and whole-number keys are the
+       application's on MongoDB; LiteDB numbers a whole-number one.
+     - Embedded documents are `[DbOwnsOne]`/`[DbOwnsMany]` classes, with their fields'
+       `[DbColumn]` names.
+     - Updates keep the fields a model doesn't map. On MongoDB, a changed embedded document is
+       written whole, so its own unmapped fields are lost (EF's provider); LiteDB merges them too.
+     - Found on the way: EF's MongoDB provider ignores `ToTable`, so external records use
+       `ToCollection`. The LiteDB factory now gives each record interface its own settings (the
+       step 1 gap).
+     - Tests: a shared `ExternalDocumentTestsBase` (documents written below Ternary.Data, read
+       back, updated keeping unmapped fields), on LiteDB and on MongoDB (a container).
+   - **Adding a connection:** MongoDB and LiteDB are in the wizard. Test connection pings MongoDB
+     (its connection string must name the database) and opens a LiteDB file read-only.
+   - **Detecting the schema** (`DocumentSchemaReader`, behind `DatabaseSchemaReader`'s calls):
+     - A collection is sampled: MongoDB's `$sample` of 1,000 (sorted by `_id`, so reads are
+       stable); LiteDB's first 10,000 documents.
+     - Types come from the BSON values. Whole numbers widen to the largest met (Int, Long), and
+       to Double or Decimal with those. A field of mixed types is left out with a warning, and
+       writes keep it.
+     - Every field is optional unless MongoDB's `$jsonSchema` validator requires it: a sample
+       can't prove a field is always there, and a non-nullable property missing from a document
+       fails its read. The validator also gives lengths, and types for fields not sampled.
+     - Nested objects make Embedded Models (`{Model}{Field}`, `ShopOrderShipTo`; a list's is
+       singular, `ShopOrderLine`), to a depth of 4. Single-field indexes, nested ones too.
+     - A view (MongoDB) or a collection whose `_id` isn't one value is read-only.
+   - **The model document:** `RecordModel.Embedded`, `RelationKind.EmbedsOne`/`EmbedsMany`,
+     `RelationModel.StoredName` (the field). Checks: an embedded model is a document
+     database's and something embeds it; an embedding relation targets an embedded model; a
+     database's model can have Array properties only on a document database.
+   - **Check again:** the collection is sampled again and merged as tables are ("field" for
+     "column"), embedded models too; a new embedded field adds its models after the others. A
+     field the sample misses is looked for in the whole collection (`$exists`; LiteDB reads it
+     all) before it's called missing.
+   - **Reads:** the Query Builder and pages list collections, not embedded models. An ObjectId is
+     queried as a key; arrays aren't fields to filter or sort on. LiteDB files are opened shared
+     (and read-only for reads), so the application using the file isn't locked out.
+   - **Generated code:** an embedded model is a plain class; the record has `[DbOwnsOne]`/
+     `[DbOwnsMany]` with the field's `[DbColumn]`; an array is a plain `List<T>`; only an
+     ObjectId's store type is written. The API registers `UseMongoDbDataSource` or
+     `UseLiteDbDataSource`. Forms, Editable tables and Converters go through the same code as
+     on SQL databases (6b, 6c), on the collection's own fields; the tests cover the app's API,
+     not a form's or a Converter's write on a document.
+   - **The Studio:** the wizard's MongoDB and LiteDB; the Tables picker says collections and
+     fields; the Model Builder shows embedded models ("Embedded"), "Embeds one" and "Embeds a
+     list of", and accepts the models Check again adds.
+   - **Tests:**
+     - Core, on LiteDB and on MongoDB (`TERNARY_MONGODB`, skipped without it): sampling into
+       models (types, widening, mixed fields, embedded models, arrays, keys, indexes), the
+       generated code and the checks; Check again finding new fields, a new embedded part, and a
+       field gone from every document.
+     - Server, end to end on LiteDB and MongoDB: connection test, collections, models with
+       embedded ones, the save and its code, the Query Builder and page rows by ObjectId, the
+       app's API fetching, updating (keeping an unmapped field), adding and deleting documents,
+       and Check again.
+
 ##### Open
 
 - The external record base's name, and whether a Database Data Source's models live in their own
@@ -5115,6 +5178,13 @@ Each ends with a review before the next.
 - A running app keeps the connection string it started with: a new Vault value reaches it when it
   restarts.
 - Saving a query written by hand on a database: it would need to keep its data source.
+- Document databases (step 7):
+  - An embedded model's fields aren't queryable or shown in pages and forms (only the
+    collection's own fields are); they're read and written with the record.
+  - Converters apply to the collection's own fields, not an embedded model's.
+  - On MongoDB, a changed embedded document is written whole, losing fields its model doesn't
+    have. Ternary.Data could write changed fields by path instead.
+  - A composite `_id` (a document) makes the model read-only.
 
 ### Phase 7: Importers and connectors
 

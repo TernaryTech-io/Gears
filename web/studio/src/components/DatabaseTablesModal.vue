@@ -3,10 +3,12 @@
 // (its Vault secret): pick some, and Gears reads them into models (keys, foreign keys as
 // relations, indexes, Title Case labels) and adds them to the Models draft, for review in Models
 // before saving. Tables already read show their model. Nothing is written to the database.
+// A document database's (MongoDB, LiteDB) are its collections, read by sampling their documents:
+// their nested objects become embedded models, added with them.
 import { computed, ref, watch } from 'vue'
 import { api, errorText, type DataSourceModel, type ModelDocument, type SchemaTable } from '../api'
 import { changeDraft } from '../modelDraft'
-import { providerLabels } from '../dataSources'
+import { isDocumentProvider, providerLabels } from '../dataSources'
 import { environmentName, session } from '../session'
 
 const props = defineProps<{ projectId: string; source: DataSourceModel | null; document: ModelDocument | null }>()
@@ -21,6 +23,10 @@ const search = ref('')
 const adding = ref(false)
 const warnings = ref<string[]>([])
 const added = ref<string[]>([])
+
+/** A document database's collections, or a SQL database's tables, in words. */
+const documents = computed(() => isDocumentProvider(props.source?.database?.provider))
+const tablesWord = computed(() => documents.value ? 'collections' : 'tables')
 
 const keyOf = (schema: string | null | undefined, name: string) => `${(schema ?? '').toLowerCase()}.${name.toLowerCase()}`
 const shown = (t: { schema: string | null; name: string }) => t.schema ? `${t.schema}.${t.name}` : t.name
@@ -61,7 +67,7 @@ function all(on: boolean) {
   chosen.value = on ? [...new Set([...chosen.value, ...keys])] : chosen.value.filter(k => !keys.includes(k))
 }
 function describe(t: SchemaTable) {
-  const parts = [`${t.columns} columns`, t.view ? 'view' : 'table']
+  const parts = documents.value ? [`${t.columns} fields`, t.view ? 'view' : 'collection'] : [`${t.columns} columns`, t.view ? 'view' : 'table']
   if (!t.keyed) parts.push('no key: read-only')
   return parts.join(' · ') + (t.comment ? ` — ${t.comment}` : '')
 }
@@ -82,7 +88,8 @@ async function add() {
       for (const model of result.models) draft.models.push({ ...model, source: source.name, originalName: null })
     })
     warnings.value = result.warnings
-    added.value = result.models.map(m => m.name)
+    // Embedded models come with the collections that embed them.
+    added.value = result.models.filter(m => !m.embedded).map(m => m.name)
     chosen.value = []
     emit('added', source.name)
   } catch (e) {
@@ -94,17 +101,21 @@ async function add() {
 </script>
 
 <template>
-  <TModal v-model:open="open" :title="`${source?.name ?? 'The database'}'s tables`" size="lg" scrollable>
+  <TModal v-model:open="open" :title="`${source?.name ?? 'The database'}'s ${tablesWord}`" size="lg" scrollable>
     <div class="vstack gap-3">
       <p class="small text-secondary mb-0">
         Read live from {{ environmentName(session.environment) }}'s {{ source?.database ? providerLabels[source.database.provider] : '' }} database.
-        Each table or view you pick becomes a model in the Models draft, with its keys, foreign keys and indexes, for you to review before saving.
+        <template v-if="documents">
+          Each collection you pick becomes a model in the Models draft, read from a sample of its documents: its fields, its key (_id),
+          its indexes, and its nested objects as embedded models, for you to review before saving.
+        </template>
+        <template v-else>Each table or view you pick becomes a model in the Models draft, with its keys, foreign keys and indexes, for you to review before saving.</template>
       </p>
       <TAlert v-if="error" color="error" :title="error" class="mb-0" />
       <template v-if="added.length">
         <TAlert color="success" icon="circle-check" class="mb-0" :title="`Added ${added.join(', ')} to the Models draft.`"
           description="Review them in Models, then save to add them to the project." />
-        <TAlert v-if="warnings.length" color="warning" icon="alert-triangle" class="mb-0" title="Some columns and keys need a look.">
+        <TAlert v-if="warnings.length" color="warning" icon="alert-triangle" class="mb-0" :title="documents ? 'Some fields need a look.' : 'Some columns and keys need a look.'">
           <ul class="small mb-0 ps-3">
             <li v-for="w in warnings" :key="w">{{ w }}</li>
           </ul>
@@ -113,7 +124,7 @@ async function add() {
       <div v-if="loading" class="d-flex align-items-center gap-2 text-secondary small"><TSpinner size="sm" /> Reading the database…</div>
       <template v-else-if="tables.length">
         <div class="d-flex align-items-center gap-2">
-          <TInput v-model="search" icon="search" size="sm" placeholder="Search tables…" aria-label="Search tables" class="flex-fill" />
+          <TInput v-model="search" icon="search" size="sm" :placeholder="`Search ${tablesWord}…`" :aria-label="`Search ${tablesWord}`" class="flex-fill" />
           <TButton size="sm" color="neutral" variant="ghost" label="All" :disabled="!pickable.length" @click="all(true)" />
           <TButton size="sm" color="neutral" variant="ghost" label="None" :disabled="!chosen.length" @click="all(false)" />
         </div>
@@ -128,9 +139,9 @@ async function add() {
               @update:model-value="(on: boolean) => toggle(table, on)" />
           </template>
         </div>
-        <p v-if="!visible.length" class="small text-secondary mb-0">No tables match.</p>
+        <p v-if="!visible.length" class="small text-secondary mb-0">No {{ tablesWord }} match.</p>
       </template>
-      <p v-else-if="!error" class="small text-secondary mb-0">The database has no tables or views this login can see.</p>
+      <p v-else-if="!error" class="small text-secondary mb-0">The database has no {{ documents ? 'collections' : 'tables or views' }} this login can see.</p>
     </div>
     <template #footer>
       <TButton color="neutral" :label="added.length ? 'Close' : 'Cancel'" @click="open = false" />
