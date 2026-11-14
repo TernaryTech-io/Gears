@@ -109,6 +109,10 @@ internal static class ModelEndpoints
         environment.MapPut("", (string id, string kind, ConnectionRequest request, ProjectService projects, EnvironmentService environments, HttpContext context) =>
             Results.Ok(environments.SetConnectionString(Access(projects, context, id, ProjectRole.Owner).Project, Kind(kind), request.ConnectionString)));
 
+        // Its releases, newest first: the first is its version.
+        environment.MapGet("/releases", (string id, string kind, ProjectService projects, EnvironmentService environments, HttpContext context) =>
+            Results.Ok(environments.Releases(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(kind))));
+
         // The most rows a page's component reads at once (Owners).
         environment.MapPut("/result-limit", (string id, string kind, ResultLimitRequest request, ProjectService projects, EnvironmentService environments, HttpContext context) =>
             Results.Ok(environments.SetResultLimit(Access(projects, context, id, ProjectRole.Owner).Project, Kind(kind), request.ResultLimit)));

@@ -646,6 +646,11 @@ public static partial class PageRules
                 foreach (var (name, text) in given.Where(g => PageExpressions.Has(g.Value)).Select(g => (g.Key, AsString(g.Value)!)))
                     if (PageExpressions.Check(text, scope, false) is { } wrong)
                         add($"{owner}.{key}", $"{inputs.Label} {name}: {wrong}");
+            // A picture's or a PDF's URL can hold expressions: {{ item.url }} in a List view's template.
+            if (type.Property(key) is { Kind: PropertyKind.Image or PropertyKind.Pdf } media && value is JsonObject source
+                && AsString(source["from"]) == "url" && PageExpressions.Has(source["url"])
+                && PageExpressions.Check(AsString(source["url"])!, scope, false) is { } unreadable)
+                add($"{owner}.{key}", $"{media.Label}: {unreadable}");
             // A link's URL and address values can hold expressions.
             if (type.Property(key) is { Kind: PropertyKind.Link } link && value is JsonObject target)
             {
@@ -883,6 +888,9 @@ public static partial class PageRules
             case "url":
                 if (source["url"] is null || AsString(source["url"]) is "")
                     return null;
+                // One with expressions ({{ item.url }}) is checked with what it reads (CheckBound), and its address where it's shown.
+                if (PageExpressions.Has(source["url"]))
+                    return AsString(source["url"])!.Length <= 2000 ? null : "its URL must be at most 2,000 characters.";
                 return AsString(source["url"]) is { Length: <= 2000 } url
                     && (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
                         || (url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal)))

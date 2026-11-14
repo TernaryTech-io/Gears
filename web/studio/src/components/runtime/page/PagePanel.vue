@@ -83,7 +83,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.rt-overlay { position: fixed; inset: 0; z-index: 1050; background: rgba(24, 36, 51, 0.5); }
+.rt-overlay { position: fixed; inset: 0; z-index: 1050; background: rgba(25, 25, 25, 0.35); }
 .rt-panel-layer { position: fixed; z-index: 1051; display: flex; pointer-events: none; }
 .rt-panel-layer > .rt-panel { pointer-events: auto; outline: none; box-shadow: var(--tblr-shadow-dropdown, 0 16px 24px rgba(0, 0, 0, 0.2)); }
 .rt-panel-layer.side { top: 0; bottom: 0; }

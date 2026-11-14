@@ -1069,6 +1069,24 @@ public class PageRulesTests
         Contains("has no setting path", Issues(p => p.Components.Add(Image(new JsonObject { ["from"] = "page", ["path"] = "a" }))));
     }
 
+    [Fact]
+    public void A_pictures_url_can_be_an_expression_of_what_it_reads()
+    {
+        void Picture(PageDocument p, string url) => p.Components.Add(new PageComponent
+        {
+            Id = "avatar", Type = "circularImage", Name = "avatar", Layout = new() { X = 0, Y = 60, W = 2, H = 10 },
+            Props = { ["src"] = new JsonObject { ["from"] = "url", ["name"] = null, ["url"] = url } }
+        });
+        // Read from what the page has; an address that isn't one is still refused.
+        Assert.Empty(PageRules.Validate(With(p =>
+        {
+            p.Variables.Add(new PageVariable { Id = "v", Name = "photo", Type = "text", Default = "" });
+            Picture(p, "{{ photo }}");
+        })));
+        Contains("Image: there's no component, data item or variable named nothing", Issues(p => Picture(p, "{{ nothing.url }}")));
+        Contains("its URL must start with https://", Issues(p => Picture(p, "javascript:alert(1)")));
+    }
+
     private static List<string> Issues(Action<PageDocument> change)
         => [.. PageRules.Validate(With(change)).Select(i => $"{i.Path}: {i.Message}")];
 

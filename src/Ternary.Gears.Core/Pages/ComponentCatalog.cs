@@ -931,7 +931,7 @@ public static class ComponentCatalog
     /// <summary>An image or PDF before one is chosen.</summary>
     private static JsonObject NoSource() => new() { ["from"] = "page", ["name"] = null, ["url"] = null };
 
-    private const string SourceHelp = "With the page: uploaded here, deployed and promoted with the page. File Storage: each environment's own file by that name. Or a URL.";
+    private const string SourceHelp = "With the page: uploaded here, deployed and promoted with the page. File Storage: each environment's own file by that name. Or a URL, which can be an expression: {{ item.url }} in a List view's template.";
 
     /// <summary>What an Image and a Circular image share: the picture, its alternative text, and what a click does.</summary>
     private static PropertyDefinition[] PictureProperties(string label) =>
@@ -1107,6 +1107,7 @@ public static class ComponentCatalog
     [
         new(PageType, "Page", "file", "", "The page itself: its title, address and width.", ComponentPlacement.Page, "page", 0, 0,
             [
+                new("icon", "Icon", Content, PropertyKind.Icon) { Default = "", Help = "Its icon in the app's menu. Empty for the default." },
                 new("title", "Title", Content, PropertyKind.Text) { MaxLength = 200, Bindable = true, Help = "Shown at the top of the page. Empty for none." },
                 new("browserTitle", "Browser title", Content, PropertyKind.Text) { MaxLength = 200, Bindable = true, Help = "The browser tab's title. Empty for the page's name." },
                 new("maxWidth", "Max width", Spacing, PropertyKind.Size)
@@ -1242,6 +1243,12 @@ public static class ComponentCatalog
                 new("inputs", "Inputs", Content, PropertyKind.ModuleInputs)
                 {
                     Default = new JsonObject(), Help = "Each input's value: fixed, or an expression ({{ ordersTable.selectedRow.CustomerId }}). Left empty, its default."
+                },
+                // Its place is a least height: a form that grows with its record makes it taller, not a scroll bar.
+                new("expandToFit", "Expand content to fit", Appearance, PropertyKind.Boolean)
+                {
+                    Default = true,
+                    Help = "Grow with the module's content, pushing what's below down, instead of scrolling inside its place."
                 },
                 Hidden(false),
                 Margin()

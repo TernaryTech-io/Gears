@@ -201,15 +201,25 @@ public sealed class AppHostManager : IDisposable
         {
             string folder;
             string commit;
+            // Built with the newest Ternary.Data in the package feed, so a fix there reaches the app
+            // when it starts: committed on Development (as Update database does), in the checkout
+            // only elsewhere, so their commit stays as promoted.
             if (kind == EnvironmentSlug.Development)
             {
                 folder = _workspace.Root(project);
+                if (_workspace.UpdatePackages(project) is { } packages)
+                {
+                    context.Log(packages);
+                    await _workspace.CommitAsync(project, user, "Update Ternary.Data to the current version", context.Log, context.Token);
+                }
                 commit = await _workspace.HeadAsync(project, context.Token);
             }
             else
             {
                 context.Log($"Checking out {Short(applied)} for {Name(project, kind)}.");
                 folder = await _workspace.CheckoutAsync(project, kind, applied, context.Log, context.Token);
+                if (_workspace.UpdatePackages(project, folder) is { } packages)
+                    context.Log(packages);
                 commit = applied;
             }
             host.Commit = commit;

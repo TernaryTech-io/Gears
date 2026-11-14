@@ -4,6 +4,8 @@
 // items read by the module's name. Its inputs are the module's input variables, kept to the values
 // this component gives them (fixed, or an expression worked out where the component is; its
 // default when it gives none). The page reads into it through it: customerSummary1.ordersTable.
+// With Expand content to fit (the default), its place is a least height and it grows with what's
+// inside (a form taller than its rows), pushing the page's rows below down; otherwise it scrolls.
 import { computed, onBeforeUnmount, provide, watchEffect } from 'vue'
 import type { JsonValue, PageComponent } from '../../../api'
 import { evaluateText, hasExpression } from '../../pages/expressions'
@@ -14,6 +16,7 @@ import PageGrid from './PageGrid.vue'
 
 const props = defineProps<{ component: PageComponent; height: string }>()
 const parent = usePageRuntime()
+const expands = computed(() => parent.prop(props.component, 'expandToFit') !== false)
 const name = String(parent.prop(props.component, 'module') ?? '')
 const module = (parent.data.modules ?? []).find(m => m.name.toLowerCase() === name.toLowerCase()) ?? null
 const page = module ? asPage(module) : null
@@ -56,7 +59,7 @@ if (child && page) {
 </script>
 
 <template>
-  <div v-if="shown" class="rt-module" :style="{ height }">
+  <div v-if="shown" :class="['rt-module', { expands }]" :style="expands ? { minHeight: height } : { height }">
     <PageGrid :list="shown" />
   </div>
   <div v-else class="rt-module-missing small text-secondary" :style="{ height }">There's no module named {{ name || '(none)' }} here.</div>
@@ -64,5 +67,6 @@ if (child && page) {
 
 <style scoped>
 .rt-module { min-height: 0; overflow-x: hidden; overflow-y: auto; }
+.rt-module.expands { overflow: visible; }
 .rt-module-missing { display: grid; place-items: center; border: 1px dashed var(--tblr-border-color); border-radius: var(--tblr-border-radius); }
 </style>

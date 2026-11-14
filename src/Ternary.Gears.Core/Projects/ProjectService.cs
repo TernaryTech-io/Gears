@@ -96,6 +96,77 @@ public sealed class ProjectService(
         return db.Update(project);
     }
 
+    // ---- The app's address ----
+
+    /// <summary>The longest app stub.</summary>
+    public const int MaxStubLength = 60;
+
+    /// <summary>
+    /// The app's name in its address, <c>/apps/{environment}/{stub}/</c>: the one an Owner set, or
+    /// the project's name in kebab case (Risk App, RiskApp → <c>risk-app</c>).
+    /// </summary>
+    public string AppStub(GearsProject project) => StubOf(project, StubSettings());
+
+    /// <summary>Whether the project's stub is its default (none was set).</summary>
+    public bool HasDefaultStub(GearsProject project) => StubSettings().All(s => s.ProjectId != project.Id || s.AppStub is null);
+
+    /// <summary>A project's default app stub: its name in kebab case, else its slug.</summary>
+    public static string DefaultStub(GearsProject project)
+    {
+        var words = System.Text.RegularExpressions.Regex.Replace(project.Name, "(?<=[a-z0-9])(?=[A-Z])", " ");
+        var stub = System.Text.RegularExpressions.Regex.Replace(words.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+        if (stub.Length > MaxStubLength)
+            stub = stub[..MaxStubLength].TrimEnd('-');
+        return IsStub(stub) ? stub : project.Slug;
+    }
+
+    /// <summary>Whether text can be an app stub: lowercase letters, digits and single dashes, at most 60 characters, and not 24 hex digits (an old address's project id).</summary>
+    public static bool IsStub(string stub)
+        => stub.Length is > 0 and <= MaxStubLength && System.Text.RegularExpressions.Regex.IsMatch(stub, "^[a-z0-9]+(-[a-z0-9]+)*$")
+            && !System.Text.RegularExpressions.Regex.IsMatch(stub, "^[0-9a-f]{24}$");
+
+    /// <summary>
+    /// The project an app address names, by its stub: one that set it, else the oldest whose
+    /// default it is. <see langword="null"/> when none.
+    /// </summary>
+    public GearsProject? FindByStub(string stub)
+    {
+        var settings = StubSettings();
+        var named = Projects().Where(p => StubOf(p, settings) == stub).ToList();
+        return named.FirstOrDefault(p => settings.Any(s => s.ProjectId == p.Id && s.AppStub == stub))
+            ?? named.OrderBy(p => p.Version.CreatedAt).FirstOrDefault();
+    }
+
+    /// <summary>Sets the app's stub (Owners); empty goes back to the default.</summary>
+    /// <exception cref="GearsException">It isn't a stub, or another project's app has it.</exception>
+    public string SetAppStub(GearsUser user, Key projectId, string? stub)
+    {
+        licenses.EnsureWritable();
+        var project = Get(user, projectId, ProjectRole.Owner).Project;
+        var value = string.IsNullOrWhiteSpace(stub) ? null : stub.Trim();
+        if (value is not null && !IsStub(value))
+            throw new GearsException(GearsError.Validation,
+                $"The app's address name is lowercase letters, digits and single dashes (such as risk-app), at most {MaxStubLength} characters.");
+        var settings = StubSettings();
+        var wanted = value ?? DefaultStub(project);
+        if (Projects().FirstOrDefault(p => p.Id != project.Id && StubOf(p, settings) == wanted) is { } other)
+            throw new GearsException(GearsError.Conflict, $"{other.Name}'s app has the address name {wanted}. Choose another.");
+        var mine = settings.FirstOrDefault(s => s.ProjectId == project.Id);
+        if (mine is null)
+            db.Insert(new GearsProjectSettings { ProjectId = project.Id, AppStub = value });
+        else
+        {
+            mine.AppStub = value;
+            db.Update(mine);
+        }
+        return wanted;
+    }
+
+    private static string StubOf(GearsProject project, List<GearsProjectSettings> settings)
+        => settings.FirstOrDefault(s => s.ProjectId == project.Id)?.AppStub ?? DefaultStub(project);
+
+    private List<GearsProjectSettings> StubSettings() => [.. db.Find<GearsProjectSettings>(q => q.ToList())];
+
     /// <summary>Deletes a project, its memberships and its saved queries. Owners only.</summary>
     /// <remarks>The repository is moved to the repositories folder's <c>.deleted/</c>, not deleted; environment databases are left as they are.</remarks>
     public void Delete(GearsUser user, Key projectId)
@@ -116,6 +187,9 @@ public sealed class ProjectService(
         var keys = db.Find<ApiKey>(q => q.ToList()).Where(k => k.ProjectId == project.Id).ToList();
         if (keys.Count > 0)
             db.Delete<ApiKey>(keys);
+        var settings = StubSettings().Where(s => s.ProjectId == project.Id).ToList();
+        if (settings.Count > 0)
+            db.Delete<GearsProjectSettings>(settings);
         db.Delete(project);
     }
 

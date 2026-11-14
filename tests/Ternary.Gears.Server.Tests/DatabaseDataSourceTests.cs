@@ -191,6 +191,28 @@ public class DatabaseDataSourceTests
         // Step 6: the app's API answers it through its generated code, on the Vault's connection
         // string. Its own pages read it (keys only once it's included); a read-only connection isn't written.
         await RunSucceedsAsync(owner, id, await Ok<JsonElement>(await owner.PostAsync($"/api/projects/{id}/environments/development/app/start", null)));
+        // Its address is /apps/{environment}/{stub}/, the stub the project's name in kebab case.
+        var hosted = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development/app"));
+        Assert.Equal(("/apps/development/crm-link/", "crm-link"), (hosted.GetProperty("address").GetString(), hosted.GetProperty("stub").GetString()));
+        Assert.Equal(2, (await Ok<JsonElement>(await owner.GetAsync("/apps/development/crm-link/api/crm-database/crm-contact?take=2"))).GetArrayLength());
+        // One from before stubs, /apps/{project id}/{environment}/, is sent there, keeping the method (308).
+        var redirected = await owner.GetAsync($"/apps/{id}/development/api/crm-database/crm-contact?take=2");
+        Assert.Equal(System.Net.HttpStatusCode.OK, redirected.StatusCode);
+        Assert.Equal("/apps/development/crm-link/api/crm-database/crm-contact", redirected.RequestMessage!.RequestUri!.AbsolutePath);
+        // Owners rename it; a name that isn't one is refused.
+        await Problem(await owner.PutAsJsonAsync($"/api/projects/{id}/app-stub", new { stub = "CRM Link" }, Json), 400, "validation");
+        var renamed = await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/app-stub", new { stub = "crm" }, Json));
+        Assert.Equal(("crm", false, "crm-link"), (renamed.GetProperty("stub").GetString(), renamed.GetProperty("isDefault").GetBoolean(), renamed.GetProperty("default").GetString()));
+        Assert.Equal(2, (await Ok<JsonElement>(await owner.GetAsync("/apps/development/crm/api/crm-database/crm-contact?take=2"))).GetArrayLength());
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, (await owner.GetAsync("/apps/development/crm-link/api/crm-database/crm-contact")).StatusCode);
+        await Problem(await editor.PutAsJsonAsync($"/api/projects/{id}/app-stub", new { stub = "mine" }, Json), 403, "forbidden");
+        // Development's releases: each model save brought its database to a commit.
+        var releases = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development/releases"));
+        var numbers = releases.EnumerateArray().Select(r => r.GetProperty("number").GetInt32()).ToList();
+        Assert.Equal(Enumerable.Range(1, numbers.Count).Reverse(), numbers);
+        Assert.True(numbers.Count >= 2);
+        Assert.False(string.IsNullOrEmpty(releases[0].GetProperty("by").GetString()));
+        Assert.False(string.IsNullOrEmpty(releases[numbers.Count - 1].GetProperty("what").GetString()));
         var contacts = $"/apps/{id}/development/api/crm-database/crm-contact";
         Assert.Equal(2, (await Ok<JsonElement>(await owner.GetAsync($"{contacts}?take=2"))).GetArrayLength());
         var queried = await Ok<JsonElement>(await owner.PostAsJsonAsync($"{contacts}/query", new { filter = Has("Email", "birch"), take = 10 }, Json));

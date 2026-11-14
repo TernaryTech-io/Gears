@@ -134,7 +134,23 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     if (component && changed[component.id] && key in changed[component.id]!) return changed[component.id]![key]
     const saved = component ? component.props?.[key] : page.props?.[key]
     const raw = saved !== undefined && saved !== null ? saved : definition(component, key)?.default ?? undefined
-    return hasExpression(raw) && definition(component, key)?.bindable ? bound(component, key, raw) : raw
+    if (hasExpression(raw) && definition(component, key)?.bindable) return bound(component, key, raw)
+    return component ? sourceWorkedOut(component, key, raw) : raw
+  }
+  /**
+   * A picture's or a PDF's source whose URL is an expression ({{ item.url }}, in a List view's
+   * template): the URL it gives, where it's shown. One that isn't an http(s) address or a path on
+   * the app is reported, and nothing loads.
+   */
+  function sourceWorkedOut(component: PageComponent, key: string, raw: JsonValue | undefined): JsonValue | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.from !== 'url' || !hasExpression(raw.url)) return raw
+    const kind = definition(component, key)?.kind
+    if (kind !== 'Image' && kind !== 'Pdf') return raw
+    const what = `${component.name}'s ${definition(component, key)!.label}`
+    const url = display(evaluate(raw.url as string, component, what)).trim()
+    const fits = !url || /^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//'))
+    if (!fits) report(`${what}: ${url} isn't an http(s) address or a path on the app; nothing is shown.`)
+    return { ...raw, url: fits && url ? url : null }
   }
 
   // ---- Expressions ----

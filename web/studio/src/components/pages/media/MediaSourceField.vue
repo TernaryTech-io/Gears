@@ -2,13 +2,20 @@
 // An image or PDF's source in the inspector (the Image and Pdf property kinds), chosen per
 // component: With the page (files kept with the pages: pick one, upload one, or delete one;
 // deployed and promoted with the page), File Storage (a name each environment resolves to its
-// own file; pick one of Development's or type one, or upload to Development's), or a URL.
+// own file; pick one of Development's or type one, or upload to Development's), or a URL. A
+// component's URL (an Image's, a Circular image's, a PDF's) can be an expression: {{ item.url }}
+// in a List view's template, worked out where it's shown.
 import { computed, onMounted, ref } from 'vue'
-import { api, errorText, type JsonValue, type MediaSource, type PageFile, type PropertyDefinition, type StoredFile } from '../../../api'
+import { api, errorText, type JsonValue, type MediaSource, type PageComponent, type PageFile, type PropertyDefinition, type StoredFile } from '../../../api'
+import ExpressionInput from '../ExpressionInput.vue'
 import { usePageData } from '../pageData'
 import { accepts, sourceOf } from './media'
 
-const props = defineProps<{ definition: PropertyDefinition; value: JsonValue | undefined; disabled?: boolean; /** Any file (Download's), not only the definition's kind. */ anyFile?: boolean }>()
+const props = defineProps<{
+  definition: PropertyDefinition; value: JsonValue | undefined; disabled?: boolean; /** Any file (Download's), not only the definition's kind. */ anyFile?: boolean
+  /** The component whose property it is: its URL can then be an expression, reading what this component can. */
+  component?: PageComponent | null
+}>()
 const emit = defineEmits<{ change: [value: JsonValue] }>()
 const data = usePageData()
 const projectId = computed(() => data?.projectId ?? '')
@@ -132,7 +139,12 @@ const kb = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(b
     </template>
 
     <template v-else>
-      <TInput :model-value="source.url ?? ''" size="sm" placeholder="https://…" :disabled="disabled" :aria-label="`${definition.label} URL`"
+      <template v-if="component">
+        <ExpressionInput :model-value="source.url ?? ''" :from="component" placeholder="https://… or {{ item.url }}" :disabled="disabled"
+          :aria-label="`${definition.label} URL`" @update:model-value="(v: string) => set({ url: v.trim() || null })" />
+        <div class="small text-secondary">An address, or an expression giving one: <code v-pre>{{ item.url }}</code> in a List view's template.</div>
+      </template>
+      <TInput v-else :model-value="source.url ?? ''" size="sm" placeholder="https://…" :disabled="disabled" :aria-label="`${definition.label} URL`"
         @update:model-value="(v: string | number | null | undefined) => set({ url: String(v ?? '').trim() || null })" />
     </template>
     <TAlert v-if="problem" color="error" :title="problem" class="mb-0" />

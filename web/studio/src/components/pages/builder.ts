@@ -883,7 +883,15 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     change(() => { at.list.splice(at.index, 1, component) })
     selected.value = component.id
   }
-  /** Adds a Module component showing `module` (at its size), into the selected container or at the bottom of the canvas. */
+  /** The rows a container's header takes, above its body. */
+  const containerHeaderRows = 7
+  /**
+   * Adds a Module component showing `module`, into the selected container or panel, or at the
+   * bottom of the canvas. On the canvas it takes the module's size. In a container, panel or modal
+   * it fills it: every column, and the container's body below it (a container too short for the
+   * module grows to hold it); a panel or modal, which has no height of its own, gives it the
+   * module's. It can be resized after.
+   */
   function addModule(module: ModuleDocument) {
     const type = types.get('module')
     if (!type || !canEdit.value) return
@@ -893,7 +901,29 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     if (!at || at.component.type !== 'module') return
     change(() => {
       at.component.props = { module: module.name }
-      if (at.component.layout) at.component.layout = { ...at.component.layout, w: module.width, h: module.height }
+      const layout = at.component.layout
+      if (!layout) return
+      const owner = at.owner
+      if (!owner) {
+        at.component.layout = { ...layout, w: module.width, h: module.height }
+        return
+      }
+      let h = module.height
+      const box = owner.layout
+      if (box && at.layout === 'Grid') {
+        const header = prop(owner, 'showHeader') === false ? 0 : containerHeaderRows
+        h = Math.max(module.height, box.h - header - layout.y)
+        if (layout.y + h + header > box.h) {
+          // Grown, it pushes what's below it down, as resizing it would.
+          const grown = { ...box, h: layout.y + h + header }
+          const outer = locate(owner.id)
+          if (outer?.layout === 'Grid' && outer.list.every(c => c.layout)) {
+            const settled = settle(outer.list.map(c => ({ id: c.id, layout: c.layout! })), owner.id, grown)
+            for (const c of outer.list) c.layout = settled[c.id]!
+          } else owner.layout = grown
+        }
+      }
+      at.component.layout = { ...layout, x: 0, w: catalog.columns, h }
     })
   }
   /**

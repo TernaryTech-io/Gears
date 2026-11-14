@@ -103,7 +103,9 @@ public static class ModelForms
                     Props =
                     {
                         ["data"] = new JsonObject { ["item"] = "records" }, ["mode"] = form ? "edit" : "view", ["recordId"] = "{{ recordId }}",
-                        ["title"] = form ? model.Name : $"{model.Name} details", ["expandToFit"] = true
+                        ["title"] = form ? model.Name : $"{model.Name} details", ["expandToFit"] = true,
+                        // Details only shows the record: no Submit or Reset.
+                        ["showFooter"] = form
                     },
                     Slots = { ["body"] = inputs }
                 }

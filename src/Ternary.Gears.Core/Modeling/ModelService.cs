@@ -215,7 +215,7 @@ public sealed class ModelService(
                 var head = refreshed
                     ? await workspace.CommitAsync(project, user, "Update the Gears files and Ternary.Data to the current versions", context.Log, context.Token)
                     : await workspace.HeadAsync(project, context.Token);
-                return await ApplyAsync(project, head, context);
+                return await ApplyAsync(project, head, context, new ReleaseNote(user, "Update Development database"));
             });
         }
         catch
@@ -349,7 +349,7 @@ public sealed class ModelService(
             db.Insert(new ProjectSpec { ProjectId = project.Id, Commit = commit, Spec = CodeSpecJson.Serialize(spec), Origin = origin, AuthorId = user.Id, Message = message });
             context.Log($"  {commit[..Math.Min(10, commit.Length)]} {message}");
 
-            var applied = await ApplyAsync(project, commit, context, syncs);
+            var applied = await ApplyAsync(project, commit, context, new ReleaseNote(user, message), syncs);
             return applied with { Commit = commit };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -372,7 +372,7 @@ public sealed class ModelService(
     /// Updates the Development database, if it's configured, then writes the datasets' values:
     /// <paramref name="syncs"/> (a save's changes), or every dataset's values as the options file has them.
     /// </summary>
-    private async Task<BuildOutcome> ApplyAsync(GearsProject project, string commit, BuildContext context, IReadOnlyList<DatasetSync>? syncs = null)
+    private async Task<BuildOutcome> ApplyAsync(GearsProject project, string commit, BuildContext context, ReleaseNote release, IReadOnlyList<DatasetSync>? syncs = null)
     {
         var connection = environments.ConnectionString(project, EnvironmentSlug.Development);
         if (connection is null)
@@ -402,7 +402,7 @@ public sealed class ModelService(
                 outcome = BuildStatus.Warning;
             }
         }
-        environments.MarkApplied(project, EnvironmentSlug.Development, commit);
+        environments.MarkApplied(project, EnvironmentSlug.Development, commit, release);
         return new BuildOutcome(outcome, commit);
     }
 

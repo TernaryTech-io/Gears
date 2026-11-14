@@ -71,7 +71,14 @@ async function revoke(key: ApiKey) {
 }
 
 /** Where the environment's app is, for the example. */
-const appUrl = computed(() => `${window.location.origin}/apps/${props.projectId}/${session.environment}/api/`)
+// The app's address: /apps/{environment}/{stub}/ (the project's id, which Gears redirects, until the stub is read).
+const stub = ref('')
+watch(() => props.projectId, async id => {
+  try { stub.value = (await api.appStub(id)).stub } catch { stub.value = '' }
+}, { immediate: true })
+const appUrl = computed(() => stub.value
+  ? `${window.location.origin}/apps/${session.environment}/${stub.value}/api/`
+  : `${window.location.origin}/apps/${props.projectId}/${session.environment}/api/`)
 const example = computed(() => created.value ? `curl -H "Authorization: Bearer ${created.value.key}" ${appUrl.value}{interface}/{model}` : '')
 
 const columns = (maker: boolean): TableColumn<ApiKey>[] => [

@@ -1,15 +1,17 @@
 <script setup lang="ts">
 // The Environment section's overview: the project's environments in promote order in the side
 // panel (Development first, then each one promoted from the one before), the one selected (in the
-// top bar or the panel) filling the work area: its app (start, stop, output), database, deployed
-// commit and what promoting would bring. Saves land on Development; Builders promote a commit to
-// the next environment, and start and stop the apps Gears runs for each.
+// top bar or the panel) filling the work area: its app (start, stop, output; its version and its
+// address, /apps/{environment}/{stub}/, whose stub Owners name), database, releases and what
+// promoting would bring. Saves land on Development; Builders promote a commit to the next
+// environment, and start and stop the apps Gears runs for each. A release is numbered each time
+// an environment's database is brought to a commit: its newest is the environment's version.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '@ternarytech-io/gears-ui'
 import {
   api, errorText, formatDate,
-  type AppInfo, type AppStatus, type EnvironmentInfo, type EnvironmentSlug, type Project, type PromotionPlan
+  type AppInfo, type AppStatus, type AppStub, type EnvironmentInfo, type EnvironmentSlug, type Project, type PromotionPlan, type ReleaseInfo
 } from '../api'
 import AppLog from './AppLog.vue'
 import BuildLog from './BuildLog.vue'
@@ -41,6 +43,7 @@ if (linked && session.environments.some(e => e.slug === linked)) {
 }
 
 const canBuild = computed(() => ['Builder', 'Developer', 'Owner'].includes(props.project.role))
+const isOwner = computed(() => props.project.role === 'Owner')
 // What an environment is for: its description, else what promoting it means.
 function blurb(slug: EnvironmentSlug) {
   const e = info(slug)
@@ -61,8 +64,53 @@ async function load() {
   } catch (e) {
     error.value = errorText(e, 'The environments could not be loaded.')
   }
+  await loadReleases()
 }
 onMounted(load)
+
+// ---- Releases: the selected environment's, newest first; the newest is its version ----
+const releases = ref<ReleaseInfo[]>([])
+const releasesShown = 10
+async function loadReleases() {
+  try {
+    releases.value = await api.releases(props.project.id, selected.value)
+  } catch {
+    releases.value = []
+  }
+}
+watch(selected, loadReleases)
+const version = computed(() => releases.value[0] ?? null)
+/** The running app's commit, when it's past the version's (pages saved on Development since). */
+const changedSince = computed(() => !!(version.value && app.value?.commit && app.value.status !== 'Stopped' && app.value.commit !== version.value.commit))
+
+// ---- The app's address name (Owners) ----
+const stub = ref<AppStub | null>(null)
+const editingStub = ref(false)
+const stubDraft = ref('')
+const stubError = ref('')
+const stubSaving = ref(false)
+onMounted(async () => {
+  try { stub.value = await api.appStub(props.project.id) } catch { stub.value = null }
+})
+function editStub() {
+  stubDraft.value = stub.value?.stub ?? ''
+  stubError.value = ''
+  editingStub.value = true
+}
+async function saveStub(value: string) {
+  stubSaving.value = true
+  stubError.value = ''
+  try {
+    stub.value = await api.setAppStub(props.project.id, value)
+    editingStub.value = false
+    clearTimeout(appTimer)
+    await loadApps()
+  } catch (e) {
+    stubError.value = errorText(e, 'The address name could not be saved.')
+  } finally {
+    stubSaving.value = false
+  }
+}
 // A new environment (made from the top bar's switcher) joins the list.
 watch(() => session.environments.length, load)
 
@@ -196,11 +244,39 @@ async function promoted() {
 
         <TAlert v-if="app?.status === 'Failed' && app.message" color="error" :title="app.message" class="mb-3" />
         <div class="details">
+          <div class="text-secondary">Version</div>
+          <div>
+            <template v-if="version">
+              <span class="fw-medium">v{{ version.number }}</span>
+              <code class="ms-2">{{ version.commit.slice(0, 7) }}</code>
+              <span class="ms-1 small text-secondary">{{ version.what }} · {{ version.by }} · {{ formatDate(version.at) }}</span>
+              <div v-if="changedSince" class="small text-secondary mt-1">
+                Running <code>{{ app!.commit!.slice(0, 7) }}</code>: changes saved since v{{ version.number }} that needed no database update (pages, theme, menu).
+              </div>
+            </template>
+            <span v-else class="text-secondary">{{ env?.appliedCommit ? 'Not numbered yet: the next database update or promotion is v1.' : 'Nothing released yet' }}</span>
+          </div>
           <div class="text-secondary">Address</div>
           <div class="min-w-0">
-            <div class="d-flex align-items-center gap-1">
+            <div v-if="!editingStub" class="d-flex align-items-center gap-1">
               <code class="text-truncate">{{ appAddress }}</code>
               <TCopyButton :text="appAddress" size="sm" variant="ghost" icon-only label="Copy the address" />
+              <TButton v-if="isOwner" size="sm" variant="ghost" color="neutral" icon="pencil" label="Rename" @click="editStub" />
+            </div>
+            <div v-else class="vstack gap-2">
+              <div class="d-flex align-items-center gap-2 flex-wrap">
+                <span class="small text-secondary font-monospace">/apps/{{ selected }}/</span>
+                <TInput v-model="stubDraft" size="sm" :invalid="!!stubError" aria-label="The app's address name" style="max-width: 16rem"
+                  @keydown.enter="saveStub(stubDraft)" />
+                <TButton size="sm" label="Save" :loading="stubSaving" :disabled="!stubDraft.trim()" @click="saveStub(stubDraft)" />
+                <TButton size="sm" variant="ghost" color="neutral" label="Cancel" :disabled="stubSaving" @click="editingStub = false" />
+              </div>
+              <div v-if="stubError" class="small text-danger">{{ stubError }}</div>
+              <div class="small text-secondary">
+                Lowercase letters, digits and dashes, for every environment's address. Addresses with the old name stop working; ones with the project's id still redirect.
+                <template v-if="stub && !stub.isDefault"> The default is <code>{{ stub.default }}</code>:
+                  <a href="#" @click.prevent="saveStub('')">use it</a>.</template>
+              </div>
             </div>
             <div class="small text-secondary mt-1">
               Add <code>api/{project}/{model}</code>, such as <code>api/online-shop/product</code>. Gears signs requests in as you:
@@ -251,6 +327,23 @@ async function promoted() {
         </div>
       </TCard>
 
+      <TCard title="Releases" :subtitle="`Each time the ${env?.name ?? selected} database was brought to a commit; the newest is its version.`" flush class="mb-0">
+        <p v-if="!releases.length" class="card-body text-secondary mb-0">
+          None yet. {{ isDevelopment ? 'A model save or Update database' : 'A promotion' }} makes the first, v1.
+        </p>
+        <div v-else class="list-group list-group-flush">
+          <div v-for="r in releases.slice(0, releasesShown)" :key="r.number" class="list-group-item d-flex align-items-center gap-3 py-2">
+            <span class="fw-medium flex-shrink-0 release-number">v{{ r.number }}</span>
+            <code class="small flex-shrink-0">{{ r.commit.slice(0, 7) }}</code>
+            <span class="text-truncate flex-fill" :title="r.what">{{ r.what }}</span>
+            <span class="small text-secondary flex-shrink-0">{{ r.by }} · {{ formatDate(r.at) }}</span>
+          </div>
+          <div v-if="releases.length > releasesShown" class="list-group-item small text-secondary py-2">
+            And {{ releases.length - releasesShown }} earlier.
+          </div>
+        </div>
+      </TCard>
+
       <TCard v-if="plan" :title="`Waiting in ${sourceName}`" subtitle="What promoting would bring" flush class="mb-0">
         <p v-if="!plan.commit" class="card-body text-secondary mb-0">{{ sourceName }} has nothing deployed yet.</p>
         <p v-else-if="plan.upToDate" class="card-body text-secondary mb-0">{{ env?.name ?? selected }} has everything {{ sourceName }} has.</p>
@@ -288,6 +381,7 @@ async function promoted() {
   border: var(--tblr-border-width) solid var(--tblr-border-color);
   border-radius: var(--tblr-border-radius);
 }
+.release-number { min-width: 2.5rem; }
 /* The output fills a fixed height, scrolling inside. */
 .output { height: 32rem; }
 .output :deep(.card-body) { display: flex; flex-direction: column; min-height: 0; }

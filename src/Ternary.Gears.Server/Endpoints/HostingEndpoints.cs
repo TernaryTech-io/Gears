@@ -11,12 +11,18 @@ using Yarp.ReverseProxy.Forwarder;
 
 namespace Ternary.Gears.Server.Endpoints;
 
-/// <summary>An environment's app, with where to reach it.</summary>
-public sealed record AppDto(EnvironmentSlug Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message, bool Wanted, string Address)
+/// <summary>An environment's app, with where to reach it: <c>/apps/{environment}/{stub}/</c>.</summary>
+public sealed record AppDto(EnvironmentSlug Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message, bool Wanted, string Address, string Stub)
 {
-    public static AppDto From(string projectId, AppInfo info, bool wanted)
-        => new(info.Kind, info.Status, info.Commit, info.Started, info.Message, wanted, $"/apps/{projectId}/{info.Kind.ToString().ToLowerInvariant()}/");
+    public static AppDto From(string stub, AppInfo info, bool wanted)
+        => new(info.Kind, info.Status, info.Commit, info.Started, info.Message, wanted, $"/apps/{info.Kind.ToString().ToLowerInvariant()}/{stub}/", stub);
 }
+
+/// <summary>The app's name in its address, whether it's the default, and the default.</summary>
+public sealed record AppStubDto(string Stub, bool IsDefault, string Default);
+
+/// <summary>A new name for the app's address; empty for the default.</summary>
+public sealed record AppStubRequest(string? Stub);
 
 /// <summary>An app's output after a line.</summary>
 public sealed record AppLogDto(IReadOnlyList<AppLogLine> Lines);
@@ -35,7 +41,7 @@ internal static class HostingEndpoints
         {
             var project = Access(projects, context, id, ProjectRole.Viewer).Project;
             var environment = Kind(kind);
-            return Results.Ok(AppDto.From(id, hosts.Info(project, environment), hosts.IsWanted(project, environment)));
+            return Results.Ok(AppDto.From(projects.AppStub(project), hosts.Info(project, environment), hosts.IsWanted(project, environment)));
         });
 
         app.MapPost("/start", async (string id, string kind, ProjectService projects, AppHostManager hosts, HttpContext context) =>
@@ -50,7 +56,22 @@ internal static class HostingEndpoints
             var project = Access(projects, context, id, ProjectRole.Builder).Project;
             var environment = Kind(kind);
             await hosts.StopAsync(project, environment);
-            return Results.Ok(AppDto.From(id, hosts.Info(project, environment), false));
+            return Results.Ok(AppDto.From(projects.AppStub(project), hosts.Info(project, environment), false));
+        });
+
+        // The app's name in its address (/apps/{environment}/{stub}/): anyone on the project reads it, Owners set it.
+        var stub = api.MapGroup("/projects/{id}/app-stub").RequireAuthorization();
+        stub.MapGet("", (string id, ProjectService projects, HttpContext context) =>
+        {
+            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
+            return Results.Ok(new AppStubDto(projects.AppStub(project), projects.HasDefaultStub(project), ProjectService.DefaultStub(project)));
+        });
+        stub.MapPut("", (string id, AppStubRequest request, ProjectService projects, HttpContext context) =>
+        {
+            var key = Key.TryParse(id, out var parsed) ? parsed : throw new GearsException(GearsError.NotFound, "No such project.");
+            projects.SetAppStub(context.CurrentUser(), key, request.Stub);
+            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
+            return Results.Ok(new AppStubDto(projects.AppStub(project), projects.HasDefaultStub(project), ProjectService.DefaultStub(project)));
         });
 
         app.MapGet("/logs", (string id, string kind, long? after, ProjectService projects, AppHostManager hosts, HttpContext context) =>
@@ -69,7 +90,7 @@ internal static class HostingEndpoints
 }
 
 /// <summary>
-/// <c>/apps/{project}/{environment}/…</c>: forwards to the environment's app (D5), as the Studio's
+/// <c>/apps/{environment}/{stub}/…</c>: forwards to the environment's app (D5), as the Studio's
 /// signed-in user (the app's own pages) or an Api Key for the environment (a service, or a user);
 /// CLI tokens are refused. Reading (GET, HEAD, OPTIONS, and finding records with
 /// <c>POST api/{category}/{model}/query</c>) needs Viewer; anything else Editor. Api Keys reach only
@@ -94,13 +115,32 @@ internal static class AppProxy
     {
         // Authenticated here rather than by the endpoint: an Api Key reaches only this route, so it
         // isn't one of Gears' sign-in schemes (it can't call the rest of Gears' API).
-        app.Map("/apps/{id}/{kind}/{**path}", async (string id, string kind, string? path, HttpContext context,
+        // The address is /apps/{environment}/{stub}/…. One from before stubs, /apps/{project id}/{environment}/…,
+        // keeps working: a browser is sent to the new one (308: the method and body are kept); a caller
+        // signing in with a header (an Api Key) is answered there, since clients drop the header on a redirect.
+        app.Map("/apps/{first}/{second}/{**path}", async (string first, string second, string? path, HttpContext context,
             ProjectService projects, AppHostManager hosts, ApiKeyService keys, UserService users, ApiAccess access, IHttpForwarder forwarder) =>
         {
+            Key projectId;
+            EnvironmentSlug environment;
+            if (System.Text.RegularExpressions.Regex.IsMatch(first, "^[0-9a-fA-F]{24}$") && Key.TryParse(first, out var oldId))
+            {
+                var moved = projects.Find(oldId);
+                environment = HostingEndpoints.Kind(second);
+                if (!context.Request.Headers.ContainsKey("Authorization"))
+                {
+                    context.Response.Redirect($"/apps/{environment.Value}/{projects.AppStub(moved)}/{path}{context.Request.QueryString}", permanent: true, preserveMethod: true);
+                    return;
+                }
+                projectId = moved.Id;
+            }
+            else
+            {
+                environment = HostingEndpoints.Kind(first);
+                projectId = (projects.FindByStub(second) ?? throw new GearsException(GearsError.NotFound, $"No app is named {second}.")).Id;
+            }
             var segments = (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
             var read = Reads.Contains(context.Request.Method, StringComparer.OrdinalIgnoreCase) || IsQuery(context.Request.Method, segments);
-            var projectId = Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project.");
-            var environment = HostingEndpoints.Kind(kind);
             var caller = Caller(context, projectId, environment, read, projects, keys, users);
 
             if (segments.Length >= 3 && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase) && segments[2].Equals("builder", StringComparison.OrdinalIgnoreCase))

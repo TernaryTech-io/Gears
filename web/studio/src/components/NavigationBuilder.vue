@@ -9,13 +9,15 @@ import { useRouter } from 'vue-router'
 import { useToast, type DropdownItem, type SelectItem } from '@ternarytech-io/gears-ui'
 import TSortableTree from '@ternarytech-io/gears-ui/components/TSortableTree.vue'
 import { api, errorText, type Project } from '../api'
-import { arrange, byPageOrder, menuPages, type AppNavigation, type MenuNode, type MenuPage } from '../appNavigation'
+import { arrange, byPageOrder, defaultPageIcon, menuPages, type AppNavigation, type MenuNode, type MenuPage } from '../appNavigation'
 
 const props = defineProps<{ project: Project }>()
 const router = useRouter()
 const toast = useToast()
 
 const pages = ref<MenuPage[]>([])
+/** A page's icon in the menu: the one its page sets, or the default. */
+const iconOf = (name: string) => pages.value.find(p => p.name === name)?.icon ?? defaultPageIcon
 const loaded = ref(false)
 const error = ref('')
 const nav = ref<AppNavigation>({ menu: [], hidden: [], access: {} })
@@ -187,7 +189,7 @@ const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n
             <template #item="{ item, depth }">
               <div :class="['menu-row', { active: selected === item.name, muted: hidden(item.name) }]" @click="selected = item.name">
                 <TIcon name="grip-vertical" :class="['text-secondary', { 'sortable-handle': canEdit }]" :aria-label="canEdit ? 'Drag to move' : undefined" />
-                <TIcon name="layout-dashboard" class="text-secondary" />
+                <TIcon :name="iconOf(item.name)" class="text-secondary" />
                 <div class="min-w-0 flex-fill">
                   <div class="text-truncate fw-medium">{{ titleOf(item.name) }}</div>
                   <div v-if="titleOf(item.name) !== item.name" class="text-truncate small text-secondary">{{ item.name }}</div>
@@ -209,7 +211,7 @@ const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n
       <template v-if="selected && current">
         <div class="card-header">
           <div class="d-flex align-items-center gap-2 min-w-0">
-            <TIcon name="layout-dashboard" class="text-secondary" />
+            <TIcon :name="iconOf(selected)" class="text-secondary" />
             <h3 class="card-title text-truncate">{{ titleOf(selected) }}</h3>
           </div>
         </div>

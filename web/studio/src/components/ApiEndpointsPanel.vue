@@ -3,7 +3,9 @@
 // datasets, and the External Data Sources'), whether the app's API offers it to service and user
 // keys, and what they may do with it (Create, Read, Update, Delete). The app's own pages aren't
 // limited by these. External models can only be read. Builders change them; saved to
-// .gears/api.json at the head of Development, and promoted with the project's files.
+// .gears/api.json at the head of Development, and promoted with the project's files. The list
+// can be narrowed to one data source (the Project Database, with its datasets, or an External
+// Data Source) and searched.
 import { computed, ref, watch } from 'vue'
 import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
 import { api, errorText, type ApiEndpoint, type ApiModelKind } from '../api'
@@ -79,11 +81,33 @@ async function save() {
 const discard = () => { rows.value = loaded.value.map(e => ({ ...e })) }
 
 const search = ref('')
+// The data source shown: every one, the Project Database (its models and datasets), or an
+// External Data Source by name. A select treats an empty value as no choice, hence the markers.
+const allSources = '@all'
+const projectDatabase = '@project'
+const source = ref(allSources)
+const sourceOf = (row: ApiEndpoint) => row.source ?? projectDatabase
+const sourceItems = computed(() => {
+  const count = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'model' : 'models'}`
+  const external = [...new Set(rows.value.map(r => r.source).filter((s): s is string => !!s))].sort((a, b) => a.localeCompare(b))
+  return [
+    { value: allSources, label: 'All data sources', description: count(rows.value.length) },
+    { value: projectDatabase, label: 'Project Database', description: count(rows.value.filter(r => !r.source).length), icon: 'database' },
+    ...external.map(name => {
+      const of = rows.value.filter(r => r.source === name)
+      return { value: name, label: name, description: `${of[0]?.kind === 'Database' ? 'Database' : 'File'} · ${count(of.length)}`, icon: of[0]?.kind === 'Database' ? 'database-share' : 'file-spreadsheet' }
+    })
+  ]
+})
+// A data source that's gone (renamed or removed, then reloaded) shows them all again.
+watch(sourceItems, items => { if (!items.some(i => i.value === source.value)) source.value = allSources })
+/** The rows of the data source chosen. */
+const inSource = computed(() => source.value === allSources ? rows.value : rows.value.filter(r => sourceOf(r) === source.value))
 const shown = computed(() => {
   const text = search.value.trim().toLowerCase()
-  return rows.value.filter(r => !text || r.model.toLowerCase().includes(text) || (r.source ?? '').toLowerCase().includes(text))
+  return inSource.value.filter(r => !text || r.model.toLowerCase().includes(text) || (r.source ?? '').toLowerCase().includes(text))
 })
-const included = computed(() => rows.value.filter(r => r.include).length)
+const included = computed(() => inSource.value.filter(r => r.include).length)
 
 const kinds: Record<ApiModelKind, { label: string; color: 'neutral' | 'primary' | 'info' }> = {
   Model: { label: 'Project Database', color: 'primary' },
@@ -109,9 +133,10 @@ const columns: TableColumn<ApiEndpoint>[] = [
 
     <TCard flush class="mb-0">
       <div class="d-flex flex-wrap align-items-center gap-2 p-3">
+        <TSelect v-model="source" :items="sourceItems" aria-label="Data source" style="width: 16rem" />
         <TInput v-model="search" icon="search" placeholder="Search models" style="max-width: 22rem" />
         <span class="small text-secondary">
-          {{ included.toLocaleString() }} of {{ rows.length.toLocaleString() }} {{ rows.length === 1 ? 'model' : 'models' }} in the API
+          {{ included.toLocaleString() }} of {{ inSource.length.toLocaleString() }} {{ inSource.length === 1 ? 'model' : 'models' }} in the API
         </span>
         <span class="ms-auto" />
         <template v-if="canEdit && dirty.length">
@@ -121,7 +146,7 @@ const columns: TableColumn<ApiEndpoint>[] = [
       </div>
       <div class="table-responsive">
         <TTable :rows="shown" :columns="columns" row-key="model" :loading="loading" class="mb-0"
-          :empty="search ? 'No models match.' : 'The project has no models yet. Add them in Models.'">
+          :empty="search ? 'No models match.' : source !== allSources && rows.length ? 'This data source has no models yet.' : 'The project has no models yet. Add them in Models.'">
           <template #model-cell="{ row }">
             <div class="d-flex align-items-center gap-2 flex-wrap">
               <span class="fw-medium">{{ row.model }}</span>

@@ -215,6 +215,56 @@ public class GearsEnvironment : RecordBase, IGearsRecord
 }
 
 /// <summary>
+/// A release of an environment: each time its database is brought to a commit (a promotion; on
+/// Development, a model save or Update database; recreating it), numbered from 1 per environment.
+/// The Environments page shows the latest as the environment's version, and lists them.
+/// </summary>
+[DbTable("gears_releases")]
+public class GearsRelease : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>Its number in the environment: 1, 2, …</summary>
+    public int Number { get; set; }
+
+    /// <summary>The commit released.</summary>
+    public string Commit { get; set; } = string.Empty;
+
+    /// <summary>What released it, such as "Promote to Staging" or "Save model".</summary>
+    public string What { get; set; } = string.Empty;
+
+    /// <summary>Who released it.</summary>
+    public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>Their name then, for the list.</summary>
+    public string UserName { get; set; } = string.Empty;
+
+    /// <summary>When.</summary>
+    public DateTime At { get; set; }
+}
+
+/// <summary>
+/// A project's settings that came after <see cref="GearsProject"/> (the Gears database can add
+/// tables but not yet columns): one row per project that has changed one.
+/// </summary>
+[DbTable("gears_project_settings")]
+public class GearsProjectSettings : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>
+    /// The app's name in its address (<c>/apps/{environment}/{stub}/</c>); <see langword="null"/>
+    /// for the default, the project's name in kebab case.
+    /// </summary>
+    public string? AppStub { get; set; }
+}
+
+/// <summary>
 /// An environment's settings that came after <see cref="GearsEnvironment"/> (the Gears database
 /// can add tables but not yet columns): one row per environment that has changed one.
 /// </summary>

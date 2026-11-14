@@ -136,7 +136,7 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
                 if (written is { Succeeded: false })
                     context.Log("  The datasets' values couldn't all be written.");
             }
-            environments.MarkApplied(project, target, commit);
+            environments.MarkApplied(project, target, commit, new ReleaseNote(user, $"Promote to {Name(project, target)}"));
             _previews.TryRemove((project.Id, target), out _);
             context.Log($"  {Name(project, target)} is on {Short(commit)}.");
             // The vault's names come along, without values: they're filled in on the target.

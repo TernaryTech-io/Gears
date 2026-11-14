@@ -457,7 +457,12 @@ export interface EnvironmentInfo {
 }
 export type AppStatus = 'Stopped' | 'Starting' | 'Running' | 'Failed'
 /** An environment's app; `address` is the proxy's base path (`/apps/{project}/{environment}/`). */
-export interface AppInfo { kind: EnvironmentSlug; status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean; address: string }
+/** An environment's app: its status, and its address (/apps/{environment}/{stub}/). */
+export interface AppInfo { kind: EnvironmentSlug; status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean; address: string; stub: string }
+/** The app's name in its address, whether it's the default (the project's name in kebab case), and the default. */
+export interface AppStub { stub: string; isDefault: boolean; default: string }
+/** An environment's release: each time its database was brought to a commit, numbered from 1. The newest is its version. */
+export interface ReleaseInfo { number: number; commit: string; what: string; by: string; at: string }
 export interface AppLogLine { id: number; time: string; error: boolean; text: string }
 export interface MigrationStep { category: string; operation: string; succeeded: boolean; changed: boolean; pending: string[] | null; script: string | null }
 export interface PromotionPlan {
@@ -723,12 +728,30 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T
 }
 
+/** Each project's app stub, once read: the app's name in its address. */
+const appStubs = new Map<string, Promise<string>>()
+/** A project's app stub, read once (and again after it changes); the project's id, which Gears redirects, if it can't be read. */
+function appStubOf(projectId: string): Promise<string> {
+  let stub = appStubs.get(projectId)
+  if (!stub) {
+    stub = request<AppStub>('GET', `/projects/${projectId}/app-stub`).then(s => s.stub).catch(() => {
+      appStubs.delete(projectId)
+      return projectId
+    })
+    appStubs.set(projectId, stub)
+  }
+  return stub
+}
+
 /**
- * A call to an environment's app through the Gears proxy (/apps/{project}/{environment}/…). Its
+ * A call to an environment's app through the Gears proxy (/apps/{environment}/{stub}/…). Its
  * errors are Gears problems (no access, not running) or the app's own `{ detail }`.
  */
 async function appRequest<T>(projectId: string, environment: EnvironmentSlug, path: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch(`/apps/${projectId}/${environment.toLowerCase()}/${path}`, {
+  const stub = await appStubOf(projectId)
+  // Before stubs the address was /apps/{project}/{environment}/, which Gears still redirects.
+  const address = stub === projectId ? `/apps/${projectId}/${environment.toLowerCase()}/` : `/apps/${environment.toLowerCase()}/${stub}/`
+  const response = await fetch(`${address}${path}`, {
     method,
     credentials: 'same-origin',
     headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
@@ -969,6 +992,14 @@ export const api = {
     request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/database/recreate`, { confirmed: true }),
   updateDevelopment: (id: string) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/development/update`),
   app: (id: string, kind: EnvironmentSlug) => request<AppInfo>('GET', `/projects/${id}/environments/${kind}/app`),
+  appStub: (id: string) => request<AppStub>('GET', `/projects/${id}/app-stub`),
+  /** Sets the app's name in its address (Owners); empty goes back to the default. */
+  setAppStub: async (id: string, stub: string) => {
+    const saved = await request<AppStub>('PUT', `/projects/${id}/app-stub`, { stub })
+    appStubs.set(id, Promise.resolve(saved.stub))
+    return saved
+  },
+  releases: (id: string, kind: EnvironmentSlug) => request<ReleaseInfo[]>('GET', `/projects/${id}/environments/${kind}/releases`),
   startApp: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/app/start`),
   stopApp: (id: string, kind: EnvironmentSlug) => request<AppInfo>('POST', `/projects/${id}/environments/${kind}/app/stop`),
   appLogs: (id: string, kind: EnvironmentSlug, after: number) =>
