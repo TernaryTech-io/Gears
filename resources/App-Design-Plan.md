@@ -40,8 +40,9 @@ at a time.
 
 ### 3. Two renderers
 
-The Page Builder canvas (`components/pages`: `ComponentView`, `Builder*`; about 11,000 lines)
-and the app (`components/runtime/page`: `PageItem` and friends; about 2,500 lines) are
+The Page Builder canvas (`components/pages`: `ComponentView`, `BuilderContainer`,
+`BuilderListView`, `BuilderModuleView`; about 1,000 lines of rendering in a builder of about
+11,000) and the app (`components/runtime/page`: `PageItem` and friends; about 2,500 lines) are
 separate render paths. They share some views (`PresentationView`, `InputView`, `TableView`)
 but not the containers, the list and grid views or the layout. Every difference between
 them is a place where the canvas shows something the app won't.
@@ -159,7 +160,7 @@ runtime.
 
 ## Phases
 
-**Phase 1: built (2026-11-14), waiting for review.**
+**Phase 1: done (2026-11-14).**
 - **Tokens:** Gears UI's `gears.css` sets the scale per density and sets Tabler's variables from it.
   That covers inputs, selects and buttons at every size, table cells, cards, list groups and the
   app's menu. It adds `t-` spacing classes on the scale.
@@ -172,6 +173,33 @@ runtime.
   - Containers and stat cards still cut off their content at comfortable and spacious, because
     heights are rows of 8 px. A test lists them and is marked as expected to fail until then.
   - The canvas's 4 px gutter.
+
+**Phase 2: built (2026-11-14), waiting for review.**
+- **One set of components:** the canvas draws pages with the app's own (`runtime/page`: `PageItem`,
+  `PageContainer`, `PageForm`, `PageListView`, `PageModule`). `ComponentView`, `BuilderContainer`,
+  `BuilderListView` and `BuilderModuleView` are gone.
+- **The design host** (`pages/designHost.ts`) stands in for the page runtime on the canvas:
+  - it reads the builder's page as it opens, runs no handlers, and reads Development's rows,
+    read-only;
+  - a container's steps, tabs, and Previous and Next choose the step being edited, and a
+    collapsible container's header sets whether it starts folded.
+- **Surfaces in place of the app's grid:** where a component holds others, the design context
+  (`runtime/page/design.ts`) puts the builder's surfaces in place of the app's grid and stack. A
+  List view's first row is its template, and the rows after it follow, faded.
+- **Overlays:** `BuilderItem` keeps the selection outline, name and resize edges. What's inside
+  takes no clicks, except the surfaces and the parts marked `data-design-live`.
+- **Frames:** the page sheet, split panels and side or modal panels use the app's padding and gaps.
+  A panel's components stack as in the app: full width, at their own height.
+- **Tests:**
+  - `?builder=1` puts the kitchen sink on the canvas.
+  - `e2e/canvas.spec.ts` checks that each component takes the same columns on the canvas as in
+    the app, at each density.
+  - It checks selecting, steps, folding and dragging, and compares canvas screenshots.
+- **Left for phase 4:**
+  - Heights still differ where content outgrows its rows: the app grows the row and the canvas
+    doesn't. A test lists them and is marked as expected to fail until then.
+  - Buttons at comfortable and spacious, sliders, radio groups, list boxes and checkbox trees
+    already don't fit their default rows.
 
 1. **Tokens and a harness.** Define the token scale and remap Tabler's variables to it (the
    quick win). Build the kitchen-sink page and the visual-regression tests at 3 densities ×

@@ -7,6 +7,7 @@
 // With Expand content to fit (the default), its place is a least height and it grows with what's
 // inside (a form taller than its rows), pushing the page's rows below down; otherwise it scrolls.
 import { computed, onBeforeUnmount, provide, watchEffect } from 'vue'
+import { designKey, useDesign } from './design'
 import type { JsonValue, PageComponent } from '../../../api'
 import { evaluateText, hasExpression } from '../../pages/expressions'
 import { asInputType, asPage, inputsOf } from '../../pages/modules'
@@ -22,7 +23,13 @@ const module = (parent.data.modules ?? []).find(m => m.name.toLowerCase() === na
 const page = module ? asPage(module) : null
 /** Its components, when its module is here. */
 const shown = page?.components ?? null
-const child = page ? createPageRuntime(page, parent.catalog, { ...parent.data, query: () => ({}), refreshModel: model => parent.refreshModel(model), module: page.name }) : null
+// On the canvas: drawn by the canvas's host, read-only, reading the module's items as they are.
+const design = useDesign()
+if (design && page) {
+  provide(designKey, { ...design, editable: false })
+  provide(dataScopeKey, { visible: computed(() => visibleItems(page)), pageItems: computed(() => page.data ?? []), page: computed(() => null) })
+}
+const child = page && !design ? createPageRuntime(page, parent.catalog, { ...parent.data, query: () => ({}), refreshModel: model => parent.refreshModel(model), module: page.name }) : null
 
 if (child && page) {
   provide(pageRuntimeKey, child)

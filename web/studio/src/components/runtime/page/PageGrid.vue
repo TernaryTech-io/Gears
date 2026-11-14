@@ -43,7 +43,7 @@ const place = (l: GridLayout, original: GridLayout) =>
 
 <template>
   <div class="rt-grid" :style="{ '--columns': columns, '--row': `${row}px` }">
-    <div v-for="{ component, layout } in placed" :key="component.id" :class="['rt-cell', { flush: runtime.prop(component, 'margin') === 'none' }]"
+    <div v-for="{ component, layout } in placed" :key="component.id" :class="['rt-cell', { flush: runtime.prop(component, 'margin') === 'none' }]" :data-component-id="component.id"
       :style="place(layout, component.layout!)">
       <PageItem :component="component" />
     </div>

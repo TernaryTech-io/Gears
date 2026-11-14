@@ -8,11 +8,11 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 const root = new URL('../src/components/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
-// What the app draws (and the builder's canvas copies of it, until there's one renderer).
+// What the app draws, on the canvas too.
 const files = [
   ...readdirSync(join(root, 'runtime/page')).filter(f => f.endsWith('.vue')).map(f => `runtime/page/${f}`),
   'pages/TableView.vue', 'pages/InputView.vue', 'pages/StepIndicator.vue', 'pages/TabStrip.vue', 'pages/LinkView.vue', 'pages/HtmlView.vue',
-  'pages/IframeView.vue', 'pages/BuilderListView.vue', 'pages/BuilderContainer.vue', 'pages/look.css',
+  'pages/IframeView.vue', 'pages/look.css',
   'pages/media/GridView.vue', 'pages/media/PdfView.vue', 'pages/media/PresentationView.vue', 'pages/cards/CardView.vue', 'pages/charts/ChartView.vue'
 ]
 

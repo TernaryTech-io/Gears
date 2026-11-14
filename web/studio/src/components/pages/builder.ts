@@ -609,7 +609,7 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     }
   }
   // ---- List views ----
-  /** The first rows each List view shows on the canvas, by its id (its BuilderListView loads them). */
+  /** The first rows each List view shows on the canvas, by its id (its PageListView loads them, under the design context). */
   const rowPreviews = reactive<Record<string, Record<string, unknown>[]>>({})
   /** The List view whose template a component is in (at any depth); the List view itself for its own handlers. */
   function listAround(id: string): PageComponent | null {

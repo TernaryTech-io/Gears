@@ -27,9 +27,19 @@ import { fieldOf, toInput } from '../../pages/formFields'
 import { filesIn, letGo } from '../../../files'
 
 export type PageRuntime = ReturnType<typeof createPageRuntime>
-export const pageRuntimeKey: InjectionKey<PageRuntime> = Symbol('page-runtime')
+/**
+ * What the app's components read and call: in the app, the page runtime; on the Page Builder's
+ * canvas, its design host (pages/designHost.ts), which reads the builder's page as it opens, runs
+ * no handlers, and lets a container's steps and tabs choose what's being edited. One set of
+ * components draws both, so the canvas shows what the app will.
+ */
+export type PageHost = Pick<PageRuntime,
+  'page' | 'catalog' | 'data' | 'types' | 'definition' | 'prop' | 'hidden' | 'setHidden' | 'collapsed' | 'steps' | 'step' | 'value' | 'setValue'
+  | 'problem' | 'check' | 'registerFocus' | 'registerTable' | 'registerChart' | 'tableState' | 'valueOfName' | 'call' | 'fire' | 'readName'
+  | 'linkOf' | 'follow' | 'reloads' | 'htmlClick' | 'goToPath' | 'forms' | 'openForm' | 'registerModule' | 'refreshModel' | 'files'>
+export const pageRuntimeKey: InjectionKey<PageHost> = Symbol('page-runtime')
 
-export function usePageRuntime(): PageRuntime {
+export function usePageRuntime(): PageHost {
   const runtime = inject(pageRuntimeKey)
   if (!runtime) throw new Error('No page runtime here.')
   return runtime

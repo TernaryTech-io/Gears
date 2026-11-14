@@ -1,15 +1,18 @@
 <script setup lang="ts">
-// A component on a grid or in a stack, in the builder: what it looks like, its outline and name
-// when it's selected or pointed at, and its edges to resize it on a grid. Pressing on it starts
-// moving it; a click without moving selects it.
+// A component on a grid or in a stack, in the builder: the app's own component (PageItem, under the
+// canvas's design host), with its outline and name when it's selected or pointed at, and its edges
+// to resize it on a grid. What's inside takes no clicks, but for the surfaces of what it holds and
+// the parts that choose what's edited (a container's steps and tabs: data-design-live). Pressing
+// on it starts moving it; a click without moving selects it.
 import { computed, inject, ref } from 'vue'
 import type { PageComponent, SlotLayout } from '../../api'
 import { useBuilder } from './builder'
 import { draggingKey } from './dragging'
-import ComponentView from './ComponentView.vue'
+import PageItem from '../runtime/page/PageItem.vue'
 import { stackWidth } from './look'
 
-const props = defineProps<{ component: PageComponent; layout: SlotLayout }>()
+// `stacked`: in a side or modal panel, where (as in the app) a component may take its own height.
+const props = defineProps<{ component: PageComponent; layout: SlotLayout; stacked?: boolean }>()
 const builder = useBuilder()
 const dragging = inject(draggingKey)!
 const { drag } = builder
@@ -25,6 +28,8 @@ const edges = computed(() => props.layout === 'Grid' && selected.value && builde
 // space around it.
 const stackStyle = computed(() => {
   if (props.layout !== 'Stack') return {}
+  // In a side or modal panel, as the app's: the panel's width, and its own height.
+  if (props.stacked) return { width: '100%' }
   const folded = props.component.type === 'collapsibleContainer' && builder.shown(props.component, 'collapsed') === true
   const h = props.component.layout?.h ?? builder.types.get(props.component.type)?.height ?? 5
   return { width: stackWidth(props.component.layout?.w), height: folded ? 'auto' : `${h * builder.catalog.rowHeight}px` }
@@ -34,16 +39,16 @@ const flush = computed(() => builder.prop(props.component, 'margin') === 'none')
 function press(event: PointerEvent) {
   // Inner components and edges handle their own presses.
   event.stopPropagation()
-  if ((event.target as HTMLElement).closest('input, textarea, select')) return
+  if ((event.target as HTMLElement).closest('input, textarea, select, [data-design-live]')) return
   dragging.startMove(event, props.component, element.value!)
 }
 </script>
 
 <template>
-  <div ref="element" :class="['builder-item', `in-${layout.toLowerCase()}`, { selected, moving, resizing, hidden, flush }]" :data-component-id="component.id"
+  <div ref="element" :class="['builder-item', `in-${layout.toLowerCase()}`, { selected, moving, resizing, hidden, flush, 'in-panel': stacked }]" :data-component-id="component.id"
     :style="stackStyle" @pointerdown="press" @click.stop="builder.select(component.id)">
     <div class="builder-item-body">
-      <ComponentView :component="component" />
+      <PageItem :component="component" :stacked="stacked" />
     </div>
     <span v-if="selected" class="builder-item-name">
       <TIcon v-if="hidden" name="eye-off" />{{ component.name }}
@@ -58,12 +63,15 @@ function press(event: PointerEvent) {
 .builder-item { position: relative; touch-action: none; user-select: none; cursor: grab; padding: 4px; }
 .builder-item.in-grid { position: absolute; }
 .builder-item.in-stack { flex: 0 1 auto; min-width: 0; }
-.builder-item.flush { padding: 0; }
+.builder-item.flush, .builder-item.in-panel { padding: 0; }
+/* In a panel the component has no place around it: its outline sits just outside it. */
+.builder-item.in-panel::before { inset: -4px; }
 .builder-item::before {
   content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none;
   border-radius: calc(var(--tblr-border-radius) + 3px); outline: 1px solid transparent; outline-offset: -1px;
 }
-.builder-item-body { position: relative; height: 100%; border-radius: var(--tblr-border-radius); }
+.builder-item-body { position: relative; height: 100%; border-radius: var(--tblr-border-radius); pointer-events: none; }
+.builder-item-body :deep([data-surface-layout]), .builder-item-body :deep([data-design-live]) { pointer-events: auto; }
 .builder-item:hover::before { outline-color: color-mix(in srgb, var(--tblr-primary) 45%, transparent); }
 .builder-item.selected::before { outline: 2px solid var(--tblr-primary); outline-offset: -2px; }
 .builder-item.moving { opacity: 0.35; }

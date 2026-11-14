@@ -142,7 +142,10 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     component, with fixed data and no server) at each density, width and mode. It checks that sizes
     grow with density, that controls of a size line up and that nothing scrolls sideways, and
     compares screenshots with `e2e/__screenshots__` (`-- --update-snapshots` after an intended
-    change). Once: `npx playwright install chromium`.
+    change). Once: `npx playwright install chromium`. `e2e/canvas.spec.ts` does the same for the
+    Page Builder's canvas (`/kitchen-sink?builder=1`), which draws pages with the app's own
+    components: each component must take the same columns as in the app, and selecting, steps,
+    folding and dragging must work.
   - The kitchen sink's copy of the component catalog is checked by `CatalogFixtureTests`; after a
     catalog change, run that test with `GEARS_UPDATE_FIXTURES=1`.
 

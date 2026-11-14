@@ -2,6 +2,8 @@
 // A List view or Grid view in the app: its data item's rows, each drawn by its template (a grid or a
 // stack) with copies of the template's components that carry the row (item and index, in their
 // expressions and handlers): one under another, or as cards in columns (1 on a phone).
+// On the Page Builder's canvas, the first row is the template itself (the builder's surface, read
+// with that row's values, or empty when there are no rows) and the others follow it, faded.
 // - Narrowed by a search over the rows' text fields and the user's filters (a choice of each chosen
 //   field's values), with the data's own filter, on the server; sorted by the user's choice.
 // - A page at a time with a pager, or more on request (Load more), or as it's scrolled to the end.
@@ -17,12 +19,14 @@ import { containerLook, stackLook } from '../../pages/look'
 import { choicesOf, choiceGroup, fieldsOf, rowItems, withRow, type Choice } from '../../pages/rows'
 import { slotsOf } from '../../pages/slots'
 import { usePageRuntime } from './pageRuntime'
+import { useDesign } from './design'
 import PageGrid from './PageGrid.vue'
 import PageStack from './PageStack.vue'
 import type { PageComponent } from '../../../api'
 
 const props = defineProps<{ component: PageComponent; height: string }>()
 const runtime = usePageRuntime()
+const design = useDesign()
 const prop = (key: string) => runtime.prop(props.component, key)
 const look = computed(() => containerLook(prop))
 const stack = computed(() => stackLook(prop))
@@ -33,7 +37,8 @@ const grid = computed(() => props.component.type === 'gridView')
 const scope = useDataScope(() => props.component)
 const binding = computed(() => bindingOf(prop('data'), scope, runtime.valueOfName))
 const filter = computed(() => filterOf(binding.value, runtime.valueOfName))
-const pageSize = computed(() => binding.value.pageSize || 1000)
+// On the canvas, a first page of at most 10 rows.
+const pageSize = computed(() => (design ? Math.min(binding.value.pageSize || 10, 10) : binding.value.pageSize || 1000))
 const paging = computed(() => (binding.value.pageSize > 0 ? String(prop('paging') ?? 'pages') : 'pages'))
 const appending = computed(() => paging.value !== 'pages')
 const page = ref(1)
@@ -182,7 +187,16 @@ onBeforeUnmount(() => observer?.disconnect())
 // ---- The template, repeated ----
 const slot = computed(() => slotsOf(runtime.types.get(props.component.type), prop)[0])
 const template = computed(() => props.component.slots?.[slot.value?.name ?? 'body'] ?? [])
-const repetitions = computed(() => items.value.map((item, index) => ({ key: index, item, index, list: template.value.map(c => withRow(c, { item, index })) })))
+const repetitions = computed(() => {
+  const all = items.value.map((item, index) => ({ key: index, item, index, list: template.value.map(c => withRow(c, { item, index })) }))
+  // On the canvas the first is the template, even with no rows.
+  return design && !all.length ? [{ key: 0, item: null, index: 0, list: template.value }] : all
+})
+// The canvas's template expressions read its first rows.
+if (design) {
+  watch(items, list => design.rows(props.component.id, list), { immediate: true })
+  onBeforeUnmount(() => design.rows(props.component.id, []))
+}
 
 // ---- Selection and clicks ----
 const selectable = computed(() => prop('selectable') !== false)
@@ -250,19 +264,29 @@ const style = computed(() => [look.value.style, expands.value ? { minHeight: pro
     </div>
     <div ref="body" class="rt-list-body" :aria-busy="loading">
       <div v-if="error" class="rt-list-note text-danger small">{{ error }}</div>
-      <div v-else-if="!items.length" class="rt-list-note text-center text-secondary small">{{ loading ? 'Loading…' : prop('emptyText') }}</div>
+      <div v-else-if="!items.length && !design" class="rt-list-note text-center text-secondary small">{{ loading ? 'Loading…' : prop('emptyText') }}</div>
       <div v-else-if="grid" class="rt-cards" :style="cardsStyle" role="list">
         <div v-for="r in repetitions" :key="r.key" role="listitem" :aria-selected="selectable ? selected === r.index : undefined"
-          :class="['rt-card', `pad-${rowPadding}`, { bordered: prop('cardBorder') !== false, selected: selected === r.index, clickable: selectable }]"
+          :class="['rt-card', `pad-${rowPadding}`, { bordered: prop('cardBorder') !== false, selected: selected === r.index, clickable: selectable, repeat: design && r.index > 0 }]"
           @click="click($event, r.index)">
-          <PageStack v-if="slot?.layout === 'Stack'" :list="r.list" :stack-style="stack.style" :row="stack.row" />
+          <template v-if="design?.editable && r.index === 0 && slot">
+            <span class="rt-template-tag">Template</span>
+            <component :is="design.Stack" v-if="slot.layout === 'Stack'" :owner="component.id" :slot-name="slot.name" :list="template" :stack-style="stack.style" :row="stack.row" />
+            <component :is="design.Grid" v-else :owner="component.id" :slot-name="slot.name" :list="template" :fill="template.length > 0" :min-rows="6" />
+          </template>
+          <PageStack v-else-if="slot?.layout === 'Stack'" :list="r.list" :stack-style="stack.style" :row="stack.row" />
           <PageGrid v-else :list="r.list" />
         </div>
       </div>
       <div v-else :class="['rt-list-rows', `sep-${separator}`]" role="list">
         <div v-for="r in repetitions" :key="r.key" role="listitem" :aria-selected="selectable ? selected === r.index : undefined"
-          :class="['rt-list-row', `pad-${rowPadding}`, { selected: selected === r.index, clickable: selectable }]" @click="click($event, r.index)">
-          <PageStack v-if="slot?.layout === 'Stack'" :list="r.list" :stack-style="stack.style" :row="stack.row" />
+          :class="['rt-list-row', `pad-${rowPadding}`, { selected: selected === r.index, clickable: selectable, repeat: design && r.index > 0 }]" @click="click($event, r.index)">
+          <template v-if="design?.editable && r.index === 0 && slot">
+            <span class="rt-template-tag">Template</span>
+            <component :is="design.Stack" v-if="slot.layout === 'Stack'" :owner="component.id" :slot-name="slot.name" :list="template" :stack-style="stack.style" :row="stack.row" />
+            <component :is="design.Grid" v-else :owner="component.id" :slot-name="slot.name" :list="template" :fill="template.length > 0" :min-rows="6" />
+          </template>
+          <PageStack v-else-if="slot?.layout === 'Stack'" :list="r.list" :stack-style="stack.style" :row="stack.row" />
           <PageGrid v-else :list="r.list" />
         </div>
       </div>
@@ -292,6 +316,10 @@ const style = computed(() => [look.value.style, expands.value ? { minHeight: pro
 .rt-list-more { padding: var(--t-space-2); }
 .rt-list-footer { padding-block: var(--t-space-2); }
 .clickable { cursor: pointer; }
+/* On the canvas: the template's tag, and the rows that repeat it, faded. */
+.rt-list-row, .rt-card { position: relative; }
+.rt-template-tag { position: absolute; top: 0; right: var(--t-space-1); z-index: 4; font-size: 0.6875rem; color: var(--tblr-primary); pointer-events: none; }
+.repeat { opacity: 0.55; }
 .rt-list-row.clickable:hover { background: var(--tblr-bg-surface-secondary); }
 .rt-cards { display: grid; grid-template-columns: var(--cards); gap: var(--card-gap); padding: var(--card-gap); }
 .rt-card { min-width: 0; border-radius: var(--tblr-border-radius); background: var(--tblr-bg-surface); }

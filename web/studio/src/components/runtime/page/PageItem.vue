@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// A component in the app: Text, Button, an input, a table or one of the containers (PageContainer),
-// looking as it does in the builder (look.ts). A button's click runs its click handlers; a table
-// reports its row clicks, pages and loads, and the runtime can refresh it or change its page.
+// A component in the app, and on the Page Builder's canvas (under its design host, previewing):
+// Text, Button, an input, a table or one of the containers (PageContainer), as look.ts draws them.
+// A button's click runs its click handlers; a table reports its row clicks, pages and loads, and
+// the runtime can refresh it or change its page.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { JsonValue, PageComponent } from '../../../api'
 import { buttonGroupLook, buttonLook, splitButtonLook, textLook } from '../../pages/look'
@@ -10,6 +11,7 @@ import HtmlView from '../../pages/HtmlView.vue'
 import IframeView from '../../pages/IframeView.vue'
 import '../../pages/look.css'
 import { usePageRuntime } from './pageRuntime'
+import { useDesign } from './design'
 import PageContainer from './PageContainer.vue'
 import PageListView from './PageListView.vue'
 import PageForm from './PageForm.vue'
@@ -25,6 +27,8 @@ import { isChart } from '../../pages/charts/chartData'
 
 const props = defineProps<{ component: PageComponent; stacked?: boolean }>()
 const runtime = usePageRuntime()
+// On the Page Builder's canvas: Development's rows, read-only, and no clicks.
+const preview = !!useDesign()
 const prop = (key: string) => runtime.prop(props.component, key)
 const text = computed(() => textLook(prop))
 const button = computed(() => buttonLook(prop))
@@ -105,24 +109,24 @@ const height = computed(() => `${(props.component.layout?.h ?? runtime.types.get
       :disabled="split.disabled" :block="split.block" @click="runtime.fire(component, 'click')" />
   </div>
 
-  <HtmlView v-else-if="component.type === 'html'" :html="String(prop('html') ?? '')" :css="String(prop('css') ?? '')" :scroll="prop('scroll') !== false"
+  <HtmlView :preview="preview" v-else-if="component.type === 'html'" :html="String(prop('html') ?? '')" :css="String(prop('css') ?? '')" :scroll="prop('scroll') !== false"
     :style="{ height: stacked ? undefined : height }" @action="a => runtime.htmlClick(component, a)" @navigate="runtime.goToPath" />
 
-  <IframeView v-else-if="component.type === 'iframe'" :key="runtime.reloads[component.id] ?? 0" :prop="prop" :url="String(prop('url') ?? '').trim()"
+  <IframeView :preview="preview" v-else-if="component.type === 'iframe'" :key="runtime.reloads[component.id] ?? 0" :prop="prop" :url="String(prop('url') ?? '').trim()"
     :style="{ height }" @load="runtime.fire(component, 'load')" />
 
-  <LinkView v-else-if="component.type === 'link'" :prop="prop" :href="link?.href" :new-tab="link?.newTab" :style="{ minHeight: stacked ? undefined : height }"
+  <LinkView :preview="preview" v-else-if="component.type === 'link'" :prop="prop" :href="link?.href" :new-tab="link?.newTab" :style="{ minHeight: stacked ? undefined : height }"
     @click="linkClick" />
 
   <div v-else-if="isInput" ref="input" :style="fills ? { height } : undefined" @focusin="runtime.fire(component, 'focus')" @focusout="left"
     @keydown.enter="component.type === 'textInput' && runtime.fire(component, 'submit')">
-    <InputView v-model="inputValue" :component="component" :prop="prop" :error="runtime.problem(component)" :row-height="runtime.catalog.rowHeight" :files="runtime.files"
+    <InputView :preview="preview" v-model="inputValue" :component="component" :prop="prop" :error="runtime.problem(component)" :row-height="runtime.catalog.rowHeight" :files="runtime.files"
       @focus="runtime.fire(component, 'focus')" @blur="left" />
   </div>
 
   <!-- A table's height: its place's (Fixed), or as tall as its rows, at least its place's (Auto). -->
   <div v-else-if="['table', 'advancedTable', 'editableTable'].includes(component.type)" :style="prop('height') === 'auto' ? { minHeight: stacked ? undefined : height } : { height }">
-    <TableView ref="table" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
+    <TableView :preview="preview" ref="table" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       :result-limit="runtime.data.resultLimit" :value-of="runtime.valueOfName" :models="runtime.data.models" :read-only="runtime.data.readOnly"
       @row-click="runtime.fire(component, 'rowClick')" @change="runtime.fire(component, 'change')" @save="runtime.fire(component, 'save')"
       @save-error="runtime.fire(component, 'saveError')"
@@ -134,32 +138,32 @@ const height = computed(() => `${(props.component.layout?.h ?? runtime.types.get
 
   <!-- An image grid and a PDF viewer fill their place. -->
   <div v-else-if="component.type === 'imageGrid'" :style="{ height }">
-    <GridView ref="grid" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
+    <GridView :preview="preview" ref="grid" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       :value-of="runtime.valueOfName" @image-click="runtime.fire(component, 'imageClick')" @load="runtime.fire(component, 'load')"
       @error="runtime.fire(component, 'error')" @state="state => (runtime.tableState[component.id] = state as unknown as Record<string, unknown>)" />
   </div>
   <div v-else-if="component.type === 'pdfViewer'" :style="{ height }">
-    <PdfView ref="pdf" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
+    <PdfView :preview="preview" ref="pdf" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       @load="runtime.fire(component, 'load')" @error="runtime.fire(component, 'error')" @page-change="runtime.fire(component, 'pageChange')"
       @state="state => (runtime.tableState[component.id] = state as unknown as Record<string, unknown>)" />
   </div>
 
   <!-- A stat or trend card fills its place. -->
   <div v-else-if="['statCard', 'trendCard'].includes(component.type)" :style="{ height }">
-    <CardView ref="card" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
+    <CardView :preview="preview" ref="card" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       :value-of="runtime.valueOfName" @click="runtime.fire(component, 'click')" @load="runtime.fire(component, 'load')" @error="runtime.fire(component, 'error')"
       @state="state => (runtime.tableState[component.id] = state as unknown as Record<string, unknown>)" />
   </div>
 
   <!-- An image, icon or divider fills its place (a stacked one keeps its own height). -->
   <div v-else-if="['image', 'circularImage', 'icon', 'divider'].includes(component.type)" :style="{ height }">
-    <PresentationView :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
+    <PresentationView :preview="preview" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       @click="runtime.fire(component, 'click')" @load="runtime.fire(component, 'load')" @error="runtime.fire(component, 'error')" />
   </div>
 
   <!-- A chart fills its place. -->
   <div v-else-if="isChart(component.type)" :style="{ height }">
-    <ChartView ref="chart" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
+    <ChartView :preview="preview" ref="chart" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       :value-of="runtime.valueOfName" @point-click="runtime.fire(component, 'pointClick')" @load="runtime.fire(component, 'load')"
       @error="runtime.fire(component, 'error')" @state="state => (runtime.tableState[component.id] = state as unknown as Record<string, unknown>)" />
   </div>

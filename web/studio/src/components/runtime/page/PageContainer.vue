@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// A container in the app: Container, Collapsible container or Stepped container, looking as it does
-// in the builder. Its body is a grid or a stack; it scrolls inside its height unless it expands to
-// fit. A collapsible one's header folds it (expand and collapse events); a stepped one shows one
+// A container in the app, and on the Page Builder's canvas: Container, Collapsible, Stepped or
+// Tabbed container. Its body is a grid or a stack (on the canvas, the builder's surface to drop
+// into); it scrolls inside its height unless it expands to fit. A collapsible one's header folds it (expand and collapse events); a stepped one shows one
 // step, with its steps above and Previous and Next below (stepChange). Footer buttons report
 // footerButtonClick with their id.
 import { computed } from 'vue'
@@ -12,11 +12,13 @@ import StepIndicator from '../../pages/StepIndicator.vue'
 import TabStrip from '../../pages/TabStrip.vue'
 import { stepsOf } from '../../pages/slots'
 import { usePageRuntime } from './pageRuntime'
+import { useDesign } from './design'
 import PageGrid from './PageGrid.vue'
 import PageStack from './PageStack.vue'
 
 const props = defineProps<{ component: PageComponent; height: string }>()
 const runtime = usePageRuntime()
+const design = useDesign()
 const prop = (key: string) => runtime.prop(props.component, key)
 const type = computed(() => props.component.type)
 
@@ -49,29 +51,33 @@ const style = computed(() => [look.value.style, collapsed.value ? {} : expands.v
 <template>
   <section :class="['card mb-0 rt-container', { expands, collapsed }]" :style="style">
     <div v-if="showHeader" class="card-header">
-      <button v-if="collapsible" type="button" class="rt-toggle" :aria-expanded="!collapsed" @click="runtime.call(component.name, 'toggleCollapse')">
+      <button v-if="collapsible" type="button" class="rt-toggle" data-design-live :aria-expanded="!collapsed" @click="runtime.call(component.name, 'toggleCollapse')">
         <TIcon :name="collapsed ? 'chevron-right' : 'chevron-down'" class="text-secondary" />
         <span class="card-title">{{ prop('title') }}</span>
       </button>
       <h3 v-else class="card-title">{{ prop('title') }}</h3>
     </div>
     <StepIndicator v-if="stepped" :steps="steps" :current="current" :numbers="prop('showStepNumbers') !== false" :completed="prop('indicateCompleted') === true"
-      clickable class="border-bottom" @select="i => runtime.call(component.name, 'setStep', { step: steps[i]!.id })" />
+      clickable class="border-bottom" data-design-live @select="i => runtime.call(component.name, 'setStep', { step: steps[i]!.id })" />
 
-    <div v-if="tabbed && !vertical" class="card-header tab-header">
+    <div v-if="tabbed && !vertical" class="card-header tab-header" data-design-live>
       <TabStrip :tabs="tabs" :current="current" :vertical="false" :display="String(prop('tabDisplay') ?? 'both')"
         @select="i => runtime.call(component.name, 'setTab', { tab: tabs[i]!.id })" />
     </div>
     <div :class="['rt-container-main', { vertical }]">
-      <TabStrip v-if="vertical" :tabs="tabs" :current="current" vertical :display="String(prop('tabDisplay') ?? 'both')" class="border-end"
+      <TabStrip v-if="vertical" :tabs="tabs" :current="current" vertical :display="String(prop('tabDisplay') ?? 'both')" class="border-end" data-design-live
         @select="i => runtime.call(component.name, 'setTab', { tab: tabs[i]!.id })" />
       <div v-if="!collapsed && slot" :class="['rt-container-body', { 'p-0': prop('padding') === 'none' }]" :role="tabbed ? 'tabpanel' : undefined">
-        <PageStack v-if="slot.layout === 'Stack'" :list="list" :stack-style="stack.style" :row="stack.row" />
+        <template v-if="design?.editable">
+          <component :is="design.Stack" v-if="slot.layout === 'Stack'" :owner="component.id" :slot-name="slot.name" :list="list" :stack-style="stack.style" :row="stack.row" fill />
+          <component :is="design.Grid" v-else :owner="component.id" :slot-name="slot.name" :list="list" fill />
+        </template>
+        <PageStack v-else-if="slot.layout === 'Stack'" :list="list" :stack-style="stack.style" :row="stack.row" />
         <PageGrid v-else :list="list" />
       </div>
     </div>
 
-    <div v-if="stepped && prop('showFooter') !== false" class="card-footer rt-footer justify-content-between">
+    <div v-if="stepped && prop('showFooter') !== false" class="card-footer rt-footer justify-content-between" data-design-live>
       <TButton color="neutral" variant="outline" icon="arrow-left" :label="String(prop('previousLabel') ?? 'Previous')" :disabled="current === 0"
         @click="runtime.call(component.name, 'previous')" />
       <TButton trailing-icon="arrow-right" :label="String(prop('nextLabel') ?? 'Next')" :disabled="current >= steps.length - 1"

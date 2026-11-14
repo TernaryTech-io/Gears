@@ -1,7 +1,7 @@
 // The kitchen sink's data: a fixed list of people, answered as the server would answer a page's
 // reads (rows a page at a time, sorted, filtered by a search, or grouped with totals for a chart),
 // so the page looks the same on every run and needs no server.
-import type { FieldType, FilterCondition, FilterGroup, PageDataChoices, PageDataRequest, PageDataResult } from '../api'
+import type { FieldType, FilterCondition, FilterGroup, PageDataChoices, PageDataRequest, PageDataResult, PageDataSchema } from '../api'
 
 const statuses = ['Active', 'Invited', 'Paused', 'Left']
 const teams = ['Sales', 'Support', 'Product', 'Finance']
@@ -93,4 +93,13 @@ export function pageData(request: PageDataRequest): PageDataResult {
 export function choices(field: string): PageDataChoices {
   const values = [...new Set(people.map(p => String(p[field] ?? '')))].sort()
   return { choices: values.map(v => ({ key: v, name: v })), more: false }
+}
+
+/** What the builder can bind to: the people, as a model of the Project Database. */
+export const schema: PageDataSchema = {
+  sources: [{
+    name: null, label: 'Project Database', kind: 'Database', writable: true,
+    models: [{ name: 'Person', fields: columns.map(c => ({ name: c.name, type: c.type, nullable: c.name !== 'id', operators: ['Equals', 'Contains'] })) }]
+  }],
+  queries: []
 }

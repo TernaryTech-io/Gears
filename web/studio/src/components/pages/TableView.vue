@@ -429,7 +429,7 @@ const look = computed(() => ({
   // The density's row heights: Row height picks the step, the theme's density its size.
   '--page-table-row': ({ small: 'var(--t-row-height-sm)', large: 'var(--t-row-height-lg)' } as Record<string, string>)[String(props.prop('rowHeight') ?? 'medium')] ?? 'var(--t-row-height)'
 }))
-const grows = computed(() => !props.preview && props.prop('height') === 'auto')
+const grows = computed(() => props.prop('height') === 'auto')
 
 // Placeholder rows while it isn't bound.
 const placeholderColumns = [{ key: 'a', label: 'Name' }, { key: 'b', label: 'Status' }, { key: 'c', label: 'Updated' }]

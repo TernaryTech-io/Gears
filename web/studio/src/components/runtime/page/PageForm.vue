@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// A Form in the app: a card with its title, its inputs (on its grid or in its stack), and Submit and
-// Reset in its footer (with what went wrong, if it didn't save). It opens in its mode: creating, at
+// A Form in the app (and on the Page Builder's canvas, its body the builder's surface): a card with
+// its title, its inputs (on its grid or in its stack), and Submit and Reset in its footer (with
+// what went wrong, if it didn't save). It opens in its mode: creating, at
 // its inputs' defaults; editing or viewing, the record its Record names, loaded again when that
 // changes. The runtime keeps its state and does the work (pageRuntime's forms).
 import { computed, onMounted, watch } from 'vue'
@@ -8,11 +9,13 @@ import type { PageComponent } from '../../../api'
 import { containerLook, stackLook } from '../../pages/look'
 import { slotsOf } from '../../pages/slots'
 import { usePageRuntime } from './pageRuntime'
+import { useDesign } from './design'
 import PageGrid from './PageGrid.vue'
 import PageStack from './PageStack.vue'
 
 const props = defineProps<{ component: PageComponent; height: string }>()
 const runtime = usePageRuntime()
+const design = useDesign()
 const prop = (key: string) => runtime.prop(props.component, key)
 const look = computed(() => containerLook(prop))
 const stack = computed(() => stackLook(prop))
@@ -39,7 +42,11 @@ const style = computed(() => [look.value.style, expands.value ? { minHeight: pro
       <TBadge v-if="state?.mode === 'view'" color="neutral" label="View" class="ms-auto" />
     </div>
     <div :class="['rt-form-body', { 'p-0': prop('padding') === 'none' }]">
-      <PageStack v-if="slot?.layout === 'Stack'" :list="list" :stack-style="stack.style" :row="stack.row" />
+      <template v-if="design?.editable && slot">
+        <component :is="design.Stack" v-if="slot.layout === 'Stack'" :owner="component.id" :slot-name="slot.name" :list="list" :stack-style="stack.style" :row="stack.row" fill />
+        <component :is="design.Grid" v-else :owner="component.id" :slot-name="slot.name" :list="list" fill />
+      </template>
+      <PageStack v-else-if="slot?.layout === 'Stack'" :list="list" :stack-style="stack.style" :row="stack.row" />
       <PageGrid v-else :list="list" />
     </div>
     <div v-if="state?.error && prop('showFooter') === false" class="rt-form-error small text-danger" role="alert">{{ state.error }}</div>
