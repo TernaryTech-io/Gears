@@ -183,10 +183,10 @@ internal static class AppProxy
     private sealed record ExternalQuery(FilterGroup? Filter, List<QuerySort>? Sort, int Skip = 0, int Take = 100);
 
     /// <summary>
-    /// Answers a read of an External Data Source's model from the environment's load of its file:
-    /// <c>GET {model}</c> (<c>?skip=&amp;take=</c>) lists rows, and <c>POST {model}/query</c> filters
-    /// and sorts them (<c>{ items, total }</c>), like the app's API. Rows have no keys, so there's no
-    /// fetch by key.
+    /// Answers a read of an External Data Source's model, a file's from the environment's load of it
+    /// and a database's live: <c>GET {model}</c> (<c>?skip=&amp;take=</c>) lists rows, and
+    /// <c>POST {model}/query</c> filters and sorts them (<c>{ items, total }</c>), like the app's API.
+    /// There's no fetch by key: a file's rows have none, and a database's come with its generated code.
     /// </summary>
     private static async Task ExternalAsync(HttpContext context, ApiAccess access, GearsProject project, EnvironmentSlug environment, ApiEndpoint model, string[] segments)
     {
@@ -196,7 +196,7 @@ internal static class AppProxy
         if (segments.Length == 3 && !HttpMethods.IsPost(context.Request.Method))
         {
             if (context.Request.Query.ContainsKey("id"))
-                throw new GearsException(GearsError.Validation, $"{model.Model}'s rows come from a file and have no keys. Find them with POST …/{segments[2]}/query.");
+                throw new GearsException(GearsError.Validation, $"{model.Model}'s rows aren't fetched by key here. Find them with POST …/{segments[2]}/query.");
             var skip = int.TryParse(context.Request.Query["skip"], out var s) ? s : 0;
             var take = int.TryParse(context.Request.Query["take"], out var t) ? t : 100;
             var page = await access.QueryExternalAsync(project, environment, model, null, null, skip, take, token);
@@ -217,7 +217,7 @@ internal static class AppProxy
             await context.Response.WriteAsJsonAsync(await access.QueryExternalAsync(project, environment, model, query.Filter, query.Sort, query.Skip, query.Take, token), json, token);
             return;
         }
-        throw new GearsException(GearsError.NotFound, $"{model.Model}'s rows come from a file and have no keys. Find them with POST …/{segments[2]}/query.");
+        throw new GearsException(GearsError.NotFound, $"{model.Model}'s rows aren't fetched by key here. Find them with POST …/{segments[2]}/query.");
     }
 
     /// <summary>Ternary.Data.Api's query route, which only reads: <c>POST api/{category}/{model}/query</c>.</summary>

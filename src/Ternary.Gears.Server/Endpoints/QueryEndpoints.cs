@@ -16,7 +16,9 @@ public sealed record SavedQueryDto(string Id, string Name, bool Shared, SavedQue
             view.OwnerName, view.Mine, view.CanEdit, view.Query.Updated);
 }
 
-public sealed record RawQueryRequest(string Text, bool AllowWrites, EnvironmentSlug? Environment = null);
+/// <summary>A query written by hand.</summary>
+/// <param name="DataSource">A Database Data Source to run it on, read-only (Builders); <see langword="null"/> for the Project Database.</param>
+public sealed record RawQueryRequest(string Text, bool AllowWrites, EnvironmentSlug? Environment = null, string? DataSource = null);
 
 internal static class QueryEndpoints
 {
@@ -26,14 +28,38 @@ internal static class QueryEndpoints
     /// queries needs Owner. <c>/api/projects/{id}/queries</c>: saved queries, the caller's and the
     /// shared ones. Also <c>/api/projects/{id}/code</c>: the generated model code.
     /// </summary>
+    /// <remarks>
+    /// With <c>?dataSource=</c>, the query endpoints read a Database Data Source live instead, on
+    /// the environment's connection (<see cref="DatabaseReads"/>): any member may run builder
+    /// queries on its models; queries written by hand need a Builder and only read.
+    /// </remarks>
     public static RouteGroupBuilder MapQueryEndpoints(this RouteGroupBuilder api)
     {
         var project = api.MapGroup("/projects/{id}").RequireAuthorization();
         var query = project.MapGroup("/query");
 
-        query.MapGet("/schema", async (string id, EnvironmentSlug? environment, ProjectService projects, QueryService queries, HttpContext context, CancellationToken token) =>
+        query.MapGet("/schema", async (string id, EnvironmentSlug? environment, string? dataSource, ProjectService projects, QueryService queries,
+            DatabaseReads databases, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id);
+            if (!string.IsNullOrEmpty(dataSource))
+            {
+                var source = await databases.SourceAsync(access.Project, environment ?? EnvironmentSlug.Development, dataSource, token);
+                var provider = source.Database?.Provider ?? throw new GearsException(GearsError.Validation, $"{source.Name} isn't a database.");
+                return Results.Ok(new
+                {
+                    provider,
+                    dialect = QuerySchema.DialectOf(provider),
+                    language = "sql",
+                    canWrite = false,
+                    canRaw = access.Role is ProjectRole.Owner or ProjectRole.Builder,
+                    sources = DatabaseReads.Schema(source).Select(s => new
+                    {
+                        s.Name,
+                        fields = s.Fields.Select(f => new { f.Name, f.Type, f.Nullable, operators = QueryValues.OperatorsFor(f.Type) })
+                    })
+                });
+            }
             var dialect = QuerySchema.DialectOf(access.Project.Provider);
             var sources = await queries.SchemaAsync(access.Project, environment ?? EnvironmentSlug.Development, token);
             return Results.Ok(new
@@ -42,6 +68,7 @@ internal static class QueryEndpoints
                 dialect,
                 language = dialect == QueryDialect.MongoDb ? "json" : "sql",
                 canWrite = access.Role == ProjectRole.Owner,
+                canRaw = true,
                 sources = sources.Select(s => new
                 {
                     s.Source.Name,
@@ -50,19 +77,41 @@ internal static class QueryEndpoints
             });
         });
 
-        query.MapPost("/translate", async (string id, EnvironmentSlug? environment, QueryModel model, ProjectService projects, QueryService queries, HttpContext context, CancellationToken token) =>
-            Results.Ok(Translation(await queries.TranslateAsync(Access(projects, context, id).Project, model, environment ?? EnvironmentSlug.Development, token))));
-
-        query.MapPost("/run", async (string id, EnvironmentSlug? environment, QueryModel model, ProjectService projects, QueryService queries, HttpContext context, CancellationToken token) =>
+        query.MapPost("/translate", async (string id, EnvironmentSlug? environment, string? dataSource, QueryModel model, ProjectService projects, QueryService queries,
+            DatabaseReads databases, HttpContext context, CancellationToken token) =>
         {
-            var (translated, result) = await queries.RunAsync(Access(projects, context, id).Project, model, environment ?? EnvironmentSlug.Development, token);
+            var project = Access(projects, context, id).Project;
+            var slug = environment ?? EnvironmentSlug.Development;
+            return Results.Ok(Translation(string.IsNullOrEmpty(dataSource)
+                ? await queries.TranslateAsync(project, model, slug, token)
+                : DatabaseReads.Translate(await databases.SourceAsync(project, slug, dataSource, token), model)));
+        });
+
+        query.MapPost("/run", async (string id, EnvironmentSlug? environment, string? dataSource, QueryModel model, ProjectService projects, QueryService queries,
+            DatabaseReads databases, HttpContext context, CancellationToken token) =>
+        {
+            var project = Access(projects, context, id).Project;
+            var slug = environment ?? EnvironmentSlug.Development;
+            var (translated, result) = string.IsNullOrEmpty(dataSource)
+                ? await queries.RunAsync(project, model, slug, token)
+                : await databases.RunAsync(project, slug, await databases.SourceAsync(project, slug, dataSource, token), model, token);
             return Results.Ok(new { query = Translation(translated), result });
         });
 
-        query.MapPost("/raw", async (string id, RawQueryRequest request, ProjectService projects, QueryService queries, HttpContext context, CancellationToken token) =>
+        query.MapPost("/raw", async (string id, RawQueryRequest request, ProjectService projects, QueryService queries, DatabaseReads databases,
+            HttpContext context, CancellationToken token) =>
         {
-            var access = Access(projects, context, id);
-            return Results.Ok(await queries.RunRawAsync(access.Project, access.Role, request.Text, request.AllowWrites, request.Environment, token));
+            if (string.IsNullOrEmpty(request.DataSource))
+            {
+                var access = Access(projects, context, id);
+                return Results.Ok(await queries.RunRawAsync(access.Project, access.Role, request.Text, request.AllowWrites, request.Environment, token));
+            }
+            // An External Data Source's database is the other application's: Builders read it, and nothing here changes it.
+            var builder = projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), ProjectRole.Builder);
+            if (request.AllowWrites)
+                throw new GearsException(GearsError.Forbidden, $"Queries don't change {request.DataSource}: it's another application's database. Gears only reads it here.");
+            var slug = request.Environment ?? EnvironmentSlug.Development;
+            return Results.Ok(await databases.RunRawAsync(builder.Project, slug, await databases.SourceAsync(builder.Project, slug, request.DataSource, token), request.Text, token));
         });
 
         var saved = project.MapGroup("/queries");

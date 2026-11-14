@@ -18,12 +18,13 @@ public sealed record ApiRecordPage(IReadOnlyList<Dictionary<string, object?>> It
 /// settings marks it applied), read once per commit.
 /// <list type="bullet">
 /// <item>Service and user keys reach only the models and operations the settings offer.</item>
-/// <item>External Data Sources' models aren't in the app: Gears answers them itself, read only,
-/// from the environment's shared load (<see cref="DataSourceLoads.QueryForPagesAsync"/>), for keys
-/// when they're included and for the app's own pages always.</item>
+/// <item>External Data Sources' models aren't in the app: Gears answers them itself, read only, a
+/// file's from the environment's shared load (<see cref="DataSourceLoads.QueryForPagesAsync"/>) and
+/// a database's live (<see cref="DatabaseReads"/>), for keys when they're included and for the
+/// app's own pages always.</item>
 /// </list>
 /// </summary>
-public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService environments, DataSourceLoads loads)
+public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService environments, DataSourceLoads loads, DatabaseReads databases)
 {
     /// <summary>The largest page an external model answers, as the app's API allows.</summary>
     public const int MaxPageSize = 1000;
@@ -57,7 +58,7 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
             if (model is not { Kind: ApiModelKind.External })
                 return null;
             if (call.Operation != ApiOperation.Read)
-                throw new GearsException(GearsError.Forbidden, $"{model.Model} reads an External Data Source's file: it can only be read.");
+                throw new GearsException(GearsError.Forbidden, $"{model.Model} reads {table.What(model)}: it can only be read.");
             return model;
         }
 
@@ -66,7 +67,7 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
         var missing = Enum.GetValues<ApiOperation>().Where(o => o != ApiOperation.None && call.Operation.HasFlag(o) && !Allows(model, o)).ToList();
         if (missing.Count > 0)
             throw new GearsException(GearsError.Forbidden, model.Kind == ApiModelKind.External
-                ? $"{model.Model} reads an External Data Source's file: the API only reads it."
+                ? $"{model.Model} reads {table.What(model)}: the API only reads it."
                 : $"The API doesn't allow {string.Join(" or ", missing)} on {model.Model}.");
         if (call.Relation is not null)
         {
@@ -81,10 +82,11 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
     }
 
     /// <summary>
-    /// A page of an External Data Source model's rows, from the environment's shared load of its
-    /// file, filtered and sorted like the app's <c>POST …/query</c> (by property name, in any case).
+    /// A page of an External Data Source model's rows, filtered and sorted like the app's
+    /// <c>POST …/query</c> (by property name, in any case): a file's from the environment's shared
+    /// load of it, a database's from the database, live.
     /// </summary>
-    /// <exception cref="GearsException">There's no file, the file can't be read, or the query doesn't fit the model.</exception>
+    /// <exception cref="GearsException">There's no file or connection string, it can't be read, or the query doesn't fit the model.</exception>
     public async Task<ApiRecordPage> QueryExternalAsync(GearsProject project, EnvironmentSlug environment, ApiEndpoint model,
         FilterGroup? filter, IReadOnlyList<QuerySort>? sort, int skip, int take, CancellationToken token = default)
     {
@@ -94,8 +96,10 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
             ?? throw new GearsException(GearsError.Unavailable, $"The {environment} app has nothing deployed yet.");
         var source = table.Sources.FirstOrDefault(s => s.Name == model.Source)
             ?? throw NotFound(model.Model);
-        var result = await loads.QueryForPagesAsync(project, environment, source,
-            new QueryModel { Source = model.Model, Filter = filter, Sort = [.. sort ?? []], Skip = skip, Take = take }, table.Converters, token);
+        var query = new QueryModel { Source = model.Model, Filter = filter, Sort = [.. sort ?? []], Skip = skip, Take = take };
+        var result = source.Kind == DataSourceKind.Database
+            ? (await databases.RunAsync(project, environment, source, query, token)).Result
+            : await loads.QueryForPagesAsync(project, environment, source, query, table.Converters, token);
         var keys = result.Columns.Select(c => Names.ConvertName(c.Name)).ToList();
         return new ApiRecordPage([.. result.Rows.Select(row =>
         {
@@ -148,6 +152,12 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
         public string Commit { get; } = commit;
 
         public IReadOnlyList<DataSourceOptions> Sources { get; } = sources;
+
+        /// <summary>What an external model reads, in words: a file or a database.</summary>
+        public string What(ApiEndpoint model)
+            => Sources.FirstOrDefault(s => s.Name == model.Source)?.Kind == DataSourceKind.Database
+                ? $"{model.Source}, an External Data Source's database"
+                : "an External Data Source's file";
 
         /// <summary>The model a route names, as Ternary.Data.Api matches it: case and '-' or '_' aside.</summary>
         public ApiEndpoint? Find(string name) => _models.GetValueOrDefault(Normal(name));

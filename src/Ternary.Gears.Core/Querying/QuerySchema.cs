@@ -20,8 +20,9 @@ public static class QuerySchema
     {
         // Document databases keep the key in _id.
         var idName = provider is DataSourceProvider.MongoDb or DataSourceProvider.LiteDb ? "_id" : "Id";
+        // External Data Sources' models aren't in the Project Database: see DataSourceLoads and DatabaseReads.
         return [.. from record in document.Models
-                   where record.Name.Length > 0
+                   where record.Name.Length > 0 && record.Source is null
                    select new QuerySourceInfo(new QuerySource(record.Name, record.StoredName ?? record.Name,
                    [
                        new QueryField("Id", idName, QueryFieldType.Key, Nullable: false),
@@ -31,6 +32,17 @@ public static class QuerySchema
                            .Select(key => new QueryField(key, key, QueryFieldType.Key))
                    ]))];
     }
+
+    /// <summary>
+    /// A Database Data Source's model as a query source: its table (in its schema), and each
+    /// property its column, typed as the model has it. It has no <c>Id</c>: its keys are its own
+    /// columns. What Check again marked missing is left out.
+    /// </summary>
+    public static QuerySource ForDatabase(RecordModel model)
+        => new(model.Name, model.StoredName ?? model.Name,
+            [.. model.Properties.Where(p => p.Name.Length > 0 && !p.Missing)
+                .Select(p => new QueryField(p.Name, p.StoredName ?? p.Name, FieldType(p.Type), p.Nullable))],
+            model.Schema);
 
     /// <summary>The dialect a provider's queries are written in.</summary>
     /// <exception cref="GearsException">The provider can't be queried.</exception>

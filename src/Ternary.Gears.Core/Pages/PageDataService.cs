@@ -165,12 +165,12 @@ public sealed record PageDataChoices(IReadOnlyList<PageDataChoice> Choices, bool
 /// <summary>
 /// The rows behind a page's data components (tables), for the builder's canvas and the app: a
 /// model of the Project Database (run by <see cref="QueryService"/> on the environment's database),
-/// of an External Data Source (on the environment's shared load of its file, <see cref="DataSourceLoads"/>),
-/// or a shared saved query. Also what they can be bound to, and the checks on a page's bindings
+/// of an External Data Source (a file's on the environment's shared load of it, <see cref="DataSourceLoads"/>;
+/// a database's live, <see cref="DatabaseReads"/>), or a shared saved query. Also what they can be bound to, and the checks on a page's bindings
 /// when it's saved.
 /// </summary>
 public sealed class PageDataService(ModelService models, ProjectWorkspace workspace, EnvironmentService environments, QueryService queries,
-    SavedQueryService saved, DataSourceLoads loads)
+    SavedQueryService saved, DataSourceLoads loads, DatabaseReads databases)
 {
     /// <summary>The Project Database, as data sources are listed.</summary>
     public const string ProjectDatabase = "Project Database";
@@ -184,8 +184,9 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         var document = (await models.ReadAsync(project, token)).Document;
         List<PageDataSource> sources = [new(null, ProjectDatabase, "Database",
             [.. document.Models.Where(m => m.Source is null && m.Name.Length > 0).Select(m => ModelOf(m, document))])];
+        // A database's models whose tables Check again marked missing aren't read.
         sources.AddRange(document.DataSources.Select(s => new PageDataSource(s.Name, s.Name, s.Kind.ToString(),
-            [.. document.Models.Where(m => m.Source == s.Name && m.Name.Length > 0).Select(m => ModelOf(m, document))])));
+            [.. document.Models.Where(m => m.Source == s.Name && m.Name.Length > 0 && !m.Missing).Select(m => ModelOf(m, document))])));
         return new PageDataSchema(sources, [.. saved.ForPages(project).Select(Describe).OfType<PageDataQuery>()]);
     }
 
@@ -250,10 +251,14 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         {
             var options = (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source)
                 ?? throw new GearsException(GearsError.NotFound, $"There's no External Data Source {source} in {environment}.");
-            result = await loads.QueryForPagesAsync(project, environment, options, query, await ConvertersAsync(project, environment, token), token);
+            result = options.Kind == DataSourceKind.Database
+                ? (await databases.RunAsync(project, environment, options, query, token)).Result
+                : await loads.QueryForPagesAsync(project, environment, options, query, await ConvertersAsync(project, environment, token), token);
         }
-        var related = source is null && request.Related is { Count: > 0 } asked
-            ? await RelatedAsync(project, environment, query.Source, result, asked, token)
+        var related = request.Related is { Count: > 0 } asked
+            ? source is null
+                ? await RelatedAsync(project, environment, query.Source, result, asked, token)
+                : await DatabaseRelatedAsync(project, environment, source, query.Source, result, asked, token)
             : null;
         return new PageDataResult(result.Columns, result.Rows, result.Total, related);
     }
@@ -303,6 +308,63 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             }
         }
         return found;
+    }
+
+    /// <summary>
+    /// For a Database Data Source's model: the names of the records its foreign keys point to,
+    /// read from the same database, by the target's key and its display property. Files have none.
+    /// </summary>
+    private async Task<Dictionary<string, Dictionary<string, string?>>> DatabaseRelatedAsync(GearsProject project, EnvironmentSlug environment, string source,
+        string modelName, QueryResult result, List<string> columns, CancellationToken token)
+    {
+        Dictionary<string, Dictionary<string, string?>> found = [];
+        var options = (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source);
+        if (options is not { Kind: DataSourceKind.Database, Models: { } models } || models.FirstOrDefault(m => m.Name == modelName) is not { } model)
+            return found;
+        foreach (var column in columns.Distinct(StringComparer.Ordinal).Take(20))
+        {
+            var index = result.Columns.Select(c => c.Name).ToList().IndexOf(column);
+            if (index < 0 || DatabaseTargetOf(models, model, column) is not var (target, key, display))
+                continue;
+            var keys = result.Rows.Select(r => r[index]?.ToString()).OfType<string>().Where(k => k.Length > 0).Distinct().Take(QueryRunner.MaxRows).ToList();
+            if (keys.Count == 0)
+            {
+                found[column] = [];
+                continue;
+            }
+            try
+            {
+                var names = await databases.RunOnAsync(project, environment, options, QuerySchema.ForDatabase(target), new QueryModel
+                {
+                    Source = target.Name,
+                    Columns = [key, display],
+                    Filter = new FilterGroup { Children = [new FilterCondition { Field = key, Operator = FilterOperator.In, Values = keys }] },
+                    Take = QueryRunner.MaxRows
+                }, token);
+                found[column] = names.Rows.Where(r => r[0] is not null).GroupBy(r => r[0]!.ToString()!).ToDictionary(g => g.Key, g => g.First()[1]?.ToString());
+            }
+            catch (GearsException)
+            {
+                // Shown as keys.
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// What a database model's property points to through a foreign key: the target (of the same
+    /// database, not missing), its key (one column) and the text that names its records.
+    /// </summary>
+    private static (RecordModel Target, string Key, string Display)? DatabaseTargetOf(IEnumerable<RecordModel> models, RecordModel model, string property)
+    {
+        if (model.Relations.FirstOrDefault(r => r.ForeignKey == property && !r.Missing) is not { } relation
+            || models.FirstOrDefault(m => m.Name == relation.Target && !m.Missing) is not { } target)
+            return null;
+        var keys = target.Properties.Where(p => p.Key is not null && !p.Missing).ToList();
+        var display = DisplayOf(target);
+        return keys.Count == 1 && display != "Id" && target.Properties.Any(p => p.Name == display && !p.Missing)
+            ? (target, keys[0].Name, display)
+            : null;
     }
 
     /// <summary>What a key points to, and the property that names its records: a model of the Project Database, or a dataset.</summary>
@@ -672,7 +734,9 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     }
 
     private static PageDataModel ModelOf(RecordModel model, ModelDocument document)
-        => new(model.Name,
+        => model.Source is not null && document.DataSources.FirstOrDefault(s => s.Name == model.Source) is { Kind: DataSourceKind.Database }
+            ? DatabaseModelOf(model, document)
+            : new(model.Name,
         [
             // The Project Database's models have an Id and the keys they hold (ForeignKeysOf); a file's only its columns.
             .. model.Source is null ? [new PageDataField("Id", QueryFieldType.Key, false, QueryValues.OperatorsFor(QueryFieldType.Key))] : Array.Empty<PageDataField>(),
@@ -688,6 +752,20 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                     new PageDataField(k.Name, QueryFieldType.Key, true, QueryValues.OperatorsFor(QueryFieldType.Key), RelationOf(k.Target, document)))
                 : []
         ]);
+
+    /// <summary>
+    /// A Database Data Source's model: its columns (not those Check again marked missing), each
+    /// foreign key's naming the record it points to, and its form settings.
+    /// </summary>
+    private static PageDataModel DatabaseModelOf(RecordModel model, ModelDocument document)
+        => new(model.Name, [.. model.Properties.Where(p => p.Name.Length > 0 && !p.Missing).Select(p =>
+        {
+            var type = QuerySchema.FieldType(p.Type);
+            var target = DatabaseTargetOf(document.Models.Where(m => m.Source == model.Source), model, p.Name);
+            return new PageDataField(p.Name, type, p.Nullable || !p.Required, QueryValues.OperatorsFor(type),
+                target is var (to, _, display) ? new PageDataRelation(to.Name, display, false) : null,
+                Form: p.Form is { IsEmpty: false } ? p.Form : null);
+        })]);
 
     private static PageDataRelation? RelationOf(string name, ModelDocument document)
         => document.Models.FirstOrDefault(m => m.Name == name && m.Source is null) is { } target

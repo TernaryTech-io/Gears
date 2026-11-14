@@ -491,7 +491,8 @@ export interface QueryModel {
 }
 export interface QueryField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[] }
 export interface QuerySource { name: string; fields: QueryField[] }
-export interface QuerySchema { provider: Provider; dialect: string; language: string; canWrite: boolean; sources: QuerySource[] }
+/** canRaw: whether the caller may write queries by hand (a database's are read-only, for Builders). */
+export interface QuerySchema { provider: Provider; dialect: string; language: string; canWrite: boolean; canRaw?: boolean; sources: QuerySource[] }
 export interface Translation { dialect: string; text: string; language: string; warnings: string[]; columns: { name: string; type: FieldType }[] }
 export interface QueryResult {
   columns: { name: string; type: FieldType | null }[]
@@ -777,6 +778,11 @@ export const appData = {
 const loadPath = (id: string, kind: EnvironmentSlug, source: string) =>
   `/projects/${id}/environments/${kind}/data-source-loads/${encodeURIComponent(source)}`
 
+/** A query string's data source part, for the query endpoints. */
+function onSource(dataSource?: string) {
+  return dataSource ? `&dataSource=${encodeURIComponent(dataSource)}` : ''
+}
+
 export const api = {
   setupState: () => request<{ complete: boolean; mode: 'Platform' | 'Dev' }>('GET', '/setup'),
   startActivation: (setupCode: string, instanceName: string) => request<Device>('POST', '/setup/activate', { setupCode, instanceName }),
@@ -959,13 +965,15 @@ export const api = {
   appLogs: (id: string, kind: EnvironmentSlug, after: number) =>
     request<{ lines: AppLogLine[] }>('GET', `/projects/${id}/environments/${kind}/app/logs?after=${after}`),
 
-  querySchema: (id: string, environment: EnvironmentSlug) => request<QuerySchema>('GET', `/projects/${id}/query/schema?environment=${environment}`),
-  translateQuery: (id: string, environment: EnvironmentSlug, query: QueryModel) =>
-    request<Translation>('POST', `/projects/${id}/query/translate?environment=${environment}`, query),
-  runQuery: (id: string, environment: EnvironmentSlug, query: QueryModel) =>
-    request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run?environment=${environment}`, query),
-  rawQuery: (id: string, environment: EnvironmentSlug, text: string, allowWrites: boolean) =>
-    request<QueryResult>('POST', `/projects/${id}/query/raw`, { text, allowWrites, environment }),
+  // With a Database Data Source's name, these read that database live instead of the Project Database.
+  querySchema: (id: string, environment: EnvironmentSlug, dataSource?: string) =>
+    request<QuerySchema>('GET', `/projects/${id}/query/schema?environment=${environment}${onSource(dataSource)}`),
+  translateQuery: (id: string, environment: EnvironmentSlug, query: QueryModel, dataSource?: string) =>
+    request<Translation>('POST', `/projects/${id}/query/translate?environment=${environment}${onSource(dataSource)}`, query),
+  runQuery: (id: string, environment: EnvironmentSlug, query: QueryModel, dataSource?: string) =>
+    request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run?environment=${environment}${onSource(dataSource)}`, query),
+  rawQuery: (id: string, environment: EnvironmentSlug, text: string, allowWrites: boolean, dataSource?: string) =>
+    request<QueryResult>('POST', `/projects/${id}/query/raw`, { text, allowWrites, environment, dataSource: dataSource ?? null }),
 
   appBuilder: (id: string) => request<AppBuilderSettings>('GET', `/projects/${id}/app-builder`),
   /** The API Builder: every model, with what service and user keys may do with it. */

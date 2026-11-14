@@ -85,6 +85,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Hosting.AppHostManager>();
         services.TryAddSingleton<QueryRunner>();
         services.TryAddSingleton<QueryService>();
+        services.TryAddSingleton<DatabaseReads>();
         services.TryAddSingleton<SavedQueryService>();
         return services;
     }

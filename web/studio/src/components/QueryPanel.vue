@@ -27,18 +27,24 @@ import SummaryEditor from './SummaryEditor.vue'
 const props = defineProps<{ projectId: string }>()
 
 // The data source queried: the Project Database, or an external one (as the Models draft has
-// them), queried in memory against the builder's load of its file.
+// them): a file in memory against the builder's load of it, a database live, on the environment's
+// connection, with its models as last saved.
 const dataSource = ref(projectDatabase)
 const document = ref<ModelDocument | null>(null)
 onMounted(async () => { try { document.value = (await currentDocument(props.projectId)).current } catch { /* the select lists the Project Database */ } })
 const external = computed(() => dataSource.value !== projectDatabase)
 const dataSourceItems = computed(() => [
   { value: projectDatabase, label: 'Project Database', icon: 'database' },
-  // Files only: a database is queried live once Gears reads it (Database Data Sources, step 5).
-  ...(document.value?.dataSources ?? []).filter(s => s.kind !== 'Database')
+  ...(document.value?.dataSources ?? [])
     .map(s => ({ value: s.name, label: s.name, description: sourceLabel(s), icon: sourceIcon(s) }))
 ])
 const externalSource = computed(() => document.value?.dataSources.find(s => s.name === dataSource.value))
+/** A Database Data Source: queried live, like the Project Database, rather than loaded. */
+const live = computed(() => externalSource.value?.kind === 'Database')
+/** An external file, queried in memory on a load. */
+const inMemory = computed(() => external.value && !live.value)
+/** The data source the query endpoints are asked to read: a database's name, or none for the Project Database. */
+const onDatabase = computed(() => live.value ? dataSource.value : undefined)
 /** The external data source's models: a CSV file's one, or a workbook's, a sheet each. Its load reads them all. */
 const externalModels = computed(() => document.value?.models.filter(m => m.source === dataSource.value) ?? [])
 /** The builder's load of the external data source's file, a model each, when there is one. */
@@ -53,7 +59,7 @@ const loading = ref(false)
 
 const modes = computed<TabItem[]>(() => [
   { label: 'Builder', value: 'builder', icon: 'filter' },
-  ...(external.value ? [] : [{ label: 'Editor', value: 'editor', icon: 'code' }])
+  ...(inMemory.value || schema.value?.canRaw === false ? [] : [{ label: 'Editor', value: 'editor', icon: 'code' }])
 ])
 const mode = ref('builder')
 // The environment selected in the top bar; saved queries open in it.
@@ -121,7 +127,7 @@ async function loadSchema() {
   error.value = ''
   try {
     const previous = sourceName.value
-    if (external.value) {
+    if (inMemory.value) {
       const name = dataSource.value
       loads.value = (await api.dataSourceLoads(props.projectId, environment.value)).filter(l => l.source === name)
       schema.value = loads.value.length
@@ -132,7 +138,7 @@ async function loadSchema() {
         : null
     } else {
       loads.value = []
-      schema.value = await api.querySchema(props.projectId, environment.value)
+      schema.value = await api.querySchema(props.projectId, environment.value, onDatabase.value)
     }
     if (!schema.value) return
     sourceName.value = schema.value.sources.find(s => s.name === previous)?.name ?? schema.value.sources[0]?.name
@@ -191,14 +197,14 @@ let timer: ReturnType<typeof setTimeout> | undefined
 watch(query, value => {
   clearTimeout(timer)
   // In memory there's no native query to show.
-  if (!value || external.value) {
+  if (!value || inMemory.value) {
     translation.value = null
     translateError.value = ''
     return
   }
   timer = setTimeout(async () => {
     try {
-      translation.value = await api.translateQuery(props.projectId, environment.value, value)
+      translation.value = await api.translateQuery(props.projectId, environment.value, value, onDatabase.value)
       translateError.value = ''
     } catch (e) {
       // Nothing to copy or edit until the builder makes a query again (a condition without a value).
@@ -213,10 +219,10 @@ async function run() {
   error.value = ''
   busy.value = true
   try {
-    if (external.value) {
+    if (inMemory.value) {
       result.value = await api.queryDataSource(props.projectId, environment.value, dataSource.value, query.value)
     } else {
-      const response = await api.runQuery(props.projectId, environment.value, query.value)
+      const response = await api.runQuery(props.projectId, environment.value, query.value, onDatabase.value)
       translation.value = response.query
       result.value = response.result
     }
@@ -231,7 +237,7 @@ async function runRaw() {
   error.value = ''
   busy.value = true
   try {
-    result.value = await api.rawQuery(props.projectId, environment.value, raw.value, allowWrites.value)
+    result.value = await api.rawQuery(props.projectId, environment.value, raw.value, allowWrites.value && !external.value, onDatabase.value)
   } catch (e) {
     error.value = errorText(e, 'The query failed.')
   } finally {
@@ -277,7 +283,8 @@ const listItem = (q: SavedQuery): PanelListItem => ({
 })
 const privateQueries = computed(() => matching.value.filter(q => !q.shared).map(listItem))
 const sharedQueries = computed(() => matching.value.filter(q => q.shared).map(listItem))
-const canSave = computed(() => mode.value === 'builder' ? !!sourceName.value : raw.value.trim().length > 0)
+// A query written by hand keeps only its text, so one on a database isn't saved: opened, it would run on the Project Database.
+const canSave = computed(() => mode.value === 'builder' ? !!sourceName.value : !external.value && raw.value.trim().length > 0)
 
 async function loadSaved() {
   try {
@@ -419,11 +426,12 @@ function addSort() {
       </div>
       <div class="d-flex align-items-center gap-2 small text-secondary text-nowrap flex-shrink-0">
         <!-- The query the builder makes, in the provider's language -->
-        <template v-if="mode === 'builder' && !external && schema?.sources.length">
+        <template v-if="mode === 'builder' && !inMemory && schema?.sources.length">
           <TButton size="sm" color="neutral" variant="outline" icon="code" :disabled="!translation" :label="`Edit as ${languageName}`" class="flex-shrink-0" @click="editTranslation" />
           <TCopyButton size="sm" variant="outline" :text="translation?.text ?? ''" :disabled="!translation" label="Copy query" class="flex-shrink-0 me-2" />
         </template>
         <span v-if="!external" class="d-none d-xl-inline text-nowrap">{{ environmentName(environment) }} database<template v-if="schema"> · {{ dialect }}</template></span>
+        <span v-else-if="live" class="d-none d-xl-inline text-nowrap">{{ environmentName(environment) }}'s {{ dataSource }} · live<template v-if="schema"> · {{ dialect }}</template></span>
         <span v-else-if="load" class="d-none d-xl-inline text-nowrap">{{ environmentName(environment) }}'s {{ load.fileName }} · in memory</span>
         <TFieldGroup size="sm">
           <TButton size="sm" color="neutral" icon="device-floppy" label="Save" :loading="saving" :disabled="!canSave" @click="saveQuery()" />
@@ -435,7 +443,7 @@ function addSort() {
     </div>
 
     <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0 flex-shrink-0" @close="error = ''" />
-    <template v-if="external">
+    <template v-if="inMemory">
       <TEmpty v-if="!load" icon="database-import" :title="`Load ${dataSource} to query it`" class="m-auto"
         :description="`Queries on ${dataSource} run in memory, on your own load of ${environmentName(environment)}'s file, typed by its ${externalModels.length > 1 ? 'models' : 'model'} as you have ${externalModels.length > 1 ? 'them' : 'it'} now.`">
         <div v-if="externalModels.length" class="d-flex flex-wrap justify-content-center align-items-center gap-2">
@@ -453,6 +461,8 @@ function addSort() {
         <TButton size="xs" color="neutral" variant="ghost" icon="table" label="Manage" :to="{ path: `/projects/${projectId}/sources`, query: { data: dataSource } }" />
       </div>
     </template>
+    <TAlert v-else-if="live && schema && !schema.sources.length" color="info" class="mb-0 flex-shrink-0" :title="`${dataSource} has no models yet`"
+      description="Read its tables from External Data Sources (Tables), save them in Models, then query them here." />
     <TAlert v-else-if="schema && !schema.sources.length" color="info" class="mb-0 flex-shrink-0"
       :title="environment === 'development' ? 'No models yet' : `Nothing in ${environmentName(environment)} yet`"
       :description="environment === 'development' ? 'Design and save a model in Models, then query its data here.' : `Promote to ${environmentName(environment)} from the Environment's Overview, then query its data here.`" />
@@ -522,7 +532,8 @@ function addSort() {
                 Ctrl+Enter runs it.
               </span>
               <div class="d-flex align-items-center gap-3">
-                <TSwitch v-if="schema.canWrite && environment === 'development'" v-model="allowWrites" label="Allow changes" class="mb-0" />
+                <span v-if="live" class="small text-secondary">Read-only. {{ dataSource }} is another application's database; queries here only read it, and aren't saved.</span>
+                <TSwitch v-else-if="schema.canWrite && environment === 'development'" v-model="allowWrites" label="Allow changes" class="mb-0" />
                 <span v-else-if="environment !== 'development'" class="small text-secondary">Read-only. {{ environmentName(environment) }} changes through its app.</span>
                 <span v-else class="small text-secondary">Read-only. Only project owners can change data.</span>
                 <TButton size="sm" icon="player-play" label="Run" :loading="busy" :disabled="!raw.trim()" @click="runRaw" />

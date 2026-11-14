@@ -1,7 +1,9 @@
 using System.Data.Common;
 using Ternary.Data;
+using Ternary.Data.Query;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Modeling.Import;
+using Ternary.Gears.Querying;
 
 namespace Ternary.Gears.Core.Tests;
 
@@ -73,6 +75,22 @@ public class DatabaseSchemaServerTests
             Assert.Equal((PropertyType.Decimal, 10, 2), (price.Type, price.Precision, price.Scale));
             var relation = Assert.Single(line.Relations);
             Assert.Equal(("CrmCustomer", "Cust"), (relation.Target, relation.ForeignKey));
+
+            // Read live (step 5): the models' queries name the table in its schema and each column.
+            var external = Guid.NewGuid();
+            Execute(factory, connection, $"INSERT INTO {t}crm_customers (full_name, email, external_id) VALUES ('Ada Lovelace', NULL, '{external}'), ('Alan Turing', 'alan@example.com', NULL)");
+            var source = new DataSourceOptions("CRM", null, DataSourceKind.Database, null, null, null, Models: result.Models,
+                Database: new DatabaseConnection { Provider = provider, Secret = "Crm.ConnectionString" });
+            var query = DatabaseReads.Translate(source, new QueryModel
+            {
+                Source = "CrmCustomer",
+                Columns = ["CustomerId", "FullName", "ExternalId"],
+                Filter = new FilterGroup { Children = [new FilterCondition { Field = "ExternalId", Operator = FilterOperator.Equals, Value = external.ToString() }] }
+            });
+            var rows = new QueryRunner().RunAsync(provider, connection, query).GetAwaiter().GetResult();
+            var row = Assert.Single(rows.Rows);
+            Assert.Equal("Ada Lovelace", row[1]);
+            Assert.Equal(external.ToString(), row[2]?.ToString(), ignoreCase: true);
         }
         finally
         {

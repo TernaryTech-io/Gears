@@ -1,7 +1,9 @@
 using Microsoft.Data.Sqlite;
 using Ternary.Data;
+using Ternary.Data.Query;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Modeling.Import;
+using Ternary.Gears.Querying;
 
 namespace Ternary.Gears.Core.Tests;
 
@@ -158,6 +160,33 @@ public sealed class DatabaseSchemaTests : IDisposable
         var back = DatabaseSchemaReader.Check(DataSourceProvider.SqlLite, _connection, after);
         Assert.Contains(back.Changes, c => c is { Target: "CrmRegion.Legacy", Risk: ChangeRisk.Safe } && c.Description.Contains("is back"));
         Assert.False(back.Models[2].Properties[2].Missing);
+    }
+
+    [Fact]
+    public async Task Reading_live_leaves_out_what_check_again_marked_missing()
+    {
+        Execute("INSERT INTO crm_customers (full_name, email) VALUES ('Ada Lovelace', 'ada@example.com')");
+        var models = DatabaseSchemaReader.Models(DataSourceProvider.SqlLite, _connection, [new(null, "crm_customers"), new(null, "crm_order_lines")]).Models.ToList();
+        var source = new DataSourceOptions("CRM", null, DataSourceKind.Database, null, null, null, Models: models,
+            Database: new DatabaseConnection { Provider = DataSourceProvider.SqlLite, Secret = "Crm.ConnectionString" });
+
+        // The model reads its table and columns by their own names.
+        var query = DatabaseReads.Translate(source, new QueryModel { Source = "CrmCustomer", Columns = ["FullName", "Email"] });
+        Assert.Contains("\"crm_customers\"", query.Text);
+        Assert.Contains("\"full_name\" AS \"FullName\"", query.Text);
+        var read = await new QueryRunner().RunAsync(DataSourceProvider.SqlLite, _connection, query);
+        Assert.Equal("Ada Lovelace", Assert.Single(read.Rows)[0]);
+
+        // A column marked missing isn't read; a model marked missing isn't either, and says why.
+        models[0].Properties.Single(p => p.StoredName == "email").Missing = true;
+        Assert.DoesNotContain(QuerySchema.ForDatabase(models[0]).Fields, f => f.Name == "Email");
+        var all = DatabaseReads.Translate(source, new QueryModel { Source = "CrmCustomer" });
+        Assert.DoesNotContain("email", all.Text);
+        Assert.Throws<GearsException>(() => DatabaseReads.Translate(source, new QueryModel { Source = "CrmCustomer", Columns = ["Email"] }));
+        models[1].Missing = true;
+        Assert.Equal(["CrmCustomer"], DatabaseReads.Schema(source).Select(s => s.Name));
+        var gone = Assert.Throws<GearsException>(() => DatabaseReads.Translate(source, new QueryModel { Source = "CrmOrderLine" }));
+        Assert.Contains("marked it missing", gone.Message);
     }
 
     private void Execute(string sql)

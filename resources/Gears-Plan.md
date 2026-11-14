@@ -4952,6 +4952,44 @@ Each ends with a review before the next.
 5. **Reading live in Gears:** the Query Builder, pages and the API's external routes read the
    database with `QueryRunner`, as they read the Project Database, under the schema's names
    (`QuerySchema`), with the connection's string.
+
+   **Built 2026-11-13:**
+   - **`DatabaseReads`** (Gears Core) reads a Database Data Source live:
+     - with the environment's connection string from its Vault, under the source's secret;
+     - with the data source's settings as the environment has them (Development's saved ones,
+       or those at another environment's applied commit);
+     - every query read-only: builder queries are `SELECT`s, and queries written by hand run in
+       a read-only transaction and can't change data.
+   - **Schema names:** `QuerySchema.ForDatabase` makes a model's query source: its table, its
+     schema, and each property's column, typed as the model has it. It has no `Id`, since its keys
+     are its own columns. `QuerySource.Schema` (Ternary.Data.Query) qualifies the table:
+     `[crm].[customers]`, `"crm"."customers"`.
+   - **Missing:** what Check again marked missing isn't read. A missing table's model says why
+     when it's queried. A missing column isn't in the fields; a page that uses it gets the page
+     check's usual "isn't in" issue.
+   - **The Query Builder** lists databases beside files.
+     - A database is queried live, with no load. It uses its dialect and shows the SQL.
+     - Any member runs builder queries, and those can be saved and shared for pages.
+     - The editor is for Builders and only reads. A query written there isn't saved, since a saved
+       editor query keeps only its text.
+     - `?dataSource=` on `/query/schema`, `/translate` and `/run`, and `dataSource` on `/query/raw`.
+     - The Project Database's schema no longer lists External Data Sources' models.
+   - **Pages:** a data item on a database's model reads it live.
+     - A foreign key's column names the record it points to, read from the same database by the
+       target's key and display property.
+     - Forms and Editable tables still refuse a database: writes come in step 6.
+   - **The API's external routes** answer a database's models live: lists and `POST …/query`. Keys
+     reach them once the API Builder includes them. There's no fetch by key or write yet (step 6).
+   - **Tests:**
+     - Ternary.Data.Query: a schema qualifies the table on SQL Server, PostgreSQL and MySQL.
+     - Core, SQLite: reading by the table's and columns' names, and leaving out what's missing.
+     - Core, servers: a Guid filter on a `crm` table, live, on SQL Server (LocalDB), PostgreSQL
+       and MySQL (throwaway containers).
+     - Server, end to end:
+       - the Query Builder's schema, a run by an Editor, and raw queries (Builders, read-only);
+       - a page's data item with its contacts' account names;
+       - the page data schema's relation;
+       - the API's list and query, with writes refused.
 6. **Generated code and writes:** the models, record interface and data source in the app's
    Models library. The API serves them, with create, update and delete on read-write connections
    only. Converters run on writes.
@@ -4963,7 +5001,8 @@ Each ends with a review before the next.
   category.
 - Whether a read-write connection's writes go through the Project Database's audit (who changed
   what), since the external table has no `Version`.
-- What pages, forms and the API show for a property marked missing (steps 5 and 6).
+- What forms and the API's writes do with a property marked missing (step 6).
+- Saving a query written by hand on a database: it would need to keep its data source.
 
 ### Phase 7: Importers and connectors
 
