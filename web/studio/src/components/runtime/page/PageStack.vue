@@ -24,7 +24,7 @@ const shown = computed(() => props.list.filter(c => !runtime.hidden(c)))
 
 <style scoped>
 .rt-stack { display: flex; min-height: 100%; }
-.rt-stack-item { flex: 0 1 auto; min-width: 0; padding: 4px; }
+.rt-stack-item { flex: 0 1 auto; min-width: 0; padding: 4px; } /* size-ok: the canvas's gutter (phase 4) */
 .rt-stack-item.flush { padding: 0; }
 @media (max-width: 767.98px) {
   .rt-stack.row { flex-direction: column !important; }

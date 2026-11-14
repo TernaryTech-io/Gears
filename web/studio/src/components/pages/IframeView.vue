@@ -53,9 +53,9 @@ function load() {
 .page-iframe { position: relative; height: 100%; min-height: 0; overflow: hidden; border-radius: var(--tblr-border-radius); }
 .page-iframe.bordered { border: 1px solid var(--tblr-border-color); }
 .page-iframe iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--tblr-bg-surface); }
-.page-iframe-empty { display: flex; height: 100%; align-items: center; justify-content: center; gap: 0.5rem; padding: 1rem; color: var(--tblr-secondary); text-align: center; }
+.page-iframe-empty { display: flex; height: 100%; align-items: center; justify-content: center; gap: var(--t-space-2); padding: var(--t-space-4); color: var(--tblr-secondary); text-align: center; }
 .page-iframe-note {
-  position: absolute; left: 0.5rem; right: 0.5rem; bottom: 0.5rem; padding: 0.35rem 0.6rem; font-size: 0.75rem;
+  position: absolute; left: var(--t-space-2); right: var(--t-space-2); bottom: var(--t-space-2); padding: var(--t-space-1) var(--t-space-2); font-size: 0.75rem;
   background: var(--tblr-bg-surface); border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); color: var(--tblr-secondary);
 }
 </style>

@@ -224,7 +224,7 @@ const separator = computed(() => String(prop('separator') ?? 'divider'))
 const rowPadding = computed(() => String(prop('rowPadding') ?? 'normal'))
 const cardsStyle = computed(() => {
   const columns = String(prop('columns') ?? '3')
-  const gap = ({ small: '0.5rem', large: '1.5rem' } as Record<string, string>)[String(prop('cardGap'))] ?? '1rem'
+  const gap = ({ small: 'var(--t-space-2)', large: 'var(--t-space-6)' } as Record<string, string>)[String(prop('cardGap'))] ?? 'var(--t-space-4)'
   return {
     '--cards': columns === 'auto' ? `repeat(auto-fill, minmax(min(${Number(prop('cardWidth') ?? 240)}px, 100%), 1fr))` : `repeat(${Number(columns) || 3}, minmax(0, 1fr))`,
     '--card-gap': gap
@@ -249,8 +249,8 @@ const style = computed(() => [look.value.style, expands.value ? { minHeight: pro
       <TButton v-if="sortChoice" size="sm" variant="ghost" color="neutral" icon="x" square aria-label="The data's own order" @click="sortChoice = null" />
     </div>
     <div ref="body" class="rt-list-body" :aria-busy="loading">
-      <div v-if="error" class="p-3 text-danger small">{{ error }}</div>
-      <div v-else-if="!items.length" class="p-4 text-center text-secondary small">{{ loading ? 'Loading…' : prop('emptyText') }}</div>
+      <div v-if="error" class="rt-list-note text-danger small">{{ error }}</div>
+      <div v-else-if="!items.length" class="rt-list-note text-center text-secondary small">{{ loading ? 'Loading…' : prop('emptyText') }}</div>
       <div v-else-if="grid" class="rt-cards" :style="cardsStyle" role="list">
         <div v-for="r in repetitions" :key="r.key" role="listitem" :aria-selected="selectable ? selected === r.index : undefined"
           :class="['rt-card', `pad-${rowPadding}`, { bordered: prop('cardBorder') !== false, selected: selected === r.index, clickable: selectable }]"
@@ -266,12 +266,12 @@ const style = computed(() => [look.value.style, expands.value ? { minHeight: pro
           <PageGrid v-else :list="r.list" />
         </div>
       </div>
-      <div v-if="more && paging === 'more'" class="p-2 text-center">
+      <div v-if="more && paging === 'more'" class="rt-list-more text-center">
         <TButton variant="outline" color="neutral" size="sm" :loading="loading" :label="`Load more (${items.length} of ${total})`" @click="loadMore" />
       </div>
-      <div v-if="more && paging === 'scroll'" ref="end" class="p-2 text-center small text-secondary">{{ loading ? 'Loading…' : '' }}</div>
+      <div v-if="more && paging === 'scroll'" ref="end" class="rt-list-more text-center small text-secondary">{{ loading ? 'Loading…' : '' }}</div>
     </div>
-    <div v-if="paged" class="card-footer d-flex justify-content-end py-2">
+    <div v-if="paged" class="card-footer rt-list-footer d-flex justify-content-end">
       <TPagination v-model:page="page" :total="total" :items-per-page="binding.pageSize" size="sm" />
     </div>
   </section>
@@ -279,15 +279,18 @@ const style = computed(() => [look.value.style, expands.value ? { minHeight: pro
 
 <style scoped>
 .rt-list { display: flex; flex-direction: column; }
-.rt-list-tools { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.5rem var(--tblr-card-spacer-x, 1rem); border-bottom: 1px solid var(--tblr-border-color); }
+.rt-list-tools { display: flex; flex-wrap: wrap; gap: var(--t-space-2); align-items: center; padding: var(--t-space-2) var(--tblr-card-spacer-x); border-bottom: 1px solid var(--tblr-border-color); }
 .rt-list-search { flex: 1 1 12rem; }
 .rt-list-choice { flex: 0 1 11rem; min-width: 8rem; }
 .rt-list-body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; }
 .rt-list.expands .rt-list-body { overflow: visible; }
 .rt-list-rows.sep-divider > .rt-list-row + .rt-list-row { border-top: 1px solid var(--tblr-border-color); }
-.rt-list-rows.sep-gap { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem 0; }
-.pad-normal { padding: 0.75rem 1rem; }
-.pad-small { padding: 0.35rem 0.5rem; }
+.rt-list-rows.sep-gap { display: flex; flex-direction: column; gap: var(--t-space-2); padding: var(--t-space-2) 0; }
+.pad-normal { padding: var(--t-item-padding-y) var(--t-item-padding-x); }
+.pad-small { padding: var(--t-item-sm-padding-y) var(--t-item-sm-padding-x); }
+.rt-list-note { padding: var(--t-space-4); }
+.rt-list-more { padding: var(--t-space-2); }
+.rt-list-footer { padding-block: var(--t-space-2); }
 .clickable { cursor: pointer; }
 .rt-list-row.clickable:hover { background: var(--tblr-bg-surface-secondary); }
 .rt-cards { display: grid; grid-template-columns: var(--cards); gap: var(--card-gap); padding: var(--card-gap); }

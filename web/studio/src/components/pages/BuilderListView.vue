@@ -68,7 +68,7 @@ const pagingNote = computed(() => ({ more: 'Load more', scroll: 'More as it scro
 
 <template>
   <div class="page-container card mb-0 builder-list" :style="look.style">
-    <div v-if="prop('showHeader') !== false" class="card-header py-2">
+    <div v-if="prop('showHeader') !== false" class="card-header">
       <h3 class="card-title text-truncate">{{ prop('title') }}</h3>
     </div>
     <div v-if="toolbar" class="builder-list-search pe-none">
@@ -84,7 +84,7 @@ const pagingNote = computed(() => ({ more: 'Load more', scroll: 'More as it scro
         <GridSurface v-else-if="slot" :owner="component.id" :slot-name="slot.name" :list="template" :min-rows="Math.max(8, bottom)" />
       </div>
       <div v-for="r in more" :key="r.index" :class="['builder-list-more', grid ? 'card-more' : `sep-${separator}`]" aria-hidden="true">
-        <div v-if="stacked" class="d-flex flex-column gap-2">
+        <div v-if="stacked" class="builder-list-stack">
           <ComponentView v-for="c in r.list" :key="c.id" :component="c" />
         </div>
         <div v-else class="builder-list-grid" :style="{ gridTemplateRows: `repeat(${bottom}, minmax(${rowHeight}px, auto))` }">
@@ -98,20 +98,22 @@ const pagingNote = computed(() => ({ more: 'Load more', scroll: 'More as it scro
 
 <style scoped>
 .builder-list { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
-.builder-list-search { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--tblr-border-color); }
+.builder-list-search { display: flex; flex-wrap: wrap; gap: var(--t-space-2); align-items: center; padding: var(--t-space-2) var(--tblr-card-spacer-x); border-bottom: 1px solid var(--tblr-border-color); }
 .builder-list-chip {
-  display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.5rem; font-size: 0.75rem; color: var(--tblr-secondary);
+  display: inline-flex; align-items: center; gap: var(--t-space-1); min-height: var(--t-control-height-sm); padding: 0 var(--t-control-sm-padding-x); font-size: 0.75rem; color: var(--tblr-secondary);
   border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius);
 }
-.builder-list-body.cards { display: grid; gap: 0.75rem; align-content: start; }
+.builder-list-body.cards { display: grid; gap: var(--t-space-4); padding: var(--t-space-4); align-content: start; }
 .builder-list-template.card { margin: 0; }
-.card-more { padding: 0.25rem; border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); }
-.builder-list-paging { padding: 0.2rem 0.5rem; font-size: 0.6875rem; color: var(--tblr-secondary); border-top: 1px solid var(--tblr-border-color); text-align: end; }
-.builder-list-body { flex: 1; min-height: 0; overflow: auto; padding: 0.5rem; }
-.builder-list-template { position: relative; border: 1px dashed var(--tblr-primary); border-radius: var(--tblr-border-radius); padding: 1.25rem 0.25rem 0.25rem; }
+.card-more { padding: var(--t-item-padding-y) var(--t-item-padding-x); border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); }
+.builder-list-paging { padding: var(--t-space-1) var(--t-space-2); font-size: 0.6875rem; color: var(--tblr-secondary); border-top: 1px solid var(--tblr-border-color); text-align: end; }
+.builder-list-body { flex: 1; min-height: 0; overflow: auto; }
+.builder-list-template { position: relative; border: 1px dashed var(--tblr-primary); border-radius: var(--tblr-border-radius); padding: calc(var(--t-item-padding-y) + 0.75rem) var(--t-item-padding-x) var(--t-item-padding-y); } /* size-ok: room for its "Template" tag, which is text */
 .builder-list-tag { position: absolute; top: 0.15rem; left: 0.4rem; font-size: 0.6875rem; color: var(--tblr-primary); }
-.builder-list-more { opacity: 0.45; pointer-events: none; padding: 0.5rem 0.25rem 0; }
-.builder-list-more.sep-divider { border-top: 1px solid var(--tblr-border-color); margin-top: 0.5rem; }
-.builder-list-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 8px; }
-.builder-list-cell { min-width: 0; padding: 4px 0; }
+.builder-list-more { opacity: 0.45; pointer-events: none; padding: var(--t-item-padding-y) var(--t-item-padding-x); }
+.builder-list-more.sep-divider { border-top: 1px solid var(--tblr-border-color); }
+.builder-list-more.sep-gap { margin-top: var(--t-space-2); }
+.builder-list-stack { display: flex; flex-direction: column; gap: var(--t-space-2); }
+.builder-list-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 8px; } /* size-ok: the canvas's gutter (phase 4) */
+.builder-list-cell { min-width: 0; padding: 4px 0; } /* size-ok: the canvas's gutter (phase 4) */
 </style>

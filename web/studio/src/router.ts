@@ -24,11 +24,17 @@ const router = createRouter({
     { path: '/license', name: 'license', component: () => import('./views/LicenseView.vue') },
     { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },
     { path: '/tokens', redirect: '/account' },
+    // Only in `npm run dev`: every component on one page, with fixed data (the density tests' page).
+    ...(import.meta.env.DEV
+      ? [{ path: '/kitchen-sink', name: 'kitchen-sink', component: () => import('./kitchen-sink/KitchenSinkView.vue'), meta: { bare: true, harness: true } }]
+      : []),
     { path: '/:pathMatch(.*)*', redirect: '/projects' }
   ]
 })
 
 router.beforeEach(async to => {
+  // The kitchen sink needs no server, setup or sign-in.
+  if (to.meta.harness) return true
   if (session.setupComplete !== true) {
     session.setupComplete = (await api.setupState().catch(() => ({ complete: true }))).complete
   }

@@ -73,7 +73,7 @@ onBeforeUnmount(() => {
         <div :class="['rt-panel-body', { 'p-0': prop('padding') === 'none' }]">
           <PageItem v-for="component in children" :key="component.id" :component="component" stacked />
         </div>
-        <div v-if="prop('showFooter') !== false && buttons.length" class="card-footer d-flex justify-content-end gap-2">
+        <div v-if="prop('showFooter') !== false && buttons.length" class="card-footer d-flex justify-content-end t-gap-2">
           <TButton v-for="b in buttons" :key="b.id" :label="b.label" :variant="buttonVariant(b.variant)" :color="buttonColor(b.color).color"
             :style="buttonColor(b.color).style" @click="runtime.fire(panel, 'footerButtonClick', b.id)" />
         </div>
@@ -90,14 +90,14 @@ onBeforeUnmount(() => {
 .rt-panel-layer.side.at-right { right: 0; }
 .rt-panel-layer.side.at-left { left: 0; }
 .rt-panel-layer.side > .rt-panel { height: 100%; border-radius: 0; border-top: 0; border-bottom: 0; }
-.rt-panel-layer.modal { inset: 0; align-items: center; justify-content: center; padding: 1rem; overflow-y: auto; }
+.rt-panel-layer.modal { inset: 0; align-items: center; justify-content: center; padding: var(--t-space-4); overflow-y: auto; }
 /* With an overlay, the layer around a modal takes the clicks (to close it); without, the page behind does. */
 .rt-panel-layer.modal.blocking { pointer-events: auto; }
-.rt-panel-layer.modal > .rt-panel { max-height: calc(100vh - 2rem); }
+.rt-panel-layer.modal > .rt-panel { max-height: calc(100vh - 2 * var(--t-space-4)); }
 .rt-panel-layer.modal.expands { align-items: flex-start; }
 .rt-panel-layer.modal.expands > .rt-panel { max-height: none; }
 .rt-panel { display: flex; flex-direction: column; }
-.rt-panel-body { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; gap: var(--t-gap, 1rem); padding: var(--tblr-card-spacer-y, 1rem) var(--tblr-card-spacer-x, 1rem); }
+.rt-panel-body { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; gap: var(--t-gap); padding: var(--tblr-card-spacer-y) var(--tblr-card-spacer-x); }
 .expands .rt-panel-body { overflow: visible; }
 .rt-panel-body > * { flex-shrink: 0; }
 @media (max-width: 767.98px) {

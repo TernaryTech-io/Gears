@@ -133,6 +133,18 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   `web/gears.ui/`), on Tabler with Tabler Icons. The palette (primary #3673d1, darkest black
   #1c1d1d) is Gears UI's; the Studio's stylesheet is `web/studio/src/assets/main.css`. A Gears UI
   change reaches the Studio once it's published and the Studio's dependency is updated.
+- **Density:** what an app draws takes its spacing from Gears UI's density tokens (`--t-space-1…6`,
+  `--t-gap`, `--t-control-*`, `--t-row-height`, `--t-cell-*`, `--t-item-*`, and the `t-p-3`,
+  `t-gap-2`, … classes), never fixed sizes (`resources/App-Design-Plan.md`). In `web/studio/`:
+  - `npm run check:sizes` lists fixed paddings, margins and gaps, and Tabler spacing classes, in
+    the app's components.
+  - `npm run test:density` opens the kitchen sink (`/kitchen-sink` under `npm run dev`: every
+    component, with fixed data and no server) at each density, width and mode. It checks that sizes
+    grow with density, that controls of a size line up and that nothing scrolls sideways, and
+    compares screenshots with `e2e/__screenshots__` (`-- --update-snapshots` after an intended
+    change). Once: `npx playwright install chromium`.
+  - The kitchen sink's copy of the component catalog is checked by `CatalogFixtureTests`; after a
+    catalog change, run that test with `GEARS_UPDATE_FIXTURES=1`.
 
 ## The gears CLI
 

@@ -115,14 +115,14 @@ onBeforeUnmount(() => runtime.dispose())
 </template>
 
 <style scoped>
-.rt-page.flush { margin: calc(-1 * var(--tblr-page-padding-y, 1rem)) calc(-0.5 * var(--tblr-gutter-x, 1.5rem)); }
-.rt-row { display: flex; align-items: flex-start; gap: var(--t-gap, 1rem); }
+.rt-page.flush { margin: calc(-1 * var(--tblr-page-padding-y)) calc(-0.5 * var(--tblr-gutter-x, 1.5rem)); } /* size-ok: Tabler's gutter, where no container sets it */
+.rt-row { display: flex; align-items: flex-start; gap: var(--t-gap); }
 /* The split panels keep their width (at most 75% of the row); the canvas takes the rest. */
 .rt-main { order: 1; flex: 1 1 0; min-width: 12rem; margin-inline: auto; }
 .rt-split { position: relative; flex: 0 0 auto; min-width: 10rem; max-width: 75%; align-self: stretch; }
 .rt-split.left { order: 0; }
 .rt-split.right { order: 2; }
-.rt-split-body { padding: var(--tblr-card-spacer-y, 1rem) var(--tblr-card-spacer-x, 1rem); height: 100%; overflow: auto; }
+.rt-split-body { padding: var(--tblr-card-spacer-y) var(--tblr-card-spacer-x); height: 100%; overflow: auto; }
 .rt-split-body.expands { overflow: visible; height: auto; }
 .rt-split-handle { position: absolute; top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
 .rt-split.left .rt-split-handle { right: -4px; }

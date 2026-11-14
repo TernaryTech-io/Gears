@@ -51,8 +51,8 @@ const place = (l: GridLayout, original: GridLayout) =>
 </template>
 
 <style scoped>
-.rt-grid { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); grid-auto-rows: minmax(var(--row), auto); margin: -4px; }
-.rt-cell { grid-column: var(--x) / span var(--w); grid-row: var(--y) / span var(--h); padding: 4px; min-width: 0; }
+.rt-grid { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); grid-auto-rows: minmax(var(--row), auto); margin: -4px; } /* size-ok: the canvas's gutter (phase 4) */
+.rt-cell { grid-column: var(--x) / span var(--w); grid-row: var(--y) / span var(--h); padding: 4px; min-width: 0; } /* size-ok: the canvas's gutter (phase 4) */
 .rt-cell.flush { padding: 0; }
 @media (max-width: 767.98px) {
   .rt-grid { display: flex; flex-direction: column; }

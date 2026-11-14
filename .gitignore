@@ -6,6 +6,9 @@ obj/
 # Studio: dependencies, Vite's cache, and its build output in the server's wwwroot (built by `npm run build`).
 web/studio/node_modules/
 web/studio/.vite/
+# The density tests' results and report (their saved pictures, e2e/__screenshots__, are kept).
+web/studio/e2e/.results/
+web/studio/e2e/.report/
 src/Ternary.Gears.Server/wwwroot/
 
 # Gears UI is its own repository (TernaryTech-io/Gears.UI), checked out here.

@@ -44,9 +44,9 @@ function chooseStep(index: number) {
 
 <template>
   <div :class="['page-container card mb-0', { collapsed }]" :style="look.style">
-    <div v-if="showHeader" class="card-header py-2">
+    <div v-if="showHeader" class="card-header">
       <TButton v-if="collapsible" size="sm" variant="ghost" color="neutral" square :icon="collapsed ? 'chevron-right' : 'chevron-down'"
-        :aria-label="collapsed ? 'Starts folded: open it' : 'Starts open: fold it'" :title="collapsed ? 'Starts folded' : 'Starts open'" class="me-1"
+        :aria-label="collapsed ? 'Starts folded: open it' : 'Starts open: fold it'" :title="collapsed ? 'Starts folded' : 'Starts open'" class="t-me-1"
         @pointerdown.stop @click.stop="builder.setProp(component.id, 'collapsed', !collapsed)" />
       <h3 class="card-title text-truncate">{{ prop('title') }}</h3>
     </div>
@@ -65,29 +65,30 @@ function chooseStep(index: number) {
       </div>
     </div>
 
-    <div v-if="steps.length && prop('showFooter') !== false" class="card-footer d-flex justify-content-between gap-2 py-2">
-      <TButton size="sm" color="neutral" variant="outline" icon="arrow-left" :label="String(prop('previousLabel') ?? 'Previous')" tabindex="-1" class="pe-none" />
-      <TButton size="sm" trailing-icon="arrow-right" :label="String(prop('nextLabel') ?? 'Next')" tabindex="-1" class="pe-none" />
+    <div v-if="steps.length && prop('showFooter') !== false" class="card-footer page-container-footer justify-content-between">
+      <TButton color="neutral" variant="outline" icon="arrow-left" :label="String(prop('previousLabel') ?? 'Previous')" tabindex="-1" class="pe-none" />
+      <TButton trailing-icon="arrow-right" :label="String(prop('nextLabel') ?? 'Next')" tabindex="-1" class="pe-none" />
     </div>
-    <div v-else-if="isForm && prop('showFooter') !== false" class="card-footer d-flex justify-content-end gap-2 py-2">
-      <TButton v-if="prop('resetLabel')" size="sm" color="neutral" variant="outline" :label="String(prop('resetLabel'))" tabindex="-1" class="pe-none" />
-      <TButton size="sm" :label="String(prop('submitLabel') || 'Submit')" tabindex="-1" class="pe-none" />
+    <div v-else-if="isForm && prop('showFooter') !== false" class="card-footer page-container-footer justify-content-end">
+      <TButton v-if="prop('resetLabel')" color="neutral" variant="outline" :label="String(prop('resetLabel'))" tabindex="-1" class="pe-none" />
+      <TButton :label="String(prop('submitLabel') || 'Submit')" tabindex="-1" class="pe-none" />
     </div>
-    <div v-else-if="buttons.length" class="card-footer d-flex justify-content-end gap-2 py-2">
-      <TButton v-for="b in buttons" :key="b.id" size="sm" :label="b.label" :variant="buttonVariant(b.variant)" :color="buttonColor(b.color).color"
+    <div v-else-if="buttons.length" class="card-footer page-container-footer justify-content-end">
+      <TButton v-for="b in buttons" :key="b.id" :label="b.label" :variant="buttonVariant(b.variant)" :color="buttonColor(b.color).color"
         :style="buttonColor(b.color).style" tabindex="-1" class="pe-none" />
     </div>
-    <div v-else-if="prop('showFooter') === true && !steps.length && !isForm" class="card-footer py-2 small text-secondary">No footer buttons yet. Add them in its properties.</div>
+    <div v-else-if="prop('showFooter') === true && !steps.length && !isForm" class="card-footer small text-secondary">No footer buttons yet. Add them in its properties.</div>
   </div>
 </template>
 
 <style scoped>
 .page-container { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 .page-container.collapsed { height: auto; }
-.tab-header { padding: 0.5rem 0.75rem 0; }
+.tab-header { padding: var(--t-space-2) var(--tblr-card-cap-padding-x) 0; }
 .page-container-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .page-container-main.vertical { flex-direction: row; }
 .page-container-main.vertical > .tab-strip { flex: 0 0 auto; max-width: 40%; }
-.page-container-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 0.5rem; }
+.page-container-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: var(--tblr-card-spacer-y) var(--tblr-card-spacer-x); }
+.page-container-footer { display: flex; gap: var(--t-space-2); }
 .page-container-body.no-padding { padding: 0; }
 </style>

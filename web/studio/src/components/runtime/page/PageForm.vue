@@ -42,8 +42,8 @@ const style = computed(() => [look.value.style, expands.value ? { minHeight: pro
       <PageStack v-if="slot?.layout === 'Stack'" :list="list" :stack-style="stack.style" :row="stack.row" />
       <PageGrid v-else :list="list" />
     </div>
-    <div v-if="state?.error && prop('showFooter') === false" class="px-3 pb-2 small text-danger" role="alert">{{ state.error }}</div>
-    <div v-if="prop('showFooter') !== false && state?.mode !== 'view'" class="card-footer d-flex align-items-center gap-2">
+    <div v-if="state?.error && prop('showFooter') === false" class="rt-form-error small text-danger" role="alert">{{ state.error }}</div>
+    <div v-if="prop('showFooter') !== false && state?.mode !== 'view'" class="card-footer rt-form-footer">
       <span v-if="state?.error" class="small text-danger me-auto" role="alert">{{ state.error }}</span>
       <span v-else class="me-auto" />
       <TButton v-if="resetLabel" type="button" color="neutral" variant="outline" :label="resetLabel" :disabled="state?.saving"
@@ -55,6 +55,8 @@ const style = computed(() => [look.value.style, expands.value ? { minHeight: pro
 
 <style scoped>
 .rt-form { display: flex; flex-direction: column; }
-.rt-form-body { flex: 1; min-height: 0; overflow: auto; padding: var(--tblr-card-spacer-y, 1rem) var(--tblr-card-spacer-x, 1rem); }
+.rt-form-body { flex: 1; min-height: 0; overflow: auto; padding: var(--tblr-card-spacer-y) var(--tblr-card-spacer-x); }
+.rt-form-error { padding: 0 var(--tblr-card-spacer-x) var(--t-space-2); }
+.rt-form-footer { display: flex; align-items: center; gap: var(--t-space-2); }
 .rt-form.expands .rt-form-body { overflow: visible; }
 </style>

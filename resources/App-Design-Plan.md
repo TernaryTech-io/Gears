@@ -159,6 +159,20 @@ runtime.
 
 ## Phases
 
+**Phase 1: built (2026-11-14), waiting for review.**
+- **Tokens:** Gears UI's `gears.css` sets the scale per density and sets Tabler's variables from it.
+  That covers inputs, selects and buttons at every size, table cells, cards, list groups and the
+  app's menu. It adds `t-` spacing classes on the scale.
+- **Studio:** tables' row heights, list and grid rows, toolbars, container headers, bodies and
+  footers, steps, tabs, gaps and the media views read the tokens. The builder's container and list
+  view now use the app's spacing.
+- **Harness:** the kitchen sink (`/kitchen-sink`), `e2e/density.spec.ts` (30 tests),
+  `npm run check:sizes` and `CatalogFixtureTests`.
+- **Left for phases 3 and 4:**
+  - Containers and stat cards still cut off their content at comfortable and spacious, because
+    heights are rows of 8 px. A test lists them and is marked as expected to fail until then.
+  - The canvas's 4 px gutter.
+
 1. **Tokens and a harness.** Define the token scale and remap Tabler's variables to it (the
    quick win). Build the kitchen-sink page and the visual-regression tests at 3 densities ×
    3 widths × 2 themes. Fix the obvious misses (small controls, list and grid rows, gaps).

@@ -71,13 +71,13 @@ const style = computed(() => [look.value.style, collapsed.value ? {} : expands.v
       </div>
     </div>
 
-    <div v-if="stepped && prop('showFooter') !== false" class="card-footer d-flex justify-content-between gap-2">
+    <div v-if="stepped && prop('showFooter') !== false" class="card-footer rt-footer justify-content-between">
       <TButton color="neutral" variant="outline" icon="arrow-left" :label="String(prop('previousLabel') ?? 'Previous')" :disabled="current === 0"
         @click="runtime.call(component.name, 'previous')" />
       <TButton trailing-icon="arrow-right" :label="String(prop('nextLabel') ?? 'Next')" :disabled="current >= steps.length - 1"
         @click="runtime.call(component.name, 'next')" />
     </div>
-    <div v-else-if="buttons.length" class="card-footer d-flex justify-content-end gap-2">
+    <div v-else-if="buttons.length" class="card-footer rt-footer justify-content-end">
       <TButton v-for="b in buttons" :key="b.id" :label="b.label" :variant="buttonVariant(b.variant)" :color="buttonColor(b.color).color"
         :style="buttonColor(b.color).style" @click="runtime.fire(component, 'footerButtonClick', b.id)" />
     </div>
@@ -86,11 +86,12 @@ const style = computed(() => [look.value.style, collapsed.value ? {} : expands.v
 
 <style scoped>
 .rt-container { display: flex; flex-direction: column; }
-.tab-header { padding: 0.5rem var(--tblr-card-cap-padding-x, 1rem) 0; }
+.tab-header { padding: var(--t-space-2) var(--tblr-card-cap-padding-x) 0; }
 .rt-container-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .rt-container-main.vertical { flex-direction: row; }
 .rt-container-main.vertical > .tab-strip { flex: 0 0 auto; max-width: 40%; }
-.rt-container-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: var(--tblr-card-spacer-y, 1rem) var(--tblr-card-spacer-x, 1rem); }
+.rt-container-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: var(--tblr-card-spacer-y) var(--tblr-card-spacer-x); }
 .rt-container.expands .rt-container-body { overflow: visible; }
-.rt-toggle { display: flex; align-items: center; gap: 0.5rem; width: 100%; margin: -0.25rem 0; padding: 0.25rem 0; border: 0; background: none; color: inherit; text-align: start; }
+.rt-footer { display: flex; gap: var(--t-space-2); }
+.rt-toggle { display: flex; align-items: center; gap: var(--t-space-2); width: 100%; margin: calc(-1 * var(--t-space-1)) 0; padding: var(--t-space-1) 0; border: 0; background: none; color: inherit; text-align: start; }
 </style>

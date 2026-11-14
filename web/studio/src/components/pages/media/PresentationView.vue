@@ -123,13 +123,13 @@ const dividerColor = computed(() => {
 </template>
 
 <style scoped>
-.page-image { height: 100%; margin: 0; display: flex; flex-direction: column; gap: 0.375rem; }
+.page-image { height: 100%; margin: 0; display: flex; flex-direction: column; gap: var(--t-space-2); }
 .page-image-frame { flex: 1; min-height: 0; overflow: hidden; }
 .page-image-frame img { width: 100%; height: 100%; display: block; }
 .page-image.clickable img, .page-circle.clickable { cursor: pointer; }
 .page-image figcaption { font-size: 0.8125rem; color: var(--tblr-secondary); text-align: center; }
 .page-media-missing {
-  width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.375rem; padding: 0.5rem;
+  width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--t-space-2); padding: var(--t-space-2);
   text-align: center; font-size: 0.8125rem; color: var(--tblr-secondary); background: var(--tblr-bg-surface-secondary);
   border: 1px dashed var(--tblr-border-color); border-radius: inherit;
 }
