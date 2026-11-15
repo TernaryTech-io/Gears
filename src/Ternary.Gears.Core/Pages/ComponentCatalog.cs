@@ -1296,6 +1296,12 @@ public static class ComponentCatalog
                     Options = [new("start", "Top", Icon: "arrow-bar-to-up"), new("center", "Middle", Icon: "arrow-bar-both"), new("end", "Bottom", Icon: "arrow-bar-to-down"), new("stretch", "Stretch", Icon: "arrows-vertical")],
                     Help = "How columns of different heights line up. Stretch makes them all as tall as the tallest."
                 },
+                new("gap", "Gap", Layout, PropertyKind.Choice)
+                {
+                    Default = "theme",
+                    Options = [new("theme", "Theme"), new("none", "None"), new("small", "Small"), new("medium", "Medium"), new("large", "Large")],
+                    Help = "The space between columns, and between rows of them when they wrap. Theme is the space between components above and below each other; all follow the density."
+                },
                 Hidden(false),
                 Margin()
             ],

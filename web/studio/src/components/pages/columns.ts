@@ -18,11 +18,25 @@ export function columnsOf(value: JsonValue | undefined): PageColumn[] {
   })
 }
 
-/** A width as the column's flex: a share of the row, as wide as its content, or the rest. */
+/**
+ * A width as the column's flex: a share of the row, as wide as its content, or the rest. A share
+ * leaves room for the gap between columns (`--rt-gap`): each gives up its part of the gaps in a
+ * full row, so spans that add up to 12 fill the row exactly, gaps included.
+ */
 export function flexOf(width: ColumnWidth) {
   if (width === 'auto') return '0 0 auto'
   if (width === 'fill') return '1 1 0%'
-  return `0 0 ${(width / 12) * 100}%`
+  const share = width / 12
+  return share === 1 ? '0 0 100%' : `0 0 calc(${share * 100}% - var(--rt-gap, 0px) * ${1 - share})`
+}
+
+/** The space between columns, by the Columns component's Gap: the theme's (as between components above and below) or a size; all follow the density. */
+export const columnGaps: Record<string, string> = {
+  theme: 'calc(2 * var(--page-gutter, 0.25rem))',
+  none: '0px',
+  small: 'var(--t-space-2, 0.5rem)',
+  medium: 'var(--t-space-4, 1rem)',
+  large: 'var(--t-space-6, 1.5rem)'
 }
 
 /** Ready-made sets of columns: their spans on a desktop (each full width on a phone). */

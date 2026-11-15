@@ -1604,6 +1604,54 @@
           "optionIcons": false
         },
         {
+          "key": "gap",
+          "label": "Gap",
+          "section": "Layout",
+          "kind": "Choice",
+          "default": "theme",
+          "options": [
+            {
+              "value": "theme",
+              "label": "Theme",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "none",
+              "label": "None",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "small",
+              "label": "Small",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "medium",
+              "label": "Medium",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "large",
+              "label": "Large",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "The space between columns, and between rows of them when they wrap. Theme is the space between components above and below each other; all follow the density.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
           "key": "hidden",
           "label": "Hidden",
           "section": "Appearance",
