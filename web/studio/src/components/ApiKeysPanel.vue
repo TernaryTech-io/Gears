@@ -8,6 +8,7 @@ import { computed, ref, watch } from 'vue'
 import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
 import { api, errorText, formatDate, type ApiKey, type ApiKeyKind } from '../api'
 import { environmentName, session } from '../session'
+import { apiBase } from '../apiAddress'
 
 const props = defineProps<{ projectId: string; canBuild: boolean; isOwner: boolean }>()
 const toast = useToast()
@@ -70,16 +71,23 @@ async function revoke(key: ApiKey) {
   }
 }
 
-/** Where the environment's app is, for the example. */
-// The app's address: /apps/{environment}/{stub}/ (the project's id, which Gears redirects, until the stub is read).
-const stub = ref('')
-watch(() => props.projectId, async id => {
-  try { stub.value = (await api.appStub(id)).stub } catch { stub.value = '' }
+/**
+ * The example: the environment's API at /{environment}/api/{interface}/{model} (apiAddress.ts; the
+ * key names the project), with one of the environment's models (its route, api/{interface}/{model}),
+ * or placeholders before anything is deployed there.
+ */
+const firstRoute = ref<string | null>(null)
+watch(() => [props.projectId, session.environment] as const, async ([id, environment]) => {
+  try {
+    firstRoute.value = (await api.runtime(id, environment)).models[0]?.route ?? null
+  } catch {
+    firstRoute.value = null
+  }
 }, { immediate: true })
-const appUrl = computed(() => stub.value
-  ? `${window.location.origin}/apps/${session.environment}/${stub.value}/api/`
-  : `${window.location.origin}/apps/${props.projectId}/${session.environment}/api/`)
-const example = computed(() => created.value ? `curl -H "Authorization: Bearer ${created.value.key}" ${appUrl.value}{interface}/{model}` : '')
+const address = computed(() => firstRoute.value
+  ? `${apiBase(session.environment)}/${firstRoute.value.replace(/^api\//, '')}`
+  : `${apiBase(session.environment)}/{interface}/{model}`)
+const example = computed(() => created.value ? `curl -H "Authorization: Bearer ${created.value.key}" ${address.value}` : '')
 
 const columns = (maker: boolean): TableColumn<ApiKey>[] => [
   { key: 'name', label: 'Name' },

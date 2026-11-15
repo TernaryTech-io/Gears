@@ -21,7 +21,11 @@ export default defineConfig({
     // The Gears server answers both: its API, and the environments' apps it forwards to.
     proxy: {
       '/api': 'http://localhost:5180',
-      '/apps': 'http://localhost:5180'
+      '/apps': 'http://localhost:5180',
+      // An environment's API for Api Keys: /{environment}/api/{interface}/{model}.
+      '^/[a-z][a-z0-9-]*/api/': 'http://localhost:5180',
+      // Published API documentation's downloads; the page itself, /docs/{environment}/{stub}, is the Studio's.
+      '^/docs/[^/]+/[^/]+/openapi\\.(json|yaml)$': 'http://localhost:5180'
     }
   }
 })

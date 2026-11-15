@@ -40,6 +40,12 @@ public sealed class EnvironmentService(
     /// <summary>How many environments a project can have.</summary>
     public const int MaxEnvironments = 5;
 
+    /// <summary>
+    /// Names an environment can't have, since its address would be one of Gears' own:
+    /// <c>/docs/…</c> (API documentation), <c>/apps/…</c> (apps) and <c>/api/…</c> (Gears' API).
+    /// </summary>
+    public static readonly IReadOnlySet<string> ReservedNames = new HashSet<string>(["docs", "apps", "api"], StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The result limit until an Owner changes it.</summary>
     public const int DefaultResultLimit = 2000;
 
@@ -93,6 +99,8 @@ public sealed class EnvironmentService(
         name = name.Trim();
         if (name.Length is 0 or > 40)
             throw new GearsException(GearsError.Validation, "Name the environment, in at most 40 characters.");
+        if (ReservedNames.Contains(EnvironmentSlug.FromName(name)))
+            throw new GearsException(GearsError.Validation, $"An environment can't be named {name}: its address would be one of Gears' own (/docs, /apps, /api).");
         lock (_gate)
         {
             var records = Records(project);

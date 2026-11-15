@@ -71,10 +71,21 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     checks the environment's commit out (Development runs the working copy), builds it, copies
     the API host's output to `data/hosts/{slug}/{environment}/{timestamp}`, and runs the copy on
     a free local port. Running a copy keeps later builds from being blocked by the app.
-  - Users reach it through the server at `/apps/{project}/{environment}/…`, signed in as
-    themselves (cookie or access token). Reads (GET, HEAD, OPTIONS) need Viewer, anything else
-    Editor. The app's builder routes (`api/{category}/builder`) are refused, since Gears manages
-    the database.
+  - Users reach it through the server at `/apps/{environment}/{stub}/…` (the stub names the app;
+    the old `/apps/{project id}/{environment}/…` redirects), signed in as themselves. Reads (GET,
+    HEAD, OPTIONS) need Viewer, anything else Editor. The app's builder routes
+    (`api/{interface}/builder`) are refused, since Gears manages the database.
+  - Api Keys use the short address `/{environment}/api/{interface}/{model}`: a key belongs to one
+    project and one environment, so the address needn't name the project, and the interface names
+    the data source in it (the project's own, named after the project, or an External Data
+    Source's). It takes only Api Keys; a key for another environment is refused. The long address
+    takes keys too. Gears' own `/api/…`, `/apps/…` and `/docs/…` win over it, so no environment
+    may be named `api`, `apps` or `docs`.
+  - **API documentation:** Gears keeps each environment's OpenAPI document for what its Api Keys
+    may do, built as the environment moves to a commit. Members read it in the Studio. When a
+    Builder publishes it (a switch kept in `.gears/api.json`, so it follows promotions), anyone
+    can download it at `/docs/{environment}/{stub}/openapi.json` (or `.yaml`). See
+    `resources/Api-Documentation-Plan.md`.
   - The proxy adds a per-start host key, and `GearsHost.cs` (a hosting startup, so `Program.cs`
     needn't call it) refuses requests without it. It also signs in the user the proxy names
     (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work. Responses can't set

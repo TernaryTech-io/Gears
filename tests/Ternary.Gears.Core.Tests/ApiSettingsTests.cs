@@ -94,6 +94,35 @@ public class ApiSettingsTests
     }
 
     [Fact]
+    public void Published_documentation_is_kept_through_endpoint_saves()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ternary-gears-api-settings", Guid.NewGuid().ToString("N"));
+        try
+        {
+            // Published with every model at its defaults: the file stays, for the switch.
+            ApiSettings.Write(root, new ApiSettingsFile { Documentation = new() { Enabled = true } });
+            Assert.Contains("\"enabled\": true", File.ReadAllText(Path.Combine(root, ApiSettings.Path)));
+            Assert.True(ApiSettings.Read(root).DocumentationEnabled);
+
+            // Saving the endpoints keeps it.
+            var saved = ApiSettings.Apply(Shop(), ApiSettings.Read(root), [new("Product", true, true, true, true, false)]);
+            Assert.True(saved.DocumentationEnabled);
+
+            // Turned off, it isn't written: the file has only the models, then nothing.
+            saved.Documentation = new() { Enabled = false };
+            ApiSettings.Write(root, saved);
+            Assert.DoesNotContain("documentation", File.ReadAllText(Path.Combine(root, ApiSettings.Path)));
+            ApiSettings.Write(root, new() { Documentation = new() { Enabled = false } });
+            Assert.False(File.Exists(Path.Combine(root, ApiSettings.Path)));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void A_change_is_described_for_the_commit()
     {
         var document = Shop();

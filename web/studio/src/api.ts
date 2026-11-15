@@ -540,7 +540,16 @@ export type ApiModelKind = 'Model' | 'Dataset' | 'External' | 'Database'
 /** A model as the API Builder lists it, with what service and user keys may do with it; `changed` when it isn't the default. */
 export interface ApiEndpoint { model: string; kind: ApiModelKind; source: string | null; include: boolean; create: boolean; read: boolean; update: boolean; delete: boolean; changed: boolean; writable?: boolean }
 export interface ApiEndpointSetting { model: string; include: boolean; create: boolean; read: boolean; update: boolean; delete: boolean }
-export interface ApiBuilderState { commit: string | null; endpoints: ApiEndpoint[] }
+/** `documentation`: whether the API documentation is published, once an environment has this commit. */
+export interface ApiBuilderState { commit: string | null; endpoints: ApiEndpoint[]; documentation: boolean }
+/**
+ * An environment's API documentation: its OpenAPI document (`spec`, null while the environment has no
+ * commit), whether anyone with `address` (`/docs/{environment}/{stub}`) reads it, and when it last changed.
+ */
+export interface ApiDocs {
+  published: boolean; address: string; commit: string | null; release: string | null
+  builtAt: string | null; reason: 'applied' | 'requested' | null; hash: string | null; spec: Record<string, unknown> | null
+}
 
 // ---- Converters (Schema › Converters): turn an incoming value into a property's type ----
 /** A text Converter's casing (Ternary.Data's CasingOption). */
@@ -1026,6 +1035,10 @@ export const api = {
   apiBuilder: (id: string) => request<ApiBuilderState>('GET', `/projects/${id}/api-builder`),
   /** Saves these models' API settings; the others keep theirs. */
   saveApiEndpoints: (id: string, endpoints: ApiEndpointSetting[]) => request<ApiBuilderState>('PUT', `/projects/${id}/api-builder/endpoints`, { endpoints }),
+  /** Publishes the API documentation, or stops publishing it (Builders): a commit to `.gears/api.json`. */
+  setApiDocumentation: (id: string, enabled: boolean) => request<ApiBuilderState>('PUT', `/projects/${id}/api-builder/documentation`, { enabled }),
+  /** An environment's API documentation, published or not (members). */
+  apiDocs: (id: string, environment: string) => request<ApiDocs>('GET', `/projects/${id}/environments/${environment}/api-docs`),
   /** The project's Converters, in order. */
   converters: (id: string) => request<ConvertersState>('GET', `/projects/${id}/converters`),
   /** Saves the Converters, in order (those left out are removed); 400 `invalid_converters` with `issues` when some have problems. */

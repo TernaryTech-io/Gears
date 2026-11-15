@@ -139,35 +139,65 @@ internal static class AppProxy
                 environment = HostingEndpoints.Kind(first);
                 projectId = (projects.FindByStub(second) ?? throw new GearsException(GearsError.NotFound, $"No app is named {second}.")).Id;
             }
-            var segments = (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
-            var read = Reads.Contains(context.Request.Method, StringComparer.OrdinalIgnoreCase) || IsQuery(context.Request.Method, segments);
-            var caller = Caller(context, projectId, environment, read, projects, keys, users);
+            await ForwardAsync(context, projectId, environment, (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries),
+                projects, hosts, keys, users, access, forwarder);
+        }).AllowAnonymous();
 
-            if (segments.Length >= 3 && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase) && segments[2].Equals("builder", StringComparison.OrdinalIgnoreCase))
-                throw new GearsException(GearsError.Forbidden, "Gears manages the database, so the app's builder routes aren't available.");
-
-            // Keys reach only the API, and only what the API Builder offers; the app's own pages reach everything.
-            // A file's models aren't in the app: Gears answers them, read only (and a database's, on a commit before their code).
-            var call = ApiCall.Of(context.Request.Method, segments);
-            if (caller.ByKey && call is null)
-                throw new GearsException(GearsError.NotFound, "Api Keys reach the app's API: api/{category}/{model}.");
-            if (call is not null && await access.CheckAsync(caller.Project, environment, segments[1], call, caller.ByKey, context.RequestAborted) is { } external)
-            {
-                await ExternalAsync(context, access, caller.Project, environment, external, segments);
-                return;
-            }
-
-            var target = hosts.Target(caller.Project, environment)
-                ?? throw new GearsException(GearsError.Unavailable, $"The {environment} app isn't running. A Builder can start it on the Environments page.");
-
-            context.Request.Path = "/" + string.Join('/', segments);
-            context.Request.PathBase = default;
-            var error = await forwarder.SendAsync(context, target.Address.ToString(), Client, ForwarderRequestConfig.Empty,
-                new Transformer(target, caller.Who, caller.Role));
-            if (error != ForwarderError.None && !context.Response.HasStarted)
-                throw new GearsException(GearsError.Unavailable, $"The {environment} app didn't answer.");
+        // The short address for Api Keys: /{environment}/api/{interface}/{model}. The key belongs to
+        // one project (and one environment), so it names the app; the interface names the data
+        // source in it: the project's own (named after the project), a category's, or an External
+        // Data Source's. Only Api Keys: the Studio's sign-in reaches the apps by their /apps/ address.
+        // (Gears' own /api/… and /apps/… are matched first: a fixed first segment wins.)
+        app.Map("/{environment:regex(^[a-z][a-z0-9-]{{0,39}}$)}/api/{**path}", async (string environment, string? path, HttpContext context,
+            ProjectService projects, AppHostManager hosts, ApiKeyService keys, UserService users, ApiAccess access, IHttpForwarder forwarder) =>
+        {
+            var header = context.Request.Headers.Authorization.ToString();
+            if (!header.StartsWith("Bearer " + ApiKeyService.Prefix, StringComparison.Ordinal))
+                throw new GearsException(GearsError.Unauthorized,
+                    $"Send an Api Key as Authorization: Bearer {ApiKeyService.Prefix}…. A Builder makes them in the API Builder, under Api Keys.");
+            var key = keys.Validate(header["Bearer ".Length..].Trim())
+                ?? throw new GearsException(GearsError.Unauthorized, "The Api Key is invalid or was revoked.");
+            await ForwardAsync(context, key.ProjectId, HostingEndpoints.Kind(environment), ["api", .. (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries)],
+                projects, hosts, keys, users, access, forwarder);
         }).AllowAnonymous();
         return app;
+    }
+
+    /// <summary>
+    /// Sends a call on to the environment's app, by whoever's calling (<see cref="Caller"/>): its
+    /// path's <paramref name="segments"/> from <c>api</c> on (or the app's own pages'). Keys reach
+    /// only the API, and only what the API Builder offers; an External Data Source's models are
+    /// answered here.
+    /// </summary>
+    private static async Task ForwardAsync(HttpContext context, Key projectId, EnvironmentSlug environment, string[] segments,
+        ProjectService projects, AppHostManager hosts, ApiKeyService keys, UserService users, ApiAccess access, IHttpForwarder forwarder)
+    {
+        var read = Reads.Contains(context.Request.Method, StringComparer.OrdinalIgnoreCase) || IsQuery(context.Request.Method, segments);
+        var caller = Caller(context, projectId, environment, read, projects, keys, users);
+
+        if (segments.Length >= 3 && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase) && segments[2].Equals("builder", StringComparison.OrdinalIgnoreCase))
+            throw new GearsException(GearsError.Forbidden, "Gears manages the database, so the app's builder routes aren't available.");
+
+        // Keys reach only the API, and only what the API Builder offers; the app's own pages reach everything.
+        // A file's models aren't in the app: Gears answers them, read only (and a database's, on a commit before their code).
+        var call = ApiCall.Of(context.Request.Method, segments);
+        if (caller.ByKey && call is null)
+            throw new GearsException(GearsError.NotFound, "Api Keys reach the app's API: /{environment}/api/{interface}/{model}.");
+        if (call is not null && await access.CheckAsync(caller.Project, environment, segments[1], call, caller.ByKey, context.RequestAborted) is { } external)
+        {
+            await ExternalAsync(context, access, caller.Project, environment, external, segments);
+            return;
+        }
+
+        var target = hosts.Target(caller.Project, environment)
+            ?? throw new GearsException(GearsError.Unavailable, $"The {environment} app isn't running. A Builder can start it on the Environments page.");
+
+        context.Request.Path = "/" + string.Join('/', segments);
+        context.Request.PathBase = default;
+        var error = await forwarder.SendAsync(context, target.Address.ToString(), Client, ForwarderRequestConfig.Empty,
+            new Transformer(target, caller.Who, caller.Role));
+        if (error != ForwarderError.None && !context.Response.HasStarted)
+            throw new GearsException(GearsError.Unavailable, $"The {environment} app didn't answer.");
     }
 
     /// <summary>Who's calling the app: the project, who the app is told it is, their role (or <c>Service</c>), and whether by an Api Key.</summary>

@@ -44,11 +44,31 @@ public sealed class ApiModelSettings
         => Include == other.Include && Create == other.Create && Read == other.Read && Update == other.Update && Delete == other.Delete;
 }
 
-/// <summary><c>.gears/api.json</c>: the models whose API settings aren't the defaults, by name.</summary>
+/// <summary>The API documentation's settings in <c>.gears/api.json</c>.</summary>
+public sealed class ApiDocumentationSettings
+{
+    /// <summary>
+    /// Whether the environment's API documentation is published: anyone with its address
+    /// (<c>/docs/{environment}/{stub}</c>) reads it, signed in or not. Members read it either way.
+    /// </summary>
+    public bool Enabled { get; set; }
+}
+
+/// <summary>
+/// <c>.gears/api.json</c>: the models whose API settings aren't the defaults, by name, and whether
+/// the API documentation is published.
+/// </summary>
 public sealed class ApiSettingsFile
 {
     /// <summary>The settings by model name.</summary>
     public SortedDictionary<string, ApiModelSettings> Models { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>The API documentation's settings; <see langword="null"/> while it isn't published.</summary>
+    public ApiDocumentationSettings? Documentation { get; set; }
+
+    /// <summary>Whether the API documentation is published.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool DocumentationEnabled => Documentation is { Enabled: true };
 }
 
 /// <summary>A model as the API Builder lists it: what it is, and what keys may do with it.</summary>
@@ -97,11 +117,13 @@ public static class ApiSettings
         return Parse(File.Exists(file) ? File.ReadAllText(file) : null);
     }
 
-    /// <summary>Writes the file to a working copy; with no models left, removes it.</summary>
+    /// <summary>Writes the file to a working copy; with nothing left in it (no models, the documentation not published), removes it.</summary>
     public static void Write(string root, ApiSettingsFile settings)
     {
         var file = System.IO.Path.Combine(root, Path);
-        if (settings.Models.Count == 0)
+        if (!settings.DocumentationEnabled)
+            settings.Documentation = null;
+        if (settings.Models.Count == 0 && settings.Documentation is null)
         {
             if (File.Exists(file))
                 File.Delete(file);
@@ -141,7 +163,7 @@ public static class ApiSettings
         var endpoints = Endpoints(document, new());
         var kinds = endpoints.ToDictionary(e => e.Model, e => e.Kind, StringComparer.Ordinal);
         var sources = endpoints.ToDictionary(e => e.Model, e => e.Source, StringComparer.Ordinal);
-        var next = new ApiSettingsFile();
+        var next = new ApiSettingsFile { Documentation = current.Documentation };
         foreach (var (name, saved) in current.Models)
             if (kinds.ContainsKey(name))
                 next.Models[name] = saved;

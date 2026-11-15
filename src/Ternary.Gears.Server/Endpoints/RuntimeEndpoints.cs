@@ -1,6 +1,7 @@
 using Ternary.Data;
 using Ternary.Data.Code;
 using Ternary.Data.Conversion.Extensions;
+using Ternary.Gears.ApiBuilder;
 using Ternary.Gears.Hosting;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Pages;
@@ -91,10 +92,8 @@ internal static class RuntimeEndpoints
         var models = document.Models.ToDictionary(m => m.Name);
         var options = datasets.ToDictionary(d => d.Name);
         return [.. from model in document.Models
-                   let recordInterface = model.Interface ?? document.Interface ?? "I"
                    let dataset = options.GetValueOrDefault(model.Name)
-                   select new RuntimeModel(model.Name,
-                       $"api/{recordInterface[1..].ToKebabCase()}/{model.Name.ToKebabCase()}",
+                   select new RuntimeModel(model.Name, ApiRoutes.Of(document, model),
                        dataset is null ? PageDataService.DisplayOf(model) : model.Properties.Any(p => p.Name == Datasets.DisplayProperty) ? Datasets.DisplayProperty : Datasets.ValueProperty,
                        model.Properties,
                        [.. model.Relations.Select(r => new RuntimeRelation(r.Name, r.Kind, r.Target, r.InverseProperty, ModelMapper.ForeignKeyOf(r),
@@ -121,9 +120,9 @@ internal static class RuntimeEndpoints
         foreach (var source in DatabaseCode.Databases(await workspace.ReadDataSourcesAtAsync(project, commit, token)).Where(s => s.Database!.ReadOnly == false))
         {
             // By its words, so an acronym stays one: ICRMDatabase is crm-database.
-            var category = ModelMapper.DisplayName(ExternalDataSources.InterfaceName(source.Name)[1..]).ToLowerInvariant().Replace(' ', '-');
+            var category = ApiRoutes.Segment(ExternalDataSources.InterfaceName(source.Name));
             foreach (var model in (source.Models ?? []).Where(m => !m.Missing && m.Name.Length > 0 && m.StoredName is not null))
-                found.Add(new RuntimeModel(model.Name, $"api/{category}/{model.Name.ToKebabCase()}", PageDataService.DisplayOf(model),
+                found.Add(new RuntimeModel(model.Name, $"api/{category}/{ApiRoutes.ModelSegment(model.Name)}", PageDataService.DisplayOf(model),
                     [.. model.Properties.Where(p => !p.Missing)], [], Keys: []));
         }
         return found;

@@ -22,11 +22,13 @@ import {
   type ProjectModel, type PropertyModel, type PropertyType, type RecordModel, type RelationModel, type TextFormat
 } from '../api'
 import { checkValue, typeLabel } from '../values'
-import { identifierProblem, toIdentifier, toKebabCase } from '../casing'
+import { identifierProblem, toIdentifier } from '../casing'
 import {
   applyKind, arrayTypes, dateTypes, defaultTextLength, fileAccepts, kindItems, kindOf, numberTypes, textFormats,
   type PropertyKind, type ValueKind
 } from '../propertyKinds'
+import { session } from '../session'
+import { apiAddress, apiBase, interfaceSegment } from '../apiAddress'
 import { draftModel, isDocumentProvider, projectDatabase, relationKindLabel, sourceColumns, sourceIcon, sourceInterface, sourceLabel } from '../dataSources'
 import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type Draft } from '../modelDraft'
 import BuildLog from './BuildLog.vue'
@@ -70,8 +72,14 @@ const inspectorMode = useLocalStorage<'docked' | 'slideover'>('gears.model-inspe
 const dirty = computed(() => JSON.stringify(doc.value) !== saved.value)
 const canEdit = computed(() => model.value?.canEdit === true && !(runId.value && !runDone.value))
 const record = computed<RecordModel | undefined>(() => sel.value.m === null ? undefined : doc.value.models[sel.value.m])
-/** Where the API serves the models: api/{project}/{model}, from the base interface (IOnlineShop → online-shop). */
-const apiRoute = computed(() => doc.value.interface ? `api/${toKebabCase(doc.value.interface.slice(1))}` : 'api')
+/**
+ * Where the selected environment's API serves the selected model (or, with none, the data source's
+ * models) to an Api Key: /{environment}/api/{interface}/{model} (apiAddress.ts).
+ */
+const apiInterface = computed(() => (selectedSource.value ? sourceInterface(selectedSource.value.name) : doc.value.interface))
+const apiExample = computed(() => !apiInterface.value ? null
+  : record.value ? apiAddress(session.environment, apiInterface.value, record.value.name)
+  : `${apiBase(session.environment)}/${interfaceSegment(apiInterface.value)}/{model}`)
 const property = computed<PropertyModel | undefined>(() => sel.value.member?.kind === 'property' ? record.value?.properties[sel.value.member.index] : undefined)
 const relation = computed<RelationModel | undefined>(() => sel.value.member?.kind === 'relation' ? record.value?.relations[sel.value.member.index] : undefined)
 /** The selected property or relation's line. */
@@ -825,7 +833,11 @@ const slideoverOpen = computed({
         Each property reads its column by position, so properties can be renamed freely.
       </p>
       <p v-else-if="doc.interface" class="px-3 pb-3 small text-secondary mb-0">
-        Every model implements <code>{{ doc.interface }}</code>; the API serves them at <code>{{ apiRoute }}/{model}</code>.
+        Every model implements <code>{{ doc.interface }}</code>.
+      </p>
+      <p v-if="apiExample" class="px-3 pb-3 small text-secondary mb-0">
+        With an Api Key, the API serves {{ record ? record.name : 'them' }} at <code class="text-break">{{ apiExample }}</code>
+        <TCopyButton v-if="record" :text="apiExample" size="xs" variant="ghost" icon-only label="Copy the address" class="ms-1" />
       </p>
     </template>
 

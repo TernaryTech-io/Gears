@@ -187,6 +187,9 @@ public sealed class ProjectService(
         var keys = db.Find<ApiKey>(q => q.ToList()).Where(k => k.ProjectId == project.Id).ToList();
         if (keys.Count > 0)
             db.Delete<ApiKey>(keys);
+        var specs = db.Find<GearsApiSpec>(q => q.ToList()).Where(k => k.ProjectId == project.Id).ToList();
+        if (specs.Count > 0)
+            db.Delete<GearsApiSpec>(specs);
         var settings = StubSettings().Where(s => s.ProjectId == project.Id).ToList();
         if (settings.Count > 0)
             db.Delete<GearsProjectSettings>(settings);

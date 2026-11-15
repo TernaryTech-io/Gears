@@ -71,6 +71,8 @@ public static class GearsServer
     public static WebApplication UseGearsServer(this WebApplication app)
     {
         app.Services.GetRequiredService<GearsDatabaseBuilder>().EnsureCreated();
+        // Made now, so it hears every environment move to a commit and builds its API documentation.
+        app.Services.GetRequiredService<Ternary.Gears.ApiDocs.ApiDocsService>();
 
         app.UseExceptionHandler(error => error.Run(ErrorHandling.WriteProblemAsync));
         app.UseStatusCodePages();
@@ -94,6 +96,7 @@ public static class GearsServer
         api.MapRuntimeEndpoints();
         api.MapAppBuilderEndpoints();
         api.MapApiBuilderEndpoints();
+        api.MapApiDocsEndpoints();
         api.MapConverterEndpoints();
         api.MapPageEndpoints();
         api.MapDataSourceEndpoints();
@@ -104,6 +107,9 @@ public static class GearsServer
 
         // The projects' apps, through the role-checking proxy.
         app.MapAppProxy();
+
+        // Published API documentation, for anyone.
+        app.MapPublicApiDocs();
 
         // Everything else is the Studio (a single-page app).
         app.MapFallbackToFile("index.html");

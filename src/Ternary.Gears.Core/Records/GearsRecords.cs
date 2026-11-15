@@ -476,6 +476,48 @@ public class ApiKey : RecordBase, IGearsRecord
     public DateTime? LastUsed { get; set; }
 }
 
+/// <summary>
+/// An environment's API documentation: the OpenAPI document Gears built for what its Api Keys may
+/// do at its commit (see Api-Documentation-Plan.md). One per environment, rebuilt when the
+/// environment moves to another commit; one whose JSON hasn't changed isn't written again.
+/// </summary>
+[DbTable("gears_api_specs")]
+public class GearsApiSpec : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The commit it describes.</summary>
+    public string Commit { get; set; } = string.Empty;
+
+    /// <summary>The environment's release then (<c>v12</c>), the document's version.</summary>
+    public string Release { get; set; } = string.Empty;
+
+    /// <summary>Whether <c>.gears/api.json</c> at <see cref="Commit"/> publishes it: anyone with its address reads it.</summary>
+    public bool Published { get; set; }
+
+    /// <summary>The OpenAPI 3.1 document, as JSON.</summary>
+    public string Json { get; set; } = string.Empty;
+
+    /// <summary>The SHA-256 hash of <see cref="Json"/>, hex: its ETag.</summary>
+    public string Hash { get; set; } = string.Empty;
+
+    /// <summary>
+    /// What it was built from (the commit, the release, the names it shows and the builder's
+    /// revision), to know when it's out of date without building it again.
+    /// </summary>
+    public string Source { get; set; } = string.Empty;
+
+    /// <summary>When it was built.</summary>
+    public DateTime BuiltAt { get; set; }
+
+    /// <summary>Why: <c>applied</c> (a save, an update or a promotion) or <c>requested</c> (missing or out of date when read).</summary>
+    public string Reason { get; set; } = string.Empty;
+}
+
 /// <summary>Where a saved query came from in the query page.</summary>
 public enum SavedQueryMode
 {

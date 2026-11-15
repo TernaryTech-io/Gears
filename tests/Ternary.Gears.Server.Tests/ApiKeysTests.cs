@@ -104,4 +104,38 @@ public class ApiKeysTests
         await owner.DeleteAsync($"/api/projects/{id}/members/{viewerId}");
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.SendAsync(Call(HttpMethod.Get, url, viewerKey))).StatusCode);
     }
+
+    [Fact]
+    public async Task The_short_address_takes_the_project_from_the_key()
+    {
+        using var app = new GearsApp(Edition.Enterprise);
+        var owner = await app.ActivateAsync();
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        await AddEnvironmentsAsync(owner, id, "Production");
+        var (_, service) = await MakeAsync(owner, id, "development", "Service", "Order sync");
+        var anonymous = app.CreateClient();
+        // /{environment}/api/{interface}/{model}: no project in it; the key is the project's.
+        var url = $"/development/{Products}";
+
+        // Let through to the project's app (which isn't running), reading and writing.
+        await Problem(await anonymous.SendAsync(Call(HttpMethod.Get, url, service)), 503, "unavailable");
+        await Problem(await anonymous.SendAsync(Call(HttpMethod.Post, url, service)), 503, "unavailable");
+        await Problem(await anonymous.SendAsync(Call(HttpMethod.Get, $"{url}/0123456789abcdef01234567", service)), 503, "unavailable");
+
+        // The key is for Development: Production's API refuses it.
+        await Problem(await anonymous.SendAsync(Call(HttpMethod.Get, $"/production/{Products}", service)), 403, "forbidden");
+        // Only Api Keys: none, an unknown one, and a CLI token are refused.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(url)).StatusCode);
+        await Problem(await anonymous.SendAsync(Call(HttpMethod.Get, url, "gak_not-a-key")), 401, "unauthorized");
+        var token = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/tokens", new { name = "cli" }, Json))).GetProperty("token").GetString()!;
+        await Problem(await anonymous.SendAsync(Call(HttpMethod.Get, url, token)), 401, "unauthorized");
+        // The app's builder routes stay closed.
+        await Problem(await anonymous.SendAsync(Call(HttpMethod.Get, "/development/api/online-shop/builder/tables", service)), 403, "forbidden");
+
+        // Gears' own API and the Studio's pages are unaffected.
+        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync("/api/projects")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.SendAsync(Call(HttpMethod.Get, "/api/projects", service))).StatusCode);
+        // The long address still works for keys too.
+        await Problem(await anonymous.SendAsync(Call(HttpMethod.Get, $"/apps/development/online-shop/{Products}", service)), 503, "unavailable");
+    }
 }
