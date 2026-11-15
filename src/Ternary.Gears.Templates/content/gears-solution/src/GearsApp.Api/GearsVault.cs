@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
-using GearsApp.Models;
+// Only ModelLibrary from the models: importing their namespace would let a model's name (Task, say) clash with a framework type.
+using ModelLibrary = GearsApp.Models.ModelLibrary;
 using Ternary.Data;
 using Ternary.Data.GearsProvider;
 

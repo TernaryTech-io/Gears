@@ -1,7 +1,8 @@
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
-using GearsApp.Models;
+// Only ModelLibrary from the models: importing their namespace would let a model's name (Task, say) clash with a framework type.
+using ModelLibrary = GearsApp.Models.ModelLibrary;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
