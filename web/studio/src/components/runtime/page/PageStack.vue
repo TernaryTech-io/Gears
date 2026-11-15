@@ -16,7 +16,7 @@ const shown = computed(() => props.list.filter(c => !runtime.hidden(c)))
 <template>
   <div :class="['rt-stack', { row }]" :style="stackStyle">
     <div v-for="component in shown" :key="component.id" :class="['rt-stack-item', { flush: runtime.prop(component, 'margin') === 'none' }]"
-      :style="{ width: stackWidth(component.layout?.w), '--rows': `${(component.layout?.h ?? 5) * runtime.catalog.rowHeight}px` }">
+      :style="{ width: stackWidth(component.layout?.w), '--rows': `calc(${component.layout?.h ?? 5} * var(--page-row))` }">
       <PageItem :component="component" />
     </div>
   </div>
@@ -24,7 +24,7 @@ const shown = computed(() => props.list.filter(c => !runtime.hidden(c)))
 
 <style scoped>
 .rt-stack { display: flex; min-height: 100%; }
-.rt-stack-item { flex: 0 1 auto; min-width: 0; padding: 4px; } /* size-ok: the canvas's gutter (phase 4) */
+.rt-stack-item { flex: 0 1 auto; min-width: 0; padding: var(--page-gutter); }
 .rt-stack-item.flush { padding: 0; }
 @media (max-width: 767.98px) {
   .rt-stack.row { flex-direction: column !important; }

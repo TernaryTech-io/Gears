@@ -1,3 +1,10 @@
+/* The page's grid (PageGrid, and the canvas's GridSurface), on the density's scale: its rows are
+   8 px when comfortable (6 compact, about 11 spacious), so a layout set in rows grows and shrinks
+   with the density, and the space around each component (half the gap between two) is the scale's
+   smallest step. A component's place is so many rows (its layout's h, the catalog's rowHeight when
+   comfortable). */
+[data-t-density] { --page-row: calc(0.5rem * var(--t-scale)); --page-gutter: var(--t-space-1); }
+
 /* Text and Button, in the builder and the app (see look.ts). Text has a little padding inside its
    place and sits in the middle of it, top-aligned when it's taller than its place. */
 .page-text { overflow-wrap: anywhere; display: flex; flex-direction: column; justify-content: safe center; padding: 0 var(--t-space-2); }

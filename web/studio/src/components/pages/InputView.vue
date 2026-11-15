@@ -76,7 +76,7 @@ const toolbars: Record<string, string> = {
 const toolbar = computed(() => toolbars[text('toolbar')] ?? toolbars.full!)
 const editorHeight = computed(() => {
   const rows = props.component.layout?.h ?? 36
-  const around = (props.prop('margin') === 'none' ? 0 : 8) + (showLabel.value ? 26 : 0) + (text('helpText') || props.error ? 22 : 0)
+  const around = (props.prop('margin') === 'none' ? 0 : props.rowHeight) + (showLabel.value ? 26 : 0) + (text('helpText') || props.error ? 22 : 0)
   return Math.max(120, rows * props.rowHeight - around)
 })
 // Each block (paragraph, heading, list item, row) on its own line.

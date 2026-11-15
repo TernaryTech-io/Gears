@@ -356,7 +356,7 @@ const where = computed(() => {
               <label for="place-row">Row<TInputNumber id="place-row" :model-value="component!.layout!.y + 1" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('y', v == null ? v : v - 1)" /></label>
               <label for="place-height">Height<TInputNumber id="place-height" :model-value="component!.layout!.h" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('h', v)" /></label>
             </div>
-            <div class="small text-secondary">Columns of 12, rows of {{ builder.catalog.rowHeight }} px.</div>
+            <div class="small text-secondary">Columns of 12; rows of {{ builder.catalog.rowHeight }} px at comfortable density, smaller or larger with the theme's density, and taller where the content needs it.</div>
           </template>
         </div>
       </section>
@@ -367,7 +367,7 @@ const where = computed(() => {
           <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout?.w ?? 12" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setSize('w', v)" /></label>
           <label for="place-height">Height<TInputNumber id="place-height" :model-value="component!.layout?.h ?? builder.types.get(component!.type)?.height ?? 5" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setSize('h', v)" /></label>
         </div>
-        <div class="small text-secondary">In a stack: columns of 12 wide, rows of {{ builder.catalog.rowHeight }} px high.</div>
+        <div class="small text-secondary">In a stack: columns of 12 wide, rows high (rows of {{ builder.catalog.rowHeight }} px at comfortable density).</div>
       </section>
 
       <section v-if="onGrid && !sections.some(s => s.section === 'Spacing')" class="inspector-section">

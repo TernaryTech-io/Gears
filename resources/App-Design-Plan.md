@@ -201,7 +201,7 @@ runtime.
   - Buttons at comfortable and spacious, sliders, radio groups, list boxes and checkbox trees
     already don't fit their default rows.
 
-**Phase 3: built (2026-11-14), waiting for review.** It also did most of phase 4: on the canvas
+**Phase 3: done (2026-11-14).** It also did most of phase 4: on the canvas
 too, a component's rows are a least height and grow with its content.
 - **Contracts:** each type in the catalog has a `sizing` (`ComponentCatalog.SizingOf`):
   - **Hug:** text, inputs, buttons, links, stat and trend cards.
@@ -235,6 +235,21 @@ too, a component's rows are a least height and grow with its content.
     scale.
   - A folded collapsible container keeps its rows on the canvas; in the app, the rows below move
     up.
+
+**Phase 4: built (2026-11-14), waiting for review.**
+- **Rows and gutter on the density's scale:** `--page-row` (in `pages/look.css`) is 8 px when
+  comfortable, 6 compact and about 11 spacious. `--page-gutter`, the space around each
+  component, is the scale's smallest step: 3, 4 and about 5 px.
+  - The app's grid and stacks, a component's place (`PageItem`), and the canvas's grid, items and
+    dragging all read them.
+  - A layout set in rows grows and shrinks with the density, and comfortable is as before, to the
+    pixel.
+  - The catalog's `rowHeight` (8) is the comfortable row.
+- **The spacing check:** no fixed spacing remains in what the app draws, the canvas's gutter
+  included.
+- **Not done:** a collapsible container that starts folded keeps its rows on the canvas, while in
+  the app the rows below move up. Moving them on the canvas would put components somewhere other
+  than where they're stored while they're being dragged.
 
 1. **Tokens and a harness.** Define the token scale and remap Tabler's variables to it (the
    quick win). Build the kitchen-sink page and the visual-regression tests at 3 densities ×

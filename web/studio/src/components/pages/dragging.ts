@@ -36,13 +36,13 @@ export function useDragging(builder: Builder) {
 
   /**
    * The row of a grid surface at a point on screen, with how far into it (2.5: halfway down the
-   * third). Rows are 8 px but grow with what's in them, so it goes by the rows as drawn; past the
-   * last, by 8 px rows.
+   * third). Rows are the density's (--page-row) but grow with what's in them, so it goes by the
+   * rows as drawn; past the last, by rows of the smallest (an empty row's) size.
    */
   function rowAt(surface: HTMLElement, clientY: number) {
     const { rect, scale } = metrics(surface)
-    const base = builder.catalog.rowHeight
     const tracks = getComputedStyle(surface).gridTemplateRows.split(' ').map(parseFloat).filter(n => Number.isFinite(n) && n > 0)
+    const base = tracks.length ? Math.min(...tracks) : builder.catalog.rowHeight
     let y = (clientY - rect.top) / scale
     if (y < 0) return y / base
     for (let i = 0; i < tracks.length; i++) {

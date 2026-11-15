@@ -147,6 +147,8 @@ test.describe('editing on the canvas', () => {
 
 for (const density of ['compact', 'comfortable', 'spacious']) {
   test(`${density}: the canvas looks as it did`, async ({ page }) => {
+    // A canvas some 11,000 px tall takes a while to picture twice over.
+    test.setTimeout(240_000)
     await open(page, true, density)
     await expect(page).toHaveScreenshot(`canvas-${density}.png`)
   })

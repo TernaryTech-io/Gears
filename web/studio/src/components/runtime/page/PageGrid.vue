@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // A 12-column grid in the app: the page's canvas, a split panel's or a container's body. Each
-// component takes its columns and rows (8 px each); a row grows when what's in it needs more room
+// component takes its columns and rows (the density's row, --page-row: 8 px when comfortable); a row grows when what's in it needs more room
 // (a long text), pushing the rows below down. A hidden component, or a folded collapsible
 // container, gives back the rows it doesn't use: what was below it moves up, keeping its gap to
 // what's above it (and staying put if something else above holds it there). On a phone,
@@ -13,7 +13,6 @@ import PageItem from './PageItem.vue'
 const props = defineProps<{ list: PageComponent[] }>()
 const runtime = usePageRuntime()
 const columns = runtime.catalog.columns
-const row = runtime.catalog.rowHeight
 /** The rows a folded collapsible container keeps: its header. */
 const foldedRows = 7
 
@@ -38,11 +37,11 @@ const placed = computed(() => {
 })
 
 const place = (l: GridLayout, original: GridLayout) =>
-  ({ '--x': l.x + 1, '--w': l.w, '--y': l.y + 1, '--h': Math.max(1, l.h), '--order': original.y * columns + original.x, '--rows': `${l.h * row}px` })
+  ({ '--x': l.x + 1, '--w': l.w, '--y': l.y + 1, '--h': Math.max(1, l.h), '--order': original.y * columns + original.x, '--rows': `calc(${l.h} * var(--page-row))` })
 </script>
 
 <template>
-  <div class="rt-grid" :style="{ '--columns': columns, '--row': `${row}px` }">
+  <div class="rt-grid" :style="{ '--columns': columns }">
     <div v-for="{ component, layout } in placed" :key="component.id" :class="['rt-cell', { flush: runtime.prop(component, 'margin') === 'none' }]" :data-component-id="component.id"
       :style="place(layout, component.layout!)">
       <PageItem :component="component" />
@@ -51,8 +50,9 @@ const place = (l: GridLayout, original: GridLayout) =>
 </template>
 
 <style scoped>
-.rt-grid { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); grid-auto-rows: minmax(var(--row), auto); margin: -4px; } /* size-ok: the canvas's gutter (phase 4) */
-.rt-cell { grid-column: var(--x) / span var(--w); grid-row: var(--y) / span var(--h); padding: 4px; min-width: 0; } /* size-ok: the canvas's gutter (phase 4) */
+/* The density's rows, and the space around each component (its cell's padding), the grid reaching past its edges by as much. */
+.rt-grid { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); grid-auto-rows: minmax(var(--page-row), auto); margin: calc(-1 * var(--page-gutter)); }
+.rt-cell { grid-column: var(--x) / span var(--w); grid-row: var(--y) / span var(--h); padding: var(--page-gutter); min-width: 0; }
 .rt-cell.flush { padding: 0; }
 @media (max-width: 767.98px) {
   .rt-grid { display: flex; flex-direction: column; }

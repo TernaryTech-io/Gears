@@ -58,7 +58,8 @@ function press(event: PointerEvent) {
 <style scoped>
 /* The outline is drawn at the edge of the component's place, a few pixels outside the component
    itself (each place has 4 px of padding), so it never sits on the text or the button. */
-.builder-item { position: relative; touch-action: none; user-select: none; cursor: grab; padding: 4px; }
+/* The app cell's gutter around it (--page-gutter, the density's). */
+.builder-item { position: relative; touch-action: none; user-select: none; cursor: grab; padding: var(--page-gutter); }
 .builder-item.in-grid { min-width: 0; }
 .builder-item.in-stack { flex: 0 1 auto; min-width: 0; }
 .builder-item.flush, .builder-item.in-panel { padding: 0; }

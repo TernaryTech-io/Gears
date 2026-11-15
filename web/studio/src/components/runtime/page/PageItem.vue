@@ -86,7 +86,16 @@ watch(grid, view => runtime.registerChart(props.component, view ? { refresh: () 
 const pdf = ref<InstanceType<typeof PdfView> | null>(null)
 watch(pdf, view => runtime.registerChart(props.component, view ? { setPage: n => view.setPage(n), download: () => view.download() } : null))
 
-const height = computed(() => `${(props.component.layout?.h ?? runtime.types.get(props.component.type)?.height ?? 5) * runtime.catalog.rowHeight - (prop('margin') === 'none' ? 0 : 8)}px`)
+// Its place's height: its rows (the density's, --page-row), less the space around it (none with Margin None).
+const rows = computed(() => props.component.layout?.h ?? runtime.types.get(props.component.type)?.height ?? 5)
+const height = computed(() => (prop('margin') === 'none' ? `calc(${rows.value} * var(--page-row))` : `calc(${rows.value} * var(--page-row) - 2 * var(--page-gutter))`))
+// A row's pixels at the density here (for the rich text editor, which takes a height in pixels).
+const rowPixels = ref(runtime.catalog.rowHeight)
+watch(input, element => {
+  if (!element) return
+  const scale = parseFloat(getComputedStyle(element).getPropertyValue('--t-scale')) || 1
+  rowPixels.value = runtime.catalog.rowHeight * scale
+})
 // Its sizing (the catalog's): its place is the height of a Fixed one (and of a container whose
 // Height is Fixed), and the least height of the others, which grow with their content. In a
 // panel's stack, a Hug one takes just its content's height.
@@ -126,7 +135,7 @@ const box = computed(() => (fixed.value ? { height: height.value } : props.stack
 
   <div v-else-if="isInput" ref="input" :style="fills ? box : undefined" @focusin="runtime.fire(component, 'focus')" @focusout="left"
     @keydown.enter="component.type === 'textInput' && runtime.fire(component, 'submit')">
-    <InputView :preview="preview" v-model="inputValue" :component="component" :prop="prop" :error="runtime.problem(component)" :row-height="runtime.catalog.rowHeight" :files="runtime.files"
+    <InputView :preview="preview" v-model="inputValue" :component="component" :prop="prop" :error="runtime.problem(component)" :row-height="rowPixels" :files="runtime.files"
       @focus="runtime.fire(component, 'focus')" @blur="left" />
   </div>
 

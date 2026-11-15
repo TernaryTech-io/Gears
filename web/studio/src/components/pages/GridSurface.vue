@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// A 12-column grid of 8 px rows in the builder: the page's canvas, a split panel's or a
-// container's body. It's the app's grid (PageGrid): each component takes its columns and rows, and
+// A 12-column grid in the builder: the page's canvas, a split panel's or a container's body. It's
+// the app's grid (PageGrid), its rows and gutter the density's (--page-row, --page-gutter): each component takes its columns and rows, and
 // a row grows when what's in it needs more room (a component that hugs its content or holds
 // others), pushing the rows below down. While something is dragged over it, the place it would
 // land shows, and the components it would push down move out of the way. Dragging maps the
@@ -51,7 +51,7 @@ const place = (layout: GridLayout) => ({ gridColumn: `${layout.x + 1} / span ${l
   <!-- The grid in a plain box, which takes the drops: it fills the container's body (or the page's
        sheet), below the grid's rows too. A grid that's itself stretched (a flex item) would size its
        rows apart from the app's. -->
-  <div :class="['grid-frame', { fill, grow, targeted }]" :style="{ '--row': `${catalog.rowHeight}px` }"
+  <div :class="['grid-frame', { fill, grow, targeted }]"
     data-surface-layout="Grid" :data-surface-owner="owner" :data-surface-slot="slotName" :data-surface-fit="fits ? 'true' : undefined">
     <div class="grid-surface" :style="{ '--columns': catalog.columns, '--rows': rows }">
       <BuilderItem v-for="component in list" :key="component.id" :component="component" layout="Grid" :style="place(layoutOf(component))" />
@@ -64,13 +64,14 @@ const place = (layout: GridLayout) => ({ gridColumn: `${layout.x + 1} / span ${l
 </template>
 
 <style scoped>
-/* The app's grid (PageGrid): 12 columns, rows of at least 8 px that grow with their content, and
-   4 px around each component (its cell's padding), the grid reaching past its edges by as much. */
+/* The app's grid (PageGrid): 12 columns, rows of at least the density's row that grow with their
+   content, and the gutter around each component (its cell's padding), the grid reaching past its
+   edges by as much. */
 .grid-surface {
-  position: relative; display: grid; margin: -4px; /* size-ok: the canvas's gutter (phase 4) */
+  position: relative; display: grid; margin: calc(-1 * var(--page-gutter));
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
-  grid-template-rows: repeat(var(--rows), minmax(var(--row), auto));
-  grid-auto-rows: minmax(var(--row), auto);
+  grid-template-rows: repeat(var(--rows), minmax(var(--page-row), auto));
+  grid-auto-rows: minmax(var(--page-row), auto);
 }
 /* A container's (fill) or the page's (grow): its box fills the body or the sheet, and the grid
    fills its box, so the space below its components is still a place to drop; its rows at the top. */
@@ -78,20 +79,20 @@ const place = (layout: GridLayout) => ({ gridColumn: `${layout.x + 1} / span ${l
   position: relative; display: flow-root;
   /* Faint column guides and row dots over the whole place, stronger while something is dragged here. */
   background-image: radial-gradient(circle, color-mix(in srgb, var(--tblr-border-color) 90%, transparent) 1px, transparent 1.2px);
-  background-size: calc((100% + 8px) / 12) calc(var(--row) * 2); /* size-ok: the grid's gutter */
-  background-position: -4px 0; /* size-ok: the grid's gutter */
+  background-size: calc((100% + 2 * var(--page-gutter)) / 12) calc(var(--page-row) * 2);
+  background-position: calc(-1 * var(--page-gutter)) 0;
 }
 .grid-frame.fill, .grid-frame.grow { flex: 1 1 auto; }
-.grid-frame.fill > .grid-surface, .grid-frame.grow > .grid-surface { min-height: calc(100% + 8px); } /* size-ok: the gutter it reaches past its box by */
+.grid-frame.fill > .grid-surface, .grid-frame.grow > .grid-surface { min-height: calc(100% + 2 * var(--page-gutter)); }
 .grid-surface { align-content: start; }
 .grid-frame.targeted { background-color: color-mix(in srgb, var(--tblr-primary) 4%, transparent); outline: 1px dashed color-mix(in srgb, var(--tblr-primary) 50%, transparent); outline-offset: -1px; }
-.grid-ghost { position: relative; z-index: 3; padding: 4px; pointer-events: none; } /* size-ok: the canvas's gutter (phase 4) */
+.grid-ghost { position: relative; z-index: 3; padding: var(--page-gutter); pointer-events: none; }
 .grid-ghost::before {
   content: ''; display: block; height: 100%; border-radius: var(--tblr-border-radius);
   background: color-mix(in srgb, var(--tblr-primary) 14%, transparent); border: 1px dashed var(--tblr-primary);
 }
 .grid-empty {
-  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; min-height: calc(var(--row) * 6);
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; min-height: calc(var(--page-row) * 6);
   color: var(--tblr-secondary); font-size: 0.8125rem;
 }
 </style>

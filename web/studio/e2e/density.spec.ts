@@ -104,8 +104,8 @@ test('no component scrolls or cuts off its content', async ({ page }) => {
         const name = cell.querySelector('[class]')?.className.split(' ')[0] ?? '?'
         for (const e of [cell, ...cell.querySelectorAll<HTMLElement>('*')]) {
           const s = getComputedStyle(e)
-          // Tables and lists of a fixed height scroll their rows on purpose; hidden labels are 1 px.
-          if (!/(auto|scroll|hidden|clip)/.test(s.overflowY) || e.matches('.page-table-body, .rt-list-body, .visually-hidden')
+          // Tables and lists of a fixed height, and a list box's options, scroll on purpose; hidden labels are 1 px.
+          if (!/(auto|scroll|hidden|clip)/.test(s.overflowY) || e.matches('.page-table-body, .rt-list-body, .t-list-box-list, .visually-hidden')
             || e.closest('iframe, .monaco-editor, canvas, .page-pdf')) continue
           if (e.scrollHeight > e.clientHeight + 1) {
             out.push(`${d}: ${name} (${e.className.split(' ').slice(0, 2).join(' ')}: ${e.scrollHeight} > ${e.clientHeight})`)
