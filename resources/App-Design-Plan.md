@@ -236,7 +236,7 @@ too, a component's rows are a least height and grow with its content.
   - A folded collapsible container keeps its rows on the canvas; in the app, the rows below move
     up.
 
-**Phase 4: built (2026-11-14), waiting for review.**
+**Phase 4: done (2026-11-14).**
 - **Rows and gutter on the density's scale:** `--page-row` (in `pages/look.css`) is 8 px when
   comfortable, 6 compact and about 11 spacious. `--page-gutter`, the space around each
   component, is the scale's smallest step: 3, 4 and about 5 px.
@@ -250,6 +250,60 @@ too, a component's rows are a least height and grow with its content.
 - **Not done:** a collapsible container that starts folded keeps its rows on the canvas, while in
   the app the rows below move up. Moving them on the canvas would put components somewhere other
   than where they're stored while they're being dragged.
+
+**Phase 5: built (2026-11-14).** Layout C: rows and columns.
+- **The page is a stack:** components one under another. So are a split panel's body and a
+  module. The new **Columns** component puts components side by side: its columns, each a stack,
+  each with its width on a desktop, a tablet and a phone.
+  - Widths are twelfths, `auto` (its content) or `fill` (the rest).
+  - A tablet takes the desktop's width unless set; a phone takes the full width unless set.
+  - The inspector edits them, with ready-made sets (halves, thirds, quarters, 8+4, 3+9, …).
+- **Containers keep their choice:** a grid (free placement, which is layout D's free-form panel)
+  or a stack. On a phone a grid's components go one under another.
+- **Devices by the page's width:** breakpoints are container queries on the page (`page`):
+  - a phone is below 768 px, a tablet 768 to 1199, a desktop 1200 and up;
+  - so the canvas's device switch (desktop, tablet, phone) shows the page as each device will,
+    without changing the window;
+  - Tabler's 16 px field text on a phone follows the page's width too.
+  - On a phone every stacked component takes the whole width.
+- **Density preview:** the canvas's toolbar previews a density without changing the theme.
+- **Page format 3** (`PageRules.Restack`): pages, split panels and modules laid out on grids are
+  converted as they're read and saved.
+  - Components whose rows overlap form a band.
+  - A band of one stays, at its width.
+  - A band of several becomes Columns: those sharing columns go in the same column, one under
+    another, and a gap between becomes an empty column.
+  - Empty rows between bands are gone.
+- **Fixed on the way:** the app's page shrank to 192 px on a phone once it measured its width
+  (a query container takes none from its content); it now takes the full width.
+- **Tests:**
+  - `PageColumnsTests` covers the columns' check and the conversion.
+  - The kitchen sink is now a stack of Columns.
+  - The canvas matches the app, to the pixel, at each density on a desktop, and on a tablet and
+    a phone.
+  - Dragging into another column is tested, and nothing scrolls sideways at any width.
+
+**Phase 6: built (2026-11-15), waiting for review.** Every component in the kitchen sink was
+measured at each density: its fields, buttons, groups, tabs, pagers and containers' headers and
+footers. Inputs, buttons and containers already followed the scale. Fixed:
+- **Pagers** (tables, List and Grid views) were 30 px at every density. Now each button is
+  square, as high as a control of its size: 28, 32 and 36 px, like the small buttons beside it.
+- **The segmented control** was 36 px at every density. It's now as high as a field (32, 40 and
+  46 px), so they line up.
+- **Tabs** (a tabbed container's) were 38 px at every density. Their padding is now on the scale.
+- **The Link component** used the class `page-link`, which is Tabler's pager button, and took its
+  padding and border. It's now `page-link-view`.
+- **Left as they are:**
+  - Charts: their spacing is sized around their labels and legend, which are text and don't
+    change with density. Their height does change, with the row unit.
+  - A step's marker (24 px): it holds a number, which is text.
+  - An advanced table's heading row is taller than a plain table's: it holds the column filter
+    buttons.
+- **Tests:** the density checks now cover the button group, the segmented control, tabs and
+  pager buttons. The segmented control must be as high as a field, and a pager button as high as
+  a small button.
+- Gears UI 0.8.0 carries the pager, tab and segmented control rules; the Studio needs it
+  published.
 
 1. **Tokens and a harness.** Define the token scale and remap Tabler's variables to it (the
    quick win). Build the kitchen-sink page and the visual-regression tests at 3 densities ×

@@ -1,28 +1,35 @@
 import { expect, test, type Page } from '@playwright/test'
 
-// The Page Builder's canvas (App-Design-Plan.md, phase 2): it draws the page with the app's own
-// components, so each component takes the same place as in the app, and editing still works on it.
+// The Page Builder's canvas (App-Design-Plan.md, phases 2 to 5): it draws the page with the app's
+// own components, in its stacks and columns, so each component takes the same place as in the app
+// (on a desktop, a tablet and a phone), and editing still works on it.
 
-async function open(page: Page, builder: boolean, density = 'comfortable', width = 1440) {
+type Device = 'desktop' | 'tablet' | 'phone'
+
+async function open(page: Page, builder: boolean, density = 'comfortable', width = 1440, device: Device = 'desktop') {
   await page.setViewportSize({ width, height: builder ? 9000 : 900 })
-  await page.goto(`/kitchen-sink?density=${density}${builder ? '&builder=1' : ''}`)
+  await page.goto(`/kitchen-sink?density=${density}${builder ? `&builder=1&device=${device}` : ''}`)
   await page.waitForLoadState('networkidle')
-  await page.locator(builder ? '.page-sheet .builder-item' : '.rt-main .rt-cell').first().waitFor()
+  await page.locator(builder ? '.page-sheet .builder-item' : '.rt-main .rt-stack-item').first().waitFor()
   await page.waitForTimeout(1000)
   // The canvas scrolls inside its frame: a window as tall as the whole page shows it all.
   if (builder) {
     const tall = await page.evaluate(() => document.querySelector('.canvas-zoom')!.scrollHeight)
     // Drawn again at that size: a table draws the rows it can see.
-    await page.setViewportSize({ width: 1440, height: Math.ceil(tall) + 400 })
+    await page.setViewportSize({ width, height: Math.ceil(tall) + 400 })
     await page.reload()
     await page.waitForLoadState('networkidle')
     await page.waitForTimeout(1000)
   }
 }
 
+/** The page's stack: the app's, or the canvas's. */
+const rootOf = (builder: boolean) => (builder ? '.page-sheet > .stack-surface' : '.rt-main > .rt-stack')
+
 /**
- * Each of the page's own components: its place as a share of the grid's width, and its height in
- * px, once they've stopped changing (a slider's plugin, a table's rows, arrive late).
+ * Each component on the page and in its Columns' columns: its place as a share of the page's
+ * width, and its height in px, once they've stopped changing (a slider's plugin, a table's rows,
+ * arrive late).
  */
 async function places(page: Page, builder: boolean) {
   let last = ''
@@ -35,46 +42,71 @@ async function places(page: Page, builder: boolean) {
   return JSON.parse(last) as Awaited<ReturnType<typeof measure>>
 }
 async function measure(page: Page, builder: boolean) {
-  return page.evaluate(builder => {
-    const grid = document.querySelector<HTMLElement>(builder ? '.page-sheet > .grid-frame > .grid-surface' : '.rt-main > .rt-grid')!
-    const g = grid.getBoundingClientRect()
-    const cells = [...grid.querySelectorAll<HTMLElement>(builder ? ':scope > .builder-item' : ':scope > .rt-cell')]
-    return Object.fromEntries(cells.map(c => {
+  return page.evaluate(([builder, root]) => {
+    const stack = document.querySelector<HTMLElement>(root as string)!
+    const g = stack.getBoundingClientRect()
+    const items = [...stack.querySelectorAll<HTMLElement>(builder
+      ? ':scope > .builder-item, .rt-column > .stack-surface > .builder-item'
+      : ':scope > .rt-stack-item, .rt-column > .rt-stack > .rt-stack-item')]
+    return Object.fromEntries(items.map(c => {
       const r = c.getBoundingClientRect()
-      return [c.dataset.componentId!, { x: (r.left - g.left) / g.width, w: r.width / g.width, h: Math.round(r.height) }]
+      return [c.dataset.componentId!, { x: (r.left - g.left) / g.width, y: Math.round(r.top - g.top), w: r.width / g.width, h: Math.round(r.height), inColumn: !!c.closest('.rt-column') }]
     }))
-  }, builder)
+  }, [builder, rootOf(builder)] as const)
 }
 
-const gridWidth = (page: Page, builder: boolean) =>
-  page.evaluate(builder => document.querySelector<HTMLElement>(builder ? '.page-sheet > .grid-frame > .grid-surface' : '.rt-main > .rt-grid')!.getBoundingClientRect().width, builder)
+const pageWidth = (page: Page, builder: boolean) =>
+  page.evaluate(root => document.querySelector<HTMLElement>(root)!.getBoundingClientRect().width, rootOf(builder))
 
 /**
- * Each component's place in the app and on the canvas, with the app's window made as wide as
- * gives its grid the canvas's width (text wraps the same, so heights can be held side by side).
+ * Each component's place in the app and on the canvas (at a device's width), with the app's
+ * window made as wide as gives its page the canvas's width (text wraps the same, so heights can
+ * be held side by side). The window's width is found in two goes: the app's frame changes with it
+ * (its menu folds away on a phone).
  */
-async function both(page: Page, density: string) {
-  await open(page, true, density)
+async function both(page: Page, density: string, device: Device = 'desktop') {
+  await open(page, true, density, 1440, device)
   const canvas = await places(page, true)
-  const wanted = await gridWidth(page, true)
-  await open(page, false, density)
-  const width = Math.round(1440 + wanted - await gridWidth(page, false))
-  await open(page, false, density, width)
+  const wanted = await pageWidth(page, true)
+  let width = 1440
+  for (let i = 0; i < 6; i++) {
+    await open(page, false, density, width)
+    const off = wanted - await pageWidth(page, false)
+    if (Math.abs(off) < 1) break
+    width = Math.round(width + off)
+  }
   const app = await places(page, false)
   expect(Object.keys(canvas).sort()).toEqual(Object.keys(app).sort())
   return Object.entries(app).map(([id, a]) => ({ id, a, c: canvas[id]! }))
 }
 
+const differences = (found: Awaited<ReturnType<typeof both>>) => found.flatMap(({ id, a, c }) => [
+  ...(Math.abs(a.x - c.x) > 0.005 || Math.abs(a.w - c.w) > 0.005
+    ? [`${id}: across ${a.x.toFixed(3)}+${a.w.toFixed(3)} in the app, ${c.x.toFixed(3)}+${c.w.toFixed(3)} on the canvas`] : []),
+  ...(Math.abs(a.y - c.y) > 2 ? [`${id}: ${a.y} px down in the app, ${c.y} on the canvas`] : []),
+  ...(Math.abs(a.h - c.h) > 1 ? [`${id}: ${a.h} px high in the app, ${c.h} on the canvas`] : [])
+])
+
 for (const density of ['compact', 'comfortable', 'spacious']) {
-  // Its columns, and its height: the canvas's grid is the app's, its rows growing with what's in
-  // them (phase 3), so they match to the pixel.
+  // Its place and height: the canvas draws the app's components in the app's stacks and columns,
+  // so they match to the pixel.
   test(`${density}: each component takes the same place on the canvas as in the app`, async ({ page }) => {
-    const differ = (await both(page, density)).flatMap(({ id, a, c }) => [
-      ...(Math.abs(a.x - c.x) > 0.005 || Math.abs(a.w - c.w) > 0.005
-        ? [`${id}: across ${a.x.toFixed(3)}+${a.w.toFixed(3)} in the app, ${c.x.toFixed(3)}+${c.w.toFixed(3)} on the canvas`] : []),
-      ...(Math.abs(a.h - c.h) > 1 ? [`${id}: ${a.h} px high in the app, ${c.h} on the canvas`] : [])
-    ])
+    const differ = differences(await both(page, density))
     expect(differ, differ.join('; ')).toEqual([])
+  })
+}
+
+// On a tablet and a phone, the Columns take those devices' widths, on the canvas (its device
+// switch) as in the app (a window that wide).
+for (const device of ['tablet', 'phone'] as const) {
+  test(`on a ${device}, each component takes the same place on the canvas as in the app`, async ({ page }) => {
+    const found = await both(page, 'comfortable', device)
+    const differ = differences(found)
+    expect(differ, differ.join('; ')).toEqual([])
+    // On a phone each column is the full width; on a tablet the narrow ones are two to a row. (One
+    // alone on the page keeps its own width.)
+    const widths = new Set(found.filter(f => f.a.inColumn).map(f => Math.round(f.a.w * 12)))
+    expect([...widths].sort((a, b) => a - b)).toEqual(device === 'phone' ? [12] : [6, 12])
   })
 }
 
@@ -82,7 +114,7 @@ test.describe('editing on the canvas', () => {
   test.beforeEach(async ({ page }) => open(page, true))
 
   test('a click selects a component, and one inside a container', async ({ page }) => {
-    const container = page.locator('.page-sheet > .grid-frame > .grid-surface > .builder-item').first()
+    const container = page.locator('.builder-item[data-component-id^="container"]')
     // What's inside takes no clicks; the click lands on the component's place.
     await container.click({ position: { x: 40, y: 20 } })
     await expect(container).toHaveClass(/selected/)
@@ -93,7 +125,7 @@ test.describe('editing on the canvas', () => {
   })
 
   test("a stepped container's steps choose the step being edited", async ({ page }) => {
-    const stepped = page.locator('.builder-item:has(.step-indicator)').first()
+    const stepped = page.locator('.builder-item[data-component-id^="steppedContainer"]')
     await expect(stepped.locator('.grid-surface .builder-item')).toHaveCount(3)
     await stepped.locator('.step-indicator li').nth(1).locator('button').click()
     // Step 2 is empty: its surface invites a drop.
@@ -104,7 +136,7 @@ test.describe('editing on the canvas', () => {
   })
 
   test("a collapsible container's header sets whether it starts folded", async ({ page }) => {
-    const collapsible = page.locator('.builder-item:has(.rt-toggle)').first()
+    const collapsible = page.locator('.builder-item[data-component-id^="collapsibleContainer"]')
     await expect(collapsible.locator('.grid-surface')).toHaveCount(1)
     await collapsible.locator('.rt-toggle').click()
     await expect(collapsible.locator('.grid-surface')).toHaveCount(0)
@@ -113,11 +145,12 @@ test.describe('editing on the canvas', () => {
   })
 
   test("a component dropped low in a container that fits its content goes in it, at the top", async ({ page }) => {
-    const stepped = page.locator('.builder-item:has(.step-indicator)').first()
+    const stepped = page.locator('.builder-item[data-component-id^="steppedContainer"]')
     // Step 2 is empty.
     await stepped.locator('.step-indicator li').nth(1).locator('button').click()
     const body = (await stepped.locator('.grid-frame').boundingBox())!
-    const item = page.locator('.page-sheet > .grid-frame > .grid-surface > .builder-item[data-component-id^="button"]').first()
+    // The page's own Button, in a column of its last Columns.
+    const item = page.locator('.rt-column > .stack-surface > .builder-item[data-component-id^="button"]').first()
     const id = await item.getAttribute('data-component-id')
     await item.scrollIntoViewIfNeeded()
     const from = (await item.boundingBox())!
@@ -132,16 +165,21 @@ test.describe('editing on the canvas', () => {
     expect(await placed.evaluate(e => (e as HTMLElement).style.gridRow)).toMatch(/^1 /)
   })
 
-  test('a component is dragged to another place', async ({ page }) => {
-    const item = page.locator('.page-sheet > .grid-frame > .grid-surface > .builder-item[data-component-id^="button"]').first()
+  test('a component is dragged into the next column', async ({ page }) => {
+    const item = page.locator('.rt-column > .stack-surface > .builder-item[data-component-id^="button"]').first()
+    const id = await item.getAttribute('data-component-id')
+    const column = () => page.locator(`.builder-item[data-component-id="${id}"]`).evaluate(e => e.closest<HTMLElement>('.rt-column')!.dataset.column)
+    const was = await column()
+    await item.scrollIntoViewIfNeeded()
     const before = (await item.boundingBox())!
+    const next = (await item.locator('xpath=ancestor::div[contains(@class, "rt-column")][1]/following-sibling::div[1]').boundingBox())!
     await page.mouse.move(before.x + 20, before.y + 10)
     await page.mouse.down()
-    await page.mouse.move(before.x + 120, before.y + 10, { steps: 8 })
-    await page.mouse.move(before.x + 260, before.y + 10, { steps: 8 })
+    await page.mouse.move(before.x + 60, before.y + 10, { steps: 6 })
+    // Into the next column, below what's in it.
+    await page.mouse.move(next.x + next.width / 2, next.y + next.height - 4, { steps: 10 })
     await page.mouse.up()
-    const after = (await item.boundingBox())!
-    expect(after.x).toBeGreaterThan(before.x + 100)
+    expect(await column()).not.toBe(was)
   })
 })
 

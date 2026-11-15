@@ -9,9 +9,10 @@ import { draggingKey, useDragging } from '../components/pages/dragging'
 import { createPageData, dataScopeKey, pageDataKey, visibleItems } from '../components/pages/pageData'
 import BuilderCanvas from '../components/pages/BuilderCanvas.vue'
 
-const props = defineProps<{ page: PageDocument; catalog: ComponentCatalog; theme: FullTheme }>()
+const props = defineProps<{ page: PageDocument; catalog: ComponentCatalog; theme: FullTheme; device?: 'desktop' | 'tablet' | 'phone' }>()
 const builder = createBuilder(props.catalog, computed(() => true))
 builder.load(props.page)
+builder.device.value = props.device ?? 'desktop'
 provide(builderKey, builder)
 provide(draggingKey, useDragging(builder))
 provide(pageDataKey, createPageData('kitchen-sink'))

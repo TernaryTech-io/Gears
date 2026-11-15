@@ -10,7 +10,7 @@ import type { ComponentCatalog, EnvironmentSlug, ModuleDocument, PageComponent, 
 import { cssSize } from '../../pages/builder'
 import { createPageRuntime, pageRuntimeKey } from './pageRuntime'
 import { dataScopeKey, visibleItems } from '../../pages/pageData'
-import PageGrid from './PageGrid.vue'
+import PageStack from './PageStack.vue'
 import PagePanel from './PagePanel.vue'
 
 // `projectId`, `environment` and `resultLimit`: where its tables read their rows.
@@ -52,6 +52,8 @@ provide(dataScopeKey, {
   version: id => runtime.versions[id] ?? 0, reading: runtime.reading, transform: (item, result) => runtime.transform(item, result)
 })
 
+// The page and its split panels: components one under another (Columns put them side by side).
+const column = { flexDirection: 'column' }
 const maxWidth = computed(() => cssSize(runtime.definition(null, 'maxWidth'), runtime.prop(null, 'maxWidth')) ?? '100%')
 const flush = computed(() => runtime.prop(null, 'padding') === 'none')
 const frames = computed(() => props.page.frames ?? [])
@@ -91,14 +93,14 @@ onBeforeUnmount(() => runtime.dispose())
       <template v-for="side in (['left', 'right'] as const)" :key="side">
         <aside v-if="split(side)" :class="['rt-split card mb-0', side]" :style="{ width: widthOf(split(side)!) }">
           <div :class="['rt-split-body', { 'p-0': runtime.prop(split(side), 'padding') === 'none', expands: runtime.prop(split(side), 'expandToFit') === true }]">
-            <PageGrid :list="split(side)!.slots?.body ?? []" />
+            <PageStack :list="split(side)!.slots?.body ?? []" :stack-style="column" :row="false" />
           </div>
           <div v-if="runtime.prop(split(side), 'resizable') === true" class="rt-split-handle" role="separator" aria-orientation="vertical"
             :aria-label="`Resize ${split(side)!.name}`" @pointerdown="e => resize(e, split(side)!, side)" />
         </aside>
       </template>
       <main class="rt-main" :style="{ maxWidth }">
-        <PageGrid :list="page.components ?? []" />
+        <PageStack :list="page.components ?? []" :stack-style="column" :row="false" />
       </main>
     </div>
     <PagePanel v-for="panel in panels" :key="panel.id" :panel="panel" />
@@ -118,7 +120,9 @@ onBeforeUnmount(() => runtime.dispose())
 .rt-page.flush { margin: calc(-1 * var(--tblr-page-padding-y)) calc(-0.5 * var(--tblr-gutter-x, 1.5rem)); } /* size-ok: Tabler's gutter, where no container sets it */
 .rt-row { display: flex; align-items: flex-start; gap: var(--t-gap); }
 /* The split panels keep their width (at most 75% of the row); the canvas takes the rest. */
-.rt-main { order: 1; flex: 1 1 0; min-width: 12rem; margin-inline: auto; }
+/* The page's width decides its Columns' (a container query: the canvas shows a device's width the same way). */
+/* Its width is the row's (up to its max width): a query container takes no width from its content. */
+.rt-main { order: 1; flex: 1 1 0; width: 100%; min-width: 12rem; margin-inline: auto; container: page / inline-size; }
 .rt-split { position: relative; flex: 0 0 auto; min-width: 10rem; max-width: 75%; align-self: stretch; }
 .rt-split.left { order: 0; }
 .rt-split.right { order: 2; }

@@ -305,7 +305,7 @@ export interface VaultListing { available: boolean; message: string | null; secr
 // The component types (ComponentCatalog on the server) and pages as saved in .gears/pages/.
 export type ComponentPlacement = 'Content' | 'Frame' | 'Page'
 export type SlotLayout = 'Grid' | 'Stack'
-export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons' | 'Steps' | 'Rules' | 'Options' | 'TreeOptions' | 'Tags' | 'Date' | 'Dates' | 'Time' | 'DateTime' | 'Html' | 'Css' | 'Fields' | 'FormField' | 'ModuleInputs'
+export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons' | 'Steps' | 'ColumnSpans' | 'Rules' | 'Options' | 'TreeOptions' | 'Tags' | 'Date' | 'Dates' | 'Time' | 'DateTime' | 'Html' | 'Css' | 'Fields' | 'FormField' | 'ModuleInputs'
   | 'Data' | 'Columns' | 'Chart' | 'Json' | 'Image' | 'Pdf' | 'Total' | 'Images' | 'Gallery' | 'ButtonItems' | 'MenuItems' | 'Link'
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 /** A choice; with an icon (a Tabler icon), the inspector shows the icon with the label as its tooltip. */

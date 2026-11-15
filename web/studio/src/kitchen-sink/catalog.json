@@ -418,7 +418,7 @@
         {
           "name": "body",
           "label": "Canvas",
-          "layout": "Grid",
+          "layout": "Stack",
           "layoutProperty": null,
           "listProperty": null
         }
@@ -1510,9 +1510,169 @@
         {
           "name": "body",
           "label": "Body",
-          "layout": "Grid",
+          "layout": "Stack",
           "layoutProperty": null,
           "listProperty": null
+        }
+      ],
+      "state": [
+        {
+          "name": "hidden",
+          "type": "boolean",
+          "description": "Whether it\u0027s hidden."
+        }
+      ],
+      "sizing": "Hug"
+    },
+    {
+      "type": "columns",
+      "label": "Columns",
+      "icon": "layout-columns",
+      "group": "Containers",
+      "description": "Columns side by side, each holding components one under another. Each column has its width on a desktop, a tablet and a phone (full width unless set).",
+      "placement": "Content",
+      "namePrefix": "columns",
+      "width": 12,
+      "height": 10,
+      "properties": [
+        {
+          "key": "columns",
+          "label": "Columns",
+          "section": "Content",
+          "kind": "ColumnSpans",
+          "default": [
+            {
+              "id": "column1",
+              "span": 6
+            },
+            {
+              "id": "column2",
+              "span": 6
+            }
+          ],
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Each column\u0027s width in twelfths (or as wide as its content, or the rest), on a desktop, a tablet and a phone.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "align",
+          "label": "Align",
+          "section": "Layout",
+          "kind": "Choice",
+          "default": "start",
+          "options": [
+            {
+              "value": "start",
+              "label": "Top",
+              "hint": null,
+              "icon": "arrow-bar-to-up"
+            },
+            {
+              "value": "center",
+              "label": "Middle",
+              "hint": null,
+              "icon": "arrow-bar-both"
+            },
+            {
+              "value": "end",
+              "label": "Bottom",
+              "hint": null,
+              "icon": "arrow-bar-to-down"
+            },
+            {
+              "value": "stretch",
+              "label": "Stretch",
+              "hint": null,
+              "icon": "arrows-vertical"
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "How columns of different heights line up. Stretch makes them all as tall as the tallest.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "hidden",
+          "label": "Hidden",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": true,
+          "help": null,
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "margin",
+          "label": "Margin",
+          "section": "Spacing",
+          "kind": "Choice",
+          "default": "normal",
+          "options": [
+            {
+              "value": "normal",
+              "label": "Normal",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "none",
+              "label": "None",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "The space around it in its place.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        }
+      ],
+      "events": [],
+      "methods": [
+        {
+          "name": "show",
+          "label": "Show",
+          "description": "Shows the columns.",
+          "parameters": []
+        },
+        {
+          "name": "hide",
+          "label": "Hide",
+          "description": "Hides the columns.",
+          "parameters": []
+        }
+      ],
+      "slots": [
+        {
+          "name": "column",
+          "label": "Column",
+          "layout": "Stack",
+          "layoutProperty": null,
+          "listProperty": "columns"
         }
       ],
       "state": [

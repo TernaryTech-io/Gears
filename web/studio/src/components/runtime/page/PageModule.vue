@@ -13,7 +13,7 @@ import { evaluateText, hasExpression } from '../../pages/expressions'
 import { asInputType, asPage, inputsOf } from '../../pages/modules'
 import { dataScopeKey, visibleItems } from '../../pages/pageData'
 import { createPageRuntime, pageRuntimeKey, usePageRuntime } from './pageRuntime'
-import PageGrid from './PageGrid.vue'
+import PageStack from './PageStack.vue'
 
 const props = defineProps<{ component: PageComponent; height: string }>()
 const parent = usePageRuntime()
@@ -67,7 +67,7 @@ if (child && page) {
 
 <template>
   <div v-if="shown" :class="['rt-module', { expands }]" :style="expands ? { minHeight: height } : { height }">
-    <PageGrid :list="shown" />
+    <PageStack :list="shown" :stack-style="{ flexDirection: 'column' }" :row="false" />
   </div>
   <div v-else class="rt-module-missing small text-secondary" :style="{ height }">There's no module named {{ name || '(none)' }} here.</div>
 </template>

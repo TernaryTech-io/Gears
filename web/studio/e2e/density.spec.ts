@@ -13,7 +13,7 @@ async function open(page: Page, density: string, width: number, mode = 'light') 
   await page.goto(`/kitchen-sink?density=${density}&mode=${mode}`)
   await page.waitForLoadState('networkidle')
   // Its components drawn (not a page the dev server is still reloading).
-  await page.locator('.rt-main .rt-cell').first().waitFor()
+  await page.locator('.rt-main .rt-stack-item').first().waitFor()
   // Charts draw with an animation; fonts and pictures load.
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(1500)
@@ -27,7 +27,10 @@ const kinds: Record<string, string> = {
   'small select': '.form-select-sm',
   button: '.btn:not(.btn-sm, .btn-lg, .btn-xs, .btn-icon, .btn-link)',
   'small button': '.btn-sm:not(.btn-icon)',
-  'segmented control': '.btn-group',
+  'button group': '.btn-group',
+  'segmented control': '.nav-segmented',
+  'tab': '.nav-tabs .nav-link',
+  'pager button': '.pagination .page-link',
   'table row': '.page-table-body tbody tr',
   'table heading': '.page-table-body thead tr',
   'list row': '.rt-list-row',
@@ -67,10 +70,11 @@ test('inputs, selects and buttons of a size are one height', async ({ page }) =>
   for (const density of densities) {
     await open(page, density, widths.desktop)
     const h = await heights(page)
-    // An input, a select, a button and a segmented control line up in a row.
-    const controls = ['input', 'select', 'button', 'segmented control'].map(k => h[k]!.usual)
+    // An input, a select, a button, a button group and a segmented control line up in a row.
+    const controls = ['input', 'select', 'button', 'button group', 'segmented control'].map(k => h[k]!.usual)
     expect(new Set(controls).size, `${density}: ${JSON.stringify(controls)}`).toBe(1)
-    const small = ['small input', 'small select', 'small button'].map(k => h[k]!.usual)
+    // A table's or a list's small tools and its pager, in a row.
+    const small = ['small input', 'small select', 'small button', 'pager button'].map(k => h[k]!.usual)
     expect(new Set(small).size, `${density}: ${JSON.stringify(small)}`).toBe(1)
   }
 })
@@ -100,7 +104,7 @@ test('no component scrolls or cuts off its content', async ({ page }) => {
     await open(page, density, widths.desktop)
     found.push(...await page.evaluate(d => {
       const out: string[] = []
-      for (const cell of document.querySelectorAll<HTMLElement>('.rt-main .rt-cell')) {
+      for (const cell of document.querySelectorAll<HTMLElement>('.rt-main .rt-stack-item, .rt-main .rt-cell')) {
         const name = cell.querySelector('[class]')?.className.split(' ')[0] ?? '?'
         for (const e of [cell, ...cell.querySelectorAll<HTMLElement>('*')]) {
           const s = getComputedStyle(e)

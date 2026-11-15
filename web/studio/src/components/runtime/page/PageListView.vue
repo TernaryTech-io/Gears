@@ -327,7 +327,7 @@ const style = computed(() => [look.value.style, expands.value ? { minHeight: pro
 .rt-card.clickable:hover { border-color: var(--tblr-primary); }
 .rt-list-row.selected, .rt-list-row.selected:hover, .rt-card.selected { background: color-mix(in srgb, var(--tblr-primary) 10%, var(--tblr-bg-surface)); }
 .rt-card.selected { border-color: var(--tblr-primary); }
-@media (max-width: 767.98px) {
+@container page (max-width: 767.98px) {
   .rt-cards { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

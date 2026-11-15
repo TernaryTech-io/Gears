@@ -2,8 +2,8 @@
 // The kitchen sink (only in `npm run dev`, at /kitchen-sink): every component type on one page, in
 // an app's frame and theme, reading fixed data instead of the server's. ?density=compact,
 // comfortable or spacious; ?mode=light or dark; ?builder=1 draws it on the Page Builder's canvas
-// instead of in the app. The density tests (e2e/density.spec.ts) open it at each density, width
-// and mode, and in both.
+// instead of in the app (&device=tablet or phone: at that device's width). The density tests
+// (e2e/density.spec.ts) open it at each density, width and mode, and in both.
 import { onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, type ComponentCatalog, type PageDataRequest } from '../api'
@@ -31,11 +31,12 @@ onBeforeUnmount(() => Object.assign(api, real))
 const catalog = JSON.parse(catalogText) as ComponentCatalog
 const page = kitchenSink(catalog)
 const builder = route.query.builder === '1'
+const device = (['desktop', 'tablet', 'phone'] as const).find(d => d === route.query.device) ?? 'desktop'
 const nav = [{ label: 'Kitchen sink', icon: 'layout-dashboard', to: '/kitchen-sink' }, { label: 'People', icon: 'users', to: '/kitchen-sink' }]
 </script>
 
 <template>
-  <KitchenSinkCanvas v-if="builder" :page="page" :catalog="catalog" :theme="theme" />
+  <KitchenSinkCanvas v-if="builder" :page="page" :catalog="catalog" :theme="theme" :device="device" />
   <TThemeScope v-else :theme="theme" class="kitchen-sink" :data-density="density">
     <TAppLayout :theme="theme" :items="nav" brand="Kitchen sink">
       <div class="d-flex flex-column kitchen-sink-gap">

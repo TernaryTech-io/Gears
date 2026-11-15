@@ -16,6 +16,7 @@ import PageContainer from './PageContainer.vue'
 import PageListView from './PageListView.vue'
 import PageForm from './PageForm.vue'
 import PageModule from './PageModule.vue'
+import PageColumns from './PageColumns.vue'
 import InputView from '../../pages/InputView.vue'
 import TableView from '../../pages/TableView.vue'
 import ChartView from '../../pages/charts/ChartView.vue'
@@ -183,6 +184,7 @@ const box = computed(() => (fixed.value ? { height: height.value } : props.stack
       @error="runtime.fire(component, 'error')" @state="state => (runtime.tableState[component.id] = state as unknown as Record<string, unknown>)" />
   </div>
 
+  <PageColumns v-else-if="component.type === 'columns'" :component="component" :style="box" />
   <PageForm v-else-if="component.type === 'form'" :component="component" :height="height" />
   <PageModule v-else-if="component.type === 'module'" :component="component" :height="height" />
   <PageListView v-else-if="component.type === 'listView' || component.type === 'gridView'" :component="component" :height="height" />

@@ -54,7 +54,7 @@ const place = (l: GridLayout, original: GridLayout) =>
 .rt-grid { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); grid-auto-rows: minmax(var(--page-row), auto); margin: calc(-1 * var(--page-gutter)); }
 .rt-cell { grid-column: var(--x) / span var(--w); grid-row: var(--y) / span var(--h); padding: var(--page-gutter); min-width: 0; }
 .rt-cell.flush { padding: 0; }
-@media (max-width: 767.98px) {
+@container page (max-width: 767.98px) {
   .rt-grid { display: flex; flex-direction: column; }
   .rt-cell { order: var(--order); min-height: var(--rows); }
 }

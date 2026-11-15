@@ -15,6 +15,7 @@ import TTimeInput from '@ternarytech-io/gears-ui/components/TTimeInput.vue'
 import DateTimeInput from './DateTimeInput.vue'
 import { usesHour12 } from './dateTimes'
 import { newId } from './builder'
+import { columnPresets, columnsOf, type ColumnWidth, type PageColumn } from './columns'
 
 // `horizontal`: the property runs left to right (a row's Distribute, a column's Align), so its
 // up and down icons turn to point left and right.
@@ -135,6 +136,29 @@ const ruleLabel = (rule: ValidationRule) => ruleKinds.find(k => k.rule === rule.
 // ---- Steps ----
 const steps = computed<ContainerStep[]>(() => (Array.isArray(props.value) ? props.value as unknown as ContainerStep[] : []))
 const setSteps = (next: ContainerStep[]) => emit('change', next as unknown as JsonValue)
+// A Columns component's columns: each one's width on a desktop, a tablet (the desktop's unless set)
+// and a phone (full unless set), and ready-made sets.
+const columnList = computed(() => columnsOf(props.value))
+const setColumns = (next: PageColumn[]) => emit('change', next.map(c => ({
+  id: c.id, span: c.span, ...(c.tablet != null ? { tablet: c.tablet } : {}), ...(c.phone != null ? { phone: c.phone } : {})
+})) as unknown as JsonValue)
+const widthItems = [
+  ...Array.from({ length: 12 }, (_, i) => ({ label: `${i + 1}/12`, value: String(i + 1) })),
+  { label: 'Its content', value: 'auto' }, { label: 'The rest', value: 'fill' }
+]
+const asWidth = (v: string | number | null | undefined): ColumnWidth | null =>
+  v === 'auto' || v === 'fill' ? v : v === '' || v == null ? null : Math.max(1, Math.min(12, Number(v) || 12))
+function changeColumn(index: number, key: 'span' | 'tablet' | 'phone', v: string | number | null | undefined) {
+  setColumns(columnList.value.map((c, i) => (i === index ? { ...c, [key]: key === 'span' ? asWidth(v) ?? 12 : asWidth(v) } : c)))
+}
+// A ready-made set keeps the columns there are (and what's in them), adding or dropping columns at the end.
+function applyPreset(label: string | number | null | undefined) {
+  const preset = columnPresets.find(p => p.label === label)
+  if (!preset) return
+  setColumns(preset.spans.map((span, i) => ({ id: columnList.value[i]?.id ?? newId(), span })))
+}
+const presetItems = columnPresets.map(p => ({ label: p.label, value: p.label }))
+
 function moveStep(index: number, by: number) {
   const next = [...steps.value]
   const [step] = next.splice(index, 1)
@@ -150,7 +174,7 @@ const buttonColors = [
 </script>
 
 <template>
-  <div :class="['property-field', { stacked: expressionMode || bound || ['Markdown', 'Buttons', 'Steps', 'Rules', 'Options', 'TreeOptions', 'DateTime', 'Html', 'Css'].includes(d.kind) || (d.kind === 'Choice' && !iconChoice && (d.options?.length ?? 0) > 3) }]">
+  <div :class="['property-field', { stacked: expressionMode || bound || ['Markdown', 'Buttons', 'Steps', 'ColumnSpans', 'Rules', 'Options', 'TreeOptions', 'DateTime', 'Html', 'Css'].includes(d.kind) || (d.kind === 'Choice' && !iconChoice && (d.options?.length ?? 0) > 3) }]">
     <div class="d-flex align-items-center">
       <label class="property-label" :title="d.help ?? undefined">
         {{ d.label }}
@@ -310,6 +334,25 @@ const buttonColors = [
           @click="setSteps([...steps, { id: newId(), label: `Step ${steps.length + 1}` }])" />
       </div>
 
+      <div v-else-if="d.kind === 'ColumnSpans'" class="vstack gap-1">
+        <TSelect :model-value="null" :items="presetItems" size="sm" placeholder="A ready-made set…" :disabled="disabled" aria-label="A ready-made set of columns"
+          @update:model-value="applyPreset" />
+        <div class="column-spans small text-secondary"><span /><span>Desktop</span><span>Tablet</span><span>Phone</span><span /></div>
+        <div v-for="(c, index) in columnList" :key="c.id" class="column-spans">
+          <span class="step-number">{{ index + 1 }}</span>
+          <TSelect :model-value="String(c.span)" :items="widthItems" size="sm" :disabled="disabled" :aria-label="`Column ${index + 1} on a desktop`"
+            @update:model-value="v => changeColumn(index, 'span', v)" />
+          <TSelect :model-value="c.tablet == null ? '' : String(c.tablet)" :items="[{ label: 'As desktop', value: '' }, ...widthItems]" size="sm" :disabled="disabled"
+            :aria-label="`Column ${index + 1} on a tablet`" @update:model-value="v => changeColumn(index, 'tablet', v)" />
+          <TSelect :model-value="c.phone == null ? '' : String(c.phone)" :items="[{ label: 'Full width', value: '' }, ...widthItems]" size="sm" :disabled="disabled"
+            :aria-label="`Column ${index + 1} on a phone`" @update:model-value="v => changeColumn(index, 'phone', v)" />
+          <TButton size="sm" variant="ghost" color="neutral" icon="trash" square aria-label="Remove the column" :disabled="disabled || columnList.length <= 1"
+            @click="setColumns(columnList.filter((_, i) => i !== index))" />
+        </div>
+        <TButton size="sm" variant="outline" color="neutral" icon="plus" label="Add a column" :disabled="disabled || columnList.length >= 12"
+          @click="setColumns([...columnList, { id: newId(), span: 'fill' }])" />
+      </div>
+
       <div v-else-if="d.kind === 'Buttons'" class="vstack gap-2">
         <div v-for="(button, index) in buttons" :key="button.id" class="footer-button">
           <div class="d-flex gap-1">
@@ -345,6 +388,7 @@ const buttonColors = [
 .rule { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.5rem; border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); }
 .option-head { padding-inline: 0.25rem 4.5rem; }
 .option-block { padding: 0.375rem; border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); }
+.column-spans { display: grid; grid-template-columns: 1.25rem repeat(3, minmax(0, 1fr)) 2rem; align-items: center; gap: 0.25rem; }
 .step-number { width: 1.25rem; flex-shrink: 0; text-align: center; font-size: 0.75rem; color: var(--tblr-secondary); }
 .property-control :deep(.nav-segmented) { display: flex; width: 100%; flex-wrap: nowrap; }
 /* Switch buttons' text a size down, so it has room inside the button. */

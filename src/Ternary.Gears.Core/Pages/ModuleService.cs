@@ -48,6 +48,18 @@ public sealed class ModuleDocument
 
     /// <summary>It as a page (its components on the canvas, its data and variables), for the page rules and the data checks.</summary>
     public PageDocument AsPage() => new() { Name = Name, Components = Components, Data = Data, Variables = Variables };
+
+    /// <summary>Brings a module saved in an older format to this one, in place, as a page is (<see cref="PageRules.Upgrade(PageDocument)"/>).</summary>
+    public static void Upgrade(ModuleDocument module)
+    {
+        if (module.Version >= PageRules.Version)
+            return;
+        var page = module.AsPage();
+        page.Version = module.Version;
+        PageRules.Upgrade(page);
+        module.Components = page.Components;
+        module.Version = PageRules.Version;
+    }
 }
 
 /// <summary>A project's modules at a commit, and what's wrong with them.</summary>
@@ -74,8 +86,7 @@ public static class ModuleRules
             var module = JsonSerializer.Deserialize<ModuleDocument>(json, PageRules.Json) ?? throw new JsonException("Empty.");
             if (module.Version > PageRules.Version)
                 throw new GearsException(GearsError.Validation, $"{file} is from a newer Gears (module format {module.Version}).");
-            PageRules.Upgrade(module.Version, module.Components);
-            module.Version = PageRules.Version;
+            ModuleDocument.Upgrade(module);
             return module;
         }
         catch (Exception e) when (e is JsonException or NotSupportedException)
@@ -164,8 +175,7 @@ public sealed class ModuleService(ProjectWorkspace workspace, BuildQueue queue, 
     public async Task<ModuleSet> SaveAsync(GearsProject project, GearsUser user, ModuleDocument module, string? originalName, CancellationToken token = default)
     {
         module.Name = module.Name.Trim();
-        PageRules.Upgrade(module.Version, module.Components);
-        module.Version = PageRules.Version;
+        ModuleDocument.Upgrade(module);
         // One Gears made is someone's own once it's edited: it stops following its model.
         if (module.Generated is not null)
             module.Generated.Edited = true;

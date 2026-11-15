@@ -62,6 +62,10 @@ function press(event: PointerEvent) {
 .builder-item { position: relative; touch-action: none; user-select: none; cursor: grab; padding: var(--page-gutter); }
 .builder-item.in-grid { min-width: 0; }
 .builder-item.in-stack { flex: 0 1 auto; min-width: 0; }
+/* On a phone (as in the app's stack) every component takes the whole width. */
+@container page (max-width: 767.98px) {
+  .builder-item.in-stack { width: 100% !important; }
+}
 .builder-item.flush, .builder-item.in-panel { padding: 0; }
 /* In a panel the component has no place around it: its outline sits just outside it. */
 .builder-item.in-panel::before { inset: -4px; }

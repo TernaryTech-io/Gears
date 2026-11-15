@@ -70,17 +70,20 @@ function template(types: Map<string, ComponentType>): PageComponent[] {
 export function kitchenSink(catalog: ComponentCatalog): PageDocument {
   made = 0
   const types = new Map(catalog.types.map(t => [t.type, t]))
-  const placed: PageComponent[] = []
-  let x = 0, y = 0, rowHeight = 0
+  // Each type at its own width, left to right, a new row when the 12 columns are full; a row of
+  // more than one is a Columns component (on a tablet, the narrow ones two to a row; on a phone,
+  // each full width), a full-width one goes on the page as it is.
+  const rows: PageComponent[][] = [[]]
+  let x = 0
   for (const t of catalog.types) {
-    // Frames and the page aren't placed; a module needs a module (it shows that it has none).
-    if (t.placement !== 'Content') continue
+    // Frames and the page aren't placed (and Columns are what lays the rest out); a module needs a
+    // module (it shows that it has none).
+    if (t.placement !== 'Content' || t.type === 'columns') continue
     if (x + t.width > catalog.columns) {
+      rows.push([])
       x = 0
-      y += rowHeight
-      rowHeight = 0
     }
-    const c = component(types, t.type, { x, y })
+    const c = component(types, t.type, { x: 0, y: 0 })
     const slot = t.slots[0]
     if (t.type === 'listView' || t.type === 'gridView') c.slots = { [slot!.name]: template(types) }
     else if (t.type === 'container' || t.type === 'collapsibleContainer') c.slots = { [slot!.name]: contents(types, t.type === 'collapsibleContainer') }
@@ -89,12 +92,22 @@ export function kitchenSink(catalog: ComponentCatalog): PageDocument {
       const first = list[0]?.id ?? list[0]?.value
       if (first) c.slots = { [first]: contents(types, false) }
     }
-    placed.push(c)
+    rows[rows.length - 1]!.push(c)
     x += t.width
-    rowHeight = Math.max(rowHeight, t.height)
   }
+  const placed = rows.filter(r => r.length).map(row => {
+    if (row.length === 1) return row[0]!
+    const columns = component(types, 'columns', { x: 0, y: 0, w: 12, h: 1 }, {
+      columns: row.map((c, i) => {
+        const span = c.layout!.w
+        return { id: `col${i + 1}`, span, ...(span < 6 ? { tablet: 6 } : { tablet: 12 }) }
+      })
+    })
+    columns.slots = Object.fromEntries(row.map((c, i) => [`col${i + 1}`, [{ ...c, layout: { ...c.layout!, w: 12 } }]]))
+    return columns
+  })
   return {
-    version: 1, name: 'KitchenSink', props: {}, components: placed,
+    version: 3, name: 'KitchenSink', props: {}, components: placed,
     data: [{ id: 'people', name: item, source: null, model: 'Person', query: null }]
   }
 }

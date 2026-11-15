@@ -160,6 +160,9 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
   const selected = ref<string | null>(null)
   const drag = reactive<DragState>(newDrag())
   const zoom = ref(1)
+  /** The width the canvas shows the page at (Columns take their widths for it), and a density to preview it in (null: the theme's). */
+  const device = ref<'desktop' | 'tablet' | 'phone'>('desktop')
+  const previewDensity = ref<'compact' | 'comfortable' | 'spacious' | null>(null)
   /** The step shown on the canvas for each stepped container, by its id (the first when unset). */
   const editingStep = reactive<Record<string, string>>({})
 
@@ -219,7 +222,8 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
   // ---- The tree ----
 
   function slotLayout(owner: PageComponent | null, slot: string): SlotLayout {
-    if (!owner) return 'Grid'
+    // The page's own (a stack, since page format 3).
+    if (!owner) return types.get(PAGE)?.slots[0]?.layout ?? 'Stack'
     return slotLayoutOf(types.get(owner.type), key => prop(owner, key), slot) ?? 'Grid'
   }
 
@@ -249,7 +253,7 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
           yield* walk(children, component, name, slotLayout(component, name))
       }
     }
-    yield* walk(page.value.components!, null, 'body', 'Grid')
+    yield* walk(page.value.components!, null, 'body', slotLayout(null, 'body'))
     yield* walk(page.value.frames!, null, 'frames', null)
   }
 
@@ -668,7 +672,7 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
       // Steps are named by their id, tabs by their value.
       const kept = new Set(Array.isArray(value) ? value.map(v => (v && typeof v === 'object' && !Array.isArray(v) ? String(v.id ?? v.value) : '')) : [])
       const lost = Object.entries(component.slots ?? {}).filter(([name, list]) => !kept.has(name) && list.length)
-      const what = key === 'tabs' ? 'tab' : 'step'
+      const what = key === 'tabs' ? 'tab' : key === 'columns' ? 'column' : 'step'
       if (lost.length && !confirm(`Remove ${lost.length === 1 ? `a ${what}` : `${lost.length} ${what}s`} and the components in ${lost.length === 1 ? 'it' : 'them'}?`)) return
     }
     change(p => {
@@ -1037,7 +1041,7 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
   }
 
   return {
-    catalog, types, page, selected, drag, zoom, canEdit, editingStep, slots, activeSlot, isRow, rowPreviews, listAround, generateFormFields,
+    catalog, types, page, selected, drag, zoom, device, previewDensity, canEdit, editingStep, slots, activeSlot, isRow, rowPreviews, listAround, generateFormFields,
     undoStack, redoStack, load, change, undo, redo,
     all, locate, listOf, within, slotLayout, uniqueName, nameProblem, names,
     usersOf, addItem, setItem, renameItem, removeItem, moveItem, holdsData, dataOwners, locateItem,

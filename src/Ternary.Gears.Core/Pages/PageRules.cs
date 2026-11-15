@@ -19,9 +19,115 @@ public static partial class PageRules
 {
     /// <summary>
     /// The file format's version. 2: a component that holds others has a Height (Fit content or
-    /// Fixed) instead of "Expand content to fit" (<see cref="Upgrade"/>).
+    /// Fixed) instead of "Expand content to fit" (<see cref="Upgrade"/>). 3: the page, its split
+    /// panels and a module are stacks (components one under another, Columns side by side) rather
+    /// than grids (<see cref="Restack"/>).
     /// </summary>
-    public const int Version = 2;
+    public const int Version = 3;
+
+    /// <summary>The most columns a Columns component has.</summary>
+    public const int MaxColumnSpans = 12;
+
+    /// <summary>Brings a page saved in an older format to this one, in place.</summary>
+    public static void Upgrade(PageDocument page)
+    {
+        if (page.Version >= Version)
+            return;
+        Upgrade(page.Version, [.. page.Components, .. page.Frames]);
+        if (page.Version < 3)
+        {
+            var names = new HashSet<string>(All(page).Select(c => c.Component.Name), StringComparer.OrdinalIgnoreCase);
+            page.Components = Restack(page.Components, names);
+            foreach (var split in page.Frames.Where(f => f.Type == "splitPanel" && f.Slots.ContainsKey("body")))
+                split.Slots["body"] = Restack(split.Slots["body"], names);
+        }
+        page.Version = Version;
+    }
+
+    /// <summary>
+    /// Format 3: a grid's components as a stack. Going down the grid, components whose rows overlap
+    /// are a band: one alone stays as it is (its width kept); several go into a Columns component,
+    /// those that share columns in the same column, one under another, with an empty column for a
+    /// gap between. The order is the grid's, top to bottom, left to right; empty rows between bands
+    /// are gone. <paramref name="names"/> are the names taken, which the new Columns join.
+    /// </summary>
+    public static List<PageComponent> Restack(List<PageComponent> grid, HashSet<string> names)
+    {
+        var placed = grid.Where(c => c.Layout is not null).OrderBy(c => c.Layout!.Y).ThenBy(c => c.Layout!.X).ToList();
+        List<PageComponent> stack = [];
+        for (var i = 0; i < placed.Count;)
+        {
+            var top = placed[i].Layout!.Y;
+            var bottom = top + placed[i].Layout!.H;
+            var band = new List<PageComponent> { placed[i++] };
+            while (i < placed.Count && placed[i].Layout!.Y < bottom)
+            {
+                bottom = Math.Max(bottom, placed[i].Layout!.Y + placed[i].Layout!.H);
+                band.Add(placed[i++]);
+            }
+
+            // Columns: the components whose columns overlap, left to right.
+            List<(int From, int To, List<PageComponent> Items)> columns = [];
+            foreach (var component in band.OrderBy(c => c.Layout!.X))
+            {
+                var at = component.Layout!;
+                var index = columns.FindIndex(c => at.X < c.To && c.From < at.X + at.W);
+                if (index < 0)
+                    columns.Add((at.X, at.X + at.W, [component]));
+                else
+                {
+                    var (from, to, items) = columns[index];
+                    items.Add(component);
+                    columns[index] = (Math.Min(from, at.X), Math.Max(to, at.X + at.W), items);
+                }
+            }
+            for (var c = 1; c < columns.Count;)
+                if (columns[c].From < columns[c - 1].To)
+                {
+                    columns[c - 1] = (columns[c - 1].From, Math.Max(columns[c - 1].To, columns[c].To), [.. columns[c - 1].Items, .. columns[c].Items]);
+                    columns.RemoveAt(c);
+                }
+                else
+                    c++;
+
+            if (columns.Count == 1)
+            {
+                // One column (one component, or several one under another): as they are, at their widths.
+                foreach (var component in columns[0].Items.OrderBy(c => c.Layout!.Y))
+                {
+                    component.Layout = new GridLayout { W = component.Layout!.W, H = component.Layout.H };
+                    stack.Add(component);
+                }
+                continue;
+            }
+
+            var name = Enumerable.Range(1, int.MaxValue).Select(n => $"columns{n}").First(n => !names.Contains(n));
+            names.Add(name);
+            var section = new PageComponent { Id = name, Type = ComponentCatalog.ColumnsType, Name = name, Layout = new GridLayout { W = ComponentCatalog.Columns, H = bottom - top } };
+            var spans = new JsonArray();
+            var at12 = 0;
+            var number = 0;
+            foreach (var (from, to, items) in columns)
+            {
+                // An empty column keeps a gap between them.
+                if (from > at12)
+                    spans.Add(new JsonObject { ["id"] = $"column{++number}", ["span"] = from - at12 });
+                var id = $"column{++number}";
+                spans.Add(new JsonObject { ["id"] = id, ["span"] = to - from });
+                section.Slots[id] = [.. items.OrderBy(c => c.Layout!.Y).Select(c =>
+                {
+                    c.Layout = new GridLayout { W = Math.Clamp((int)Math.Round(c.Layout!.W * 12.0 / (to - from)), 1, ComponentCatalog.Columns), H = c.Layout.H };
+                    return c;
+                })];
+                at12 = to;
+            }
+            section.Props["columns"] = spans;
+            stack.Add(section);
+        }
+        // One without a place on the grid (it had to have one) goes at the end.
+        stack.AddRange(grid.Where(c => c.Layout is null));
+        return stack;
+    }
 
     /// <summary>
     /// Brings components saved in an older page format to this one, in place. Format 2: a
@@ -94,8 +200,7 @@ public static partial class PageRules
             var page = JsonSerializer.Deserialize<PageDocument>(json, Json) ?? throw new JsonException("Empty.");
             if (page.Version > Version)
                 throw new GearsException(GearsError.Validation, $"{file} is from a newer Gears (page format {page.Version}).");
-            Upgrade(page.Version, [.. page.Components, .. page.Frames]);
-            page.Version = Version;
+            Upgrade(page);
             return page;
         }
         catch (Exception e) when (e is JsonException or NotSupportedException)
@@ -222,7 +327,7 @@ public static partial class PageRules
                         yield return child;
             }
         }
-        return Walk(page.Components, SlotLayout.Grid).Concat(Walk(page.Frames, null));
+        return Walk(page.Components, SlotLayout.Stack).Concat(Walk(page.Frames, null));
     }
 
     #region Validation
@@ -273,7 +378,7 @@ public static partial class PageRules
         CheckEvents(pageType, null, page.Events, "page", ScopeOf(page.Data), Add);
 
         // The canvas, then the frames.
-        CheckSlot(page.Components, SlotLayout.Grid, "canvas", 1, byName, Add);
+        CheckSlot(page.Components, SlotLayout.Stack, "the page", 1, byName, Add);
         foreach (var frame in page.Frames)
         {
             if (ComponentCatalog.Find(frame.Type) is not { } type)
@@ -620,7 +725,7 @@ public static partial class PageRules
                 add(component.Name, type.Slots.Count == 0
                     ? $"A {type.Label.ToLowerInvariant()} doesn't hold components."
                     : type.Slots.Any(s => s.ListProperty is not null)
-                        ? $"{component.Name} has no {(type.Slots.Any(s => s.ListProperty == "tabs") ? "tab" : "step")} {slot}."
+                        ? $"{component.Name} has no {type.Slots.First(s => s.ListProperty is not null).ListProperty switch { "tabs" => "tab", "columns" => "column", _ => "step" }} {slot}."
                         : $"A {type.Label.ToLowerInvariant()} has no {slot}.");
                 continue;
             }
@@ -733,6 +838,8 @@ public static partial class PageRules
                 return CheckButtons(value);
             case PropertyKind.Steps:
                 return CheckSteps(value);
+            case PropertyKind.ColumnSpans:
+                return CheckColumnSpans(value);
             case PropertyKind.ButtonItems:
                 return CheckGroupButtons(value);
             case PropertyKind.MenuItems:
@@ -1285,6 +1392,30 @@ public static partial class PageRules
 
     /// <summary>The most steps a stepped container has.</summary>
     public const int MaxSteps = 12;
+
+    /// <summary>A Columns component's columns (<see cref="PageColumn"/>): 1 to 12, ids unique, widths 1 to 12, auto or fill.</summary>
+    private static string? CheckColumnSpans(JsonNode value)
+    {
+        if (value is not JsonArray array || array.Count == 0)
+            return "it must be a list of at least one column.";
+        if (array.Count > MaxColumnSpans)
+            return $"a Columns component has at most {MaxColumnSpans} columns.";
+        static bool IsWidth(JsonNode? width) => width is null
+            || (width is JsonValue v && ((v.TryGetValue<int>(out var n) && n is >= 1 and <= 12) || (v.TryGetValue<string>(out var s) && s is "auto" or "fill")));
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        foreach (var item in array)
+        {
+            if (item is not JsonObject column || column.Any(p => p.Key is not ("id" or "span" or "tablet" or "phone")))
+                return "each column has an id, and its widths: span, tablet and phone.";
+            if (AsString(column["id"]) is not { } id || !ComponentId().IsMatch(id))
+                return "each column's id must be 1 to 40 letters, digits, - or _.";
+            if (!ids.Add(id))
+                return $"the id {id} is used twice.";
+            if (column["span"] is null || !IsWidth(column["span"]) || !IsWidth(column["tablet"]) || !IsWidth(column["phone"]))
+                return "a column's width is 1 to 12 twelfths, auto (as wide as its content) or fill (the rest).";
+        }
+        return null;
+    }
 
     private static string? CheckSteps(JsonNode value)
     {

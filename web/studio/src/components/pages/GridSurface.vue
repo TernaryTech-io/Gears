@@ -44,7 +44,11 @@ const fits = computed(() => {
   return !!owner && builder.prop(owner, 'height') !== 'fixed'
 })
 
-const place = (layout: GridLayout) => ({ gridColumn: `${layout.x + 1} / span ${layout.w}`, gridRow: `${layout.y + 1} / span ${Math.max(1, layout.h)}` })
+// On a phone (as in the app) the grid's components go one under another, in its order, each at least its rows high.
+const place = (layout: GridLayout) => ({
+  gridColumn: `${layout.x + 1} / span ${layout.w}`, gridRow: `${layout.y + 1} / span ${Math.max(1, layout.h)}`,
+  '--order': layout.y * catalog.columns + layout.x, '--rows': `calc(${layout.h} * var(--page-row))`
+})
 </script>
 
 <template>
@@ -90,6 +94,10 @@ const place = (layout: GridLayout) => ({ gridColumn: `${layout.x + 1} / span ${l
 .grid-ghost::before {
   content: ''; display: block; height: 100%; border-radius: var(--tblr-border-radius);
   background: color-mix(in srgb, var(--tblr-primary) 14%, transparent); border: 1px dashed var(--tblr-primary);
+}
+@container page (max-width: 767.98px) {
+  .grid-surface { display: flex; flex-direction: column; }
+  .grid-surface > .builder-item { order: var(--order); min-height: var(--rows); }
 }
 .grid-empty {
   position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; min-height: calc(var(--page-row) * 6);

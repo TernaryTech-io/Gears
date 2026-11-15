@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// The Page Builder at work: the toolbar (the page, new page, undo and redo, zoom), the Components,
+// The Page Builder at work: the toolbar (the page, new page, undo and redo, the device and density
+// the canvas shows, zoom), the Components,
 // Modules and Outline tabs on the left, the canvas in the middle and the inspector on the right.
 // As the Module Builder (`kind` module) it works on a module the same way, as a page (modules.ts):
 // its components, data items, variables and inputs, saved to .gears/modules/.
@@ -299,6 +300,18 @@ onBeforeUnmount(() => {
 onBeforeRouteLeave(to => to.path === route.path || confirmDiscard())
 
 const zoom = toRef(builder.zoom)
+const devices = [
+  { value: 'desktop', label: 'Desktop', icon: 'device-desktop' },
+  { value: 'tablet', label: 'Tablet', icon: 'device-tablet' },
+  { value: 'phone', label: 'Phone', icon: 'device-mobile' }
+] as const
+const densityItems = [
+  { label: "Theme's density", value: 'theme' }, { label: 'Compact', value: 'compact' }, { label: 'Comfortable', value: 'comfortable' }, { label: 'Spacious', value: 'spacious' }
+]
+const previewDensity = computed({
+  get: () => builder.previewDensity.value ?? 'theme',
+  set: (v: string | number | null | undefined) => { builder.previewDensity.value = v === 'compact' || v === 'comfortable' || v === 'spacious' ? v : null }
+})
 </script>
 
 <template>
@@ -327,6 +340,16 @@ const zoom = toRef(builder.zoom)
           <TTooltip text="Redo (Ctrl+Y)">
             <TButton size="sm" color="neutral" variant="ghost" icon="arrow-forward-up" square aria-label="Redo" :disabled="!builder.redoStack.value.length" @click="builder.redo()" />
           </TTooltip>
+        </template>
+        <template v-if="open">
+          <!-- The page on a desktop, a tablet or a phone (its Columns' widths), and in a density, without changing the theme. -->
+          <div class="btn-group" role="group" aria-label="Device">
+            <TTooltip v-for="d in devices" :key="d.value" :text="d.label">
+              <TButton size="sm" color="neutral" :variant="builder.device.value === d.value ? 'soft' : 'ghost'" :icon="d.icon" square :aria-label="d.label"
+                :aria-pressed="builder.device.value === d.value" @click="builder.device.value = d.value" />
+            </TTooltip>
+          </div>
+          <TSelect v-model="previewDensity" :items="densityItems" size="sm" style="width: 9.5rem" aria-label="Density to preview" />
         </template>
         <TSelect v-if="open" v-model="zoom" :items="zoomItems" size="sm" style="width: 6rem" aria-label="Zoom" />
       </div>

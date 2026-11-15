@@ -64,6 +64,11 @@ public enum PropertyKind
     Buttons,
     /// <summary>A stepped container's steps: a list of <see cref="ContainerStep"/>, each with its own slot.</summary>
     Steps,
+    /// <summary>
+    /// A Columns component's columns: a list of <see cref="PageColumn"/>, each with its own slot (a
+    /// stack) and its width on a desktop, a tablet and a phone.
+    /// </summary>
+    ColumnSpans,
     /// <summary>An input's validation rules: a list of <see cref="ValidationRule"/>.</summary>
     Rules,
     /// <summary>A select's options: a list of <see cref="SelectOption"/>.</summary>
@@ -260,6 +265,9 @@ public static class ComponentCatalog
 
     /// <summary>A module placed on a page (<see cref="ModuleDocument"/>), by name, with its inputs' values.</summary>
     public const string Module = "module";
+
+    /// <summary>Columns side by side (<see cref="PageColumn"/>), each a stack of components: how a page lays components beside each other.</summary>
+    public const string ColumnsType = "columns";
 
     /// <summary>The Field setting every input has: in a form, the model's property it edits.</summary>
     private static readonly PropertyDefinition FormFieldProperty = new("field", "Field", "Content", PropertyKind.FormField)
@@ -1169,7 +1177,8 @@ public static class ComponentCatalog
             ],
             [new("load", "Load", "The page is opened."), new("paramsChange", "Address change", "The values in its address change while it's open.")],
             [],
-            [new("body", "Canvas", SlotLayout.Grid)]),
+            // A page is a stack: components one under another, Columns side by side (page format 3).
+            [new("body", "Canvas", SlotLayout.Stack)]),
 
         new("sidePanel", "Side panel", "layout-sidebar-right", "Frames",
             "Slides in from the right or left to show information or a form.", ComponentPlacement.Frame, "sidePanel", 0, 0,
@@ -1268,7 +1277,31 @@ public static class ComponentCatalog
             ],
             ShowAndHide("split panel"),
             ShowHideToggle("split panel"),
-            [new("body", "Body", SlotLayout.Grid)]),
+            [new("body", "Body", SlotLayout.Stack)]),
+
+        new(ColumnsType, "Columns", "layout-columns", "Containers",
+            "Columns side by side, each holding components one under another. Each column has its width on a desktop, a tablet and a phone (full width unless set).",
+            ComponentPlacement.Content, "columns", 12, 10,
+            [
+                new("columns", "Columns", Content, PropertyKind.ColumnSpans)
+                {
+                    Default = new JsonArray(
+                        new JsonObject { ["id"] = "column1", ["span"] = 6 },
+                        new JsonObject { ["id"] = "column2", ["span"] = 6 }),
+                    Help = "Each column's width in twelfths (or as wide as its content, or the rest), on a desktop, a tablet and a phone."
+                },
+                new("align", "Align", Layout, PropertyKind.Choice)
+                {
+                    Default = "start",
+                    Options = [new("start", "Top", Icon: "arrow-bar-to-up"), new("center", "Middle", Icon: "arrow-bar-both"), new("end", "Bottom", Icon: "arrow-bar-to-down"), new("stretch", "Stretch", Icon: "arrows-vertical")],
+                    Help = "How columns of different heights line up. Stretch makes them all as tall as the tallest."
+                },
+                Hidden(false),
+                Margin()
+            ],
+            [],
+            [new("show", "Show", "Shows the columns.", []), new("hide", "Hide", "Hides the columns.", [])],
+            [new("column", "Column", SlotLayout.Stack, ListProperty: "columns")]),
 
         new("container", "Container", "box", "Containers", "A card around other components, laid out on its own grid or in a stack.", ComponentPlacement.Content, "container", 6, 30,
             [.. ContainerProperties("Container", header: true, footer: true)],

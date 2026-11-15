@@ -5,6 +5,12 @@
    comfortable). */
 [data-t-density] { --page-row: calc(0.5rem * var(--t-scale)); --page-gutter: var(--t-space-1); }
 
+/* Tabler gives fields 16 px text on a phone (so a phone doesn't zoom in on them), going by the
+   window; the same by the page's width, so the canvas's phone view shows it too. */
+@container page (max-width: 575.98px) {
+  .form-control, .form-select { font-size: var(--tblr-form-control-mobile-font-size, 1rem); }
+}
+
 /* Text and Button, in the builder and the app (see look.ts). Text has a little padding inside its
    place and sits in the middle of it, top-aligned when it's taller than its place. */
 .page-text { overflow-wrap: anywhere; display: flex; flex-direction: column; justify-content: safe center; padding: 0 var(--t-space-2); }
@@ -21,9 +27,10 @@
 .page-button > .btn { height: 100%; }
 
 /* A Link: text (underlined on hover or always) or a button, at its side of its place. */
-.page-link { display: flex; align-items: center; height: 100%; }
-.page-link.align-center { justify-content: center; }
-.page-link.align-end { justify-content: flex-end; }
+/* A Link component (not .page-link: that's Tabler's pager button). */
+.page-link-view { display: flex; align-items: center; height: 100%; }
+.page-link-view.align-center { justify-content: center; }
+.page-link-view.align-end { justify-content: flex-end; }
 .page-link-text { display: inline-flex; align-items: center; gap: var(--t-space-1); text-decoration: none; cursor: pointer; }
 .page-link-text.underline-always, .page-link-text.underline-hover:hover { text-decoration: underline; }
 .page-link-text.disabled { opacity: 0.5; pointer-events: none; }

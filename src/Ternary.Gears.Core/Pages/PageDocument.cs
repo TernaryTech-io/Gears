@@ -305,6 +305,24 @@ public sealed class ValidationRule
     public string? Message { get; set; }
 }
 
+/// <summary>
+/// A column of a Columns component; its components are in the component's slot named by its id,
+/// one under another. Its width on a desktop (<c>span</c>), a tablet (<c>tablet</c>, the desktop's
+/// unless set) and a phone (<c>phone</c>, the full 12 unless set): twelfths (1 to 12),
+/// <c>"auto"</c> (as wide as its content) or <c>"fill"</c> (the rest of the row).
+/// </summary>
+public sealed class PageColumn
+{
+    /// <summary>Unique among the component's columns; names its slot.</summary>
+    public string Id { get; set; } = string.Empty;
+
+    public JsonNode? Span { get; set; }
+
+    public JsonNode? Tablet { get; set; }
+
+    public JsonNode? Phone { get; set; }
+}
+
 /// <summary>A step of a stepped container; its components are in the container's slot named by its id.</summary>
 public sealed class ContainerStep
 {

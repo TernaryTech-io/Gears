@@ -102,7 +102,7 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
     {
         page.Name = page.Name.Trim();
         // One sent as it was read before an upgrade (a builder left open) is brought up to date.
-        PageRules.Upgrade(page.Version, [.. page.Components, .. page.Frames]);
+        PageRules.Upgrade(page);
         page.Version = PageRules.Version;
         if (PageRules.Validate(page) is { Count: > 0 } issues)
             throw new GearsException(GearsError.Validation, Describe(issues));

@@ -176,7 +176,11 @@ On a page, a component can follow the row selected in a table above it (master-d
 
 ### Canvas
 
-The centre of the Page Builder: the page's main area as a 12-column grid that components are placed on, moved and resized.
+The centre of the Page Builder: the page's main area, drawn with the app's own components. Components go one under another; **Columns** put them side by side. Its toolbar shows the page on a **desktop**, a **tablet** or a **phone** (each column's width for that device), and in a **density** to preview, without changing the theme.
+
+### Columns
+
+A component that puts others side by side: its columns, each holding components one under another. Each column has a width on a desktop, a tablet (the desktop's unless set) and a phone (the full width unless set): twelfths, **its content** (as wide as what's in it) or **the rest** (what's left of the row). Ready-made sets: halves, thirds, quarters, two thirds and one third, sidebar and content. Pages made before Columns were converted: components side by side became Columns.
 
 ### Inspector
 
@@ -188,11 +192,11 @@ A component that belongs to the page rather than sitting on the grid: the **Side
 
 - **Side Panel**: slides in from the right or left (Retool's drawer frame). Its components stack in one column.
 - **Modal Panel**: opens in the middle of the page over an overlay (Retool's modal frame). Its components stack in one column.
-- **Split Panel**: a fixed panel beside the main canvas, on the right or left, with its own grid and an optional resize handle (Retool's split pane frame).
+- **Split Panel**: a fixed panel beside the main canvas, on the right or left, its components one under another (and Columns), with an optional resize handle (Retool's split pane frame).
 
 ### Containers
 
-Components that hold other components. Each lays them out on its own 12-column **grid**, or in a **stack** (one after another, in a column or a row, with how they're spread and lined up, a gap, and wrapping).
+Components that hold other components. Each lays them out on its own 12-column **grid** (free placement, for dashboards; on a phone they go one under another), or in a **stack** (one after another, in a column or a row, with how they're spread and lined up, a gap, and wrapping). Their **Height** is **Fit content** (they grow with what's in them) or **Fixed** (what's in them scrolls).
 
 - **Container**: a card with an optional header (a title) and footer (buttons), and a border.
 - **Collapsible container**: a container whose header folds its body away and opens it again; Collapsed sets how it starts.

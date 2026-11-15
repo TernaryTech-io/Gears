@@ -17,9 +17,10 @@ import { pageRuntimeKey } from '../runtime/page/pageRuntime'
 import { designKey } from '../runtime/page/design'
 
 // Drawn in the Application's theme (its accent, font, corner radius and density), as the app shows it.
-defineProps<{ theme: FullTheme }>()
+const props = defineProps<{ theme: FullTheme }>()
 const builder = useBuilder()
 const page = builder.page
+const column = { flexDirection: 'column' }
 
 provide(pageRuntimeKey, createDesignHost(builder, usePageData()?.projectId ?? ''))
 provide(designKey, {
@@ -34,6 +35,13 @@ const sizeOf = (component: PageComponent | null, key: string) =>
   cssSize(builder.typeOf(component).properties.find(p => p.key === key), builder.prop(component, key))
 
 const maxWidth = computed(() => sizeOf(null, 'maxWidth') ?? '100%')
+// The device the page is shown on: its width decides the Columns' (a container query on the
+// sheet, as on the app's page). A desktop is at least 1200 px (the canvas scrolls, or zoom out),
+// unless the page is narrower; a tablet 834 px; a phone 390 px. The density can be previewed too.
+const sheetStyle = computed(() => builder.device.value === 'phone' ? { width: '390px', maxWidth: '390px' }
+  : builder.device.value === 'tablet' ? { width: '834px', maxWidth: '834px' }
+  : { maxWidth: maxWidth.value, minWidth: maxWidth.value === '100%' ? '1200px' : maxWidth.value })
+const canvasTheme = computed(() => ({ ...props.theme, density: builder.previewDensity.value ?? props.theme.density }))
 const pagePadding = computed(() => builder.prop(null, 'padding') !== 'none')
 const title = computed(() => String(builder.shown(null, 'title') ?? ''))
 
@@ -93,7 +101,7 @@ const buttonColor = (color: string) => ({ primary: 'primary', secondary: 'neutra
 </script>
 
 <template>
-  <TThemeScope :theme="theme" class="canvas-viewport" data-canvas @click="builder.select(null)">
+  <TThemeScope :theme="canvasTheme" class="canvas-viewport" data-canvas @click="builder.select(null)">
     <div class="canvas-scroll">
       <div class="canvas-zoom" :style="{ transform: `scale(${builder.zoom.value})`, width: `${100 / builder.zoom.value}%` }">
         <div class="canvas-row">
@@ -103,13 +111,13 @@ const buttonColor = (color: string) => ({ primary: 'primary', secondary: 'neutra
               @click.stop="builder.select(split(side)!.id)">
               <span class="frame-name"><TIcon name="layout-columns" />{{ split(side)!.name }}</span>
               <div :class="['split-body', { 'no-padding': builder.prop(split(side), 'padding') === 'none' }]">
-                <GridSurface :owner="split(side)!.id" :list="split(side)!.slots?.body ?? []" :min-rows="20" grow />
+                <StackSurface :owner="split(side)!.id" :list="split(side)!.slots?.body ?? []" :stack-style="column" fill />
               </div>
             </section>
           </template>
-          <section :class="['page-sheet', { flush: !pagePadding }]" :style="{ maxWidth }" @click.stop="builder.select(null)">
+          <section :class="['page-sheet', { flush: !pagePadding }]" :style="sheetStyle" @click.stop="builder.select(null)">
             <h2 v-if="title" class="page-title mb-3">{{ title }}</h2>
-            <GridSurface :owner="PAGE" :list="page.components ?? []" :min-rows="20" grow />
+            <StackSurface :owner="PAGE" :list="page.components ?? []" :stack-style="column" fill />
           </section>
         </div>
       </div>
@@ -171,6 +179,9 @@ const buttonColor = (color: string) => ({ primary: 'primary', secondary: 'neutra
   padding: var(--tblr-page-padding-y) calc(var(--tblr-gutter-x, 1.5rem) / 2);
 }
 .page-sheet.flush { padding: 0; }
+/* The page's width decides its Columns' (as the app's page does), and its stack fills the sheet. */
+.page-sheet { container: page / inline-size; }
+.page-sheet > .stack-surface, .split-body > .stack-surface { flex: 1 1 auto; }
 .split-panel {
   position: relative; flex: 0 1 auto; min-width: 10rem; display: flex; flex-direction: column;
   background: var(--tblr-bg-surface); border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius-lg); cursor: default;
