@@ -3,6 +3,21 @@ using System.Text.Json.Serialization;
 
 namespace Ternary.Gears.Pages;
 
+/// <summary>
+/// How a component's height is decided (App-Design-Plan.md): its place on the grid is the least
+/// height of one that hugs its content or holds others, and the height of a fixed one.
+/// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ComponentSizing>))]
+public enum ComponentSizing
+{
+    /// <summary>As tall as its content (text, inputs, buttons, cards), at least its place.</summary>
+    Hug,
+    /// <summary>Its place's height (charts, pictures, a PDF, an iframe, editors): it has no height of its own.</summary>
+    Fixed,
+    /// <summary>Grows with what it holds (containers, forms, modules, lists, tables), unless its Height is Fixed, when it scrolls inside its place.</summary>
+    Container
+}
+
 /// <summary>Where a component goes: on a grid or in a stack, as a frame of the page, or the page itself.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<ComponentPlacement>))]
 public enum ComponentPlacement
@@ -192,6 +207,9 @@ public sealed record ComponentType(string Type, string Label, string Icon, strin
 
     /// <summary>The values others can read of it (<see cref="ComponentCatalog.StateOf"/>).</summary>
     public IReadOnlyList<StateDefinition> State => ComponentCatalog.StateOf(this);
+
+    /// <summary>How its height is decided (<see cref="ComponentCatalog.SizingOf"/>).</summary>
+    public ComponentSizing Sizing => ComponentCatalog.SizingOf(Type);
 }
 
 /// <summary>
@@ -322,6 +340,20 @@ public static class ComponentCatalog
     /// an input's value, a table's selected rows and page, a chart's point, a container's step, a
     /// data item's state; and whether it's hidden, for what can be.
     /// </summary>
+    /// <summary>The types that hold others or a list of rows, and grow with them (<see cref="ComponentSizing.Container"/>).</summary>
+    private static readonly HashSet<string> Holding =
+        ["container", "collapsibleContainer", "steppedContainer", "tabbedContainer", "form", Module, "listView", "gridView", "table", "advancedTable", "editableTable"];
+
+    /// <summary>The types with no height of their own: their place's (<see cref="ComponentSizing.Fixed"/>). Charts are too.</summary>
+    private static readonly HashSet<string> Placed =
+        ["image", "circularImage", "icon", "divider", "imageGrid", "pdfViewer", "iframe", "html", "textArea", "codeEditor", "richTextEditor", "listBox"];
+
+    /// <summary>How a type's height is decided: it holds others, it takes its place's, or it hugs its content.</summary>
+    public static ComponentSizing SizingOf(string type) =>
+        Holding.Contains(type) ? ComponentSizing.Container
+        : Placed.Contains(type) || type.EndsWith("Chart", StringComparison.Ordinal) || type is "sparkline" or "heatMap" ? ComponentSizing.Fixed
+        : ComponentSizing.Hug;
+
     public static IReadOnlyList<StateDefinition> StateOf(ComponentType type)
     {
         List<StateDefinition> state = [];
@@ -422,10 +454,23 @@ public static class ComponentCatalog
         Options = [new("normal", "Normal"), new("none", "None")]
     };
 
+    // A panel's: grow with its content (a modal down the page) instead of scrolling inside it.
     private static PropertyDefinition ExpandToFit() => new("expandToFit", "Expand content to fit", Appearance, PropertyKind.Boolean)
     {
         Default = false,
         Help = "Grow with the content instead of scrolling."
+    };
+
+    /// <summary>
+    /// The Height of a component that holds others or rows: Fit content (its place is a least
+    /// height, and it grows with what's in it, pushing what's below down) or Fixed (its place's
+    /// height; what's in it scrolls). Before page format 2, "Expand content to fit".
+    /// </summary>
+    private static PropertyDefinition Height() => new("height", "Height", Appearance, PropertyKind.Choice)
+    {
+        Default = "auto",
+        Options = [new("auto", "Fit content"), new("fixed", "Fixed")],
+        Help = "Fit content grows with what's in it, pushing what's below down; Fixed keeps its place's height, and what's in it scrolls."
     };
 
     private static PropertyDefinition Position() => new("position", "Position", Appearance, PropertyKind.Choice)
@@ -494,7 +539,7 @@ public static class ComponentCatalog
         new("showBorder", "Show border", Appearance, PropertyKind.Boolean) { Default = true },
         new("borderColor", "Border color", Appearance, PropertyKind.Color) { Default = "default", Options = Colors, ShowWhen = new("showBorder", ["true"]) },
         new("borderWidth", "Border thickness", Appearance, PropertyKind.Number) { Default = 1, Min = 1, Max = 8, Unit = "px", ShowWhen = new("showBorder", ["true"]) },
-        ExpandToFit(),
+        Height(),
         Hidden(false),
         new("display", "Display", Layout, PropertyKind.Choice)
         {
@@ -1012,12 +1057,7 @@ public static class ComponentCatalog
         .. advanced ? AdvancedTableTools() : [],
         .. editable ? EditableTableTools() : [],
         Hidden(false),
-        new("height", "Height", Spacing, PropertyKind.Choice)
-        {
-            Default = "fixed",
-            Options = [new("auto", "Auto"), new("fixed", "Fixed")],
-            Help = "Auto grows with its rows; Fixed keeps its place's height, and the rows scroll."
-        },
+        Height(),
         Margin()
     ];
 
@@ -1245,11 +1285,7 @@ public static class ComponentCatalog
                     Default = new JsonObject(), Help = "Each input's value: fixed, or an expression ({{ ordersTable.selectedRow.CustomerId }}). Left empty, its default."
                 },
                 // Its place is a least height: a form that grows with its record makes it taller, not a scroll bar.
-                new("expandToFit", "Expand content to fit", Appearance, PropertyKind.Boolean)
-                {
-                    Default = true,
-                    Help = "Grow with the module's content, pushing what's below down, instead of scrolling inside its place."
-                },
+                Height(),
                 Hidden(false),
                 Margin()
             ],

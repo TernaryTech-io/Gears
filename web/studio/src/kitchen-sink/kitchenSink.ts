@@ -6,7 +6,8 @@
 import type { ComponentCatalog, ComponentType, JsonValue, PageComponent, PageDocument } from '../api'
 
 const item = 'people'
-const bound = (pageSize = 8): JsonValue => ({ item, pageSize, filter: null, sort: null })
+// A page size the builder offers (10, 25, 50, 100, 250, or 0 for all).
+const bound = (pageSize = 10): JsonValue => ({ item, pageSize, filter: null, sort: null })
 const url = (value: string): JsonValue => ({ from: 'url', name: null, url: value })
 const byStatus = (series: JsonValue[] = [{ field: 'amount', aggregate: 'Sum', label: 'Amount' }], extra: Record<string, JsonValue> = {}): JsonValue =>
   ({ x: { field: 'status', bucket: null }, y: null, size: null, splitBy: null, series, limit: 10, order: 'x', descending: false, ...extra })
@@ -15,8 +16,8 @@ const byStatus = (series: JsonValue[] = [{ field: 'amount', aggregate: 'Sum', la
 function propsOf(type: string): Record<string, JsonValue> {
   switch (type) {
     case 'table': case 'advancedTable': case 'editableTable': return { data: bound(), searchable: true, columns: tableColumns }
-    case 'listView': return { data: bound(5), searchable: true, filterFields: ['status'], sortFields: ['name'] }
-    case 'gridView': return { data: bound(6), searchable: true, columns: '3' }
+    case 'listView': return { data: bound(10), searchable: true, filterFields: ['status'], sortFields: ['name'] }
+    case 'gridView': return { data: bound(10), searchable: true, columns: '3' }
     case 'barChart': case 'stackedBarChart': case 'pieChart': case 'funnelChart': case 'treemapChart': case 'sunburstChart': case 'waterfallChart':
       return { data: bound(0), chart: byStatus() }
     case 'lineChart': case 'sparkline':
@@ -52,7 +53,7 @@ function contents(types: Map<string, ComponentType>, withTable: boolean): PageCo
   return [
     component(types, 'textInput', { x: 0, y: 0, w: 6 }, { label: 'Name' }),
     component(types, 'select', { x: 6, y: 0, w: 6 }, { label: 'Status' }),
-    ...(withTable ? [component(types, 'table', { x: 0, y: 10, w: 12, h: 30 }, { data: bound(5), columns: tableColumns })] : [component(types, 'button', { x: 0, y: 10 })])
+    ...(withTable ? [component(types, 'table', { x: 0, y: 10, w: 12, h: 30 }, { data: bound(10), columns: tableColumns })] : [component(types, 'button', { x: 0, y: 10 })])
   ]
 }
 

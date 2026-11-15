@@ -174,7 +174,7 @@ runtime.
     heights are rows of 8 px. A test lists them and is marked as expected to fail until then.
   - The canvas's 4 px gutter.
 
-**Phase 2: built (2026-11-14), waiting for review.**
+**Phase 2: done (2026-11-14).**
 - **One set of components:** the canvas draws pages with the app's own (`runtime/page`: `PageItem`,
   `PageContainer`, `PageForm`, `PageListView`, `PageModule`). `ComponentView`, `BuilderContainer`,
   `BuilderListView` and `BuilderModuleView` are gone.
@@ -200,6 +200,41 @@ runtime.
     doesn't. A test lists them and is marked as expected to fail until then.
   - Buttons at comfortable and spacious, sliders, radio groups, list boxes and checkbox trees
     already don't fit their default rows.
+
+**Phase 3: built (2026-11-14), waiting for review.** It also did most of phase 4: on the canvas
+too, a component's rows are a least height and grow with its content.
+- **Contracts:** each type in the catalog has a `sizing` (`ComponentCatalog.SizingOf`):
+  - **Hug:** text, inputs, buttons, links, stat and trend cards.
+  - **Fixed:** charts, pictures, the image grid, the PDF viewer, iframes, HTML, text areas, code
+    and rich text editors, list boxes, dividers and icons.
+  - **Container:** the containers, forms, modules, List and Grid views, and tables.
+  `PageItem` draws each by its contract: its place is the height of a Fixed one, and the least
+  height of the others.
+- **Height:** a Container's Height is Fit content (the default: it grows with what it holds,
+  pushing what's below down) or Fixed (it scrolls inside its place).
+  - It replaces "Expand content to fit" on components. Panels keep theirs.
+  - Tables' Height now defaults to Fit content too.
+- **Page format 2:** pages and modules are upgraded as they're read and as they're saved
+  (`PageRules.Upgrade`). Expand content to fit off becomes Height Fixed; on is dropped, since Fit
+  content is now the default. Model-generated forms no longer set it.
+- **The canvas's grid is the app's:** a CSS grid of 8 px rows that grow with their content
+  (`GridSurface`). Dragging and resizing map the pointer through the rows as drawn
+  (`dragging.ts`, `rowAt`). A List view's canvas shows the same first page as the app (at most
+  100 rows).
+- **Dropping into containers:** the grid's box takes the drops and fills the container's body, so
+  the whole container is a drop area. In a container that fits its content, a drop below its
+  components goes just after them, or to the top of an empty one.
+- **Tests:**
+  - On the canvas, each component now takes the same columns and the same height as in the app,
+    at every density.
+  - No component scrolls or cuts off its content.
+  - `PageSizingTests` covers the contracts and the upgrade.
+  - The browser tests run four at a time, after warming the dev server up (`e2e/warm-up.ts`).
+- **Left for phase 4:**
+  - Rows are still 8 px at every density, and the 4 px gutter is fixed. Both go on the density's
+    scale.
+  - A folded collapsible container keeps its rows on the canvas; in the app, the rows below move
+    up.
 
 1. **Tokens and a harness.** Define the token scale and remap Tabler's variables to it (the
    quick win). Build the kitchen-sink page and the visual-regression tests at 3 densities ×

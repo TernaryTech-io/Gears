@@ -429,7 +429,8 @@
           "type": "object",
           "description": "The values in the page\u0027s address, by name."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "sidePanel",
@@ -733,7 +734,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "modalPanel",
@@ -1019,7 +1021,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "toast",
@@ -1304,7 +1307,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s showing."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "splitPanel",
@@ -1517,7 +1521,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "container",
@@ -1719,18 +1724,31 @@
           "optionIcons": false
         },
         {
-          "key": "expandToFit",
-          "label": "Expand content to fit",
+          "key": "height",
+          "label": "Height",
           "section": "Appearance",
-          "kind": "Boolean",
-          "default": false,
-          "options": null,
+          "kind": "Choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Fit content",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "fixed",
+              "label": "Fixed",
+              "hint": null,
+              "icon": null
+            }
+          ],
           "units": null,
           "min": null,
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Grow with the content instead of scrolling.",
+          "help": "Fit content grows with what\u0027s in it, pushing what\u0027s below down; Fixed keeps its place\u0027s height, and what\u0027s in it scrolls.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false
@@ -2075,7 +2093,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Container"
     },
     {
       "type": "module",
@@ -2123,18 +2142,31 @@
           "optionIcons": false
         },
         {
-          "key": "expandToFit",
-          "label": "Expand content to fit",
+          "key": "height",
+          "label": "Height",
           "section": "Appearance",
-          "kind": "Boolean",
-          "default": true,
-          "options": null,
+          "kind": "Choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Fit content",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "fixed",
+              "label": "Fixed",
+              "hint": null,
+              "icon": null
+            }
+          ],
           "units": null,
           "min": null,
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Grow with the module\u0027s content, pushing what\u0027s below down, instead of scrolling inside its place.",
+          "help": "Fit content grows with what\u0027s in it, pushing what\u0027s below down; Fixed keeps its place\u0027s height, and what\u0027s in it scrolls.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false
@@ -2209,7 +2241,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Container"
     },
     {
       "type": "listView",
@@ -2394,18 +2427,31 @@
           "optionIcons": false
         },
         {
-          "key": "expandToFit",
-          "label": "Expand content to fit",
+          "key": "height",
+          "label": "Height",
           "section": "Appearance",
-          "kind": "Boolean",
-          "default": false,
-          "options": null,
+          "kind": "Choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Fit content",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "fixed",
+              "label": "Fixed",
+              "hint": null,
+              "icon": null
+            }
+          ],
           "units": null,
           "min": null,
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Grow with the content instead of scrolling.",
+          "help": "Fit content grows with what\u0027s in it, pushing what\u0027s below down; Fixed keeps its place\u0027s height, and what\u0027s in it scrolls.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false
@@ -3036,7 +3082,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Container"
     },
     {
       "type": "gridView",
@@ -3221,18 +3268,31 @@
           "optionIcons": false
         },
         {
-          "key": "expandToFit",
-          "label": "Expand content to fit",
+          "key": "height",
+          "label": "Height",
           "section": "Appearance",
-          "kind": "Boolean",
-          "default": false,
-          "options": null,
+          "kind": "Choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Fit content",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "fixed",
+              "label": "Fixed",
+              "hint": null,
+              "icon": null
+            }
+          ],
           "units": null,
           "min": null,
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Grow with the content instead of scrolling.",
+          "help": "Fit content grows with what\u0027s in it, pushing what\u0027s below down; Fixed keeps its place\u0027s height, and what\u0027s in it scrolls.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false
@@ -3962,7 +4022,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Container"
     },
     {
       "type": "form",
@@ -4206,18 +4267,31 @@
           "optionIcons": false
         },
         {
-          "key": "expandToFit",
-          "label": "Expand content to fit",
+          "key": "height",
+          "label": "Height",
           "section": "Appearance",
-          "kind": "Boolean",
-          "default": false,
-          "options": null,
+          "kind": "Choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Fit content",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "fixed",
+              "label": "Fixed",
+              "hint": null,
+              "icon": null
+            }
+          ],
           "units": null,
           "min": null,
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Grow with the content instead of scrolling.",
+          "help": "Fit content grows with what\u0027s in it, pushing what\u0027s below down; Fixed keeps its place\u0027s height, and what\u0027s in it scrolls.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false
@@ -4762,7 +4836,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Container"
     },
     {
       "type": "collapsibleContainer",
@@ -4942,18 +5017,31 @@
           "optionIcons": false
         },
         {
-          "key": "expandToFit",
-          "label": "Expand content to fit",
+          "key": "height",
+          "label": "Height",
           "section": "Appearance",
-          "kind": "Boolean",
-          "default": false,
-          "options": null,
+          "kind": "Choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Fit content",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "fixed",
+              "label": "Fixed",
+              "hint": null,
+              "icon": null
+            }
+          ],
           "units": null,
           "min": null,
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Grow with the content instead of scrolling.",
+          "help": "Fit content grows with what\u0027s in it, pushing what\u0027s below down; Fixed keeps its place\u0027s height, and what\u0027s in it scrolls.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false
@@ -5350,7 +5438,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Container"
     },
     {
       "type": "steppedContainer",
@@ -5599,18 +5688,31 @@
           "optionIcons": false
         },
         {
-          "key": "expandToFit",
-          "label": "Expand content to fit",
+          "key": "height",
+          "label": "Height",
           "section": "Appearance",
-          "kind": "Boolean",
-          "default": false,
-          "options": null,
+          "kind": "Choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Fit content",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "fixed",
+              "label": "Fixed",
+              "hint": null,
+              "icon": null
+            }
+          ],
           "units": null,
           "min": null,
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Grow with the content instead of scrolling.",
+          "help": "Fit content grows with what\u0027s in it, pushing what\u0027s below down; Fixed keeps its place\u0027s height, and what\u0027s in it scrolls.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false
@@ -5985,7 +6087,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Container"
     },
     {
       "type": "tabbedContainer",
@@ -6247,18 +6350,31 @@
           "optionIcons": false
         },
         {
-          "key": "expandToFit",
-          "label": "Expand content to fit",
+          "key": "height",
+          "label": "Height",
           "section": "Appearance",
-          "kind": "Boolean",
-          "default": false,
-          "options": null,
+          "kind": "Choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Fit content",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "fixed",
+              "label": "Fixed",
+              "hint": null,
+              "icon": null
+            }
+          ],
           "units": null,
           "min": null,
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Grow with the content instead of scrolling.",
+          "help": "Fit content grows with what\u0027s in it, pushing what\u0027s below down; Fixed keeps its place\u0027s height, and what\u0027s in it scrolls.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false
@@ -6627,7 +6743,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Container"
     },
     {
       "type": "fileInput",
@@ -6999,7 +7116,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "textInput",
@@ -7377,7 +7495,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "textArea",
@@ -7715,7 +7834,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "codeEditor",
@@ -8031,7 +8151,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "richTextEditor",
@@ -8381,7 +8502,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "select",
@@ -8749,7 +8871,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "multiSelect",
@@ -9117,7 +9240,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "checkbox",
@@ -9369,7 +9493,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "checkboxGroup",
@@ -9736,7 +9861,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "checkboxTree",
@@ -10063,7 +10189,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "listBox",
@@ -10399,7 +10526,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "radioGroup",
@@ -10796,7 +10924,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "segmentedControl",
@@ -11168,7 +11297,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "switch",
@@ -11420,7 +11550,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "switchGroup",
@@ -11787,7 +11918,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "dateInput",
@@ -12271,7 +12403,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "dateRange",
@@ -12772,7 +12905,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "timeInput",
@@ -13234,7 +13368,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "dateTimeInput",
@@ -13791,7 +13926,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "datePicker",
@@ -14275,7 +14411,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "numberInput",
@@ -14764,7 +14901,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "slider",
@@ -15149,7 +15287,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "rating",
@@ -15630,7 +15769,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "tags",
@@ -15968,7 +16108,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "text",
@@ -16225,7 +16366,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "textBlock",
@@ -16482,7 +16624,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "table",
@@ -16711,13 +16854,13 @@
         {
           "key": "height",
           "label": "Height",
-          "section": "Spacing",
+          "section": "Appearance",
           "kind": "Choice",
-          "default": "fixed",
+          "default": "auto",
           "options": [
             {
               "value": "auto",
-              "label": "Auto",
+              "label": "Fit content",
               "hint": null,
               "icon": null
             },
@@ -16733,7 +16876,7 @@
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Auto grows with its rows; Fixed keeps its place\u0027s height, and the rows scroll.",
+          "help": "Fit content grows with what\u0027s in it, pushing what\u0027s below down; Fixed keeps its place\u0027s height, and what\u0027s in it scrolls.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false
@@ -16929,7 +17072,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Container"
     },
     {
       "type": "advancedTable",
@@ -17248,13 +17392,13 @@
         {
           "key": "height",
           "label": "Height",
-          "section": "Spacing",
+          "section": "Appearance",
           "kind": "Choice",
-          "default": "fixed",
+          "default": "auto",
           "options": [
             {
               "value": "auto",
-              "label": "Auto",
+              "label": "Fit content",
               "hint": null,
               "icon": null
             },
@@ -17270,7 +17414,7 @@
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Auto grows with its rows; Fixed keeps its place\u0027s height, and the rows scroll.",
+          "help": "Fit content grows with what\u0027s in it, pushing what\u0027s below down; Fixed keeps its place\u0027s height, and what\u0027s in it scrolls.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false
@@ -17503,7 +17647,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Container"
     },
     {
       "type": "editableTable",
@@ -17856,13 +18001,13 @@
         {
           "key": "height",
           "label": "Height",
-          "section": "Spacing",
+          "section": "Appearance",
           "kind": "Choice",
-          "default": "fixed",
+          "default": "auto",
           "options": [
             {
               "value": "auto",
-              "label": "Auto",
+              "label": "Fit content",
               "hint": null,
               "icon": null
             },
@@ -17878,7 +18023,7 @@
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Auto grows with its rows; Fixed keeps its place\u0027s height, and the rows scroll.",
+          "help": "Fit content grows with what\u0027s in it, pushing what\u0027s below down; Fixed keeps its place\u0027s height, and what\u0027s in it scrolls.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false
@@ -18147,7 +18292,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Container"
     },
     {
       "type": "barChart",
@@ -18530,7 +18676,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "stackedBarChart",
@@ -18900,7 +19047,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "lineChart",
@@ -19274,7 +19422,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "mixedChart",
@@ -19597,7 +19746,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "pieChart",
@@ -19962,7 +20112,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "scatterChart",
@@ -20285,7 +20436,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "bubbleChart",
@@ -20608,7 +20760,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "sparkline",
@@ -20931,7 +21084,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "funnelChart",
@@ -21290,7 +21444,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "heatMap",
@@ -21613,7 +21768,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "treemapChart",
@@ -21936,7 +22092,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "sunburstChart",
@@ -22242,7 +22399,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "sankeyChart",
@@ -22548,7 +22706,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "waterfallChart",
@@ -22871,7 +23030,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "customChart",
@@ -23090,7 +23250,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "statCard",
@@ -23517,7 +23678,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "trendCard",
@@ -24112,7 +24274,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "imageGrid",
@@ -24580,7 +24743,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "pdfViewer",
@@ -24871,7 +25035,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "image",
@@ -25212,7 +25377,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "circularImage",
@@ -25558,7 +25724,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "icon",
@@ -25801,7 +25968,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "html",
@@ -25942,7 +26110,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "iframe",
@@ -26274,7 +26443,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "divider",
@@ -26559,7 +26729,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Fixed"
     },
     {
       "type": "button",
@@ -26783,7 +26954,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "buttonGroup",
@@ -27063,7 +27235,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "splitButton",
@@ -27319,7 +27492,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     },
     {
       "type": "link",
@@ -27681,7 +27855,8 @@
           "type": "boolean",
           "description": "Whether it\u0027s hidden."
         }
-      ]
+      ],
+      "sizing": "Hug"
     }
   ],
   "presets": [
@@ -27840,7 +28015,8 @@
         "type": "number",
         "description": "How many rows its filters give."
       }
-    ]
+    ],
+    "sizing": "Hug"
   },
   "variableTypes": [
     "text",

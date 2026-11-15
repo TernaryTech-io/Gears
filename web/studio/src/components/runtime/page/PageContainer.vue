@@ -24,7 +24,8 @@ const type = computed(() => props.component.type)
 
 const look = computed(() => containerLook(prop))
 const stack = computed(() => stackLook(prop))
-const expands = computed(() => prop('expandToFit') === true)
+// Fit content (the default) grows with what's in it; Fixed keeps its place's height, scrolling inside.
+const expands = computed(() => prop('height') !== 'fixed')
 
 const collapsible = computed(() => type.value === 'collapsibleContainer')
 const collapsed = computed(() => collapsible.value && runtime.collapsed(props.component))
@@ -67,7 +68,7 @@ const style = computed(() => [look.value.style, collapsed.value ? {} : expands.v
     <div :class="['rt-container-main', { vertical }]">
       <TabStrip v-if="vertical" :tabs="tabs" :current="current" vertical :display="String(prop('tabDisplay') ?? 'both')" class="border-end" data-design-live
         @select="i => runtime.call(component.name, 'setTab', { tab: tabs[i]!.id })" />
-      <div v-if="!collapsed && slot" :class="['rt-container-body', { 'p-0': prop('padding') === 'none' }]" :role="tabbed ? 'tabpanel' : undefined">
+      <div v-if="!collapsed && slot" :class="['rt-container-body', { 'p-0': prop('padding') === 'none', design: design?.editable }]" :role="tabbed ? 'tabpanel' : undefined">
         <template v-if="design?.editable">
           <component :is="design.Stack" v-if="slot.layout === 'Stack'" :owner="component.id" :slot-name="slot.name" :list="list" :stack-style="stack.style" :row="stack.row" fill />
           <component :is="design.Grid" v-else :owner="component.id" :slot-name="slot.name" :list="list" fill />
@@ -99,5 +100,7 @@ const style = computed(() => [look.value.style, collapsed.value ? {} : expands.v
 .rt-container-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: var(--tblr-card-spacer-y) var(--tblr-card-spacer-x); }
 .rt-container.expands .rt-container-body { overflow: visible; }
 .rt-footer { display: flex; gap: var(--t-space-2); }
+/* On the canvas, the builder's surface fills the body. */
+.rt-container-body.design { display: flex; flex-direction: column; }
 .rt-toggle { display: flex; align-items: center; gap: var(--t-space-2); width: 100%; margin: calc(-1 * var(--t-space-1)) 0; padding: var(--t-space-1) 0; border: 0; background: none; color: inherit; text-align: start; }
 </style>

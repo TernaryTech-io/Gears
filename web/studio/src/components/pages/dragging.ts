@@ -27,11 +27,29 @@ export function useDragging(builder: Builder) {
     return null
   }
 
-  /** A grid surface's column width and row height on screen (the canvas may be zoomed). */
+  /** A grid surface's place and column width on screen (the canvas may be zoomed). */
   function metrics(surface: HTMLElement) {
     const rect = surface.getBoundingClientRect()
     const scale = surface.offsetWidth ? rect.width / surface.offsetWidth : 1
-    return { rect, column: rect.width / builder.catalog.columns, row: builder.catalog.rowHeight * scale }
+    return { rect, scale, column: rect.width / builder.catalog.columns }
+  }
+
+  /**
+   * The row of a grid surface at a point on screen, with how far into it (2.5: halfway down the
+   * third). Rows are 8 px but grow with what's in them, so it goes by the rows as drawn; past the
+   * last, by 8 px rows.
+   */
+  function rowAt(surface: HTMLElement, clientY: number) {
+    const { rect, scale } = metrics(surface)
+    const base = builder.catalog.rowHeight
+    const tracks = getComputedStyle(surface).gridTemplateRows.split(' ').map(parseFloat).filter(n => Number.isFinite(n) && n > 0)
+    let y = (clientY - rect.top) / scale
+    if (y < 0) return y / base
+    for (let i = 0; i < tracks.length; i++) {
+      if (y < tracks[i]!) return i + y / tracks[i]!
+      y -= tracks[i]!
+    }
+    return tracks.length + y / base
   }
 
   function targetAt(x: number, y: number): DropTarget | null {
@@ -41,12 +59,21 @@ export function useDragging(builder: Builder) {
     const slot = surface.dataset.surfaceSlot!
     const layout = surface.dataset.surfaceLayout as SlotLayout
     if (layout === 'Grid') {
-      const { rect, column, row } = metrics(surface)
+      // The surface is the grid's box; the rows are the grid's.
+      const grid = surface.querySelector<HTMLElement>(':scope > .grid-surface') ?? surface
+      const { rect, column } = metrics(grid)
       const w = Math.min(builder.catalog.columns, drag.w)
+      let row = Math.max(0, Math.round(rowAt(grid, y) - drag.grabRow))
+      // In a container that fits its content, below its components is just after them.
+      if (surface.dataset.surfaceFit === 'true') {
+        const id = drag.mode === 'new' ? GHOST : drag.id
+        const bottom = peek(owner, slot).filter(c => c.id !== id && c.layout).reduce((max, c) => Math.max(max, c.layout!.y + c.layout!.h), 0)
+        row = Math.min(row, bottom)
+      }
       return {
         owner, slot, layout, index: 0,
         x: Math.max(0, Math.min(builder.catalog.columns - w, Math.round((x - rect.left) / column - drag.grabCol))),
-        y: Math.max(0, Math.round((y - rect.top) / row - drag.grabRow))
+        y: row
       }
     }
     // A stack: before the first component whose middle is past the pointer (to its right in a row,
@@ -141,7 +168,7 @@ export function useDragging(builder: Builder) {
     if (at.layout === 'Grid') {
       const rect = element.getBoundingClientRect()
       grabCol = Math.floor((event.clientX - rect.left) / (rect.width / layout.w))
-      grabRow = Math.floor((event.clientY - rect.top) / (rect.height / layout.h))
+      grabRow = element.parentElement ? Math.max(0, Math.floor(rowAt(element.parentElement, event.clientY) - layout.y)) : 0
     }
     begin(event, { mode: 'move', id: component.id, type: component.type, w: at.layout === 'Grid' ? layout.w : builder.types.get(component.type)?.width || layout.w, h: layout.h, grabCol, grabRow })
   }
@@ -159,9 +186,8 @@ export function useDragging(builder: Builder) {
     const at = builder.locate(drag.id)
     const surface = at && document.querySelector<HTMLElement>(`[data-component-id="${drag.id}"]`)?.parentElement
     if (!at || !surface || !drag.start) return
-    const { column, row } = metrics(surface)
+    const { column } = metrics(surface)
     const dx = Math.round((event.clientX - drag.startX) / column)
-    const dy = Math.round((event.clientY - drag.startY) / row)
     const start = drag.start
     const columns = builder.catalog.columns
     let { x, w, h } = start
@@ -170,7 +196,8 @@ export function useDragging(builder: Builder) {
       x = Math.max(0, Math.min(start.x + start.w - 1, start.x + dx))
       w = start.w - (x - start.x)
     }
-    if (drag.edge.includes('s')) h = Math.max(1, Math.min(2000, start.h + dy))
+    // The bottom edge goes to the row boundary nearest the pointer.
+    if (drag.edge.includes('s')) h = Math.max(1, Math.min(2000, Math.round(rowAt(surface, event.clientY)) - start.y))
     const layout = { x, y: start.y, w, h }
     drag.target = { owner: at.owner?.id ?? PAGE, slot: at.slot, layout: 'Grid', x, y: start.y, index: at.index }
     drag.preview = settle(at.list.filter(c => c.layout).map(c => ({ id: c.id, layout: c.layout! })), drag.id, layout)

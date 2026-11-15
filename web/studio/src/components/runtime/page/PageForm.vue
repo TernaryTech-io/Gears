@@ -19,7 +19,7 @@ const design = useDesign()
 const prop = (key: string) => runtime.prop(props.component, key)
 const look = computed(() => containerLook(prop))
 const stack = computed(() => stackLook(prop))
-const expands = computed(() => prop('expandToFit') === true)
+const expands = computed(() => prop('height') !== 'fixed')
 const slot = computed(() => slotsOf(runtime.types.get(props.component.type), prop)[0])
 const list = computed(() => props.component.slots?.[slot.value?.name ?? 'body'] ?? [])
 const state = computed(() => runtime.forms[props.component.id])
@@ -41,7 +41,7 @@ const style = computed(() => [look.value.style, expands.value ? { minHeight: pro
       <h3 class="card-title">{{ prop('title') }}</h3>
       <TBadge v-if="state?.mode === 'view'" color="neutral" label="View" class="ms-auto" />
     </div>
-    <div :class="['rt-form-body', { 'p-0': prop('padding') === 'none' }]">
+    <div :class="['rt-form-body', { 'p-0': prop('padding') === 'none', design: design?.editable }]">
       <template v-if="design?.editable && slot">
         <component :is="design.Stack" v-if="slot.layout === 'Stack'" :owner="component.id" :slot-name="slot.name" :list="list" :stack-style="stack.style" :row="stack.row" fill />
         <component :is="design.Grid" v-else :owner="component.id" :slot-name="slot.name" :list="list" fill />
@@ -66,4 +66,6 @@ const style = computed(() => [look.value.style, expands.value ? { minHeight: pro
 .rt-form-error { padding: 0 var(--tblr-card-spacer-x) var(--t-space-2); }
 .rt-form-footer { display: flex; align-items: center; gap: var(--t-space-2); }
 .rt-form.expands .rt-form-body { overflow: visible; }
+/* On the canvas, the builder's surface fills the body. */
+.rt-form-body.design { display: flex; flex-direction: column; }
 </style>

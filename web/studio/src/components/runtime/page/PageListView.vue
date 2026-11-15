@@ -30,15 +30,15 @@ const design = useDesign()
 const prop = (key: string) => runtime.prop(props.component, key)
 const look = computed(() => containerLook(prop))
 const stack = computed(() => stackLook(prop))
-const expands = computed(() => prop('expandToFit') === true)
+const expands = computed(() => prop('height') !== 'fixed')
 const grid = computed(() => props.component.type === 'gridView')
 
 // ---- Its rows ----
 const scope = useDataScope(() => props.component)
 const binding = computed(() => bindingOf(prop('data'), scope, runtime.valueOfName))
 const filter = computed(() => filterOf(binding.value, runtime.valueOfName))
-// On the canvas, a first page of at most 10 rows.
-const pageSize = computed(() => (design ? Math.min(binding.value.pageSize || 10, 10) : binding.value.pageSize || 1000))
+// On the canvas, the same first page (at most 100 rows: All shows the first 100).
+const pageSize = computed(() => (design ? Math.min(binding.value.pageSize || 100, 100) : binding.value.pageSize || 1000))
 const paging = computed(() => (binding.value.pageSize > 0 ? String(prop('paging') ?? 'pages') : 'pages'))
 const appending = computed(() => paging.value !== 'pages')
 const page = ref(1)

@@ -87,45 +87,51 @@ const pdf = ref<InstanceType<typeof PdfView> | null>(null)
 watch(pdf, view => runtime.registerChart(props.component, view ? { setPage: n => view.setPage(n), download: () => view.download() } : null))
 
 const height = computed(() => `${(props.component.layout?.h ?? runtime.types.get(props.component.type)?.height ?? 5) * runtime.catalog.rowHeight - (prop('margin') === 'none' ? 0 : 8)}px`)
+// Its sizing (the catalog's): its place is the height of a Fixed one (and of a container whose
+// Height is Fixed), and the least height of the others, which grow with their content. In a
+// panel's stack, a Hug one takes just its content's height.
+const sizing = computed(() => runtime.types.get(props.component.type)?.sizing ?? 'Hug')
+const fixed = computed(() => sizing.value === 'Fixed' || (sizing.value === 'Container' && prop('height') === 'fixed'))
+const box = computed(() => (fixed.value ? { height: height.value } : props.stacked && sizing.value === 'Hug' ? {} : { minHeight: height.value }))
 </script>
 
 <template>
-  <div v-if="component.type === 'text' || component.type === 'textBlock'" :class="[text.class, { 'page-text-block': component.type === 'textBlock' }]" :style="[text.style, { minHeight: stacked ? undefined : height }]">
+  <div v-if="component.type === 'text' || component.type === 'textBlock'" :class="[text.class, { 'page-text-block': component.type === 'textBlock' }]" :style="[text.style, box]">
     <div v-if="text.html !== null" class="page-markdown" v-html="text.html" />
     <div v-else class="page-plain">{{ text.plain }}</div>
   </div>
 
-  <div v-else-if="component.type === 'button'" class="page-button" :style="{ height }">
+  <div v-else-if="component.type === 'button'" class="page-button" :style="box">
     <TButton v-bind="button" @click="runtime.fire(component, 'click')" />
   </div>
 
-  <div v-else-if="component.type === 'buttonGroup'" class="page-button-group" :style="[{ minHeight: stacked ? undefined : height }, group.style]">
+  <div v-else-if="component.type === 'buttonGroup'" class="page-button-group" :style="[box, group.style]">
     <TButtonGroup :items="group.items" :color="group.color" :variant="group.variant" :size="group.size" :vertical="group.vertical" :block="group.block"
       :label="component.name" @click="item => runtime.fire(component, 'click', item.value)" />
   </div>
 
-  <div v-else-if="component.type === 'splitButton'" class="page-split-button" :style="{ height }">
+  <div v-else-if="component.type === 'splitButton'" class="page-split-button" :style="box">
     <TSplitButton :label="split.label" :icon="split.icon" :items="menu" :color="split.color" :style="split.style" :variant="split.variant"
       :disabled="split.disabled" :block="split.block" @click="runtime.fire(component, 'click')" />
   </div>
 
   <HtmlView :preview="preview" v-else-if="component.type === 'html'" :html="String(prop('html') ?? '')" :css="String(prop('css') ?? '')" :scroll="prop('scroll') !== false"
-    :style="{ height: stacked ? undefined : height }" @action="a => runtime.htmlClick(component, a)" @navigate="runtime.goToPath" />
+    :style="stacked ? undefined : box" @action="a => runtime.htmlClick(component, a)" @navigate="runtime.goToPath" />
 
   <IframeView :preview="preview" v-else-if="component.type === 'iframe'" :key="runtime.reloads[component.id] ?? 0" :prop="prop" :url="String(prop('url') ?? '').trim()"
-    :style="{ height }" @load="runtime.fire(component, 'load')" />
+    :style="box" @load="runtime.fire(component, 'load')" />
 
-  <LinkView :preview="preview" v-else-if="component.type === 'link'" :prop="prop" :href="link?.href" :new-tab="link?.newTab" :style="{ minHeight: stacked ? undefined : height }"
+  <LinkView :preview="preview" v-else-if="component.type === 'link'" :prop="prop" :href="link?.href" :new-tab="link?.newTab" :style="box"
     @click="linkClick" />
 
-  <div v-else-if="isInput" ref="input" :style="fills ? { height } : undefined" @focusin="runtime.fire(component, 'focus')" @focusout="left"
+  <div v-else-if="isInput" ref="input" :style="fills ? box : undefined" @focusin="runtime.fire(component, 'focus')" @focusout="left"
     @keydown.enter="component.type === 'textInput' && runtime.fire(component, 'submit')">
     <InputView :preview="preview" v-model="inputValue" :component="component" :prop="prop" :error="runtime.problem(component)" :row-height="runtime.catalog.rowHeight" :files="runtime.files"
       @focus="runtime.fire(component, 'focus')" @blur="left" />
   </div>
 
-  <!-- A table's height: its place's (Fixed), or as tall as its rows, at least its place's (Auto). -->
-  <div v-else-if="['table', 'advancedTable', 'editableTable'].includes(component.type)" :style="prop('height') === 'auto' ? { minHeight: stacked ? undefined : height } : { height }">
+  <!-- A table's height: as tall as its rows, at least its place's (Fit content), or its place's (Fixed). -->
+  <div v-else-if="['table', 'advancedTable', 'editableTable'].includes(component.type)" :style="box">
     <TableView :preview="preview" ref="table" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       :result-limit="runtime.data.resultLimit" :value-of="runtime.valueOfName" :models="runtime.data.models" :read-only="runtime.data.readOnly"
       @row-click="runtime.fire(component, 'rowClick')" @change="runtime.fire(component, 'change')" @save="runtime.fire(component, 'save')"
@@ -137,32 +143,32 @@ const height = computed(() => `${(props.component.layout?.h ?? runtime.types.get
   </div>
 
   <!-- An image grid and a PDF viewer fill their place. -->
-  <div v-else-if="component.type === 'imageGrid'" :style="{ height }">
+  <div v-else-if="component.type === 'imageGrid'" :style="box">
     <GridView :preview="preview" ref="grid" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       :value-of="runtime.valueOfName" @image-click="runtime.fire(component, 'imageClick')" @load="runtime.fire(component, 'load')"
       @error="runtime.fire(component, 'error')" @state="state => (runtime.tableState[component.id] = state as unknown as Record<string, unknown>)" />
   </div>
-  <div v-else-if="component.type === 'pdfViewer'" :style="{ height }">
+  <div v-else-if="component.type === 'pdfViewer'" :style="box">
     <PdfView :preview="preview" ref="pdf" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       @load="runtime.fire(component, 'load')" @error="runtime.fire(component, 'error')" @page-change="runtime.fire(component, 'pageChange')"
       @state="state => (runtime.tableState[component.id] = state as unknown as Record<string, unknown>)" />
   </div>
 
-  <!-- A stat or trend card fills its place. -->
-  <div v-else-if="['statCard', 'trendCard'].includes(component.type)" :style="{ height }">
+  <!-- A stat or trend card: as tall as its content, at least its place. -->
+  <div v-else-if="['statCard', 'trendCard'].includes(component.type)" :style="box" class="d-flex flex-column">
     <CardView :preview="preview" ref="card" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       :value-of="runtime.valueOfName" @click="runtime.fire(component, 'click')" @load="runtime.fire(component, 'load')" @error="runtime.fire(component, 'error')"
       @state="state => (runtime.tableState[component.id] = state as unknown as Record<string, unknown>)" />
   </div>
 
   <!-- An image, icon or divider fills its place (a stacked one keeps its own height). -->
-  <div v-else-if="['image', 'circularImage', 'icon', 'divider'].includes(component.type)" :style="{ height }">
+  <div v-else-if="['image', 'circularImage', 'icon', 'divider'].includes(component.type)" :style="box">
     <PresentationView :preview="preview" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       @click="runtime.fire(component, 'click')" @load="runtime.fire(component, 'load')" @error="runtime.fire(component, 'error')" />
   </div>
 
   <!-- A chart fills its place. -->
-  <div v-else-if="isChart(component.type)" :style="{ height }">
+  <div v-else-if="isChart(component.type)" :style="box">
     <ChartView :preview="preview" ref="chart" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       :value-of="runtime.valueOfName" @point-click="runtime.fire(component, 'pointClick')" @load="runtime.fire(component, 'load')"
       @error="runtime.fire(component, 'error')" @state="state => (runtime.tableState[component.id] = state as unknown as Record<string, unknown>)" />

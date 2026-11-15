@@ -12,6 +12,8 @@ async function open(page: Page, density: string, width: number, mode = 'light') 
   await page.setViewportSize({ width, height: 900 })
   await page.goto(`/kitchen-sink?density=${density}&mode=${mode}`)
   await page.waitForLoadState('networkidle')
+  // Its components drawn (not a page the dev server is still reloading).
+  await page.locator('.rt-main .rt-cell').first().waitFor()
   // Charts draw with an animation; fonts and pictures load.
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(1500)
@@ -90,10 +92,9 @@ for (const density of densities) {
   }
 }
 
-// What the fixed heights still do (phases 3 and 4 fix them): a component whose content doesn't fit
-// its place, so it scrolls or is cut off. Expected to fail until then; it lists them.
+// A component whose content doesn't fit its place, so it scrolls or is cut off: none, since each
+// sizes by its contract (phase 3).
 test('no component scrolls or cuts off its content', async ({ page }) => {
-  test.fail(true, 'Components still have fixed heights (App-Design-Plan.md, phases 3 and 4).')
   const found: string[] = []
   for (const density of densities) {
     await open(page, density, widths.desktop)

@@ -23,16 +23,14 @@ const moving = computed(() => drag.active && drag.mode === 'move' && drag.id ===
 const resizing = computed(() => drag.active && drag.mode === 'resize' && drag.id === props.component.id)
 const hidden = computed(() => builder.shown(props.component, 'hidden') === true)
 const edges = computed(() => props.layout === 'Grid' && selected.value && builder.canEdit.value ? (['e', 'w', 's', 'se', 'sw'] as const) : [])
-// In a stack a component takes its width in columns of 12 and its height in rows (a folded
-// collapsible container, just its header); on a grid the grid places it. Margin None drops the
-// space around it.
+// In a stack a component takes its width in columns of 12; on a grid the grid places it. Margin
+// None drops the space around it.
 const stackStyle = computed(() => {
   if (props.layout !== 'Stack') return {}
   // In a side or modal panel, as the app's: the panel's width, and its own height.
   if (props.stacked) return { width: '100%' }
-  const folded = props.component.type === 'collapsibleContainer' && builder.shown(props.component, 'collapsed') === true
-  const h = props.component.layout?.h ?? builder.types.get(props.component.type)?.height ?? 5
-  return { width: stackWidth(props.component.layout?.w), height: folded ? 'auto' : `${h * builder.catalog.rowHeight}px` }
+  // Its height is the component's own (PageItem: its place's rows, at least or exactly), as in the app's stack.
+  return { width: stackWidth(props.component.layout?.w) }
 })
 const flush = computed(() => builder.prop(props.component, 'margin') === 'none')
 
@@ -61,7 +59,7 @@ function press(event: PointerEvent) {
 /* The outline is drawn at the edge of the component's place, a few pixels outside the component
    itself (each place has 4 px of padding), so it never sits on the text or the button. */
 .builder-item { position: relative; touch-action: none; user-select: none; cursor: grab; padding: 4px; }
-.builder-item.in-grid { position: absolute; }
+.builder-item.in-grid { min-width: 0; }
 .builder-item.in-stack { flex: 0 1 auto; min-width: 0; }
 .builder-item.flush, .builder-item.in-panel { padding: 0; }
 /* In a panel the component has no place around it: its outline sits just outside it. */
@@ -70,7 +68,8 @@ function press(event: PointerEvent) {
   content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none;
   border-radius: calc(var(--tblr-border-radius) + 3px); outline: 1px solid transparent; outline-offset: -1px;
 }
-.builder-item-body { position: relative; height: 100%; border-radius: var(--tblr-border-radius); pointer-events: none; }
+/* As the app's cell: at least its place, holding its content's margins (a slider's), so its rows grow as the app's do. */
+.builder-item-body { position: relative; display: flow-root; border-radius: var(--tblr-border-radius); pointer-events: none; }
 .builder-item-body :deep([data-surface-layout]), .builder-item-body :deep([data-design-live]) { pointer-events: auto; }
 .builder-item:hover::before { outline-color: color-mix(in srgb, var(--tblr-primary) 45%, transparent); }
 .builder-item.selected::before { outline: 2px solid var(--tblr-primary); outline-offset: -2px; }

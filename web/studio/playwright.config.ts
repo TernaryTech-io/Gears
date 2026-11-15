@@ -6,13 +6,16 @@ import { defineConfig, devices } from '@playwright/test'
 // again after an intended change.
 export default defineConfig({
   testDir: 'e2e',
+  globalSetup: './e2e/warm-up.ts',
   outputDir: 'e2e/.results',
   // Fonts draw differently on each OS, so each keeps its own pictures (these are Windows').
   snapshotPathTemplate: '{testDir}/__screenshots__/{arg}-{platform}{ext}',
   fullyParallel: true,
+  // Four at a time: one dev server drawing eight kitchen sinks at once is slow enough for charts to be caught mid-draw.
+  workers: 4,
   reporter: [['list'], ['html', { outputFolder: 'e2e/.report', open: 'never' }]],
-  timeout: 60_000,
-  expect: { toHaveScreenshot: { maxDiffPixels: 50, animations: 'disabled', caret: 'hide' } },
+  timeout: 120_000,
+  expect: { timeout: 15_000, toHaveScreenshot: { maxDiffPixels: 50, animations: 'disabled', caret: 'hide' } },
   use: { baseURL: 'http://localhost:5174', ...devices['Desktop Chrome'], deviceScaleFactor: 1 },
   webServer: {
     command: 'npx vite --port 5174 --strictPort',

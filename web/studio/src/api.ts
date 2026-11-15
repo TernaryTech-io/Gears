@@ -325,9 +325,15 @@ export interface MethodParameter { name: string; label: string; kind: PropertyKi
 export interface MethodDefinition { name: string; label: string; description: string; parameters: MethodParameter[] }
 /** A container's slot; `layoutProperty` (display) sets grid or stack, and `listProperty` (steps) makes one slot per item, by its id. */
 export interface SlotDefinition { name: string; label: string; layout: SlotLayout; layoutProperty: string | null; listProperty: string | null }
+/**
+ * How a component's height is decided (ComponentCatalog.cs): Hug, as tall as its content, at least
+ * its place; Fixed, its place's height; Container, grows with what it holds unless its Height is
+ * Fixed, when it scrolls inside its place.
+ */
+export type ComponentSizing = 'Hug' | 'Fixed' | 'Container'
 export interface ComponentType {
   type: string; label: string; icon: string; group: string; description: string; placement: ComponentPlacement
-  namePrefix: string; width: number; height: number
+  namePrefix: string; width: number; height: number; sizing: ComponentSizing
   properties: PropertyDefinition[]; events: EventDefinition[]; methods: MethodDefinition[]; slots: SlotDefinition[]
   /** The values others can read of it (expressions: ticketsTable.selectedRow). */
   state: StateDefinition[]

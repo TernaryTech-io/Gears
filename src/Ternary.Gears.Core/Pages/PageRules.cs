@@ -17,8 +17,31 @@ public sealed record PageIssue(string Page, string Path, string Message);
 /// <summary>Reads, writes and checks Page Builder pages against <see cref="ComponentCatalog"/>.</summary>
 public static partial class PageRules
 {
-    /// <summary>The file format's version.</summary>
-    public const int Version = 1;
+    /// <summary>
+    /// The file format's version. 2: a component that holds others has a Height (Fit content or
+    /// Fixed) instead of "Expand content to fit" (<see cref="Upgrade"/>).
+    /// </summary>
+    public const int Version = 2;
+
+    /// <summary>
+    /// Brings components saved in an older page format to this one, in place. Format 2: a
+    /// component's "Expand content to fit" (expandToFit) is gone; off becomes Height Fixed, and on
+    /// is Fit content, now the default. Panels keep theirs.
+    /// </summary>
+    public static void Upgrade(int version, IEnumerable<PageComponent> components)
+    {
+        if (version >= 2)
+            return;
+        foreach (var component in components)
+        {
+            if (ComponentCatalog.Find(component.Type) is { Placement: ComponentPlacement.Content }
+                && component.Props.Remove("expandToFit", out var expand)
+                && expand is JsonValue value && value.TryGetValue<bool>(out var on) && !on)
+                component.Props.TryAdd("height", "fixed");
+            foreach (var slot in component.Slots.Values)
+                Upgrade(version, slot);
+        }
+    }
 
     /// <summary>The folder pages are stored in, relative to the repository.</summary>
     public const string Folder = ".gears/pages";
@@ -71,6 +94,8 @@ public static partial class PageRules
             var page = JsonSerializer.Deserialize<PageDocument>(json, Json) ?? throw new JsonException("Empty.");
             if (page.Version > Version)
                 throw new GearsException(GearsError.Validation, $"{file} is from a newer Gears (page format {page.Version}).");
+            Upgrade(page.Version, [.. page.Components, .. page.Frames]);
+            page.Version = Version;
             return page;
         }
         catch (Exception e) when (e is JsonException or NotSupportedException)
