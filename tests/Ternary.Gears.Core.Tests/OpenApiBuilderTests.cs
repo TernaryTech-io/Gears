@@ -119,6 +119,11 @@ public class OpenApiBuilderTests
         Assert.Equal(["POST"], Methods(document, "/online-shop/files"));
         Assert.Equal(["DELETE", "GET", "PUT"], Methods(document, "/online-shop/files/{key}").Order());
 
+        // The models are grouped by data source (x-tagGroups): the project's, with its files, then each External Data Source's, by name.
+        var groups = ((JsonNodeExtension)document.Extensions!["x-tagGroups"]).Node.AsArray();
+        Assert.Equal(["Online Shop", "CRM Database", "Suppliers"], groups.Select(g => g!["name"]!.GetValue<string>()));
+        Assert.Equal(["Customer", "Product", "Status", "Files"], groups[0]!["tags"]!.AsArray().Select(t => t!.GetValue<string>()));
+
         // Every operation needs the key, and has a unique id.
         Assert.Single(document.Security!);
         var ids = document.Paths.Values.SelectMany(p => p.Operations!.Values).Select(o => o.OperationId).ToList();
@@ -142,6 +147,8 @@ public class OpenApiBuilderTests
         Assert.Equal("true", properties["inStock"].Default!.ToJsonString());
         Assert.Equal(JsonSchemaType.String | JsonSchemaType.Null, properties["released"].Type);
         Assert.Equal("date", properties["released"].Format);
+        // A file that may be missing: its value, or null.
+        Assert.Equal(JsonSchemaType.Null, properties["photo"].OneOf![1].Type);
         Assert.Equal("^[A-Z]{3}-[0-9]{4}$", properties["sku"].Pattern);
         Assert.Equal("email", properties["supportEmail"].Format);
         Assert.Equal(JsonSchemaType.Array, properties["labels"].Type);
@@ -192,6 +199,28 @@ public class OpenApiBuilderTests
         Assert.Equal("crm-database", ApiRoutes.Segment("ICRMDatabase"));
         Assert.Equal("risk-app", ApiRoutes.Segment("IRiskApp"));
         Assert.Equal("order-line", ApiRoutes.ModelSegment("OrderLine"));
+    }
+
+    /// <summary>
+    /// The Studio's documentation page is tested (e2e/docs.spec.ts) on this shop's document, kept in
+    /// web/studio/e2e/fixtures/openapi.json. When the builder changes, set GEARS_UPDATE_FIXTURES=1 and
+    /// run this test to write it again.
+    /// </summary>
+    [Fact]
+    public void The_studios_fixture_is_the_builders_document()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "Ternary.Gears.slnx")))
+            root = Path.GetDirectoryName(root) ?? throw new InvalidOperationException("Ternary.Gears.slnx wasn't found above the test output.");
+        var fixture = Path.Combine(root, "web", "studio", "e2e", "fixtures", "openapi.json");
+        var json = OpenApiBuilder.ToJson(Build()).ReplaceLineEndings("\n") + "\n";
+        if (Environment.GetEnvironmentVariable("GEARS_UPDATE_FIXTURES") == "1")
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(fixture)!);
+            File.WriteAllText(fixture, json);
+        }
+        Assert.True(File.Exists(fixture) && File.ReadAllText(fixture).ReplaceLineEndings("\n") == json,
+            "web/studio/e2e/fixtures/openapi.json isn't the builder's document: run this test with GEARS_UPDATE_FIXTURES=1.");
     }
 
     [Fact]

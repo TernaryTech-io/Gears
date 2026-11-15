@@ -87,6 +87,10 @@ export const sectionGroups: SectionGroup[] = [
         description: 'Keys that call the app\'s API from outside the Studio, for the environment selected in the top bar. Each is shown once, when it\'s made.'
       },
       {
+        id: 'api-docs', label: 'Documentation', icon: 'file-description',
+        description: 'The API documentation of the environment selected in the top bar: what its Api Keys may do, to read, share or download as OpenAPI. Members read it here; once it\'s published, anyone with its address can.'
+      },
+      {
         id: 'webhooks', label: 'Web Hooks', icon: 'webhook',
         description: 'Calls to other services when records change.',
         planned: [

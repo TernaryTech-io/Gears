@@ -42,7 +42,7 @@ public static class OpenApiBuilder
     /// The builder's revision: raised when what it writes changes, so documents built before are
     /// built again (<c>GearsApiSpec.Source</c>).
     /// </summary>
-    public const int Revision = 1;
+    public const int Revision = 2;
 
     private const string Bearer = "apiKey";
     private const string KeyPattern = "^[0-9a-f]{24}$";
@@ -89,6 +89,13 @@ public static class OpenApiBuilder
             builder.Add(endpoint);
         builder.AddFiles();
         document.Tags = builder.Tags;
+        // Redoc's x-tagGroups, which other tools read too: each data source's models under its name.
+        if (builder.Groups.Count > 0)
+            document.Extensions = new Dictionary<string, IOpenApiExtension>
+            {
+                ["x-tagGroups"] = new JsonNodeExtension(new JsonArray([.. builder.Groups.Select(g =>
+                    (JsonNode)new JsonObject { ["name"] = g.Name, ["tags"] = new JsonArray([.. g.Tags.Select(t => (JsonNode)JsonValue.Create(t)!)]) })]))
+            };
         return document;
     }
 
@@ -121,6 +128,21 @@ public static class OpenApiBuilder
         private readonly ModelDocument _model = source.Document;
         private readonly HashSet<string> _interfacesWithFiles = new(StringComparer.Ordinal);
         public HashSet<OpenApiTag> Tags { get; } = [];
+
+        /// <summary>The tags by data source, in the order they're added: the project's, then each External Data Source's.</summary>
+        public List<(string Name, List<string> Tags)> Groups { get; } = [];
+
+        private void Group(string name, string tag)
+        {
+            var index = Groups.FindIndex(g => g.Name == name);
+            if (index < 0)
+                Groups.Add((name, [tag]));
+            else if (!Groups[index].Tags.Contains(tag))
+                Groups[index].Tags.Add(tag);
+        }
+
+        /// <summary>The name a data source's group has: the project's name for its own models, else the source's words.</summary>
+        private string GroupName(string? dataSource) => dataSource is null ? source.Project : ModelMapper.DisplayName(dataSource);
 
         private IOpenApiSchema Ref(string id) => new OpenApiSchemaReference(id, document);
         private void Schema(string id, OpenApiSchema schema) => document.Components!.Schemas![id] = schema;
@@ -258,10 +280,14 @@ public static class OpenApiBuilder
             var tag = new OpenApiTag
             {
                 Name = name,
-                Description = (record.Description is { Length: > 0 } d ? d + " " : "")
-                    + (external ? $"Read from {endpoint.Source}, a file: read only." : database ? $"From {endpoint.Source}, another application's database." : endpoint.Kind == ApiModelKind.Dataset ? "A list of values." : "")
+                Description = string.Join(' ', new[]
+                {
+                    record.Description,
+                    external ? $"Read from {endpoint.Source}, a file: read only." : database ? $"From {endpoint.Source}, another application's database." : endpoint.Kind == ApiModelKind.Dataset ? "A list of values." : null
+                }.Where(t => !string.IsNullOrWhiteSpace(t))) is { Length: > 0 } description ? description : null
             };
             Tags.Add(tag);
+            Group(GroupName(endpoint.Source), name);
             var tags = new HashSet<OpenApiTagReference> { new(name, document) };
 
             Schema(name, RecordSchema(record, external, database));
@@ -402,6 +428,7 @@ public static class OpenApiBuilder
                 const string tagName = "Files";
                 if (Tags.All(t => t.Name != tagName))
                     Tags.Add(new OpenApiTag { Name = tagName, Description = "Files File properties hold: upload one, then set its FileValue on the record." });
+                Group(GroupName(null), tagName);
                 var tags = new HashSet<OpenApiTagReference> { new(tagName, document) };
                 var key = new OpenApiParameter { Name = "key", In = ParameterLocation.Path, Required = true, Description = "The file's key.", Schema = KeyText(null) };
                 var upload = new OpenApiRequestBody
@@ -524,7 +551,10 @@ public static class OpenApiBuilder
         {
             OpenApiSchema schema;
             if (property.File)
-                schema = new OpenApiSchema { AllOf = [new OpenApiSchemaReference("FileValue")] };
+                // A reference has no type to add null to, so a file that may be missing is one of the two.
+                schema = property.Nullable && !property.Array
+                    ? new OpenApiSchema { OneOf = [new OpenApiSchemaReference("FileValue"), new OpenApiSchema { Type = JsonSchemaType.Null }] }
+                    : new OpenApiSchema { AllOf = [new OpenApiSchemaReference("FileValue")] };
             else
             {
                 schema = Typed(property.Type);

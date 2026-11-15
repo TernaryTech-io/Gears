@@ -5,10 +5,13 @@
 // limited by these. External models can only be read. Builders change them; saved to
 // .gears/api.json at the head of Development, and promoted with the project's files. The list
 // can be narrowed to one data source (the Project Database, with its datasets, or an External
-// Data Source) and searched.
+// Data Source) and searched. "Publish documentation" (Builders) publishes the API documentation:
+// a commit to .gears/api.json like the rest, so Development has it at once and the others when
+// they're promoted. The address shown is the selected environment's, once it's published there.
 import { computed, ref, watch } from 'vue'
 import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
-import { api, errorText, type ApiEndpoint, type ApiModelKind } from '../api'
+import { api, errorText, type ApiDocs, type ApiEndpoint, type ApiModelKind } from '../api'
+import { environmentName, session } from '../session'
 
 const props = defineProps<{ projectId: string; canEdit: boolean }>()
 const toast = useToast()
@@ -26,6 +29,7 @@ async function load() {
     const state = await api.apiBuilder(props.projectId)
     loaded.value = state.endpoints
     rows.value = state.endpoints.map(e => ({ ...e }))
+    documentation.value = state.documentation
   } catch (e) {
     error.value = errorText(e, 'The API\'s endpoints couldn\'t be read.')
   } finally {
@@ -33,6 +37,31 @@ async function load() {
   }
 }
 watch(() => props.projectId, load, { immediate: true })
+
+// ---- The API documentation ----
+const documentation = ref(false)
+const savingDocs = ref(false)
+const docs = ref<ApiDocs | null>(null)
+async function loadDocs() {
+  docs.value = await api.apiDocs(props.projectId, session.environment).catch(() => null)
+}
+watch(() => [props.projectId, session.environment], loadDocs, { immediate: true })
+const docsAddress = computed(() => (docs.value?.published ? `${window.location.origin}${docs.value.address}` : ''))
+const docsTo = computed(() => ({ name: 'project', params: { id: props.projectId, section: 'api-docs' } }))
+
+async function setDocumentation(enabled: boolean) {
+  savingDocs.value = true
+  error.value = ''
+  try {
+    documentation.value = (await api.setApiDocumentation(props.projectId, enabled)).documentation
+    toast.add({ title: enabled ? 'The API documentation is published.' : 'The API documentation isn\'t published any more.', color: 'success' })
+    await loadDocs()
+  } catch (e) {
+    error.value = errorText(e, 'The documentation setting couldn\'t be saved.')
+  } finally {
+    savingDocs.value = false
+  }
+}
 
 type Operation = 'create' | 'read' | 'update' | 'delete'
 const operations: { key: Operation; label: string }[] = [
@@ -130,6 +159,25 @@ const columns: TableColumn<ApiEndpoint>[] = [
 
     <TAlert color="info" icon="info-circle" class="mb-0" title="These settings limit service and user keys."
       description="The app's own pages keep every model and operation, within each user's role. Keys are made in Api Keys." />
+
+    <TCard class="mb-0">
+      <div class="d-flex flex-wrap align-items-start gap-3">
+        <div class="flex-fill min-w-0">
+          <TSwitch :model-value="documentation" :disabled="!canEdit || savingDocs || loading" label="Publish documentation" class="mb-1"
+            @update:model-value="setDocumentation" />
+          <p class="small text-secondary mb-0">
+            Anyone with its address can read what keys may do here (OpenAPI, as JSON or YAML). Members can read it either way.
+            Saved with these settings: Development has it at once, other environments when they're promoted.
+          </p>
+          <div v-if="docsAddress" class="d-flex align-items-center gap-2 mt-2 min-w-0">
+            <span class="small text-secondary flex-shrink-0">{{ environmentName(session.environment) }}:</span>
+            <code class="small text-break">{{ docsAddress }}</code>
+            <TCopyButton :text="docsAddress" icon-only variant="ghost" size="sm" label="Copy the address" />
+          </div>
+        </div>
+        <TButton :to="docsTo" variant="ghost" color="neutral" icon="file-description" label="Documentation" />
+      </div>
+    </TCard>
 
     <TCard flush class="mb-0">
       <div class="d-flex flex-wrap align-items-center gap-2 p-3">

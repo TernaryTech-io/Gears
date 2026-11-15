@@ -1,0 +1,3673 @@
+{
+  "openapi": "3.1.2",
+  "info": {
+    "title": "Online Shop API",
+    "description": "The Development environment's API. Send an Api Key as `Authorization: Bearer gak_…`; a Builder makes them in the Studio (API Builder, Api Keys). Records are JSON with camelCase names.",
+    "version": "v3"
+  },
+  "servers": [
+    {
+      "url": "/development/api",
+      "description": "Development"
+    }
+  ],
+  "paths": {
+    "/online-shop/customer": {
+      "get": {
+        "tags": [
+          "Customer"
+        ],
+        "summary": "List customers",
+        "description": "A page of customers, or the ones whose keys are given.",
+        "operationId": "listCustomer",
+        "parameters": [
+          {
+            "name": "skip",
+            "in": "query",
+            "description": "Records to skip.",
+            "schema": {
+              "minimum": 0,
+              "type": "integer",
+              "description": "Records to skip.",
+              "format": "int32",
+              "default": 0
+            }
+          },
+          {
+            "name": "take",
+            "in": "query",
+            "description": "Records to return, at most 1000.",
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer",
+              "description": "Records to return, at most 1000.",
+              "format": "int32",
+              "default": 100
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "Keys of the records to fetch (repeat it: ?id=…&id=…); skip and take don't apply then.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "examples": [
+                  "65f1c2a9e4b0a1b2c3d4e5f6"
+                ],
+                "pattern": "^[0-9a-f]{24}$",
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Customer"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "name": "Example name",
+                    "version": {
+                      "createdBy": "jane",
+                      "createdAt": "2026-01-31T09:30:00Z",
+                      "updatedBy": "jane",
+                      "updatedAt": "2026-01-31T09:30:00Z",
+                      "versionNum": 1
+                    },
+                    "timeStamp": 1
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Customer"
+        ],
+        "summary": "Add a customer",
+        "description": "Adds a record and answers it with its key (201), or adds several (a list) and answers them.",
+        "operationId": "createCustomer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Customer"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Customer"
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "name": "Example name"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added: the record, with its key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Customer"
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "Example name",
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Added: the records (when a list was sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Customer"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "name": "Example name",
+                    "version": {
+                      "createdBy": "jane",
+                      "createdAt": "2026-01-31T09:30:00Z",
+                      "updatedBy": "jane",
+                      "updatedAt": "2026-01-31T09:30:00Z",
+                      "versionNum": 1
+                    },
+                    "timeStamp": 1
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Customer"
+        ],
+        "summary": "Change several customers",
+        "description": "Changes the records sent, each by its key.",
+        "operationId": "updateCustomerList",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Customer"
+                }
+              },
+              "example": [
+                {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "Example name",
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              ]
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Customer"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "name": "Example name",
+                    "version": {
+                      "createdBy": "jane",
+                      "createdAt": "2026-01-31T09:30:00Z",
+                      "updatedBy": "jane",
+                      "updatedAt": "2026-01-31T09:30:00Z",
+                      "versionNum": 1
+                    },
+                    "timeStamp": 1
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Customer"
+        ],
+        "summary": "Delete several customers",
+        "description": "Deletes the records whose keys are given.",
+        "operationId": "deleteCustomerList",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "description": "The keys (repeat it: ?id=…&id=…).",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "examples": [
+                  "65f1c2a9e4b0a1b2c3d4e5f6"
+                ],
+                "pattern": "^[0-9a-f]{24}$",
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/customer/{key}": {
+      "get": {
+        "tags": [
+          "Customer"
+        ],
+        "summary": "Get a customer",
+        "description": "One record, by its key.",
+        "operationId": "getCustomer",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The record's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Customer"
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "Example name",
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Customer"
+        ],
+        "summary": "Change a customer",
+        "description": "Changes the record. Send its timeStamp as it was read: a change made since is refused (409).",
+        "operationId": "updateCustomer",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The record's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Customer"
+              },
+              "example": {
+                "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                "name": "Example name",
+                "version": {
+                  "createdBy": "jane",
+                  "createdAt": "2026-01-31T09:30:00Z",
+                  "updatedBy": "jane",
+                  "updatedAt": "2026-01-31T09:30:00Z",
+                  "versionNum": 1
+                },
+                "timeStamp": 1
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Customer"
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "Example name",
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Customer"
+        ],
+        "summary": "Delete a customer",
+        "description": "Deletes the record.",
+        "operationId": "deleteCustomer",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The record's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/customer/query": {
+      "post": {
+        "tags": [
+          "Customer"
+        ],
+        "summary": "Find customers",
+        "description": "The records a filter matches, sorted, a page at a time, with how many match.",
+        "operationId": "queryCustomer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Customer"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "How many match, on every page.",
+                      "format": "int64"
+                    }
+                  }
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                      "name": "Example name",
+                      "version": {
+                        "createdBy": "jane",
+                        "createdAt": "2026-01-31T09:30:00Z",
+                        "updatedBy": "jane",
+                        "updatedAt": "2026-01-31T09:30:00Z",
+                        "versionNum": 1
+                      },
+                      "timeStamp": 1
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/customer/upsert": {
+      "post": {
+        "tags": [
+          "Customer"
+        ],
+        "summary": "Add or change a customer",
+        "description": "Adds the record when its key is new (or it has none), otherwise changes it; or a list of them.",
+        "operationId": "upsertCustomer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Customer"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Customer"
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                "name": "Example name",
+                "version": {
+                  "createdBy": "jane",
+                  "createdAt": "2026-01-31T09:30:00Z",
+                  "updatedBy": "jane",
+                  "updatedAt": "2026-01-31T09:30:00Z",
+                  "versionNum": 1
+                },
+                "timeStamp": 1
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Customer"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Customer"
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "Example name",
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/product": {
+      "get": {
+        "tags": [
+          "Product"
+        ],
+        "summary": "List products",
+        "description": "A page of products, or the ones whose keys are given.",
+        "operationId": "listProduct",
+        "parameters": [
+          {
+            "name": "skip",
+            "in": "query",
+            "description": "Records to skip.",
+            "schema": {
+              "minimum": 0,
+              "type": "integer",
+              "description": "Records to skip.",
+              "format": "int32",
+              "default": 0
+            }
+          },
+          {
+            "name": "take",
+            "in": "query",
+            "description": "Records to return, at most 1000.",
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer",
+              "description": "Records to return, at most 1000.",
+              "format": "int32",
+              "default": 100
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "Keys of the records to fetch (repeat it: ?id=…&id=…); skip and take don't apply then.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "examples": [
+                  "65f1c2a9e4b0a1b2c3d4e5f6"
+                ],
+                "pattern": "^[0-9a-f]{24}$",
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Product"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "name": "Example name",
+                    "price": 19.99,
+                    "inStock": true,
+                    "released": "2026-01-31",
+                    "supportEmail": "jane@example.com",
+                    "photo": {
+                      "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                      "name": "report.pdf",
+                      "size": 52100,
+                      "type": "application/pdf"
+                    },
+                    "labels": [
+                      "Example labels"
+                    ],
+                    "version": {
+                      "createdBy": "jane",
+                      "createdAt": "2026-01-31T09:30:00Z",
+                      "updatedBy": "jane",
+                      "updatedAt": "2026-01-31T09:30:00Z",
+                      "versionNum": 1
+                    },
+                    "timeStamp": 1
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Product"
+        ],
+        "summary": "Add a product",
+        "description": "Adds a record and answers it with its key (201), or adds several (a list) and answers them.",
+        "operationId": "createProduct",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Product"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Product"
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "name": "Example name",
+                "price": 19.99,
+                "inStock": true,
+                "released": "2026-01-31",
+                "supportEmail": "jane@example.com",
+                "photo": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "report.pdf",
+                  "size": 52100,
+                  "type": "application/pdf"
+                },
+                "labels": [
+                  "Example labels"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added: the record, with its key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "Example name",
+                  "price": 19.99,
+                  "inStock": true,
+                  "released": "2026-01-31",
+                  "supportEmail": "jane@example.com",
+                  "photo": {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "name": "report.pdf",
+                    "size": 52100,
+                    "type": "application/pdf"
+                  },
+                  "labels": [
+                    "Example labels"
+                  ],
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Added: the records (when a list was sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Product"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "name": "Example name",
+                    "price": 19.99,
+                    "inStock": true,
+                    "released": "2026-01-31",
+                    "supportEmail": "jane@example.com",
+                    "photo": {
+                      "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                      "name": "report.pdf",
+                      "size": 52100,
+                      "type": "application/pdf"
+                    },
+                    "labels": [
+                      "Example labels"
+                    ],
+                    "version": {
+                      "createdBy": "jane",
+                      "createdAt": "2026-01-31T09:30:00Z",
+                      "updatedBy": "jane",
+                      "updatedAt": "2026-01-31T09:30:00Z",
+                      "versionNum": 1
+                    },
+                    "timeStamp": 1
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Product"
+        ],
+        "summary": "Change several products",
+        "description": "Changes the records sent, each by its key.",
+        "operationId": "updateProductList",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              },
+              "example": [
+                {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "Example name",
+                  "price": 19.99,
+                  "inStock": true,
+                  "released": "2026-01-31",
+                  "supportEmail": "jane@example.com",
+                  "photo": {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "name": "report.pdf",
+                    "size": 52100,
+                    "type": "application/pdf"
+                  },
+                  "labels": [
+                    "Example labels"
+                  ],
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              ]
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Product"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "name": "Example name",
+                    "price": 19.99,
+                    "inStock": true,
+                    "released": "2026-01-31",
+                    "supportEmail": "jane@example.com",
+                    "photo": {
+                      "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                      "name": "report.pdf",
+                      "size": 52100,
+                      "type": "application/pdf"
+                    },
+                    "labels": [
+                      "Example labels"
+                    ],
+                    "version": {
+                      "createdBy": "jane",
+                      "createdAt": "2026-01-31T09:30:00Z",
+                      "updatedBy": "jane",
+                      "updatedAt": "2026-01-31T09:30:00Z",
+                      "versionNum": 1
+                    },
+                    "timeStamp": 1
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/product/{key}": {
+      "get": {
+        "tags": [
+          "Product"
+        ],
+        "summary": "Get a product",
+        "description": "One record, by its key.",
+        "operationId": "getProduct",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The record's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "Example name",
+                  "price": 19.99,
+                  "inStock": true,
+                  "released": "2026-01-31",
+                  "supportEmail": "jane@example.com",
+                  "photo": {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "name": "report.pdf",
+                    "size": 52100,
+                    "type": "application/pdf"
+                  },
+                  "labels": [
+                    "Example labels"
+                  ],
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Product"
+        ],
+        "summary": "Change a product",
+        "description": "Changes the record. Send its timeStamp as it was read: a change made since is refused (409).",
+        "operationId": "updateProduct",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The record's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Product"
+              },
+              "example": {
+                "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                "name": "Example name",
+                "price": 19.99,
+                "inStock": true,
+                "released": "2026-01-31",
+                "supportEmail": "jane@example.com",
+                "photo": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "report.pdf",
+                  "size": 52100,
+                  "type": "application/pdf"
+                },
+                "labels": [
+                  "Example labels"
+                ],
+                "version": {
+                  "createdBy": "jane",
+                  "createdAt": "2026-01-31T09:30:00Z",
+                  "updatedBy": "jane",
+                  "updatedAt": "2026-01-31T09:30:00Z",
+                  "versionNum": 1
+                },
+                "timeStamp": 1
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "Example name",
+                  "price": 19.99,
+                  "inStock": true,
+                  "released": "2026-01-31",
+                  "supportEmail": "jane@example.com",
+                  "photo": {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "name": "report.pdf",
+                    "size": 52100,
+                    "type": "application/pdf"
+                  },
+                  "labels": [
+                    "Example labels"
+                  ],
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/product/query": {
+      "post": {
+        "tags": [
+          "Product"
+        ],
+        "summary": "Find products",
+        "description": "The records a filter matches, sorted, a page at a time, with how many match.",
+        "operationId": "queryProduct",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Product"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "How many match, on every page.",
+                      "format": "int64"
+                    }
+                  }
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                      "name": "Example name",
+                      "price": 19.99,
+                      "inStock": true,
+                      "released": "2026-01-31",
+                      "supportEmail": "jane@example.com",
+                      "photo": {
+                        "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                        "name": "report.pdf",
+                        "size": 52100,
+                        "type": "application/pdf"
+                      },
+                      "labels": [
+                        "Example labels"
+                      ],
+                      "version": {
+                        "createdBy": "jane",
+                        "createdAt": "2026-01-31T09:30:00Z",
+                        "updatedBy": "jane",
+                        "updatedAt": "2026-01-31T09:30:00Z",
+                        "versionNum": 1
+                      },
+                      "timeStamp": 1
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/product/upsert": {
+      "post": {
+        "tags": [
+          "Product"
+        ],
+        "summary": "Add or change a product",
+        "description": "Adds the record when its key is new (or it has none), otherwise changes it; or a list of them.",
+        "operationId": "upsertProduct",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Product"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Product"
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                "name": "Example name",
+                "price": 19.99,
+                "inStock": true,
+                "released": "2026-01-31",
+                "supportEmail": "jane@example.com",
+                "photo": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "report.pdf",
+                  "size": 52100,
+                  "type": "application/pdf"
+                },
+                "labels": [
+                  "Example labels"
+                ],
+                "version": {
+                  "createdBy": "jane",
+                  "createdAt": "2026-01-31T09:30:00Z",
+                  "updatedBy": "jane",
+                  "updatedAt": "2026-01-31T09:30:00Z",
+                  "versionNum": 1
+                },
+                "timeStamp": 1
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Product"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Product"
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "name": "Example name",
+                  "price": 19.99,
+                  "inStock": true,
+                  "released": "2026-01-31",
+                  "supportEmail": "jane@example.com",
+                  "photo": {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "name": "report.pdf",
+                    "size": 52100,
+                    "type": "application/pdf"
+                  },
+                  "labels": [
+                    "Example labels"
+                  ],
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/status": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "List statuses",
+        "description": "A page of statuses, or the ones whose keys are given.",
+        "operationId": "listStatus",
+        "parameters": [
+          {
+            "name": "skip",
+            "in": "query",
+            "description": "Records to skip.",
+            "schema": {
+              "minimum": 0,
+              "type": "integer",
+              "description": "Records to skip.",
+              "format": "int32",
+              "default": 0
+            }
+          },
+          {
+            "name": "take",
+            "in": "query",
+            "description": "Records to return, at most 1000.",
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer",
+              "description": "Records to return, at most 1000.",
+              "format": "int32",
+              "default": 100
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "Keys of the records to fetch (repeat it: ?id=…&id=…); skip and take don't apply then.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "examples": [
+                  "65f1c2a9e4b0a1b2c3d4e5f6"
+                ],
+                "pattern": "^[0-9a-f]{24}$",
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Status"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "order": 42,
+                    "value": "Example value",
+                    "displayValue": "Example display value",
+                    "retired": true,
+                    "version": {
+                      "createdBy": "jane",
+                      "createdAt": "2026-01-31T09:30:00Z",
+                      "updatedBy": "jane",
+                      "updatedAt": "2026-01-31T09:30:00Z",
+                      "versionNum": 1
+                    },
+                    "timeStamp": 1
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Add a status",
+        "description": "Adds a record and answers it with its key (201), or adds several (a list) and answers them.",
+        "operationId": "createStatus",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Status"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Status"
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "order": 42,
+                "value": "Example value",
+                "displayValue": "Example display value",
+                "retired": true
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added: the record, with its key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "order": 42,
+                  "value": "Example value",
+                  "displayValue": "Example display value",
+                  "retired": true,
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Added: the records (when a list was sent).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Status"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "order": 42,
+                    "value": "Example value",
+                    "displayValue": "Example display value",
+                    "retired": true,
+                    "version": {
+                      "createdBy": "jane",
+                      "createdAt": "2026-01-31T09:30:00Z",
+                      "updatedBy": "jane",
+                      "updatedAt": "2026-01-31T09:30:00Z",
+                      "versionNum": 1
+                    },
+                    "timeStamp": 1
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Change several statuses",
+        "description": "Changes the records sent, each by its key.",
+        "operationId": "updateStatusList",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              },
+              "example": [
+                {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "order": 42,
+                  "value": "Example value",
+                  "displayValue": "Example display value",
+                  "retired": true,
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              ]
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Status"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                    "order": 42,
+                    "value": "Example value",
+                    "displayValue": "Example display value",
+                    "retired": true,
+                    "version": {
+                      "createdBy": "jane",
+                      "createdAt": "2026-01-31T09:30:00Z",
+                      "updatedBy": "jane",
+                      "updatedAt": "2026-01-31T09:30:00Z",
+                      "versionNum": 1
+                    },
+                    "timeStamp": 1
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Delete several statuses",
+        "description": "Deletes the records whose keys are given.",
+        "operationId": "deleteStatusList",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "description": "The keys (repeat it: ?id=…&id=…).",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "examples": [
+                  "65f1c2a9e4b0a1b2c3d4e5f6"
+                ],
+                "pattern": "^[0-9a-f]{24}$",
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/status/{key}": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Get a status",
+        "description": "One record, by its key.",
+        "operationId": "getStatus",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The record's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "order": 42,
+                  "value": "Example value",
+                  "displayValue": "Example display value",
+                  "retired": true,
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Change a status",
+        "description": "Changes the record. Send its timeStamp as it was read: a change made since is refused (409).",
+        "operationId": "updateStatus",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The record's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Status"
+              },
+              "example": {
+                "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                "order": 42,
+                "value": "Example value",
+                "displayValue": "Example display value",
+                "retired": true,
+                "version": {
+                  "createdBy": "jane",
+                  "createdAt": "2026-01-31T09:30:00Z",
+                  "updatedBy": "jane",
+                  "updatedAt": "2026-01-31T09:30:00Z",
+                  "versionNum": 1
+                },
+                "timeStamp": 1
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "order": 42,
+                  "value": "Example value",
+                  "displayValue": "Example display value",
+                  "retired": true,
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Delete a status",
+        "description": "Deletes the record.",
+        "operationId": "deleteStatus",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The record's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/status/query": {
+      "post": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Find statuses",
+        "description": "The records a filter matches, sorted, a page at a time, with how many match.",
+        "operationId": "queryStatus",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Status"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "How many match, on every page.",
+                      "format": "int64"
+                    }
+                  }
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                      "order": 42,
+                      "value": "Example value",
+                      "displayValue": "Example display value",
+                      "retired": true,
+                      "version": {
+                        "createdBy": "jane",
+                        "createdAt": "2026-01-31T09:30:00Z",
+                        "updatedBy": "jane",
+                        "updatedAt": "2026-01-31T09:30:00Z",
+                        "versionNum": 1
+                      },
+                      "timeStamp": 1
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/status/upsert": {
+      "post": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Add or change a status",
+        "description": "Adds the record when its key is new (or it has none), otherwise changes it; or a list of them.",
+        "operationId": "upsertStatus",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Status"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Status"
+                    }
+                  }
+                ]
+              },
+              "example": {
+                "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                "order": 42,
+                "value": "Example value",
+                "displayValue": "Example display value",
+                "retired": true,
+                "version": {
+                  "createdBy": "jane",
+                  "createdAt": "2026-01-31T09:30:00Z",
+                  "updatedBy": "jane",
+                  "updatedAt": "2026-01-31T09:30:00Z",
+                  "versionNum": 1
+                },
+                "timeStamp": 1
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Status"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Status"
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+                  "order": 42,
+                  "value": "Example value",
+                  "displayValue": "Example display value",
+                  "retired": true,
+                  "version": {
+                    "createdBy": "jane",
+                    "createdAt": "2026-01-31T09:30:00Z",
+                    "updatedBy": "jane",
+                    "updatedAt": "2026-01-31T09:30:00Z",
+                    "versionNum": 1
+                  },
+                  "timeStamp": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/crm-database/contact": {
+      "get": {
+        "tags": [
+          "Contact"
+        ],
+        "summary": "List contacts",
+        "description": "A page of contacts, or the ones whose keys are given.",
+        "operationId": "listContact",
+        "parameters": [
+          {
+            "name": "skip",
+            "in": "query",
+            "description": "Records to skip.",
+            "schema": {
+              "minimum": 0,
+              "type": "integer",
+              "description": "Records to skip.",
+              "format": "int32",
+              "default": 0
+            }
+          },
+          {
+            "name": "take",
+            "in": "query",
+            "description": "Records to return, at most 1000.",
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer",
+              "description": "Records to return, at most 1000.",
+              "format": "int32",
+              "default": 100
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "Keys of the records to fetch (repeat it: ?id=…&id=…); skip and take don't apply then.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "examples": [
+                  "65f1c2a9e4b0a1b2c3d4e5f6"
+                ],
+                "pattern": "^[0-9a-f]{24}$",
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Contact"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "1",
+                    "contactId": 42,
+                    "fullName": "Example full name"
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/crm-database/contact/{key}": {
+      "get": {
+        "tags": [
+          "Contact"
+        ],
+        "summary": "Get a contact",
+        "description": "One record, by its key.",
+        "operationId": "getContact",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The record's key as text (its key columns' values, comma-separated for several).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Contact"
+                },
+                "example": {
+                  "id": "1",
+                  "contactId": 42,
+                  "fullName": "Example full name"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/crm-database/contact/query": {
+      "post": {
+        "tags": [
+          "Contact"
+        ],
+        "summary": "Find contacts",
+        "description": "The records a filter matches, sorted, a page at a time, with how many match.",
+        "operationId": "queryContact",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Contact"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "How many match, on every page.",
+                      "format": "int64"
+                    }
+                  }
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "1",
+                      "contactId": 42,
+                      "fullName": "Example full name"
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/suppliers/supplier": {
+      "get": {
+        "tags": [
+          "Supplier"
+        ],
+        "summary": "List suppliers",
+        "description": "A page of suppliers, in the file's order.",
+        "operationId": "listSupplier",
+        "parameters": [
+          {
+            "name": "skip",
+            "in": "query",
+            "description": "Records to skip.",
+            "schema": {
+              "minimum": 0,
+              "type": "integer",
+              "description": "Records to skip.",
+              "format": "int32",
+              "default": 0
+            }
+          },
+          {
+            "name": "take",
+            "in": "query",
+            "description": "Records to return, at most 1000.",
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer",
+              "description": "Records to return, at most 1000.",
+              "format": "int32",
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Supplier"
+                  }
+                },
+                "example": [
+                  {
+                    "company": "Example company",
+                    "rating": 42
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/files": {
+      "post": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Upload a file",
+        "description": "Stores a file and answers its record (201).",
+        "operationId": "onlineshopUploadFile",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "required": [
+                  "file"
+                ],
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Stored: the file's record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/suppliers/supplier/query": {
+      "post": {
+        "tags": [
+          "Supplier"
+        ],
+        "summary": "Find suppliers",
+        "description": "The records a filter matches, sorted, a page at a time, with how many match.",
+        "operationId": "querySupplier",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Supplier"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "How many match, on every page.",
+                      "format": "int64"
+                    }
+                  }
+                },
+                "example": {
+                  "items": [
+                    {
+                      "company": "Example company",
+                      "rating": 42
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/files/{key}": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Download a file",
+        "description": "The file's content, with its type and name.",
+        "operationId": "onlineshopDownloadFile",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The file's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The content.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Replace a file's content",
+        "description": "Stores new content for the file and answers its record.",
+        "operationId": "onlineshopReplaceFile",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The file's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "required": [
+                  "file"
+                ],
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Delete a file",
+        "description": "Deletes the file.",
+        "operationId": "onlineshopDeleteFile",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The file's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/online-shop/files/{key}/info": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Get a file's record",
+        "description": "The file's record, without its content.",
+        "operationId": "onlineshopFileInfo",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The file's key.",
+            "required": true,
+            "schema": {
+              "examples": [
+                "65f1c2a9e4b0a1b2c3d4e5f6"
+              ],
+              "pattern": "^[0-9a-f]{24}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "A URI for the kind of problem."
+          },
+          "title": {
+            "type": "string",
+            "description": "What went wrong."
+          },
+          "status": {
+            "type": "integer",
+            "description": "The HTTP status."
+          },
+          "detail": {
+            "type": "string",
+            "description": "More about it, when there's more to say."
+          },
+          "code": {
+            "type": "string",
+            "description": "Gears' code for it, such as not_found or forbidden."
+          }
+        },
+        "description": "What went wrong (RFC 9457 problem details)."
+      },
+      "QuerySort": {
+        "required": [
+          "field"
+        ],
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "A property's name."
+          },
+          "descending": {
+            "type": "boolean",
+            "description": "Largest first."
+          }
+        }
+      },
+      "FilterCondition": {
+        "required": [
+          "kind",
+          "field",
+          "operator"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "condition"
+            ],
+            "type": "string"
+          },
+          "field": {
+            "type": "string",
+            "description": "A property's name."
+          },
+          "operator": {
+            "enum": [
+              "Equals",
+              "NotEquals",
+              "Contains",
+              "NotContains",
+              "StartsWith",
+              "EndsWith",
+              "GreaterThan",
+              "GreaterThanOrEqual",
+              "LessThan",
+              "LessThanOrEqual",
+              "Between",
+              "In",
+              "NotIn",
+              "IsEmpty",
+              "IsNotEmpty"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The value compared with, as text."
+          },
+          "values": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The values, for Between (two), In and NotIn."
+          }
+        },
+        "description": "A condition on one property."
+      },
+      "FilterGroup": {
+        "required": [
+          "kind",
+          "logic",
+          "children"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "group"
+            ],
+            "type": "string"
+          },
+          "logic": {
+            "enum": [
+              "And",
+              "Or"
+            ],
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/FilterCondition"
+                },
+                {
+                  "$ref": "#/components/schemas/FilterGroup"
+                }
+              ]
+            }
+          }
+        },
+        "description": "Conditions and groups, all or any of which must hold."
+      },
+      "RecordQuery": {
+        "examples": [
+          {
+            "filter": {
+              "kind": "group",
+              "logic": "And",
+              "children": [
+                {
+                  "kind": "condition",
+                  "field": "name",
+                  "operator": "Contains",
+                  "value": "a"
+                }
+              ]
+            },
+            "sort": [
+              {
+                "field": "name",
+                "descending": false
+              }
+            ],
+            "skip": 0,
+            "take": 25
+          }
+        ],
+        "type": "object",
+        "properties": {
+          "filter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FilterGroup"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for every record."
+          },
+          "sort": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuerySort"
+            },
+            "description": "Most significant first."
+          },
+          "skip": {
+            "minimum": 0,
+            "type": "integer",
+            "description": "Records to skip.",
+            "format": "int32",
+            "default": 0
+          },
+          "take": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Records to return, at most 1000.",
+            "format": "int32",
+            "default": 1
+          }
+        },
+        "description": "Which records, in what order, and which page of them."
+      },
+      "FileValue": {
+        "examples": [
+          {
+            "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+            "name": "report.pdf",
+            "size": 52100,
+            "type": "application/pdf"
+          }
+        ],
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "examples": [
+              "65f1c2a9e4b0a1b2c3d4e5f6"
+            ],
+            "pattern": "^[0-9a-f]{24}$",
+            "type": "string",
+            "description": "The stored file's key."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its file name."
+          },
+          "size": {
+            "type": "integer",
+            "description": "Its length in bytes.",
+            "format": "int64"
+          },
+          "type": {
+            "type": "string",
+            "description": "Its MIME type."
+          }
+        },
+        "description": "A file a File property holds: upload it first (POST …/files), then set its id here."
+      },
+      "FileRecord": {
+        "examples": [
+          {
+            "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+            "fileName": "report.pdf",
+            "mimeType": "application/pdf",
+            "size": 52100,
+            "uploadedAt": "2026-01-31T09:30:00Z",
+            "tags": [ ]
+          }
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "examples": [
+              "65f1c2a9e4b0a1b2c3d4e5f6"
+            ],
+            "pattern": "^[0-9a-f]{24}$",
+            "type": "string",
+            "description": "The file's key."
+          },
+          "fileName": {
+            "type": "string",
+            "description": "Its file name."
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "Its MIME type."
+          },
+          "size": {
+            "type": "integer",
+            "description": "Its length in bytes.",
+            "format": "int64"
+          },
+          "uploadedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "A stored file's record."
+      },
+      "Customer": {
+        "examples": [
+          {
+            "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+            "name": "Example name",
+            "version": {
+              "createdBy": "jane",
+              "createdAt": "2026-01-31T09:30:00Z",
+              "updatedBy": "jane",
+              "updatedAt": "2026-01-31T09:30:00Z",
+              "versionNum": 1
+            },
+            "timeStamp": 1
+          }
+        ],
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "examples": [
+              "65f1c2a9e4b0a1b2c3d4e5f6"
+            ],
+            "pattern": "^[0-9a-f]{24}$",
+            "type": "string",
+            "description": "The record's key: made when it's added.",
+            "readOnly": true
+          },
+          "name": {
+            "examples": [
+              "Example name"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "object",
+            "properties": {
+              "createdBy": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updatedBy": {
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "versionNum": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "description": "Who added and last changed the record, when, and how many times it's been changed.",
+            "readOnly": true
+          },
+          "timeStamp": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "The record's concurrency token: send it back as read when changing the record."
+          }
+        }
+      },
+      "Product": {
+        "examples": [
+          {
+            "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+            "name": "Example name",
+            "price": 19.99,
+            "inStock": true,
+            "released": "2026-01-31",
+            "supportEmail": "jane@example.com",
+            "photo": {
+              "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+              "name": "report.pdf",
+              "size": 52100,
+              "type": "application/pdf"
+            },
+            "labels": [
+              "Example labels"
+            ],
+            "version": {
+              "createdBy": "jane",
+              "createdAt": "2026-01-31T09:30:00Z",
+              "updatedBy": "jane",
+              "updatedAt": "2026-01-31T09:30:00Z",
+              "versionNum": 1
+            },
+            "timeStamp": 1
+          }
+        ],
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "examples": [
+              "65f1c2a9e4b0a1b2c3d4e5f6"
+            ],
+            "pattern": "^[0-9a-f]{24}$",
+            "type": "string",
+            "description": "The record's key: made when it's added.",
+            "readOnly": true
+          },
+          "name": {
+            "examples": [
+              "Example name"
+            ],
+            "maxLength": 100,
+            "type": "string",
+            "description": "What it's called."
+          },
+          "price": {
+            "examples": [
+              19.99
+            ],
+            "minimum": 0,
+            "type": "number",
+            "format": "decimal"
+          },
+          "inStock": {
+            "examples": [
+              true
+            ],
+            "type": "boolean",
+            "default": true
+          },
+          "released": {
+            "examples": [
+              "2026-01-31"
+            ],
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "sku": {
+            "pattern": "^[A-Z]{3}-[0-9]{4}$",
+            "type": "string"
+          },
+          "supportEmail": {
+            "examples": [
+              "jane@example.com"
+            ],
+            "type": "string",
+            "format": "email"
+          },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FileValue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "labels": {
+            "examples": [
+              [
+                "Example labels"
+              ]
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "object",
+            "properties": {
+              "createdBy": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updatedBy": {
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "versionNum": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "description": "Who added and last changed the record, when, and how many times it's been changed.",
+            "readOnly": true
+          },
+          "timeStamp": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "The record's concurrency token: send it back as read when changing the record."
+          }
+        },
+        "description": "Something the shop sells."
+      },
+      "Status": {
+        "examples": [
+          {
+            "id": "65f1c2a9e4b0a1b2c3d4e5f6",
+            "order": 42,
+            "value": "Example value",
+            "displayValue": "Example display value",
+            "retired": true,
+            "version": {
+              "createdBy": "jane",
+              "createdAt": "2026-01-31T09:30:00Z",
+              "updatedBy": "jane",
+              "updatedAt": "2026-01-31T09:30:00Z",
+              "versionNum": 1
+            },
+            "timeStamp": 1
+          }
+        ],
+        "required": [
+          "value",
+          "displayValue"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "examples": [
+              "65f1c2a9e4b0a1b2c3d4e5f6"
+            ],
+            "pattern": "^[0-9a-f]{24}$",
+            "type": "string",
+            "description": "The record's key: made when it's added.",
+            "readOnly": true
+          },
+          "order": {
+            "examples": [
+              42
+            ],
+            "type": "integer",
+            "description": "Where the value is listed, lowest first.",
+            "format": "int32"
+          },
+          "value": {
+            "examples": [
+              "Example value"
+            ],
+            "maxLength": 255,
+            "type": "string",
+            "description": "The data value: what's stored and compared."
+          },
+          "displayValue": {
+            "examples": [
+              "Example display value"
+            ],
+            "maxLength": 255,
+            "type": "string",
+            "description": "What people see."
+          },
+          "retired": {
+            "examples": [
+              true
+            ],
+            "type": "boolean",
+            "description": "Removed from the dataset while records still used it: not offered, and kept until they're changed.",
+            "default": false
+          },
+          "version": {
+            "type": "object",
+            "properties": {
+              "createdBy": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updatedBy": {
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "versionNum": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "description": "Who added and last changed the record, when, and how many times it's been changed.",
+            "readOnly": true
+          },
+          "timeStamp": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "The record's concurrency token: send it back as read when changing the record."
+          }
+        }
+      },
+      "Contact": {
+        "examples": [
+          {
+            "id": "1",
+            "contactId": 42,
+            "fullName": "Example full name"
+          }
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The record's key as text, for its address.",
+            "readOnly": true
+          },
+          "contactId": {
+            "examples": [
+              42
+            ],
+            "type": "integer",
+            "format": "int32"
+          },
+          "fullName": {
+            "examples": [
+              "Example full name"
+            ],
+            "type": "string"
+          }
+        }
+      },
+      "Supplier": {
+        "examples": [
+          {
+            "company": "Example company",
+            "rating": 42
+          }
+        ],
+        "type": "object",
+        "properties": {
+          "company": {
+            "examples": [
+              "Example company"
+            ],
+            "type": "string"
+          },
+          "rating": {
+            "examples": [
+              42
+            ],
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "The request isn't valid: a value of the wrong type, or a page too large.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "No Api Key, or one that's invalid or revoked.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The key may not do this: the API doesn't allow it, or the key is for another environment.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No such record, or the model isn't in the API.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "A conflict: the record changed since it was read, or a key or unique value is taken.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "The environment's app isn't running.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "apiKey": {
+        "type": "http",
+        "description": "An Api Key for this environment. A service key acts as the service; a user key acts as its maker, within their role on the project.",
+        "scheme": "bearer",
+        "bearerFormat": "Api Key (gak_…)"
+      }
+    }
+  },
+  "security": [
+    {
+      "apiKey": [ ]
+    }
+  ],
+  "tags": [
+    {
+      "name": "Customer"
+    },
+    {
+      "name": "Product",
+      "description": "Something the shop sells."
+    },
+    {
+      "name": "Status",
+      "description": "A list of values."
+    },
+    {
+      "name": "Contact",
+      "description": "From CRMDatabase, another application's database."
+    },
+    {
+      "name": "Supplier",
+      "description": "Read from Suppliers, a file: read only."
+    },
+    {
+      "name": "Files",
+      "description": "Files File properties hold: upload one, then set its FileValue on the record."
+    }
+  ],
+  "x-tagGroups": [
+    {
+      "name": "Online Shop",
+      "tags": [
+        "Customer",
+        "Product",
+        "Status",
+        "Files"
+      ]
+    },
+    {
+      "name": "CRM Database",
+      "tags": [
+        "Contact"
+      ]
+    },
+    {
+      "name": "Suppliers",
+      "tags": [
+        "Supplier"
+      ]
+    }
+  ]
+}

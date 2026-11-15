@@ -24,6 +24,7 @@ import PlannedSection from '../components/PlannedSection.vue'
 import ApiEndpointsPanel from '../components/ApiEndpointsPanel.vue'
 import ConvertersPanel from '../components/ConvertersPanel.vue'
 import ApiKeysPanel from '../components/ApiKeysPanel.vue'
+import ApiDocsPanel from '../components/ApiDocsPanel.vue'
 import QueryPanel from '../components/QueryPanel.vue'
 import StudioPage from '../components/StudioPage.vue'
 import ThemeDesigner from '../components/ThemeDesigner.vue'
@@ -176,6 +177,8 @@ async function destroy() {
       <ApiEndpointsPanel v-else-if="current.id === 'api-endpoints'" :key="`api-${id}`" :project-id="id" :can-edit="isBuilder" />
 
       <ApiKeysPanel v-else-if="current.id === 'api-keys'" :key="`api-keys-${id}`" :project-id="id" :can-build="isBuilder" :is-owner="isOwner" />
+
+      <ApiDocsPanel v-else-if="current.id === 'api-docs'" :key="`api-docs-${id}`" :project-id="id" />
 
       <PlannedSection v-else-if="current.planned" :section="current" />
 

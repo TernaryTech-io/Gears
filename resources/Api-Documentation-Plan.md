@@ -273,6 +273,81 @@ It takes the model, the API settings, the data sources, and the route rules.
   - **Core (`ApiSettingsTests`):** the setting is kept through an endpoints save, and isn't
     written once it's off.
 
+**Step 3: built and published (2026-11-15):** gears-ui 0.9.0 (`79177b7`).
+- **`TCodeBlock`:** JSON or YAML to read and copy, with no editor (no Monaco).
+  - **Input:** `code` (with `language`: `json`, `yaml` or `text`), or a `value` shown as JSON.
+  - **Highlighting:** keys, strings, numbers, literals, punctuation and comments.
+    - Colors are picked with `light-dark()`, each at least 5.9:1 on the block's surface in both
+      themes.
+    - Tokens are rendered as text, never as HTML.
+    - Code over 200,000 characters is shown plain.
+  - **Layout:**
+    - lines wrap (or scroll sideways with `wrap` off), and `maxHeight` caps the height;
+    - a `title` (or the `title` slot) gives a header with the copy button and `actions`; without
+      one, the copy button sits in the corner.
+  - **Tokenizer:** `codeTokens()` (`src/codeTokens.ts`) is exported. Its tokens join back into
+    exactly the code; YAML block text (`|`, `>`) and quoted list items are text, not keys.
+- **`TMethodBadge`:** an HTTP method on `TBadge`'s colors:
+  - GET info, POST success, PUT warning, PATCH primary, DELETE error, others neutral;
+  - monospaced and of one width, so paths beside a column of them line up.
+- **`min-w-0`** is now defined in gears.css. Gears UI and the Studio used it in many places, but
+  Bootstrap has no such class, so it did nothing; `TTopbar`'s breadcrumb pushed its buttons off a
+  phone's screen.
+- **The preview site** has Code block (Data) and Method badge (Elements) pages. Checked in light
+  and dark, at 1280 and 390 px wide: no sideways scroll and no console errors.
+
+**Step 4: built (2026-11-15), waiting for review.**
+- **The documentation page** (`/docs/:environment/:stub`, `views/DocsView.vue`):
+  - **Open route:** no setup check, no sign-in, and signed-in people aren't sent elsewhere.
+  - **Where it reads from:** the public `openapi.json`. When that's 404 and the link names the
+    project (`?project=`, as the Studio's links do), it reads the members' copy, with a "Not
+    published" badge. Anyone else is told nothing is published there.
+  - **Header:**
+    - the API's name, the environment, the release and when it last changed;
+    - JSON and YAML downloads, and the color mode.
+  - **Using the API:** the address (copy) and how to send a key.
+  - **Left:** a `TPanelList` per data source, with a search, rather than `TNav` (which marks links
+    active by route, so a column of `#` links would all look active). The current model follows
+    the scroll. On a phone, it's a search and a "Go to a model" menu above.
+  - **Each model:**
+    - its properties (`SchemaTable`: property, type, description; required, nullable and read
+      only; nested properties open in place, and a schema that holds itself isn't opened again);
+    - then its endpoints (`OperationCard`), which open in place.
+  - **Each endpoint:**
+    - its method badge, path and summary;
+    - parameters;
+    - the request body and the responses, each with an example (`TCodeBlock`). A body or
+      response that's a documented model, a list of them or either links to the model's
+      properties instead of repeating them;
+    - the failures in a short table; problem details are described once, under Errors.
+  - **Links:** `#create-product` opens and shows that endpoint.
+  - **Density:** `?density=` sets it, for the tests.
+  - **The reader** (`openApi.ts`) is plain OpenAPI 3.1:
+    - references are followed;
+    - Redoc's `x-tagGroups` groups the models; without it, there's one group.
+- **The builder:**
+  - writes `x-tagGroups`: the project's name, then each External Data Source's, by name;
+  - leaves out empty tag descriptions;
+  - writes a nullable File property as `oneOf [FileValue, null]` (`null` was lost);
+  - `Revision` is 2, so documentation kept from before is built again.
+- **The Studio:**
+  - **API Builder › Documentation** (`ApiDocsPanel.vue`), for the environment in the top bar:
+    - published or not, the release, when it changed, and how many models and endpoints;
+    - the public address (copy) once it's published;
+    - "Open documentation" (a new tab) and the downloads;
+    - when it isn't published, a note pointing to the switch.
+  - **Api Endpoints:** the "Publish documentation" switch (Builders), with a link to the section,
+    and the selected environment's public address once it's published there.
+- **Tests:**
+  - `e2e/docs.spec.ts`:
+    - the groups, a deep link, opening an endpoint and a nested property, the menu, the search
+      and the downloads;
+    - a member's view and the not-found state;
+    - a phone's width with no sideways scroll;
+    - screenshots at each density, light and dark, of the page and of an open endpoint.
+  - **The fixture** (`e2e/fixtures/openapi.json`) is the shop that `OpenApiBuilderTests` builds.
+    That test fails when the fixture is out of date (`GEARS_UPDATE_FIXTURES=1` writes it again).
+
 1. **The spec builder** (Core) and its tests: `OpenApiBuilder`, and the shared route rules.
 2. **Keeping it:** the setting in `api.json`, `GearsApiSpec`, building on save, model apply and
    promotion, Gears' endpoints, and the public JSON and YAML.
