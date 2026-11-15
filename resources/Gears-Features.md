@@ -861,6 +861,9 @@ classes for the environment's provider, not through the app.
   - `FileRecord` gains `Status` (`FileStatus`: `None`, `Attached`, `Orphaned`, `Deleted`),
     `UploadedAt`, `UploadedBy`, `DeletedAt`, `DeletedBy` and `Tags` (`FileTags`, stored as JSON like
     the metadata). Uploading or replacing the content stamps `UploadedAt`.
+  - *Renamed 2026-11-15, for folders:* `FileStatus`, `FileTags` and `FileMetadata` are
+    `StorageStatus`, `StorageTags` and `StorageMetadata`, shared by `FileRecord` and the new
+    `FolderRecord` (`IStorageRecord`, with a `ParentFolderId`).
   - `FileStoreExtensions`: `ListFiles`, `FetchFileRecord`, `HideFile` (delete), `RestoreFile`,
     `SetTags` and `SaveFileRecord`. Purging stays `IFileStore.DeleteFile`.
   - The EF builders' `UpdateTables` adds the columns existing tables lack. A column that can't be

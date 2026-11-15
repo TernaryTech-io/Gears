@@ -27,7 +27,7 @@ namespace Ternary.Gears.Files;
 /// <param name="Tags">Its tags.</param>
 /// <param name="DataSource">The external data source it's the file of, when it's one.</param>
 /// <param name="System">Gears' own metadata (keys starting <c>gears.</c>), shown read-only.</param>
-public sealed record StoredFileInfo(string Id, string FileName, string MimeType, long Size, FileStatus Status,
+public sealed record StoredFileInfo(string Id, string FileName, string MimeType, long Size, StorageStatus Status,
     DateTime? UploadedAt, string? UploadedBy, DateTime? DeletedAt, string? DeletedBy, IReadOnlyList<string> Tags,
     string? DataSource, IReadOnlyDictionary<string, string> System);
 
@@ -104,7 +104,7 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
         var shown = records.Where(r => !r.IsDeleted).ToList();
         var deleted = records.Where(r => r.IsDeleted).ToList();
         var sources = shown.Where(r => r.Metadata.ContainsKey(DataSourceMetadata)).ToList();
-        var orphaned = shown.Where(r => r.Status.HasFlag(FileStatus.Orphaned)).ToList();
+        var orphaned = shown.Where(r => r.Status.HasFlag(StorageStatus.Orphaned)).ToList();
         return new(true, null, shown.Count, shown.Sum(r => r.Size), sources.Count, sources.Sum(r => r.Size),
             orphaned.Count, orphaned.Sum(r => r.Size), deleted.Count, deleted.Sum(r => r.Size),
             [.. shown.GroupBy(r => string.IsNullOrWhiteSpace(r.MimeType) ? "unknown" : r.MimeType)
@@ -139,7 +139,7 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
             using var stream = new MemoryStream(content, writable: false);
             var record = FileRecord.FromStream(stream, fileName);
             record.UploadedBy = user.Id;
-            record.Tags = new FileTags(tags ?? []);
+            record.Tags = new StorageTags(tags ?? []);
             foreach (var (key, value) in metadata ?? new Dictionary<string, string>())
                 record.Metadata[key] = value;
             return Describe(store.Upload(record), Users());
