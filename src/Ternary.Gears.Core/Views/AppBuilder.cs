@@ -62,7 +62,11 @@ public sealed class AppTheme
     /// <summary>Top navigation: whether it floats apart from the page's edges.</summary>
     public bool? NavFloating { get; set; }
 
-    /// <summary>boxed or fluid.</summary>
+    /// <summary>
+    /// default (the content capped and centered, the navigation at the window's edge: Tabler's own
+    /// layout, and what an app has until it's set), fluid (the full width) or boxed (the whole page in
+    /// a centered box).
+    /// </summary>
     public string? Container { get; set; }
 }
 
@@ -128,7 +132,7 @@ public static class AppBuilderRules
     private static readonly HashSet<string> Radii = ["0", "0.5", "1", "1.5", "2", "2.5"];
     private static readonly HashSet<string> Densities = ["compact", "comfortable", "spacious"];
     private static readonly HashSet<string> Navs = ["left", "top"];
-    private static readonly HashSet<string> Containers = ["boxed", "fluid"];
+    private static readonly HashSet<string> Containers = ["default", "fluid", "boxed"];
 
     /// <summary>How the files are written: camelCase, indented, without empty values.</summary>
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
