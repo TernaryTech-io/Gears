@@ -124,6 +124,10 @@ When referring to a database, or data model, the term schema will represent the 
 
 A model, or entity represents a collection of data in a single class. Specifically, one model will become a C# class. Models will be built inside of the **Model Builder**
 
+### Shape / Model
+
+A model that only describes a structure, with no table or migrations: what data must become, such as a target system's records or a file to export. It's built in the **Model Builder** like any model, pulled in from an external connection or a file, or designed. Pipelines map their data onto it (see Automation). Planned 2026-11-17.
+
 ### Base Interface
 
 The C# interface every model in a project implements, named from the project: “Online Shop” becomes `IOnlineShop`, “Helpdesk” becomes `IHelpdesk`. It gives the project one database context, and the segment of the API’s routes (`api/online-shop/…`).
@@ -235,6 +239,42 @@ Builds modules out of components.
 A reusable collection of components, usually several, designed to be placed on many pages so the same thing isn't built over and over (for example, a customer summary: stat cards, a chart and a table). Changing a module changes it on every page it's on. It has its own data items and variables, and takes **inputs** from the page it's on (a customer's Id): variables the page sets on each **Module component** that places it. The names inside it are its own; the page reads them through the Module component (`customerSummary1.ordersTable`).
 
 (Earlier, "module" meant one table, form or detail view; those are now components.)
+
+# Automation
+
+Planned 2026-11-17 (`resources/Automation-Plan.md`); not built yet.
+
+## Pipeline
+
+A bulk, ETL-style automation: a trigger starts a long-running process over a large amount of data, queued and batched, run by the project's worker host. It usually follows five **stages**: Extract & Analyze, Organize, Transform & Map, Correction & Validation, and Import to Target.
+
+## Workflow
+
+An n8n-style automation: a trigger runs a few steps for one request or record, at once, on the Gears server. Not to be confused with a page's event handlers.
+
+### Node type / Node
+
+A **node type** is what a step can do: built in, written by a developer in C#, brought by a connector, or described by a **node template**. A **node** is a node type placed on a pipeline's or workflow's canvas, with its settings. (The Migrator's runner and step.)
+
+### Source record
+
+A pipeline's data as extracted, stored as a model in the Project Database and never changed afterwards.
+
+### State
+
+A pipeline work item's in-transit data, as JSON, passed from node to node. Only each node's changes are stored, so the item can go back to any point.
+
+### Gate
+
+A pipeline node where items wait for a person to review, correct or approve them.
+
+### Credential
+
+A named, typed entry in an environment's **Vault** for signing in to another system (an API key, a password, an OAuth 2 connection). A **service** credential belongs to the environment and is preferred; a **personal** credential is a person's own connected account, for when a system requires one.
+
+### Node template
+
+A JSON description of a REST service (its sign-in, operations, paging and limits) that a generic node runs, so a connector to a well-known system needs no code.
 
 ### Configuration export and import
 
