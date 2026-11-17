@@ -630,6 +630,140 @@ fields per document type, and written as a file. It uses generated data, not the
 **Exit:** a pipeline defined in a test, with code node types, processes 100k records on PostgreSQL
 and on SQL Server. Two hosts never claim the same item, and a killed host's items are resumed.
 
+**Where the work tables come from.** A generated app references only its own provider
+(`Ternary.Data.PgSql`, by the template's `GearsProvider` placeholder), and Ternary.Data finds a
+record interface's data sources only in that interface's assembly. So the Runtime can't carry a
+data source per provider, as Gears Core does. Instead:
+- the Runtime defines the engine against a storage interface, `IWorkStore`;
+- a Gears-owned file in the Worker project (`GearsWork.cs`, as `GearsVault.cs` is in the API)
+  declares the work records' interface and binds them to the app's provider;
+- the claim is the same on every relational provider: a conditional update (see step 2). It
+  was going to be a query per provider (`SKIP LOCKED`, `READPAST`); those can still come as an
+  optimization if step 4's numbers ask for one.
+
+**Steps** (a review after each):
+1. **The model and SDK, in memory.**
+   - Pipeline definitions (JSON) and their checks.
+   - The node type SDK: `[NodeType]`, `[Outputs]`, `Node<TSettings>`,
+     `RecordNode<TRecord, TSettings>`, results and outputs, and discovery.
+   - States as JSON, with field results, stored as merge patches with whole states where needed.
+   - `IWorkStore`, with an in-memory store.
+   - The worker loop: claims with leases, retries with backoff, routing by output, emitting new
+     items.
+   - Unit tests.
+
+   *Built 2026-11-17, awaiting review:* `src/Ternary.Gears.Runtime` (namespace
+   `Ternary.Gears.Pipelines`) and `tests/Ternary.Gears.Runtime.Tests` (15 tests).
+   - Each hop to another node is a new work item whose parent is the one before, so an item's
+     path is its chain of parents.
+   - Each item stores what its node changed, as a merge patch over the state it was given.
+   - Retries apply to exceptions only: an explicit Failure is a decision, and isn't retried.
+   - A value set to null is the same as a missing one, because merge patches use null to remove.
+2. **The database store.** Work records on Ternary.Data, `GearsWork.cs` for the template, and the
+   claim per provider. Tested on SQLite, PostgreSQL and SQL Server, with two workers racing.
+
+   *Built 2026-11-17, awaiting review:* `DatabaseWorkStore` and the record bases
+   (`WorkRunRecord`, `WorkItemRecord`, `WorkStateRecord`); 15 store tests on each of the three
+   providers (30 tests in all, with step 1's).
+   - **A claim is a conditional update,** the same SQL shape on every relational provider. The
+     oldest queued items are read, then set Running for this owner only where they're still
+     Queued. Each row goes to one worker, and a worker reads back only what it got. Racing
+     workers each claim fewer; none claims twice.
+   - **A completion** updates the item only while its owner still holds it, and adds the new
+     items and states in the same transaction.
+   - **The tables:** `gears_work_run`, `gears_work_item` and `gears_work_state`. Records refer to
+     each other by Guid, never by navigation. `WorkTables.EnsureCreated()` adds any that are
+     missing.
+   - **Relational providers only for now:** MongoDB and LiteDB get a clear error. Their store
+     comes later.
+   - **`GearsWork.cs` goes into the template in A2,** with the Worker project. The tests declare
+     the same records and data sources themselves.
+3. **The rest of the engine.**
+   - Per-set nodes and barriers, and hand-off to another record.
+   - Lineage, delayed items, cancel, and running counts per node and field.
+   - Worker host registration.
+
+   *Built 2026-11-17, awaiting review:* 58 tests, run on memory, SQLite, PostgreSQL and SQL
+   Server.
+   - **Sets:** `SetNode<TSettings>` takes several items at once. With `Gather = Batch` it gets
+     each claimed batch (a bulk import). With `Gather = Run` it's a barrier: it waits until no
+     item of the run is queued, running or delayed at any node before it, then takes all the
+     run's items there. It sets each item's result, and `Emit(state, from)` makes a combined
+     item. Items that reach a barrier later (from a review) run as a set of their own.
+   - **Hand-off and lineage:** `HandOff(target)` carries an item on as another record, and
+     `RecordImport(target)` records where it was written. Combine, hand-off and import links
+     are kept in `gears_work_lineage`. `PreviousImportsAsync()` finds where a source record
+     went in earlier runs, so a rerun can update rather than duplicate.
+   - **Waits:** `Wait(after)` returns an item to the queue on the same try. With a time it
+     waits that long; without one it's Delayed until its node has nothing else queued, as the
+     Migrator's delayed items were. `Retry.WhenQuiet` makes retries wait the same way.
+   - **Cancel:** a run, a node or an item. What's queued or delayed is cancelled; what's
+     running finishes its node, and its next items are cancelled. A run with nothing left to
+     do is marked Completed.
+   - **Counts:** by node and status from the items themselves, and by node, field and status
+     in `gears_work_count`. Each worker keeps its own count rows, so workers never write the
+     same one, and a run's total is their sum.
+   - **Saving in groups:** workers save finished items `SaveEvery` (100) at a time, in one
+     transaction with what they made and their counts. An item whose lease was lost is left
+     out, counts included.
+   - **Worker registration:** each cycle heartbeats to `gears_work_host` (owner, worker,
+     machine, process, version, last seen).
+4. **The exit test.** The BMO-shaped pipeline at 100k records on PostgreSQL and SQL Server, with
+   a host killed mid-run.
+
+   *Built 2026-11-17, awaiting review; the exit test passes.* `BmoScaleTests` (61 tests in all).
+   - **The test:** generated TSV files of commercial loans, retail loans and retail deposits
+     (about 20% of documents scanned twice; 1% unknown forms, 3% missing accounts, 2%
+     missing loan numbers, 2% bad dates).
+     - The data is extracted, then combined into sets by `SourceId` (a barrier; the primary is
+       the earliest row).
+     - Each set is mapped to a DIP document with keywords required by document type, with
+       field results, then written as tagged DIP files.
+     - Two workers run it, while a third host claims 200 items at Map and dies.
+     - It checks every count, field count, lineage link and written document, and that each
+       document was mapped and written once.
+     - `GEARS_PIPELINE_ROWS` sets the size: 3,000 by default, so every test run includes it.
+   - **100,000 rows** (83,292 documents, 5,591 for review), on this machine:
+
+     | | PostgreSQL (container) | SQL Server (LocalDB) |
+     |---|---|---|
+     | End to end | 266 s (375 rows/s) | 638 s (157 rows/s) |
+     | Extract (200k rows written) | 45 s | 59 s |
+     | Combine (the 100k set; 266k rows written) | 87 s | 124 s |
+     | Map and Write (83k documents) | 118 s | 424 s |
+
+   - **What the runs changed:**
+     - **Reading states** is batched for a claimed batch, a level of parents at a time.
+     - **Saving:** items that finished alike (a set) are updated 500 at a time. The rest are
+       read and saved together, their row versions guarding them, falling back to one
+       update each.
+     - **Large inserts** go in chunks.
+     - **A set's emissions** are looked up by item: the first version compared every item with
+       every emission, which took 17 minutes at 100k.
+     - **A barrier claims under a per-run lock**, so two workers never split a set.
+     - **Failed saves are retried** (deadlocks, timeouts) up to three times.
+     - **Stopping:** a driver's own "cancelled" error isn't logged as a failure.
+   - **What a Worker project's `GearsWork.cs` must set** on the work data source:
+     `MaxBatchSize = 1000` (Ternary.Data's default is 42: four times slower) and
+     `ExecutionTimeout = 300`.
+   - **SQL Server needs care:** its readers wait for writers' locks, which PostgreSQL's don't.
+     - Claims and waiting-run lookups use `READPAST`.
+     - `WorkTables.EnsureCreated()` turns off lock escalation on the work tables, so a large
+       save doesn't lock a whole table.
+     - Counts still wait, since a barrier mustn't miss an item.
+     - Even so, at 100k a few work cycles were deadlock victims. They're retried on the next
+       poll and lose nothing, but they slow the Map stage.
+     - **Next for SQL Server:** a one-statement claim, `UPDATE TOP (n) … WITH (READPAST,
+       UPDLOCK, ROWLOCK) OUTPUT inserted.*`. It's also worth trying `READ_COMMITTED_SNAPSHOT`
+       on the project database.
+   - **Not needed:** `SKIP LOCKED` on PostgreSQL. Claims never showed up in the timings.
+   - **Where the time goes:** inserts through EF, at about 3,500–5,000 rows a second. A
+     provider's bulk copy (PostgreSQL `COPY`, `SqlBulkCopy`) is the next step if a migration
+     needs more.
+   - **Nodes run at least once.** If a worker loses an item (its host died, or its lease ran
+     out while blocked), the item is run again. So node types that write outside Gears must
+     be idempotent, as Import is through lineage.
+
 ### A2: Worker host and discovery
 
 - The `GearsApp.Worker` template, and the Worker as an optional part of a project.

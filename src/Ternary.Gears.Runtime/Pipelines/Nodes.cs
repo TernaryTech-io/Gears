@@ -1,0 +1,263 @@
+using System.ComponentModel.DataAnnotations;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Ternary.Gears.Pipelines;
+
+/// <summary>
+/// Marks a class as a node type: what a step of a pipeline can do. The class derives from
+/// <see cref="Node{TSettings}"/> or <see cref="RecordNode{TRecord, TSettings}"/> (one item at a
+/// time), or <see cref="SetNode{TSettings}"/> (several at once, see <see cref="Gather"/>).
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class NodeTypeAttribute(string name) : Attribute
+{
+    /// <summary>What the palette shows.</summary>
+    public string Name { get; } = name;
+
+    /// <summary>What definitions refer to it by; the class name otherwise.</summary>
+    public string? Key { get; set; }
+
+    /// <summary>Its group in the palette, such as Organize or Documents.</summary>
+    public string? Category { get; set; }
+
+    public string? Description { get; set; }
+
+    /// <summary>
+    /// The state it gives has a different shape from the one it gets (a Map, a Combine), so it's
+    /// stored whole rather than as what changed.
+    /// </summary>
+    public bool ChangesShape { get; set; }
+
+    /// <summary>
+    /// How many items it takes at once: one (<see cref="NodeGather.Item"/>, the default for
+    /// <see cref="Node{TSettings}"/>), each claimed batch, or all of a run's once nothing before
+    /// it is still running. A <see cref="SetNode{TSettings}"/> takes Batch unless it says Run.
+    /// </summary>
+    public NodeGather Gather { get; set; } = NodeGather.Item;
+}
+
+/// <summary>How many items a node type takes at once.</summary>
+public enum NodeGather
+{
+    /// <summary>One at a time.</summary>
+    Item,
+    /// <summary>Each batch a worker claims, at once: a bulk import.</summary>
+    Batch,
+    /// <summary>
+    /// All of a run's items at this node, once no item is queued or running at a node before it
+    /// (a barrier): Combine, Deduplicate, Analyze. Items that arrive later, from a review, run
+    /// as a set of their own.
+    /// </summary>
+    Run
+}
+
+/// <summary>Outputs a node type has besides Success and Failure, drawn as handles on its node.</summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class OutputsAttribute(params string[] names) : Attribute
+{
+    public IReadOnlyList<string> Names { get; } = names;
+}
+
+/// <summary>The outputs every node type has.</summary>
+public static class NodeOutputs
+{
+    public const string Success = "Success";
+    public const string Failure = "Failure";
+}
+
+/// <summary>A node type's code for one item. Use <see cref="Node{TSettings}"/> rather than this.</summary>
+public interface INode
+{
+    Task<NodeResult> RunAsync(NodeContext context);
+}
+
+/// <summary>A node type's code for several items at once. Use <see cref="SetNode{TSettings}"/> rather than this.</summary>
+public interface ISetNode
+{
+    Task RunAsync(SetContext context);
+}
+
+/// <summary>How the engine gives a node instance its settings.</summary>
+internal interface INodeWithSettings
+{
+    void Use(object settings);
+}
+
+/// <summary>Settings for a node type that has none.</summary>
+public sealed class NoSettings;
+
+/// <summary>
+/// What every node type has: its settings, and the results it can give. Its instances come from
+/// DI, so a node type's constructor can take services.
+/// </summary>
+public abstract class NodeBase<TSettings> : INodeWithSettings where TSettings : class, new()
+{
+    /// <summary>The node's settings on the canvas, read into the settings class.</summary>
+    public TSettings Settings { get; internal set; } = new();
+
+    void INodeWithSettings.Use(object settings) => Settings = (TSettings)settings;
+
+    protected static NodeResult Success(string? message = null) => NodeResult.Success(message);
+    protected static NodeResult Output(string output, string? message = null) => NodeResult.ToOutput(output, message);
+    protected static NodeResult Failure(string message) => NodeResult.Failure(message);
+    protected static NodeResult Skip(string? message = null) => NodeResult.Skip(message);
+    protected static NodeResult Review(string message) => NodeResult.Review(message);
+    protected static NodeResult Wait(TimeSpan? after = null, string? message = null) => NodeResult.Wait(after, message);
+}
+
+/// <summary>A node type working on one item's state as JSON at a time.</summary>
+public abstract class Node<TSettings> : NodeBase<TSettings>, INode where TSettings : class, new()
+{
+    public abstract Task<NodeResult> RunAsync(NodeContext context);
+}
+
+/// <summary>
+/// A node type working on several items at once (<see cref="NodeTypeAttribute.Gather"/>): it
+/// sets each item's result, and can emit new items made from several (a combined set).
+/// </summary>
+public abstract class SetNode<TSettings> : NodeBase<TSettings>, ISetNode where TSettings : class, new()
+{
+    public abstract Task RunAsync(SetContext context);
+}
+
+/// <summary>
+/// A node type working on an item's state as a typed record: the state's values are read into
+/// <typeparamref name="TRecord"/>, and what the node leaves in it is written back.
+/// </summary>
+public abstract class RecordNode<TRecord, TSettings> : Node<TSettings>
+    where TRecord : class
+    where TSettings : class, new()
+{
+    public sealed override async Task<NodeResult> RunAsync(NodeContext context)
+    {
+        var record = context.State.Read<TRecord>();
+        var result = await RunAsync(record, context);
+        context.State.Write(record);
+        return result;
+    }
+
+    public abstract Task<NodeResult> RunAsync(TRecord record, NodeContext context);
+}
+
+/// <summary>How a node finished with an item.</summary>
+public enum NodeOutcome
+{
+    /// <summary>Done; the item leaves by <see cref="NodeResult.Output"/>.</summary>
+    Success,
+    /// <summary>It couldn't be done; the item leaves by Failure, or ends there.</summary>
+    Failure,
+    /// <summary>Nothing to do; the item ends.</summary>
+    Skipped,
+    /// <summary>A person must look at it; the item waits.</summary>
+    Review,
+    /// <summary>Not yet: the item goes back to the queue on the same try, for a while or until the node's queue is quiet.</summary>
+    Waiting
+}
+
+public sealed record NodeResult(NodeOutcome Outcome, string Output, string? Message)
+{
+    public static NodeResult Success(string? message = null) => new(NodeOutcome.Success, NodeOutputs.Success, message);
+    public static NodeResult ToOutput(string output, string? message = null) => new(NodeOutcome.Success, output, message);
+    public static NodeResult Failure(string message) => new(NodeOutcome.Failure, NodeOutputs.Failure, message);
+    public static NodeResult Skip(string? message = null) => new(NodeOutcome.Skipped, string.Empty, message);
+    public static NodeResult Review(string message) => new(NodeOutcome.Review, string.Empty, message);
+
+    /// <summary>Not yet. With no time, the item waits until its node has nothing else queued.</summary>
+    public static NodeResult Wait(TimeSpan? after = null, string? message = null)
+        => new(NodeOutcome.Waiting, string.Empty, message) { After = after };
+
+    /// <summary>For <see cref="NodeOutcome.Waiting"/>: how long.</summary>
+    public TimeSpan? After { get; init; }
+}
+
+/// <summary>A node type as the palette and the checks see it.</summary>
+public sealed record NodeTypeDescriptor(
+    string Key, string Name, string? Category, string? Description, bool ChangesShape,
+    IReadOnlyList<string> Outputs, Type Type, Type SettingsType, IReadOnlyList<NodeSettingField> Settings,
+    NodeGather Gather = NodeGather.Item)
+{
+    public bool HasOutput(string output) => Outputs.Contains(output, StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>A field of a node type's settings, for the inspector's form.</summary>
+public sealed record NodeSettingField(string Name, string Type, string Label, string? Description, bool Required);
+
+/// <summary>The node types found in assemblies: the canvas's palette, and what workers run.</summary>
+public sealed class NodeTypeRegistry
+{
+    private readonly Dictionary<string, NodeTypeDescriptor> _types = new(StringComparer.OrdinalIgnoreCase);
+
+    public IReadOnlyCollection<NodeTypeDescriptor> Types => _types.Values;
+
+    public NodeTypeDescriptor? Find(string key) => _types.GetValueOrDefault(key);
+
+    /// <summary>The node types (classes with <see cref="NodeTypeAttribute"/>) in the assemblies.</summary>
+    public static NodeTypeRegistry FromAssemblies(params Assembly[] assemblies)
+    {
+        var registry = new NodeTypeRegistry();
+        foreach (var type in assemblies.SelectMany(a => a.GetTypes()))
+            if (!type.IsAbstract && type.GetCustomAttribute<NodeTypeAttribute>() is not null)
+                registry.Add(type);
+        return registry;
+    }
+
+    /// <summary>Adds one node type.</summary>
+    public NodeTypeDescriptor Add(Type type)
+    {
+        var attribute = type.GetCustomAttribute<NodeTypeAttribute>()
+            ?? throw new ArgumentException($"{type.Name} has no [NodeType].", nameof(type));
+        var isSet = typeof(ISetNode).IsAssignableFrom(type);
+        if (!isSet && !typeof(INode).IsAssignableFrom(type))
+            throw new ArgumentException($"{type.Name} isn't a node type: derive it from Node<TSettings>, RecordNode<TRecord, TSettings> or SetNode<TSettings>.", nameof(type));
+        var gather = isSet ? (attribute.Gather == NodeGather.Item ? NodeGather.Batch : attribute.Gather) : NodeGather.Item;
+        if (!isSet && attribute.Gather != NodeGather.Item)
+            throw new ArgumentException($"{type.Name} takes one item at a time; derive it from SetNode<TSettings> to gather {attribute.Gather}.", nameof(type));
+        var key = attribute.Key ?? type.Name;
+        if (_types.TryGetValue(key, out var existing) && existing.Type != type)
+            throw new ArgumentException($"Two node types use the key {key}: {existing.Type.FullName} and {type.FullName}.", nameof(type));
+        var settingsType = SettingsTypeOf(type);
+        var outputs = new List<string> { NodeOutputs.Success, NodeOutputs.Failure };
+        foreach (var output in type.GetCustomAttribute<OutputsAttribute>()?.Names ?? [])
+            if (!outputs.Contains(output, StringComparer.OrdinalIgnoreCase))
+                outputs.Add(output);
+        var descriptor = new NodeTypeDescriptor(key, attribute.Name, attribute.Category, attribute.Description,
+            attribute.ChangesShape, outputs, type, settingsType, FieldsOf(settingsType), gather);
+        _types[key] = descriptor;
+        return descriptor;
+    }
+
+    private static Type SettingsTypeOf(Type type)
+    {
+        for (var t = type; t is not null; t = t.BaseType)
+            if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(NodeBase<>))
+                return t.GetGenericArguments()[0];
+        return typeof(NoSettings);
+    }
+
+    private static List<NodeSettingField> FieldsOf(Type settingsType)
+        => [.. settingsType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanWrite)
+            .Select(p =>
+            {
+                var display = p.GetCustomAttribute<DisplayAttribute>();
+                return new NodeSettingField(JsonNamingPolicy.CamelCase.ConvertName(p.Name), TypeName(p.PropertyType),
+                    display?.GetName() ?? p.Name, display?.GetDescription(), p.GetCustomAttribute<RequiredAttribute>() is not null);
+            })];
+
+    private static string TypeName(Type type)
+    {
+        var t = Nullable.GetUnderlyingType(type) ?? type;
+        if (t == typeof(string)) return "text";
+        if (t == typeof(bool)) return "boolean";
+        if (t.IsEnum) return "choice";
+        if (t == typeof(int) || t == typeof(long) || t == typeof(double) || t == typeof(decimal)) return "number";
+        if (t == typeof(DateTime) || t == typeof(DateTimeOffset)) return "date";
+        return "json";
+    }
+
+    /// <summary>A node's settings read into its type's settings class.</summary>
+    internal static object ReadSettings(NodeTypeDescriptor type, JsonObject settings)
+        => settings.Deserialize(type.SettingsType, PipelineJson.Options) ?? Activator.CreateInstance(type.SettingsType)!;
+}
