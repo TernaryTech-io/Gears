@@ -253,6 +253,44 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
         }
     }
 
+    // ---- Pipelines ----
+
+    /// <summary>
+    /// Lists the node types an environment's commit was built with (the server's catalog, from
+    /// its Worker's build), and its pipelines' problems. With <paramref name="refresh"/>, has the
+    /// server build the head of Development first.
+    /// </summary>
+    public async Task<int> NodesListAsync(string directory, string environment, bool refresh, CancellationToken cancel = default)
+    {
+        var (_, client, project) = await OpenAsync(directory, cancel);
+        using (client)
+        {
+            if (refresh && (await FollowAsync(client, project, await client.RefreshNodesAsync(project, cancel), cancel)).Status is "Failed")
+                return 1;
+            var catalog = await client.NodesAsync(project, environment, cancel);
+            if (!catalog.Described)
+            {
+                console.MarkupLine(catalog.Commit is null
+                    ? $"Nothing is deployed to {Markup.Escape(environment)} yet."
+                    : $"{Markup.Escape(environment)}'s commit {catalog.Commit[..7]} hasn't been built with its Worker yet. Start the Worker, or run gears nodes list --refresh (Development).");
+                return 1;
+            }
+            console.MarkupLine($"Node types at [bold]{catalog.Commit![..7]}[/] ({Markup.Escape(environment)}):");
+            var table = new Table().AddColumns("Key", "Name", "Category", "Outputs", "Takes", "Settings", "From");
+            foreach (var t in catalog.NodeTypes)
+                table.AddRow(Markup.Escape(t.Key), Markup.Escape(t.Name), Markup.Escape(t.Category ?? ""), Markup.Escape(string.Join(", ", t.Outputs)),
+                    t.Gather == "Item" ? "one item" : t.Gather == "Batch" ? "a batch" : "the run (barrier)",
+                    Markup.Escape(string.Join(", ", t.Settings.Select(s => s.Name))), Markup.Escape(t.Assembly ?? ""));
+            console.Write(table);
+            var problems = catalog.Pipelines.SelectMany(p => p.Issues.Where(i => i.Severity == "Error").Select(i => $"{p.Name}, {i.Path}: {i.Message}"))
+                .Concat(catalog.Unreadable.Select(u => $"{u.GetProperty("file").GetString()}: {u.GetProperty("error").GetString()}")).ToList();
+            console.MarkupLine(catalog.Pipelines.Count == 0 ? "No pipelines." : $"Pipelines: {Markup.Escape(string.Join(", ", catalog.Pipelines.Select(p => p.Name)))}.");
+            foreach (var problem in problems)
+                console.MarkupLine($"[red]{Markup.Escape(problem)}[/]");
+            return problems.Count == 0 ? 0 : 1;
+        }
+    }
+
     // ---- Helpers ----
 
     private async Task<BuildRun> FollowAsync(GearsClient client, string project, BuildRun run, CancellationToken cancel)

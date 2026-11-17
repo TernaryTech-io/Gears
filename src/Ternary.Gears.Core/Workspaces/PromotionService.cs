@@ -42,7 +42,7 @@ public sealed record PromotionPlan(
 /// migrations against the target database, then pins the commit.
 /// </summary>
 public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, LicenseService licenses,
-    Vault.ProjectVault vault)
+    Vault.ProjectVault vault, Hosting.NodeCatalogs catalogs)
 {
     // The last preview per project and target: the commit it was for, and its migrations.
     private readonly ConcurrentDictionary<(Key Project, EnvironmentSlug Target), (string Commit, IReadOnlyList<DatabaseStep> Steps)> _previews = new();
@@ -196,7 +196,42 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
             context.Log("The build failed.");
             return null;
         }
-        return folder;
+        return await PipelinesRunAsync(project, folder, commit, context) ? folder : null;
+    }
+
+    /// <summary>
+    /// Whether the commit's pipelines can run in the target: a commit with pipelines needs a
+    /// Worker, and its Worker's pipelines must pass their checks against the node types it was
+    /// built with (a node type the code no longer has, say). Logs why not.
+    /// </summary>
+    private async Task<bool> PipelinesRunAsync(GearsProject project, string folder, string commit, BuildContext context)
+    {
+        var pipelines = Path.Combine(folder, WorkerProject.PipelinesFolder.Replace('/', Path.DirectorySeparatorChar));
+        var hasPipelines = Directory.Exists(pipelines) && Directory.EnumerateFiles(pipelines, "*.json").Any();
+        if (!WorkerProject.Exists(folder, project.RootNamespace))
+        {
+            if (hasPipelines)
+                context.Log("The commit has pipelines in .gears/pipelines but no Worker to run them. Add a Worker in Settings, then promote again.");
+            return !hasPipelines;
+        }
+        context.Log("Checking the pipelines against the Worker's node types.");
+        Hosting.NodeCatalog catalog;
+        try
+        {
+            catalog = (await catalogs.DescribeAsync(project, folder, commit, context.Token))!;
+        }
+        catch (GearsException ex)
+        {
+            context.Log(ex.Message);
+            return false;
+        }
+        if (Hosting.NodeCatalogs.Report(catalog, context.Log))
+        {
+            context.Log("A pipeline can't run with this commit's node types, so it isn't promoted. Fix the pipelines (or the code), then promote again.");
+            return false;
+        }
+        context.Log($"  {catalog.Pipelines.Count} pipeline{(catalog.Pipelines.Count == 1 ? "" : "s")} and {catalog.NodeTypes.Count} node type{(catalog.NodeTypes.Count == 1 ? "" : "s")}: fine.");
+        return true;
     }
 
     /// <summary>The migrations the database would run, logged with their SQL.</summary>

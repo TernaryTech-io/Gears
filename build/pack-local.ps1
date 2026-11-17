@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Packs the libraries generated Gears projects depend on into a local NuGet feed.
+  Packs the libraries generated Gears projects depend on into a local NuGet feed: Ternary.Data's,
+  and Ternary.Gears.Runtime (the Worker's pipeline engine).
 
 .DESCRIPTION
   Generated projects reference Ternary.Data as packages, and Ternary.Data isn't on nuget.org
@@ -27,4 +28,9 @@ foreach ($project in $projects) {
     dotnet pack (Join-Path $data $project) -c Release -o $Output -p:Version=$Version --nologo -v quiet
     if ($LASTEXITCODE -ne 0) { throw "Packing $project failed." }
 }
-Write-Host "Packed $($projects.Count) packages at $Version into $((Resolve-Path $Output).Path)"
+# The pipeline engine a project's Worker uses, at the same version: it depends on Ternary.Data.Core.
+$runtime = Join-Path $PSScriptRoot '..\src\Ternary.Gears.Runtime'
+Write-Host "Packing Ternary.Gears.Runtime $Version"
+dotnet pack $runtime -c Release -o $Output -p:Version=$Version --nologo -v quiet
+if ($LASTEXITCODE -ne 0) { throw "Packing Ternary.Gears.Runtime failed." }
+Write-Host "Packed $($projects.Count + 1) packages at $Version into $((Resolve-Path $Output).Path)"

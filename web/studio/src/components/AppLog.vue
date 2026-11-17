@@ -1,11 +1,11 @@
 <script setup lang="ts">
-// An environment app's output, live: polls for the lines after the last one it has. It follows the
+// An environment app's (or Worker's) output, live: polls for the lines after the last one it has. It follows the
 // end unless the reader scrolls up (or turns following off); errors (stderr) are red.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { LogLine } from '@ternarytech-io/gears-ui'
 import { api, type AppLogLine, type EnvironmentSlug } from '../api'
 
-const props = defineProps<{ projectId: string; kind: EnvironmentSlug }>()
+const props = defineProps<{ projectId: string; kind: EnvironmentSlug; part?: 'app' | 'worker' }>()
 
 const lines = ref<AppLogLine[]>([])
 const follow = ref(true)
@@ -17,7 +17,7 @@ let clearedAt = 0
 async function poll() {
   try {
     const after = lines.value.at(-1)?.id ?? clearedAt
-    const { lines: fresh } = await api.appLogs(props.projectId, props.kind, after)
+    const { lines: fresh } = await (props.part === 'worker' ? api.workerLogs : api.appLogs)(props.projectId, props.kind, after)
     if (fresh.length) lines.value = [...lines.value, ...fresh].slice(-2000)
   } catch {
     // Keep polling through brief errors.
@@ -48,6 +48,6 @@ onBeforeUnmount(() => { stopped = true; clearTimeout(timer) })
       <TSwitch v-model="follow" label="Follow" class="mb-0" />
       <TButton size="sm" color="neutral" variant="ghost" icon="eraser" label="Clear view" @click="clear" />
     </div>
-    <TLogView v-model:follow="follow" :lines="shown" fill empty="No output yet. It appears here while the app runs." />
+    <TLogView v-model:follow="follow" :lines="shown" fill :empty="`No output yet. It appears here while the ${part === 'worker' ? 'Worker' : 'app'} runs.`" />
   </div>
 </template>

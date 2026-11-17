@@ -27,8 +27,8 @@ public sealed class WorkerSettings
     /// <summary>How long a claim lasts unless renewed; it's renewed every third of it while the items run.</summary>
     public TimeSpan Lease { get; set; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>How long it waits before asking again when there was nothing to do.</summary>
-    public TimeSpan PollInterval { get; set; } = TimeSpan.FromMinutes(1);
+    /// <summary>How long it waits before asking again when there was nothing to do: a new run waits at most this long.</summary>
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>An item's state is stored whole at least every this many hops, so rebuilding it stays short.</summary>
     public int WholeStateEvery { get; set; } = 10;

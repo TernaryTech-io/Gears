@@ -63,7 +63,8 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             ["provider"] = project.Provider.ToString(),
             ["ternaryDataVersion"] = TernaryDataVersion(),
             ["packageFeed"] = Feed()
-        });
+        // A project starts without a Worker (WorkerProject.Add adds one).
+        }, path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
         Vault.VaultAppFiles.WriteData(Path.Combine(root, "src", $"{project.RootNamespace}.Api"), project.RootNamespace, project.Provider);
         var spec = CodeAssembly.Create(AssemblyName(project)).WithVersion(1, 0, 0).AsRecordLibrary();
         WriteSpec(project, spec);
@@ -101,8 +102,17 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             new Dictionary<string, string> { ["provider"] = project.Provider.ToString() },
             path => owned.Contains(path) || addAttributes && path == ".gitattributes");
         var vaultData = Vault.VaultAppFiles.WriteData(api, project.RootNamespace, project.Provider);
-        return vaultData || !owned.Select(f => Read(Local(f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
+        var worker = WorkerProject.Refresh(Options.TemplatesPath, folder, project.RootNamespace, project.Provider);
+        return vaultData || worker || !owned.Select(f => Read(Local(f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
     }
+
+    /// <summary>
+    /// Adds the project's Worker (<see cref="WorkerProject.Add"/>), with the runtime at the
+    /// Ternary.Data version new projects get. Returns whether it added one (false when the project
+    /// had one already).
+    /// </summary>
+    public bool AddWorker(GearsProject project)
+        => WorkerProject.Add(Options.TemplatesPath, Root(project), project.RootNamespace, project.Provider, TernaryDataVersion());
 
     /// <summary>
     /// Moves the project's Ternary.Data packages (in <c>Directory.Packages.props</c>) to the version
@@ -144,7 +154,8 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         return changed.Count == 0 ? null : string.Join(" ", changed);
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"(<PackageVersion\s+Include=""Ternary\.Data\.[^""]+""\s+Version="")[^""]*("")")]
+    // Ternary.Data's packages, and the runtime the Worker uses, which shares their version.
+    [System.Text.RegularExpressions.GeneratedRegex(@"(<PackageVersion\s+Include=""Ternary\.(?:Data\.[^""]+|Gears\.Runtime)""\s+Version="")[^""]*("")")]
     private static partial System.Text.RegularExpressions.Regex TernaryDataPackage();
 
     /// <summary>The <c>gears</c> source's value in a generated <c>nuget.config</c>.</summary>
@@ -418,6 +429,15 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         await GitAsync(folder, ["clean", "-q", "-fd"], log, token);
         return folder;
     }
+
+    /// <summary>
+    /// Runs <c>gears-work describe</c> in the Worker checked out in <paramref name="folder"/>, which
+    /// must be built: the node types it was built with and its pipelines' checks, as one JSON line.
+    /// It needs no database.
+    /// </summary>
+    public Task<ProcessResult> DescribeWorkerAsync(GearsProject project, string folder, CancellationToken token = default)
+        => DotnetAsync(folder, ["run", "--project", Path.Combine("src", $"{project.RootNamespace}.Worker"), "--no-build", "--", "gears-work", "describe"],
+            null, null, token);
 
     /// <summary>
     /// Runs <c>gears-db <paramref name="command"/></c> in the generated API host against

@@ -5,6 +5,7 @@ namespace Ternary.Gears.Cli;
 
 /// <summary>The <c>gears</c> commands.</summary>
 [HasSubCommands(typeof(DbCommands), "db", Description = "Database commands: migrate your own database, or update the server's Development database.")]
+[HasSubCommands(typeof(NodesCommands), "nodes", Description = "The Worker's node types: what pipelines can use.")]
 public sealed class GearsCommands
 {
     private static GearsCli Cli => new(AnsiConsole.Console);
@@ -66,6 +67,15 @@ public sealed class GearsCommands
             return ex.Status == 401 ? 3 : 1;
         }
     }
+}
+
+public sealed class NodesCommands
+{
+    [Command("list", Description = "List the node types an environment's commit was built with, and its pipelines' problems.")]
+    public Task<int> List(
+        [Option('e', Description = "The environment (development by default)")] string environment = "development",
+        [Option("refresh", Description = "Have the server build the head of Development first")] bool refresh = false)
+        => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesListAsync(Environment.CurrentDirectory, environment, refresh));
 }
 
 public sealed class DbCommands

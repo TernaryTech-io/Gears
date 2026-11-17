@@ -24,6 +24,8 @@
       assembly, so the Gears records and a data source for each provider live here together.
     -->
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Core\Ternary.Data.Core.csproj" />
+    <!-- Pipeline definitions: the workers an environment's pipelines name (Hosting/ProjectWorkers.cs). -->
+    <ProjectReference Include="..\Ternary.Gears.Runtime\Ternary.Gears.Runtime.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Code\Ternary.Data.Code.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Query\Ternary.Data.Query.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.SqlLite\Ternary.Data.SqlLite.csproj" />

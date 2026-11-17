@@ -470,6 +470,14 @@ export interface AppStub { stub: string; isDefault: boolean; default: string }
 /** An environment's release: each time its database was brought to a commit, numbered from 1. The newest is its version. */
 export interface ReleaseInfo { number: number; commit: string; what: string; by: string; at: string }
 export interface AppLogLine { id: number; time: string; error: boolean; text: string }
+/** One of an environment's workers (a pool its pipelines' nodes name), and how it runs there. */
+export interface EnvironmentWorker { name: string; enabled: boolean; concurrency: number; batchSize: number; nodes: string[] }
+export type WorkerChange = Omit<EnvironmentWorker, 'nodes'>
+/** An environment's Worker: its process (like an app's), the pipelines at its commit and its workers. */
+export interface WorkerInfo {
+  kind: EnvironmentSlug; status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean
+  hasWorker: boolean; environmentCommit: string | null; pipelines: string[]; unreadable: string[]; workers: EnvironmentWorker[]
+}
 export interface MigrationStep { category: string; operation: string; succeeded: boolean; changed: boolean; pending: string[] | null; script: string | null }
 export interface PromotionPlan {
   target: EnvironmentSlug
@@ -1019,6 +1027,20 @@ export const api = {
   stopApp: (id: string, kind: EnvironmentSlug) => request<AppInfo>('POST', `/projects/${id}/environments/${kind}/app/stop`),
   appLogs: (id: string, kind: EnvironmentSlug, after: number) =>
     request<{ lines: AppLogLine[] }>('GET', `/projects/${id}/environments/${kind}/app/logs?after=${after}`),
+
+  /** Whether the project has a Worker (which runs its pipelines). */
+  projectWorker: (id: string) => request<{ hasWorker: boolean; commit: string | null }>('GET', `/projects/${id}/worker`),
+  /** Adds the Worker to the project (Builders), committed to Development. */
+  addWorker: (id: string) => request<{ hasWorker: boolean; commit: string | null }>('POST', `/projects/${id}/worker`),
+  /** An environment's Worker: its process, the pipelines at its commit, and its workers' settings there. */
+  worker: (id: string, kind: EnvironmentSlug) => request<WorkerInfo>('GET', `/projects/${id}/environments/${kind}/worker`),
+  startWorker: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/worker/start`),
+  stopWorker: (id: string, kind: EnvironmentSlug) => request<WorkerInfo>('POST', `/projects/${id}/environments/${kind}/worker/stop`),
+  workerLogs: (id: string, kind: EnvironmentSlug, after: number) =>
+    request<{ lines: AppLogLine[] }>('GET', `/projects/${id}/environments/${kind}/worker/logs?after=${after}`),
+  /** Saves workers' settings in an environment; they apply when its Worker next starts. */
+  saveWorkerSettings: (id: string, kind: EnvironmentSlug, workers: WorkerChange[]) =>
+    request<WorkerInfo>('PUT', `/projects/${id}/environments/${kind}/worker/settings`, { workers }),
 
   // With a Database Data Source's name, these read that database live instead of the Project Database.
   querySchema: (id: string, environment: EnvironmentSlug, dataSource?: string) =>

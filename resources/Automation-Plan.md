@@ -774,6 +774,105 @@ data source per provider, as Gears Core does. Instead:
 **Exit:** a developer pushes two node types, and a pipeline written as JSON in `.gears/pipelines`
 runs them in Development.
 
+**How Gears reaches the worker host.** As the API host has `gears-db` commands that Gears runs
+(`dotnet run -- gears-db create`), the Worker has `gears-work` commands:
+- `describe`: the node types it was built with, and its pipelines' checks;
+- `start`: starts a run;
+- `status`: a run's counts;
+- `drain`: runs until there's nothing to do (for the CLI and tests).
+
+Gears, the CLI and tests all use them. So the server needs no copy of the work tables yet;
+the Studio's Runs pages (A5) will read them directly.
+
+**Steps** (a review after each):
+1. **The Worker in the template.**
+   - `src/GearsApp.Worker`, added to a project only when it wants one. Its files:
+     - `Program.cs`, the developer's;
+     - `GearsWorker.cs`: the host and the `gears-work` commands;
+     - `GearsWork.cs`: the work records and their registration, with `MaxBatchSize` 1000 and
+       `ExecutionTimeout` 300;
+     - `GearsWork.Data.cs`: the data source for the project's provider, written by Gears as
+       `GearsVault.Data.cs` is.
+   - The Worker reads `.gears/pipelines/*.json`, copied into its build output, and registers
+     the project's models so node types can use them.
+   - `Ternary.Gears.Runtime` goes into the local package feed (`pack-local.ps1`) at the
+     Ternary.Data version.
+   - **Test:** a generated project with two node types and a pipeline builds; `describe` lists
+     them; `start`, `drain` and `status` run it to Completed.
+
+   *Built 2026-11-17, awaiting review:* the template's `src/GearsApp.Worker`,
+   `WorkerProject` (`Add`, `Refresh`), `ProviderDataFile` (the vault's data file now uses it,
+   byte for byte as before) and `WorkerProjectTests`.
+   - **New projects:** made without the Worker. `RefreshInfrastructure` refreshes a Worker's
+     Gears-owned files when there is one.
+   - **Packages:** `UpdatePackages` moves `Ternary.Gears.Runtime` with Ternary.Data, and
+     `pack-local.ps1` packs it.
+   - **Node types** are found in the Worker's own assembly, and in any DLL beside it that
+     references the runtime: connector packages.
+   - **Pipelines with errors don't run:** the host logs them, and `describe` lists their issues.
+2. **Gears hosts it.**
+   - Adding a Worker to a project (a Settings switch). `RefreshInfrastructure` keeps its
+     Gears-owned files current.
+   - Gears builds and runs it per environment beside the API, with its logs, start and stop,
+     and the vault key and connection strings.
+   - Per-environment worker settings: which workers run, their concurrency and batch size.
+
+   *Built 2026-11-17, awaiting review:* `ProjectWorkers`, the `HostedPart` in `AppHostManager`,
+   `WorkerEndpoints`, the Studio's `WorkerCard` and the Settings row, and `WorkerHostingTests`.
+   - **Adding a Worker:** Settings › Options › **Add a Worker** (Builders). It commits the Worker
+     project to Development, which has it at once (no database change). There's no removing it
+     yet.
+   - **One manager for both:** `AppHostManager` runs both parts per environment, keyed by part.
+     They share the build, copies, logs, start and stop, restarts on a new commit, resuming
+     with Gears, and the vault key and connection strings. Pausing for a database recreate
+     stops both.
+     - The Worker has no port or host key. It's ready when its host logs "Application
+       started".
+     - Its copies are in `hosts/{project}/{environment}-worker`, and whether it's wanted is
+       kept in `worker.json`.
+   - **Workers' settings per environment** (`gears_worker_settings`): on or off, items at once
+     (1–256) and claimed at once (1–100,000). The workers are the ones the pipelines at the
+     environment's commit name, and settings apply when the Worker next starts.
+   - **The Environment page's Worker card:** status, start, restart and stop, the pipelines,
+     the workers' settings table, and the Worker's output.
+   - **Quieter logs:** the Worker logs EF at Warning and above, since its polling would fill
+     the output.
+3. **Discovery and the exit.**
+   - The node catalog read on build (`describe`), kept by commit.
+   - An API for it, and `gears nodes list`.
+   - Pipelines in `.gears/pipelines` checked on save and promote: promote refuses an unknown
+     node type.
+   - Starting a run and reading its status through the server.
+   - **Exit test:** through the server, a project with two pushed node types and a pipeline in
+     `.gears/pipelines` runs to Completed in Development.
+
+   *Built 2026-11-17, awaiting review; the A2 exit test passes* (`PipelineRunTests`).
+   - **The catalog** (`gears_node_catalogs`, `NodeCatalogs`): a commit's node types and
+     pipelines' checks, as its Worker's `gears-work describe` printed them. It's described when
+     Gears builds the Worker: starting it, promoting it, or on a refresh (`POST
+     /projects/{id}/nodes/refresh`, which builds the head of Development).
+     `GET /projects/{id}/nodes?environment=` gives an environment's commit's catalog.
+   - **`gears nodes list [-e environment] [--refresh]`:** the node types (key, name, category,
+     outputs, what they take, settings, assembly), the pipelines, and their errors. It exits 1
+     when there are errors.
+   - **Promotion refuses** a commit with pipelines but no Worker, or with a pipeline that can't
+     run with its node types (an unknown type, a missing output, settings that don't fit). The
+     preview and the promotion both check, and the log names each problem.
+   - **Runs through the server:**
+     - `POST /environments/{kind}/runs` (Builders) starts a run: a pipeline, the values its
+       first item starts with, an entry node, and a source record.
+     - `GET .../runs/{id}` gives its status and counts by node and field.
+     - Both run the Worker's `start` and `status` commands with the running Worker's build and
+       configuration, so a run needs the Worker running.
+   - **Workers poll every 5 seconds by default** (it was a minute), so a new run starts within
+     seconds.
+   - **The exit test** clones with the CLI and pushes two node types and a pipeline (`gears
+     push`), then:
+     - lists them (`gears nodes list --refresh`);
+     - runs the pipeline to Completed, with its counts and field counts;
+     - pushes a pipeline using a node type the code doesn't have, and sees promotion to
+       Testing refuse it.
+
 ### A3: The canvas
 
 - The Automation group.

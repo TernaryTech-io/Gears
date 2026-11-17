@@ -1,0 +1,124 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Ternary.Data;
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Pipelines;
+using Ternary.Gears.Records;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Hosting;
+
+/// <summary>A node type in a Worker's build: what the canvas's palette shows.</summary>
+public sealed record NodeTypeInfo(string Key, string Name, string? Category, string? Description, string Gather, bool ChangesShape,
+    IReadOnlyList<string> Outputs, IReadOnlyList<NodeSettingField> Settings, string? Assembly);
+
+/// <summary>A pipeline's checks against the node types it was built with.</summary>
+public sealed record PipelineCheck(string Name, IReadOnlyList<PipelineIssue> Issues);
+
+/// <summary>A pipeline file that isn't a pipeline.</summary>
+public sealed record UnreadablePipeline(string File, string Error);
+
+/// <summary>What a project's Worker was built with at a commit.</summary>
+public sealed record NodeCatalog(string Commit, DateTime Described, IReadOnlyList<NodeTypeInfo> NodeTypes,
+    IReadOnlyList<PipelineCheck> Pipelines, IReadOnlyList<UnreadablePipeline> Unreadable)
+{
+    /// <summary>Whether a pipeline can't run: it has an error, or a file isn't a pipeline.</summary>
+    public bool HasErrors => Unreadable.Count > 0 || Pipelines.Any(p => p.Issues.Any(i => i.Severity == IssueSeverity.Error));
+
+    /// <summary>Its problems, one per line, for a run's log.</summary>
+    public IEnumerable<string> Problems()
+        => Unreadable.Select(u => $"{u.File} isn't a pipeline: {u.Error}")
+            .Concat(Pipelines.SelectMany(p => p.Issues.Where(i => i.Severity == IssueSeverity.Error).Select(i => $"{p.Name}, {i.Path}: {i.Message}")));
+}
+
+/// <summary>
+/// The node types each commit's Worker was built with (<see cref="GearsNodeCatalog"/>): read with
+/// <c>gears-work describe</c> when Gears builds the Worker (to start it, to promote it, or when
+/// asked to), so the Studio and promotion know what the code has without building it again.
+/// </summary>
+public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, LicenseService licenses, IDataSourceProvider<IGearsRecord, Key> db)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
+
+    /// <summary>
+    /// Describes the Worker built in <paramref name="folder"/> at <paramref name="commit"/>, and keeps
+    /// it. Null when it has no Worker; throws when describing fails.
+    /// </summary>
+    /// <exception cref="GearsException">The Worker couldn't describe itself (its output is the message).</exception>
+    public async Task<NodeCatalog?> DescribeAsync(GearsProject project, string folder, string commit, CancellationToken token = default)
+    {
+        if (!WorkerProject.Exists(folder, project.RootNamespace))
+            return null;
+        var result = await workspace.DescribeWorkerAsync(project, folder, token);
+        var line = result.Output.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith('{'));
+        if (!result.Succeeded || line is null)
+            throw new GearsException(GearsError.Validation, $"The Worker couldn't list its node types: {result.Output.Trim()}");
+        var catalog = Parse(commit, DateTime.UtcNow, line);
+        var record = db.Find<GearsNodeCatalog>(q => q.ToList()).FirstOrDefault(c => c.ProjectId == project.Id && c.Commit == commit);
+        if (record is null)
+            db.Insert(new GearsNodeCatalog { ProjectId = project.Id, Commit = commit, Json = line, Described = catalog.Described });
+        else
+        {
+            record.Json = line;
+            record.Described = catalog.Described;
+            db.Update(record);
+        }
+        return catalog;
+    }
+
+    /// <summary>The catalog described at a commit, if it was.</summary>
+    public NodeCatalog? Get(GearsProject project, string commit)
+        => db.Find<GearsNodeCatalog>(q => q.ToList()).FirstOrDefault(c => c.ProjectId == project.Id && c.Commit == commit) is { } record
+            ? Parse(record.Commit, record.Described, record.Json)
+            : null;
+
+    /// <summary>
+    /// Starts a run that builds the head of Development and describes its Worker, so the catalog
+    /// is current without starting it.
+    /// </summary>
+    /// <exception cref="GearsException">The project has no repository or no Worker, or a build is running.</exception>
+    public async Task<BuildRun> RefreshAsync(GearsProject project, GearsUser user)
+    {
+        if (!workspace.Exists(project) || !WorkerProject.Exists(workspace.Root(project), project.RootNamespace))
+            throw new GearsException(GearsError.Conflict, "The project has no Worker. Add one in Settings.");
+        var projectLock = await queue.LockAsync(project);
+        try
+        {
+            return queue.Start(project, user, "List the Worker's node types", projectLock, async context =>
+            {
+                var folder = workspace.Root(project);
+                var commit = await workspace.HeadAsync(project, context.Token);
+                context.Log("Building.");
+                if (!(await workspace.BuildAsync(project, folder, context.Log, context.Token)).Succeeded)
+                {
+                    context.Log("The build failed.");
+                    return new BuildOutcome(BuildStatus.Failed);
+                }
+                var catalog = (await DescribeAsync(project, folder, commit, context.Token))!;
+                context.Log($"  {catalog.NodeTypes.Count} node type{(catalog.NodeTypes.Count == 1 ? "" : "s")}: {string.Join(", ", catalog.NodeTypes.Select(t => t.Key))}.");
+                return Report(catalog, context.Log) ? new BuildOutcome(BuildStatus.Warning, commit) : new BuildOutcome(BuildStatus.Succeeded, commit);
+            });
+        }
+        catch
+        {
+            projectLock.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Logs a catalog's problems; returns whether it has any.</summary>
+    public static bool Report(NodeCatalog catalog, Action<string> log)
+    {
+        foreach (var problem in catalog.Problems())
+            log($"  {problem}");
+        return catalog.HasErrors;
+    }
+
+    private static NodeCatalog Parse(string commit, DateTime described, string json)
+    {
+        var document = JsonSerializer.Deserialize<Described>(json, Json) ?? new Described([], [], []);
+        return new NodeCatalog(commit, described, document.NodeTypes ?? [], document.Pipelines ?? [], document.Unreadable ?? []);
+    }
+
+    private sealed record Described(List<NodeTypeInfo>? NodeTypes, List<PipelineCheck>? Pipelines, List<UnreadablePipeline>? Unreadable);
+}

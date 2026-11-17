@@ -2,7 +2,7 @@
 // The Environment section's overview: the project's environments in promote order in the side
 // panel (Development first, then each one promoted from the one before), the one selected (in the
 // top bar or the panel) filling the work area: its app (start, stop, output; its version and its
-// address, /apps/{environment}/{stub}/, whose stub Owners name), database, releases and what
+// address, /apps/{environment}/{stub}/, whose stub Owners name), its Worker (WorkerCard), database, releases and what
 // promoting would bring. Saves land on Development; Builders promote a commit to the next
 // environment, and start and stop the apps Gears runs for each. A release is numbered each time
 // an environment's database is brought to a commit: its newest is the environment's version.
@@ -16,6 +16,7 @@ import {
 import AppLog from './AppLog.vue'
 import BuildLog from './BuildLog.vue'
 import PromoteDialog from './PromoteDialog.vue'
+import WorkerCard from './WorkerCard.vue'
 import { environmentIcon, selectEnvironment, session } from '../session'
 
 const props = defineProps<{ project: Project }>()
@@ -295,6 +296,8 @@ async function promoted() {
 
         <BuildLog v-if="appRun?.kind === selected" :key="appRun.id" class="mt-3" :project-id="project.id" :run-id="appRun.id" @finished="loadApps" />
       </TCard>
+
+      <WorkerCard :project-id="project.id" :kind="selected" :environment-name="env?.name ?? selected" :can-build="canBuild" :is-development="isDevelopment" />
 
       <TCard title="Database" class="mb-0">
         <template #actions>

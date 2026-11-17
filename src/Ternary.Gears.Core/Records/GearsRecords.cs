@@ -591,3 +591,51 @@ public class GearsDataSourceFile : RecordBase, IGearsRecord
     /// <summary>When it was written into the Project Database; <see langword="null"/> while it waits.</summary>
     public DateTime? WrittenAt { get; set; }
 }
+
+/// <summary>
+/// How an environment runs one of its project's workers (a pool its pipelines' nodes name):
+/// whether it runs there, and how much it takes on at once. A worker with no record runs with the
+/// defaults. Kept by Gears, not in git: Production may run more than Development.
+/// </summary>
+[DbTable("gears_worker_settings")]
+public class GearsWorkerSetting : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The worker's name, as the pipelines' nodes give it.</summary>
+    public string Worker { get; set; } = string.Empty;
+
+    /// <summary>Whether it runs in this environment.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Items it runs at once.</summary>
+    public int Concurrency { get; set; } = 4;
+
+    /// <summary>Items it claims at once.</summary>
+    public int BatchSize { get; set; } = 2000;
+}
+
+/// <summary>
+/// What a project's Worker was built with at a commit: its node types and its pipelines' checks,
+/// as its <c>gears-work describe</c> printed them. Kept for each commit it was described at (a
+/// Worker start, a promotion, a refresh), so the canvas and promotion know what the code has.
+/// </summary>
+[DbTable("gears_node_catalogs")]
+public class GearsNodeCatalog : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The commit it was built from.</summary>
+    public string Commit { get; set; } = string.Empty;
+
+    /// <summary>The describe output (JSON).</summary>
+    public string Json { get; set; } = "{}";
+
+    /// <summary>When it was described (UTC).</summary>
+    public DateTime Described { get; set; }
+}
