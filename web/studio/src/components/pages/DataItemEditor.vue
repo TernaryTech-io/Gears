@@ -10,13 +10,16 @@ import FilterEditor from './FilterEditor.vue'
 import HandlerList from './HandlerList.vue'
 import { fieldsFor, savesTo, usePageData } from './pageData'
 // The code editor's own entry; Monaco loads the first time an editor is shown.
-import { TCodeEditor } from '@ternarytech-io/gears-ui/code-editor'
+import CodeField from './CodeField.vue'
+import { scriptCompletionsFor } from './scriptReference'
 
 const props = defineProps<{ item: DataItem; disabled?: boolean; /** Opened from an Editable table, which edits a model of the Project Database. */ editsModel?: boolean }>()
 const builder = useBuilder()
 const data = usePageData()
 const schema = computed(() => data?.schema.value ?? null)
 const maxFilters = 10
+// A transformer reads values and logs; it gets the rows it reshapes.
+const transformCompletions = scriptCompletionsFor('transformer')
 
 // The name, applied when it's valid (on Enter or leaving the field).
 const name = ref(props.item.name)
@@ -141,7 +144,8 @@ function addSort() {
         </div>
         <template v-if="item.transform != null">
           <div class="small text-secondary">JavaScript, in the sandbox: <code>rows</code> is what a component read (rows, a chart's groups, a card's totals); return the rows it gets. <code>await gears.get(…)</code> reads a value; <code>console.log</code> goes to the Console below the canvas.</div>
-          <TCodeEditor :model-value="item.transform ?? ''" language="javascript" :line-numbers="false" label="Transformer" :read-only="disabled" class="transform-editor"
+          <CodeField :model-value="item.transform ?? ''" language="javascript" :completions="transformCompletions" label="Transformer"
+            :title="`${item.name}: transformer`" reference="transformers" :read-only="disabled"
             @update:model-value="(v: string) => builder.setItem(item.id, { transform: v }, `${item.id}.transform`)" />
         </template>
         <TButton v-else size="sm" variant="outline" color="neutral" icon="code" label="Add a transformer" :disabled="disabled" class="align-self-start"
@@ -164,7 +168,6 @@ function addSort() {
 </template>
 
 <style scoped>
-.transform-editor { height: 10rem; }
 .sort-box { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.5rem; border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); }
 .data-item :deep(.nav-segmented) { display: flex; width: 100%; flex-wrap: nowrap; }
 .data-item :deep(.nav-segmented .nav-link) { flex: 1 1 0; justify-content: center; padding-inline: 0.25rem; white-space: nowrap; font-size: 0.625rem; }

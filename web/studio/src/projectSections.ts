@@ -72,7 +72,8 @@ export const sectionGroups: SectionGroup[] = [
       {
         id: 'modules', label: 'Module Builder', icon: 'components', workspace: true,
         description: 'Reusable modules to place on pages.'
-      }
+      },
+      { id: 'app-docs', label: 'Documentation', icon: 'book', workspace: true }
     ]
   },
   {
