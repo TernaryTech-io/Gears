@@ -16,6 +16,8 @@
     <!-- The file readers the Data Source node and the Studio's load share (SourceRows). -->
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Csv\Ternary.Data.Csv.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Spreadsheet\Ternary.Data.Spreadsheet.csproj" />
+    <!-- The External Database node filters with the Query Builder's filters (LinqTranslator). -->
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Query\Ternary.Data.Query.csproj" />
   </ItemGroup>
 
   <ItemGroup>

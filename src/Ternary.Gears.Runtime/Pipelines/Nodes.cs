@@ -71,7 +71,9 @@ public enum SettingPicks
     /// <summary>An expression, in the pages' <c>{{ }}</c> language, worked out per item.</summary>
     Expression,
     /// <summary>Some of the models of the data source another setting names (<see cref="PicksAttribute.Of"/>): a list of names.</summary>
-    SourceModels
+    SourceModels,
+    /// <summary>A filter (the Query Builder's) for each model another setting picks (<see cref="PicksAttribute.Of"/>), by model.</summary>
+    Filters
 }
 
 /// <summary>

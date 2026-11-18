@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Ternary.Data;
+using Ternary.Data.Query;
 
 namespace Ternary.Gears.Pipelines.Data;
 
@@ -25,7 +26,9 @@ public sealed class GearsModel
         Type = type;
         Category = category;
         Properties = [.. type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0 && !Stored.Contains(p.Name))
+            // Not columns: what the data source keeps (a version), and what isn't mapped ([DbIgnore]: an external record's computed key).
+            .Where(p => p.CanRead && p.CanWrite && p.GetIndexParameters().Length == 0 && !Stored.Contains(p.Name)
+                && !p.IsDefined(typeof(System.ComponentModel.DataAnnotations.Schema.NotMappedAttribute), true))
             .Select(p => new GearsModelProperty(p.Name, p.PropertyType, p.IsDefined(typeof(RequiredAttribute), true),
                 p.GetCustomAttribute<MaxLengthAttribute>(true)?.Length, p))];
     }
@@ -205,7 +208,7 @@ public sealed class GearsModels
         var info = (model.Property(property) ?? throw new InvalidOperationException($"{model.Name} has no property {property}.")).Info;
         var method = typeof(GearsModels).GetMethod(nameof(FindByCore), BindingFlags.NonPublic | BindingFlags.Static)!
             .MakeGenericMethod(model.Category ?? throw new InvalidOperationException($"{model.Name} is a shape: it isn't stored."), model.Type);
-        return (IReadOnlyList<IRecord>)method.Invoke(null, [Provider(model), info, Convert(value, info.PropertyType)])!;
+        return (IReadOnlyList<IRecord>)Invoke(method, [Provider(model), info, Convert(value, info.PropertyType)])!;
     }
 
     private static IReadOnlyList<IRecord> FindByCore<TCategory, T>(IDataSourceProvider provider, PropertyInfo property, object? value)
@@ -215,6 +218,76 @@ public sealed class GearsModels
         var equals = Expression.Equal(Expression.Property(item, property), Expression.Constant(value, property.PropertyType));
         var where = Expression.Lambda<Func<T, bool>>(equals, item);
         return [.. ((IDataSourceProvider<TCategory, Key>)provider).Find<T>(q => q.Where(where).ToList()).Cast<IRecord>()];
+    }
+
+    /// <summary>
+    /// The records of the model that <paramref name="filter"/> (the Query Builder's filters) matches,
+    /// read a page at a time in a steady order (its key, or its first property), so a large table
+    /// isn't held in memory at once.
+    /// </summary>
+    /// <exception cref="QueryException">The filter doesn't fit the model.</exception>
+    public IEnumerable<object> Query(GearsModel model, FilterGroup? filter = null, int page = 1000)
+    {
+        var source = QuerySourceOf(model);
+        // A steady order to page by: its key (a record's Id, or an external table's [Key] columns), else its first property.
+        var keys = model.Properties.Where(p => p.Info.IsDefined(typeof(Ternary.Data.KeyAttribute), true)
+            || p.Info.IsDefined(typeof(System.ComponentModel.DataAnnotations.KeyAttribute), true)).Select(p => p.Name).ToList();
+        if (keys.Count == 0)
+            keys = [model.Property(nameof(IRecord.Id))?.Name ?? model.Properties.FirstOrDefault()?.Name
+                ?? throw new InvalidOperationException($"{model.Name} has no properties to read.")];
+        var method = typeof(GearsModels).GetMethod(nameof(PageOf), BindingFlags.NonPublic | BindingFlags.Static)!
+            .MakeGenericMethod(model.Category ?? throw new InvalidOperationException($"{model.Name} is a shape: it isn't stored."), model.Type);
+        var provider = Provider(model);
+        for (var skip = 0; ; skip += page)
+        {
+            var query = new QueryModel { Source = source.Name, Filter = filter, Sort = [.. keys.Select(k => new QuerySort(k))], Skip = skip, Take = page };
+            var rows = (IReadOnlyList<object>)Invoke(method, [provider, query, source])!;
+            foreach (var row in rows)
+                yield return row;
+            if (rows.Count < page)
+                yield break;
+        }
+    }
+
+    private static IReadOnlyList<object> PageOf<TCategory, T>(IDataSourceProvider provider, QueryModel query, QuerySource source)
+        where TCategory : IRecord where T : class, TCategory
+        => [.. ((IDataSourceProvider<TCategory, Key>)provider).Find<T>(q => LinqTranslator.Apply(q, query, source).ToList())];
+
+    /// <summary>The model as the Query Builder's filters see it: a field per property, named as the property.</summary>
+    public static QuerySource QuerySourceOf(GearsModel model)
+        => new(model.Name, model.Name, [.. model.Properties
+            .Select(p => (p, Type: FieldTypeOf(p.Type)))
+            .Where(f => f.Type is not null)
+            .Select(f => new QueryField(f.p.Name, f.p.Name, f.Type!.Value, !f.p.Required))]);
+
+    private static QueryFieldType? FieldTypeOf(Type type)
+    {
+        var t = Nullable.GetUnderlyingType(type) ?? type;
+        if (t == typeof(string)) return QueryFieldType.Text;
+        if (t == typeof(Key)) return QueryFieldType.Key;
+        if (t == typeof(int) || t == typeof(long) || t == typeof(short)) return QueryFieldType.Integer;
+        if (t == typeof(decimal)) return QueryFieldType.Decimal;
+        if (t == typeof(double) || t == typeof(float)) return QueryFieldType.Double;
+        if (t == typeof(bool)) return QueryFieldType.Boolean;
+        if (t == typeof(DateTime) || t == typeof(DateTimeOffset)) return QueryFieldType.DateTime;
+        if (t == typeof(DateOnly)) return QueryFieldType.Date;
+        if (t == typeof(TimeOnly)) return QueryFieldType.Time;
+        if (t == typeof(Guid)) return QueryFieldType.Guid;
+        return null;
+    }
+
+    /// <summary>Calls a generic helper, throwing what it threw (a filter that doesn't fit, a database's error) rather than reflection's wrapper.</summary>
+    private static object? Invoke(MethodInfo method, object?[] arguments)
+    {
+        try
+        {
+            return method.Invoke(null, arguments);
+        }
+        catch (TargetInvocationException e) when (e.InnerException is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e.InnerException);
+            throw;
+        }
     }
 
     private static object? Convert(object? value, Type type)

@@ -50,11 +50,13 @@ public static class GearsWorker
         builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
         foreach (var category in ModelLibrary.Categories)
             builder.Services.UseGearsProviderDataSource(category, ModelLibrary.Settings(builder.Configuration, category));
+        // The Database Data Sources, on their own connections (GearsWorkDatabases.cs, written by Gears).
+        GearsWorkDatabases.Register(builder.Services, builder.Configuration);
         builder.Services.AddGearsWork(builder.Configuration);
         // What the built-in node types read: the definitions beside the build, and the models by name.
         var definitions = GearsDefinitions.LoadBesideApp();
         builder.Services.AddSingleton(definitions);
-        builder.Services.AddSingleton(sp => GearsModels.Of(sp, ModelLibrary.Categories, definitions));
+        builder.Services.AddSingleton(sp => GearsModels.Of(sp, [.. ModelLibrary.Categories, .. ModelLibrary.Databases], definitions));
         // The environment's File Storage: the Project Database's file store, beside the models' category.
         if (ModelLibrary.Categories.FirstOrDefault() is { } filesCategory)
         {

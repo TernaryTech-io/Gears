@@ -37,9 +37,6 @@ public sealed class DataSourceSettings
 [OutputsFrom(nameof(DataSourceSettings.Models))]
 public sealed class DataSourceNode(GearsDefinitions definitions, GearsModels models, IGearsFiles files) : Node<DataSourceSettings>
 {
-    /// <summary>How many rows are stored at once.</summary>
-    public const int SaveEvery = 500;
-
     public override Task<NodeResult> RunAsync(NodeContext context)
     {
         if (definitions.DataSource(Settings.Source ?? string.Empty) is not { } source)
@@ -100,11 +97,9 @@ public sealed class DataSourceNode(GearsDefinitions definitions, GearsModels mod
     private JsonObject Extract(NodeContext context, DataSourceOptions source, RecordModel model, Func<IReadOnlyList<SourceProperty>, IEnumerable<SourceRow>> rows)
     {
         var properties = SourceRows.Properties(model, p => definitions.ConvertersFor(model.Name, p.Name, source.Name));
-        var copy = model.ProjectModel is { Length: > 0 } name
-            ? models.Find(name) ?? throw new InvalidOperationException($"{model.Name} was added to the Project Database as {name}, which isn't in this build.")
-            : null;
+        var copy = SourceRecords.CopyOf(models, model);
         int count = 0, stored = 0, problems = 0;
-        List<JsonObject> batch = [];
+        List<ReadRecord> batch = [];
         foreach (var row in rows(properties))
         {
             count++;
@@ -121,63 +116,12 @@ public sealed class DataSourceNode(GearsDefinitions definitions, GearsModels mod
                 context.Emit(state, model.Name);
                 continue;
             }
-            batch.Add(values);
-            if (batch.Count == SaveEvery)
-                stored += Flush(context, model, copy, batch);
+            batch.Add(new ReadRecord(values));
+            if (batch.Count == SourceRecords.SaveEvery)
+                stored += SourceRecords.Send(context, models, model.Name, copy, batch);
         }
-        stored += Flush(context, model, copy, batch);
+        stored += SourceRecords.Send(context, models, model.Name, copy, batch);
         return new JsonObject { ["rows"] = count, ["stored"] = stored, ["needReview"] = problems };
-    }
-
-    /// <summary>Stores a batch in the model's Project Database copy (when it has one) and sends its items on. Returns how many were stored.</summary>
-    private int Flush(NodeContext context, RecordModel model, GearsModel? copy, List<JsonObject> batch)
-    {
-        if (batch.Count == 0)
-            return 0;
-        var stored = 0;
-        if (copy is null)
-            foreach (var values in batch)
-                context.Emit(WorkState.Of(values), model.Name);
-        else
-        {
-            IReadOnlyList<IRecord>? saved = null;
-            try
-            {
-                saved = models.Insert(copy, [.. batch.Select(values => (IRecord)models.New(copy, values))]);
-            }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                // One bad row (too long for its column, say) fails the batch: store them one by one.
-                context.Log.LogDebug(e, "Storing {Count} {Model} records together failed; storing them one at a time.", batch.Count, copy.Name);
-            }
-            for (var i = 0; i < batch.Count; i++)
-            {
-                var record = saved?[i];
-                string? problem = null;
-                if (record is null)
-                    try
-                    {
-                        record = models.Insert(copy, [(IRecord)models.New(copy, batch[i])])[0];
-                    }
-                    catch (Exception e) when (e is not OperationCanceledException)
-                    {
-                        problem = e.GetBaseException().Message;
-                    }
-                var state = WorkState.Of(batch[i]);
-                if (record is not null)
-                {
-                    stored++;
-                    context.Emit(state, model.Name, new SourceRef(copy.Name, record.Id.ToString()));
-                }
-                else
-                {
-                    state.SetField(copy.Name, FieldResult.NeedsReview($"It couldn't be stored in {copy.Name}: {problem}"));
-                    context.Emit(state, model.Name);
-                }
-            }
-        }
-        batch.Clear();
-        return stored;
     }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);

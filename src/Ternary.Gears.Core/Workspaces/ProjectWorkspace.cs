@@ -103,6 +103,8 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             path => owned.Contains(path) || addAttributes && path == ".gitattributes");
         var vaultData = Vault.VaultAppFiles.WriteData(api, project.RootNamespace, project.Provider);
         var worker = WorkerProject.Refresh(Options.TemplatesPath, folder, project.RootNamespace, project.Provider);
+        // Workers from before 2b have no registration of the databases yet.
+        worker |= WorkerProject.WriteDatabases(folder, project.RootNamespace, ReadDataSourcesIn(folder));
         return vaultData || worker || !owned.Select(f => Read(Local(f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
     }
 
@@ -112,7 +114,12 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     /// had one already).
     /// </summary>
     public bool AddWorker(GearsProject project)
-        => WorkerProject.Add(Options.TemplatesPath, Root(project), project.RootNamespace, project.Provider, TernaryDataVersion());
+    {
+        if (!WorkerProject.Add(Options.TemplatesPath, Root(project), project.RootNamespace, project.Provider, TernaryDataVersion()))
+            return false;
+        WorkerProject.WriteDatabases(Root(project), project.RootNamespace, ReadDataSources(project));
+        return true;
+    }
 
     /// <summary>
     /// Moves the project's Ternary.Data packages (in <c>Directory.Packages.props</c>) to the version
@@ -394,6 +401,9 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         else if (File.Exists(registration))
             File.Delete(registration);
         AddProviderPackages(folder, project, Modeling.DatabaseCode.ExtraProviders(databases, project.Provider));
+        // The Worker registers them too, for the External Database node.
+        if (WorkerProject.WriteDatabases(folder, project.RootNamespace, sources))
+            result.Written.Add(WorkerProject.DatabasesFile);
         return result;
     }
 
@@ -405,9 +415,10 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     {
         var databases = Modeling.DatabaseCode.Databases(sources);
         var registration = Path.Combine(Root(project), "src", $"{project.RootNamespace}.Api", Modeling.DatabaseCode.RegistrationFile);
-        return databases.Count == 0
+        var api = databases.Count == 0
             ? !File.Exists(registration)
             : File.Exists(registration) && File.ReadAllText(registration) == Modeling.DatabaseCode.Registration(project.RootNamespace, databases);
+        return api && WorkerProject.DatabasesAreCurrent(Root(project), project.RootNamespace, sources);
     }
 
     /// <summary>The header note of the Database Data Sources' generated files.</summary>

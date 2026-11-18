@@ -68,6 +68,31 @@ public static partial class WorkerProject
         return data || !OwnedFiles.Select(f => Read(Local(f))).SequenceEqual(before);
     }
 
+    /// <summary>The Worker's registration of the Database Data Sources (<see cref="Modeling.DatabaseCode.WorkerRegistration"/>).</summary>
+    public const string DatabasesFile = "GearsWorkDatabases.cs";
+
+    /// <summary>Writes <see cref="DatabasesFile"/> for <paramref name="sources"/> when the project has a Worker. Returns whether it changed.</summary>
+    public static bool WriteDatabases(string root, string rootNamespace, IReadOnlyList<Modeling.DataSourceOptions> sources)
+    {
+        if (!Exists(root, rootNamespace))
+            return false;
+        var path = Path.Combine(Folder(root, rootNamespace), DatabasesFile);
+        var text = Modeling.DatabaseCode.WorkerRegistration(rootNamespace, sources);
+        if (File.Exists(path) && File.ReadAllText(path) == text)
+            return false;
+        File.WriteAllText(path, text);
+        return true;
+    }
+
+    /// <summary>Whether <see cref="DatabasesFile"/> is what <paramref name="sources"/> make (or there's no Worker).</summary>
+    public static bool DatabasesAreCurrent(string root, string rootNamespace, IReadOnlyList<Modeling.DataSourceOptions> sources)
+    {
+        if (!Exists(root, rootNamespace))
+            return true;
+        var path = Path.Combine(Folder(root, rootNamespace), DatabasesFile);
+        return File.Exists(path) && File.ReadAllText(path) == Modeling.DatabaseCode.WorkerRegistration(rootNamespace, sources);
+    }
+
     /// <summary>The text of <see cref="DataFile"/>.</summary>
     public static string DataClasses(string rootNamespace, DataSourceProvider provider)
         => ProviderDataFile.Text($"{rootNamespace}.Worker", provider, "GearsWorkDb", "GearsWorkProvider", "IGearsWorkRecord", "work tables'", "GearsWork.cs");

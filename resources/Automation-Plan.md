@@ -1168,6 +1168,36 @@ beside the developer's own node types. The list isn't complete: more can come la
        named file, a workbook with an output per sheet, and the output checks.
      - `ExtractTests` (Server, a real Worker): the catalog, a CSV in Development's File Storage
        read into `CustomerRecord`, one row needing review, and every row reaching the next node.
+
+   *2b built 2026-11-18, awaiting review:*
+   - **No Vault in the Worker after all:** Gears already gives the Worker each database's
+     connection string (and the Vault key) when it starts it, as it does the app.
+   - **The Worker's registration:** it registers the databases itself with `GearsWorkDatabases.cs`.
+     - Gears writes it (`DatabaseCode.WorkerRegistration`) beside the API's `GearsDatabases.cs`:
+       on a model save, when a Worker is added, and when an older Worker is refreshed.
+     - The template has an empty one.
+     - `GearsModels` includes the databases' models.
+   - **Querying:** `GearsModels.Query` reads a model through `LinqTranslator` with the Query
+     Builder's filters, a page at a time in key order.
+     - An external table's own `[Key]` columns give that order. Unmapped (`[DbIgnore]`) properties
+       aren't values.
+     - A helper's exceptions arrive unwrapped, so a filter that doesn't fit fails the node.
+   - **The External Database node:**
+     - Settings: Database (`Kinds = "Database"`), Tables (an output each), and Filters (one per
+       table).
+     - Rows go into the model's Project Database copy when it has one. Otherwise each item points
+       to the database's record.
+     - Without a connection string in that environment, it fails and names the Vault secret.
+   - **Shared with the Data Source node:** `SourceRecords` (store, then send).
+   - **The inspector:** a filter per picked table, with the Query Builder's own editor and fields.
+   - **Tests:**
+     - `ExternalDatabaseNodeTests` (Runtime): 2,500 rows over three pages, a filter, a copy, and a
+       filter that doesn't fit.
+     - `ExternalDatabaseTests` (Server, a real Worker): a SQLite CRM through the Vault, the ten
+       "west" accounts into `CrmAccountRecord`.
+   - **Fixed in the UI check:** the model checkboxes inside a form field shared the field's id, so
+     ticking one toggled the first. Each now has its own id. This also fixes a workbook's sheets on
+     the Data Source node.
 3. **Conversion and Map.**
    - **Conversion:** a grid of the model's properties, with Converters assigned on the node.
    - **Map:** a grid of the target's properties and what fills each, with Converters.

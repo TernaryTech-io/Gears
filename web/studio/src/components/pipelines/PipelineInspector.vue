@@ -4,8 +4,9 @@
 // from the Worker's catalog; as JSON when the catalog doesn't have the type), how it retries,
 // and its connections. With nothing selected: the pipeline's name, description and stages.
 import { computed, ref, watch } from 'vue'
+import FilterGroupEditor from '../FilterGroupEditor.vue'
 import { STRIDE } from './layout'
-import type { NodeSettingField, NodeTypeInfo, PipelineChoices, PipelineDefinition, PipelineIssue, PipelineNode, RecordModel } from '../../api'
+import { api, type FilterGroup, type NodeSettingField, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type PipelineNode, type QuerySource, type RecordModel } from '../../api'
 
 const props = defineProps<{ pipeline: PipelineDefinition; node: PipelineNode | null; nodeTypes: NodeTypeInfo[]; issues: PipelineIssue[]; readOnly: boolean; choices?: PipelineChoices; projectId?: string }>()
 const emit = defineEmits<{ remove: [id: string] }>()
@@ -79,6 +80,41 @@ function pickModel(f: NodeSettingField, name: string, on: boolean) {
   const next = on ? [...picked, name].sort((a, b) => order.indexOf(a) - order.indexOf(b)) : picked
   setSetting(f.name, next.length ? next : undefined)
 }
+// ---- Filters: the Query Builder's, one per model another setting picks ----
+/** The setting naming the data source: the one the models setting (this one's `of`) is of. */
+const filtersSource = (f: NodeSettingField) => {
+  const models = fields.value.find(x => x.name === f.of)
+  return models?.of ? String(setting(models.of) ?? '') : ''
+}
+/** The fields of each data source's models, as the Query Builder offers them (Development's schema). */
+const schemas = ref<Record<string, QuerySource[]>>({})
+async function loadSchema(source: string) {
+  if (!source || schemas.value[source] || !props.projectId) return
+  schemas.value[source] = []
+  try {
+    schemas.value[source] = (await api.querySchema(props.projectId, 'development', source)).sources
+  } catch { /* not connected in Development: the filters can't be edited here */ }
+}
+function filterFields(f: NodeSettingField, model: string) {
+  const source = filtersSource(f)
+  void loadSchema(source)
+  return schemas.value[source]?.find(s => s.name === model)?.fields ?? []
+}
+function filtersOf(f: NodeSettingField): Record<string, FilterGroup> {
+  const value = setting(f.name)
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, FilterGroup> : {}
+}
+function filterOf(f: NodeSettingField, model: string): FilterGroup | undefined { return filtersOf(f)[model] }
+function addFilter(f: NodeSettingField, model: string) {
+  setSetting(f.name, { ...filtersOf(f), [model]: { kind: 'group', logic: 'And', children: [] } })
+}
+function removeFilter(f: NodeSettingField, model: string) {
+  const next = { ...filtersOf(f) }
+  delete next[model]
+  setSetting(f.name, Object.keys(next).length ? next : undefined)
+}
+const filterModels = (f: NodeSettingField) => f.of ? pickedModels(fields.value.find(x => x.name === f.of) ?? f) : []
+
 const sourcesLink = computed(() => props.projectId ? `/projects/${props.projectId}/sources` : undefined)
 const modelLink = (m: RecordModel) => props.projectId ? { path: `/projects/${props.projectId}/model`, query: { source: m.source ?? undefined, model: m.name } } : undefined
 const pickHint = (f: NodeSettingField) => f.picks === 'file'
@@ -216,10 +252,26 @@ function moveStage(index: number, by: number) {
             <TTextarea class="font-monospace" :rows="2" autoresize :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly"
               :placeholder="'{{ }}'" @update:model-value="v => setSetting(f.name, v)" />
           </TFormField>
+          <TFormField v-else-if="f.picks === 'filters'" :label="f.label" :description="f.description ?? undefined">
+            <p v-if="!filterModels(f).length" class="small text-secondary mb-0">Pick the tables first.</p>
+            <div v-for="model in filterModels(f)" :key="model" class="border rounded p-2 mb-2">
+              <div class="d-flex align-items-center gap-2 mb-1">
+                <span class="fw-medium small">{{ model }}</span>
+                <TButton v-if="!filterOf(f, model) && !readOnly" class="ms-auto" size="sm" variant="ghost" color="neutral" icon="filter" label="Filter" @click="addFilter(f, model)" />
+                <TButton v-else-if="filterOf(f, model) && !readOnly" class="ms-auto" size="sm" variant="ghost" color="neutral" icon="x" aria-label="Remove the filter" @click="removeFilter(f, model)" />
+              </div>
+              <p v-if="!filterOf(f, model)" class="small text-secondary mb-0">Every record.</p>
+              <template v-else>
+                <p v-if="!filterFields(f, model).length" class="small text-secondary mb-0">Its fields come from Development's connection, which isn't reachable now.</p>
+                <FilterGroupEditor v-else :group="filterOf(f, model)!" :fields="filterFields(f, model)" />
+              </template>
+            </div>
+          </TFormField>
           <TFormField v-else-if="f.picks === 'sourceModels'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
             <p v-if="!sourceModelsFor(f).length" class="small text-secondary mb-0">{{ f.of && setting(f.of) ? 'It has no models yet.' : 'Pick the data source first.' }}</p>
             <div v-for="m in sourceModelsFor(f)" :key="m.name" class="d-flex align-items-start gap-2 mb-1">
-              <TCheckbox :model-value="pickedModels(f).includes(m.name)" :label="m.name" :disabled="readOnly" class="mb-0"
+              <!-- Its own id: inside a form field, a checkbox would take the field's, shared by them all. -->
+              <TCheckbox :id="`pick-${node.id}-${f.name}-${m.name}`" :model-value="pickedModels(f).includes(m.name)" :label="m.name" :disabled="readOnly" class="mb-0"
                 @update:model-value="v => pickModel(f, m.name, !!v)" />
               <span class="ms-auto small text-end">
                 <span v-if="m.projectModel" class="text-secondary">Stored in <code>{{ m.projectModel }}</code></span>
