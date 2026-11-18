@@ -13,7 +13,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useToast, type PanelListItem } from '@ternarytech-io/gears-ui'
 import {
   api, errorText,
-  type NodeCatalogInfo, type NodeTypeInfo, type PipelineDefinition, type PipelineIssue, type PipelineSet
+  type NodeCatalogInfo, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type PipelineSet
 } from '../api'
 import { environmentName, session } from '../session'
 import PipelineCanvas from './pipelines/PipelineCanvas.vue'
@@ -24,6 +24,19 @@ const toast = useToast()
 
 const set = ref<PipelineSet | null>(null)
 const catalog = ref<NodeCatalogInfo | null>(null)
+/** What settings pick from (models, shapes, data sources, files): read once the pipelines are. */
+const choices = ref<PipelineChoices>({ models: [], dataSources: [], files: [] })
+async function loadChoices() {
+  const [model, files] = await Promise.all([
+    api.model(props.projectId).catch(() => null),
+    props.canEdit ? api.files(props.projectId, 'development').catch(() => []) : Promise.resolve([])
+  ])
+  choices.value = {
+    models: model?.document.models ?? [],
+    dataSources: (model?.document.dataSources ?? []).map(s => s.name),
+    files: [...new Set(files.map(f => f.fileName))].sort()
+  }
+}
 /** Whether the project has a Worker (where node types are written); null until read. */
 const hasWorker = ref<boolean | null>(null)
 const chosen = ref<string | null>(null)
@@ -65,6 +78,7 @@ async function load() {
     set.value = pipelines
     catalog.value = nodes
     hasWorker.value = await api.projectWorker(props.projectId).then(w => w.hasWorker).catch(() => null)
+    loadChoices()
     const keep = chosen.value && pipelines.pipelines.some(p => p.name === chosen.value) ? chosen.value : pipelines.pipelines[0]?.name ?? null
     // A new pipeline started while they were read stays open.
     if (pipeline.value && savedName.value === null) return
@@ -452,7 +466,7 @@ const problemLabel = computed(() => [
         </aside>
 
         <PipelineCanvas ref="canvas" :key="`${savedName ?? 'new'}`" v-model:selected="selected" :pipeline="pipeline" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" />
-        <PipelineInspector :pipeline="pipeline" :node="node" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" @remove="id => canvas?.removeNode(id)" />
+        <PipelineInspector :pipeline="pipeline" :node="node" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" :choices="choices" @remove="id => canvas?.removeNode(id)" />
       </div>
     </TCard>
   </TSectionLayout>

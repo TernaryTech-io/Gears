@@ -15,7 +15,7 @@ public static partial class WorkerProject
     public const string TemplateFolder = "src/GearsApp.Worker/";
 
     /// <summary>Its files Gears keeps current, as template paths.</summary>
-    public static readonly IReadOnlyList<string> OwnedFiles = ["src/GearsApp.Worker/GearsWorker.cs", "src/GearsApp.Worker/GearsWork.cs"];
+    public static readonly IReadOnlyList<string> OwnedFiles = ["src/GearsApp.Worker/GearsWorker.cs", "src/GearsApp.Worker/GearsWork.cs", "src/GearsApp.Worker/Directory.Build.targets"];
 
     /// <summary>The work tables' data source and provider, written for the project's provider.</summary>
     public const string DataFile = "GearsWork.Data.cs";

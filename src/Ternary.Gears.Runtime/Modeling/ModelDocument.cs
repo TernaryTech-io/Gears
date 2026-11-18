@@ -46,7 +46,7 @@ public sealed class ModelDocument
     public List<DataSourceModel> DataSources { get; set; } = [];
 }
 
-/// <summary>An external data source: a file the app reads as data (see <see cref="ExternalDataSources"/>).</summary>
+/// <summary>An external data source: a file the app reads as data (see <c>ExternalDataSources</c>).</summary>
 public sealed class DataSourceModel
 {
     /// <summary>Its name, as people know it ("Customer List"); its model's interface is <c>I</c> plus it in PascalCase.</summary>
@@ -298,6 +298,14 @@ public sealed class RecordModel
     /// <see cref="RelationKind.EmbedsMany"/>.
     /// </summary>
     public bool Embedded { get; set; }
+
+    /// <summary>
+    /// A shape (Automation): a structure only, such as a pipeline's target. It has a class but no
+    /// table, migrations, routes or forms; <c>.gears/shapes.json</c> keeps it (see <c>Shapes</c>).
+    /// Not written when false, so the files that keep other models (<c>.gears/datasources.json</c>) don't change.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Shape { get; set; }
 
     /// <summary>The scalar and array properties.</summary>
     public List<PropertyModel> Properties { get; set; } = [];
@@ -569,7 +577,7 @@ public enum InverseKind
 }
 
 /// <summary>
-/// A key a model's records hold (<see cref="ModelMapper.ForeignKeysOf"/>): a has-one's on its own
+/// A key a model's records hold (<c>ModelMapper.ForeignKeysOf</c>): a has-one's on its own
 /// model (<c>Order.CustomerId</c>), or the one a single-sided has many keeps on its target
 /// (<c>OrderLine.OrderId</c>, for <c>Order.Lines</c>).
 /// </summary>
@@ -598,7 +606,7 @@ public sealed class PropertyConversion
 
 /// <summary>
 /// How forms show and check a property, beyond what the spec holds. Kept in
-/// <c>.gears/model-forms.json</c> by model and property (<see cref="ModelFormSettings"/>).
+/// <c>.gears/model-forms.json</c> by model and property (<c>ModelFormSettings</c>).
 /// </summary>
 public sealed class PropertyForm
 {

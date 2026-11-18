@@ -208,11 +208,12 @@ public static class ModelMapper
     public static List<ModelIssue> Validate(ModelDocument document, DataSourceProvider provider)
     {
         // External data sources' models are checked on their own rules; the rest as the Project Database's.
-        if (document.DataSources.Count > 0 || document.Models.Any(m => m.Source is not null))
+        if (document.DataSources.Count > 0 || document.Models.Any(m => m.Source is not null || m.Shape))
         {
             var (own, positions) = ExternalDataSources.Without(document);
             var found = ExternalDataSources.Remap(Validate(own, provider), positions);
             ExternalDataSources.Validate(document, [.. own.Models.Select(m => m.Name), .. document.Datasets.Select(d => d.Name)], found);
+            Shapes.Validate(document, found);
             return found;
         }
         List<ModelIssue> issues = [];
@@ -342,7 +343,7 @@ public static class ModelMapper
         return $"models[{m}].relations[{document.Models[m].Relations.IndexOf(key.Relation)}]";
     }
 
-    private static void ValidateProperty(PropertyModel property, string path, string model, HashSet<string> members, List<ModelIssue> issues)
+    internal static void ValidateProperty(PropertyModel property, string path, string model, HashSet<string> members, List<ModelIssue> issues)
     {
         ValidateMemberName(property.Name, $"{path}.name", model, members, issues);
         if (property.Array)
@@ -967,7 +968,7 @@ public static class ModelMapper
 
     private static bool IsRecord(CodeClass c) => c.BaseClass?.Name == nameof(RecordBase);
 
-    private static bool IsIdentifier(string name)
+    internal static bool IsIdentifier(string name)
         => !string.IsNullOrEmpty(name) && char.IsAsciiLetter(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
     private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();

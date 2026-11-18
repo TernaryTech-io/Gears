@@ -29,7 +29,7 @@ import {
 } from '../propertyKinds'
 import { session } from '../session'
 import { apiAddress, apiBase, interfaceSegment } from '../apiAddress'
-import { draftModel, isDocumentProvider, projectDatabase, relationKindLabel, sourceColumns, sourceIcon, sourceInterface, sourceLabel } from '../dataSources'
+import { draftModel, isDocumentProvider, projectDatabase, shapesList, relationKindLabel, sourceColumns, sourceIcon, sourceInterface, sourceLabel } from '../dataSources'
 import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type Draft } from '../modelDraft'
 import BuildLog from './BuildLog.vue'
 import DatasetEditor from './DatasetEditor.vue'
@@ -77,7 +77,7 @@ const record = computed<RecordModel | undefined>(() => sel.value.m === null ? un
  * models) to an Api Key: /{environment}/api/{interface}/{model} (apiAddress.ts).
  */
 const apiInterface = computed(() => (selectedSource.value ? sourceInterface(selectedSource.value.name) : doc.value.interface))
-const apiExample = computed(() => !apiInterface.value ? null
+const apiExample = computed(() => !apiInterface.value || isShapes.value ? null
   : record.value ? apiAddress(session.environment, apiInterface.value, record.value.name)
   : `${apiBase(session.environment)}/${interfaceSegment(apiInterface.value)}/{model}`)
 const property = computed<PropertyModel | undefined>(() => sel.value.member?.kind === 'property' ? record.value?.properties[sel.value.member.index] : undefined)
@@ -89,16 +89,20 @@ const selectedRow = computed<Row | null>(() => {
 })
 const allModels = computed(() => doc.value.models.map(m => m.name).filter(Boolean))
 /** The Project Database's models: what relations can link to. */
-const projectModels = computed(() => doc.value.models.filter(m => !m.source).map(m => m.name).filter(Boolean))
+const projectModels = computed(() => doc.value.models.filter(m => !m.source && !m.shape).map(m => m.name).filter(Boolean))
 
 // ---- Data sources: whose models are listed ----
 const externalSources = computed(() => doc.value.dataSources ?? [])
 /** The selected data source's name; empty for the Project Database. */
 const source = computed<string>({
-  get: () => typeof route.query.source === 'string' && externalSources.value.some(s => s.name === route.query.source) ? route.query.source : '',
+  get: () => typeof route.query.source === 'string' && (route.query.source === shapesList || externalSources.value.some(s => s.name === route.query.source)) ? route.query.source : '',
   set: name => { router.replace({ query: { ...route.query, source: name || undefined, model: undefined } }) }
 })
 const selectedSource = computed(() => externalSources.value.find(s => s.name === source.value))
+/** Whether the list is the shapes: structures only, such as a pipeline's target, with no table. */
+const isShapes = computed(() => source.value === shapesList)
+/** Whether a model is listed under the selected data source (the shapes under Shapes, and only there). */
+const listed = (m: RecordModel) => isShapes.value ? !!m.shape : !m.shape && (m.source ?? '') === source.value
 /**
  * A database's models follow its schema (Database Data Sources): their columns' types, lengths,
  * nullability, keys and indexes can't be changed here, only read again (Check again). Names,
@@ -132,10 +136,11 @@ function pickSource(value: unknown) {
 }
 const sourceItems = computed(() => [
   { value: projectDatabase, label: 'Project Database', description: model.value?.provider, icon: 'database' },
-  ...externalSources.value.map(s => ({ value: s.name, label: s.name, description: sourceLabel(s), icon: sourceIcon(s) }))
+  ...externalSources.value.map(s => ({ value: s.name, label: s.name, description: sourceLabel(s), icon: sourceIcon(s) })),
+  { value: shapesList, label: 'Shapes', description: 'Structures only: no table', icon: 'shape' }
 ])
 /** The models in the selected data source, with their positions in the document. */
-const sourceModels = computed(() => doc.value.models.map((m, index) => ({ m, index })).filter(({ m }) => (m.source ?? '') === source.value))
+const sourceModels = computed(() => doc.value.models.map((m, index) => ({ m, index })).filter(({ m }) => listed(m)))
 /** A workbook's sheets no model reads yet: "New model" drafts the first. */
 const freeSheets = computed(() => selectedSource.value?.kind === 'Xlsx'
   ? (selectedSource.value.sheets ?? []).filter(s => !sourceModels.value.some(({ m }) => m.sheet === s.name))
@@ -199,7 +204,7 @@ async function load() {
     // Drafts from before datasets (or their values) or data sources have none.
     normalize(doc.value)
     if (sel.value.m !== null && sel.value.m >= doc.value.models.length) select(null)
-    if (sel.value.m !== null && (doc.value.models[sel.value.m].source ?? '') !== source.value) select(null)
+    if (sel.value.m !== null && !listed(doc.value.models[sel.value.m])) select(null)
     const linked = doc.value.models.findIndex(m => m.name === route.query.model)
     if (linked >= 0) select(linked)
     if (sel.value.m === null && sourceModels.value.length) select(sourceModels.value[0].index)
@@ -226,7 +231,7 @@ function isSelected(row: Row) {
 const visibleModels = computed(() => sourceModels.value
   .filter(({ m }) => m.name.toLowerCase().includes(modelSearch.value.trim().toLowerCase())))
 const modelItems = computed<PanelListItem<number>[]>(() => visibleModels.value.map(({ m, index }) => ({
-  value: index, label: m.name || 'Unnamed model', icon: m.embedded ? 'box-model-2' : 'table', trailing: String(m.properties.length + m.relations.length),
+  value: index, label: m.name || 'Unnamed model', icon: m.shape ? 'shape' : m.embedded ? 'box-model-2' : 'table', trailing: String(m.properties.length + m.relations.length),
   description: m.embedded ? 'Embedded' : undefined,
   invalid: hasIssueUnder(`models[${index}]`)
 })))
@@ -288,6 +293,11 @@ function addModel() {
     select(doc.value.models.length - 1)
     return
   }
+  if (isShapes.value) {
+    doc.value.models.push({ name: uniqueName('NewShape', allModels.value), originalName: null, description: null, storedName: null, shape: true, properties: [], relations: [] })
+    select(doc.value.models.length - 1)
+    return
+  }
   doc.value.models.push({ name: uniqueName('NewModel', allModels.value), originalName: null, description: null, storedName: null,
     ...(source.value ? { source: source.value } : {}), properties: [], relations: [] })
   select(doc.value.models.length - 1)
@@ -296,6 +306,13 @@ function addModel() {
 const importOpen = ref(false)
 function addImported(models: RecordModel[], datasets: DatasetModel[]) {
   const first = doc.value.models.length
+  if (isShapes.value) {
+    // A shape from a sample file: its values, without relations (a shape isn't stored).
+    for (const m of models) doc.value.models.push({ ...m, name: uniqueName(m.name, allModels.value), shape: true, relations: [],
+      properties: m.properties.map(p => ({ ...p, indexed: false, unique: false, key: null })) })
+    select(first)
+    return
+  }
   // The dialog refuses names the project has, so these keep theirs (and the relations to them stay right).
   for (const d of datasets) doc.value.datasets.push(d)
   for (const m of models) doc.value.models.push({ ...m, name: uniqueName(m.name, allModels.value) })
@@ -763,7 +780,10 @@ const [DefineInspector, Inspector] = createReusableTemplate()
 const [DefineChoice, Choice] = createReusableTemplate<{ row: Row; size: 'sm' | 'md' }>()
 // The kinds a line can have: relations only where the database stores them; Dataset once there's one.
 // A database's lines follow its schema (the select is locked), so its relations and embedded models show as they are.
-const kinds = computed(() => (model.value?.references && !record.value?.source ? kindItems.filter(k => k.group !== 'Embedded')
+const kinds = computed(() => (record.value?.shape
+  // A shape holds values: no relations, datasets or files (it isn't stored).
+  ? kindItems.filter(k => k.group === 'Values' && k.value !== 'Dataset' && k.value !== 'File' && k.value !== 'Files')
+  : model.value?.references && !record.value?.source ? kindItems.filter(k => k.group !== 'Embedded')
   : kindItems.filter(k => (k.group === 'Values' || (schemaLocked.value && k.value !== 'Dataset' && (k.group === 'Relations' || documentSource.value)))
     && k.value !== 'Dataset' && !(record.value?.source && (k.value === 'File' || k.value === 'Files'))))
   .map(k => k.value === 'Dataset' && !datasetNames.value.length ? { ...k, disabled: true, description: 'Make one under Datasets first' } : k))
@@ -796,8 +816,8 @@ const slideoverOpen = computed({
         </div>
         <TButton block size="sm" :disabled="!canAddModel" :color="sourceModels.length ? 'neutral' : 'primary'" icon="plus" label="New model"
           :title="addModelTitle" @click="addModel" />
-        <TButton v-if="!source" block size="sm" color="neutral" variant="outline" icon="file-import" label="New from file…" :disabled="!canEdit"
-          title="Models made from a CSV, XLSX, JSON, YAML or DBML file" @click="importOpen = true" />
+        <TButton v-if="!source || isShapes" block size="sm" color="neutral" variant="outline" icon="file-import" label="New from file…" :disabled="!canEdit"
+          :title="isShapes ? 'Shapes made from a sample CSV, XLSX, JSON or YAML file' : 'Models made from a CSV, XLSX, JSON, YAML or DBML file'" @click="importOpen = true" />
         <TInput v-if="sourceModels.length > 1" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
       </div>
     </template>
@@ -808,6 +828,9 @@ const slideoverOpen = computed({
       </p>
       <p v-else-if="!sourceModels.length && selectedSource" class="p-3 small text-secondary mb-0">
         No model yet. {{ selectedSource.kind === 'Xlsx' ? 'Add a model for a sheet of the workbook.' : 'Add the one model this file holds.' }}
+      </p>
+      <p v-else-if="!sourceModels.length && isShapes" class="p-3 small text-secondary mb-0">
+        No shapes yet. A shape describes a structure without storing it, such as the records a pipeline sends to another system or writes to a file.
       </p>
       <p v-else-if="!sourceModels.length" class="p-3 small text-secondary mb-0">No models yet. A model is one kind of record, such as Product or Ticket.</p>
       <p v-else-if="!modelItems.length" class="p-3 small text-secondary mb-0">No models match.</p>
@@ -831,6 +854,9 @@ const slideoverOpen = computed({
           Its model implements <code>{{ sourceInterface(selectedSource.name) }}</code> and reads {{ selectedSource.fileName ?? 'its file' }}, read-only.
         </template>
         Each property reads its column by position, so properties can be renamed freely.
+      </p>
+      <p v-else-if="isShapes" class="px-3 pb-3 small text-secondary mb-0">
+        A shape gets a class with its properties and their rules, and no table, migrations, pages or API routes. Pipelines map to it and validate against it.
       </p>
       <p v-else-if="doc.interface" class="px-3 pb-3 small text-secondary mb-0">
         Every model implements <code>{{ doc.interface }}</code>.
@@ -971,7 +997,7 @@ const slideoverOpen = computed({
             <TSelect :model-value="property.format ?? 'default'" :items="formatItems" :disabled="!canEdit"
               @update:model-value="property!.format = $event === 'default' ? null : String($event)" />
           </TFormField>
-          <div v-if="!property.array && !property.file" class="d-flex gap-4">
+          <div v-if="!property.array && !property.file && !record?.shape" class="d-flex gap-4">
             <TCheckbox v-model="property.unique" label="Unique" :disabled="!schemaEdit" class="mb-0" />
             <TCheckbox v-model="property.indexed" label="Indexed" :disabled="!schemaEdit || property.unique" class="mb-0" />
           </div>
@@ -1158,7 +1184,7 @@ const slideoverOpen = computed({
             <TButton v-if="schemaLocked" size="sm" color="neutral" icon="refresh" label="Check again" title="Compare the models with the database's tables now"
               :disabled="!selectedSource?.database" @click="checkOpen = true" />
             <TButton v-else size="sm" color="neutral" icon="plus" label="Property" @click="addProperty" />
-            <TButton v-if="model.references && !record.source" size="sm" color="neutral" icon="link" :disabled="!projectModels.length" label="Relation" @click="addRelation" />
+            <TButton v-if="model.references && !record.source && !record.shape" size="sm" color="neutral" icon="link" :disabled="!projectModels.length" label="Relation" @click="addRelation" />
             <TButton size="sm" color="error" variant="ghost" icon="trash" class="ms-auto" label="Remove model" @click="removeModel" />
           </div>
         </div>

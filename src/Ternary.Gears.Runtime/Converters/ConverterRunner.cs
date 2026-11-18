@@ -40,14 +40,14 @@ public sealed class ConverterRunner
     private readonly Regex? extract;
     private readonly Regex? datePattern;
 
-    /// <summary>A runner for <paramref name="definition"/>, which <see cref="ConverterSettings.Validate"/> has passed.</summary>
-    /// <exception cref="GearsException">The definition can't be run (<see cref="GearsError.Validation"/>).</exception>
+    /// <summary>A runner for <paramref name="definition"/>, which Gears' checks (<c>ConverterSettings.Validate</c>) have passed.</summary>
+    /// <exception cref="ArgumentException">The definition can't be run: its culture isn't one .NET knows.</exception>
     public ConverterRunner(ConverterDefinition definition)
     {
         this.definition = definition;
         culture = string.IsNullOrEmpty(definition.Culture)
             ? CultureInfo.InvariantCulture
-            : ConverterSettings.CultureOf(definition.Culture) ?? throw new GearsException(GearsError.Validation, $"{definition.Culture} isn't a culture .NET knows.");
+            : ConverterCulture.Of(definition.Culture) ?? throw new ArgumentException($"{definition.Culture} isn't a culture .NET knows.", nameof(definition));
         numberStyles = definition.NumberStyles.Count == 0
             ? DefaultNumberStyles(definition.Output)
             : definition.NumberStyles.Aggregate(NumberStyles.None, (all, flag) => all | Enum.Parse<NumberStyles>(flag));
@@ -304,7 +304,7 @@ public sealed class ConverterRunner
     private static string Quote(string text) => $"'{(text.Length > 60 ? text[..57] + "…" : text)}'";
 
     /// <summary>A converted value as text, the same in every culture.</summary>
-    internal static string? Show(object? value) => value switch
+    public static string? Show(object? value) => value switch
     {
         null => null,
         DateTime dt => dt.ToString("o", CultureInfo.InvariantCulture),
@@ -331,7 +331,7 @@ public sealed class ConverterRunner
     };
 
     /// <summary>The number styles a type is read with when none are chosen, as .NET's own parsing has them.</summary>
-    internal static NumberStyles DefaultNumberStyles(PropertyType type) => type switch
+    public static NumberStyles DefaultNumberStyles(PropertyType type) => type switch
     {
         PropertyType.Int or PropertyType.Long => NumberStyles.Integer,
         PropertyType.Decimal => NumberStyles.Number,
@@ -343,7 +343,7 @@ public sealed class ConverterRunner
     /// The builder knows h and hh (0 to 29) but not H or HH, and a single f of eight digits or
     /// more: H runs become h, f runs become f, and the fraction is widened to any digits.
     /// </summary>
-    internal static string DatePatternOf(string format)
+    public static string DatePatternOf(string format)
     {
         var normal = Regex.Replace(Regex.Replace(format, "H+", m => new string('h', Math.Min(m.Length, 2))), "[fF]+", "f");
         var regex = DateTimeExpressionBuilder.Create(normal).BuildRegEx();
@@ -351,5 +351,5 @@ public sealed class ConverterRunner
     }
 
     /// <summary>The letters a date pattern's format can have: anything else would be dropped by the builder, unmatched.</summary>
-    internal const string DatePatternLetters = "yMdhHmsfFtT";
+    public const string DatePatternLetters = "yMdhHmsfFtT";
 }

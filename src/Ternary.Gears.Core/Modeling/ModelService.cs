@@ -35,8 +35,12 @@ public sealed class ModelService(
     IDataSourceProvider<IGearsRecord, Key> db,
     LicenseService licenses)
 {
-    /// <summary>The model at the head commit; an empty document before the first save.</summary>
-    public async Task<ProjectModel> ReadAsync(GearsProject project, CancellationToken token = default)
+    /// <summary>
+    /// The model at the head commit; an empty document before the first save. With
+    /// <paramref name="shapes"/>, the shapes too (the Model Builder's view): left out otherwise, since
+    /// what reads the models (pages, queries, the API) wants the stored ones.
+    /// </summary>
+    public async Task<ProjectModel> ReadAsync(GearsProject project, CancellationToken token = default, bool shapes = false)
     {
         if (!workspace.Exists(project))
             return new ProjectModel(new ModelDocument { Interface = BaseInterface(project) }, project.Provider);
@@ -45,6 +49,8 @@ public sealed class ModelService(
             var head = await workspace.HeadAsync(project, token);
             var document = ExternalDataSources.Split(Datasets.Split(ModelMapper.Read(workspace.ReadSpec(project), head), workspace.ReadDatasets(project)),
                 workspace.ReadDataSources(project));
+            if (shapes)
+                Shapes.Split(document, workspace.ReadShapes(project));
             document.Interface = BaseInterface(project);
             ModelFormSettings.Apply(document.Models, ModelFormSettings.Read(workspace.Root(project)));
             Converters.ConverterUses.Apply(document.Models, Converters.ConverterSettings.Read(workspace.Root(project)).Uses);
@@ -94,11 +100,13 @@ public sealed class ModelService(
             var sources = ExternalDataSources.Options(document);
             var formSettings = ModelFormSettings.Options(document);
             var uses = Converters.ConverterUses.Options(document);
+            var shapes = Shapes.Options(document);
             if (result.Changes.Count == 0 && existed && CodeSpecJson.Serialize(spec!) == CodeSpecJson.Serialize(workspace.ReadSpec(project))
                 && Datasets.Same(datasets, workspace.ReadDatasets(project)) && ExternalDataSources.Same(sources, workspace.ReadDataSources(project))
                 && ModelFormSettings.Same(formSettings, ModelFormSettings.Read(workspace.Root(project)))
                 && Converters.ConverterUses.Same(uses, Converters.ConverterSettings.Read(workspace.Root(project)).Uses)
-                && workspace.DatabaseCodeIsCurrent(project, sources))
+                && workspace.DatabaseCodeIsCurrent(project, sources)
+                && Shapes.Same(shapes, workspace.ReadShapes(project)) && workspace.ShapeCodeIsCurrent(project, shapes))
             {
                 projectLock.Dispose();
                 return result;
@@ -109,7 +117,9 @@ public sealed class ModelService(
             var syncs = Datasets.Sync(existed ? workspace.ReadDatasets(project) : [], document);
             var run = queue.Start(project, user, "Save model", projectLock,
                 context => RunSaveAsync(project, user, spec!, title, result.Changes, context, datasets: datasets, syncs: syncs, sources: sources, formSettings: formSettings, uses: uses,
-                    renames: document.Models.Where(m => m.OriginalName is { Length: > 0 } && m.OriginalName != m.Name).ToDictionary(m => m.Name, m => m.OriginalName!)));
+                    shapes: shapes,
+                    // A shape has no table, pages or routes to follow its new name.
+                    renames: document.Models.Where(m => !m.Shape && m.OriginalName is { Length: > 0 } && m.OriginalName != m.Name).ToDictionary(m => m.Name, m => m.OriginalName!)));
             return result with { Run = run };
         }
         catch
@@ -249,6 +259,7 @@ public sealed class ModelService(
         var changes = ModelDiff.Compare(ModelMapper.Read(baseSpec), expanded);
         changes.AddRange(Datasets.CompareOptions(exists ? workspace.ReadDatasets(project) : [], document));
         changes.AddRange(ExternalDataSources.CompareOptions(exists ? workspace.ReadDataSources(project) : [], document));
+        changes.AddRange(Shapes.CompareOptions(exists ? workspace.ReadShapes(project) : [], document));
         changes.AddRange(ModelFormSettings.CompareOptions(exists ? ModelFormSettings.Read(workspace.Root(project)) : [], document));
         var converters = exists ? Converters.ConverterSettings.Read(workspace.Root(project)) : new Converters.ConvertersFile();
         changes.AddRange(Converters.ConverterUses.CompareOptions(converters.Uses, document));
@@ -269,7 +280,8 @@ public sealed class ModelService(
     private async Task<BuildOutcome> RunSaveAsync(GearsProject project, GearsUser user, CodeAssembly spec, string message, List<ModelChange> changes, BuildContext context,
         string origin = "studio", string resetTo = "HEAD",
         IReadOnlyList<DatasetOptions>? datasets = null, IReadOnlyList<DatasetSync>? syncs = null, IReadOnlyList<DataSourceOptions>? sources = null,
-        IReadOnlyDictionary<string, string>? renames = null, IReadOnlyList<ModelFormEntry>? formSettings = null, IReadOnlyList<Converters.ConverterUse>? uses = null)
+        IReadOnlyDictionary<string, string>? renames = null, IReadOnlyList<ModelFormEntry>? formSettings = null, IReadOnlyList<Converters.ConverterUse>? uses = null,
+        IReadOnlyList<RecordModel>? shapes = null)
     {
         try
         {
@@ -282,6 +294,8 @@ public sealed class ModelService(
                 workspace.WriteDatasets(project, datasets);
             if (sources is not null)
                 workspace.WriteDataSources(project, sources);
+            if (shapes is not null)
+                workspace.WriteShapes(project, shapes);
             if (formSettings is not null)
                 ModelFormSettings.Write(workspace.Root(project), formSettings);
             if (uses is not null)
@@ -304,6 +318,10 @@ public sealed class ModelService(
             var databases = workspace.WriteDatabaseCode(project, sources ?? workspace.ReadDataSources(project));
             if (databases.Written.Count + databases.Deleted.Count > 0)
                 context.Log($"  Database Data Sources: {databases.Written.Count} written, {databases.Deleted.Count} deleted.");
+            // The shapes' classes, from the shapes file the save writes (or the push brought).
+            var shaped = workspace.WriteShapeCode(project, shapes ?? workspace.ReadShapes(project));
+            if (shaped.Written.Count + shaped.Deleted.Count > 0)
+                context.Log($"  Shapes: {shaped.Written.Count} written, {shaped.Deleted.Count} deleted.");
             if (!await BuildAsync(project, context))
                 return await FailAsync(project, context, null, resetTo);
 

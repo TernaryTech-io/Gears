@@ -53,6 +53,39 @@ public enum NodeGather
     Run
 }
 
+/// <summary>What a node setting picks, so the inspector shows a picker rather than a text box.</summary>
+public enum SettingPicks
+{
+    /// <summary>A model stored in the Project Database (or a Database Data Source).</summary>
+    Model,
+    /// <summary>A shape: a structure only, such as a pipeline's target.</summary>
+    Shape,
+    /// <summary>A model or a shape.</summary>
+    ModelOrShape,
+    /// <summary>A property of the model or shape another setting names (<see cref="PicksAttribute.Of"/>).</summary>
+    Property,
+    /// <summary>An External Data Source, by name.</summary>
+    DataSource,
+    /// <summary>A file in the environment's File Storage, by name.</summary>
+    File,
+    /// <summary>An expression, in the pages' <c>{{ }}</c> language, worked out per item.</summary>
+    Expression
+}
+
+/// <summary>
+/// Marks a node setting as picking something (a model, a property, a data source, a file, an
+/// expression): the value stays text, and the inspector offers what there is to pick.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = true)]
+public sealed class PicksAttribute(SettingPicks picks) : Attribute
+{
+    /// <summary>What the setting picks.</summary>
+    public SettingPicks Picks { get; } = picks;
+
+    /// <summary>For <see cref="SettingPicks.Property"/>: the setting (its C# name) naming the model or shape.</summary>
+    public string? Of { get; set; }
+}
+
 /// <summary>Outputs a node type has besides Success and Failure, drawn as handles on its node.</summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class OutputsAttribute(params string[] names) : Attribute
@@ -182,7 +215,15 @@ public sealed record NodeTypeDescriptor(
 }
 
 /// <summary>A field of a node type's settings, for the inspector's form.</summary>
-public sealed record NodeSettingField(string Name, string Type, string Label, string? Description, bool Required);
+/// <param name="Name">Its JSON name.</param>
+/// <param name="Type">Its value's type: text, number, boolean, date, choice or json.</param>
+/// <param name="Label">What the inspector calls it.</param>
+/// <param name="Description">What it's for.</param>
+/// <param name="Required">Whether it must be set.</param>
+/// <param name="Picks">What it picks (<see cref="PicksAttribute"/>), camelCase; null for a plain value.</param>
+/// <param name="Of">For a property: the JSON name of the setting naming its model.</param>
+public sealed record NodeSettingField(string Name, string Type, string Label, string? Description, bool Required,
+    string? Picks = null, string? Of = null);
 
 /// <summary>The node types found in assemblies: the canvas's palette, and what workers run.</summary>
 public sealed class NodeTypeRegistry
@@ -242,8 +283,11 @@ public sealed class NodeTypeRegistry
             .Select(p =>
             {
                 var display = p.GetCustomAttribute<DisplayAttribute>();
+                var picks = p.GetCustomAttribute<PicksAttribute>();
                 return new NodeSettingField(JsonNamingPolicy.CamelCase.ConvertName(p.Name), TypeName(p.PropertyType),
-                    display?.GetName() ?? p.Name, display?.GetDescription(), p.GetCustomAttribute<RequiredAttribute>() is not null);
+                    display?.GetName() ?? p.Name, display?.GetDescription(), p.GetCustomAttribute<RequiredAttribute>() is not null,
+                    picks is null ? null : JsonNamingPolicy.CamelCase.ConvertName(picks.Picks.ToString()),
+                    picks?.Of is { } of ? JsonNamingPolicy.CamelCase.ConvertName(of) : null);
             })];
 
     private static string TypeName(Type type)

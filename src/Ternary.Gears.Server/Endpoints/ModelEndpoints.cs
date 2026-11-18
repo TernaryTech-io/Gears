@@ -41,7 +41,8 @@ internal static class ModelEndpoints
         project.MapGet("/model", async (string id, ProjectService projects, ModelService models, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Viewer);
-            var model = await models.ReadAsync(access.Project, token);
+            // The Model Builder's view: the shapes too.
+            var model = await models.ReadAsync(access.Project, token, shapes: true);
             var provider = model.Provider;
             return Results.Ok(new
             {

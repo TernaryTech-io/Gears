@@ -5,9 +5,9 @@
 // and its connections. With nothing selected: the pipeline's name, description and stages.
 import { computed, ref, watch } from 'vue'
 import { STRIDE } from './layout'
-import type { NodeTypeInfo, PipelineDefinition, PipelineIssue, PipelineNode } from '../../api'
+import type { NodeSettingField, NodeTypeInfo, PipelineChoices, PipelineDefinition, PipelineIssue, PipelineNode, RecordModel } from '../../api'
 
-const props = defineProps<{ pipeline: PipelineDefinition; node: PipelineNode | null; nodeTypes: NodeTypeInfo[]; issues: PipelineIssue[]; readOnly: boolean }>()
+const props = defineProps<{ pipeline: PipelineDefinition; node: PipelineNode | null; nodeTypes: NodeTypeInfo[]; issues: PipelineIssue[]; readOnly: boolean; choices?: PipelineChoices }>()
 const emit = defineEmits<{ remove: [id: string] }>()
 
 const info = computed(() => props.node ? props.nodeTypes.find(t => t.key.toLowerCase() === props.node!.type.toLowerCase()) ?? null : null)
@@ -32,6 +32,33 @@ function applyId() {
   }
   node.id = id.value
 }
+
+// ---- Pickers: settings that pick a model, a shape, a property, a data source or a file ----
+/** A model stored in the Project Database, or a Database Data Source's (not a file's: those are read, not stored). */
+const isStored = (m: RecordModel) => !m.shape && !m.source
+const modelsFor = (f: NodeSettingField) => (props.choices?.models ?? [])
+  .filter(m => m.name && (f.picks === 'model' ? isStored(m) : f.picks === 'shape' ? m.shape : isStored(m) || m.shape))
+/** A picker's items; the value it has stays listed (shown as missing) when it's gone, so it isn't lost unseen. */
+function pickItems(f: NodeSettingField) {
+  const current = setting(f.name)
+  let items: { label: string; value: string; description?: string; icon?: string }[]
+  if (f.picks === 'property') {
+    const owner = f.of ? String(setting(f.of) ?? '') : ''
+    const model = (props.choices?.models ?? []).find(m => m.name === owner)
+    items = (model?.properties ?? []).map(p => ({ label: p.name, value: p.name, description: p.type }))
+  } else if (f.picks === 'dataSource')
+    items = (props.choices?.dataSources ?? []).map(name => ({ label: name, value: name, icon: 'plug-connected' }))
+  else if (f.picks === 'file')
+    items = (props.choices?.files ?? []).map(name => ({ label: name, value: name, icon: 'file' }))
+  else
+    items = modelsFor(f).map(m => ({ label: m.name, value: m.name, icon: m.shape ? 'shape' : 'table', description: m.shape ? 'Shape' : undefined }))
+  if (typeof current === 'string' && current && !items.some(i => i.value === current))
+    items.unshift({ label: current, value: current, description: 'Not found', icon: 'alert-triangle' })
+  return [{ label: 'None', value: '' }, ...items]
+}
+const pickHint = (f: NodeSettingField) => f.picks === 'file'
+  ? 'The file\'s name in each environment\'s File Storage. These are Development\'s.'
+  : f.picks === 'property' && f.of && !setting(f.of) ? 'Pick the model first.' : undefined
 
 // ---- Settings: a form from the catalog; JSON for fields the catalog doesn't describe ----
 const fields = computed(() => info.value?.settings ?? [])
@@ -159,6 +186,15 @@ function moveStage(index: number, by: number) {
         <template v-for="f in fields" :key="f.name">
           <TSwitch v-if="f.type === 'boolean'" :model-value="setting(f.name) === true" :label="f.label" :description="f.description ?? undefined" :disabled="readOnly"
             @update:model-value="v => setSetting(f.name, v || undefined)" />
+          <TFormField v-else-if="f.picks === 'expression'" :label="f.label" :description="f.description ?? undefined" :required="f.required"
+            hint="An expression, worked out for each item: {{ values.total > 0 }}">
+            <TTextarea class="font-monospace" :rows="2" autoresize :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly"
+              :placeholder="'{{ }}'" @update:model-value="v => setSetting(f.name, v)" />
+          </TFormField>
+          <TFormField v-else-if="f.picks" :label="f.label" :description="f.description ?? pickHint(f)" :required="f.required">
+            <TSelect :model-value="(setting(f.name) as string | undefined) ?? ''" :items="pickItems(f)" :disabled="readOnly" :aria-label="f.label"
+              @update:model-value="v => setSetting(f.name, v || undefined)" />
+          </TFormField>
           <TFormField v-else :label="f.label" :description="f.description ?? undefined" :required="f.required" :error="jsonError[f.name]">
             <TInputNumber v-if="f.type === 'number'" :model-value="typeof setting(f.name) === 'number' ? setting(f.name) as number : null" :disabled="readOnly"
               @update:model-value="v => setSetting(f.name, v ?? undefined)" />

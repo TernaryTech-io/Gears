@@ -170,6 +170,8 @@ export interface RecordModel {
   missing?: boolean
   /** A document database's (MongoDB, LiteDB): part of another model's documents, saved inside them, with no collection or key of its own. */
   embedded?: boolean
+  /** A shape (Automation): a structure only, such as a pipeline's target. It has a class but no table, migrations, routes or forms. */
+  shape?: boolean
   properties: PropertyModel[]
   relations: RelationModel[]
 }
@@ -499,7 +501,14 @@ export interface PipelineSummary { name: string; description: string | null; nod
 export interface PipelineSet { commit: string | null; pipelines: PipelineSummary[]; unreadable: { file: string; error: string }[] }
 export interface PipelineState { commit: string | null; pipeline: PipelineDefinition; issues: PipelineIssue[] }
 /** A field of a node type's settings, for the inspector's form. */
-export interface NodeSettingField { name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean }
+export interface NodeSettingField {
+  name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
+  /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
+  picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | null
+  of?: string | null
+}
+/** What a pipeline's settings can pick from: the project's models and shapes, its data sources, and Development's files. */
+export interface PipelineChoices { models: RecordModel[]; dataSources: string[]; files: string[] }
 /** A node type in the Worker's build: what the canvas's palette shows. */
 export interface NodeTypeInfo {
   key: string; name: string; category: string | null; description: string | null; gather: 'Item' | 'Batch' | 'Run'; changesShape: boolean

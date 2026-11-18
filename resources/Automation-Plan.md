@@ -973,20 +973,175 @@ the Studio's Runs pages (A5) will read them directly.
      8. Testing shows the pipeline read-only.
      - There were no console errors.
 
-### A4: Data nodes
+### A4: Standard nodes
 
-- The five stages as lanes, and target shapes in the Model Builder.
-- Extract (from a model, an External Data Source or a file) and Analyze's profile.
-- Split, Combine, Classify, Filter, Deduplicate.
-- Map (with Converters), Set values, Look up.
-- Validate, Correct and Gate.
-- Import (with lineage), Branch and Merge.
-- The mapping spec, with its attributes in code and its JSON in `.gears/`.
-- The C# expression evaluator.
+Revised 2026-11-18 (the user): the stages get **standard nodes**, built into Gears, that give each
+one its baseline. They ship in `Ternary.Gears.Runtime`, so every Worker's palette has them
+beside the developer's own node types. The list isn't complete: more can come later in the plan.
 
-**Exit:** a CSV file is extracted into a source model and profiled, split and mapped to a
-target model with Converters, validated, and the failures held for correction. The rest is
-imported. No code is written.
+| Stage | Standard nodes |
+|---|---|
+| Extract | **Data Source** (a CSV or XLSX External Data Source), **External Database** (a Database Data Source), **External API** (a stub until A6's API sources) |
+| Organize | Split and Combine, once that functionality exists (later) |
+| Transform & Map | **Conversion** (a model's properties, with Converters assigned), **Map** (to the final shape or model, with Converters too) |
+| Correction & Validation | **Validate** (the target's rules) and **Rule** (an expression that passes, fails or holds an item) |
+| Import | **Import** (into a model, by lineage or a key) |
+| Any | **Code** (the body of `RunAsync`, written in the Studio) |
+
+**The Extract nodes:**
+- They tie into the External Data Sources already set up. A picker lists them. When there's none
+  (or none of the kind), the node links to External Data Sources to set one up.
+- **Models:** a source with several models (a workbook's sheets, a database's tables) lets the node
+  pick one or more of them.
+  - **Decided:** each picked model gets **an output of its own**. Its records flow down their
+    own connection to their own Conversion and Map nodes.
+  - The engine gains **outputs from settings**: a node type's outputs can come from what its
+    settings pick, as well as from `[Outputs]`.
+- **Per model on the data source** (the user's addition, clarified 2026-11-18): when an
+  External Data Source is built, each of its models has an option to **add it to the Project
+  Database as well**.
+  - Gears then creates a project model to match: the same properties and types, with its own class
+    and table. That's the source model Extract writes into (decision 19), made where the data source
+    is made.
+  - It's per model, not all or nothing.
+  - The pair stays linked: the project model knows which data source model it copies, so the Extract
+    node knows where each model's records go, and the Model Builder shows the link.
+- **What's read:** a file's rows come from the environment's File Storage (decision 18). A
+  database's rows come through its connection, with a filter.
+  - Each row is written to the model's project copy as a source record, when it has one, and each
+    becomes a work item.
+  - A model without a copy is passed on as it's read, with nothing stored.
+
+**Conversion and Map:**
+- **Conversion** lists the model's properties and assigns Converters to each.
+  - **Decided:** the assignments live **on the node**. They start from the property's own
+    Conversions tab for that data source, and can be changed for this pipeline only. The model
+    doesn't change.
+  - A value no Converter reads gets a field result that needs review.
+- **Map** maps to the final shape (or a model). Each target property is filled from:
+  - a source property, matched by name first;
+  - several source properties in order, the first with a value winning;
+  - a template;
+  - a fixed value;
+  - an expression.
+
+  Converters can be added on the way. It writes a field result for every target field.
+
+**The Code node:**
+- The Studio holds the body of `RunAsync` in a C# editor, starting from a template:
+  ```csharp
+  (NodeContext context) =>
+  {
+      // context.State.Get<string>("name"), context.State.Set(...), context.State.SetField(...)
+      return Success();        // or Failure("why"), Skipped(), Review("why")
+  }
+  ```
+- **Decided:** it's **generated into the Worker**. Saving the pipeline writes a `Node<>` class
+  per Code node into `Nodes/Generated`. Its constructor sets a
+  `Func<NodeContext, Task<NodeResult>>` from your code, and `RunAsync(context) => run(context)`
+  calls it. So the code has the node's `Success()` and the rest, the project's models, and DI.
+- The Worker's build compiles it, so a mistake is a compile error with its line, shown on the
+  node. An edit takes effect when the Worker is next built.
+
+**Exit:**
+1. A CSV file is extracted, by the Data Source node, into a source model.
+2. Its values are converted.
+3. They're mapped to a target shape or model.
+4. Rules are evaluated and the target validated, with the failures held for correction.
+5. The rest is imported.
+6. A Code node adds a value along the way.
+
+**Steps** (a review after each):
+1. **Groundwork.**
+   - **Shapes:** a model's Shape switch in the Model Builder. A shape gets its class but no
+     table or migrations.
+   - **The shared engine:** the Converters engine and the file readers (CSV first) move out of
+     Gears Core into a library the Worker also references.
+   - **What the Worker reads:** the Converters, the data sources and the models' structure
+     travel with its build, as the pipelines do.
+   - **The project's models in the Worker:** by name, to read, insert and update, through
+     their category's data source.
+   - **Settings that pick things:** node settings can be a model, a property, a data source, a
+     file or an expression, and the inspector shows a picker for each.
+
+   *Built 2026-11-18, awaiting review:*
+   - **Shapes:**
+     - `RecordModel.Shape`, and `Shapes` in Core (`.gears/shapes.json`).
+     - Classes are generated in the Models library's `Shapes/Generated`. That's a folder of their
+       own, because the database code writer clears `Data/Generated`.
+     - Shapes are kept out of the spec, migrations, renames and the stored-model views.
+     - Only the Model Builder's read includes them (`ReadAsync(shapes: true)`).
+     - In the Model Builder they're a **Shapes** entry in the data source switch, made with New
+       model or New from file. A shape has values only: no relations, keys, indexes or files.
+     - `Shape` isn't written when false, so `datasources.json` doesn't change.
+     - Tested by `ShapeTests`.
+   - **The shared engine:**
+     - These moved into `Ternary.Gears.Runtime`, keeping their namespaces: the model definitions
+       (`ModelDocument.cs`, `DataSourceOptions`), and the Converter types and `ConverterRunner`.
+     - `ConverterSettings`, which reads, writes and checks the file, stays in Core.
+     - `ConvertersJson.Parse` and `ConverterCulture` serve the Worker.
+     - **Changed:** the CSV reader moves in step 2 instead. The Studio's in-memory load isn't the
+       reader Extract needs; that one streams.
+   - **Definitions with the build:**
+     - A Gears-owned `Directory.Build.targets` in the Worker copies `converters.json`,
+       `datasources.json` and `shapes.json` into `gears/` beside it.
+     - `GearsDefinitions` reads them, including `ConvertersFor(model, property, source)`, which
+       uses the Conversions tab's order.
+   - **Models by name:** `GearsModels`.
+     - It covers records through their category's provider class (insert, update, fetch, find
+       by a property) and shapes, which have a class and no storage.
+     - It moves values between records and JSON. Both it and `GearsDefinitions` are registered by
+       `GearsWorker.cs`.
+   - **Pickers:**
+     - `[Picks(SettingPicks.Model | Shape | ModelOrShape | Property (Of =) | DataSource | File |
+       Expression)]`, carried in the catalog as `picks` and `of`.
+     - The inspector offers the project's models and shapes, a model's properties, the data
+       sources, and Development's files. A value that's gone stays listed, marked as not found.
+   - **Tests:**
+     - `GearsModelsTests` (Runtime, SQLite).
+     - `WorkerDefinitionsTests`: in a real Worker, a node type finds `Account` by name, inserts a
+       record whose balance went through its German Converter, finds it again, tells the shape
+       from a model, and the catalog shows the pickers.
+2. **The Extract nodes.**
+   - **Standard nodes in the palette:** the Runtime's own node types join the catalog, under
+     their stages.
+   - **Outputs from settings,** for an output per picked model.
+   - **Add to the Project Database:** per model, when building an External Data Source (the
+     wizard and the Model Builder). It creates a linked project model with its class and
+     table.
+   - **Data Source** (CSV and XLSX):
+     - It's read by a streaming reader in the Runtime, from File Storage, with the data source's
+       options, its models' columns and their Converters. The Studio's load moves onto the
+       same reader.
+     - Its rows go into source records.
+   - **External Database:** the picked tables and views through their connection, with a
+     filter.
+   - **External API:** a stub that says A6 brings it.
+   - **For a model without a copy:** the node's inspector offers the same Add to the Project
+     Database.
+   - **Links** to External Data Sources when there's nothing to pick.
+3. **Conversion and Map.**
+   - **Conversion:** a grid of the model's properties, with Converters assigned on the node.
+   - **Map:** a grid of the target's properties and what fills each, with Converters.
+   - **Field results** for every field.
+4. **Rules and validation.**
+   - **The expression language** in C#: the pages' `{{ }}` language, with cases shared with the
+     TypeScript. Map and Rule use it.
+   - **Rule:** passes, fails or holds an item.
+   - **Validate:** against the target's rules (required, lengths, patterns, ranges).
+   - **Held items:** these wait at the node (the engine's Review outcome). Correcting them is
+     A5.
+5. **Code, Import and the exit.**
+   - **The Code node:** the C# editor and template, the generated class, and compile errors
+     shown on the node.
+   - **Import:** create, update or upsert, by lineage or a key.
+   - The exit test.
+
+**Later** (after A5, or when the functionality exists):
+- Organize's Split, Combine, Classify, Filter and Deduplicate.
+- Analyze's profile.
+- Set values and Look up.
+- Branch and Merge.
 
 ### A5: Watching and correcting
 
@@ -1071,10 +1226,29 @@ Decided 2026-11-17:
 15. **Field results live inside the state,** patched with it. The engine keeps running counts
     per node and field, so Reviews and Analyze don't scan every state to count them.
 
-## Open questions
+Decided 2026-11-18 (A4):
+16. **Shapes are a kind of model:** a model with the Shape switch, beside the others in the
+    Model Builder. It has a class and rules, and no table or migrations.
+17. **Map interprets its mapping with a shared engine.** The Converters engine and the file
+    readers move to a library that both Gears and the Worker use. Map reads the JSON mapping as
+    it runs, so a change needs no build. This replaces "generated as C#" in
+    [Built-in nodes](#built-in-nodes); generating can come later if it's ever needed.
+18. **Extract reads a CSV from the environment's File Storage,** with an External Data Source
+    (file kind) giving its format and model. Each environment imports its own file.
+19. **Gears creates the source model on request,** from the data source's model, in a Sources
+    category. It's then an ordinary model that can be edited.
+20. **Standard nodes per stage,** built into the Runtime (revised A4): Data Source, External
+    Database and External API (a stub) for Extract; Conversion and Map; Validate and Rule;
+    Import; and Code. Organize's Split and Combine come later.
+21. **An output per picked model** on an Extract node. When an External Data Source is built,
+    each of its models can also be **added to the Project Database**: a linked project model
+    with its own class and table, which Extract writes the source records into. This is how
+    decision 19's source model is made.
+22. **Conversion's Converters live on the node,** starting from the property's Conversions tab.
+23. **The Code node is generated into the Worker** as a `Node<>` class around your
+    `RunAsync` body, and compiled with its build.
 
-- **How a shape shows in the Model Builder:** a kind of model, or a data source with no
-  storage.
+## Open questions
 
 - **A workflow's hand-off to the worker host:** does a "Run in worker" node end the workflow, or
   wait for the result (with a limit), so a web hook can reply with it?

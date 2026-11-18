@@ -246,6 +246,67 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         File.WriteAllText(path, JsonSerializer.Serialize(sources, DatasetJson).ReplaceLineEndings("\n") + "\n");
     }
 
+    /// <summary>The shapes (<see cref="Modeling.Shapes.Path"/>); empty when there are none.</summary>
+    public IReadOnlyList<Modeling.RecordModel> ReadShapes(GearsProject project) => ReadShapesIn(Root(project));
+
+    /// <summary>The shapes in a checkout or a Worker's build folder; empty when there are none.</summary>
+    public static IReadOnlyList<Modeling.RecordModel> ReadShapesIn(string folder)
+    {
+        var path = Path.Combine(folder, Modeling.Shapes.Path);
+        return File.Exists(path) ? Modeling.Shapes.Parse(File.ReadAllText(path)) : [];
+    }
+
+    /// <summary>Writes the shapes; with none, removes the file.</summary>
+    public void WriteShapes(GearsProject project, IReadOnlyList<Modeling.RecordModel> shapes)
+    {
+        var path = Path.Combine(Root(project), Modeling.Shapes.Path);
+        if (shapes.Count == 0)
+        {
+            File.Delete(path);
+            return;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, Modeling.Shapes.Serialize(shapes));
+    }
+
+    /// <summary>
+    /// Writes the shapes' classes (<see cref="Modeling.Shapes"/>) into the Models library's
+    /// <c>Shapes/Generated</c>, deleting stale ones; with no shapes, the folder goes.
+    /// </summary>
+    /// <exception cref="GearsException">The code doesn't generate or can't be written.</exception>
+    public CodeWriteResult WriteShapeCode(GearsProject project, IReadOnlyList<Modeling.RecordModel> shapes)
+    {
+        var target = ShapeFolder(project);
+        if (shapes.Count == 0)
+        {
+            var result = new CodeWriteResult { Directory = target };
+            if (Directory.Exists(target))
+            {
+                result.Deleted.AddRange(Directory.EnumerateFiles(target).Select(Path.GetFileName)!);
+                Directory.Delete(target, recursive: true);
+            }
+            return result;
+        }
+        var generated = CSharpGenerator.Generate(Modeling.Shapes.Spec(AssemblyName(project), shapes, project.Provider),
+            new CodeGenerationOptions { IncludeProject = false, IncludeScaffolds = false, HeaderNote = Modeling.Shapes.HeaderNote, EndOfLine = "\n" });
+        if (!generated.Success)
+            throw new GearsException(GearsError.Validation, $"The shapes' code doesn't generate: {generated}");
+        var written = CodeWriter.WriteTo(target, generated.Value!, new CodeWriterOptions { WriteProject = false });
+        return written.Success ? written.Value! : throw new GearsException(GearsError.Conflict, $"The shapes' code couldn't be written: {written}");
+    }
+
+    /// <summary>Whether the shapes' generated classes are there: a file per shape, and nothing with none.</summary>
+    public bool ShapeCodeIsCurrent(GearsProject project, IReadOnlyList<Modeling.RecordModel> shapes)
+    {
+        var target = ShapeFolder(project);
+        return shapes.Count == 0
+            ? !Directory.Exists(target)
+            : shapes.All(s => Directory.EnumerateFiles(target, $"{s.Name}*.cs").Any());
+    }
+
+    private string ShapeFolder(GearsProject project)
+        => Path.Combine(ModelsFolder(project), Modeling.Shapes.Folder.Replace('/', Path.DirectorySeparatorChar));
+
     /// <summary>Writes the datasets' options; with none, removes the file.</summary>
     public void WriteDatasets(GearsProject project, IReadOnlyList<Modeling.DatasetOptions> datasets)
     {

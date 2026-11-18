@@ -63,6 +63,8 @@ export const connectionExamples: Record<DatabaseProvider, string> = {
 
 /** The Project Database's value in the Data Source selects (a select treats an empty value as no choice). */
 export const projectDatabase = '@project'
+/** The Model Builder's list of shapes: models that only describe a structure (no table). */
+export const shapesList = '@shapes'
 
 /** The record interface a data source's models implement: "Customer List" → ICustomerList. */
 export function sourceInterface(name: string) {

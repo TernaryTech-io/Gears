@@ -6,6 +6,7 @@ using ModelLibrary = GearsApp.Models.ModelLibrary;
 using Ternary.Data;
 using Ternary.Data.GearsProvider;
 using Ternary.Gears.Pipelines;
+using Ternary.Gears.Pipelines.Data;
 
 namespace GearsApp.Worker;
 
@@ -50,6 +51,10 @@ public static class GearsWorker
         foreach (var category in ModelLibrary.Categories)
             builder.Services.UseGearsProviderDataSource(category, ModelLibrary.Settings(builder.Configuration, category));
         builder.Services.AddGearsWork(builder.Configuration);
+        // What the built-in node types read: the definitions beside the build, and the models by name.
+        var definitions = GearsDefinitions.LoadBesideApp();
+        builder.Services.AddSingleton(definitions);
+        builder.Services.AddSingleton(sp => GearsModels.Of(sp, ModelLibrary.Categories, definitions));
         configure?.Invoke(builder.Services);
         var usable = pipelines.Where(p => !PipelineChecks.Check(p, types).Any(i => i.Severity == IssueSeverity.Error)).ToList();
         builder.Services.AddSingleton(sp => new PipelineRuntime(sp.GetRequiredService<IWorkStore>(), types, usable, sp, sp.GetRequiredService<ILoggerFactory>()));
