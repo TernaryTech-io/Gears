@@ -890,19 +890,7 @@ public static class ModelMapper
         }
     }
 
-    internal static Type ClrType(PropertyType type) => type switch
-    {
-        PropertyType.Int => typeof(int),
-        PropertyType.Long => typeof(long),
-        PropertyType.Decimal => typeof(decimal),
-        PropertyType.Double => typeof(double),
-        PropertyType.Bool => typeof(bool),
-        PropertyType.DateTime => typeof(DateTime),
-        PropertyType.Date => typeof(DateOnly),
-        PropertyType.Time => typeof(TimeOnly),
-        PropertyType.Guid => typeof(Guid),
-        _ => typeof(string)
-    };
+    internal static Type ClrType(PropertyType type) => Pipelines.Data.SourceRows.ClrType(type);
 
     #endregion
 

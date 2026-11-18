@@ -20,7 +20,9 @@ $ErrorActionPreference = 'Stop'
 $data = Join-Path $PSScriptRoot '..\..\Ternary.Data\src'
 $projects = 'Ternary.Data.Conversion', 'Ternary.Data.Core', 'Ternary.Data.Query', 'Ternary.Data.Api',
     'Ternary.Data.SqlLite', 'Ternary.Data.MsSql', 'Ternary.Data.PgSql',
-    'Ternary.Data.MySql', 'Ternary.Data.MongoDb', 'Ternary.Data.LiteDb'
+    'Ternary.Data.MySql', 'Ternary.Data.MongoDb', 'Ternary.Data.LiteDb',
+    # The Worker's Data Source node reads files with them (through Ternary.Gears.Runtime).
+    'Ternary.Data.Csv', 'Ternary.Data.Spreadsheet'
 
 New-Item -ItemType Directory -Force $Output | Out-Null
 foreach ($project in $projects) {

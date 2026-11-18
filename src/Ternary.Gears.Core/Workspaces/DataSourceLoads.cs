@@ -7,6 +7,7 @@ using Ternary.Data.Query;
 using Ternary.Data.Spreadsheet;
 using Ternary.Gears.Converters;
 using Ternary.Gears.Modeling;
+using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Querying;
 using Ternary.Gears.Records;
 
@@ -154,7 +155,7 @@ public sealed class DataSourceLoads(DataSourceFiles files)
         var key = new LoadKey(project.Id.ToString(), PagesUser, slug.Value, source.Name);
         var reads = models.Select(m => Read(source.Name, source.Kind, m, converters)).ToList();
         // The Converters each property reads with, as they're set: a change to one means reading again.
-        var used = reads.SelectMany(r => r.Chains.SelectMany(c => c ?? []).Select(runner => runner.Definition))
+        var used = reads.SelectMany(r => r.Sources.SelectMany(p => p.Converters).Select(runner => runner.Definition))
             .DistinctBy(d => d.Name).OrderBy(d => d.Name, StringComparer.Ordinal).ToList();
         var signature = $"{file.Id}|{file.UploadedAt:O}|{file.FileName}|{System.Text.Json.JsonSerializer.Serialize(source, SignatureJson)}"
             + $"|{System.Text.Json.JsonSerializer.Serialize(reads.Select(r => r.Properties.Select(p => p.Converters)), SignatureJson)}"
@@ -279,121 +280,47 @@ public sealed class DataSourceLoads(DataSourceFiles files)
     /// </summary>
     private static ModelRead Read(string source, DataSourceKind kind, RecordModel model, ConvertersFile? converters)
     {
-        var properties = Properties(source, model);
         var byName = (converters?.Converters ?? []).ToDictionary(c => c.Name, StringComparer.Ordinal);
-        Dictionary<string, ConverterRunner> runners = new(StringComparer.Ordinal);
-        var chains = new ConverterRunner[]?[properties.Count];
-        for (var i = 0; i < properties.Count; i++)
+        IReadOnlyList<SourceProperty> sources;
+        try
         {
-            var property = model.Properties[i];
-            var conversions = property.Conversions
-                ?? converters?.Uses.FirstOrDefault(u => u.Model == model.Name && u.Property == property.Name)?.Converters;
-            if (conversions is not { Count: > 0 })
-                continue;
-            List<ConverterRunner> chain = [];
-            foreach (var conversion in ConverterUses.Chain(conversions, source))
+            sources = SourceRows.Properties(model, property =>
             {
-                if (byName.GetValueOrDefault(conversion.Converter) is not { } definition || definition.Output != property.Type || chain.Any(r => r.Definition.Name == definition.Name))
-                    continue;
-                if (!runners.TryGetValue(definition.Name, out var runner))
-                    runners[definition.Name] = runner = new ConverterRunner(definition);
-                chain.Add(runner);
-            }
-            if (chain.Count == 0)
-                continue;
-            chains[i] = [.. chain];
-            properties[i] = properties[i] with { Converters = [.. chain.Select(r => r.Definition.Name)] };
+                var conversions = property.Conversions
+                    ?? converters?.Uses.FirstOrDefault(u => u.Model == model.Name && u.Property == property.Name)?.Converters;
+                return conversions is not { Count: > 0 } ? [] : ConverterUses.Chain(conversions, source)
+                    .Select(c => byName.GetValueOrDefault(c.Converter)).OfType<ConverterDefinition>();
+            });
         }
-        return new ModelRead(model.Name, kind == DataSourceKind.Xlsx ? Sheet(model) : null, properties, chains);
-    }
-
-    private static List<DataSourceLoadProperty> Properties(string source, RecordModel? model)
-    {
-        if (model is null || model.Properties.Count == 0)
-            throw new GearsException(GearsError.Validation, $"{model?.Name ?? source} has no properties to read its file with.");
-        List<DataSourceLoadProperty> properties = [];
-        foreach (var property in model.Properties)
+        catch (InvalidOperationException e)
         {
-            if (property.Column is not { } column || column < 0)
-                throw new GearsException(GearsError.Validation, $"{model.Name}.{property.Name} doesn't read a column.");
-            if (property.Array || !ExternalDataSources.ValueTypes.Contains(property.Type))
-                throw new GearsException(GearsError.Validation, $"{model.Name}.{property.Name}: a file's columns can only be read as single values.");
-            properties.Add(new DataSourceLoadProperty(property.Name, property.Type, column, property.Required));
+            throw new GearsException(GearsError.Validation, e.Message);
         }
-        return properties;
+        var properties = sources.Select(p => new DataSourceLoadProperty(p.Name, p.Type, p.Column, p.Required,
+            p.Converters.Count == 0 ? null : [.. p.Converters.Select(r => r.Definition.Name)])).ToList();
+        return new ModelRead(model.Name, kind == DataSourceKind.Xlsx ? Sheet(model) : null, properties, sources);
     }
 
-    /// <summary>A model to read: its name, its sheet (for a workbook), its properties, and each one's Converters (null: read plainly).</summary>
-    private sealed record ModelRead(string Model, string? Sheet, List<DataSourceLoadProperty> Properties, ConverterRunner[]?[] Chains);
-
-    /// <summary>
-    /// Runs a property's Converters on a value in turn: the first that reads it wins. When none
-    /// does, the problem says what each one found.
-    /// </summary>
-    private static (bool Success, object? Value, string? Problem) Convert(ConverterRunner[] chain, object value)
-    {
-        List<string> problems = [];
-        foreach (var runner in chain)
-        {
-            var result = runner.Run(value);
-            if (result.Success)
-                return (true, result.Value, null);
-            problems.Add(chain.Length == 1 ? result.Problem ?? "It couldn't be read." : $"{runner.Definition.Name}: {result.Problem}");
-        }
-        return (false, null, chain.Length == 1
-            ? $"{chain[0].Definition.Name} couldn't read it: {problems[0]}"
-            : $"None of its Converters could read it. {string.Join(" ", problems)}");
-    }
+    /// <summary>A model to read: its name, its sheet (for a workbook), its properties as the load shows them, and as the reader reads them.</summary>
+    private sealed record ModelRead(string Model, string? Sheet, List<DataSourceLoadProperty> Properties, IReadOnlyList<SourceProperty> Sources);
 
     private static ModelLoad ReadCsv(DataSourceFileInfo file, Stream content, CsvSettings settings, ModelRead read, int? take, CancellationToken token)
     {
         var watch = Stopwatch.StartNew();
-        var properties = read.Properties;
-        var types = properties.Select(p => ModelMapper.ClrType(p.Type)).ToArray();
-        var provider = new DataTypeConversionProvider();
         var reading = new Reading();
 
         using var reader = new StreamReader(content, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
         try
         {
-            foreach (var csv in CsvReader.Read(reader, CsvPreview.Options(settings)))
+            foreach (var source in SourceRows.Csv(reader, settings, read.Sources, token))
             {
-                reading.Line = csv.Index;
+                reading.Line = source.Line;
                 if (take is { } limit && reading.Rows.Count == limit)
                 {
                     reading.Complete = false;
                     break;
                 }
-                if (reading.Rows.Count % 1000 == 0)
-                    token.ThrowIfCancellationRequested();
-                var row = reading.Start(properties.Count);
-                for (var i = 0; i < properties.Count; i++)
-                {
-                    var property = properties[i];
-                    var text = property.Column < csv.ColumnCount ? csv[property.Column] : null;
-                    if (string.IsNullOrWhiteSpace(text))
-                    {
-                        if (property.Required)
-                            reading.Problem(property, text ?? string.Empty, "It's required, but empty.");
-                        continue;
-                    }
-                    if (read.Chains[i] is { } chain)
-                    {
-                        var (success, value, problem) = Convert(chain, text);
-                        if (!success)
-                            reading.Problem(property, text, problem!);
-                        else if (value is not null)
-                            reading.Set(row, i, value);
-                        else if (property.Required)
-                            reading.Problem(property, text, "It's required, but its Converter left it empty.");
-                    }
-                    else if (types[i] == typeof(string))
-                        reading.Set(row, i, text);
-                    else if (provider.TryParse(text, types[i], out var value) && value is not null)
-                        reading.Set(row, i, value);
-                    else
-                        reading.Problem(property, text, $"Can't be read as {Describe(property.Type)}.");
-                }
+                reading.Add(source, read.Properties);
             }
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or FormatException or IndexOutOfRangeException)
@@ -410,7 +337,6 @@ public sealed class DataSourceLoads(DataSourceFiles files)
         var watch = Stopwatch.StartNew();
         using var workbook = Open(stream, file.FileName);
         var opened = watch.ElapsedMilliseconds;
-        var provider = new DataTypeConversionProvider();
         List<ModelLoad> loaded = [];
         foreach (var read in reads)
         {
@@ -418,61 +344,17 @@ public sealed class DataSourceLoads(DataSourceFiles files)
             var modelWatch = Stopwatch.StartNew();
             if (!workbook.TryGetWorksheet(read.Sheet, out var worksheet))
                 throw new GearsException(GearsError.Validation, $"{file.FileName} has no sheet named {read.Sheet}, which {read.Model} reads.");
-            var sheet = XlsxPreview.Locate(worksheet, settings);
-            var properties = read.Properties;
-            var types = properties.Select(p => ModelMapper.ClrType(p.Type)).ToArray();
+            var sheet = SourceRows.Locate(worksheet, settings);
             var reading = new Reading();
-            foreach (var number in sheet.DataRows([.. properties.Select(p => p.Column)]))
+            foreach (var source in SourceRows.Sheet(sheet, read.Sources, token))
             {
-                reading.Line = number;
+                reading.Line = source.Line;
                 if (take is { } limit && reading.Rows.Count == limit)
                 {
                     reading.Complete = false;
                     break;
                 }
-                if (reading.Rows.Count % 1000 == 0)
-                    token.ThrowIfCancellationRequested();
-                var row = reading.Start(properties.Count);
-                for (var i = 0; i < properties.Count; i++)
-                {
-                    var property = properties[i];
-                    var cell = sheet.Value(number, property.Column);
-                    object? raw;
-                    try
-                    {
-                        raw = CellValueConverter.ToRaw(cell);
-                    }
-                    catch (SpreadsheetException e)
-                    {
-                        reading.Problem(property, cell.ToString(), e.Message);
-                        continue;
-                    }
-                    if (raw is null)
-                    {
-                        if (property.Required)
-                            reading.Problem(property, string.Empty, "It's required, but empty.");
-                        continue;
-                    }
-                    if (read.Chains[i] is { } chain)
-                    {
-                        var (success, value, problem) = Convert(chain, raw);
-                        if (!success)
-                            reading.Problem(property, CellValueConverter.FormatText(raw), problem!);
-                        else if (value is not null)
-                            reading.Set(row, i, value);
-                        else if (property.Required)
-                            reading.Problem(property, CellValueConverter.FormatText(raw), "It's required, but its Converter left it empty.");
-                        continue;
-                    }
-                    try
-                    {
-                        reading.Set(row, i, CellValueConverter.ConvertTo(raw, types[i], provider));
-                    }
-                    catch (Exception e) when (e is FormatException or InvalidCastException or OverflowException or ArgumentException)
-                    {
-                        reading.Problem(property, CellValueConverter.FormatText(raw), $"Can't be read as {Describe(property.Type)}.");
-                    }
-                }
+                reading.Add(source, read.Properties);
             }
             loaded.Add(reading.Finish(file, read, take, modelWatch, null, settings, opened));
             opened = 0;
@@ -523,20 +405,20 @@ public sealed class DataSourceLoads(DataSourceFiles files)
                 Problems.Add(new DataSourceLoadProblem(Line, property.Column, property.Name, value, message));
         }
 
+        /// <summary>A row the reader read: its values, and its problems.</summary>
+        public void Add(SourceRow source, List<DataSourceLoadProperty> properties)
+        {
+            var row = Start(properties.Count);
+            for (var i = 0; i < source.Values.Length; i++)
+                if (source.Values[i] is { } value)
+                    Set(row, i, value);
+            foreach (var problem in source.Problems)
+                Problem(properties.First(p => p.Name == problem.Property), problem.Value, problem.Message);
+        }
+
         public ModelLoad Finish(DataSourceFileInfo file, ModelRead read, int? take, Stopwatch watch, CsvSettings? csv, XlsxSettings? xlsx, long extra = 0)
             => new(new DataSourceLoadInfo(file.Source, read.Model, read.Sheet, file.FileName, file.UploadedAt, false, take, Rows.Count, Complete,
                 watch.ElapsedMilliseconds + extra, bytes, DateTime.UtcNow, csv, xlsx, read.Properties, ProblemCount, Problems), Rows);
     }
 
-    private static string Describe(PropertyType type) => type switch
-    {
-        PropertyType.Int or PropertyType.Long => "a whole number",
-        PropertyType.Double or PropertyType.Decimal => "a number",
-        PropertyType.Bool => "yes or no",
-        PropertyType.DateTime => "a date and time",
-        PropertyType.Date => "a date",
-        PropertyType.Time => "a time",
-        PropertyType.Guid => "a GUID",
-        _ => type.ToString()
-    };
 }

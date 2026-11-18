@@ -33,7 +33,7 @@ async function loadChoices() {
   ])
   choices.value = {
     models: model?.document.models ?? [],
-    dataSources: (model?.document.dataSources ?? []).map(s => s.name),
+    dataSources: (model?.document.dataSources ?? []).map(s => ({ name: s.name, kind: s.kind })),
     files: [...new Set(files.map(f => f.fileName))].sort()
   }
 }
@@ -466,7 +466,7 @@ const problemLabel = computed(() => [
         </aside>
 
         <PipelineCanvas ref="canvas" :key="`${savedName ?? 'new'}`" v-model:selected="selected" :pipeline="pipeline" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" />
-        <PipelineInspector :pipeline="pipeline" :node="node" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" :choices="choices" @remove="id => canvas?.removeNode(id)" />
+        <PipelineInspector :pipeline="pipeline" :node="node" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" @remove="id => canvas?.removeNode(id)" />
       </div>
     </TCard>
   </TSectionLayout>

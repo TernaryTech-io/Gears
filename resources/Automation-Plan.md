@@ -1120,6 +1120,54 @@ beside the developer's own node types. The list isn't complete: more can come la
    - **For a model without a copy:** the node's inspector offers the same Add to the Project
      Database.
    - **Links** to External Data Sources when there's nothing to pick.
+
+   **Split 2026-11-18** into 2a (files) and 2b (databases). The External Database node needs the
+   Worker to read the Vault: a database's connection string is a Vault secret, and the Worker
+   has no Vault yet.
+
+   *2a built 2026-11-18, awaiting review:*
+   - **Standard nodes:** they live in `Ternary.Gears.Runtime` (`Pipelines/Standard`). The Worker's
+     `NodeAssemblies` now includes the Runtime, so every palette has them.
+   - **Outputs from settings:**
+     - `[OutputsFrom(nameof(Settings.Models))]`, carried in the catalog as `outputsFrom`.
+     - `PipelineChecks` accepts a connection from one of the setting's values.
+     - The canvas draws a handle for each.
+   - **Pickers:**
+     - `SettingPicks.SourceModels` (`Of` = the data source setting) shows checkboxes, with each
+       model's Project Database copy or a link to add one.
+     - `[Picks(DataSource, Kinds = "Csv,Xlsx")]` filters the data sources. When there's none of the
+       kind, a Set one up link goes to External Data Sources.
+   - **Add to the Project Database:**
+     - `RecordModel.ProjectModel` on a data source's model, in `datasources.json`. It isn't written
+       when null, so existing files don't change.
+     - It's checked on save, and it follows a rename of the copy.
+     - **In the Studio:**
+       - The wizard: a switch for a CSV, and a checkbox per chosen sheet.
+       - The Model Builder: Add to the Project Database, open the copy, Update it, and Unlink.
+       - The copy is named `{Model}Record`. Until it's first saved it follows its data source
+         model, whose types are usually still being set.
+   - **The shared reader:**
+     - `SourceRows` in the Runtime: CSV and XLSX, streaming, typed by the model and its
+       Converters, with the same problems for the same values. The Runtime now references
+       Ternary.Data.Csv and Ternary.Data.Spreadsheet, which `pack-local` packs.
+     - The Studio's load (`DataSourceLoads`) reads through it now. `CsvPreview.Options`,
+       `XlsxPreview.Locate` and `ModelMapper.ClrType` call it.
+   - **File Storage in the Worker:** `IGearsFiles`, implemented by `FileStoreFiles` over the
+     project database's file store, and registered by `GearsWorker.cs`.
+   - **The Data Source node:**
+     - **Which file:** a start value `file`, else the File setting, else the data source's own
+       file in that environment.
+     - **Models:** each picked model's rows go out of the output named for it.
+     - **With a Project Database copy:** rows are stored there, 500 at a time (one by one if a
+       batch fails), and their items point to them.
+     - **A row with a value that won't read** isn't stored. It goes on with the value as it was
+       and a field result needing review, with its line.
+   - **External API:** a stub that fails with "comes with A6".
+   - **Tests:**
+     - `DataSourceNodeTests` (Runtime): a CSV with Converters into its copy, a bad row held, a
+       named file, a workbook with an output per sheet, and the output checks.
+     - `ExtractTests` (Server, a real Worker): the catalog, a CSV in Development's File Storage
+       read into `CustomerRecord`, one row needing review, and every row reaching the next node.
 3. **Conversion and Map.**
    - **Conversion:** a grid of the model's properties, with Converters assigned on the node.
    - **Map:** a grid of the target's properties and what fills each, with Converters.

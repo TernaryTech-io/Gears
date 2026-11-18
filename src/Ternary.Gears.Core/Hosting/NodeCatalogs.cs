@@ -9,8 +9,9 @@ using Ternary.Gears.Workspaces;
 namespace Ternary.Gears.Hosting;
 
 /// <summary>A node type in a Worker's build: what the canvas's palette shows.</summary>
+/// <remarks><c>OutputsFrom</c>: the setting whose values are outputs too (an output per model an Extract node reads).</remarks>
 public sealed record NodeTypeInfo(string Key, string Name, string? Category, string? Description, string Gather, bool ChangesShape,
-    IReadOnlyList<string> Outputs, IReadOnlyList<NodeSettingField> Settings, string? Assembly);
+    IReadOnlyList<string> Outputs, IReadOnlyList<NodeSettingField> Settings, string? Assembly, string? OutputsFrom = null);
 
 /// <summary>A pipeline's checks against the node types it was built with.</summary>
 public sealed record PipelineCheck(string Name, IReadOnlyList<PipelineIssue> Issues);
@@ -84,7 +85,7 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
     /// <summary>What the checks need of a catalog's node types (null for none: the types aren't checked).</summary>
     public static Func<string, NodeTypeShape?>? Lookup(NodeCatalog? catalog)
         => catalog is null ? null : key => catalog.NodeTypes.FirstOrDefault(t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase)) is { } t
-            ? new NodeTypeShape(t.Key, t.Name, t.Outputs)
+            ? new NodeTypeShape(t.Key, t.Name, t.Outputs) { OutputsFrom = t.OutputsFrom }
             : null;
 
     /// <summary>

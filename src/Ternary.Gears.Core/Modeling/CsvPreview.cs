@@ -40,26 +40,7 @@ public static class CsvPreview
         }
     }
 
-    /// <summary>The Csv library's options for <paramref name="settings"/>.</summary>
+    /// <summary>The Csv library's options for <paramref name="settings"/> (the shared reader's).</summary>
     public static CsvOptions Options(CsvSettings settings, CsvHeaderMode? headerMode = null)
-    {
-        var options = new CsvOptions
-        {
-            RowsToSkip = settings.RowsToSkip,
-            Separator = settings.Separator is { Length: > 0 } separator ? separator[0] : '\0',
-            TrimData = settings.TrimData,
-            HeaderMode = (headerMode ?? settings.HeaderMode) == CsvHeaderMode.HeaderAbsent ? HeaderMode.HeaderAbsent : HeaderMode.HeaderPresent,
-            ValidateColumnCount = settings.ValidateColumnCount,
-            ReturnEmptyForMissingColumn = settings.ReturnEmptyForMissingColumn,
-            Aliases = settings.Aliases.Count == 0 ? null : [.. settings.Aliases.Where(a => a.Count > 0).Select(a => a.ToArray())],
-            AllowNewLineInEnclosedFieldValues = settings.AllowNewLineInEnclosedFieldValues,
-            AllowBackSlashToEscapeQuote = settings.AllowBackSlashToEscapeQuote,
-            AllowSingleQuoteToEncloseFieldValues = settings.AllowSingleQuoteToEncloseFieldValues,
-            AllowEnclosedFieldValues = settings.AllowEnclosedFieldValues,
-            AutoRenameHeaders = settings.AutoRenameHeaders
-        };
-        if (settings.NewLine is { Length: > 0 } newLine)
-            options.NewLine = newLine;
-        return options;
-    }
+        => Pipelines.Data.SourceRows.CsvOptions(settings, headerMode);
 }

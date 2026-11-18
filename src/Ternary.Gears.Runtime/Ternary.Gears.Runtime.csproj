@@ -13,6 +13,9 @@
   <ItemGroup>
     <!-- The database store: work records on the app's own provider (DatabaseWorkStore). -->
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Core\Ternary.Data.Core.csproj" />
+    <!-- The file readers the Data Source node and the Studio's load share (SourceRows). -->
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Csv\Ternary.Data.Csv.csproj" />
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Spreadsheet\Ternary.Data.Spreadsheet.csproj" />
   </ItemGroup>
 
   <ItemGroup>

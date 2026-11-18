@@ -5,7 +5,7 @@
 // environment's file is uploaded to Gears, which writes it into that environment's Project
 // Database, and each environment's connection string is in its Vault.
 import { toIdentifier, toTitleCase } from './casing'
-import type { CsvSettings, DatabaseProvider, DataSourceKind, DataSourceLoad, DataSourceModel, DataSourceSheet, PropertyModel, RecordModel, RelationModel, XlsxSettings } from './api'
+import type { CsvSettings, DatabaseProvider, DataSourceKind, DataSourceLoad, DataSourceModel, DataSourceSheet, ModelDocument, PropertyModel, RecordModel, RelationModel, XlsxSettings } from './api'
 
 export const defaultCsvSettings = (): CsvSettings => ({
   rowsToSkip: 0, separator: '', trimData: false, headerMode: 'HeaderPresent', validateColumnCount: false,
@@ -102,6 +102,56 @@ export function draftModel(source: DataSourceModel, name: string, newProperty: (
     name, originalName: null, description: sheet ? null : source.description, storedName: null, source: source.name,
     ...(sheet ? { sheet: sheet.name } : {}), properties, relations: []
   }
+}
+
+// ---- Add to the Project Database: a data source's model copied as a project model ----
+
+/** A data source model's property as its Project Database copy has it: its type and rules, not its column or the source's storage. */
+function copiedProperty(p: PropertyModel, position: number): PropertyModel {
+  return {
+    name: p.name, originalName: null, type: p.type, array: false, textFormat: p.textFormat ?? null, position,
+    nullable: p.required ? false : true, required: p.required, maxLength: p.type === 'String' && !p.textFormat ? (p.maxLength ?? 255) : null,
+    precision: p.precision ?? null, scale: p.scale ?? null, default: null, label: p.label ?? null, description: p.description ?? null,
+    format: p.format ?? null, indexed: false, unique: false, storedName: null
+  }
+}
+
+/**
+ * Adds `model` (a data source's) to the Project Database: a project model with its properties,
+ * its own class and table, linked from the data source's model, so pipelines store its records
+ * there. Returns the new model's name.
+ */
+export function addToProjectDatabase(document: ModelDocument, model: RecordModel): string {
+  const taken = [...document.models.map(m => m.name), ...document.datasets.map(d => d.name)]
+  const name = uniqueName(`${model.name}Record`, taken)
+  document.models.push({
+    name, originalName: null, storedName: null,
+    description: `${model.name}'s records, read from ${model.source}${model.description ? `: ${model.description}` : '.'}`,
+    properties: model.properties.map((p, i) => copiedProperty(p, i)), relations: []
+  })
+  model.projectModel = name
+  return name
+}
+
+/** The Project Database model a data source's model was added as, if it's still there. */
+export function projectCopyOf(document: ModelDocument, model: RecordModel): RecordModel | undefined {
+  return model.projectModel ? document.models.find(m => !m.source && !m.shape && (m.originalName ?? m.name) === model.projectModel || (!m.source && !m.shape && m.name === model.projectModel)) : undefined
+}
+
+/** Whether the copy's properties differ from its data source model's (names, types, rules): it can be updated. */
+export function copyDiffers(model: RecordModel, copy: RecordModel): boolean {
+  const shape = (p: PropertyModel) => JSON.stringify([p.name, p.type, p.required, p.precision ?? null, p.scale ?? null])
+  return model.properties.some(p => !copy.properties.some(c => shape(c) === shape(p)))
+}
+
+/** Brings the copy's properties to its data source model's: changed ones follow, missing ones are added; its own extras stay. */
+export function updateCopy(model: RecordModel, copy: RecordModel) {
+  model.properties.forEach((p, i) => {
+    const at = copy.properties.findIndex(c => c.name === p.name)
+    const next = copiedProperty(p, at >= 0 ? (copy.properties[at].position ?? i) : copy.properties.length)
+    if (at >= 0) copy.properties[at] = { ...copy.properties[at], ...next, originalName: copy.properties[at].originalName, storedName: copy.properties[at].storedName }
+    else copy.properties.push(next)
+  })
 }
 
 /** A new text property, as Models makes one. */

@@ -108,7 +108,10 @@ public class PipelineRunTests
         Assert.Contains("Pipelines: greetings.", output.ToString());
         catalog = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/nodes"));
         Assert.True(catalog.GetProperty("described").GetBoolean());
-        var types = catalog.GetProperty("nodeTypes").EnumerateArray().ToList();
+        var all = catalog.GetProperty("nodeTypes").EnumerateArray().ToList();
+        // The standard nodes (the runtime's own) are in every Worker's catalog; the project's are the rest.
+        Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Runtime");
+        var types = all.Where(t => t.GetProperty("assembly").GetString() != "Ternary.Gears.Runtime").ToList();
         Assert.Equal(["Greet", "SplitNames"], types.Select(t => t.GetProperty("key").GetString()));
         Assert.Equal("greeting", types[0].GetProperty("settings")[0].GetProperty("name").GetString());
         Assert.Equal(["Success", "Failure", "Name"], types[1].GetProperty("outputs").EnumerateArray().Select(o => o.GetString()));

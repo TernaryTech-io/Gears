@@ -70,7 +70,7 @@ public sealed record FileDownload(StoredFileInfo Info, Stream Content);
 public sealed class ProjectFiles(EnvironmentService environments, LicenseService licenses, IDataSourceProvider<IGearsRecord, Key> db, ILoggerFactory loggers) : IDisposable
 {
     /// <summary>The metadata key naming the external data source a stored file belongs to.</summary>
-    public const string DataSourceMetadata = "gears.dataSource";
+    public const string DataSourceMetadata = Pipelines.Data.FileStoreFiles.DataSourceMetadata;
 
     /// <summary>The prefix of Gears' own metadata keys.</summary>
     public const string SystemPrefix = "gears.";

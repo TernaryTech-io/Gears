@@ -7,7 +7,7 @@ import { computed, ref, watch } from 'vue'
 import { STRIDE } from './layout'
 import type { NodeSettingField, NodeTypeInfo, PipelineChoices, PipelineDefinition, PipelineIssue, PipelineNode, RecordModel } from '../../api'
 
-const props = defineProps<{ pipeline: PipelineDefinition; node: PipelineNode | null; nodeTypes: NodeTypeInfo[]; issues: PipelineIssue[]; readOnly: boolean; choices?: PipelineChoices }>()
+const props = defineProps<{ pipeline: PipelineDefinition; node: PipelineNode | null; nodeTypes: NodeTypeInfo[]; issues: PipelineIssue[]; readOnly: boolean; choices?: PipelineChoices; projectId?: string }>()
 const emit = defineEmits<{ remove: [id: string] }>()
 
 const info = computed(() => props.node ? props.nodeTypes.find(t => t.key.toLowerCase() === props.node!.type.toLowerCase()) ?? null : null)
@@ -47,7 +47,7 @@ function pickItems(f: NodeSettingField) {
     const model = (props.choices?.models ?? []).find(m => m.name === owner)
     items = (model?.properties ?? []).map(p => ({ label: p.name, value: p.name, description: p.type }))
   } else if (f.picks === 'dataSource')
-    items = (props.choices?.dataSources ?? []).map(name => ({ label: name, value: name, icon: 'plug-connected' }))
+    items = sourcesFor(f).map(s => ({ label: s.name, value: s.name, icon: 'plug-connected', description: s.kind }))
   else if (f.picks === 'file')
     items = (props.choices?.files ?? []).map(name => ({ label: name, value: name, icon: 'file' }))
   else
@@ -56,6 +56,31 @@ function pickItems(f: NodeSettingField) {
     items.unshift({ label: current, value: current, description: 'Not found', icon: 'alert-triangle' })
   return [{ label: 'None', value: '' }, ...items]
 }
+/** The data sources a setting takes: of its kinds, when it names some. */
+const sourcesFor = (f: NodeSettingField) => {
+  const kinds = (f.kinds ?? '').split(',').map(k => k.trim()).filter(Boolean)
+  return (props.choices?.dataSources ?? []).filter(s => !kinds.length || kinds.includes(s.kind))
+}
+/** The kinds a data source setting takes, in words: "CSV or XLSX". */
+const kindsText = (f: NodeSettingField) => (f.kinds ?? '').split(',').map(k => k.trim().toUpperCase()).filter(Boolean).join(' or ') || 'any'
+/** A data source's models (for a setting picking some of them), with where each one's records are stored. */
+function sourceModelsFor(f: NodeSettingField) {
+  const source = f.of ? String(setting(f.of) ?? '') : ''
+  return (props.choices?.models ?? []).filter(m => m.source && m.source === source)
+}
+function pickedModels(f: NodeSettingField): string[] {
+  const value = setting(f.name)
+  return Array.isArray(value) ? value.map(String) : typeof value === 'string' && value ? [value] : []
+}
+function pickModel(f: NodeSettingField, name: string, on: boolean) {
+  const picked = pickedModels(f).filter(n => n !== name)
+  // In the data source's order, so the outputs are too.
+  const order = sourceModelsFor(f).map(m => m.name)
+  const next = on ? [...picked, name].sort((a, b) => order.indexOf(a) - order.indexOf(b)) : picked
+  setSetting(f.name, next.length ? next : undefined)
+}
+const sourcesLink = computed(() => props.projectId ? `/projects/${props.projectId}/sources` : undefined)
+const modelLink = (m: RecordModel) => props.projectId ? { path: `/projects/${props.projectId}/model`, query: { source: m.source ?? undefined, model: m.name } } : undefined
 const pickHint = (f: NodeSettingField) => f.picks === 'file'
   ? 'The file\'s name in each environment\'s File Storage. These are Development\'s.'
   : f.picks === 'property' && f.of && !setting(f.of) ? 'Pick the model first.' : undefined
@@ -191,7 +216,23 @@ function moveStage(index: number, by: number) {
             <TTextarea class="font-monospace" :rows="2" autoresize :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly"
               :placeholder="'{{ }}'" @update:model-value="v => setSetting(f.name, v)" />
           </TFormField>
+          <TFormField v-else-if="f.picks === 'sourceModels'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
+            <p v-if="!sourceModelsFor(f).length" class="small text-secondary mb-0">{{ f.of && setting(f.of) ? 'It has no models yet.' : 'Pick the data source first.' }}</p>
+            <div v-for="m in sourceModelsFor(f)" :key="m.name" class="d-flex align-items-start gap-2 mb-1">
+              <TCheckbox :model-value="pickedModels(f).includes(m.name)" :label="m.name" :disabled="readOnly" class="mb-0"
+                @update:model-value="v => pickModel(f, m.name, !!v)" />
+              <span class="ms-auto small text-end">
+                <span v-if="m.projectModel" class="text-secondary">Stored in <code>{{ m.projectModel }}</code></span>
+                <RouterLink v-else-if="modelLink(m)" :to="modelLink(m)!" class="small">Add to the Project Database</RouterLink>
+              </span>
+            </div>
+          </TFormField>
           <TFormField v-else-if="f.picks" :label="f.label" :description="f.description ?? pickHint(f)" :required="f.required">
+            <TAlert v-if="f.picks === 'dataSource' && !sourcesFor(f).length" color="info" class="mb-2" :title="`There's no ${kindsText(f)} data source yet.`">
+              <template #actions>
+                <TButton v-if="sourcesLink" size="sm" variant="outline" color="info" icon="plug-connected" label="Set one up" :to="sourcesLink" />
+              </template>
+            </TAlert>
             <TSelect :model-value="(setting(f.name) as string | undefined) ?? ''" :items="pickItems(f)" :disabled="readOnly" :aria-label="f.label"
               @update:model-value="v => setSetting(f.name, v || undefined)" />
           </TFormField>

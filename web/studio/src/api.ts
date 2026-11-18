@@ -172,6 +172,8 @@ export interface RecordModel {
   embedded?: boolean
   /** A shape (Automation): a structure only, such as a pipeline's target. It has a class but no table, migrations, routes or forms. */
   shape?: boolean
+  /** An External Data Source's model: the Project Database model it was added as (with its own class and table), which pipelines store its records in. */
+  projectModel?: string | null
   properties: PropertyModel[]
   relations: RelationModel[]
 }
@@ -504,15 +506,19 @@ export interface PipelineState { commit: string | null; pipeline: PipelineDefini
 export interface NodeSettingField {
   name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
   /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
-  picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | null
+  picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | null
   of?: string | null
+  /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. */
+  kinds?: string | null
 }
 /** What a pipeline's settings can pick from: the project's models and shapes, its data sources, and Development's files. */
-export interface PipelineChoices { models: RecordModel[]; dataSources: string[]; files: string[] }
+export interface PipelineChoices { models: RecordModel[]; dataSources: { name: string; kind: DataSourceKind }[]; files: string[] }
 /** A node type in the Worker's build: what the canvas's palette shows. */
 export interface NodeTypeInfo {
   key: string; name: string; category: string | null; description: string | null; gather: 'Item' | 'Batch' | 'Run'; changesShape: boolean
   outputs: string[]; settings: NodeSettingField[]; assembly: string | null
+  /** The setting whose values are outputs too: an Extract node's output per model. */
+  outputsFrom?: string | null
 }
 /** The node types the project's Worker was built with (`described` false before its first build). */
 export interface NodeCatalogInfo {

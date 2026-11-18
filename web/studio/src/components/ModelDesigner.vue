@@ -10,7 +10,7 @@
 // Source select above "New model" picks whose models are listed: the Project Database's, or an
 // external data source's (a CSV file has one model, a workbook a model per sheet; values only: no
 // relations or datasets).
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createReusableTemplate, useLocalStorage } from '@vueuse/core'
 import type { PanelListItem, TabItem } from '@ternarytech-io/gears-ui'
@@ -29,7 +29,7 @@ import {
 } from '../propertyKinds'
 import { session } from '../session'
 import { apiAddress, apiBase, interfaceSegment } from '../apiAddress'
-import { draftModel, isDocumentProvider, projectDatabase, shapesList, relationKindLabel, sourceColumns, sourceIcon, sourceInterface, sourceLabel } from '../dataSources'
+import { addToProjectDatabase, copyDiffers, draftModel, isDocumentProvider, projectCopyOf, projectDatabase, shapesList, updateCopy, relationKindLabel, sourceColumns, sourceIcon, sourceInterface, sourceLabel } from '../dataSources'
 import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type Draft } from '../modelDraft'
 import BuildLog from './BuildLog.vue'
 import DatasetEditor from './DatasetEditor.vue'
@@ -101,6 +101,26 @@ const source = computed<string>({
 const selectedSource = computed(() => externalSources.value.find(s => s.name === source.value))
 /** Whether the list is the shapes: structures only, such as a pipeline's target, with no table. */
 const isShapes = computed(() => source.value === shapesList)
+/** The selected data source model's Project Database copy (Add to the Project Database), if it has one. */
+const copyOfRecord = computed(() => record.value?.source ? projectCopyOf(doc.value, record.value) : undefined)
+function addCopy() {
+  if (record.value) addToProjectDatabase(doc.value, record.value)
+}
+/** Shows the copy, among the Project Database's models. */
+async function openCopy() {
+  const name = copyOfRecord.value?.name
+  if (!name) return
+  pickSource(projectDatabase)
+  await nextTick()
+  select(doc.value.models.findIndex(m => m.name === name))
+}
+// A copy that's never been saved follows its data source model (whose types are often still being set).
+watch(() => JSON.stringify(doc.value.models.filter(m => m.source && m.projectModel).map(m => [m.name, m.properties])), () => {
+  for (const model of doc.value.models.filter(m => m.source && m.projectModel)) {
+    const copy = projectCopyOf(doc.value, model)
+    if (copy && !copy.originalName && copyDiffers(model, copy)) updateCopy(model, copy)
+  }
+})
 /** Whether a model is listed under the selected data source (the shapes under Shapes, and only there). */
 const listed = (m: RecordModel) => isShapes.value ? !!m.shape : !m.shape && (m.source ?? '') === source.value
 /**
@@ -1094,6 +1114,29 @@ const slideoverOpen = computed({
             </TFormField>
           </div>
 
+          <div v-if="record.source && !record.missing" class="project-copy small">
+            <template v-if="copyOfRecord">
+              <TIcon name="database" class="text-secondary" />
+              <span>
+                Also in the Project Database as <a href="#" @click.prevent="openCopy">{{ copyOfRecord.name }}</a>{{ copyOfRecord.originalName ? '' : ', with the next build' }}.
+                Pipelines store its records there.
+              </span>
+              <TButton v-if="canEdit && copyOfRecord.originalName && copyDiffers(record, copyOfRecord)" size="sm" variant="outline" color="neutral" icon="refresh"
+                label="Update it" title="Bring its properties to this model's: changed ones follow, missing ones are added" @click="updateCopy(record!, copyOfRecord!)" />
+              <TButton v-if="canEdit" size="sm" variant="ghost" color="neutral" label="Unlink" title="The copy stays, as an ordinary model" @click="record!.projectModel = null" />
+            </template>
+            <template v-else-if="record.projectModel">
+              <TIcon name="alert-triangle" class="text-warning" />
+              <span>Added to the Project Database as {{ record.projectModel }}, which isn't one of its models now.</span>
+              <TButton v-if="canEdit" size="sm" variant="ghost" color="neutral" label="Unlink" @click="record!.projectModel = null" />
+            </template>
+            <template v-else>
+              <span class="text-secondary">Only in {{ record.source }}: pipelines pass its records on without storing them.</span>
+              <TButton v-if="canEdit" size="sm" variant="outline" color="neutral" icon="database-plus" label="Add to the Project Database"
+                title="A copy of this model in the Project Database, with its own class and table" @click="addCopy" />
+            </template>
+          </div>
+
           <TAlert v-if="record.missing" color="warning" icon="alert-triangle" class="mx-3 mb-0"
             :title="`${record.storedName ?? record.name} isn't in the database any more`"
             description="Check again kept the model, marked missing, so nothing that uses it changes unseen. Nothing reads it now. Change the pages and the API that use it, then remove the model, or Check again once the table is back." />
@@ -1388,4 +1431,5 @@ const slideoverOpen = computed({
   background: var(--tblr-bg-surface);
   border-top: var(--tblr-border-width) solid var(--tblr-border-color);
 }
+.project-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 1rem 0.75rem; }
 </style>

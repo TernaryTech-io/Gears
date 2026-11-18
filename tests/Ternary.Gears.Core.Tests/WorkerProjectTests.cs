@@ -155,7 +155,10 @@ public class WorkerProjectTests
             }
 
             var described = await Work("describe");
-            var types = described.GetProperty("nodeTypes").EnumerateArray().ToList();
+            var all = described.GetProperty("nodeTypes").EnumerateArray().ToList();
+        // The standard nodes (the runtime's own) are in every Worker's catalog; the project's are the rest.
+        Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Runtime");
+        var types = all.Where(t => t.GetProperty("assembly").GetString() != "Ternary.Gears.Runtime").ToList();
             Assert.Equal(["Greet", "SplitNames"], types.Select(t => t.GetProperty("key").GetString()));
             var greet = types[0];
             Assert.Equal(("Greet", "Transform & Map", "Demo.Worker"), (greet.GetProperty("name").GetString(), greet.GetProperty("category").GetString(), greet.GetProperty("assembly").GetString()));

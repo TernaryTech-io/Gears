@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Ternary.Gears.Pipelines;
@@ -19,6 +20,13 @@ public sealed record PipelineIssue(IssueSeverity Severity, string Path, string M
 public sealed record NodeTypeShape(string Key, string Name, IReadOnlyList<string> Outputs)
 {
     public bool HasOutput(string output) => Outputs.Contains(output, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The setting whose values are outputs too (<see cref="OutputsFromAttribute"/>), by its JSON name.</summary>
+    public string? OutputsFrom { get; init; }
+
+    /// <summary>Whether <paramref name="node"/> of this type has <paramref name="output"/>: declared, or one of its <see cref="OutputsFrom"/> setting's values.</summary>
+    public bool HasOutput(NodeDefinition node, string output)
+        => HasOutput(output) || PipelineChecks.SettingOutputs(node, OutputsFrom).Contains(output, StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -30,7 +38,7 @@ public static partial class PipelineChecks
 {
     /// <summary>Against the node types a worker was built with, settings included.</summary>
     public static IReadOnlyList<PipelineIssue> Check(PipelineDefinition pipeline, NodeTypeRegistry types)
-        => Check(pipeline, key => types.Find(key) is { } t ? new NodeTypeShape(t.Key, t.Name, t.Outputs) : null, (node, path, issues) =>
+        => Check(pipeline, key => types.Find(key) is { } t ? new NodeTypeShape(t.Key, t.Name, t.Outputs) { OutputsFrom = t.OutputsFrom } : null, (node, path, issues) =>
         {
             if (types.Find(node.Type) is not { } type)
                 return;
@@ -44,6 +52,20 @@ public static partial class PipelineChecks
     /// </summary>
     public static IReadOnlyList<PipelineIssue> Check(PipelineDefinition pipeline, Func<string, NodeTypeShape?>? find)
         => Check(pipeline, find, null);
+
+    /// <summary>The outputs a node's setting gives (<see cref="OutputsFromAttribute"/>): its text, or the texts in its list.</summary>
+    public static IReadOnlyList<string> SettingOutputs(NodeDefinition node, string? setting)
+    {
+        if (setting is null)
+            return [];
+        var value = node.Settings.FirstOrDefault(s => string.Equals(s.Key, setting, StringComparison.OrdinalIgnoreCase)).Value;
+        return value switch
+        {
+            JsonArray list => [.. list.Select(v => v is JsonValue text && text.TryGetValue<string>(out var s) ? s : null).OfType<string>().Where(s => s.Length > 0)],
+            JsonValue one when one.TryGetValue<string>(out var s) && s.Length > 0 => [s],
+            _ => []
+        };
+    }
 
     /// <summary>Whether a pipeline's (or a node's) name can be a file name and part of a node key: letters, digits, <c>-</c> and <c>_</c>.</summary>
     public static bool IsName(string? name) => name is not null && NamePattern().IsMatch(name);
@@ -92,7 +114,7 @@ public static partial class PipelineChecks
             var from = pipeline.Node(connection.From);
             if (from is null) Error(path, $"It leaves {connection.From}, which isn't a node.");
             if (pipeline.Node(connection.To) is null) Error(path, $"It goes to {connection.To}, which isn't a node.");
-            if (from is not null && find?.Invoke(from.Type) is { } type && !type.HasOutput(connection.Output))
+            if (from is not null && find?.Invoke(from.Type) is { } type && !type.HasOutput(from, connection.Output))
                 issues.Add(new(IssueSeverity.Error, path, $"{type.Name} has no output {connection.Output}.") { Code = "output" });
         }
 

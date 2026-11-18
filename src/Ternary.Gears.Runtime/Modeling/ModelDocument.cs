@@ -307,6 +307,14 @@ public sealed class RecordModel
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Shape { get; set; }
 
+    /// <summary>
+    /// For an External Data Source's model: the Project Database model it was added as (Add to the
+    /// Project Database), with its own class and table. The Data Source node writes the records it
+    /// reads there, as the source records. Null for none (and not written then).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProjectModel { get; set; }
+
     /// <summary>The scalar and array properties.</summary>
     public List<PropertyModel> Properties { get; set; } = [];
 

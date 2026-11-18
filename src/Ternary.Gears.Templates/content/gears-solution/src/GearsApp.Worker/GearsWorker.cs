@@ -55,6 +55,12 @@ public static class GearsWorker
         var definitions = GearsDefinitions.LoadBesideApp();
         builder.Services.AddSingleton(definitions);
         builder.Services.AddSingleton(sp => GearsModels.Of(sp, ModelLibrary.Categories, definitions));
+        // The environment's File Storage: the Project Database's file store, beside the models' category.
+        if (ModelLibrary.Categories.FirstOrDefault() is { } filesCategory)
+        {
+            var filesProvider = ModelLibrary.Settings(builder.Configuration, filesCategory).Provider;
+            builder.Services.AddSingleton<IGearsFiles>(sp => new FileStoreFiles(sp, filesCategory, filesProvider));
+        }
         configure?.Invoke(builder.Services);
         var usable = pipelines.Where(p => !PipelineChecks.Check(p, types).Any(i => i.Severity == IssueSeverity.Error)).ToList();
         builder.Services.AddSingleton(sp => new PipelineRuntime(sp.GetRequiredService<IWorkStore>(), types, usable, sp, sp.GetRequiredService<ILoggerFactory>()));
@@ -105,6 +111,8 @@ public static class GearsWorker
     {
         var self = Assembly.GetEntryAssembly() ?? typeof(GearsWorker).Assembly;
         yield return self;
+        // The standard nodes (Data Source, Conversion, Map…) are the runtime's own.
+        yield return typeof(PipelineRuntime).Assembly;
         var runtime = typeof(PipelineRuntime).Assembly.GetName().Name;
         foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll"))
         {
@@ -155,7 +163,8 @@ public static class GearsWorker
                 ["changesShape"] = t.ChangesShape,
                 ["outputs"] = new JsonArray([.. t.Outputs.Select(o => (JsonNode)o)]),
                 ["settings"] = JsonSerializer.SerializeToNode(t.Settings, Json),
-                ["assembly"] = t.Type.Assembly.GetName().Name
+                ["assembly"] = t.Type.Assembly.GetName().Name,
+                ["outputsFrom"] = t.OutputsFrom
             })]),
             ["pipelines"] = new JsonArray([.. pipelines.Select(p => (JsonNode)new JsonObject
             {

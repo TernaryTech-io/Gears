@@ -24,6 +24,7 @@ import DataSourceLoadCard from './DataSourceLoadCard.vue'
 import DatabaseTablesModal from './DatabaseTablesModal.vue'
 import { toIdentifier } from '../casing'
 import {
+  addToProjectDatabase,
   defaultCsvSettings, defaultSecret, defaultXlsxSettings, draftModel, isSecretName, previewBytes, providerLabels, sourceInterface, sourceLabel,
   textProperty, uniqueName
 } from '../dataSources'
@@ -266,6 +267,13 @@ function start() {
 function cancel() {
   router.replace({ query: { ...route.query, new: undefined } })
 }
+// Declared before the watch below, which runs at once when the page opens on the wizard.
+/** The models (a CSV's one, by the source's name; a workbook's, by sheet) to add to the Project Database too. */
+const copied = ref<string[]>([])
+const copiedOne = computed({ get: () => copied.value.includes(''), set: on => { copied.value = on ? [''] : [] } })
+function toggleCopy(sheet: string, on: boolean) {
+  copied.value = on ? [...copied.value.filter(n => n !== sheet), sheet] : copied.value.filter(n => n !== sheet)
+}
 watch(creating, open => {
   if (!open) return
   step.value = 0
@@ -275,6 +283,7 @@ watch(creating, open => {
   xlsx.value = defaultXlsxSettings()
   name.value = ''
   description.value = ''
+  copied.value = []
   file.value = null
   provider.value = 'MsSql'
   connectionString.value = ''
@@ -460,7 +469,9 @@ async function finish() {
       const taken = [...document.models.map(m => m.name), ...document.datasets.map(d => d.name)]
       document.dataSources.push(source)
       if (!isWorkbook) {
-        document.models.push(draftModel(source, uniqueName(toIdentifier(source.name) || 'Record', taken), textProperty))
+        const model = draftModel(source, uniqueName(toIdentifier(source.name) || 'Record', taken), textProperty)
+        document.models.push(model)
+        if (copied.value.includes('')) addToProjectDatabase(document, model)
         return
       }
       // A model per sheet chosen, in the workbook's order, named after its sheet.
@@ -468,6 +479,7 @@ async function finish() {
         const model = draftModel(source, uniqueName(toIdentifier(sheet.name) || 'Sheet', taken), textProperty, sheet)
         taken.push(model.name)
         document.models.push(model)
+        if (copied.value.includes(sheet.name)) taken.push(addToProjectDatabase(document, model))
       }
     })
     // The file waits in the environment until the data source is saved there.
@@ -762,11 +774,17 @@ async function finish() {
               <div class="form-label mb-1">Sheets</div>
               <p class="small text-secondary mb-2">Each sheet you choose becomes a model, named after it. You can add the others as models later in Models.</p>
               <div class="vstack gap-1">
-                <TCheckbox v-for="sheet in workbook.sheets.filter(s => s.columns.length)" :key="sheet.name" :model-value="chosenSheets.includes(sheet.name)"
-                  :label="sheet.name" class="mb-0"
-                  :description="`${sheet.columns.length} columns, ${sheet.rowCount.toLocaleString()} rows${sheet.table ? ` · the Excel Table ${sheet.table}` : ''}`"
-                  @update:model-value="(on: boolean) => toggleSheet(sheet.name, on)" />
+                <div v-for="sheet in workbook.sheets.filter(s => s.columns.length)" :key="sheet.name" class="d-flex align-items-start gap-3">
+                  <TCheckbox :model-value="chosenSheets.includes(sheet.name)" :label="sheet.name" class="mb-0"
+                    :description="`${sheet.columns.length} columns, ${sheet.rowCount.toLocaleString()} rows${sheet.table ? ` · the Excel Table ${sheet.table}` : ''}`"
+                    @update:model-value="(on: boolean) => toggleSheet(sheet.name, on)" />
+                  <TCheckbox v-if="chosenSheets.includes(sheet.name)" class="ms-auto mb-0" label="Also to the Project Database"
+                    :model-value="copied.includes(sheet.name)" @update:model-value="(on: boolean) => toggleCopy(sheet.name, on)" />
+                </div>
               </div>
+              <p class="small text-secondary mt-2 mb-0">
+                A model also added to the Project Database gets a copy there, with its own class and table: pipelines store its records in it.
+              </p>
               <p v-if="emptySheets.length" class="small text-secondary mt-2 mb-0">Not listed, with nothing on their header row: {{ emptySheets.join(', ') }}.</p>
             </div>
             <div>
@@ -788,6 +806,8 @@ async function finish() {
             <div class="table-responsive border rounded">
               <TTable :rows="previewRows" :columns="previewColumns" row-key="id" class="mb-0" />
             </div>
+            <TSwitch v-model="copiedOne" class="mt-3 mb-0" label="Also add its model to the Project Database"
+              description="A copy of the model in the Project Database, with its own class and table: pipelines store the file's records in it." />
           </div>
         </template>
         <div class="row g-3">

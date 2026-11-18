@@ -99,6 +99,8 @@ public static partial class ExternalDataSources
                 model.Source = null;
                 model.OriginalName = null;
                 model.Interface = null;
+                // Its Project Database copy, by its name after this save (it may have been renamed).
+                model.ProjectModel = ProjectModelOf(document, found)?.Name ?? found.ProjectModel;
                 if (source.Kind != DataSourceKind.Database)
                 {
                     // A database's tables keep their own names and foreign keys; a file has neither.
@@ -179,6 +181,8 @@ public static partial class ExternalDataSources
             var modelSource = document.DataSources.FirstOrDefault(s => s.Name == model.Source);
             if (modelSource is null)
                 issues.Add(new ModelIssue($"{path}.name", $"{model.Name} reads {model.Source}, but there's no such data source."));
+            if (model.ProjectModel is { Length: > 0 } copy && ProjectModelOf(document, model) is null)
+                issues.Add(new ModelIssue($"{path}.projectModel", $"{model.Name} was added to the Project Database as {copy}, which isn't one of its models now."));
             if (!IdentifierRules.IsValidIdentifier(model.Name))
                 issues.Add(new ModelIssue($"{path}.name", $"{model.Name} isn't a valid name."));
             else if (otherNames.Contains(model.Name) || document.Models.Count(o => o.Name == model.Name) > 1)
@@ -280,6 +284,15 @@ public static partial class ExternalDataSources
                 issues.Add(new ModelIssue($"{at}.name", $"{relation.Name}: say which of {model.Name}'s properties holds {relation.Target}'s key."));
         }
     }
+
+    /// <summary>
+    /// The Project Database model a data source's model was added as (<see cref="RecordModel.ProjectModel"/>),
+    /// found by its name when read or now; null when there's none.
+    /// </summary>
+    public static RecordModel? ProjectModelOf(ModelDocument document, RecordModel model)
+        => model.ProjectModel is not { Length: > 0 } name ? null
+            : document.Models.FirstOrDefault(m => m.Source is null && !m.Shape && (m.OriginalName ?? m.Name) == name)
+              ?? document.Models.FirstOrDefault(m => m.Source is null && !m.Shape && m.Name == name);
 
     /// <summary>What saving changes about the data sources, for the review. None of it touches a database, so it's all safe.</summary>
     public static IEnumerable<ModelChange> CompareOptions(IReadOnlyList<DataSourceOptions> before, ModelDocument after)

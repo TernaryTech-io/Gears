@@ -28,8 +28,11 @@ const typeOf = (key: string) => props.nodeTypes.find(t => t.key.toLowerCase() ==
 const laneOf = (node: PipelineNode) => laneIn(props.pipeline, node) // a node outside the stages sits after them
 /** Where a node is drawn: where it was put, or laid out in its lane (see arrange). */
 const positions = computed(() => arrange(props.pipeline, n => outputsOf(n).length))
+/** A node's outputs: its type's, the values of the setting its outputs come from (a model each), and any its connections use. */
 const outputsOf = (node: PipelineNode) => {
-  const declared = typeOf(node.type)?.outputs ?? ['Success', 'Failure']
+  const type = typeOf(node.type)
+  const fromSetting = type?.outputsFrom ? settingValues(node, type.outputsFrom) : []
+  const declared = [...(type?.outputs ?? ['Success', 'Failure']), ...fromSetting]
   const used = props.pipeline.connections.filter(c => c.from === node.id).map(c => c.output)
   return [...declared, ...used.filter(o => !declared.some(d => d.toLowerCase() === o.toLowerCase()))]
 }
@@ -59,6 +62,12 @@ const edges = computed<Edge[]>(() => props.pipeline.connections.map((c, i) => {
     class: ['pipeline-edge', { failure, broken }]
   }
 }))
+
+function settingValues(node: PipelineNode, name: string): string[] {
+  const key = Object.keys(node.settings).find(k => k.toLowerCase() === name.toLowerCase())
+  const value = key === undefined ? undefined : node.settings[key]
+  return Array.isArray(value) ? value.map(String).filter(Boolean) : typeof value === 'string' && value ? [value] : []
+}
 
 // ---- Editing ----
 /** A node moved (dragged, or nudged with the arrow keys): it stays there, in the stage of the lane it's in. */

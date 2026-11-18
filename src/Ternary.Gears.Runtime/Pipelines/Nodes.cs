@@ -69,7 +69,9 @@ public enum SettingPicks
     /// <summary>A file in the environment's File Storage, by name.</summary>
     File,
     /// <summary>An expression, in the pages' <c>{{ }}</c> language, worked out per item.</summary>
-    Expression
+    Expression,
+    /// <summary>Some of the models of the data source another setting names (<see cref="PicksAttribute.Of"/>): a list of names.</summary>
+    SourceModels
 }
 
 /// <summary>
@@ -82,8 +84,23 @@ public sealed class PicksAttribute(SettingPicks picks) : Attribute
     /// <summary>What the setting picks.</summary>
     public SettingPicks Picks { get; } = picks;
 
-    /// <summary>For <see cref="SettingPicks.Property"/>: the setting (its C# name) naming the model or shape.</summary>
+    /// <summary>For <see cref="SettingPicks.Property"/> or <see cref="SettingPicks.SourceModels"/>: the setting (its C# name) naming the model, shape or data source.</summary>
     public string? Of { get; set; }
+
+    /// <summary>For <see cref="SettingPicks.DataSource"/>: the kinds it takes, comma separated (<c>Csv,Xlsx</c>); any when unset.</summary>
+    public string? Kinds { get; set; }
+}
+
+/// <summary>
+/// The node type's outputs include the values of one of its settings (a list of names, or one):
+/// an Extract node gets an output per model it reads. Its declared outputs (Success, Failure and
+/// <see cref="OutputsAttribute"/>) stay.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class OutputsFromAttribute(string setting) : Attribute
+{
+    /// <summary>The setting, by its C# name.</summary>
+    public string Setting { get; } = setting;
 }
 
 /// <summary>Outputs a node type has besides Success and Failure, drawn as handles on its node.</summary>
@@ -209,7 +226,7 @@ public sealed record NodeResult(NodeOutcome Outcome, string Output, string? Mess
 public sealed record NodeTypeDescriptor(
     string Key, string Name, string? Category, string? Description, bool ChangesShape,
     IReadOnlyList<string> Outputs, Type Type, Type SettingsType, IReadOnlyList<NodeSettingField> Settings,
-    NodeGather Gather = NodeGather.Item)
+    NodeGather Gather = NodeGather.Item, string? OutputsFrom = null)
 {
     public bool HasOutput(string output) => Outputs.Contains(output, StringComparer.OrdinalIgnoreCase);
 }
@@ -221,9 +238,10 @@ public sealed record NodeTypeDescriptor(
 /// <param name="Description">What it's for.</param>
 /// <param name="Required">Whether it must be set.</param>
 /// <param name="Picks">What it picks (<see cref="PicksAttribute"/>), camelCase; null for a plain value.</param>
-/// <param name="Of">For a property: the JSON name of the setting naming its model.</param>
+/// <param name="Of">For a property or a data source's models: the JSON name of the setting naming its model or data source.</param>
+/// <param name="Kinds">For a data source: the kinds it takes (<c>Csv,Xlsx</c>); any when null.</param>
 public sealed record NodeSettingField(string Name, string Type, string Label, string? Description, bool Required,
-    string? Picks = null, string? Of = null);
+    string? Picks = null, string? Of = null, string? Kinds = null);
 
 /// <summary>The node types found in assemblies: the canvas's palette, and what workers run.</summary>
 public sealed class NodeTypeRegistry
@@ -263,8 +281,9 @@ public sealed class NodeTypeRegistry
         foreach (var output in type.GetCustomAttribute<OutputsAttribute>()?.Names ?? [])
             if (!outputs.Contains(output, StringComparer.OrdinalIgnoreCase))
                 outputs.Add(output);
+        var outputsFrom = type.GetCustomAttribute<OutputsFromAttribute>()?.Setting is { } setting ? JsonNamingPolicy.CamelCase.ConvertName(setting) : null;
         var descriptor = new NodeTypeDescriptor(key, attribute.Name, attribute.Category, attribute.Description,
-            attribute.ChangesShape, outputs, type, settingsType, FieldsOf(settingsType), gather);
+            attribute.ChangesShape, outputs, type, settingsType, FieldsOf(settingsType), gather, outputsFrom);
         _types[key] = descriptor;
         return descriptor;
     }
@@ -287,7 +306,7 @@ public sealed class NodeTypeRegistry
                 return new NodeSettingField(JsonNamingPolicy.CamelCase.ConvertName(p.Name), TypeName(p.PropertyType),
                     display?.GetName() ?? p.Name, display?.GetDescription(), p.GetCustomAttribute<RequiredAttribute>() is not null,
                     picks is null ? null : JsonNamingPolicy.CamelCase.ConvertName(picks.Picks.ToString()),
-                    picks?.Of is { } of ? JsonNamingPolicy.CamelCase.ConvertName(of) : null);
+                    picks?.Of is { } of ? JsonNamingPolicy.CamelCase.ConvertName(of) : null, picks?.Kinds);
             })];
 
     private static string TypeName(Type type)
