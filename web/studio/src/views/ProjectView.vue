@@ -20,6 +20,7 @@ import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
 import NavigationBuilder from '../components/NavigationBuilder.vue'
 import PageBuilder from '../components/PageBuilder.vue'
+import PipelinesPanel from '../components/PipelinesPanel.vue'
 import PlannedSection from '../components/PlannedSection.vue'
 import ApiEndpointsPanel from '../components/ApiEndpointsPanel.vue'
 import ConvertersPanel from '../components/ConvertersPanel.vue'
@@ -188,6 +189,8 @@ async function destroy() {
       <ApiDocsPanel v-else-if="current.id === 'api-docs'" :key="`api-docs-${id}`" :project-id="id" />
 
       <AppDocsPanel v-else-if="current.id === 'app-docs'" :key="`app-docs-${id}`" />
+
+      <PipelinesPanel v-else-if="current.id === 'pipelines'" :key="`pipelines-${id}`" :project-id="id" :can-edit="isBuilder" />
 
       <PlannedSection v-else-if="current.planned" :section="current" />
 

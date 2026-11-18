@@ -102,6 +102,35 @@ export const sectionGroups: SectionGroup[] = [
     ]
   },
   {
+    id: 'automation', label: 'Automation', icon: 'route-2',
+    sections: [
+      { id: 'pipelines', label: 'Pipelines', icon: 'route-2', workspace: true },
+      {
+        id: 'workflows', label: 'Workflows', icon: 'git-merge',
+        description: 'A trigger runs a few steps at once, for one item, on the Gears server.',
+        planned: [
+          'Triggers: a web hook (with a secret, HMAC or Api Key check), a schedule, a record change',
+          'The same node types and canvas as pipelines',
+          "Run in worker: hand an item to a pipeline's C# node types"
+        ]
+      },
+      {
+        id: 'runs', label: 'Runs', icon: 'player-play',
+        description: 'The runs of the environment selected in the top bar: their progress per node, and the states each item went through.',
+        planned: [
+          'Progress per node and field: Ok, Ignored, Needs Review',
+          "An item's states, node by node, and its lineage",
+          'Rerun from a node; roll back what Gears owns'
+        ]
+      },
+      {
+        id: 'reviews', label: 'Reviews', icon: 'checklist',
+        description: 'Items a gate or a node held for someone to look at.',
+        planned: ['Correct the values, then let the item go on', 'Approve or reject a gate between stages']
+      }
+    ]
+  },
+  {
     id: 'environment', label: 'Environment', icon: 'stack-2',
     sections: [
       { id: 'environments', label: 'Overview', icon: 'stack-2', workspace: true },

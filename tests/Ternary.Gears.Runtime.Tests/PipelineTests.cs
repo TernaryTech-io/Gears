@@ -83,6 +83,31 @@ public class DefinitionTests
     }
 
     [Fact]
+    public void Names_must_suit_files_and_catalog_issues_are_marked()
+    {
+        Assert.True(PipelineChecks.IsName("loans-2026_q4"));
+        Assert.False(PipelineChecks.IsName("two words"));
+        Assert.False(PipelineChecks.IsName("a/b"));
+        Assert.False(PipelineChecks.IsName("-dash-first"));
+        Assert.False(PipelineChecks.IsName(new string('x', 65)));
+
+        var pipeline = new PipelineDefinition
+        {
+            Name = "marked",
+            Nodes = [new() { Id = "a", Type = "ChangeCase" }, new() { Id = "b", Type = "Gone" }, new() { Id = "bad id", Type = "Increment" }],
+            Connections = [new() { From = "a", Output = "Missing", To = "b" }]
+        };
+        var issues = PipelineChecks.Check(pipeline, Types);
+        Assert.Equal("node-type", issues.Single(i => i.Path == "nodes[b]").Code);
+        Assert.Equal("output", issues.Single(i => i.Path == "connections[0]").Code);
+        Assert.Null(issues.Single(i => i.Path == "nodes[bad id]").Code);
+
+        // Without a catalog, the node types and outputs aren't checked; the file still is.
+        var unchecked_ = PipelineChecks.Check(pipeline, (Func<string, NodeTypeShape?>?)null);
+        Assert.Equal(["nodes[bad id]"], unchecked_.Select(i => i.Path));
+    }
+
+    [Fact]
     public void Retries_wait_longer_each_time()
     {
         var retry = new RetryPolicy { DelaySeconds = 10 };

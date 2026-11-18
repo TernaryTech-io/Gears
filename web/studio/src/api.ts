@@ -478,6 +478,38 @@ export interface WorkerInfo {
   kind: EnvironmentSlug; status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean
   hasWorker: boolean; environmentCommit: string | null; pipelines: string[]; unreadable: string[]; workers: EnvironmentWorker[]
 }
+/** A lane of a pipeline, such as Extract & Analyze. */
+export interface PipelineStage { id: string; name: string }
+/** How often a node tries an item again when it throws, and the wait in between (doubling). */
+export interface RetryPolicy { attempts: number; delaySeconds: number; whenQuiet: boolean }
+/** A node type placed on a pipeline's canvas, with its settings. */
+export interface PipelineNode {
+  id: string; type: string; name?: string | null; stage?: string | null; worker: string
+  settings: Record<string, unknown>; retry: RetryPolicy; position?: { x: number; y: number } | null
+}
+/** A node's output connected to another node. */
+export interface PipelineConnection { from: string; output: string; to: string }
+/** A pipeline as it's saved in .gears/pipelines/{name}.json. */
+export interface PipelineDefinition {
+  name: string; description?: string | null; stages: PipelineStage[]; nodes: PipelineNode[]; connections: PipelineConnection[]
+}
+/** A problem with a pipeline and where it is (nodes[read], connections[2]); a `code` marks one that depends on the Worker's node types. */
+export interface PipelineIssue { severity: 'Error' | 'Warning'; path: string; message: string; code?: 'node-type' | 'output' | null }
+export interface PipelineSummary { name: string; description: string | null; nodes: number; connections: number; workers: string[] }
+export interface PipelineSet { commit: string | null; pipelines: PipelineSummary[]; unreadable: { file: string; error: string }[] }
+export interface PipelineState { commit: string | null; pipeline: PipelineDefinition; issues: PipelineIssue[] }
+/** A field of a node type's settings, for the inspector's form. */
+export interface NodeSettingField { name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean }
+/** A node type in the Worker's build: what the canvas's palette shows. */
+export interface NodeTypeInfo {
+  key: string; name: string; category: string | null; description: string | null; gather: 'Item' | 'Batch' | 'Run'; changesShape: boolean
+  outputs: string[]; settings: NodeSettingField[]; assembly: string | null
+}
+/** The node types the project's Worker was built with (`described` false before its first build). */
+export interface NodeCatalogInfo {
+  commit: string | null; described: boolean; since: string | null; builtAt: string | null; nodeTypes: NodeTypeInfo[]
+  pipelines: { name: string; issues: PipelineIssue[] }[]; unreadable: { file: string; error: string }[]
+}
 export interface MigrationStep { category: string; operation: string; succeeded: boolean; changed: boolean; pending: string[] | null; script: string | null }
 export interface PromotionPlan {
   target: EnvironmentSlug
@@ -1041,6 +1073,22 @@ export const api = {
   /** Saves workers' settings in an environment; they apply when its Worker next starts. */
   saveWorkerSettings: (id: string, kind: EnvironmentSlug, workers: WorkerChange[]) =>
     request<WorkerInfo>('PUT', `/projects/${id}/environments/${kind}/worker/settings`, { workers }),
+  /** The node types the Worker was built with: the canvas's palette. */
+  nodes: (id: string, kind?: EnvironmentSlug) => request<NodeCatalogInfo>('GET', `/projects/${id}/nodes` + (kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : '')),
+  /** Builds the Worker at the head of Development and reads its node types again (Builders). */
+  refreshNodes: (id: string) => request<{ run: BuildRun }>('POST', `/projects/${id}/nodes/refresh`),
+  /** The pipelines in .gears/pipelines, at the head of Development or another environment's commit. */
+  pipelines: (id: string, kind?: EnvironmentSlug) => request<PipelineSet>('GET', `/projects/${id}/pipelines` + (kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : '')),
+  pipeline: (id: string, name: string, kind?: EnvironmentSlug) =>
+    request<PipelineState>('GET', `/projects/${id}/pipelines/${encodeURIComponent(name)}` + (kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : '')),
+  /** The checks of a pipeline being drawn, without saving it. */
+  checkPipeline: (id: string, pipeline: PipelineDefinition) => request<PipelineIssue[]>('POST', `/projects/${id}/pipelines/check`, { pipeline }),
+  /** Adds a pipeline (Builders): a commit to Development. */
+  createPipeline: (id: string, pipeline: PipelineDefinition) => request<PipelineState>('POST', `/projects/${id}/pipelines`, { pipeline }),
+  /** Saves a pipeline, renaming it when its name changed (Builders): a commit to Development. */
+  savePipeline: (id: string, name: string, pipeline: PipelineDefinition) =>
+    request<PipelineState>('PUT', `/projects/${id}/pipelines/${encodeURIComponent(name)}`, { pipeline }),
+  deletePipeline: (id: string, name: string) => request<{ commit: string }>('DELETE', `/projects/${id}/pipelines/${encodeURIComponent(name)}`),
 
   // With a Database Data Source's name, these read that database live instead of the Project Database.
   querySchema: (id: string, environment: EnvironmentSlug, dataSource?: string) =>

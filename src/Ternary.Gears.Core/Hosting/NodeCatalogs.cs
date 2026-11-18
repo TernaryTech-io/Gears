@@ -73,6 +73,21 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
             : null;
 
     /// <summary>
+    /// The catalog last described for the project, at any commit: what the canvas offers when the
+    /// current commit hasn't been built (saving a pipeline commits without a build).
+    /// </summary>
+    public NodeCatalog? Latest(GearsProject project)
+        => db.Find<GearsNodeCatalog>(q => q.ToList()).Where(c => c.ProjectId == project.Id).MaxBy(c => c.Described) is { } record
+            ? Parse(record.Commit, record.Described, record.Json)
+            : null;
+
+    /// <summary>What the checks need of a catalog's node types (null for none: the types aren't checked).</summary>
+    public static Func<string, NodeTypeShape?>? Lookup(NodeCatalog? catalog)
+        => catalog is null ? null : key => catalog.NodeTypes.FirstOrDefault(t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase)) is { } t
+            ? new NodeTypeShape(t.Key, t.Name, t.Outputs)
+            : null;
+
+    /// <summary>
     /// Starts a run that builds the head of Development and describes its Worker, so the catalog
     /// is current without starting it.
     /// </summary>

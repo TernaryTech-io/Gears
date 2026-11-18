@@ -22,9 +22,13 @@ public sealed record WorkerDto(EnvironmentSlug Kind, AppStatus Status, string? C
 /// <summary>Workers' settings to save in an environment.</summary>
 public sealed record WorkerSettingsRequest(IReadOnlyList<EnvironmentWorkerChange> Workers);
 
-/// <summary>The node types an environment's commit was built with, if it was described.</summary>
+/// <summary>
+/// The node types an environment's commit was built with, if it was described. On Development a
+/// later commit (a pipeline saved, which needs no build) gets the last described, and
+/// <see cref="BuiltAt"/> says which commit that was.
+/// </summary>
 public sealed record NodeCatalogDto(string? Commit, bool Described, DateTime? Since, IReadOnlyList<NodeTypeInfo> NodeTypes,
-    IReadOnlyList<PipelineCheck> Pipelines, IReadOnlyList<UnreadablePipeline> Unreadable);
+    IReadOnlyList<PipelineCheck> Pipelines, IReadOnlyList<UnreadablePipeline> Unreadable, string? BuiltAt = null);
 
 /// <summary>A run to start: a pipeline, the values its first item starts with, and optionally its node and source record.</summary>
 public sealed record StartRunRequest(string Pipeline, System.Text.Json.Nodes.JsonObject? Values, string? Node, string? SourceType, string? SourceId);
@@ -93,8 +97,11 @@ internal static class WorkerEndpoints
             var access = Access(projects, context, id, ProjectRole.Viewer);
             var kind = HostingEndpoints.Kind(environment ?? "development");
             var commit = environments.Info(access.Project, kind).AppliedCommit;
-            return Results.Ok(commit is not null && catalogs.Get(access.Project, commit) is { } catalog
-                ? new NodeCatalogDto(commit, true, catalog.Described, catalog.NodeTypes, catalog.Pipelines, catalog.Unreadable)
+            var catalog = commit is null ? null : catalogs.Get(access.Project, commit);
+            if (catalog is null && kind.IsDevelopment)
+                catalog = catalogs.Latest(access.Project);
+            return Results.Ok(catalog is not null
+                ? new NodeCatalogDto(commit, true, catalog.Described, catalog.NodeTypes, catalog.Pipelines, catalog.Unreadable, catalog.Commit)
                 : new NodeCatalogDto(commit, false, null, [], [], []));
         });
         nodes.MapPost("/refresh", async (string id, ProjectService projects, NodeCatalogs catalogs, HttpContext context) =>

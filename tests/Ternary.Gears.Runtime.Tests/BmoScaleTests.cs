@@ -46,7 +46,8 @@ public abstract class BmoScaleTests<THost>(THost host) : IClassFixture<THost> wh
                 [
                     new() { Id = "extract", Type = "TsvExtract", Stage = "extract" },
                     new() { Id = "combine", Type = "CombineBySourceId", Stage = "organize" },
-                    new() { Id = "map", Type = "MapToDip", Stage = "transform" },
+                    // Its own worker, started once the dying host has taken some of its items.
+                    new() { Id = "map", Type = "MapToDip", Stage = "transform", Worker = "mapper" },
                     new() { Id = "write", Type = "WriteDip", Stage = "import", Settings = new JsonObject { ["folder"] = folder.FullName } }
                 ],
                 Connections =
@@ -69,24 +70,29 @@ public abstract class BmoScaleTests<THost>(THost host) : IClassFixture<THost> wh
                 WorkState.Of(new JsonObject { ["path"] = f }, "TsvFile"), new SourceRef("TsvFile", Path.GetFileName(f)))), "scale test");
 
             using var stop = new CancellationTokenSource();
-            var workers = Enumerable.Range(0, 2).Select(_ => runtime.Worker(settings)).ToList();
-            var running = workers.Select(w => Task.Run(() => w.RunAsync(stop.Token))).ToList();
+            // Two hosts, each running the default worker (Extract, Combine, Write) now.
+            var running = Enumerable.Range(0, 2).Select(_ => Task.Run(() => runtime.Worker(settings).RunAsync(stop.Token))).ToList();
 
-            // A host claims some items at Map, then dies: it never saves them or renews them.
+            // A host claims some items at Map, then dies: it never saves them or renews them. Map's
+            // own workers start after it, so it always gets some.
             var mapKey = WorkItem.NodeKeyOf(pipeline.Name, "map");
             IReadOnlyList<WorkItem> lost = [];
-            while (lost.Count == 0 && clock.Elapsed < TimeSpan.FromMinutes(30))
+            var limit = TimeSpan.FromMinutes(Math.Max(5, rows / 2000.0));
+            while (lost.Count == 0)
             {
+                Assert.True(clock.Elapsed < limit, $"No items reached Map within {limit}.");
                 var now = DateTime.UtcNow;
                 // Like a worker, it asks again when a claim fails (SQL Server may pick it as a deadlock victim).
                 try { lost = await host.Store.ClaimAsync(new WorkClaim("killed-host", new HashSet<string> { mapKey }, 200, now, now.AddSeconds(3))); }
                 catch (Exception ex) { trace.Enqueue($"{traceClock.ElapsedMilliseconds,7} killed host's claim failed: {ex.Message.Split(Environment.NewLine)[0]}"); }
                 if (lost.Count == 0) await Task.Delay(50);
             }
+            var mapper = new WorkerSettings { Name = "mapper", BatchSize = settings.BatchSize, Concurrency = settings.Concurrency, PollInterval = settings.PollInterval };
+            running.AddRange(Enumerable.Range(0, 2).Select(_ => Task.Run(() => runtime.Worker(mapper).RunAsync(stop.Token))));
             var stages = new Dictionary<string, TimeSpan> { ["extracted and combined"] = clock.Elapsed };
 
             WorkRun? state = null;
-            while (clock.Elapsed < TimeSpan.FromMinutes(60))
+            while (clock.Elapsed < TimeSpan.FromMinutes(Math.Max(10, rows / 500.0)))
             {
                 state = await host.Store.GetRunAsync(run.Id);
                 if (state?.Status == RunStatus.Completed) break;

@@ -79,7 +79,13 @@ public sealed class NodeDefinition
     public JsonObject Settings { get; set; } = [];
 
     public RetryPolicy Retry { get; set; } = new();
+
+    /// <summary>Where the canvas draws it. The engine ignores it.</summary>
+    public NodePosition? Position { get; set; }
 }
+
+/// <summary>A node's place on the canvas.</summary>
+public sealed record NodePosition(double X, double Y);
 
 /// <summary>A node's output connected to another node.</summary>
 public sealed class NodeConnection

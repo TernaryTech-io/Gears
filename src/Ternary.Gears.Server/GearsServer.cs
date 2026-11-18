@@ -94,6 +94,7 @@ public static class GearsServer
         api.MapQueryEndpoints();
         api.MapHostingEndpoints();
         api.MapWorkerEndpoints();
+        api.MapPipelineEndpoints();
         api.MapRuntimeEndpoints();
         api.MapAppBuilderEndpoints();
         api.MapApiBuilderEndpoints();

@@ -881,6 +881,98 @@ the Studio's Runs pages (A5) will read them directly.
 
 **Exit:** a Builder draws, saves and promotes the A2 pipeline without touching JSON.
 
+**Steps** (a review after each):
+1. **Pipelines on the server.** List, read, save (renaming when the name changes) and delete
+   the pipelines in `.gears/pipelines`, each a commit to Development (no build, as pages). Read
+   at another environment's commit. Checked against the node catalog; an unsaved check for the
+   canvas.
+
+   *Built 2026-11-17, awaiting review:* `PipelineService`, `PipelineEndpoints`
+   (`/projects/{id}/pipelines`, `…/{name}`, `…/check`) and `PipelineEndpointTests`.
+   - **What refuses a save:** a pipeline that's broken as a file. That means a name that
+     can't be a file (letters, digits, `-` and `_`, up to 64), no nodes, a duplicate or bad
+     node id, a node with no type, a connection to a node that isn't there, a name already
+     taken, or retry settings out of range.
+   - **What's reported but saved:** node types the catalog doesn't have, and outputs they
+     lack. These issues carry a code (`node-type`, `output`). The catalog may be older than
+     the code, and promotion refuses a pipeline that can't run.
+   - **The catalog without a build:** on Development, `GET /nodes` falls back to the last
+     described catalog (`builtAt` names its commit), since saving a pipeline moves
+     Development past the last build.
+   - **In the Runtime:** `PipelineChecks` checks against a lookup of node types (the
+     catalog's) as well as loaded types. `PipelineChecks.IsName` is the name rule.
+   - **A flaky scale test, fixed:** the BMO scale test could wait half an hour when the live
+     workers took every Map item before the dying host could. Map now has its own worker,
+     started after the dying host has its items, and the waits scale with the row count.
+2. **The canvas.**
+   - The Automation menu group: Pipelines; Workflows, Runs and Reviews as stubs for now.
+   - The pipelines list.
+   - The canvas on Vue Flow:
+     - lanes for the stages;
+     - a palette from the catalog;
+     - nodes with their outputs as handles, and drawing connections;
+     - an inspector from the node type's settings, plus the node's worker, stage and retry;
+     - save, rename and delete;
+     - read-only in other environments.
+
+   *Built 2026-11-17, awaiting review:* `PipelinesPanel.vue` and `components/pipelines/`
+   (`PipelineCanvas`, `PipelineNodeCard`, `PipelineInspector`), on `@vue-flow/core` 1.48.2 with
+   its background and controls.
+   - **Layout:** the stages are lanes of a fixed width. A node sits where it was put
+     (`NodeDefinition.Position`, saved only once it's moved or dropped; the engine ignores it),
+     otherwise next in its lane. Dragging a node into another lane changes its stage.
+   - **Editing:** drag a node type from the palette, or click it to add it to the selected
+     node's lane. Connect an output's handle to a node; Delete removes the selected node or
+     connection. Renaming a node's id moves its connections with it.
+   - **The palette** comes from the catalog. Before the Worker is built, a node is added by its
+     type's key, and its settings are edited as JSON.
+   - **The inspector** shows the catalog's settings as a form (text, number, switch, date,
+     JSON), plus the node's stage, worker and retries. With nothing selected it shows the
+     pipeline's name, description and stages (add, rename, reorder, and remove when empty).
+   - **Problems:** issues from the last read or save mark their nodes and connections. A
+     refused save runs the check to show why.
+   - **Read-only** in other environments and for non-Builders. Narrow screens stack the
+     canvas over the inspector.
+   - **Known:** on phones the top bar crowds when a builder puts Save in it. The Model Builder
+     and Navigation Builder do the same; it isn't new.
+3. **Building it well, and the exit.** Automatic layout, the checks shown as you build,
+   keyboard and dark mode, and the exit test: draw the A2 pipeline, save it, run it, promote
+   it.
+
+   *Built 2026-11-17, awaiting review; the A3 exit passes.*
+   - **Layout:** `arrange` in `components/pipelines/layout.ts`.
+     - Nodes go lane by lane, in the order items reach them, each level with the nodes that
+       feed it where there's room.
+     - Nodes without a position (such as a pipeline pushed from code) are laid out this way.
+     - **Tidy up** lays every node out again.
+     - Positions keep to the canvas's 8-pixel grid, so what's saved is what's drawn.
+   - **Checks while drawing:** on Development, the pipeline is checked half a second after it
+     changes. The problem count opens a list, and each problem selects and shows its node.
+   - **Keys:**
+     - Ctrl+S saves.
+     - Ctrl+Z undoes; Ctrl+Shift+Z or Ctrl+Y redoes. These work outside text fields, keep up to
+       100 snapshots, and reset when another pipeline opens.
+     - Arrow keys move the selected node (Shift for bigger steps).
+     - Escape lets go of the selected node; Delete removes it.
+   - **Stages:** a pipeline with no stages (one pushed from code) gets a **Use the five stages**
+     button.
+   - **Fixed along the way:**
+     - Starting a new pipeline while the list was still loading lost it.
+     - Clicking a node sometimes didn't select it. Vue Flow let go of it when the nodes were
+       drawn again, so selection now follows the click, and the pane or Escape lets go.
+   - **The exit** (a Playwright run against a server of its own):
+     1. The A2 node types are in the working tree, as a push would bring them.
+     2. A Builder draws `greetings` in the Studio: a new pipeline, two node types dropped into
+        Organize and Transform & Map, connected by Name, ids, the worker and the Greeting setting
+        set.
+     3. They tidy up, undo and redo it.
+     4. They add an unknown node type, see the problem appear, and delete it.
+     5. They save with Ctrl+S. The file matches A2's.
+     6. Through the API, the Worker is started and a run greets 3 names (Greeting Ok × 3).
+     7. They promote to Testing through the Promote dialog.
+     8. Testing shows the pipeline read-only.
+     - There were no console errors.
+
 ### A4: Data nodes
 
 - The five stages as lanes, and target shapes in the Model Builder.
