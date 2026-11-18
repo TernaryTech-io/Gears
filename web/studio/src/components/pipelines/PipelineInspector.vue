@@ -5,6 +5,8 @@
 // and its connections. With nothing selected: the pipeline's name, description and stages.
 import { computed, ref, watch } from 'vue'
 import FilterGroupEditor from '../FilterGroupEditor.vue'
+import ConversionGrid, { type PropertyConverters } from './ConversionGrid.vue'
+import MappingGrid, { type MapEntry } from './MappingGrid.vue'
 import { STRIDE } from './layout'
 import { api, type FilterGroup, type NodeSettingField, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type PipelineNode, type QuerySource, type RecordModel } from '../../api'
 
@@ -38,7 +40,7 @@ function applyId() {
 /** A model stored in the Project Database, or a Database Data Source's (not a file's: those are read, not stored). */
 const isStored = (m: RecordModel) => !m.shape && !m.source
 const modelsFor = (f: NodeSettingField) => (props.choices?.models ?? [])
-  .filter(m => m.name && (f.picks === 'model' ? isStored(m) : f.picks === 'shape' ? m.shape : isStored(m) || m.shape))
+  .filter(m => m.name && (f.picks === 'anyModel' ? true : f.picks === 'model' ? isStored(m) : f.picks === 'shape' ? m.shape : isStored(m) || m.shape))
 /** A picker's items; the value it has stays listed (shown as missing) when it's gone, so it isn't lost unseen. */
 function pickItems(f: NodeSettingField) {
   const current = setting(f.name)
@@ -52,7 +54,8 @@ function pickItems(f: NodeSettingField) {
   else if (f.picks === 'file')
     items = (props.choices?.files ?? []).map(name => ({ label: name, value: name, icon: 'file' }))
   else
-    items = modelsFor(f).map(m => ({ label: m.name, value: m.name, icon: m.shape ? 'shape' : 'table', description: m.shape ? 'Shape' : undefined }))
+    items = modelsFor(f).map(m => ({ label: m.name, value: m.name, icon: m.shape ? 'shape' : m.source ? 'plug-connected' : 'table',
+      description: m.shape ? 'Shape' : m.source ? m.source : undefined }))
   if (typeof current === 'string' && current && !items.some(i => i.value === current))
     items.unshift({ label: current, value: current, description: 'Not found', icon: 'alert-triangle' })
   return [{ label: 'None', value: '' }, ...items]
@@ -80,6 +83,17 @@ function pickModel(f: NodeSettingField, name: string, on: boolean) {
   const next = on ? [...picked, name].sort((a, b) => order.indexOf(a) - order.indexOf(b)) : picked
   setSetting(f.name, next.length ? next : undefined)
 }
+// ---- The Conversion and Map grids ----
+const modelNamed = (name: unknown) => (props.choices?.models ?? []).find(m => m.name === name)
+/** The model another setting (this one's `of`) names. */
+const modelOf = (f: NodeSettingField) => f.of ? modelNamed(setting(f.of)) : undefined
+/** For the Map grid: the items' model now, the setting picking any model (From). */
+const sourceModelFor = () => {
+  const from = fields.value.find(x => x.picks === 'anyModel')
+  return from ? modelNamed(setting(from.name)) : undefined
+}
+const listOf = <T,>(f: NodeSettingField) => (Array.isArray(setting(f.name)) ? setting(f.name) : []) as T[]
+
 // ---- Filters: the Query Builder's, one per model another setting picks ----
 /** The setting naming the data source: the one the models setting (this one's `of`) is of. */
 const filtersSource = (f: NodeSettingField) => {
@@ -245,12 +259,21 @@ function moveStage(index: number, by: number) {
       <template v-if="info">
         <p v-if="!fields.length && !extra.length" class="small text-secondary mb-0">{{ info.name }} has no settings.</p>
         <template v-for="f in fields" :key="f.name">
-          <TSwitch v-if="f.type === 'boolean'" :model-value="setting(f.name) === true" :label="f.label" :description="f.description ?? undefined" :disabled="readOnly"
+          <TSwitch v-if="f.type === 'boolean'" :model-value="(setting(f.name) ?? f.default) === true" :label="f.label" :description="f.description ?? undefined" :disabled="readOnly"
             @update:model-value="v => setSetting(f.name, v || undefined)" />
           <TFormField v-else-if="f.picks === 'expression'" :label="f.label" :description="f.description ?? undefined" :required="f.required"
             hint="An expression, worked out for each item: {{ values.total > 0 }}">
             <TTextarea class="font-monospace" :rows="2" autoresize :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly"
               :placeholder="'{{ }}'" @update:model-value="v => setSetting(f.name, v)" />
+          </TFormField>
+          <TFormField v-else-if="f.picks === 'conversions'" :label="f.label" :description="f.description ?? undefined">
+            <ConversionGrid :model="modelOf(f)" :converters="choices?.converters ?? []" :read-only="readOnly"
+              :model-value="listOf<PropertyConverters>(f)" @update:model-value="v => setSetting(f.name, v.length ? v : undefined)" />
+          </TFormField>
+          <TFormField v-else-if="f.picks === 'mappings'" :label="f.label" :description="f.description ?? undefined">
+            <MappingGrid :target="modelOf(f)" :source="sourceModelFor()" :match-by-name="(setting('matchByName') ?? fields.find(x => x.name === 'matchByName')?.default) !== false"
+              :converters="choices?.converters ?? []" :read-only="readOnly"
+              :model-value="listOf<MapEntry>(f)" @update:model-value="v => setSetting(f.name, v.length ? v : undefined)" />
           </TFormField>
           <TFormField v-else-if="f.picks === 'filters'" :label="f.label" :description="f.description ?? undefined">
             <p v-if="!filterModels(f).length" class="small text-secondary mb-0">Pick the tables first.</p>
@@ -289,7 +312,7 @@ function moveStage(index: number, by: number) {
               @update:model-value="v => setSetting(f.name, v || undefined)" />
           </TFormField>
           <TFormField v-else :label="f.label" :description="f.description ?? undefined" :required="f.required" :error="jsonError[f.name]">
-            <TInputNumber v-if="f.type === 'number'" :model-value="typeof setting(f.name) === 'number' ? setting(f.name) as number : null" :disabled="readOnly"
+            <TInputNumber v-if="f.type === 'number'" :model-value="typeof setting(f.name) === 'number' ? setting(f.name) as number : typeof f.default === 'number' ? f.default : null" :disabled="readOnly"
               @update:model-value="v => setSetting(f.name, v ?? undefined)" />
             <TInput v-else-if="f.type === 'date'" type="datetime-local" :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly"
               @update:model-value="v => setSetting(f.name, v)" />

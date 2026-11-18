@@ -73,7 +73,13 @@ public enum SettingPicks
     /// <summary>Some of the models of the data source another setting names (<see cref="PicksAttribute.Of"/>): a list of names.</summary>
     SourceModels,
     /// <summary>A filter (the Query Builder's) for each model another setting picks (<see cref="PicksAttribute.Of"/>), by model.</summary>
-    Filters
+    Filters,
+    /// <summary>Any model: the Project Database's, a data source's, or a shape.</summary>
+    AnyModel,
+    /// <summary>Converters per property of the model another setting names (<see cref="PicksAttribute.Of"/>): the Conversion node's grid.</summary>
+    Conversions,
+    /// <summary>What fills each property of the target another setting names (<see cref="PicksAttribute.Of"/>): the Map node's grid.</summary>
+    Mappings
 }
 
 /// <summary>
@@ -242,8 +248,9 @@ public sealed record NodeTypeDescriptor(
 /// <param name="Picks">What it picks (<see cref="PicksAttribute"/>), camelCase; null for a plain value.</param>
 /// <param name="Of">For a property or a data source's models: the JSON name of the setting naming its model or data source.</param>
 /// <param name="Kinds">For a data source: the kinds it takes (<c>Csv,Xlsx</c>); any when null.</param>
+/// <param name="Default">Its value when it isn't set (the settings class's initial value); null for none.</param>
 public sealed record NodeSettingField(string Name, string Type, string Label, string? Description, bool Required,
-    string? Picks = null, string? Of = null, string? Kinds = null);
+    string? Picks = null, string? Of = null, string? Kinds = null, JsonNode? Default = null);
 
 /// <summary>The node types found in assemblies: the canvas's palette, and what workers run.</summary>
 public sealed class NodeTypeRegistry
@@ -299,7 +306,12 @@ public sealed class NodeTypeRegistry
     }
 
     private static List<NodeSettingField> FieldsOf(Type settingsType)
-        => [.. settingsType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+    {
+        // The settings class's initial values: what an unset setting is.
+        object? initial = null;
+        try { initial = Activator.CreateInstance(settingsType); }
+        catch (MissingMethodException) { }
+        return [.. settingsType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => p.CanWrite)
             .Select(p =>
             {
@@ -308,8 +320,22 @@ public sealed class NodeTypeRegistry
                 return new NodeSettingField(JsonNamingPolicy.CamelCase.ConvertName(p.Name), TypeName(p.PropertyType),
                     display?.GetName() ?? p.Name, display?.GetDescription(), p.GetCustomAttribute<RequiredAttribute>() is not null,
                     picks is null ? null : JsonNamingPolicy.CamelCase.ConvertName(picks.Picks.ToString()),
-                    picks?.Of is { } of ? JsonNamingPolicy.CamelCase.ConvertName(of) : null, picks?.Kinds);
+                    picks?.Of is { } of ? JsonNamingPolicy.CamelCase.ConvertName(of) : null, picks?.Kinds, DefaultOf(p, initial));
             })];
+    }
+
+    /// <summary>A setting's initial value as JSON; null when it has none (null, empty text, an empty list).</summary>
+    private static JsonNode? DefaultOf(PropertyInfo property, object? initial)
+    {
+        var value = initial is null ? null : property.GetValue(initial);
+        return value switch
+        {
+            null => null,
+            string { Length: 0 } => null,
+            System.Collections.ICollection { Count: 0 } => null,
+            _ => JsonSerializer.SerializeToNode(value, property.PropertyType, PipelineJson.Options)
+        };
+    }
 
     private static string TypeName(Type type)
     {

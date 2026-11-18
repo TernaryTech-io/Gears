@@ -41,7 +41,17 @@ public class ExtractTests
             models = new object[]
             {
                 new { name = "CustomerRecord", properties = Properties(false) },
-                new { name = "Customer", source = "Customer List", projectModel = "CustomerRecord", properties = Properties(true) }
+                new { name = "Customer", source = "Customer List", projectModel = "CustomerRecord", properties = Properties(true) },
+                // The target: a statement line as another system wants it.
+                new
+                {
+                    name = "StatementLine", shape = true, properties = new object[]
+                    {
+                        new { name = "Holder", type = "String", maxLength = 10, required = true },
+                        new { name = "Label", type = "String", maxLength = 100, required = true },
+                        new { name = "Balance", type = "Decimal", maxLength = (int?)null, required = false }
+                    }
+                }
             },
             dataSources = new[] { new { name = "Customer List", kind = "Csv", csv = new { separator = ";" }, fileName = "customers.csv" } }
         });
@@ -84,9 +94,21 @@ public class ExtractTests
                 nodes = new object[]
                 {
                     new { id = "read", type = "DataSource", settings = (object)new { source = "Customer List", models = new[] { "Customer" } } },
+                    new
+                    {
+                        id = "map", type = "Map", settings = (object)new
+                        {
+                            from = "Customer", target = "StatementLine",
+                            mappings = new object[]
+                            {
+                                new { target = "Holder", sources = new[] { "Customer" } },
+                                new { target = "Label", template = "{Account}: {Customer}" }
+                            }
+                        }
+                    },
                     new { id = "later", type = "ExternalApi" }
                 },
-                connections = new[] { new { from = "read", output = "Customer", to = "later" } }
+                connections = new[] { new { from = "read", output = "Customer", to = "map" }, new { from = "map", output = "Success", to = "later" } }
             }
         }, Json));
         Assert.Empty(saved.GetProperty("issues").EnumerateArray());
@@ -109,8 +131,11 @@ public class ExtractTests
             .Where(c => c.GetProperty("nodeId").GetString() == node && c.GetProperty("status").GetString() == state).Sum(c => c.GetProperty("count").GetInt32());
         Assert.Equal(1, Count("read", "Done"));
         Assert.Equal(3, Count("later", "Failed")); // every row reached the next node (the API stub fails them)
-        var field = Assert.Single(status.GetProperty("fields").EnumerateArray());
-        Assert.Equal(("Balance", "NeedsReview", 1), (field.GetProperty("field").GetString(), field.GetProperty("status").GetString(), field.GetProperty("count").GetInt32()));
+        int Field(string node, string field, string state) => status.GetProperty("fields").EnumerateArray()
+            .Where(f => f.GetProperty("nodeId").GetString() == node && f.GetProperty("field").GetString() == field && f.GetProperty("status").GetString() == state)
+            .Sum(f => f.GetProperty("count").GetInt32());
+        // Map: the holders' names are longer than StatementLine's 10 characters, so all three need review; labels map; Grace's balance won't read.
+        Assert.Equal((3, 3, 2, 1), (Field("map", "Holder", "NeedsReview"), Field("map", "Label", "Ok"), Field("map", "Balance", "Ok"), Field("map", "Balance", "NeedsReview")));
 
         // Two rows read, stored in CustomerRecord; Grace's balance didn't, so she isn't.
         var rows = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/query/run",

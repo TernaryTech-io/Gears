@@ -506,13 +506,19 @@ export interface PipelineState { commit: string | null; pipeline: PipelineDefini
 export interface NodeSettingField {
   name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
   /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
-  picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | null
+  picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings' | null
   of?: string | null
   /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. */
   kinds?: string | null
+  /** Its value when it isn't set: the settings class's initial value. */
+  default?: unknown
 }
 /** What a pipeline's settings can pick from: the project's models and shapes, its data sources, and Development's files. */
-export interface PipelineChoices { models: RecordModel[]; dataSources: { name: string; kind: DataSourceKind }[]; files: string[] }
+export interface PipelineChoices {
+  models: RecordModel[]; dataSources: { name: string; kind: DataSourceKind }[]; files: string[]
+  /** The project's Converters: what each gives. */
+  converters: { name: string; output: PropertyType }[]
+}
 /** A node type in the Worker's build: what the canvas's palette shows. */
 export interface NodeTypeInfo {
   key: string; name: string; category: string | null; description: string | null; gather: 'Item' | 'Batch' | 'Run'; changesShape: boolean

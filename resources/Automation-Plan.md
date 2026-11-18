@@ -1202,6 +1202,33 @@ beside the developer's own node types. The list isn't complete: more can come la
    - **Conversion:** a grid of the model's properties, with Converters assigned on the node.
    - **Map:** a grid of the target's properties and what fills each, with Converters.
    - **Field results** for every field.
+
+   *Built 2026-11-18, awaiting review:*
+   - **Conversion** (`ConversionNode`):
+     - `Conversions: [{ property, converters[] }]`, kept on the node.
+     - Its grid offers any Converter, since this is where text becomes a number or a date.
+     - **Use the model's** fills it from the properties' Conversions tabs.
+     - A text value is converted in place. One no Converter reads keeps its text and needs review.
+   - **Map** (`MapNode`, which changes the shape):
+     - **Settings:** From, To (a shape or model), Mappings, Trim long text, and Match by name (on
+       by default).
+     - **What fills a property:** source properties (the first with a value wins), a template
+       with `{Property}`, a fixed value, or "doesn't apply" (Ignored). Converters are filtered to
+       the target's type.
+     - **Typing:** values become the target's types, and required fields and max lengths are
+       checked.
+     - **The state:** every target field gets OK, Ignored or Needs review. The state becomes the
+       target's, with the earlier field results replaced.
+     - Expressions come in step 4.
+   - **Setting defaults:** `NodeSettingField.Default` carries a settings class's initial values,
+     so the inspector shows an unset switch or number as its default.
+   - **Tests:**
+     - `TransformNodeTests` (Runtime): conversion, sources in order, template, fixed value,
+       ignore, too long, trimmed, missing required.
+     - `ExtractTests` (Server, a real Worker) now runs Data Source → Map to a shape, and checks
+       Map's field counts.
+   - **Field counts** are recorded at the node that finishes an item, so they show the state's
+     results there. Map replaces Extract's.
 4. **Rules and validation.**
    - **The expression language** in C#: the pages' `{{ }}` language, with cases shared with the
      TypeScript. Map and Rule use it.
