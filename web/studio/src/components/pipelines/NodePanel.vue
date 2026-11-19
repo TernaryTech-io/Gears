@@ -7,7 +7,8 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { NodeCatalogInfo, NodeKind, NodeTypeInfo } from '../../api'
 
-const props = defineProps<{ nodeTypes: NodeTypeInfo[]; catalog: NodeCatalogInfo | null; hasWorker: boolean | null; refreshing: boolean }>()
+/** `serverOnly`: a workflow's list, which has only Gears' own node types (the server runs them). */
+const props = defineProps<{ nodeTypes: NodeTypeInfo[]; catalog: NodeCatalogInfo | null; hasWorker: boolean | null; refreshing: boolean; serverOnly?: boolean }>()
 const emit = defineEmits<{ add: [key: string]; refresh: []; close: [] }>()
 
 type KindInfo = { kind: NodeKind; label: string; description: string; icon: string }
@@ -116,7 +117,8 @@ defineExpose({ reset })
     </div>
 
     <div class="p-3 border-top vstack gap-2">
-      <div class="small text-secondary">
+      <div v-if="serverOnly" class="small text-secondary">Workflows run on the Gears server, with Gears' own node types.</div>
+      <div v-else class="small text-secondary">
         <template v-if="catalog?.described">
           Your own node types are from the Worker's build at <code>{{ (catalog.builtAt ?? catalog.commit ?? '').slice(0, 7) }}</code>.
         </template>
@@ -124,7 +126,7 @@ defineExpose({ reset })
         <template v-else>Your own node types appear once the Worker is built.</template>
         <TButton v-if="hasWorker" size="sm" variant="link" class="p-0 align-baseline" :loading="refreshing" label="Read them again" @click="emit('refresh')" />
       </div>
-      <div class="d-flex gap-1">
+      <div v-if="!serverOnly" class="d-flex gap-1">
         <TInput v-model="customType" size="sm" placeholder="Add by a node type's key" aria-label="Node type key" class="flex-fill" @keydown.enter="addCustom" />
         <TButton size="sm" color="neutral" icon="plus" aria-label="Add the node" :disabled="!customType.trim()" @click="addCustom" />
       </div>

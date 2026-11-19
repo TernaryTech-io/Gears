@@ -17,7 +17,9 @@ import { api, type FilterGroup, type NodeSettingField, type NodeTypeInfo, type P
 const props = withDefaults(defineProps<{
   pipeline: PipelineDefinition; node: PipelineNode | null; nodeTypes: NodeTypeInfo[]; issues: PipelineIssue[]; readOnly: boolean; choices?: PipelineChoices; projectId?: string
   section?: 'all' | 'parameters' | 'settings'; embedded?: boolean
-}>(), { section: 'all', embedded: false })
+  /** Which it is: a pipeline (.gears/pipelines) or a workflow (.gears/workflows). */
+  kind?: 'pipeline' | 'workflow'
+}>(), { section: 'all', embedded: false, kind: 'pipeline' })
 const shows = (part: 'parameters' | 'settings') => props.section === 'all' || props.section === part
 const emit = defineEmits<{ remove: [id: string] }>()
 
@@ -392,11 +394,11 @@ function moveStage(index: number, by: number) {
     <!-- The pipeline -->
     <div v-else class="vstack gap-3 p-3">
       <div>
-        <div class="small text-secondary">Pipeline</div>
+        <div class="small text-secondary">{{ kind === 'workflow' ? 'Workflow' : 'Pipeline' }}</div>
         <h3 class="mb-0 text-truncate">{{ pipeline.name || 'Unnamed' }}</h3>
       </div>
       <TAlert v-for="(issue, i) in pipelineIssues" :key="i" :color="issue.severity === 'Error' ? 'error' : 'warning'" :title="issue.message" class="mb-0" />
-      <TFormField label="Name" description="Its file is .gears/pipelines/{name}.json. Letters, digits, - and _."
+      <TFormField label="Name" :description="`Its file is .gears/${kind}s/{name}.json. Letters, digits, - and _.`"
         :error="pipeline.name && !namePattern.test(pipeline.name) ? 'Letters, digits, - and _ (up to 64), starting with a letter or digit.' : undefined">
         <TInput v-model="pipeline.name" :disabled="readOnly" class="font-monospace" />
       </TFormField>

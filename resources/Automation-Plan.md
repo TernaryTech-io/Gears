@@ -1549,6 +1549,33 @@ second, and the run's trace shows every step.
      - A runs list, with one run's trace.
      - The canvas's sides preview the data: the trigger's input on the left, the last
        step's output on the right.
+
+     *Built 2026-11-19, awaiting review:*
+     - **One panel, two kinds:** `PipelinesPanel` takes `kind="workflow"` for the Workflows
+       page, and uses the same canvas, node modal and Execute step.
+       - The files go through `api.automation('workflows')`.
+       - A new workflow starts at a Manual trigger.
+       - The node list has only Gears' own node types, and says so.
+     - **Run** asks for starting values (JSON) and runs the workflow as drawn. The trace is
+       drawn on the canvas: each step becomes that node's execution, so the counts and the
+       node modal's Input and Output show the run. A bar above the canvas says how it went
+       (Clear removes it).
+     - **Runs** opens a slide-over with the kept runs (status, time, trigger, length, error).
+       Picking one draws it on the canvas.
+     - **In and Out** (the right nav bar, for pipelines too) open panels over the canvas's
+       sides. In is what the first steps sent; Out is what reached the last steps, from the
+       executions or the run shown.
+     - **Fixed on the way:**
+       - Escape closes the node modal when the focus is still on the canvas.
+       - A kept run's times come back as UTC: they read as local time in the runs list.
+     - **Browser check** (no Worker):
+       - The menu folds, and there's no "add by key".
+       - Run completes, with these counts on the nodes: Manual 1, Data Source 1 and 3, Map 3,
+         Validate 2. Ada and Alan are stored for real.
+       - In shows the trigger's item; Out shows the two that Validate let through.
+       - Map's modal shows its three rows in and out, from the run.
+       - The kept run is listed and drawn again, and a new workflow has its Manual trigger.
+       - Dark theme, and no page errors.
 4. **Triggers and core nodes:** Web hook, Record changed and File arrived; HTTP request, Respond,
    Script (Jint), Notify and Email, the user's core node list, and Run in worker / Run pipeline.
 5. The exit test.

@@ -520,6 +520,18 @@ export interface NodeSettingField {
   options?: string[] | null
 }
 /** What a pipeline's settings can pick from: the project's models and shapes, its data sources, and Development's files. */
+/** Where a kind of automation's files are. */
+export type AutomationFolder = 'pipelines' | 'workflows'
+/** One step of a workflow run: what came in (the first items), how each went, what it sent on. */
+export interface WorkflowStepTrace {
+  node: string; type: string; started: string; milliseconds: number; input: StepItem[]; inputTotal: number
+  outcomes: StepResult['outcomes']; items: StepItem[]; total: number
+}
+/** A workflow's run on the Gears server; `trace` only when one run is read. */
+export interface WorkflowRunInfo {
+  id: string; workflow: string; environment: string; trigger: string; status: 'Running' | 'Completed' | 'Failed'; startedBy: string | null
+  started: string; finished: string | null; milliseconds: number | null; error: string | null; trace: WorkflowStepTrace[] | null
+}
 /** An item's state as a step gets and gives it: its values, its shape, and its fields' results. */
 export interface StepState {
   values: Record<string, unknown>; shape?: string | null
@@ -1136,6 +1148,27 @@ export const api = {
   savePipeline: (id: string, name: string, pipeline: PipelineDefinition) =>
     request<PipelineState>('PUT', `/projects/${id}/pipelines/${encodeURIComponent(name)}`, { pipeline }),
   deletePipeline: (id: string, name: string) => request<{ commit: string }>('DELETE', `/projects/${id}/pipelines/${encodeURIComponent(name)}`),
+  /** Pipelines' or workflows' files: the same calls, in .gears/pipelines or .gears/workflows. */
+  automation: (folder: AutomationFolder) => {
+    const key = folder === 'pipelines' ? 'pipeline' : 'workflow'
+    const env = (kind?: EnvironmentSlug) => kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : ''
+    return {
+      list: (id: string, kind?: EnvironmentSlug) => request<PipelineSet>('GET', `/projects/${id}/${folder}${env(kind)}`),
+      get: (id: string, name: string, kind?: EnvironmentSlug) => request<PipelineState>('GET', `/projects/${id}/${folder}/${encodeURIComponent(name)}${env(kind)}`),
+      check: (id: string, definition: PipelineDefinition) => request<PipelineIssue[]>('POST', `/projects/${id}/${folder}/check`, { [key]: definition }),
+      create: (id: string, definition: PipelineDefinition) => request<PipelineState>('POST', `/projects/${id}/${folder}`, { [key]: definition }),
+      save: (id: string, name: string, definition: PipelineDefinition) =>
+        request<PipelineState>('PUT', `/projects/${id}/${folder}/${encodeURIComponent(name)}`, { [key]: definition }),
+      remove: (id: string, name: string) => request<{ commit: string }>('DELETE', `/projects/${id}/${folder}/${encodeURIComponent(name)}`)
+    }
+  },
+  /** Runs a workflow as drawn on Development, by hand (Builders): it writes for real, and returns the run with its trace. */
+  runWorkflow: (id: string, workflow: PipelineDefinition, values?: Record<string, unknown>) =>
+    request<WorkflowRunInfo>('POST', `/projects/${id}/workflows/run`, { workflow, values }),
+  /** A project's workflow runs, newest first, without their traces. */
+  workflowRuns: (id: string, workflow?: string) =>
+    request<WorkflowRunInfo[]>('GET', `/projects/${id}/workflows/runs` + (workflow ? `?workflow=${encodeURIComponent(workflow)}` : '')),
+  workflowRun: (id: string, runId: string) => request<WorkflowRunInfo>('GET', `/projects/${id}/workflows/runs/${encodeURIComponent(runId)}`),
 
   // With a Database Data Source's name, these read that database live instead of the Project Database.
   querySchema: (id: string, environment: EnvironmentSlug, dataSource?: string) =>

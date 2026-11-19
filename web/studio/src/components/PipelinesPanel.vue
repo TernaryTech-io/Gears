@@ -1,8 +1,15 @@
 <script setup lang="ts">
-// Automation › Pipelines: the project's pipelines (.gears/pipelines/{name}.json) on a canvas. The
+// Automation › Pipelines and Workflows (`kind`): the project's pipelines (.gears/pipelines/{name}.json)
+// or workflows (.gears/workflows), one format, on one canvas. A workflow starts at a Manual trigger,
+// has only Gears' own node types, and runs on the Gears server: Run starts it with starting values
+// and draws the run on the canvas, and the runs list shows any kept run the same way. The panels
+// at the canvas's sides preview what came in (the first steps' output) and what went out (the
+// last steps'), from the executions or the run shown.
+//
+// The
 // side panel lists them (and hides); the work area is the canvas, with the right nav bar beside
 // it: the node list (Gears' own node types, and the Worker's once it's built), which folds itself
-// away, and the pipeline's own settings. The Studio's menu folds while it's open. A node opens in
+// away, and its own settings. The Studio's menu folds while it's open. A node opens in
 // the node modal (double-click, or Enter on the selected one), where Execute step runs it on the
 // server over what the steps before it sent: their last executions are kept until another
 // pipeline is opened, and the canvas shows each executed node's counts. Builders draw them on Development, where each save is a commit
@@ -17,7 +24,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useToast, type PanelListItem } from '@ternarytech-io/gears-ui'
 import {
   api, errorText,
-  type NodeCatalogInfo, type PipelineChoices, type StepState, type PipelineDefinition, type PipelineIssue, type PipelineSet
+  type NodeCatalogInfo, type PipelineChoices, type StepState, type PipelineDefinition, type PipelineIssue, type PipelineSet, type WorkflowRunInfo
 } from '../api'
 import { environmentName, session } from '../session'
 import PipelineCanvas from './pipelines/PipelineCanvas.vue'
@@ -25,9 +32,16 @@ import PipelineInspector from './pipelines/PipelineInspector.vue'
 import NodePanel from './pipelines/NodePanel.vue'
 import NodeModal, { type Execution, type StepInput } from './pipelines/NodeModal.vue'
 import type { PipelineNodeData } from './pipelines/PipelineNodeCard.vue'
+import StepItems, { type ShownItem } from './pipelines/StepItems.vue'
 
-const props = defineProps<{ projectId: string; canEdit: boolean }>()
+const props = withDefaults(defineProps<{ projectId: string; canEdit: boolean; kind?: 'pipeline' | 'workflow' }>(), { kind: 'pipeline' })
 const toast = useToast()
+const isWorkflow = computed(() => props.kind === 'workflow')
+const noun = computed(() => props.kind)
+const nouns = computed(() => `${props.kind}s`)
+const icon = computed(() => isWorkflow.value ? 'git-merge' : 'route-2')
+/** Its files' calls: .gears/pipelines or .gears/workflows. */
+const files = computed(() => api.automation(isWorkflow.value ? 'workflows' : 'pipelines'))
 
 const set = ref<PipelineSet | null>(null)
 const catalog = ref<NodeCatalogInfo | null>(null)
@@ -64,15 +78,16 @@ const canvas = ref<InstanceType<typeof PipelineCanvas> | null>(null)
 const isDevelopment = computed(() => session.environment === 'development')
 const readOnly = computed(() => !props.canEdit || !isDevelopment.value)
 const environment = computed(() => environmentName(session.environment))
-const nodeTypes = computed(() => catalog.value?.nodeTypes ?? [])
+// A workflow runs on the server, which has only Gears' own node types.
+const nodeTypes = computed(() => (catalog.value?.nodeTypes ?? []).filter(t => !isWorkflow.value || t.standard))
 const dirty = computed(() => !!pipeline.value && (savedName.value === null || JSON.stringify(pipeline.value) !== JSON.stringify(loaded.value)))
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
 const kind = () => isDevelopment.value ? undefined : session.environment
 
 const items = computed<PanelListItem[]>(() => [
-  ...(pipeline.value && savedName.value === null ? [{ value: '', label: pipeline.value.name || 'New pipeline', icon: 'route-2', trailing: 'new' }] : []),
+  ...(pipeline.value && savedName.value === null ? [{ value: '', label: pipeline.value.name || `New ${noun.value}`, icon: icon.value, trailing: 'new' }] : []),
   ...(set.value?.pipelines ?? []).map(p => ({
-    value: p.name, label: p.name, icon: 'route-2', title: p.description ?? undefined,
+    value: p.name, label: p.name, icon: icon.value, title: p.description ?? undefined,
     trailing: p.name === savedName.value && dirty.value ? 'edited' : `${p.nodes}`,
     invalid: catalog.value?.pipelines.find(c => c.name === p.name)?.issues.some(i => i.severity === 'Error')
   }))
@@ -82,7 +97,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [pipelines, nodes] = await Promise.all([api.pipelines(props.projectId, kind()), api.nodes(props.projectId, kind()).catch(() => null)])
+    const [pipelines, nodes] = await Promise.all([files.value.list(props.projectId, kind()), api.nodes(props.projectId, kind()).catch(() => null)])
     set.value = pipelines
     catalog.value = nodes
     hasWorker.value = await api.projectWorker(props.projectId).then(w => w.hasWorker).catch(() => null)
@@ -93,12 +108,12 @@ async function load() {
     if (keep) await open(keep, true)
     else close()
   } catch (e) {
-    error.value = errorText(e, 'The pipelines couldn\'t be read.')
+    error.value = errorText(e, `The ${nouns.value} couldn't be read.`)
   } finally {
     loading.value = false
   }
 }
-watch(() => [props.projectId, session.environment], load, { immediate: true })
+watch(() => [props.projectId, session.environment, props.kind], load, { immediate: true })
 
 function close() {
   forgetExecutions()
@@ -112,9 +127,9 @@ function close() {
 async function open(name: string, force = false) {
   if (!name) return // the unsaved one, already open
   if (!force && name === chosen.value) return
-  if (!force && dirty.value && !confirm(`Discard the changes to ${pipeline.value?.name || 'the new pipeline'}?`)) return
+  if (!force && dirty.value && !confirm(`Discard the changes to ${pipeline.value?.name || `the new ${noun.value}`}?`)) return
   try {
-    const state = await api.pipeline(props.projectId, name, kind())
+    const state = await files.value.get(props.projectId, name, kind())
     if (name !== chosen.value) forgetExecutions()
     chosen.value = name
     loaded.value = state.pipeline
@@ -128,15 +143,20 @@ async function open(name: string, force = false) {
 }
 
 // A new pipeline is an open canvas: stages are for those that want them (the inspector adds them),
-// and a pipeline's stages can as well be pipelines of their own.
+// and a pipeline's stages can as well be pipelines of their own. A new workflow starts at a Manual trigger.
 function create() {
-  if (dirty.value && !confirm(`Discard the changes to ${pipeline.value?.name || 'the new pipeline'}?`)) return
+  if (dirty.value && !confirm(`Discard the changes to ${pipeline.value?.name || `the new ${noun.value}`}?`)) return
   let n = 1
-  while (set.value?.pipelines.some(p => p.name.toLowerCase() === `pipeline-${n}`)) n++
+  while (set.value?.pipelines.some(p => p.name.toLowerCase() === `${noun.value}-${n}`)) n++
   forgetExecutions()
   chosen.value = ''
   loaded.value = null
-  pipeline.value = { name: `pipeline-${n}`, description: null, stages: [], nodes: [], connections: [] }
+  pipeline.value = {
+    name: `${noun.value}-${n}`, description: null, stages: [], connections: [],
+    nodes: isWorkflow.value
+      ? [{ id: 'start', type: 'ManualTrigger', name: null, stage: null, worker: 'default', settings: {}, retry: { attempts: 3, delaySeconds: 30, whenQuiet: false }, position: { x: 24, y: 64 } }]
+      : []
+  }
   savedName.value = null
   issues.value = []
   selected.value = null
@@ -148,9 +168,9 @@ async function save() {
   error.value = ''
   try {
     const state = savedName.value === null
-      ? await api.createPipeline(props.projectId, pipeline.value)
-      : await api.savePipeline(props.projectId, savedName.value, pipeline.value)
-    set.value = await api.pipelines(props.projectId)
+      ? await files.value.create(props.projectId, pipeline.value)
+      : await files.value.save(props.projectId, savedName.value, pipeline.value)
+    set.value = await files.value.list(props.projectId)
     chosen.value = state.pipeline.name
     loaded.value = state.pipeline
     pipeline.value = copy(state.pipeline)
@@ -162,8 +182,8 @@ async function save() {
       : { title: `Saved ${state.pipeline.name}.`, color: 'success' })
   } catch (e) {
     // A refused save: show why on the canvas.
-    issues.value = await api.checkPipeline(props.projectId, pipeline.value).catch(() => issues.value)
-    error.value = errorText(e, 'The pipeline couldn\'t be saved.')
+    issues.value = await files.value.check(props.projectId, pipeline.value).catch(() => issues.value)
+    error.value = errorText(e, `The ${noun.value} couldn't be saved.`)
   } finally {
     busy.value = false
   }
@@ -184,15 +204,15 @@ function discard() {
 
 async function remove() {
   if (!pipeline.value || savedName.value === null) return discard()
-  if (!confirm(`Delete the pipeline ${savedName.value}? It's removed from Development in a commit; other environments keep theirs until it's promoted.`)) return
+  if (!confirm(`Delete the ${noun.value} ${savedName.value}? It's removed from Development in a commit; other environments keep theirs until it's promoted.`)) return
   busy.value = true
   try {
-    await api.deletePipeline(props.projectId, savedName.value)
+    await files.value.remove(props.projectId, savedName.value)
     toast.add({ title: `Deleted ${savedName.value}.`, color: 'success' })
     chosen.value = null
     await load()
   } catch (e) {
-    error.value = errorText(e, 'The pipeline couldn\'t be deleted.')
+    error.value = errorText(e, `The ${noun.value} couldn't be deleted.`)
   } finally {
     busy.value = false
   }
@@ -213,7 +233,7 @@ async function refreshCatalog() {
       return
     }
     catalog.value = await api.nodes(props.projectId, kind())
-    if (pipeline.value) issues.value = await api.checkPipeline(props.projectId, pipeline.value)
+    if (pipeline.value) issues.value = await files.value.check(props.projectId, pipeline.value)
     toast.add({ title: 'Read the node types again.', color: 'success' })
   } catch (e) {
     error.value = errorText(e, "The node types couldn't be read.")
@@ -261,7 +281,7 @@ function checkSoon() {
     const drawn = pipeline.value
     if (!drawn) return
     try {
-      const found = await api.checkPipeline(props.projectId, drawn)
+      const found = await files.value.check(props.projectId, drawn)
       if (run === checkRun && drawn === pipeline.value) issues.value = found
     } catch { /* the next change checks again */ }
   }, 500)
@@ -295,7 +315,7 @@ function goTo(issue: PipelineIssue) {
 }
 const where = (issue: PipelineIssue) => {
   const c = connectionOf(issue)
-  return nodeOf(issue) ?? (c ? `${c.from} → ${c.to}` : 'Pipeline')
+  return nodeOf(issue) ?? (c ? `${c.from} → ${c.to}` : isWorkflow.value ? 'Workflow' : 'Pipeline')
 }
 
 // ---- Keys ----
@@ -308,7 +328,8 @@ function onKey(event: KeyboardEvent) {
     event.preventDefault()
     if (!readOnly.value && dirty.value && !busy.value) save()
   } else if (modalOpen.value) {
-    // The node modal has the keys.
+    // The node modal has the keys; Escape closes it even when the focus is still on the canvas.
+    if (key === 'escape' && !(event.target instanceof Element && event.target.closest('.modal'))) modalOpen.value = false
   } else if (key === 'enter' && !mod && !typing(event.target) && selected.value) {
     event.preventDefault()
     openNode(selected.value)
@@ -390,6 +411,7 @@ function forgetExecutions() {
   executions.value = {}
   samples.value = {}
   modalOpen.value = false
+  shownRun.value = null
 }
 const parentsOf = (id: string) => pipeline.value?.connections.filter(c => c.to === id) ?? []
 const nodeLabel = (id: string) => {
@@ -433,6 +455,7 @@ async function execute(id: string, depth = 0) {
     if (inputs === null) return // one before it couldn't be executed
   }
   running.value = id
+  shownRun.value = null
   try {
     const result = await api.executeStep(props.projectId, pipeline.value, id, inputs)
     const node = pipeline.value.nodes.find(n => n.id === id)
@@ -459,6 +482,92 @@ const ran = computed(() => {
   }
   return result
 })
+// ---- Workflows: Run, and the runs kept ----
+/** The run drawn on the canvas, if one is (rather than Execute step's executions). */
+const shownRun = ref<WorkflowRunInfo | null>(null)
+const runOpen = ref(false)
+const runValues = ref('')
+const runError = computed(() => {
+  if (!runValues.value.trim()) return undefined
+  try {
+    const parsed = JSON.parse(runValues.value)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? undefined : 'Write an object of values.'
+  } catch (e) {
+    return e instanceof Error ? e.message : 'It isn\'t JSON.'
+  }
+})
+const runBusy = ref(false)
+async function runWorkflow() {
+  if (!pipeline.value || runError.value) return
+  runBusy.value = true
+  try {
+    const values = runValues.value.trim() ? JSON.parse(runValues.value) : undefined
+    const run = await api.runWorkflow(props.projectId, pipeline.value, values)
+    runOpen.value = false
+    show(run)
+    toast.add(run.status === 'Completed'
+      ? { title: `Ran ${pipeline.value.name} in ${run.milliseconds ?? 0} ms.`, color: 'success' }
+      : { title: `${pipeline.value.name} failed.`, description: run.error ?? undefined, color: 'error' })
+    if (runsOpen.value) loadRuns()
+  } catch (e) {
+    toast.add({ title: 'It couldn\'t be run.', description: errorText(e, 'Run failed.'), color: 'error' })
+  } finally {
+    runBusy.value = false
+  }
+}
+/** Draws a run on the canvas: each step's trace as that node's execution. */
+function show(run: WorkflowRunInfo) {
+  const next: Record<string, Execution> = {}
+  for (const step of run.trace ?? []) {
+    const node = pipeline.value?.nodes.find(n => n.id === step.node)
+    next[step.node] = {
+      result: { outcomes: step.outcomes, items: step.items, total: step.total, writes: [], log: [], milliseconds: step.milliseconds },
+      settings: JSON.stringify(node?.settings ?? {}), at: Date.parse(step.started)
+    }
+  }
+  executions.value = next
+  shownRun.value = run
+}
+const runsOpen = ref(false)
+const runs = ref<WorkflowRunInfo[]>([])
+const runsLoading = ref(false)
+async function loadRuns() {
+  if (!savedName.value) { runs.value = []; return }
+  runsLoading.value = true
+  try {
+    runs.value = await api.workflowRuns(props.projectId, savedName.value)
+  } catch (e) {
+    toast.add({ title: 'The runs couldn\'t be read.', description: errorText(e, ''), color: 'error' })
+  } finally {
+    runsLoading.value = false
+  }
+}
+function openRuns() {
+  runsOpen.value = true
+  loadRuns()
+}
+async function showRun(id: string) {
+  try {
+    show(await api.workflowRun(props.projectId, id))
+    runsOpen.value = false
+  } catch (e) {
+    toast.add({ title: 'The run couldn\'t be read.', description: errorText(e, ''), color: 'error' })
+  }
+}
+const time = (iso: string | null) => iso ? new Date(iso).toLocaleString() : ''
+const statusColor = (status: string) => status === 'Completed' ? 'success' : status === 'Failed' ? 'error' : 'info'
+
+// ---- The sides: what came in (the first steps' output) and what went out (the last steps') ----
+const sideIn = ref(false)
+const sideOut = ref(false)
+const executedIds = computed(() => Object.keys(executions.value))
+const firstSteps = computed(() => pipeline.value?.nodes.filter(n => !pipeline.value!.connections.some(c => c.to === n.id)) ?? [])
+const lastSteps = computed(() => pipeline.value?.nodes.filter(n => !pipeline.value!.connections.some(c => c.from === n.id)) ?? [])
+const sideItems = (nodes: { id: string }[]): ShownItem[] => nodes.flatMap(n => (executions.value[n.id]?.result.items ?? [])
+  .map(i => ({ output: `${nodeLabel(n.id)}${i.output ? ` · ${i.output}` : ''}`, state: i.state })))
+const cameIn = computed(() => sideItems(firstSteps.value))
+const wentOut = computed(() => sideItems(lastSteps.value))
+
 function removeFromModal(id: string) {
   modalOpen.value = false
   canvas.value?.removeNode(id)
@@ -481,28 +590,30 @@ const problemLabel = computed(() => [
     </template>
   </Teleport>
 
-  <TSectionLayout title="Pipelines">
+  <TSectionLayout :title="isWorkflow ? 'Workflows' : 'Pipelines'">
     <template #panel-actions>
-      <TTooltip v-if="canEdit && isDevelopment" text="New pipeline">
-        <TButton icon="plus" size="sm" color="neutral" variant="ghost" aria-label="New pipeline" @click="create" />
+      <TTooltip v-if="canEdit && isDevelopment" :text="`New ${noun}`">
+        <TButton icon="plus" size="sm" color="neutral" variant="ghost" :aria-label="`New ${noun}`" @click="create" />
       </TTooltip>
     </template>
     <template #panel>
-      <TPanelList :model-value="chosen ?? undefined" :items="items" :empty="loading ? 'Loading…' : 'No pipelines yet.'" @update:model-value="v => open(v as string)" />
+      <TPanelList :model-value="chosen ?? undefined" :items="items" :empty="loading ? 'Loading…' : `No ${nouns} yet.`" @update:model-value="v => open(v as string)" />
       <div v-if="set?.unreadable.length" class="p-3 vstack gap-2">
-        <TAlert v-for="u in set.unreadable" :key="u.file" color="error" :title="`${u.file} isn't a pipeline.`" :description="u.error" class="mb-0" />
+        <TAlert v-for="u in set.unreadable" :key="u.file" color="error" :title="`${u.file} isn't a ${noun}.`" :description="u.error" class="mb-0" />
       </div>
     </template>
 
     <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0 flex-shrink-0" @close="error = ''" />
     <TAlert v-if="!isDevelopment && set" color="info" class="mb-0 flex-shrink-0" icon="eye"
-      :title="`The pipelines of ${environment}, at its commit.`"
+      :title="`The ${nouns} of ${environment}, at its commit.`"
       description="They're read-only here: draw them on Development, then promote them with the project's files." />
 
     <TCard v-if="!pipeline && !loading" class="mb-0">
-      <TEmpty icon="route-2" title="No pipelines yet"
-        description="A pipeline moves records in bulk, stage by stage: extract them, organize, transform and map, correct and validate, then import them to their target. Its nodes run in the project's Worker.">
-        <TButton v-if="canEdit && isDevelopment" icon="plus" label="New pipeline" @click="create" />
+      <TEmpty :icon="icon" :title="`No ${nouns} yet`"
+        :description="isWorkflow
+          ? 'A workflow runs a few steps at once, for one item, on the Gears server: started by hand, and soon by a web hook, a schedule or a record changing.'
+          : 'A pipeline moves records in bulk, stage by stage: extract them, organize, transform and map, correct and validate, then import them to their target. Its nodes run in the project\'s Worker.'">
+        <TButton v-if="canEdit && isDevelopment" icon="plus" :label="`New ${noun}`" @click="create" />
       </TEmpty>
     </TCard>
 
@@ -518,6 +629,10 @@ const problemLabel = computed(() => [
           :trailing-icon="showProblems ? 'chevron-up' : 'chevron-down'" :aria-expanded="showProblems" :label="problemLabel"
           @click="showProblems = !showProblems" />
         <TBadge v-if="readOnly" color="neutral" icon="lock" label="Read-only" />
+        <template v-if="isWorkflow">
+          <TButton size="sm" variant="ghost" color="neutral" icon="history" label="Runs" :disabled="savedName === null" @click="openRuns" />
+          <TButton v-if="!readOnly" size="sm" icon="player-play" label="Run" :disabled="!pipeline.nodes.length" @click="runOpen = true" />
+        </template>
         <template v-if="!readOnly">
           <TTooltip text="Undo (Ctrl+Z)">
             <TButton size="sm" variant="ghost" color="neutral" icon="corner-up-left" aria-label="Undo" :disabled="!undoStack.length && !dirty" @click="undo" />
@@ -549,17 +664,37 @@ const problemLabel = computed(() => [
         </button>
       </div>
 
+      <!-- The run on the canvas -->
+      <div v-if="shownRun" class="pipeline-run-bar border-bottom">
+        <TBadge :color="statusColor(shownRun.status)" variant="soft" :label="shownRun.status" />
+        <span class="small text-truncate">
+          The run of {{ time(shownRun.started) }}<template v-if="shownRun.milliseconds !== null"> · {{ shownRun.milliseconds }} ms</template>
+          <template v-if="shownRun.error"> · {{ shownRun.error }}</template>
+        </span>
+        <TButton class="ms-auto" size="sm" variant="ghost" color="neutral" icon="x" label="Clear" @click="executions = {}; shownRun = null" />
+      </div>
+
       <div class="pipeline-work">
         <div class="pipeline-stage">
+          <!-- What came in: the first steps' output -->
+          <aside v-show="sideIn" class="pipeline-side pipeline-side-in" aria-label="Data in">
+            <div class="pipeline-side-heading">In <TButton class="ms-auto" size="sm" variant="ghost" color="neutral" icon="x" aria-label="Close" @click="sideIn = false" /></div>
+            <StepItems :items="cameIn" :empty="executedIds.length ? 'The first steps sent nothing.' : 'Execute a step, or run it, to see what comes in.'" />
+          </aside>
+          <!-- What went out: the last steps' output -->
+          <aside v-show="sideOut" class="pipeline-side pipeline-side-out" aria-label="Data out">
+            <div class="pipeline-side-heading">Out <TButton class="ms-auto" size="sm" variant="ghost" color="neutral" icon="x" aria-label="Close" @click="sideOut = false" /></div>
+            <StepItems :items="wentOut" :empty="executedIds.length ? 'Nothing reached the last steps.' : 'Execute the last steps, or run it, to see what goes out.'" />
+          </aside>
           <PipelineCanvas ref="canvas" :key="`${savedName ?? 'new'}`" v-model:selected="selected" :pipeline="pipeline" :node-types="nodeTypes" :issues="issues" :read-only="readOnly"
             :ran="ran" @open-nodes="openNodes" @open-node="openNode" />
           <!-- The node list: over the canvas's right edge, folding itself away -->
           <aside v-if="!readOnly" v-show="nodesOpen" class="pipeline-nodes" aria-label="Node types" @mouseenter="holdOpen" @mouseleave="foldSoon">
-            <NodePanel ref="nodePanel" :node-types="nodeTypes" :catalog="catalog" :has-worker="hasWorker" :refreshing="refreshing"
+            <NodePanel ref="nodePanel" :node-types="nodeTypes" :catalog="catalog" :has-worker="hasWorker" :refreshing="refreshing" :server-only="isWorkflow"
               @add="addNode" @refresh="refreshCatalog" @close="nodesOpen = false" />
           </aside>
         </div>
-        <PipelineInspector v-show="inspectorOpen" :pipeline="pipeline" :node="null" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" />
+        <PipelineInspector v-show="inspectorOpen" :kind="props.kind" :pipeline="pipeline" :node="null" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" />
         <!-- The right nav bar -->
         <nav class="pipeline-rail" aria-label="Canvas panels">
           <TTooltip v-if="!readOnly" text="Nodes (N)" placement="start">
@@ -569,8 +704,14 @@ const problemLabel = computed(() => [
             <TButton size="sm" variant="ghost" :color="nodesPinned ? 'primary' : 'neutral'" :icon="nodesPinned ? 'pinned' : 'pin'" :aria-label="nodesPinned ? 'Unpin the node list' : 'Pin the node list'" :aria-pressed="nodesPinned"
               @click="nodesPinned = !nodesPinned" />
           </TTooltip>
-          <TTooltip :text="inspectorOpen ? 'Hide the pipeline\'s settings' : 'The pipeline\'s settings: name, description, stages'" placement="start">
-            <TButton size="sm" :variant="inspectorOpen ? 'soft' : 'ghost'" :color="inspectorOpen ? 'primary' : 'neutral'" icon="adjustments-horizontal" aria-label="Pipeline settings" :aria-pressed="inspectorOpen"
+          <TTooltip :text="sideIn ? 'Hide what came in' : 'What came in: the first steps\' output'" placement="start">
+            <TButton size="sm" :variant="sideIn ? 'soft' : 'ghost'" :color="sideIn ? 'primary' : 'neutral'" icon="login-2" aria-label="Data in" :aria-pressed="sideIn" @click="sideIn = !sideIn" />
+          </TTooltip>
+          <TTooltip :text="sideOut ? 'Hide what went out' : 'What went out: the last steps\' output'" placement="start">
+            <TButton size="sm" :variant="sideOut ? 'soft' : 'ghost'" :color="sideOut ? 'primary' : 'neutral'" icon="logout-2" aria-label="Data out" :aria-pressed="sideOut" @click="sideOut = !sideOut" />
+          </TTooltip>
+          <TTooltip :text="inspectorOpen ? `Hide the ${noun}'s settings` : `The ${noun}'s settings: name, description, stages`" placement="start">
+            <TButton size="sm" :variant="inspectorOpen ? 'soft' : 'ghost'" :color="inspectorOpen ? 'primary' : 'neutral'" icon="adjustments-horizontal" :aria-label="`${isWorkflow ? 'Workflow' : 'Pipeline'} settings`" :aria-pressed="inspectorOpen"
               @click="inspectorOpen = !inspectorOpen" />
           </TTooltip>
         </nav>
@@ -579,6 +720,33 @@ const problemLabel = computed(() => [
         :choices="choices" :project-id="projectId" :executions="executions" :running="running" :input="modalInput"
         :sample="modalNode ? samples[modalNode] ?? '' : ''" @update:sample="v => modalNode && (samples[modalNode] = v)"
         @execute="id => execute(id)" @remove="removeFromModal" />
+
+      <!-- Run: the values it starts with -->
+      <TModal v-model:open="runOpen" :title="`Run ${pipeline.name}`" description="On Development, as it's drawn now. It writes for real.">
+        <TFormField label="Starting values (JSON)" :error="runError" hint="What the trigger sends on: an object of values.">
+          <TTextarea v-model="runValues" class="font-monospace" :rows="6" placeholder='{ "Amount": 120 }' />
+        </TFormField>
+        <template #footer="{ close }">
+          <TButton color="neutral" label="Cancel" @click="close" />
+          <TButton icon="player-play" label="Run" :loading="runBusy" :disabled="!!runError" @click="runWorkflow" />
+        </template>
+      </TModal>
+
+      <!-- The runs kept -->
+      <TSlideover v-model:open="runsOpen" :title="`Runs of ${savedName ?? ''}`">
+        <div v-if="runsLoading" class="text-secondary small p-2">Loading…</div>
+        <p v-else-if="!runs.length" class="text-secondary small mb-0">No runs yet. Run it, and each run is kept here with its trace.</p>
+        <div v-else class="list-group list-group-flush">
+          <button v-for="r in runs" :key="r.id" type="button" class="list-group-item list-group-item-action d-flex align-items-center gap-2" @click="showRun(r.id)">
+            <TBadge :color="statusColor(r.status)" variant="soft" :label="r.status" />
+            <span class="flex-fill text-truncate small">
+              {{ time(r.started) }} · {{ r.trigger }}<template v-if="r.milliseconds !== null"> · {{ r.milliseconds }} ms</template>
+              <span v-if="r.error" class="d-block text-danger text-truncate">{{ r.error }}</span>
+            </span>
+            <TIcon name="chevron-right" class="text-secondary" />
+          </button>
+        </div>
+      </TSlideover>
     </TCard>
   </TSectionLayout>
 </template>
@@ -588,6 +756,13 @@ const problemLabel = computed(() => [
 .pipeline-stage { position: relative; display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .pipeline-nodes { position: absolute; top: 0; right: 0; bottom: 0; z-index: 10; width: 320px; max-width: 100%; background: var(--tblr-bg-surface);
   border-inline-start: 1px solid var(--tblr-border-color); box-shadow: -8px 0 24px rgba(0, 0, 0, 0.08); }
+.pipeline-side { position: absolute; top: 0; bottom: 0; z-index: 8; width: 320px; max-width: 100%; display: flex; flex-direction: column;
+  background: var(--tblr-bg-surface); box-shadow: 0 0 24px rgba(0, 0, 0, 0.08); }
+.pipeline-side-in { left: 0; border-inline-end: 1px solid var(--tblr-border-color); }
+.pipeline-side-out { right: 0; border-inline-start: 1px solid var(--tblr-border-color); }
+.pipeline-side-heading { display: flex; align-items: center; padding: 0.375rem 0.5rem 0.375rem 0.75rem; border-bottom: 1px solid var(--tblr-border-color);
+  font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tblr-secondary); }
+.pipeline-run-bar { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 1rem; flex-shrink: 0; background: var(--tblr-bg-surface-secondary, transparent); }
 .pipeline-rail { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; width: 44px; flex: 0 0 44px; padding: 0.5rem 0;
   border-inline-start: 1px solid var(--tblr-border-color); background: var(--tblr-bg-surface); }
 .pipeline-problems { max-height: 9.5rem; overflow-y: auto; padding: 0.25rem 0; flex-shrink: 0; }

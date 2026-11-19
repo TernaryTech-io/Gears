@@ -191,6 +191,7 @@ async function destroy() {
       <AppDocsPanel v-else-if="current.id === 'app-docs'" :key="`app-docs-${id}`" />
 
       <PipelinesPanel v-else-if="current.id === 'pipelines'" :key="`pipelines-${id}`" :project-id="id" :can-edit="isBuilder" />
+      <PipelinesPanel v-else-if="current.id === 'workflows'" :key="`workflows-${id}`" kind="workflow" :project-id="id" :can-edit="isBuilder" />
 
       <PlannedSection v-else-if="current.planned" :section="current" />
 

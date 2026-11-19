@@ -104,6 +104,8 @@ public class WorkflowTests
         var runs = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/workflows/runs?workflow=import-customers"));
         var kept = Assert.Single(runs.EnumerateArray());
         Assert.Equal(JsonValueKind.Null, kept.GetProperty("trace").ValueKind);
+        // Times are UTC, and say so: the Studio shows them in the reader's time zone.
+        Assert.EndsWith("Z", kept.GetProperty("started").GetString());
         var again = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/workflows/runs/{kept.GetProperty("id").GetString()}"));
         Assert.Equal(4, again.GetProperty("trace").GetArrayLength());
 

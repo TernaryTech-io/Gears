@@ -202,7 +202,10 @@ public sealed class WorkflowRunner(NodeHost host, IDataSourceProvider<IGearsReco
             db.Delete(old);
     }
 
+    // The database gives times back without their kind: they're UTC, and say so (with a Z) to the Studio.
+    private static DateTime Utc(DateTime time) => time.Kind == DateTimeKind.Utc ? time : DateTime.SpecifyKind(time, DateTimeKind.Utc);
+
     private static WorkflowRunInfo Info(GearsWorkflowRun r, IReadOnlyList<WorkflowStepTrace>? trace)
-        => new(r.Id.ToString(), r.Workflow, r.Environment, r.Trigger, r.Status, r.StartedBy, r.Started, r.Finished,
+        => new(r.Id.ToString(), r.Workflow, r.Environment, r.Trigger, r.Status, r.StartedBy, Utc(r.Started), r.Finished is { } f ? Utc(f) : null,
             r.Finished is { } finished ? (long)(finished - r.Started).TotalMilliseconds : null, r.Error, trace);
 }
