@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Ternary.Gears.Pipelines;
 
-namespace Ternary.Gears.Runtime.Tests;
+namespace Ternary.Gears.Pipelines.Tests;
 
 public sealed class SqliteWorkStoreTests(SqliteWorkStoreHost host) : WorkStoreTests<SqliteWorkStoreHost>(host);
 

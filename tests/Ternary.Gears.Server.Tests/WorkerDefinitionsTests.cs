@@ -14,7 +14,7 @@ namespace Ternary.Gears.Server.Tests;
 /// build (beside it in gears/), a node type reaches the project's models by name (inserting and
 /// finding a record through the model's data source) and tells a shape from a model, and the
 /// catalog says which settings pick something. Real builds and processes; needs a package feed
-/// with this Ternary.Gears.Runtime (build/pack-local.ps1, or GEARS_PACKAGE_FEED). A few minutes.
+/// with this Ternary.Gears.Core (build/pack-local.ps1, or GEARS_PACKAGE_FEED). A few minutes.
 /// </summary>
 [Trait("Category", "Integration")]
 public class WorkerDefinitionsTests
@@ -22,8 +22,8 @@ public class WorkerDefinitionsTests
     [Fact]
     public async Task A_workers_node_types_reach_the_projects_models_shapes_and_converters()
     {
-        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Runtime.*.nupkg").Any(),
-            "No Ternary.Gears.Runtime in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
+        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Core.*.nupkg").Any(),
+            "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
         var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Ledger", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;

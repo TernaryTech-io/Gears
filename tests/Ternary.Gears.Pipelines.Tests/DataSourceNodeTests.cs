@@ -11,7 +11,7 @@ using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Pipelines.Standard;
 
-namespace Ternary.Gears.Runtime.Tests;
+namespace Ternary.Gears.Pipelines.Tests;
 
 /// <summary>The states that reached a node, by the output they came by.</summary>
 public sealed class KeptStates

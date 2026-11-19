@@ -9,7 +9,7 @@ using Ternary.Data.PgSql;
 using Ternary.Data.SqlLite;
 using Ternary.Gears.Pipelines;
 
-namespace Ternary.Gears.Runtime.Tests;
+namespace Ternary.Gears.Pipelines.Tests;
 
 // What an app's GearsWork.cs declares: the work records on their own interface, and a data
 // source and provider for the app's provider (here, the three the tests run on).

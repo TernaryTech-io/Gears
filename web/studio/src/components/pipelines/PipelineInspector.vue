@@ -5,6 +5,7 @@
 // and its connections. With nothing selected: the pipeline's name, description and stages.
 import { computed, ref, watch } from 'vue'
 import FilterGroupEditor from '../FilterGroupEditor.vue'
+import { ExpressionError, hasExpression, read as readExpression } from '../pages/expressions'
 import ConversionGrid, { type PropertyConverters } from './ConversionGrid.vue'
 import MappingGrid, { type MapEntry } from './MappingGrid.vue'
 import { STRIDE } from './layout'
@@ -83,6 +84,21 @@ function pickModel(f: NodeSettingField, name: string, on: boolean) {
   const next = on ? [...picked, name].sort((a, b) => order.indexOf(a) - order.indexOf(b)) : picked
   setSetting(f.name, next.length ? next : undefined)
 }
+// ---- Expressions and choices ----
+/** Why an expression setting doesn't read (the Studio's reader, the same language as the Worker's); undefined when it does. */
+function expressionProblem(text: unknown): string | undefined {
+  if (typeof text !== 'string' || !text.trim()) return undefined
+  if (!hasExpression(text)) return 'Put the expression in {{ }}: {{ Amount > 0 }}.'
+  try {
+    readExpression(text)
+    return undefined
+  } catch (e) {
+    return e instanceof ExpressionError ? `It doesn't read: ${e.message}` : undefined
+  }
+}
+/** "needsReview" as "Needs review". */
+const choiceLabel = (value: string) => value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase()).replace(/ ([A-Z])/g, (_, c: string) => ` ${c.toLowerCase()}`)
+
 // ---- The Conversion and Map grids ----
 const modelNamed = (name: unknown) => (props.choices?.models ?? []).find(m => m.name === name)
 /** The model another setting (this one's `of`) names. */
@@ -262,7 +278,7 @@ function moveStage(index: number, by: number) {
           <TSwitch v-if="f.type === 'boolean'" :model-value="(setting(f.name) ?? f.default) === true" :label="f.label" :description="f.description ?? undefined" :disabled="readOnly"
             @update:model-value="v => setSetting(f.name, v || undefined)" />
           <TFormField v-else-if="f.picks === 'expression'" :label="f.label" :description="f.description ?? undefined" :required="f.required"
-            hint="An expression, worked out for each item: {{ values.total > 0 }}">
+            :error="expressionProblem(setting(f.name))" hint="Worked out for each item, by its values' names: {{ Amount > 0 }}">
             <TTextarea class="font-monospace" :rows="2" autoresize :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly"
               :placeholder="'{{ }}'" @update:model-value="v => setSetting(f.name, v)" />
           </TFormField>
@@ -318,6 +334,8 @@ function moveStage(index: number, by: number) {
               @update:model-value="v => setSetting(f.name, v)" />
             <TTextarea v-else-if="f.type === 'json'" class="font-monospace" :rows="4" :model-value="jsonText[f.name] ?? asJson(setting(f.name))" :disabled="readOnly"
               @update:model-value="v => setJson(f.name, v ?? '')" />
+            <TSelect v-else-if="f.type === 'choice' && f.options?.length" :model-value="String(setting(f.name) ?? f.default ?? '')" :disabled="readOnly" :aria-label="f.label"
+              :items="f.options.map(o => ({ label: choiceLabel(o), value: o }))" @update:model-value="v => setSetting(f.name, v === f.default ? undefined : v)" />
             <TInput v-else :model-value="setting(f.name) === undefined ? '' : String(setting(f.name))" :disabled="readOnly" @update:model-value="v => setSetting(f.name, v)" />
           </TFormField>
         </template>

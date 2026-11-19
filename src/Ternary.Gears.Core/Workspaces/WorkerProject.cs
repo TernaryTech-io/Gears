@@ -65,7 +65,28 @@ public static partial class WorkerProject
         TemplateEngine.Instantiate(Path.Combine(templatesPath, "gears-solution"), root, rootNamespace,
             new Dictionary<string, string> { ["provider"] = provider.ToString() }, path => OwnedFiles.Contains(path));
         var data = WriteData(root, rootNamespace, provider);
-        return data || !OwnedFiles.Select(f => Read(Local(f))).SequenceEqual(before);
+        return MoveOffRuntime(root, rootNamespace) | data || !OwnedFiles.Select(f => Read(Local(f))).SequenceEqual(before);
+    }
+
+    /// <summary>
+    /// A Worker from before the engine moved into Ternary.Gears.Core references its old package
+    /// (Ternary.Gears.Runtime): it references Core's now, in its project and the package versions.
+    /// </summary>
+    private static bool MoveOffRuntime(string root, string rootNamespace)
+    {
+        var changed = false;
+        foreach (var file in new[] { Path.Combine(Folder(root, rootNamespace), $"{rootNamespace}.Worker.csproj"), Path.Combine(root, "Directory.Packages.props") })
+        {
+            if (!File.Exists(file))
+                continue;
+            var text = File.ReadAllText(file);
+            var moved = text.Replace("\"Ternary.Gears.Runtime\"", "\"Ternary.Gears.Core\"", StringComparison.Ordinal);
+            if (moved == text)
+                continue;
+            File.WriteAllText(file, moved);
+            changed = true;
+        }
+        return changed;
     }
 
     /// <summary>The Worker's registration of the Database Data Sources (<see cref="Modeling.DatabaseCode.WorkerRegistration"/>).</summary>
@@ -125,8 +146,8 @@ public static partial class WorkerProject
         var text = File.ReadAllText(file);
         var newline = text.Contains("\r\n") ? "\r\n" : "\n";
         List<string> lines = [];
-        if (!text.Contains("\"Ternary.Gears.Runtime\"", StringComparison.Ordinal))
-            lines.Add($"    <PackageVersion Include=\"Ternary.Gears.Runtime\" Version=\"{ternaryDataVersion}\" />");
+        if (!text.Contains("\"Ternary.Gears.Core\"", StringComparison.Ordinal))
+            lines.Add($"    <PackageVersion Include=\"Ternary.Gears.Core\" Version=\"{ternaryDataVersion}\" />");
         if (!text.Contains("\"Microsoft.Extensions.Hosting\"", StringComparison.Ordinal))
             lines.Add("    <PackageVersion Include=\"Microsoft.Extensions.Hosting\" Version=\"10.0.12\" />");
         if (lines.Count == 0)

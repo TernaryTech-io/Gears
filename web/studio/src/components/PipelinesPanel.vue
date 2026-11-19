@@ -328,7 +328,10 @@ const groups = computed(() => {
   const shown = nodeTypes.value.filter(t => !q || t.name.toLowerCase().includes(q) || t.key.toLowerCase().includes(q) || (t.category ?? '').toLowerCase().includes(q))
   const by = new Map<string, NodeTypeInfo[]>()
   for (const t of shown) by.set(t.category ?? 'Other', [...(by.get(t.category ?? 'Other') ?? []), t])
-  return [...by.entries()].sort(([a], [b]) => a.localeCompare(b))
+  // In the stages' order (Extract to Import), then the rest by name.
+  const stageOrder = ['Extract', 'Organize', 'Transform & Map', 'Correction & Validation', 'Import']
+  const rank = (category: string) => { const i = stageOrder.indexOf(category); return i < 0 ? stageOrder.length : i }
+  return [...by.entries()].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
 })
 const customType = ref('')
 function addCustom() {

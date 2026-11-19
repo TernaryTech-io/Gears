@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Ternary.Gears.Pipelines;
 
-namespace Ternary.Gears.Runtime.Tests;
+namespace Ternary.Gears.Pipelines.Tests;
 
 // Phase A1's exit test: the shape of the Migrator's BMO conversion, rebuilt as code node types,
 // on generated data (never the client's). TSV files of commercial loans, retail loans and retail

@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel.DataAnnotations;
 using Ternary.Gears.Pipelines;
 
-namespace Ternary.Gears.Runtime.Tests;
+namespace Ternary.Gears.Pipelines.Tests;
 
 public sealed class Loan
 {

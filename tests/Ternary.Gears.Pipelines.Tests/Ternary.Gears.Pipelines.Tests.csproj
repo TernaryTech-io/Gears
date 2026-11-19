@@ -23,12 +23,17 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Ternary.Gears.Runtime\Ternary.Gears.Runtime.csproj" />
+    <ProjectReference Include="..\..\src\Ternary.Gears.Core\Ternary.Gears.Core.csproj" />
     <!-- The database store on three providers. The work records and their data sources are
          compiled into this assembly, as an app's GearsWork.cs is into its Worker project. -->
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.SqlLite\Ternary.Data.SqlLite.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.PgSql\Ternary.Data.PgSql.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.MsSql\Ternary.Data.MsSql.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The expressions' cases, shared with the Studio's expressions.ts (npm run test:expressions). -->
+    <None Include="ExpressionCases.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

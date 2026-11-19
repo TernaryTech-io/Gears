@@ -12,7 +12,7 @@ namespace Ternary.Gears.Server.Tests;
 /// with the gears CLI, and they run in Development through the server. The Worker's node types are read from its build (the
 /// catalog), a run is started and followed to Completed, and a pipeline using a node type the
 /// code doesn't have isn't promoted. Real builds and processes; needs a package feed with
-/// Ternary.Gears.Runtime (build/pack-local.ps1, or GEARS_PACKAGE_FEED). A few minutes.
+/// Ternary.Gears.Core (build/pack-local.ps1, or GEARS_PACKAGE_FEED). A few minutes.
 /// </summary>
 [Trait("Category", "Integration")]
 public class PipelineRunTests
@@ -20,8 +20,8 @@ public class PipelineRunTests
     [Fact]
     public async Task A_pipeline_of_pushed_node_types_runs_in_development_and_a_broken_one_isnt_promoted()
     {
-        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Runtime.*.nupkg").Any(),
-            "No Ternary.Gears.Runtime in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
+        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Core.*.nupkg").Any(),
+            "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
         var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Greeter Mill", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
@@ -110,8 +110,8 @@ public class PipelineRunTests
         Assert.True(catalog.GetProperty("described").GetBoolean());
         var all = catalog.GetProperty("nodeTypes").EnumerateArray().ToList();
         // The standard nodes (the runtime's own) are in every Worker's catalog; the project's are the rest.
-        Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Runtime");
-        var types = all.Where(t => t.GetProperty("assembly").GetString() != "Ternary.Gears.Runtime").ToList();
+        Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Core");
+        var types = all.Where(t => t.GetProperty("assembly").GetString() != "Ternary.Gears.Core").ToList();
         Assert.Equal(["Greet", "SplitNames"], types.Select(t => t.GetProperty("key").GetString()));
         Assert.Equal("greeting", types[0].GetProperty("settings")[0].GetProperty("name").GetString());
         Assert.Equal(["Success", "Failure", "Name"], types[1].GetProperty("outputs").EnumerateArray().Select(o => o.GetString()));

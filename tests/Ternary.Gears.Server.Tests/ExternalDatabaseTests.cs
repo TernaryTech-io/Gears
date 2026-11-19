@@ -12,7 +12,7 @@ namespace Ternary.Gears.Server.Tests;
 /// Source's table (a SQLite file of another application's, its connection string in the Vault),
 /// filtered as the Query Builder filters, into the model's Project Database copy (Add to the
 /// Project Database). The Worker registers the database itself (GearsWorkDatabases.cs). Real
-/// builds and processes; needs a package feed with this Ternary.Gears.Runtime
+/// builds and processes; needs a package feed with this Ternary.Gears.Core
 /// (build/pack-local.ps1, or GEARS_PACKAGE_FEED). A few minutes.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -21,8 +21,8 @@ public class ExternalDatabaseTests
     [Fact]
     public async Task The_external_database_node_reads_a_filtered_table_into_its_project_copy()
     {
-        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Runtime.*.nupkg").Any(),
-            "No Ternary.Gears.Runtime in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
+        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Core.*.nupkg").Any(),
+            "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
         var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Crm Mill", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;

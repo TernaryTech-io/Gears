@@ -8,7 +8,7 @@ using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Pipelines.Standard;
 
-namespace Ternary.Gears.Runtime.Tests;
+namespace Ternary.Gears.Pipelines.Tests;
 
 /// <summary>A Project Database copy of <see cref="TestCustomer"/> (Add to the Project Database).</summary>
 public class TestCustomerRecord : RecordBase, ITestShop

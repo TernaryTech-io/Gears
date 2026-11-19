@@ -12,7 +12,7 @@ namespace Ternary.Gears.Server.Tests;
 /// <summary>
 /// Automation A2, step 2: a Builder adds a Worker to a project, and Gears runs it in Development
 /// beside the app, with the workers its pipelines name and their settings there. Real builds and
-/// processes; needs a package feed with Ternary.Gears.Runtime (build/pack-local.ps1, or
+/// processes; needs a package feed with Ternary.Gears.Core (build/pack-local.ps1, or
 /// GEARS_PACKAGE_FEED). A few minutes.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -21,8 +21,8 @@ public class WorkerHostingTests
     [Fact]
     public async Task A_builder_adds_a_worker_and_gears_runs_it_with_its_workers_settings()
     {
-        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Runtime.*.nupkg").Any(),
-            "No Ternary.Gears.Runtime in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
+        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Core.*.nupkg").Any(),
+            "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
         var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Greeter Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;

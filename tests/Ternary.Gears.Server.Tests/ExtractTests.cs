@@ -11,7 +11,7 @@ namespace Ternary.Gears.Server.Tests;
 /// Source node reads a CSV External Data Source's file from Development's File Storage, with its
 /// model's Converters, into the model's Project Database copy (Add to the Project Database), and
 /// sends each row on from the model's output. Real builds and processes; needs a package feed with
-/// this Ternary.Gears.Runtime (build/pack-local.ps1, or GEARS_PACKAGE_FEED). A few minutes.
+/// this Ternary.Gears.Core (build/pack-local.ps1, or GEARS_PACKAGE_FEED). A few minutes.
 /// </summary>
 [Trait("Category", "Integration")]
 public class ExtractTests
@@ -21,8 +21,8 @@ public class ExtractTests
     [Fact]
     public async Task The_data_source_node_stores_a_csv_files_rows_in_its_models_project_copy()
     {
-        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Runtime.*.nupkg").Any(),
-            "No Ternary.Gears.Runtime in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
+        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Core.*.nupkg").Any(),
+            "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
         var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Ledger", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
@@ -98,7 +98,7 @@ public class ExtractTests
                     {
                         id = "map", type = "Map", settings = (object)new
                         {
-                            from = "Customer", target = "StatementLine",
+                            from = "Customer", target = "StatementLine", trimToMaxLength = true,
                             mappings = new object[]
                             {
                                 new { target = "Holder", sources = new[] { "Customer" } },
@@ -106,9 +106,14 @@ public class ExtractTests
                             }
                         }
                     },
+                    new { id = "validate", type = "Validate" },
                     new { id = "later", type = "ExternalApi" }
                 },
-                connections = new[] { new { from = "read", output = "Customer", to = "map" }, new { from = "map", output = "Success", to = "later" } }
+                connections = new[]
+                {
+                    new { from = "read", output = "Customer", to = "map" }, new { from = "map", output = "Success", to = "validate" },
+                    new { from = "validate", output = "Success", to = "later" }
+                }
             }
         }, Json));
         Assert.Empty(saved.GetProperty("issues").EnumerateArray());
@@ -130,12 +135,13 @@ public class ExtractTests
         int Count(string node, string state) => status.GetProperty("nodes").EnumerateArray()
             .Where(c => c.GetProperty("nodeId").GetString() == node && c.GetProperty("status").GetString() == state).Sum(c => c.GetProperty("count").GetInt32());
         Assert.Equal(1, Count("read", "Done"));
-        Assert.Equal(3, Count("later", "Failed")); // every row reached the next node (the API stub fails them)
+        // Validate holds Grace, whose balance didn't read; Ada and Alan go on (and the API stub fails them).
+        Assert.Equal((1, 2), (Count("validate", "Review"), Count("later", "Failed")));
         int Field(string node, string field, string state) => status.GetProperty("fields").EnumerateArray()
             .Where(f => f.GetProperty("nodeId").GetString() == node && f.GetProperty("field").GetString() == field && f.GetProperty("status").GetString() == state)
             .Sum(f => f.GetProperty("count").GetInt32());
-        // Map: the holders' names are longer than StatementLine's 10 characters, so all three need review; labels map; Grace's balance won't read.
-        Assert.Equal((3, 3, 2, 1), (Field("map", "Holder", "NeedsReview"), Field("map", "Label", "Ok"), Field("map", "Balance", "Ok"), Field("map", "Balance", "NeedsReview")));
+        // Map trims the holders' names to StatementLine's 10 characters; labels map; Grace's balance won't read, so she's held at Validate.
+        Assert.Equal((2, 2, 2, 1), (Field("later", "Holder", "Ok"), Field("later", "Label", "Ok"), Field("later", "Balance", "Ok"), Field("validate", "Balance", "NeedsReview")));
 
         // Two rows read, stored in CustomerRecord; Grace's balance didn't, so she isn't.
         var rows = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/query/run",

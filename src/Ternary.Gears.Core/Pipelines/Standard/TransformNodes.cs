@@ -77,6 +77,9 @@ public sealed class MapEntry
     /// <summary>A fixed value; used instead of the sources and the template.</summary>
     public string? Value { get; set; }
 
+    /// <summary>An expression on the item's values (<c>{{ Amount * 100 }}</c>); used instead of everything else.</summary>
+    public string? Expression { get; set; }
+
     /// <summary>Converters for the value on its way in; its type's plain reading otherwise.</summary>
     public List<string> Converters { get; set; } = [];
 
@@ -136,7 +139,16 @@ public sealed partial class MapNode(GearsDefinitions definitions, GearsModels mo
                 fields.Add((property.Name, FieldResult.Ignored("It doesn't apply to these records.")));
                 continue;
             }
-            var (raw, from) = Raw(entry, property.Name, source);
+            JsonNode? raw;
+            string? from;
+            try
+            {
+                (raw, from) = Raw(entry, property.Name, source);
+            }
+            catch (Expressions.ExpressionException e)
+            {
+                return Task.FromResult(Failure($"{property.Name}'s expression doesn't read: {e.Message}"));
+            }
             if (raw is null)
             {
                 fields.Add((property.Name, property.Required
@@ -183,6 +195,11 @@ public sealed partial class MapNode(GearsDefinitions definitions, GearsModels mo
     /// <summary>What fills a target property, and where it came from (for its field result).</summary>
     private (JsonNode? Value, string? From) Raw(MapEntry? entry, string target, JsonObject source)
     {
+        if (entry?.Expression is { Length: > 0 } expression)
+        {
+            var value = Expressions.Expressions.ToJson(Expressions.Expressions.Evaluate(expression, Expressions.Expressions.NamesOf(source)));
+            return (value is JsonValue v && v.TryGetValue<string>(out var s) && string.IsNullOrWhiteSpace(s) ? null : value, "an expression");
+        }
         // A fixed value or template that's set wins, even empty (which is no value).
         if (entry?.Value is { } fixedValue)
             return (fixedValue.Length == 0 ? null : JsonValue.Create(fixedValue), "a fixed value");

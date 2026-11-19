@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "launch": "vue-tsc --noEmit && vite build && vite",
     "check:sizes": "node scripts/check-sizes.mjs",
+    "test:expressions": "node --experimental-strip-types --no-warnings scripts/check-expressions.ts",
     "test:density": "playwright test"
   },
   "dependencies": {

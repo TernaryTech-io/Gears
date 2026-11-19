@@ -84,7 +84,7 @@ public enum WorkStatus
     /// <summary>Waiting for a person.</summary>
     Review,
     Cancelled,
-    /// <summary>Waiting until its node has nothing else queued (the Migrator's Delay), then queued again.</summary>
+    /// <summary>Waiting until its node has nothing else queued, then queued again.</summary>
     Delayed
 }
 

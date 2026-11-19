@@ -368,7 +368,11 @@ should too:
 
 - **A third project in the template:** `GearsApp.Worker`, optional, like the Application
   (Gears-Features: "Domain and API always; Worker and Application optional"). It references the
-  Models library and `Ternary.Gears.Runtime` (D20), and any connector packages.
+  Models library and `Ternary.Gears.Core` (the engine, which replaced D20's
+  `Ternary.Gears.Runtime` on 2026-11-19), and any connector packages.
+- **Revised 2026-11-19:** Gears generates and builds the Worker in the background; a Builder
+  doesn't edit it. A developer's node types live in a node project of their own and are pushed
+  with the CLI (see [Revised 2026-11-19](#revised-2026-11-19-the-engine-in-core-and-node-projects)).
 - **It runs pipelines only.** Its workers are hosted services. Workflows run on the Gears server
   (see [Workflows on the server](#workflows-on-the-server)).
 - **Gears starts it per environment** with `AppHostManager`, as it starts the API, with the same
@@ -403,7 +407,7 @@ a host to start or wake, and web hooks already arrive at the server.
   queues the payload as a work item, and the workflow ends or waits for the result. Which of
   those it does is open (see below).
 
-## The engine (`Ternary.Gears.Runtime`)
+## The engine (in `Ternary.Gears.Core`)
 
 The Migrator's model, with the refinements that ROADMAP Phase 4 listed:
 - **Claims with leases.** A worker claims a batch with a lease. It uses `FOR UPDATE SKIP LOCKED`
@@ -653,7 +657,8 @@ data source per provider, as Gears Core does. Instead:
    - Unit tests.
 
    *Built 2026-11-17, awaiting review:* `src/Ternary.Gears.Runtime` (namespace
-   `Ternary.Gears.Pipelines`) and `tests/Ternary.Gears.Runtime.Tests` (15 tests).
+   `Ternary.Gears.Pipelines`) and `tests/Ternary.Gears.Runtime.Tests` (15 tests). Since
+   2026-11-19 these are `src/Ternary.Gears.Core/Pipelines` and `tests/Ternary.Gears.Pipelines.Tests`.
    - Each hop to another node is a new work item whose parent is the one before, so an item's
      path is its chain of parents.
    - Each item stores what its node changed, as a merge patch over the state it was given.
@@ -976,7 +981,7 @@ the Studio's Runs pages (A5) will read them directly.
 ### A4: Standard nodes
 
 Revised 2026-11-18 (the user): the stages get **standard nodes**, built into Gears, that give each
-one its baseline. They ship in `Ternary.Gears.Runtime`, so every Worker's palette has them
+one its baseline. They ship in the engine (`Ternary.Gears.Core` since 2026-11-19), so every Worker's palette has them
 beside the developer's own node types. The list isn't complete: more can come later in the plan.
 
 | Stage | Standard nodes |
@@ -1236,6 +1241,38 @@ beside the developer's own node types. The list isn't complete: more can come la
    - **Validate:** against the target's rules (required, lengths, patterns, ranges).
    - **Held items:** these wait at the node (the engine's Review outcome). Correcting them is
      A5.
+
+   *Built 2026-11-18, awaiting review:*
+   - **The expression language in C#:** `Ternary.Gears.Expressions.Expressions` in the Runtime.
+     - It's a port of the Studio's `expressions.ts`, with the same operators, members, functions
+       and messages.
+     - Unknown functions and wrong argument counts are found when reading, so `Check` finds them.
+     - `format` and `date` use the invariant culture on the server.
+   - **Shared cases:** `tests/Ternary.Gears.Pipelines.Tests/ExpressionCases.json`.
+     - 80 cases, run by `ExpressionTests` (C#) and by `npm run test:expressions` (the TypeScript,
+       through Node's type stripping).
+     - Both pass all of them.
+   - **Rule:**
+     - **Settings:** Holds when (an expression), Field, Message (can hold expressions), and
+       Otherwise.
+     - **Otherwise:** Review (held), Fail, Broken (an output), or Skip.
+     - **Names it reads:** the item's values, `fields` (each field's status) and `shape`.
+   - **Validate:**
+     - It checks against the target (or the item's shape) through the target's class:
+       DataAnnotations (required, lengths, patterns, ranges and the Form tab's checks) and the
+       values' types.
+     - Each failing field needs review. An item with any field needing review (Map's too) goes
+       the Otherwise way.
+     - A run completes with held items in it.
+   - **Map** fills a property from an expression too.
+   - **Choice settings:** `NodeSettingField.Options` lists an enum's values, and the inspector
+     shows a select.
+   - **Expression settings** show a reading error as they're typed, from the Studio's reader.
+   - **Tests:**
+     - `CorrectionNodeTests` (Runtime): held, Broken with messages, a rule that doesn't read, a
+       Map expression, choice options.
+     - `ExtractTests` (Server, a real Worker): Data Source → Map (trimming) → Validate holds Grace
+       and passes Ada and Alan.
 5. **Code, Import and the exit.**
    - **The Code node:** the C# editor and template, the generated class, and compile errors
      shown on the node.
@@ -1247,6 +1284,36 @@ beside the developer's own node types. The list isn't complete: more can come la
 - Analyze's profile.
 - Set values and Look up.
 - Branch and Merge.
+
+### Revised 2026-11-19: the engine in Core, and node projects
+
+The user's direction, after the "Build the Worker" step proved hard to follow (no node types
+showed until the Worker was built against a fed package):
+- **The engine is in `Ternary.Gears.Core`.** `Ternary.Gears.Runtime` is gone; its code moved
+  into Core with the same namespaces. The Worker references the `Ternary.Gears.Core` package,
+  which `pack-local.ps1` packs along with Ternary.Data.Code and Ternary.Code.Core.
+  `tests/Ternary.Gears.Runtime.Tests` is now `tests/Ternary.Gears.Pipelines.Tests`.
+  - *Done 2026-11-19:* existing Workers move off the old package by themselves
+    (`WorkerProject.Refresh` and `UpdatePackages`). The suites pass, and so do the
+    real-Worker tests against a freshly packed feed.
+- **Custom nodes live in a node project.** It comes from a template (`gears-node`, with one or
+  more node types), is built outside the Worker, and is pushed to the server with the CLI.
+- **The Worker is generated in the background.** Gears creates it, refreshes it and builds it
+  with the pushed node packages when a pipeline needs it. The Builder never handles it.
+- **Standard nodes don't need a Worker.** The server knows them because they're in Core. They
+  show in the palette at once and work in both Pipelines and Workflows.
+- **Stages are optional.** A new pipeline doesn't lay out Extract → … → Import by default. The
+  stages can be separate pipelines that call each other, so a pipeline can start another one.
+- **The nodes aren't complete yet.** That's taken up with Workflows (A7).
+
+**Steps:**
+1. The node project template (`gears-node`), and `gears nodes push` to send its package to the
+   server. The server keeps the packages per project and records their node types.
+2. The Worker in the background: no Build button. Gears generates it when it's missing, and
+   builds it with the pushed packages when one of them or the definitions change.
+3. The palette from Core's standard nodes and the pushed packages, with no build needed.
+4. Pipelines without default stages, and a "Run pipeline" node.
+5. The A4 step 5 Code node is generated into the background Worker, as before.
 
 ### A5: Watching and correcting
 
@@ -1278,6 +1345,26 @@ node rerun, and the run's history shows each person's part.
 
 ### A7: Workflows
 
+Next, revised 2026-11-19 (the user): Workflows come after the engine's move into Core, ahead
+of A4 step 5 and A5. The canvas work below applies to Pipelines too.
+
+- **The canvas:**
+  - **More room:** the left nav folds while a workflow or pipeline is open, as it does in the
+    App Builder.
+  - **Data on both sides:** the left and right edges preview the data going in and coming out.
+  - **The node list is in the right nav bar,** which folds itself away when not in use. No
+    second left nav.
+  - **Add:** a round (+) in the bottom-right corner, larger than the zoom buttons. It opens a
+    "What happens next?" list by kind: AI, Action in an app, Data transformation, Flow, Core,
+    Human review, and Add another trigger.
+  - **Groups:** draw a group around nodes, as a labelled divider. It's only for looks and
+    doesn't change how anything runs.
+  - **Zoom:** the canvas should feel infinite. Raise Vue Flow's zoom limits (`min-zoom`,
+    `max-zoom`) and don't bound the panning (`translate-extent`).
+- **Node configuration in a large modal,** as n8n's, in place of the side inspector:
+  - Input on the left, the node's Parameters and Settings tabs in the middle, Output on the right.
+  - **Execute step** runs the node on the input shown, and fills the output.
+- **Core nodes:** the list is the user's, still being compiled.
 - Workflows on the same canvas, run by the Gears server's executor, with its limits and queue.
 - Triggers: Web hook (the API Builder's stub becomes real, with its checks), Record changed
   (Event Triggers), and File arrived.
@@ -1353,12 +1440,26 @@ Decided 2026-11-18 (A4):
 23. **The Code node is generated into the Worker** as a `Node<>` class around your
     `RunAsync` body, and compiled with its build.
 
+Decided 2026-11-19 (the user):
+24. **The engine moves into `Ternary.Gears.Core`,** and the Worker references Core's package.
+    This replaces D20's `Ternary.Gears.Runtime`.
+25. **Custom nodes are built in a node project** (from a template) and pushed with the CLI. The
+    Worker is something Gears generates in the background to run pipelines.
+26. **Standard nodes are available without a Worker,** to Pipelines and Workflows alike.
+27. **Stages aren't laid out by default.** Pipelines can call each other instead.
+28. **Workflows come next,** with the canvas changes in A7 for both builders: the folding left
+    nav, previews of the data on each side, the node list in an auto-folding right nav bar, a
+    large round (+), groups, unbounded zoom, and an n8n-style modal for a node's configuration.
+
 ## Open questions
 
 - **A workflow's hand-off to the worker host:** does a "Run in worker" node end the workflow, or
   wait for the result (with a limit), so a web hook can reply with it?
 - **A worker host for workflows only:** a project with workflows and no pipelines needs no worker
   host, unless a workflow uses a developer's node type.
+- **Pushed node packages:** where the server keeps them (File Storage, or the project's git),
+  whether they're versioned per environment, and whether they're promoted with the commit.
+- **Core nodes:** the user's list, to come.
 
 - **Scale targets:** how many records the largest migration had, how many workers, and how long
   it ran. These set the state storage and retention defaults.

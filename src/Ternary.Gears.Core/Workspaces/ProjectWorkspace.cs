@@ -151,7 +151,9 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         {
             var version = TernaryDataVersion();
             var text = File.ReadAllText(file);
-            var updated = TernaryDataPackage().Replace(text, m => $"{m.Groups[1].Value}{version}{m.Groups[2].Value}");
+            // Workers from before the engine moved into Ternary.Gears.Core named its old package.
+            var updated = TernaryDataPackage().Replace(text.Replace("\"Ternary.Gears.Runtime\"", "\"Ternary.Gears.Core\"", StringComparison.Ordinal),
+                m => $"{m.Groups[1].Value}{version}{m.Groups[2].Value}");
             if (updated != text)
             {
                 File.WriteAllText(file, updated);
@@ -161,8 +163,8 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         return changed.Count == 0 ? null : string.Join(" ", changed);
     }
 
-    // Ternary.Data's packages, and the runtime the Worker uses, which shares their version.
-    [System.Text.RegularExpressions.GeneratedRegex(@"(<PackageVersion\s+Include=""Ternary\.(?:Data\.[^""]+|Gears\.Runtime)""\s+Version="")[^""]*("")")]
+    // Ternary.Data's packages, and the engine the Worker uses (Ternary.Gears.Core), which shares their version.
+    [System.Text.RegularExpressions.GeneratedRegex(@"(<PackageVersion\s+Include=""Ternary\.(?:Data\.[^""]+|Gears\.Core)""\s+Version="")[^""]*("")")]
     private static partial System.Text.RegularExpressions.Regex TernaryDataPackage();
 
     /// <summary>The <c>gears</c> source's value in a generated <c>nuget.config</c>.</summary>

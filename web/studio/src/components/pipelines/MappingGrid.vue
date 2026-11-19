@@ -7,8 +7,8 @@ import { computed } from 'vue'
 import type { PropertyType, RecordModel } from '../../api'
 import ConverterChips from './ConverterChips.vue'
 
-export interface MapEntry { target: string; sources?: string[]; template?: string | null; value?: string | null; converters?: string[]; ignore?: boolean }
-type Fill = 'auto' | 'sources' | 'template' | 'value' | 'ignore'
+export interface MapEntry { target: string; sources?: string[]; template?: string | null; value?: string | null; expression?: string | null; converters?: string[]; ignore?: boolean }
+type Fill = 'auto' | 'sources' | 'template' | 'value' | 'expression' | 'ignore'
 
 const props = defineProps<{
   target: RecordModel | undefined; source: RecordModel | undefined; matchByName: boolean
@@ -21,12 +21,12 @@ const sourceNames = computed(() => (props.source?.properties ?? []).map(p => p.n
 const entryOf = (name: string) => value.value.find(e => e.target.toLowerCase() === name.toLowerCase())
 function fillOf(name: string): Fill {
   const e = entryOf(name)
-  return !e ? 'auto' : e.ignore ? 'ignore' : e.value != null ? 'value' : e.template != null ? 'template' : e.sources?.length ? 'sources' : 'auto'
+  return !e ? 'auto' : e.ignore ? 'ignore' : e.expression != null ? 'expression' : e.value != null ? 'value' : e.template != null ? 'template' : e.sources?.length ? 'sources' : 'auto'
 }
 function put(name: string, change: Partial<MapEntry> | null) {
   const rest = value.value.filter(e => e.target.toLowerCase() !== name.toLowerCase())
   const next: MapEntry = { ...(entryOf(name) ?? { target: name }), ...(change ?? {}) }
-  const empty = !next.ignore && next.value == null && next.template == null && !next.sources?.length && !next.converters?.length
+  const empty = !next.ignore && next.value == null && next.template == null && next.expression == null && !next.sources?.length && !next.converters?.length
   value.value = change === null || empty ? rest : [...rest, next]
 }
 function setFill(name: string, fill: Fill) {
@@ -40,6 +40,7 @@ function setFill(name: string, fill: Fill) {
   put(name, {
     ignore: fill === 'ignore',
     value: fill === 'value' ? (was?.value ?? '') : null,
+    expression: fill === 'expression' ? (was?.expression ?? `{{ ${same ?? sourceNames.value[0] ?? 'Property'} }}`) : null,
     template: fill === 'template' ? (was?.template ?? `{${same ?? sourceNames.value[0] ?? 'Property'}}`) : null,
     sources: fill === 'sources' ? (was?.sources?.length ? was.sources : same ? [same] : sourceNames.value.slice(0, 1)) : [],
     converters: fill === 'ignore' ? [] : was?.converters ?? []
@@ -50,6 +51,7 @@ const fillItems = (name: string) => [
   { label: 'Source properties', value: 'sources' },
   { label: 'Template', value: 'template' },
   { label: 'Fixed value', value: 'value' },
+  { label: 'Expression', value: 'expression' },
   { label: "Doesn't apply", value: 'ignore' }
 ]
 function addSource(name: string, source: unknown) {
@@ -84,6 +86,8 @@ function removeSource(name: string, source: string) {
       </template>
       <TInput v-else-if="fillOf(p.name) === 'template'" size="sm" class="font-monospace mb-1" :model-value="entryOf(p.name)?.template ?? ''" :disabled="readOnly"
         :aria-label="`${p.name}'s template`" placeholder="Plan {PlanNumber}" @update:model-value="v => put(p.name, { template: String(v ?? '') })" />
+      <TInput v-else-if="fillOf(p.name) === 'expression'" size="sm" class="font-monospace mb-1" :model-value="entryOf(p.name)?.expression ?? ''" :disabled="readOnly"
+        :aria-label="`${p.name}'s expression`" placeholder="{{ round(Amount * 1.1, 2) }}" @update:model-value="v => put(p.name, { expression: String(v ?? '') })" />
       <TInput v-else-if="fillOf(p.name) === 'value'" size="sm" class="mb-1" :model-value="entryOf(p.name)?.value ?? ''" :disabled="readOnly"
         :aria-label="`${p.name}'s value`" @update:model-value="v => put(p.name, { value: String(v ?? '') })" />
       <ConverterChips v-if="fillOf(p.name) !== 'ignore'" :model-value="entryOf(p.name)?.converters ?? []" :converters="converters" :type="p.type"

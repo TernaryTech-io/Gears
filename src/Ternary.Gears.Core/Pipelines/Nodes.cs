@@ -249,8 +249,9 @@ public sealed record NodeTypeDescriptor(
 /// <param name="Of">For a property or a data source's models: the JSON name of the setting naming its model or data source.</param>
 /// <param name="Kinds">For a data source: the kinds it takes (<c>Csv,Xlsx</c>); any when null.</param>
 /// <param name="Default">Its value when it isn't set (the settings class's initial value); null for none.</param>
+/// <param name="Options">For a choice (an enum): the values it takes, as they're written (camelCase).</param>
 public sealed record NodeSettingField(string Name, string Type, string Label, string? Description, bool Required,
-    string? Picks = null, string? Of = null, string? Kinds = null, JsonNode? Default = null);
+    string? Picks = null, string? Of = null, string? Kinds = null, JsonNode? Default = null, IReadOnlyList<string>? Options = null);
 
 /// <summary>The node types found in assemblies: the canvas's palette, and what workers run.</summary>
 public sealed class NodeTypeRegistry
@@ -320,7 +321,9 @@ public sealed class NodeTypeRegistry
                 return new NodeSettingField(JsonNamingPolicy.CamelCase.ConvertName(p.Name), TypeName(p.PropertyType),
                     display?.GetName() ?? p.Name, display?.GetDescription(), p.GetCustomAttribute<RequiredAttribute>() is not null,
                     picks is null ? null : JsonNamingPolicy.CamelCase.ConvertName(picks.Picks.ToString()),
-                    picks?.Of is { } of ? JsonNamingPolicy.CamelCase.ConvertName(of) : null, picks?.Kinds, DefaultOf(p, initial));
+                    picks?.Of is { } of ? JsonNamingPolicy.CamelCase.ConvertName(of) : null, picks?.Kinds, DefaultOf(p, initial),
+                    (Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType) is { IsEnum: true } choice
+                        ? [.. Enum.GetNames(choice).Select(JsonNamingPolicy.CamelCase.ConvertName)] : null);
             })];
     }
 

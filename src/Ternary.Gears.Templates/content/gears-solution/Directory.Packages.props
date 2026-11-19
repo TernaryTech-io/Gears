@@ -7,7 +7,7 @@
     <PackageVersion Include="Ternary.Data.Api" Version="GEARS_TERNARY_DATA_VERSION" />
     <PackageVersion Include="Ternary.Data.GearsProvider" Version="GEARS_TERNARY_DATA_VERSION" />
     <!-- The Worker (when the project has one): the pipeline engine, at the Ternary.Data version. -->
-    <PackageVersion Include="Ternary.Gears.Runtime" Version="GEARS_TERNARY_DATA_VERSION" />
+    <PackageVersion Include="Ternary.Gears.Core" Version="GEARS_TERNARY_DATA_VERSION" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.12" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12" />
   </ItemGroup>

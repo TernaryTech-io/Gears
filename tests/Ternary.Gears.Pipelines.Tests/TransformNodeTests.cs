@@ -7,7 +7,7 @@ using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Pipelines.Standard;
 
-namespace Ternary.Gears.Runtime.Tests;
+namespace Ternary.Gears.Pipelines.Tests;
 
 /// <summary>A target shape: a loan as the archive system wants it.</summary>
 public class TestLoanTarget

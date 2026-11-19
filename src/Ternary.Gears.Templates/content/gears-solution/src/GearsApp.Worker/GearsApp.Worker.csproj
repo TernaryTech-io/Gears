@@ -11,7 +11,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Ternary.Gears.Runtime" />
+    <PackageReference Include="Ternary.Gears.Core" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 

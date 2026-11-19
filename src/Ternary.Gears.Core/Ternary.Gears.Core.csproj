@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <RootNamespace>Ternary.Gears</RootNamespace>
-    <Description>The Gears domain: the Gears database records and data sources for every supported provider, licensing, setup, users, projects and members. No ASP.NET or CLI dependencies.</Description>
+    <Description>The Gears domain: the Gears database records and data sources for every supported provider, licensing, setup, users, projects and members; and the automation engine (pipelines, their standard nodes, expressions, Converters), which a project's background Worker references as a package. No ASP.NET or CLI dependencies.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,6 +16,8 @@
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
     <PackageReference Include="YamlDotNet" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
 
   <ItemGroup>
@@ -24,8 +26,6 @@
       assembly, so the Gears records and a data source for each provider live here together.
     -->
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Core\Ternary.Data.Core.csproj" />
-    <!-- Pipeline definitions: the workers an environment's pipelines name (Hosting/ProjectWorkers.cs). -->
-    <ProjectReference Include="..\Ternary.Gears.Runtime\Ternary.Gears.Runtime.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Code\Ternary.Data.Code.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Query\Ternary.Data.Query.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.SqlLite\Ternary.Data.SqlLite.csproj" />
@@ -43,6 +43,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Ternary.Gears.Core.Tests" />
     <InternalsVisibleTo Include="Ternary.Gears.Server.Tests" />
+    <InternalsVisibleTo Include="Ternary.Gears.Pipelines.Tests" />
   </ItemGroup>
 
 </Project>

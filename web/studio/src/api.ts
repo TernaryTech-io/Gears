@@ -512,6 +512,8 @@ export interface NodeSettingField {
   kinds?: string | null
   /** Its value when it isn't set: the settings class's initial value. */
   default?: unknown
+  /** For a choice: the values it takes. */
+  options?: string[] | null
 }
 /** What a pipeline's settings can pick from: the project's models and shapes, its data sources, and Development's files. */
 export interface PipelineChoices {

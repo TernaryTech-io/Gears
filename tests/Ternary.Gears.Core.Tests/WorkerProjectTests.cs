@@ -8,7 +8,7 @@ namespace Ternary.Gears.Core.Tests;
 /// <summary>
 /// A generated project's Worker (Automation A2, step 1): added from the template, it builds
 /// with two node types and a pipeline, describes them, and runs the pipeline on SQLite through
-/// its gears-work commands. Real builds; needs a package feed with Ternary.Gears.Runtime
+/// its gears-work commands. Real builds; needs a package feed with Ternary.Gears.Core
 /// (build/pack-local.ps1, or GEARS_PACKAGE_FEED for another folder).
 /// </summary>
 [Trait("Category", "Integration")]
@@ -61,10 +61,10 @@ public class WorkerProjectTests
                 new Dictionary<string, string> { ["provider"] = "PgSql", ["ternaryDataVersion"] = "1.2.3" }, path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
             var props = Path.Combine(root, "Directory.Packages.props");
             // As a project made before the Worker existed.
-            File.WriteAllLines(props, File.ReadAllLines(props).Where(l => !l.Contains("Ternary.Gears.Runtime") && !l.Contains("Microsoft.Extensions.Hosting")));
+            File.WriteAllLines(props, File.ReadAllLines(props).Where(l => !l.Contains("Ternary.Gears.Core") && !l.Contains("Microsoft.Extensions.Hosting")));
             WorkerProject.Add(Templates, root, "Demo", DataSourceProvider.PgSql, "1.2.3");
             var text = File.ReadAllText(props);
-            Assert.Contains("<PackageVersion Include=\"Ternary.Gears.Runtime\" Version=\"1.2.3\" />", text);
+            Assert.Contains("<PackageVersion Include=\"Ternary.Gears.Core\" Version=\"1.2.3\" />", text);
             Assert.Contains("<PackageVersion Include=\"Microsoft.Extensions.Hosting\"", text);
         }
         finally
@@ -77,9 +77,9 @@ public class WorkerProjectTests
     public async Task A_worker_builds_describes_its_node_types_and_runs_a_pipeline()
     {
         var feed = Environment.GetEnvironmentVariable("GEARS_PACKAGE_FEED") is { Length: > 0 } given ? given : Path.Combine(GearsRoot, "artifacts", "packages");
-        var runtime = Directory.Exists(feed) ? Directory.EnumerateFiles(feed, "Ternary.Gears.Runtime.*.nupkg").Order().LastOrDefault() : null;
-        Assert.SkipWhen(runtime is null, "No Ternary.Gears.Runtime in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
-        var version = Path.GetFileNameWithoutExtension(runtime!)["Ternary.Gears.Runtime.".Length..];
+        var runtime = Directory.Exists(feed) ? Directory.EnumerateFiles(feed, "Ternary.Gears.Core.*.nupkg").Order().LastOrDefault() : null;
+        Assert.SkipWhen(runtime is null, "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
+        var version = Path.GetFileNameWithoutExtension(runtime!)["Ternary.Gears.Core.".Length..];
 
         var root = Directory.CreateTempSubdirectory("gears-worker-").FullName;
         try
@@ -157,8 +157,8 @@ public class WorkerProjectTests
             var described = await Work("describe");
             var all = described.GetProperty("nodeTypes").EnumerateArray().ToList();
         // The standard nodes (the runtime's own) are in every Worker's catalog; the project's are the rest.
-        Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Runtime");
-        var types = all.Where(t => t.GetProperty("assembly").GetString() != "Ternary.Gears.Runtime").ToList();
+        Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Core");
+        var types = all.Where(t => t.GetProperty("assembly").GetString() != "Ternary.Gears.Core").ToList();
             Assert.Equal(["Greet", "SplitNames"], types.Select(t => t.GetProperty("key").GetString()));
             var greet = types[0];
             Assert.Equal(("Greet", "Transform & Map", "Demo.Worker"), (greet.GetProperty("name").GetString(), greet.GetProperty("category").GetString(), greet.GetProperty("assembly").GetString()));

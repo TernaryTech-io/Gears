@@ -108,12 +108,12 @@ public static class GearsWorker
         return pipelines;
     }
 
-    /// <summary>This project and the packages beside it that use the runtime: where node types are.</summary>
+    /// <summary>This project, the engine (Ternary.Gears.Core) and the packages beside it that use it: where node types are.</summary>
     private static IEnumerable<Assembly> NodeAssemblies()
     {
         var self = Assembly.GetEntryAssembly() ?? typeof(GearsWorker).Assembly;
         yield return self;
-        // The standard nodes (Data Source, Conversion, Map…) are the runtime's own.
+        // The standard nodes (Data Source, Conversion, Map…) are the engine's own (Ternary.Gears.Core).
         yield return typeof(PipelineRuntime).Assembly;
         var runtime = typeof(PipelineRuntime).Assembly.GetName().Name;
         foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll"))

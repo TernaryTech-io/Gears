@@ -10,7 +10,7 @@ using Ternary.Gears.Modeling;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
 
-namespace Ternary.Gears.Runtime.Tests;
+namespace Ternary.Gears.Pipelines.Tests;
 
 // A project's models as its Models library declares them: a category and its records, and a shape (a plain class).
 
