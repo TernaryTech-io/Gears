@@ -1430,6 +1430,51 @@ second, and the run's trace shows every step.
        group drawn, named and dragged with its nodes, zoom from 0.05 to 4, and the saved file.
 2. **The node modal.** Input, Parameters and Settings, Output. Execute step runs a standard node
    on the server against the input shown (sample rows, or the output of the step before).
+
+   Decided 2026-11-19 (the user): Execute step runs **on the server**, as a **dry run**.
+   - **The server's models:** the standard nodes need the project's model classes for Map's
+     types, Validate's rules, and the extract nodes' copies. So the server compiles the Models
+     project's own source (Gears' generated classes and the developer's partials) in memory with
+     Roslyn, from Development's working copy, and loads it in a collectible context, cached until
+     the source changes. The database registrations the Worker generates (`GearsWorkDatabases`)
+     are compiled with it, so External Database reads the same databases, with connection
+     strings from the Vault.
+   - **Dry run:** `GearsModels.DryRun` stores nothing. Inserts get made-up keys, and the result
+     says what would have been written ("would add 30 CrmAccountRecord").
+   - **A developer's own node types** run only in the Worker, so they can't be executed here.
+
+   - **2a, the server:** `ModelLibraries` (the compile), `StepRunner` (one node over the input
+     states, with the item's result and what it emitted), `POST /pipelines/step`, and tests.
+     *2a built 2026-11-19, awaiting review:*
+     - `ModelLibraries` compiles `src/{Ns}.Models` (without its build output) and the generated
+       `GearsWorkDatabases.cs` with Roslyn. It uses the server's own framework and Ternary.Data
+       assemblies, and the same implicit usings and nullable settings as the template. The
+       library is kept, by a hash of its source, in a collectible load context; a new compile
+       unloads the old one. Source that doesn't compile is a 400 with its first errors.
+     - `StepRunner` builds the services the Worker registers:
+       - the `.gears` definitions;
+       - `GearsModels.Of(…, dryRun: true)`;
+       - Development's File Storage through `ProjectFiles`;
+       - the Database Data Sources with Development's Vault connection strings.
+
+       It then runs the node over each input state, or once with an empty state for a first
+       step. It returns each input's outcome, the items sent on (each with its output, and
+       whether it was emitted), what would have been written, the warnings logged, and the
+       time. It caps at 200 inputs and 200 items returned, with a 60-second limit. A
+       developer's node type or a set node is a 400.
+     - `POST /api/projects/{id}/pipelines/step` (Builders): `{ pipeline, node, inputs }`.
+     - **Fixed on the way:** `WorkState.Of(values)` resolved to the generic `Of<TRecord>`, so the
+       extract nodes' states were shaped "JsonObject". They now have no shape until Map gives
+       them one.
+     - **Tests:** `StepTests` (Server, no Worker) covers the CSV read with its Converters and the
+       dry-run count (nothing stored), Map over that output, Validate holding Grace, a
+       developer's node type refused, and an unknown node.
+   - **2b, the modal:**
+     - Double-clicking a node opens it: Input on the left, Parameters and Settings in the
+       middle with Execute step, Output on the right.
+     - The input is the output of the step before, from its last execution, or the sample
+       values typed for a first step.
+     - Each step's last output is kept for the session, and the canvas shows each node's count.
 3. **Workflows.**
    - `.gears/workflows`, the Workflows page on the same canvas.
    - The server's executor with its limits and queue, a Manual trigger.

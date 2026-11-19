@@ -86,17 +86,48 @@ public sealed class GearsModels
     /// The models of the categories, and the shapes <paramref name="definitions"/> lists, found in
     /// the categories' assembly (the Models library) by name.
     /// </summary>
-    public static GearsModels Of(IServiceProvider services, IReadOnlyList<Type> categories, GearsDefinitions definitions)
+    /// <param name="dryRun">Whether it writes nothing (<see cref="DryRun"/>).</param>
+    public static GearsModels Of(IServiceProvider services, IReadOnlyList<Type> categories, GearsDefinitions definitions, bool dryRun = false)
     {
         var library = categories.FirstOrDefault()?.Assembly;
         var shapes = library is null ? [] : definitions.Shapes
             .Select(s => library.GetTypes().FirstOrDefault(t => t.IsClass && t.Name == s.Name))
             .OfType<Type>();
-        return new GearsModels(services, categories, shapes);
+        return new GearsModels(services, categories, shapes) { DryRun = dryRun };
     }
 
     /// <summary>Every model and shape.</summary>
     public IReadOnlyCollection<GearsModel> All => _models.Values;
+
+    /// <summary>
+    /// Whether it writes nothing (Execute step in the Studio): inserts get made-up keys, updates do
+    /// nothing, and <see cref="Writes"/> counts what would have been written.
+    /// </summary>
+    public bool DryRun { get; init; }
+
+    /// <summary>In a dry run, what would have been written: each model's inserts and updates.</summary>
+    public IReadOnlyDictionary<string, (int Inserted, int Updated)> Writes
+    {
+        get { lock (_writes) return new Dictionary<string, (int, int)>(_writes); }
+    }
+
+    private readonly Dictionary<string, (int Inserted, int Updated)> _writes = new(StringComparer.OrdinalIgnoreCase);
+
+    private IReadOnlyList<IRecord> Pretend(GearsModel model, IEnumerable<IRecord> records, bool insert)
+    {
+        if (model.IsShape)
+            throw new InvalidOperationException($"{model.Name} is a shape: it isn't stored.");
+        List<IRecord> list = [.. records];
+        if (insert)
+            foreach (var record in list)
+                record.Id = new Key(Guid.NewGuid());
+        lock (_writes)
+        {
+            var (inserted, updated) = _writes.GetValueOrDefault(model.Name);
+            _writes[model.Name] = insert ? (inserted + list.Count, updated) : (inserted, updated + list.Count);
+        }
+        return list;
+    }
 
     /// <summary>A model or shape by name; null when there's none.</summary>
     public GearsModel? Find(string name) => _models.GetValueOrDefault(name);
@@ -184,10 +215,12 @@ public sealed class GearsModels
     }
 
     /// <summary>Inserts records of the model, in one save, and returns them with their keys.</summary>
-    public IReadOnlyList<IRecord> Insert(GearsModel model, IEnumerable<IRecord> records) => [.. Provider(model).Insert(records)];
+    public IReadOnlyList<IRecord> Insert(GearsModel model, IEnumerable<IRecord> records)
+        => DryRun ? Pretend(model, records, insert: true) : [.. Provider(model).Insert(records)];
 
     /// <summary>Updates records of the model.</summary>
-    public IReadOnlyList<IRecord> Update(GearsModel model, IEnumerable<IRecord> records) => [.. Provider(model).Update(records)];
+    public IReadOnlyList<IRecord> Update(GearsModel model, IEnumerable<IRecord> records)
+        => DryRun ? Pretend(model, records, insert: false) : [.. Provider(model).Update(records)];
 
     /// <summary>A record of the model by its key; null when there's none.</summary>
     public IRecord? Fetch(GearsModel model, Key id)

@@ -12,6 +12,9 @@ namespace Ternary.Gears.Server.Endpoints;
 /// <summary>A pipeline to save.</summary>
 public sealed record PipelineRequest(PipelineDefinition Pipeline);
 
+/// <summary>Execute step: the pipeline as drawn, the node to run, and its input states (none for a first step).</summary>
+public sealed record StepRequest(PipelineDefinition Pipeline, string Node, List<System.Text.Json.Nodes.JsonObject>? Inputs);
+
 internal static class PipelineEndpoints
 {
     /// <summary>
@@ -37,6 +40,15 @@ internal static class PipelineEndpoints
             var project = Access(projects, context, id, ProjectRole.Viewer).Project;
             return Results.Ok(service.Check(project, EnvironmentSlug.Development, environments.Info(project, EnvironmentSlug.Development).AppliedCommit,
                 request.Pipeline ?? throw new GearsException(GearsError.Validation, "Send the pipeline to check.")));
+        });
+
+        // Execute step: one standard node, on the server, over the input shown; a dry run on Development.
+        pipelines.MapPost("/step", async (string id, StepRequest request, ProjectService projects, StepRunner steps, HttpContext context, CancellationToken token) =>
+        {
+            var project = Access(projects, context, id, ProjectRole.Builder).Project;
+            if (request.Pipeline is null || string.IsNullOrWhiteSpace(request.Node))
+                throw new GearsException(GearsError.Validation, "Send the pipeline and the node to run.");
+            return Results.Ok(await steps.RunAsync(project, request.Pipeline, request.Node, request.Inputs ?? [], token));
         });
 
         pipelines.MapPost("", async (string id, PipelineRequest request, ProjectService projects, PipelineService service, HttpContext context, CancellationToken token) =>

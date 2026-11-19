@@ -26,8 +26,12 @@ public sealed class WorkState
         if (_root[ValuesKey] is not JsonObject) _root[ValuesKey] = new JsonObject();
     }
 
+    /// <summary>A state holding these values, with no shape yet.</summary>
+    /// <remarks>Without it, <c>Of(values)</c> would be <see cref="Of{TRecord}(TRecord)"/>, shaped like JsonObject.</remarks>
+    public static WorkState Of(JsonObject values) => Of(values, null);
+
     /// <summary>A state holding these values.</summary>
-    public static WorkState Of(JsonObject values, string? shape = null)
+    public static WorkState Of(JsonObject values, string? shape)
         => new(new JsonObject { [ShapeKey] = shape, [ValuesKey] = values.DeepClone() });
 
     /// <summary>A state holding a record's values, shaped like its class.</summary>

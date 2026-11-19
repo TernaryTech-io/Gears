@@ -1,0 +1,196 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Ternary.Gears.Modeling;
+using Ternary.Gears.Records;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Automation;
+
+/// <summary>
+/// A project's model library compiled on the server: its record interfaces (the Project Database's
+/// categories and the Database Data Sources'), and how to register the Database Data Sources (the
+/// Worker's <c>GearsWorkDatabases</c>, compiled with it).
+/// </summary>
+public sealed class CompiledModels
+{
+    internal CompiledModels(Assembly assembly, Action<IServiceCollection, IConfiguration> registerDatabases)
+    {
+        Assembly = assembly;
+        RegisterDatabases = registerDatabases;
+        var library = assembly.GetTypes().FirstOrDefault(t => t.Name == "ModelLibrary");
+        Categories = Read(library, "Categories");
+        Databases = Read(library, "Databases");
+    }
+
+    public Assembly Assembly { get; }
+
+    /// <summary>The Project Database's record interfaces (<c>ModelLibrary.Categories</c>).</summary>
+    public IReadOnlyList<Type> Categories { get; }
+
+    /// <summary>The Database Data Sources' record interfaces (<c>ModelLibrary.Databases</c>).</summary>
+    public IReadOnlyList<Type> Databases { get; }
+
+    /// <summary>Registers the Database Data Sources whose connection strings <c>TernaryData:DataSources:{Name}</c> gives.</summary>
+    public Action<IServiceCollection, IConfiguration> RegisterDatabases { get; }
+
+    private static IReadOnlyList<Type> Read(Type? library, string property)
+        => library?.GetProperty(property, BindingFlags.Public | BindingFlags.Static)?.GetValue(null) as IReadOnlyList<Type> ?? [];
+}
+
+/// <summary>
+/// Compiles a project's Models project (Gears' generated classes and the developer's own partial
+/// classes) in memory, as the Worker builds it, so the server can run the standard node types
+/// with the same classes: Map's types, Validate's rules, the extract nodes' copies. Each project's
+/// library is kept, in a collectible context, until its source changes.
+/// </summary>
+public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibraries> log)
+{
+    private sealed record Entry(string Hash, CompiledModels Models, AssemblyLoadContext Context);
+
+    private readonly ConcurrentDictionary<string, Entry> _libraries = new();
+    private readonly SemaphoreSlim _compiling = new(1, 1);
+
+    /// <summary>The Models project's folder in a working copy.</summary>
+    public static string Folder(string root, string rootNamespace) => Path.Combine(root, "src", $"{rootNamespace}.Models");
+
+    /// <summary>
+    /// The project's models as Development's working copy has them, compiled (or as they were
+    /// last compiled, when the source hasn't changed).
+    /// </summary>
+    /// <exception cref="GearsException">The project has no Models project, or it doesn't compile here.</exception>
+    public async Task<CompiledModels> GetAsync(GearsProject project, CancellationToken token = default)
+    {
+        var root = workspace.Root(project);
+        var folder = Folder(root, project.RootNamespace);
+        if (!Directory.Exists(folder))
+            throw new GearsException(GearsError.Conflict, "The project has no models yet. Save its model first.");
+        var sources = Sources(folder, root, project.RootNamespace);
+        var hash = Hash(sources);
+        if (_libraries.TryGetValue(project.Slug, out var known) && known.Hash == hash)
+            return known.Models;
+
+        await _compiling.WaitAsync(token);
+        try
+        {
+            if (_libraries.TryGetValue(project.Slug, out known) && known.Hash == hash)
+                return known.Models;
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var (models, context) = Compile($"{project.RootNamespace}.Models", sources, project.RootNamespace);
+            log.LogInformation("Compiled {Project}'s models for the server in {Elapsed} ms.", project.Slug,
+                (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            if (_libraries.TryGetValue(project.Slug, out var old))
+                old.Context.Unload();
+            _libraries[project.Slug] = new Entry(hash, models, context);
+            return models;
+        }
+        finally
+        {
+            _compiling.Release();
+        }
+    }
+
+    /// <summary>Forgets a project's library (it was deleted).</summary>
+    public void Forget(GearsProject project)
+    {
+        if (_libraries.TryRemove(project.Slug, out var old))
+            old.Context.Unload();
+    }
+
+    /// <summary>
+    /// The Models project's C# files (not its build output), and the Worker's database registrations
+    /// as Gears writes them from <c>.gears/datasources.json</c>.
+    /// </summary>
+    private static List<(string Path, string Text)> Sources(string folder, string root, string rootNamespace)
+    {
+        var files = Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !Path.GetRelativePath(folder, f).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Any(part => part is "bin" or "obj"))
+            .Order(StringComparer.Ordinal)
+            .Select(f => (Path.GetRelativePath(root, f), File.ReadAllText(f)))
+            .ToList();
+        var definitions = Pipelines.Data.GearsDefinitions.Load(Path.Combine(root, ".gears"));
+        files.Add(("GearsWorkDatabases.cs", DatabaseCode.WorkerRegistration(rootNamespace, definitions.DataSources)));
+        return files;
+    }
+
+    private static string Hash(List<(string Path, string Text)> sources)
+    {
+        using var sha = SHA256.Create();
+        foreach (var (path, text) in sources)
+        {
+            var bytes = Encoding.UTF8.GetBytes($"{path}\n{text}\n");
+            sha.TransformBlock(bytes, 0, bytes.Length, null, 0);
+        }
+        sha.TransformFinalBlock([], 0, 0);
+        return Convert.ToHexString(sha.Hash!);
+    }
+
+    // What the Models and Worker projects' SDKs give every file (ImplicitUsings).
+    private const string GlobalUsings = """
+        global using System;
+        global using System.Collections.Generic;
+        global using System.IO;
+        global using System.Linq;
+        global using System.Net.Http;
+        global using System.Threading;
+        global using System.Threading.Tasks;
+        global using Microsoft.Extensions.Configuration;
+        global using Microsoft.Extensions.DependencyInjection;
+        """;
+
+    private static (CompiledModels Models, AssemblyLoadContext Context) Compile(string name, List<(string Path, string Text)> sources, string rootNamespace)
+    {
+        var options = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Latest);
+        var trees = sources.Select(s => CSharpSyntaxTree.ParseText(s.Text, options, s.Path))
+            .Append(CSharpSyntaxTree.ParseText(GlobalUsings, options, "GlobalUsings.g.cs"));
+        var compilation = CSharpCompilation.Create(name, trees, References(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable,
+                // Generated model properties are set by Ternary.Data, not constructors (as the template's props say).
+                specificDiagnosticOptions: new Dictionary<string, ReportDiagnostic> { ["CS8618"] = ReportDiagnostic.Suppress }));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        if (!emitted.Success)
+        {
+            var errors = emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Take(5)
+                .Select(d => $"{d.Location.GetLineSpan().Path}({d.Location.GetLineSpan().StartLinePosition.Line + 1}): {d.GetMessage()}");
+            throw new GearsException(GearsError.Validation, $"The models don't compile on the server: {string.Join(" ", errors)}");
+        }
+        image.Position = 0;
+        var context = new AssemblyLoadContext($"gears-models:{name}", isCollectible: true);
+        var assembly = context.LoadFromStream(image);
+        var register = assembly.GetType($"{rootNamespace}.Worker.GearsWorkDatabases")?.GetMethod("Register", BindingFlags.Public | BindingFlags.Static);
+        return (new CompiledModels(assembly, (services, configuration) => Invoke(register, services, configuration)), context);
+    }
+
+    private static void Invoke(MethodInfo? register, IServiceCollection services, IConfiguration configuration)
+    {
+        try
+        {
+            register?.Invoke(null, [services, configuration]);
+        }
+        catch (TargetInvocationException e) when (e.InnerException is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e.InnerException);
+        }
+    }
+
+    // What the server runs with: the framework and the packages (Ternary.Data and its providers),
+    // which are what the Models project references.
+    private static readonly Lazy<IReadOnlyList<MetadataReference>> Shared = new(() =>
+        [.. ((AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string) ?? string.Empty)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Concat(AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic && a.Location.Length > 0).Select(a => a.Location))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(File.Exists)
+            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))]);
+
+    private static IReadOnlyList<MetadataReference> References() => Shared.Value;
+}
