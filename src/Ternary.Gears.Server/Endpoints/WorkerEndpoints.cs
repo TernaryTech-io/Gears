@@ -100,9 +100,10 @@ internal static class WorkerEndpoints
             var catalog = commit is null ? null : catalogs.Get(access.Project, commit);
             if (catalog is null && kind.IsDevelopment)
                 catalog = catalogs.Latest(access.Project);
+            // The standard node types are always there; the Worker's own once it's been built.
             return Results.Ok(catalog is not null
-                ? new NodeCatalogDto(commit, true, catalog.Described, catalog.NodeTypes, catalog.Pipelines, catalog.Unreadable, catalog.Commit)
-                : new NodeCatalogDto(commit, false, null, [], [], []));
+                ? new NodeCatalogDto(commit, true, catalog.Described, NodeCatalogs.WithStandard(catalog), catalog.Pipelines, catalog.Unreadable, catalog.Commit)
+                : new NodeCatalogDto(commit, false, null, NodeCatalogs.Standard, [], []));
         });
         nodes.MapPost("/refresh", async (string id, ProjectService projects, NodeCatalogs catalogs, HttpContext context) =>
         {

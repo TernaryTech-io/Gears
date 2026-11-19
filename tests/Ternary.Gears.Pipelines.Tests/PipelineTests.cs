@@ -50,6 +50,34 @@ public class DefinitionTests
         var again = PipelineDefinition.Parse(pipeline.ToJson());
         Assert.Equal("account", again.Node("upper")!.Settings["field"]!.GetValue<string>());
         Assert.Equal("validate", again.Node("check")!.Worker);
+        // Without groups, the file doesn't mention them.
+        Assert.DoesNotContain("groups", pipeline.ToJson());
+    }
+
+    [Fact]
+    public void Groups_are_kept_and_change_nothing_about_a_run()
+    {
+        var pipeline = PipelineDefinition.Parse("""
+            {
+              "name": "tidy",
+              "nodes": [{ "id": "upper", "type": "ChangeCase" }],
+              "connections": [],
+              "groups": [{ "id": "group-1", "label": "Clean up", "x": 16, "y": 24, "width": 480, "height": 240, "color": "blue" }]
+            }
+            """);
+        Assert.Empty(PipelineChecks.Check(pipeline, Types));
+        var group = Assert.Single(PipelineDefinition.Parse(pipeline.ToJson()).Groups!);
+        Assert.Equal(("group-1", "Clean up", 16d, 24d, 480d, 240d, "blue"), (group.Id, group.Label, group.X, group.Y, group.Width, group.Height, group.Color));
+    }
+
+    [Fact]
+    public void Standard_node_types_have_kinds_for_the_canvas()
+    {
+        var standard = Ternary.Gears.Hosting.NodeCatalogs.Standard;
+        Assert.All(standard, t => Assert.True(t.Standard));
+        Assert.Equal(
+            [("Conversion", "Transform"), ("DataSource", "Core"), ("ExternalApi", "App"), ("ExternalDatabase", "App"), ("Map", "Transform"), ("Rule", "Flow"), ("Validate", "HumanReview")],
+            standard.Select(t => (t.Key, t.Kind)));
     }
 
     [Fact]

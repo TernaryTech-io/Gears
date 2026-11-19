@@ -496,7 +496,11 @@ export interface PipelineConnection { from: string; output: string; to: string }
 /** A pipeline as it's saved in .gears/pipelines/{name}.json. */
 export interface PipelineDefinition {
   name: string; description?: string | null; stages: PipelineStage[]; nodes: PipelineNode[]; connections: PipelineConnection[]
+  /** Groups drawn around nodes, only for looks. */
+  groups?: CanvasGroup[] | null
 }
+/** A labelled rectangle on the canvas; `color` is a Tabler color name. */
+export interface CanvasGroup { id: string; label?: string | null; x: number; y: number; width: number; height: number; color?: string | null }
 /** A problem with a pipeline and where it is (nodes[read], connections[2]); a `code` marks one that depends on the Worker's node types. */
 export interface PipelineIssue { severity: 'Error' | 'Warning'; path: string; message: string; code?: 'node-type' | 'output' | null }
 export interface PipelineSummary { name: string; description: string | null; nodes: number; connections: number; workers: string[] }
@@ -527,7 +531,12 @@ export interface NodeTypeInfo {
   outputs: string[]; settings: NodeSettingField[]; assembly: string | null
   /** The setting whose values are outputs too: an Extract node's output per model. */
   outputsFrom?: string | null
+  /** Its "Add a next step" list; null from a Worker built before kinds. */
+  kind?: NodeKind | null
+  /** One of Gears' own (Ternary.Gears.Core): offered without a Worker build. */
+  standard?: boolean
 }
+export type NodeKind = 'Ai' | 'App' | 'Transform' | 'Flow' | 'Core' | 'HumanReview' | 'Trigger'
 /** The node types the project's Worker was built with (`described` false before its first build). */
 export interface NodeCatalogInfo {
   commit: string | null; described: boolean; since: string | null; builtAt: string | null; nodeTypes: NodeTypeInfo[]

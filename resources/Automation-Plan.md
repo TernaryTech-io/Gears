@@ -1355,8 +1355,9 @@ of A4 step 5 and A5. The canvas work below applies to Pipelines too.
   - **The node list is in the right nav bar,** which folds itself away when not in use. No
     second left nav.
   - **Add:** a round (+) in the bottom-right corner, larger than the zoom buttons. It opens a
-    "What happens next?" list by kind: AI, Action in an app, Data transformation, Flow, Core,
-    Human review, and Add another trigger.
+    "Add a next step" list by kind: External Connections, Map & Transform, Rules & Routing, Core,
+    Validations, Timers & Triggers, and AI (names chosen 2026-11-19 rather than n8n's; they may
+    change).
   - **Groups:** draw a group around nodes, as a labelled divider. It's only for looks and
     doesn't change how anything runs.
   - **Zoom:** the canvas should feel infinite. Raise Vue Flow's zoom limits (`min-zoom`,
@@ -1375,6 +1376,67 @@ of A4 step 5 and A5. The canvas work below applies to Pipelines too.
 
 **Exit:** a web hook from another system creates a record, calls an API and replies, in under a
 second, and the run's trace shows every step.
+
+**Steps** (2026-11-19), each with a review:
+1. **The canvas, for both builders.**
+   - The standard nodes come from Core on the server, with no Worker or build.
+   - The left nav folds; the node list moves into a right nav bar that folds itself away.
+   - The round (+) opens "Add a next step".
+   - Groups; unbounded zoom and panning.
+   - A new pipeline starts without stages.
+
+   *Built 2026-11-19, awaiting review:*
+   - **Standard nodes without a Worker:** `NodeCatalogs.Standard` describes Core's own node
+     types. `GET /nodes` always lists them (marked `standard`), with the Worker's own after them
+     once it's built.
+   - **Kinds:** `[NodeType(Kind = NodeKind.…)]` places a node type in an "Add a next step"
+     list. The enum and the lists it shows:
+     - App (the default): External Connections;
+     - Transform: Map & Transform;
+     - Flow: Rules & Routing;
+     - Core: Core;
+     - HumanReview: Validations;
+     - Trigger: Timers & Triggers;
+     - Ai: AI, listed last.
+
+     The standard nodes are:
+     - Data Source: Core;
+     - External Database and External API: App;
+     - Conversion and Map: Transform;
+     - Rule: Flow;
+     - Validate: HumanReview.
+     
+     A Worker built before kinds is placed by its category.
+   - **The right nav bar:** the node list (`NodePanel.vue`) and the inspector.
+     - The node list lies over the canvas's right edge. The (+) or N opens it. It folds after
+       a node is added or once the pointer leaves it, unless it's pinned.
+     - The inspector opens when a node is selected, and can be hidden.
+     - The left palette is gone.
+   - **Adding from the list** puts the node after the selected one, connected from its Success.
+   - **The canvas:**
+     - The Studio's menu folds on Pipelines and Workflows.
+     - Zoom runs from 0.05 to 4.
+     - Lanes are drawn only when the pipeline has stages; without them, Tidy up lays out a
+       column per step.
+   - **Groups** (`groups` in the pipeline file, left out when there are none):
+     - drawn with Group;
+     - renamed by double-clicking the label;
+     - six colors, resized from the corner;
+     - moved with the nodes inside them.
+   - **Tests:**
+     - `PipelineTests`: groups round-trip, and the standard kinds.
+     - `PipelineEndpointTests`: standard nodes before a build, and with one.
+     - A browser check: the folded menu, the kinds, the fold after adding, auto-connect, a
+       group drawn, named and dragged with its nodes, zoom from 0.05 to 4, and the saved file.
+2. **The node modal.** Input, Parameters and Settings, Output. Execute step runs a standard node
+   on the server against the input shown (sample rows, or the output of the step before).
+3. **Workflows.**
+   - `.gears/workflows`, the Workflows page on the same canvas.
+   - The server's executor with its limits and queue, a Manual trigger.
+   - Runs with their traces, and the data previews on the canvas's sides.
+4. **Triggers and core nodes:** Web hook, Record changed and File arrived; HTTP request, Respond,
+   Script (Jint), Notify and Email, the user's core node list, and Run in worker / Run pipeline.
+5. The exit test.
 
 ### Later
 

@@ -30,7 +30,7 @@ public sealed class ExternalDatabaseSettings
 /// model added to the Project Database has its records stored there first, as the source
 /// records; otherwise an item points to the database's record.
 /// </summary>
-[NodeType("External Database", Key = "ExternalDatabase", Category = "Extract",
+[NodeType("External Database", Key = "ExternalDatabase", Category = "Extract", Kind = NodeKind.App,
     Description = "Reads tables and views of another application's database: a work item per record, out of an output per model.")]
 [OutputsFrom(nameof(ExternalDatabaseSettings.Models))]
 public sealed class ExternalDatabaseNode(GearsDefinitions definitions, GearsModels models) : Node<ExternalDatabaseSettings>

@@ -22,6 +22,9 @@ public sealed class NodeTypeAttribute(string name) : Attribute
     /// <summary>Its group in the palette, such as Organize or Documents.</summary>
     public string? Category { get; set; }
 
+    /// <summary>Which of the canvas's "Add a next step" lists it's in: External Connections by default.</summary>
+    public NodeKind Kind { get; set; } = NodeKind.App;
+
     public string? Description { get; set; }
 
     /// <summary>
@@ -36,6 +39,25 @@ public sealed class NodeTypeAttribute(string name) : Attribute
     /// it is still running. A <see cref="SetNode{TSettings}"/> takes Batch unless it says Run.
     /// </summary>
     public NodeGather Gather { get; set; } = NodeGather.Item;
+}
+
+/// <summary>The kinds of node the canvas's (+) offers, as "Add a next step".</summary>
+public enum NodeKind
+{
+    /// <summary>AI: a model or an agent.</summary>
+    Ai,
+    /// <summary>External Connections: reads or writes another system (a database, an API, a connector).</summary>
+    App,
+    /// <summary>Map &amp; Transform: converts, maps or reshapes the data.</summary>
+    Transform,
+    /// <summary>Rules &amp; Routing: branches, merges, waits, loops and checks.</summary>
+    Flow,
+    /// <summary>Core: the project's own data and files, code, and the basics.</summary>
+    Core,
+    /// <summary>Validations: checks the data, and holds items for a person to approve or correct.</summary>
+    HumanReview,
+    /// <summary>Timers &amp; Triggers: what starts a run.</summary>
+    Trigger
 }
 
 /// <summary>How many items a node type takes at once.</summary>
@@ -234,7 +256,7 @@ public sealed record NodeResult(NodeOutcome Outcome, string Output, string? Mess
 public sealed record NodeTypeDescriptor(
     string Key, string Name, string? Category, string? Description, bool ChangesShape,
     IReadOnlyList<string> Outputs, Type Type, Type SettingsType, IReadOnlyList<NodeSettingField> Settings,
-    NodeGather Gather = NodeGather.Item, string? OutputsFrom = null)
+    NodeGather Gather = NodeGather.Item, string? OutputsFrom = null, NodeKind Kind = NodeKind.App)
 {
     public bool HasOutput(string output) => Outputs.Contains(output, StringComparer.OrdinalIgnoreCase);
 }
@@ -293,7 +315,7 @@ public sealed class NodeTypeRegistry
                 outputs.Add(output);
         var outputsFrom = type.GetCustomAttribute<OutputsFromAttribute>()?.Setting is { } setting ? JsonNamingPolicy.CamelCase.ConvertName(setting) : null;
         var descriptor = new NodeTypeDescriptor(key, attribute.Name, attribute.Category, attribute.Description,
-            attribute.ChangesShape, outputs, type, settingsType, FieldsOf(settingsType), gather, outputsFrom);
+            attribute.ChangesShape, outputs, type, settingsType, FieldsOf(settingsType), gather, outputsFrom, attribute.Kind);
         _types[key] = descriptor;
         return descriptor;
     }

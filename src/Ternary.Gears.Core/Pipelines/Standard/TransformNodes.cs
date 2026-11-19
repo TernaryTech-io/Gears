@@ -33,7 +33,7 @@ public sealed class ConversionSettings
 /// value none of them reads is kept as it was, with a field result needing review; a converted
 /// one gets an OK. Values that are already typed (a number, a date read as one) aren't touched.
 /// </summary>
-[NodeType("Conversion", Key = "Conversion", Category = "Transform & Map",
+[NodeType("Conversion", Key = "Conversion", Category = "Transform & Map", Kind = NodeKind.Transform,
     Description = "Converts values with Converters assigned per property, such as '1.234,50 €' into a decimal.")]
 public sealed class ConversionNode(GearsDefinitions definitions) : Node<ConversionSettings>
 {
@@ -117,7 +117,7 @@ public sealed class MapSettings
 /// applying), or Needs review (a required value that's missing, one that won't read, text that's
 /// too long). Nothing is written until Import.
 /// </summary>
-[NodeType("Map", Key = "Map", Category = "Transform & Map", ChangesShape = true,
+[NodeType("Map", Key = "Map", Category = "Transform & Map", Kind = NodeKind.Transform, ChangesShape = true,
     Description = "Maps each item to the target shape or model, property by property, with Converters.")]
 public sealed partial class MapNode(GearsDefinitions definitions, GearsModels models) : Node<MapSettings>
 {

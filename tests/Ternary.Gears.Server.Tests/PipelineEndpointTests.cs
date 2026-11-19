@@ -83,6 +83,12 @@ public class PipelineEndpointTests
         }, Json), 400, "validation");
         await Problem(await owner.PostAsJsonAsync($"/api/projects/{id}/pipelines", Greetings(), Json), 409, "conflict");
 
+        // Before any Worker build, Gears' own node types are offered, with their kinds.
+        var standard = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/nodes"));
+        Assert.False(standard.GetProperty("described").GetBoolean());
+        Assert.Contains(standard.GetProperty("nodeTypes").EnumerateArray(),
+            t => t.GetProperty("key").GetString() == "Map" && t.GetProperty("standard").GetBoolean() && t.GetProperty("kind").GetString() == "Transform");
+
         // With a catalog (as a Worker build leaves one), node types it lacks are reported, and saved.
         app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Insert(new GearsNodeCatalog
         {
@@ -92,6 +98,10 @@ public class PipelineEndpointTests
         var nodes = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/nodes"));
         Assert.True(nodes.GetProperty("described").GetBoolean());
         Assert.Equal("built-earlier", nodes.GetProperty("builtAt").GetString());
+        // The Worker's own beside the standard ones.
+        var keys = nodes.GetProperty("nodeTypes").EnumerateArray().Select(t => t.GetProperty("key").GetString()).ToList();
+        Assert.Contains("Greet", keys);
+        Assert.Contains("Validate", keys);
         var draft = await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/pipelines/greetings", Greetings(greetType: "Translate"), Json));
         var issue = Assert.Single(draft.GetProperty("issues").EnumerateArray());
         Assert.Equal(("node-type", "nodes[greet]", "Error"), (issue.GetProperty("code").GetString(), issue.GetProperty("path").GetString(), issue.GetProperty("severity").GetString()));

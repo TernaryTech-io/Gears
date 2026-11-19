@@ -42,7 +42,7 @@ public sealed class RuleSettings
 /// fails, leaves by Broken, or is skipped, with the message. The expression reads the item's values
 /// by name, <c>fields</c> (each field's result: ok, ignored, needsReview) and <c>shape</c>.
 /// </summary>
-[NodeType("Rule", Key = "Rule", Category = "Correction & Validation",
+[NodeType("Rule", Key = "Rule", Category = "Correction & Validation", Kind = NodeKind.Flow,
     Description = "An expression each item must pass; those that don't are held for review, failed, or sent their own way.")]
 [Outputs("Broken")]
 public sealed class RuleNode : Node<RuleSettings>
@@ -89,7 +89,7 @@ public sealed class ValidateSettings
 /// review; an item with any field needing review (from here or before, such as Map's) is held for
 /// review, failed, sent out of Broken, or skipped. The rest go on.
 /// </summary>
-[NodeType("Validate", Key = "Validate", Category = "Correction & Validation",
+[NodeType("Validate", Key = "Validate", Category = "Correction & Validation", Kind = NodeKind.HumanReview,
     Description = "Checks each item against its target's rules; those that don't meet them are held for review.")]
 [Outputs("Broken")]
 public sealed class ValidateNode(GearsModels models) : Node<ValidateSettings>

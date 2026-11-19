@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Automation › Pipelines: the project's pipelines (.gears/pipelines/{name}.json) on a canvas. The
-// side panel lists them; the work area has the palette of node types (from the Worker's build),
-// the canvas and the inspector. Builders draw them on Development, where each save is a commit
+// side panel lists them (and hides); the work area is the canvas, with the right nav bar beside
+// it: the node list (Gears' own node types, and the Worker's once it's built), which folds itself
+// away, and the inspector. The Studio's menu folds while it's open. Builders draw them on Development, where each save is a commit
 // (no build needed: the Worker reads them when it next starts); other environments show the
 // pipelines at their commit, read-only. A save is refused when the file would be broken (a bad
 // name, two nodes with one id, a connection to nowhere); node types the Worker doesn't have yet
@@ -13,11 +14,12 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useToast, type PanelListItem } from '@ternarytech-io/gears-ui'
 import {
   api, errorText,
-  type NodeCatalogInfo, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type PipelineSet
+  type NodeCatalogInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type PipelineSet
 } from '../api'
 import { environmentName, session } from '../session'
 import PipelineCanvas from './pipelines/PipelineCanvas.vue'
 import PipelineInspector from './pipelines/PipelineInspector.vue'
+import NodePanel from './pipelines/NodePanel.vue'
 
 const props = defineProps<{ projectId: string; canEdit: boolean }>()
 const toast = useToast()
@@ -119,17 +121,15 @@ async function open(name: string, force = false) {
   }
 }
 
-const defaultStages = () => [
-  { id: 'extract', name: 'Extract & Analyze' }, { id: 'organize', name: 'Organize' }, { id: 'transform', name: 'Transform & Map' },
-  { id: 'validate', name: 'Correction & Validation' }, { id: 'import', name: 'Import to Target' }
-]
+// A new pipeline is an open canvas: stages are for those that want them (the inspector adds them),
+// and a pipeline's stages can as well be pipelines of their own.
 function create() {
   if (dirty.value && !confirm(`Discard the changes to ${pipeline.value?.name || 'the new pipeline'}?`)) return
   let n = 1
   while (set.value?.pipelines.some(p => p.name.toLowerCase() === `pipeline-${n}`)) n++
   chosen.value = ''
   loaded.value = null
-  pipeline.value = { name: `pipeline-${n}`, description: null, stages: defaultStages(), nodes: [], connections: [] }
+  pipeline.value = { name: `pipeline-${n}`, description: null, stages: [], nodes: [], connections: [] }
   savedName.value = null
   issues.value = []
   selected.value = null
@@ -310,8 +310,16 @@ function onKey(event: KeyboardEvent) {
     const step = event.shiftKey ? 40 : 8
     const [dx, dy] = { arrowleft: [-step, 0], arrowright: [step, 0], arrowup: [0, -step], arrowdown: [0, step] }[key] ?? [0, 0]
     canvas.value?.nudge(dx, dy)
+  } else if (key === 'escape' && canvas.value?.cancel()) {
+    // Stopped drawing a group, or renaming one.
+  } else if (key === 'escape' && !typing(event.target) && nodesOpen.value && !nodesPinned.value) {
+    nodesOpen.value = false
   } else if (key === 'escape' && !typing(event.target) && selected.value) {
     selected.value = null
+  } else if (key === 'n' && !mod && !readOnly.value && !typing(event.target)) {
+    // N opens the node list, as the (+) does.
+    event.preventDefault()
+    openNodes()
   }
 }
 onMounted(() => window.addEventListener('keydown', onKey))
@@ -321,29 +329,40 @@ onBeforeUnmount(() => {
   clearTimeout(checkTimer)
 })
 
-// ---- The palette: node types by category ----
-const filter = ref('')
-const groups = computed(() => {
-  const q = filter.value.trim().toLowerCase()
-  const shown = nodeTypes.value.filter(t => !q || t.name.toLowerCase().includes(q) || t.key.toLowerCase().includes(q) || (t.category ?? '').toLowerCase().includes(q))
-  const by = new Map<string, NodeTypeInfo[]>()
-  for (const t of shown) by.set(t.category ?? 'Other', [...(by.get(t.category ?? 'Other') ?? []), t])
-  // In the stages' order (Extract to Import), then the rest by name.
-  const stageOrder = ['Extract', 'Organize', 'Transform & Map', 'Correction & Validation', 'Import']
-  const rank = (category: string) => { const i = stageOrder.indexOf(category); return i < 0 ? stageOrder.length : i }
-  return [...by.entries()].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
-})
-const customType = ref('')
-function addCustom() {
-  const key = customType.value.trim()
-  if (!key) return
+// ---- The right nav bar: the node list (over the canvas, folding itself away) and the inspector ----
+const nodesOpen = ref(false)
+/** Kept open: it doesn't fold after a node is added or the pointer leaves it. */
+const nodesPinned = ref(false)
+const nodePanel = ref<InstanceType<typeof NodePanel> | null>(null)
+const inspectorOpen = ref(true)
+let foldTimer: ReturnType<typeof setTimeout> | undefined
+function openNodes() {
+  clearTimeout(foldTimer)
+  if (readOnly.value) return
+  nodesOpen.value = true
+  nodePanel.value?.reset()
+}
+function toggleNodes() {
+  if (nodesOpen.value) nodesOpen.value = false
+  else openNodes()
+}
+/** Folds after the pointer has left it a moment, unless it's pinned or being typed in. */
+function foldSoon() {
+  clearTimeout(foldTimer)
+  if (nodesPinned.value) return
+  foldTimer = setTimeout(() => {
+    const panel = document.querySelector('.pipeline-nodes')
+    if (!nodesPinned.value && !(panel && panel.contains(document.activeElement) && document.activeElement?.tagName === 'INPUT')) nodesOpen.value = false
+  }, 700)
+}
+const holdOpen = () => clearTimeout(foldTimer)
+function addNode(key: string) {
   canvas.value?.add(key)
-  customType.value = ''
+  if (!nodesPinned.value) nodesOpen.value = false
 }
-function onPaletteDrag(event: DragEvent, key: string) {
-  event.dataTransfer?.setData('application/x-gears-node-type', key)
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy'
-}
+// A selected node opens the inspector.
+watch(selected, id => { if (id) inspectorOpen.value = true })
+onBeforeUnmount(() => clearTimeout(foldTimer))
 const errorCount = computed(() => issues.value.filter(i => i.severity === 'Error').length)
 const warningCount = computed(() => issues.value.filter(i => i.severity === 'Warning').length)
 const problemLabel = computed(() => [
@@ -408,11 +427,14 @@ const problemLabel = computed(() => [
           <TTooltip text="Lay the nodes out again, in the order items reach them">
             <TButton size="sm" variant="ghost" color="neutral" icon="layout-grid" label="Tidy up" :disabled="!pipeline.nodes.length" @click="canvas?.tidy()" />
           </TTooltip>
+          <TTooltip text="Draw a group around nodes: a labelled divider, only for looks">
+            <TButton size="sm" variant="ghost" color="neutral" icon="square-dashed" label="Group" @click="canvas?.startGroup()" />
+          </TTooltip>
         </template>
         <TTooltip text="Show the nodes">
           <TButton size="sm" variant="ghost" color="neutral" icon="focus-centered" aria-label="Show the nodes" @click="canvas?.fit()" />
         </TTooltip>
-        <TTooltip text="Show every stage">
+        <TTooltip v-if="pipeline.stages.length" text="Show every stage">
           <TButton size="sm" variant="ghost" color="neutral" icon="arrows-maximize" aria-label="Show every stage" @click="canvas?.fitAll()" />
         </TTooltip>
         <TButton v-if="!readOnly" size="sm" variant="ghost" color="error" icon="trash" :label="savedName === null ? 'Remove' : 'Delete'" :disabled="busy" @click="remove" />
@@ -427,51 +449,30 @@ const problemLabel = computed(() => [
       </div>
 
       <div class="pipeline-work">
-        <!-- The palette -->
-        <aside v-if="!readOnly" class="pipeline-palette" aria-label="Node types">
-          <div class="p-2 border-bottom">
-            <TInput v-model="filter" size="sm" icon="search" placeholder="Find a node type" aria-label="Find a node type" />
-          </div>
-          <div class="flex-fill overflow-auto" style="min-height: 0">
-            <div v-if="!catalog?.described" class="p-3 small text-secondary vstack gap-2">
-              <template v-if="hasWorker === false">
-                <span>Node types are C# classes in the project's Worker, which it doesn't have yet.</span>
-                <div><TButton size="sm" color="neutral" icon="settings" label="Add a Worker in Settings" :to="`/projects/${projectId}/settings`" /></div>
-              </template>
-              <template v-else>
-                <span>Node types are C# classes with <code>[NodeType]</code> in the project's Worker. Building it reads them.</span>
-                <div><TButton size="sm" color="neutral" icon="hammer" label="Build the Worker" :loading="refreshing" @click="refreshCatalog" /></div>
-              </template>
-              <span>Until then, add a node by its type's key.</span>
-            </div>
-            <template v-for="[category, types] in groups" :key="category">
-              <div class="pipeline-palette-heading">{{ category }}</div>
-              <button v-for="t in types" :key="t.key" type="button" class="pipeline-palette-item" draggable="true" :title="t.description ?? t.key"
-                @dragstart="onPaletteDrag($event, t.key)" @click="canvas?.add(t.key)">
-                <TIcon :name="t.gather === 'Item' ? 'box' : 'hourglass'" class="text-secondary" />
-                <span class="text-truncate">{{ t.name }}</span>
-              </button>
-            </template>
-            <p v-if="catalog?.described && !groups.length && filter.trim()" class="p-3 small text-secondary mb-0">No node types match.</p>
-            <p v-else-if="catalog?.described && !nodeTypes.length" class="p-3 small text-secondary mb-0">
-              The Worker's build has no node types yet: write a class with <code>[NodeType]</code> in it, push it, then build it again.
-            </p>
-          </div>
-          <div class="p-2 border-top">
-            <div class="small text-secondary mb-1">By its key</div>
-            <div class="d-flex gap-1">
-              <TInput v-model="customType" size="sm" placeholder="Key of a node type" aria-label="Node type key" class="flex-fill" @keydown.enter="addCustom" />
-              <TButton size="sm" color="neutral" icon="plus" aria-label="Add the node" :disabled="!customType.trim()" @click="addCustom" />
-            </div>
-            <div v-if="catalog?.described" class="small text-secondary mt-2 d-flex align-items-center gap-1">
-              <span class="text-truncate">Built at <code>{{ (catalog.builtAt ?? catalog.commit ?? '').slice(0, 7) }}</code></span>
-              <TButton class="ms-auto" size="sm" variant="ghost" color="neutral" icon="refresh" aria-label="Build the Worker and read its node types again" :loading="refreshing" @click="refreshCatalog" />
-            </div>
-          </div>
-        </aside>
-
-        <PipelineCanvas ref="canvas" :key="`${savedName ?? 'new'}`" v-model:selected="selected" :pipeline="pipeline" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" />
-        <PipelineInspector :pipeline="pipeline" :node="node" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" @remove="id => canvas?.removeNode(id)" />
+        <div class="pipeline-stage">
+          <PipelineCanvas ref="canvas" :key="`${savedName ?? 'new'}`" v-model:selected="selected" :pipeline="pipeline" :node-types="nodeTypes" :issues="issues" :read-only="readOnly"
+            @open-nodes="openNodes" />
+          <!-- The node list: over the canvas's right edge, folding itself away -->
+          <aside v-if="!readOnly" v-show="nodesOpen" class="pipeline-nodes" aria-label="Node types" @mouseenter="holdOpen" @mouseleave="foldSoon">
+            <NodePanel ref="nodePanel" :node-types="nodeTypes" :catalog="catalog" :has-worker="hasWorker" :refreshing="refreshing"
+              @add="addNode" @refresh="refreshCatalog" @close="nodesOpen = false" />
+          </aside>
+        </div>
+        <PipelineInspector v-show="inspectorOpen" :pipeline="pipeline" :node="node" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" @remove="id => canvas?.removeNode(id)" />
+        <!-- The right nav bar -->
+        <nav class="pipeline-rail" aria-label="Canvas panels">
+          <TTooltip v-if="!readOnly" text="Nodes (N)" placement="start">
+            <TButton size="sm" :variant="nodesOpen ? 'soft' : 'ghost'" :color="nodesOpen ? 'primary' : 'neutral'" icon="components" aria-label="Nodes" :aria-pressed="nodesOpen" @click="toggleNodes" />
+          </TTooltip>
+          <TTooltip v-if="!readOnly && nodesOpen" :text="nodesPinned ? 'Let the node list fold away' : 'Keep the node list open'" placement="start">
+            <TButton size="sm" variant="ghost" :color="nodesPinned ? 'primary' : 'neutral'" :icon="nodesPinned ? 'pinned' : 'pin'" :aria-label="nodesPinned ? 'Unpin the node list' : 'Pin the node list'" :aria-pressed="nodesPinned"
+              @click="nodesPinned = !nodesPinned" />
+          </TTooltip>
+          <TTooltip :text="inspectorOpen ? 'Hide the inspector' : 'Show the inspector'" placement="start">
+            <TButton size="sm" :variant="inspectorOpen ? 'soft' : 'ghost'" :color="inspectorOpen ? 'primary' : 'neutral'" icon="adjustments-horizontal" aria-label="Inspector" :aria-pressed="inspectorOpen"
+              @click="inspectorOpen = !inspectorOpen" />
+          </TTooltip>
+        </nav>
       </div>
     </TCard>
   </TSectionLayout>
@@ -479,11 +480,11 @@ const problemLabel = computed(() => [
 
 <style scoped>
 .pipeline-work { display: flex; flex: 1 1 auto; min-height: 0; }
-.pipeline-palette { width: 220px; flex: 0 0 220px; display: flex; flex-direction: column; border-inline-end: 1px solid var(--tblr-border-color); background: var(--tblr-bg-surface); }
-.pipeline-palette-heading { padding: 0.75rem 0.75rem 0.25rem; font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tblr-secondary); }
-.pipeline-palette-item { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.375rem 0.75rem; border: 0; background: none; text-align: start;
-  font-size: 0.8125rem; color: var(--tblr-body-color); cursor: grab; }
-.pipeline-palette-item:hover { background: var(--tblr-bg-surface-secondary, rgba(0, 0, 0, 0.04)); }
+.pipeline-stage { position: relative; display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
+.pipeline-nodes { position: absolute; top: 0; right: 0; bottom: 0; z-index: 10; width: 320px; max-width: 100%; background: var(--tblr-bg-surface);
+  border-inline-start: 1px solid var(--tblr-border-color); box-shadow: -8px 0 24px rgba(0, 0, 0, 0.08); }
+.pipeline-rail { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; width: 44px; flex: 0 0 44px; padding: 0.5rem 0;
+  border-inline-start: 1px solid var(--tblr-border-color); background: var(--tblr-bg-surface); }
 .pipeline-problems { max-height: 9.5rem; overflow-y: auto; padding: 0.25rem 0; flex-shrink: 0; }
 .pipeline-problem { display: flex; align-items: center; gap: 0.5rem; width: 100%; padding: 0.25rem 1rem; border: 0; background: none; text-align: start;
   font-size: 0.8125rem; color: var(--tblr-body-color); min-width: 0; }
@@ -492,6 +493,7 @@ const problemLabel = computed(() => [
 /* Narrow screens: the canvas, then the inspector below it; nodes are added on a wider one. */
 @media (max-width: 991.98px) {
   .pipeline-work { flex-direction: column; overflow-y: auto; }
-  .pipeline-palette { display: none; }
+  .pipeline-stage { flex: none; }
+  .pipeline-nodes, .pipeline-rail { display: none; }
 }
 </style>

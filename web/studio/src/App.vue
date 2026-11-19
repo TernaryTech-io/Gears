@@ -27,8 +27,8 @@ const licenseWarning = computed(() => {
 
 // The project open now, from the route; its name comes from the project page once it's loaded.
 const projectId = computed(() => route.name === 'project' ? String(route.params.id) : null)
-// The Page Builder needs the room: the sidebar folds while it's open (not remembered).
-const pageBuilderOpen = computed(() => route.name === 'project' && route.params.section === 'pages')
+// The Page Builder and the automation canvases need the room: the sidebar folds while one is open (not remembered).
+const pageBuilderOpen = computed(() => route.name === 'project' && ['pages', 'pipelines', 'workflows'].includes(String(route.params.section)))
 
 // Inside a project, its menu groups; a group of one section is a plain link. The App Builder shows
 // only when the project has an Application.

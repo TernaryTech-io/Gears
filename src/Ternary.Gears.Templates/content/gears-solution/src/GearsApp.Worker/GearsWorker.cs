@@ -166,7 +166,8 @@ public static class GearsWorker
                 ["outputs"] = new JsonArray([.. t.Outputs.Select(o => (JsonNode)o)]),
                 ["settings"] = JsonSerializer.SerializeToNode(t.Settings, Json),
                 ["assembly"] = t.Type.Assembly.GetName().Name,
-                ["outputsFrom"] = t.OutputsFrom
+                ["outputsFrom"] = t.OutputsFrom,
+                ["kind"] = t.Kind.ToString()
             })]),
             ["pipelines"] = new JsonArray([.. pipelines.Select(p => (JsonNode)new JsonObject
             {

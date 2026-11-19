@@ -9,9 +9,20 @@ using Ternary.Gears.Workspaces;
 namespace Ternary.Gears.Hosting;
 
 /// <summary>A node type in a Worker's build: what the canvas's palette shows.</summary>
-/// <remarks><c>OutputsFrom</c>: the setting whose values are outputs too (an output per model an Extract node reads).</remarks>
+/// <remarks>
+/// <c>OutputsFrom</c>: the setting whose values are outputs too (an output per model an Extract node reads).
+/// <c>Kind</c>: its "Add a next step" list (<see cref="NodeKind"/>); null from a Worker built before kinds.
+/// <c>Standard</c>: one of Gears' own (in Ternary.Gears.Core), which needs no Worker build to be offered.
+/// </remarks>
 public sealed record NodeTypeInfo(string Key, string Name, string? Category, string? Description, string Gather, bool ChangesShape,
-    IReadOnlyList<string> Outputs, IReadOnlyList<NodeSettingField> Settings, string? Assembly, string? OutputsFrom = null);
+    IReadOnlyList<string> Outputs, IReadOnlyList<NodeSettingField> Settings, string? Assembly, string? OutputsFrom = null,
+    string? Kind = null, bool Standard = false)
+{
+    /// <summary>What the catalog says of a node type found in code.</summary>
+    public static NodeTypeInfo From(NodeTypeDescriptor t, bool standard = false)
+        => new(t.Key, t.Name, t.Category, t.Description, t.Gather.ToString(), t.ChangesShape, t.Outputs, t.Settings,
+            t.Type.Assembly.GetName().Name, t.OutputsFrom, t.Kind.ToString(), standard);
+}
 
 /// <summary>A pipeline's checks against the node types it was built with.</summary>
 public sealed record PipelineCheck(string Name, IReadOnlyList<PipelineIssue> Issues);
@@ -40,6 +51,20 @@ public sealed record NodeCatalog(string Commit, DateTime Described, IReadOnlyLis
 public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, LicenseService licenses, IDataSourceProvider<IGearsRecord, Key> db)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
+
+    /// <summary>
+    /// Gears' own node types (Data Source, Conversion, Map, Rule, Validate…), from Ternary.Gears.Core:
+    /// the server knows them without a Worker, so the palette has them before anything's built.
+    /// </summary>
+    public static IReadOnlyList<NodeTypeInfo> Standard { get; } =
+        [.. NodeTypeRegistry.FromAssemblies(typeof(PipelineRuntime).Assembly).Types.OrderBy(t => t.Key).Select(t => NodeTypeInfo.From(t, true))];
+
+    /// <summary>
+    /// The node types a pipeline can use: the standard ones, then the Worker's own from its catalog
+    /// (the Worker's copy of a standard one gives way to the server's, which is current).
+    /// </summary>
+    public static IReadOnlyList<NodeTypeInfo> WithStandard(NodeCatalog? catalog)
+        => [.. Standard, .. (catalog?.NodeTypes ?? []).Where(t => !Standard.Any(s => string.Equals(s.Key, t.Key, StringComparison.OrdinalIgnoreCase)))];
 
     /// <summary>
     /// Describes the Worker built in <paramref name="folder"/> at <paramref name="commit"/>, and keeps
@@ -82,9 +107,12 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
             ? Parse(record.Commit, record.Described, record.Json)
             : null;
 
-    /// <summary>What the checks need of a catalog's node types (null for none: the types aren't checked).</summary>
+    /// <summary>
+    /// What the checks need of a catalog's node types, the standard ones included (null with no
+    /// catalog: a Worker's own types aren't known, so the types aren't checked).
+    /// </summary>
     public static Func<string, NodeTypeShape?>? Lookup(NodeCatalog? catalog)
-        => catalog is null ? null : key => catalog.NodeTypes.FirstOrDefault(t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase)) is { } t
+        => catalog is null ? null : key => WithStandard(catalog).FirstOrDefault(t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase)) is { } t
             ? new NodeTypeShape(t.Key, t.Name, t.Outputs) { OutputsFrom = t.OutputsFrom }
             : null;
 
