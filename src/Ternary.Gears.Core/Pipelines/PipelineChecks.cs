@@ -53,15 +53,24 @@ public static partial class PipelineChecks
     public static IReadOnlyList<PipelineIssue> Check(PipelineDefinition pipeline, Func<string, NodeTypeShape?>? find)
         => Check(pipeline, find, null);
 
-    /// <summary>The outputs a node's setting gives (<see cref="OutputsFromAttribute"/>): its text, or the texts in its list.</summary>
+    /// <summary>
+    /// The outputs a node's setting gives (<see cref="OutputsFromAttribute"/>): its text, or the
+    /// texts in its list, or the <c>name</c> of each object in it (a Branch node's cases).
+    /// </summary>
     public static IReadOnlyList<string> SettingOutputs(NodeDefinition node, string? setting)
     {
         if (setting is null)
             return [];
         var value = node.Settings.FirstOrDefault(s => string.Equals(s.Key, setting, StringComparison.OrdinalIgnoreCase)).Value;
+        static string? NameOf(JsonNode? v) => v switch
+        {
+            JsonValue text when text.TryGetValue<string>(out var s) => s,
+            JsonObject o => o.FirstOrDefault(p => string.Equals(p.Key, "name", StringComparison.OrdinalIgnoreCase)).Value is JsonValue n && n.TryGetValue<string>(out var s) ? s : null,
+            _ => null
+        };
         return value switch
         {
-            JsonArray list => [.. list.Select(v => v is JsonValue text && text.TryGetValue<string>(out var s) ? s : null).OfType<string>().Where(s => s.Length > 0)],
+            JsonArray list => [.. list.Select(NameOf).OfType<string>().Select(s => s.Trim()).Where(s => s.Length > 0)],
             JsonValue one when one.TryGetValue<string>(out var s) && s.Length > 0 => [s],
             _ => []
         };

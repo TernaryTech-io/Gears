@@ -11,6 +11,8 @@ import FilterGroupEditor from '../FilterGroupEditor.vue'
 import { ExpressionError, hasExpression, read as readExpression } from '../pages/expressions'
 import ConversionGrid, { type PropertyConverters } from './ConversionGrid.vue'
 import MappingGrid, { type MapEntry } from './MappingGrid.vue'
+import NamedRows from './NamedRows.vue'
+import CodeField from '../pages/CodeField.vue'
 import { STRIDE } from './layout'
 import { api, type FilterGroup, type NodeSettingField, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type PipelineNode, type QuerySource, type RecordModel } from '../../api'
 
@@ -107,6 +109,7 @@ function expressionProblem(text: unknown): string | undefined {
 }
 /** "needsReview" as "Needs review". */
 const choiceLabel = (value: string) => value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase()).replace(/ ([A-Z])/g, (_, c: string) => ` ${c.toLowerCase()}`)
+  .replace(/\bjson\b/i, 'JSON')
 
 // ---- The Conversion and Map grids ----
 const modelNamed = (name: unknown) => (props.choices?.models ?? []).find(m => m.name === name)
@@ -162,6 +165,33 @@ const pickHint = (f: NodeSettingField) => f.picks === 'file'
 
 // ---- Settings: a form from the catalog; JSON for fields the catalog doesn't describe ----
 const fields = computed(() => info.value?.settings ?? [])
+/** Whether a setting shows: always, or while the setting it depends on has one of its values (any set value when it names none). */
+function showsField(f: NodeSettingField) {
+  if (!f.when) return true
+  const other = fields.value.find(x => x.name.toLowerCase() === f.when!.setting.toLowerCase())
+  const value = String(setting(f.when.setting) ?? other?.default ?? '')
+  return f.when.values.length ? f.when.values.some(v => v.toLowerCase() === value.toLowerCase()) : !!value && value.toLowerCase() !== 'none'
+}
+/** Why text with {{ }} in it doesn't read; nothing for plain text. */
+function templateProblem(text: unknown): string | undefined {
+  if (typeof text !== 'string' || !hasExpression(text)) return undefined
+  try { readExpression(text); return undefined } catch (e) { return e instanceof ExpressionError ? `It doesn't read: ${e.message}` : undefined }
+}
+/** The rows a list setting edits, and how they're labelled. */
+const rowsOf = (f: NodeSettingField) => ({
+  assignments: { field: 'value', name: 'customer.name', value: '{{ Amount * 2 }}', add: 'Add a value', noun: 'Value' },
+  cases: { field: 'condition', name: 'Large', value: '{{ total >= 100 }}', add: 'Add a case', noun: 'Case' },
+  pairs: { field: 'value', name: 'Name', value: 'Text, or {{ id }}', add: 'Add one', noun: f.label },
+  names: { field: null, name: 'Late', value: '', add: 'Add an output', noun: 'Output' }
+} as Record<string, { field: string | null; name: string; value: string; add: string; noun: string }>)[f.picks ?? ''] ?? null
+/** The Vault secrets to pick from; the one it has stays listed (as missing) when Development has none by that name. */
+function secretItems(f: NodeSettingField) {
+  const current = setting(f.name)
+  const items: { label: string; value: string; icon?: string; description?: string }[] = (props.choices?.secrets ?? []).map(name => ({ label: name, value: name, icon: 'key' }))
+  if (typeof current === 'string' && current && !items.some(i => i.value === current))
+    items.unshift({ label: current, value: current, description: "Not in Development's Vault", icon: 'alert-triangle' })
+  return [{ label: 'None', value: '' }, ...items]
+}
 const extra = computed(() => props.node ? Object.keys(props.node.settings).filter(k => !fields.value.some(f => f.name.toLowerCase() === k.toLowerCase())) : [])
 function setting(name: string) {
   const s = props.node?.settings ?? {}
@@ -286,13 +316,29 @@ function moveStage(index: number, by: number) {
       <TSeparator v-if="section === 'all'" label="Settings" />
       <template v-if="info">
         <p v-if="!fields.length && !extra.length" class="small text-secondary mb-0">{{ info.name }} has no settings.</p>
-        <template v-for="f in fields" :key="f.name">
+        <template v-for="f in fields.filter(showsField)" :key="f.name">
           <TSwitch v-if="f.type === 'boolean'" :model-value="(setting(f.name) ?? f.default) === true" :label="f.label" :description="f.description ?? undefined" :disabled="readOnly"
             @update:model-value="v => setSetting(f.name, v || undefined)" />
           <TFormField v-else-if="f.picks === 'expression'" :label="f.label" :description="f.description ?? undefined" :required="f.required"
             :error="expressionProblem(setting(f.name))" hint="Worked out for each item, by its values' names: {{ Amount > 0 }}">
             <TTextarea class="font-monospace" :rows="2" autoresize :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly"
               :placeholder="'{{ }}'" @update:model-value="v => setSetting(f.name, v)" />
+          </TFormField>
+          <TFormField v-else-if="f.picks === 'template'" :label="f.label" :description="f.description ?? undefined" :required="f.required" :error="templateProblem(setting(f.name))">
+            <TTextarea class="font-monospace" :rows="2" autoresize :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly"
+              @update:model-value="v => setSetting(f.name, v)" />
+          </TFormField>
+          <TFormField v-else-if="rowsOf(f)" :label="f.label" :description="f.description ?? undefined" :required="f.required">
+            <NamedRows :field="rowsOf(f)!.field" :name-placeholder="rowsOf(f)!.name" :value-placeholder="rowsOf(f)!.value" :add-label="rowsOf(f)!.add" :noun="rowsOf(f)!.noun"
+              :read-only="readOnly" :model-value="listOf<Record<string, unknown> | string>(f)" @update:model-value="v => setSetting(f.name, v.length ? v : undefined)" />
+          </TFormField>
+          <TFormField v-else-if="f.picks === 'script'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
+            <CodeField language="javascript" :label="f.label" :title="`${node.name || info.name}: ${f.label}`" height="14rem" :read-only="readOnly"
+              :model-value="(setting(f.name) as string | undefined) ?? (typeof f.default === 'string' ? f.default : '')" @update:model-value="v => setSetting(f.name, v)" />
+          </TFormField>
+          <TFormField v-else-if="f.picks === 'secret'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
+            <TSelect :model-value="(setting(f.name) as string | undefined) ?? ''" :items="secretItems(f)" :disabled="readOnly" :aria-label="f.label"
+              @update:model-value="v => setSetting(f.name, v || undefined)" />
           </TFormField>
           <TFormField v-else-if="f.picks === 'conversions'" :label="f.label" :description="f.description ?? undefined">
             <ConversionGrid :model="modelOf(f)" :converters="choices?.converters ?? []" :read-only="readOnly"

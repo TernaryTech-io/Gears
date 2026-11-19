@@ -1686,7 +1686,84 @@ second, and the run's trace shows every step.
          product created through the proxy starts the Record changed workflow.
 
    - **4c, the core nodes:** HTTP request, Script (Jint), Set values, Branch, Notify and Email,
-     Run pipeline (hand off to the Worker), and the user's core node list.
+     Run pipeline (hand off to the Worker), and the user's core node list. Split 2026-11-19:
+     - **4c-1, nodes that need nothing new from the server:**
+       - **Set values** (Map & Transform): a list of names (`customer.name` reaches inside),
+         each with a value, a `{{ }}` expression or text. *Keep the rest* is on by default;
+         turning it off keeps only the values set.
+       - **Branch** (Rules & Routing): named cases, each with a condition. The item leaves
+         by the first case that holds, or by Otherwise. Each case is an output.
+       - **Script** (Core): JavaScript in Jint, with a time limit, a memory limit and a cap
+         on statements. The item's values are `item`. `gears` gives `log`, `output(name)`,
+         `fail(message)` and `emit(values, output)`. It has no access to the network, files
+         or .NET.
+       - **HTTP request** (External Connections):
+         - a method, an address, query values, headers and a body, all of which take `{{ }}`;
+         - authentication from a Vault secret: Bearer, Basic, or a header;
+         - the response kept in a value (`response` by default) with its status, headers and
+           body;
+         - a status outside 2xx is a Failure unless that's turned off;
+         - a timeout.
+
+         Execute step (a dry run) sends only GET and HEAD. The other methods show the
+         request they'd send.
+       *4c-1 built 2026-11-19, awaiting review:*
+       - **The nodes** are in Core (`Pipelines/Standard/CoreNodes.cs`), so the server and the
+         Worker both run them:
+         - **Set values** (`SetValues`): the values are worked out on the item as it came in.
+           A name matches one that's already there, ignoring case.
+         - **Branch** (`Branch`): First or All. With All, a copy of the item leaves by each
+           case that holds. A case's output exists as soon as it's named
+           (`OutputsFrom` now also reads objects' `name`).
+         - **Script** (`Script`): Jint 4.18, strict mode.
+           - Limits: 1–30 s (5 by default), 32 MB, 5 million statements, recursion depth 256.
+           - No CLR access, no `require`, and no network or files.
+           - `gears.log` lines are the step's message.
+           - Errors give the script's own line number.
+         - **HTTP request** (`HttpRequest`):
+           - Credentials come from `IGearsSecrets` (the environment's Vault).
+           - `NodeRunOptions.DryRun` marks an Execute step.
+           - The server's pooled `IHttpClientFactory` client is named `Gears.HttpRequest`.
+           - Responses are capped at 5 MB. A JSON body is parsed; anything else is kept as
+             text.
+           - Authorization, Cookie and the auth header never appear in a trace.
+       - **Settings:**
+         - New pickers: assignments, cases, script, pairs, secret, names and template (text
+           with optional `{{ }}`).
+         - `[ShownWhen]` shows a setting only for some values of another; for example, User
+           only for Basic.
+       - **The Studio:**
+         - `NamedRows` edits values, cases, headers, query values and outputs, checking each
+           expression.
+         - Script uses the Monaco code field.
+         - Secrets are picked from Development's Vault.
+         - Fields hide by `when`. A Branch card's handles follow its cases.
+       - **Tests:**
+         - `CoreNodeTests` (Pipelines):
+           - Set values, keeping or dropping the rest;
+           - Branch, First and All, and the check that an output isn't a case;
+           - Script changing, replacing, routing and emitting;
+           - ten failures, including the sandbox, the time limit and memory;
+           - HTTP with a Bearer secret, query, headers and a JSON template;
+           - error statuses, kept or allowed;
+           - bad addresses and missing secrets;
+           - a dry run.
+         - `CoreNodeWorkflowTests` (Server, no Worker):
+           - a web hook through all four nodes to a fake CRM and back;
+           - the trace has Branch's output and the script's log, and no token;
+           - Execute step doesn't send the POST.
+         - A browser check:
+           - the HTTP request calls a second workflow's hook on the same server: 201 "CRM-N-1
+             large", and a small order goes by Otherwise;
+           - the modals' rows, cases and Script editor;
+           - Header authentication hides User;
+           - Execute step shows the POST unsent;
+           - dark theme, and no page errors.
+       - **Noted:** the HTTP request can reach any address the server can, including internal
+         ones. A list of allowed hosts per environment can come later if that's needed.
+     - **4c-2, nodes that need the server's help:** Notify, Email (a mail server set up for
+       each environment), and Run pipeline (hand off to the Worker). Their decisions are
+       taken at 4c-1's review. The user's list follows.
 5. The exit test.
 
 ### Later

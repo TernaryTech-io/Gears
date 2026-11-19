@@ -510,7 +510,8 @@ export interface PipelineState { commit: string | null; pipeline: PipelineDefini
 export interface NodeSettingField {
   name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
   /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
-  picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings' | null
+  picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings'
+    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | null
   of?: string | null
   /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. */
   kinds?: string | null
@@ -518,6 +519,8 @@ export interface NodeSettingField {
   default?: unknown
   /** For a choice: the values it takes. */
   options?: string[] | null
+  /** When it shows: while `setting` has one of `values` (any set value when empty). Always when unset. */
+  when?: { setting: string; values: string[] } | null
 }
 /** What a pipeline's settings can pick from: the project's models and shapes, its data sources, and Development's files. */
 /** Where a kind of automation's files are. */
@@ -546,6 +549,8 @@ export interface StepResult {
 }
 export interface PipelineChoices {
   models: RecordModel[]; dataSources: { name: string; kind: DataSourceKind }[]; files: string[]
+  /** Development's Vault secrets, by name. */
+  secrets?: string[]
   /** The project's Converters: what each gives. */
   converters: { name: string; output: PropertyType }[]
 }

@@ -101,7 +101,21 @@ public enum SettingPicks
     /// <summary>Converters per property of the model another setting names (<see cref="PicksAttribute.Of"/>): the Conversion node's grid.</summary>
     Conversions,
     /// <summary>What fills each property of the target another setting names (<see cref="PicksAttribute.Of"/>): the Map node's grid.</summary>
-    Mappings
+    Mappings,
+    /// <summary>Values to set, each a name and an expression: the Set values node's list.</summary>
+    Assignments,
+    /// <summary>Named cases, each with a condition: the Branch node's list.</summary>
+    Cases,
+    /// <summary>JavaScript: the Script node's code.</summary>
+    Script,
+    /// <summary>Names with values (expressions): headers, query values.</summary>
+    Pairs,
+    /// <summary>A secret in the environment's Vault, by name.</summary>
+    Secret,
+    /// <summary>A list of names, such as a Script node's outputs.</summary>
+    Names,
+    /// <summary>Text with <c>{{ }}</c> expressions in it, or none: an address, a body.</summary>
+    Template
 }
 
 /// <summary>
@@ -120,6 +134,23 @@ public sealed class PicksAttribute(SettingPicks picks) : Attribute
     /// <summary>For <see cref="SettingPicks.DataSource"/>: the kinds it takes, comma separated (<c>Csv,Xlsx</c>); any when unset.</summary>
     public string? Kinds { get; set; }
 }
+
+/// <summary>
+/// Shows a node setting only while another setting has one of some values (an HTTP request's
+/// User only for Basic authentication); it's hidden, and kept, otherwise.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = true)]
+public sealed class ShownWhenAttribute(string setting, params object[] values) : Attribute
+{
+    /// <summary>The other setting, by its C# name.</summary>
+    public string Setting { get; } = setting;
+
+    /// <summary>Its values that show this one: enum values or text; any value but "none" (or empty) when there are none.</summary>
+    public IReadOnlyList<object> Values { get; } = values;
+}
+
+/// <summary>When a setting shows (<see cref="ShownWhenAttribute"/>): the other setting's JSON name, and its values (camelCase); any set value when empty.</summary>
+public sealed record SettingCondition(string Setting, IReadOnlyList<string> Values);
 
 /// <summary>
 /// The node type's outputs include the values of one of its settings (a list of names, or one):
@@ -272,8 +303,10 @@ public sealed record NodeTypeDescriptor(
 /// <param name="Kinds">For a data source: the kinds it takes (<c>Csv,Xlsx</c>); any when null.</param>
 /// <param name="Default">Its value when it isn't set (the settings class's initial value); null for none.</param>
 /// <param name="Options">For a choice (an enum): the values it takes, as they're written (camelCase).</param>
+/// <param name="When">When it shows (<see cref="ShownWhenAttribute"/>); always when null.</param>
 public sealed record NodeSettingField(string Name, string Type, string Label, string? Description, bool Required,
-    string? Picks = null, string? Of = null, string? Kinds = null, JsonNode? Default = null, IReadOnlyList<string>? Options = null);
+    string? Picks = null, string? Of = null, string? Kinds = null, JsonNode? Default = null, IReadOnlyList<string>? Options = null,
+    SettingCondition? When = null);
 
 /// <summary>The node types found in assemblies: the canvas's palette, and what workers run.</summary>
 public sealed class NodeTypeRegistry
@@ -345,7 +378,11 @@ public sealed class NodeTypeRegistry
                     picks is null ? null : JsonNamingPolicy.CamelCase.ConvertName(picks.Picks.ToString()),
                     picks?.Of is { } of ? JsonNamingPolicy.CamelCase.ConvertName(of) : null, picks?.Kinds, DefaultOf(p, initial),
                     (Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType) is { IsEnum: true } choice
-                        ? [.. Enum.GetNames(choice).Select(JsonNamingPolicy.CamelCase.ConvertName)] : null);
+                        ? [.. Enum.GetNames(choice).Select(JsonNamingPolicy.CamelCase.ConvertName)] : null,
+                    p.GetCustomAttribute<ShownWhenAttribute>() is { } when
+                        ? new SettingCondition(JsonNamingPolicy.CamelCase.ConvertName(when.Setting),
+                            [.. when.Values.Select(v => JsonNamingPolicy.CamelCase.ConvertName(v.ToString()!))])
+                        : null);
             })];
     }
 

@@ -10,8 +10,11 @@ using Ternary.Gears.Setup;
 
 namespace Ternary.Gears.Server.Tests;
 
-/// <summary>The Gears server on a temp SQLite database and data folder, with the dev licensing stub.</summary>
-public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicationFactory<Program>
+/// <summary>
+/// The Gears server on a temp SQLite database and data folder, with the dev licensing stub.
+/// <paramref name="services"/> changes its services after Program registers them (a fake HTTP handler).
+/// </summary>
+public sealed class GearsApp(Edition edition = Edition.Community, Action<IServiceCollection>? services = null) : WebApplicationFactory<Program>
 {
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "ternary-gears-server-tests", Guid.NewGuid().ToString("N"));
 
@@ -32,6 +35,8 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
         builder.UseSetting("TernaryData:DataSources:Gears:ConnectionString", $"Data Source={Path.Combine(_folder, "gears.db")}");
         builder.UseSetting("TernaryData:DataSources:Gears:Mode", "NewDatabase");
         builder.UseSetting("Gears:Workspaces:PackageFeed", PackageFeed);
+        if (services is not null)
+            builder.ConfigureServices(services);
     }
 
     /// <summary>The package feed generated projects build from: <c>GEARS_PACKAGE_FEED</c>, or <c>artifacts/packages</c>.</summary>

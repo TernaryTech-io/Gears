@@ -83,7 +83,9 @@ const edges = computed<Edge[]>(() => props.pipeline.connections.map((c, i) => {
 function settingValues(node: PipelineNode, name: string): string[] {
   const key = Object.keys(node.settings).find(k => k.toLowerCase() === name.toLowerCase())
   const value = key === undefined ? undefined : node.settings[key]
-  return Array.isArray(value) ? value.map(String).filter(Boolean) : typeof value === 'string' && value ? [value] : []
+  // Texts, or objects with a name (a Branch node's cases).
+  const nameOf = (v: unknown) => v && typeof v === 'object' ? String((v as Record<string, unknown>).name ?? '').trim() : String(v ?? '').trim()
+  return Array.isArray(value) ? value.map(nameOf).filter(Boolean) : typeof value === 'string' && value ? [value] : []
 }
 
 // ---- Editing ----

@@ -117,6 +117,11 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
             return gearsModels;
         });
         services.AddSingleton<IGearsFiles>(new EnvironmentFiles(files, project, environment));
+        services.AddSingleton<IGearsSecrets>(new EnvironmentSecrets(vault, project, environment));
+        services.AddSingleton(new NodeRunOptions { DryRun = dryRun });
+        // The server's HTTP clients (pooled across runs), for the HTTP request node.
+        if (root.GetService<IHttpClientFactory>() is { } clients)
+            services.AddSingleton(clients);
         configure?.Invoke(services);
         return new NodeScope(services.BuildServiceProvider(), log);
     }
@@ -151,6 +156,12 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
 
     /// <summary>A state as JSON.</summary>
     public static JsonObject Json(WorkState state) => (JsonObject)JsonNode.Parse(state.ToJson())!;
+
+    /// <summary>An environment's Vault, as the HTTP request node reads it.</summary>
+    private sealed class EnvironmentSecrets(ProjectVault vault, GearsProject project, EnvironmentSlug slug) : IGearsSecrets
+    {
+        public string? Reveal(string name) => vault.Reveal(project, slug, name);
+    }
 
     /// <summary>An environment's File Storage, as the Data Source node reads it, through <see cref="ProjectFiles"/>.</summary>
     private sealed class EnvironmentFiles(ProjectFiles files, GearsProject project, EnvironmentSlug slug) : IGearsFiles
