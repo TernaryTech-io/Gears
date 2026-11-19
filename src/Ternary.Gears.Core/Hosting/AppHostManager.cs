@@ -413,6 +413,16 @@ public sealed class AppHostManager : IDisposable
         }
     }
 
+    /// <summary>
+    /// Whether the app (or the Worker) doesn't read a file, so needn't restart for it: the App
+    /// Builder's (the runtime reads them), the workflows (the Gears server runs them), and for the
+    /// app, the pipelines (the Worker runs them).
+    /// </summary>
+    internal static bool Unread(HostedPart part, string path)
+        => Views.AppBuilderRules.IsRuntimeOnly(path)
+            || path.StartsWith(Automation.WorkflowService.WorkflowsFolder + "/", StringComparison.Ordinal)
+            || (part == HostedPart.Api && path.StartsWith(WorkerProject.PipelinesFolder + "/", StringComparison.Ordinal));
+
     /// <summary>A new commit reached the environment: a wanted app (or Worker) restarts on it, once the current run ends.</summary>
     private void OnApplied(GearsProject project, EnvironmentSlug kind)
     {
@@ -424,11 +434,10 @@ public sealed class AppHostManager : IDisposable
             {
                 try
                 {
-                    // The App Builder's files (pages, menu, theme) are read by the runtime, not the app
-                    // or the Worker: a running one keeps going past them.
+                    // Files the running one doesn't read: it keeps going past them.
                     if (Find(project, kind, part) is { Status: AppStatus.Running, Commit: { } running } host
                         && _environments.Info(project, kind).AppliedCommit is { } applied
-                        && (await _workspace.ChangedFilesAsync(project, running, applied)).All(Views.AppBuilderRules.IsRuntimeOnly))
+                        && (await _workspace.ChangedFilesAsync(project, running, applied)).All(path => Unread(part, path)))
                     {
                         host.Commit = applied;
                         return;

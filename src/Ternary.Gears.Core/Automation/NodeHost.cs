@@ -43,7 +43,7 @@ public sealed class NodeScope : IAsyncDisposable
 /// and runs one node over one item, as the Worker's runtime does.
 /// </summary>
 public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspace, ProjectVault vault, ProjectFiles files, EnvironmentService environments,
-    ILoggerFactory loggers)
+    ILoggerFactory loggers, IServiceProvider root)
 {
     /// <summary>Gears' own node types: the ones the server runs.</summary>
     public static NodeTypeRegistry Standard => StandardTypes.Value;
@@ -105,7 +105,17 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
         if (!dryRun)
             models.RegisterProjectDatabase(services, configuration);
         services.AddSingleton(definitions);
-        services.AddSingleton(sp => GearsModels.Of(sp, [.. models.Categories, .. models.Databases], definitions, dryRun));
+        // A run's writes start the workflows listening for them (Record changed); a dry run writes nothing.
+        var events = dryRun ? null : root.GetService<AutomationEvents>();
+        services.AddSingleton(sp =>
+        {
+            var gearsModels = GearsModels.Of(sp, [.. models.Categories, .. models.Databases], definitions, dryRun);
+            if (events is not null)
+                gearsModels.Written = (model, inserted, records) => _ = events.RecordChangedAsync(project, environment, model.Name,
+                    inserted ? Pipelines.Standard.RecordChange.Created : Pipelines.Standard.RecordChange.Updated,
+                    [.. records.Select(r => r.Id.ToString())], [.. records.Select(r => GearsModels.ToJson(model, r))]);
+            return gearsModels;
+        });
         services.AddSingleton<IGearsFiles>(new EnvironmentFiles(files, project, environment));
         configure?.Invoke(services);
         return new NodeScope(services.BuildServiceProvider(), log);

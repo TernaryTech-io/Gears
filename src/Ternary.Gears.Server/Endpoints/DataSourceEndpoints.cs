@@ -97,11 +97,12 @@ internal static class DataSourceEndpoints
             Results.Ok(stored.List(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(kind))));
 
         files.MapPut("/{source}", async (string id, string kind, string source, string? fileName, ProjectService projects, DatabaseService databases,
-            HttpContext context, CancellationToken token) =>
+            Ternary.Gears.Automation.AutomationEvents events, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
             using var body = await Body(context, token);
             var (file, run) = await databases.UploadFileAsync(access.Project, context.CurrentUser(), Kind(kind), source, fileName ?? string.Empty, body.ToArray(), token);
+            _ = events.FileArrivedAsync(access.Project, Kind(kind), new(file.Id, file.FileName, file.Size, file.Source, context.CurrentUser().Email));
             return Results.Ok(new { file, run = run is null ? null : BuildRunDto.From(run, false) });
         });
 

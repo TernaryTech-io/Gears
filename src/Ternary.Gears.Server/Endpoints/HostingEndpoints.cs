@@ -198,6 +198,16 @@ internal static class AppProxy
             new Transformer(target, caller.Who, caller.Role));
         if (error != ForwarderError.None && !context.Response.HasStarted)
             throw new GearsException(GearsError.Unavailable, $"The {environment} app didn't answer.");
+        // Record changed: a write the app took starts the workflows listening for it, in the background.
+        if (error == ForwarderError.None && context.Response.StatusCode is >= 200 and < 300 && call is { Operation: not (ApiOperation.Read or ApiOperation.None) } written
+            && written.Relation is null)
+        {
+            var change = written.Operation.HasFlag(ApiOperation.Delete) ? Pipelines.Standard.RecordChange.Deleted
+                : written.Operation.HasFlag(ApiOperation.Create) ? Pipelines.Standard.RecordChange.Created : Pipelines.Standard.RecordChange.Updated;
+            string[] ids = segments.Length == 4 && !segments[3].Equals("upsert", StringComparison.OrdinalIgnoreCase) ? [segments[3]] : [];
+            _ = context.RequestServices.GetRequiredService<Ternary.Gears.Automation.AutomationEvents>()
+                .RecordChangedAsync(caller.Project, environment, written.Model, change, ids);
+        }
     }
 
     /// <summary>Who's calling the app: the project, who the app is told it is, their role (or <c>Service</c>), and whether by an Api Key.</summary>

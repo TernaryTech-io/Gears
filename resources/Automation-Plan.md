@@ -1650,6 +1650,41 @@ second, and the run's trace shows every step.
 
    - **4b, Record changed and File arrived.** A file uploaded to File Storage, or a record
      written through the app's API, starts the workflows that listen for it.
+
+     Decided 2026-11-19 (the user): **proxy now, app hook later.** Record changed fires for the
+     writes Gears sees: API calls through its proxy (Api Keys, the App Builder's pages) and
+     workflows' own writes. A save hook in Ternary.Data, reporting every write the app makes,
+     comes later. The core nodes start with the planned set, and the user's list follows.
+
+     *4b built 2026-11-19, awaiting review:*
+     - **The File arrived trigger** filters by a name or a `*`/`?` pattern, and by a data
+       source. Its values hold `file`: id, name, size, data source, and who uploaded it. It's
+       raised by uploads to File Storage and by External Data Source file uploads.
+     - **The Record changed trigger** takes a model (its class name; the API route's `order-line`
+       matches `OrderLine`) and a change (any, created, updated or deleted). Its values are
+       `model`, `change`, `ids` and `records` (the records only for Gears' own writes). It's
+       raised:
+       - by the proxy, after a write it forwarded succeeds (not a relation's; the id from the
+         path when there is one);
+       - by `GearsModels.Written`, which runs that write have, for workflows' inserts and
+         updates, one event per write with all its records.
+     - **`AutomationEvents`** starts every matching workflow in the environment, in the
+       background. A run's events carry its depth, and beyond 3 runs deep an event starts
+       nothing, so a workflow writing what it listens for stops.
+     - **Fixed on the way:** saving a workflow (or a pipeline) restarted the running app,
+       because a new commit restarts what's running unless only files it doesn't read changed.
+       Now the app skips workflows and pipelines, and the Worker skips workflows
+       (`AppHostManager.Unread`).
+     - **Tests:**
+       - `EventTriggerTests` (no Worker):
+         - a CSV upload starts the `*.csv` workflow, with the file in its values, and a
+           `.txt` starts nothing;
+         - a workflow's two copies start a Created workflow, with both ids and records;
+         - a workflow that writes its own trigger's model runs three times and stops;
+         - file name patterns.
+       - `AppHostingTests` (Integration): saving a workflow leaves the app running, and a
+         product created through the proxy starts the Record changed workflow.
+
    - **4c, the core nodes:** HTTP request, Script (Jint), Set values, Branch, Notify and Email,
      Run pipeline (hand off to the Worker), and the user's core node list.
 5. The exit test.

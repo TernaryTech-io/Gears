@@ -113,6 +113,19 @@ public sealed class GearsModels
 
     private readonly Dictionary<string, (int Inserted, int Updated)> _writes = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Told of each write that was made (not a dry run's): the model, whether it inserted, and the
+    /// records, with their keys. The Gears server starts the workflows listening for it.
+    /// </summary>
+    public Action<GearsModel, bool, IReadOnlyList<IRecord>>? Written { get; set; }
+
+    private IReadOnlyList<IRecord> Wrote(GearsModel model, bool inserted, IReadOnlyList<IRecord> records)
+    {
+        if (records.Count > 0)
+            Written?.Invoke(model, inserted, records);
+        return records;
+    }
+
     private IReadOnlyList<IRecord> Pretend(GearsModel model, IEnumerable<IRecord> records, bool insert)
     {
         if (model.IsShape)
@@ -216,11 +229,11 @@ public sealed class GearsModels
 
     /// <summary>Inserts records of the model, in one save, and returns them with their keys.</summary>
     public IReadOnlyList<IRecord> Insert(GearsModel model, IEnumerable<IRecord> records)
-        => DryRun ? Pretend(model, records, insert: true) : [.. Provider(model).Insert(records)];
+        => DryRun ? Pretend(model, records, insert: true) : Wrote(model, true, [.. Provider(model).Insert(records)]);
 
     /// <summary>Updates records of the model.</summary>
     public IReadOnlyList<IRecord> Update(GearsModel model, IEnumerable<IRecord> records)
-        => DryRun ? Pretend(model, records, insert: false) : [.. Provider(model).Update(records)];
+        => DryRun ? Pretend(model, records, insert: false) : Wrote(model, false, [.. Provider(model).Update(records)]);
 
     /// <summary>A record of the model by its key; null when there's none.</summary>
     public IRecord? Fetch(GearsModel model, Key id)

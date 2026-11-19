@@ -54,15 +54,18 @@ internal static class FileEndpoints
         });
 
         files.MapPost("", async (string id, string kind, string? fileName, string? tags, ProjectService projects, ProjectFiles stored,
-            HttpContext context, CancellationToken token) =>
+            Ternary.Gears.Automation.AutomationEvents events, HttpContext context, CancellationToken token) =>
         {
             var project = Project(projects, context, id, ProjectRole.Editor);
             if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
                 limit.MaxRequestBodySize = ProjectFiles.MaxBytes;
             using var body = new MemoryStream();
             await context.Request.Body.CopyToAsync(body, token);
-            return Results.Ok(stored.Upload(project, context.CurrentUser(), Kind(kind), fileName ?? "", body.ToArray(),
-                (tags ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)));
+            var uploaded = stored.Upload(project, context.CurrentUser(), Kind(kind), fileName ?? "", body.ToArray(),
+                (tags ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+            // File arrived: the workflows listening for it start, in the background.
+            _ = events.FileArrivedAsync(project, Kind(kind), new(uploaded.Id, uploaded.FileName, uploaded.Size, uploaded.DataSource, context.CurrentUser().Email));
+            return Results.Ok(uploaded);
         });
 
         files.MapDelete("/{file}", (string id, string kind, string file, ProjectService projects, ProjectFiles stored, HttpContext context) =>

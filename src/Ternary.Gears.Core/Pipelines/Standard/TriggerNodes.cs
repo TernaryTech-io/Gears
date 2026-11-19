@@ -153,3 +153,53 @@ public sealed class RespondNode(WorkflowReply? reply = null) : Node<RespondSetti
             : Success("The call was answered already, by a Respond node before this one."));
     }
 }
+
+/// <summary>The File arrived trigger's settings.</summary>
+public sealed class FileArrivedSettings
+{
+    [Display(Name = "File name", Description = "Which files: a name, or a pattern with * and ? (*.csv). Any file when it's empty.")]
+    public string? Name { get; set; }
+
+    [Picks(SettingPicks.DataSource)]
+    [Display(Name = "Data source", Description = "Only the files uploaded for this External Data Source.")]
+    public string? DataSource { get; set; }
+}
+
+/// <summary>
+/// Timers &amp; Triggers: a file uploaded to the environment's File Storage (in the Studio, or as an
+/// External Data Source's file). The item it sends on holds <c>file</c>: its id, name, size, data
+/// source and who uploaded it.
+/// </summary>
+[NodeType("File arrived", Key = "FileArrivedTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
+    Description = "Starts a run when a file is uploaded to the environment's File Storage, by its name or data source.")]
+public sealed class FileArrivedTriggerNode : Node<FileArrivedSettings>
+{
+    public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+}
+
+/// <summary>A change to a record.</summary>
+public enum RecordChange { Any, Created, Updated, Deleted }
+
+/// <summary>The Record changed trigger's settings.</summary>
+public sealed class RecordChangedSettings
+{
+    [Required, Picks(SettingPicks.Model)]
+    [Display(Name = "Model", Description = "Whose records.")]
+    public string? Model { get; set; }
+
+    [Display(Name = "Change", Description = "Which changes start a run.")]
+    public RecordChange Change { get; set; } = RecordChange.Any;
+}
+
+/// <summary>
+/// Timers &amp; Triggers: records of a model created, updated or deleted, by a call to the app's
+/// API through Gears (an Api Key, the App Builder's pages), or by a workflow's nodes. The item it
+/// sends on holds <c>model</c>, <c>change</c>, <c>ids</c> and, for Gears' own writes, <c>records</c>.
+/// </summary>
+/// <remarks>Writes made inside the app's own code come later, with a save hook in Ternary.Data.</remarks>
+[NodeType("Record changed", Key = "RecordChangedTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
+    Description = "Starts a run when a model's records are created, updated or deleted through the app's API or by a workflow.")]
+public sealed class RecordChangedTriggerNode : Node<RecordChangedSettings>
+{
+    public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+}
