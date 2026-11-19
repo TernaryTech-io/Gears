@@ -2,7 +2,10 @@
 // Automation › Pipelines: the project's pipelines (.gears/pipelines/{name}.json) on a canvas. The
 // side panel lists them (and hides); the work area is the canvas, with the right nav bar beside
 // it: the node list (Gears' own node types, and the Worker's once it's built), which folds itself
-// away, and the inspector. The Studio's menu folds while it's open. Builders draw them on Development, where each save is a commit
+// away, and the pipeline's own settings. The Studio's menu folds while it's open. A node opens in
+// the node modal (double-click, or Enter on the selected one), where Execute step runs it on the
+// server over what the steps before it sent: their last executions are kept until another
+// pipeline is opened, and the canvas shows each executed node's counts. Builders draw them on Development, where each save is a commit
 // (no build needed: the Worker reads them when it next starts); other environments show the
 // pipelines at their commit, read-only. A save is refused when the file would be broken (a bad
 // name, two nodes with one id, a connection to nowhere); node types the Worker doesn't have yet
@@ -14,12 +17,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useToast, type PanelListItem } from '@ternarytech-io/gears-ui'
 import {
   api, errorText,
-  type NodeCatalogInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type PipelineSet
+  type NodeCatalogInfo, type PipelineChoices, type StepState, type PipelineDefinition, type PipelineIssue, type PipelineSet
 } from '../api'
 import { environmentName, session } from '../session'
 import PipelineCanvas from './pipelines/PipelineCanvas.vue'
 import PipelineInspector from './pipelines/PipelineInspector.vue'
 import NodePanel from './pipelines/NodePanel.vue'
+import NodeModal, { type Execution, type StepInput } from './pipelines/NodeModal.vue'
+import type { PipelineNodeData } from './pipelines/PipelineNodeCard.vue'
 
 const props = defineProps<{ projectId: string; canEdit: boolean }>()
 const toast = useToast()
@@ -61,7 +66,6 @@ const readOnly = computed(() => !props.canEdit || !isDevelopment.value)
 const environment = computed(() => environmentName(session.environment))
 const nodeTypes = computed(() => catalog.value?.nodeTypes ?? [])
 const dirty = computed(() => !!pipeline.value && (savedName.value === null || JSON.stringify(pipeline.value) !== JSON.stringify(loaded.value)))
-const node = computed(() => pipeline.value?.nodes.find(n => n.id === selected.value) ?? null)
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
 const kind = () => isDevelopment.value ? undefined : session.environment
 
@@ -97,6 +101,7 @@ async function load() {
 watch(() => [props.projectId, session.environment], load, { immediate: true })
 
 function close() {
+  forgetExecutions()
   chosen.value = null
   loaded.value = pipeline.value = null
   savedName.value = null
@@ -110,6 +115,7 @@ async function open(name: string, force = false) {
   if (!force && dirty.value && !confirm(`Discard the changes to ${pipeline.value?.name || 'the new pipeline'}?`)) return
   try {
     const state = await api.pipeline(props.projectId, name, kind())
+    if (name !== chosen.value) forgetExecutions()
     chosen.value = name
     loaded.value = state.pipeline
     pipeline.value = copy(state.pipeline)
@@ -127,6 +133,7 @@ function create() {
   if (dirty.value && !confirm(`Discard the changes to ${pipeline.value?.name || 'the new pipeline'}?`)) return
   let n = 1
   while (set.value?.pipelines.some(p => p.name.toLowerCase() === `pipeline-${n}`)) n++
+  forgetExecutions()
   chosen.value = ''
   loaded.value = null
   pipeline.value = { name: `pipeline-${n}`, description: null, stages: [], nodes: [], connections: [] }
@@ -300,6 +307,11 @@ function onKey(event: KeyboardEvent) {
   if (mod && key === 's') {
     event.preventDefault()
     if (!readOnly.value && dirty.value && !busy.value) save()
+  } else if (modalOpen.value) {
+    // The node modal has the keys.
+  } else if (key === 'enter' && !mod && !typing(event.target) && selected.value) {
+    event.preventDefault()
+    openNode(selected.value)
   } else if (mod && !readOnly.value && !typing(event.target) && (key === 'z' || key === 'y')) {
     event.preventDefault()
     if (key === 'y' || event.shiftKey) redo()
@@ -334,7 +346,8 @@ const nodesOpen = ref(false)
 /** Kept open: it doesn't fold after a node is added or the pointer leaves it. */
 const nodesPinned = ref(false)
 const nodePanel = ref<InstanceType<typeof NodePanel> | null>(null)
-const inspectorOpen = ref(true)
+/** The pipeline's own settings (name, description, stages), beside the canvas. */
+const inspectorOpen = ref(false)
 let foldTimer: ReturnType<typeof setTimeout> | undefined
 function openNodes() {
   clearTimeout(foldTimer)
@@ -360,8 +373,96 @@ function addNode(key: string) {
   canvas.value?.add(key)
   if (!nodesPinned.value) nodesOpen.value = false
 }
-// A selected node opens the inspector.
-watch(selected, id => { if (id) inspectorOpen.value = true })
+
+// ---- The node modal, and Execute step ----
+const modalOpen = ref(false)
+const modalNode = ref<string | null>(null)
+const executions = ref<Record<string, Execution>>({})
+/** A first step's starting values, as JSON, by node. */
+const samples = ref<Record<string, string>>({})
+const running = ref<string | null>(null)
+function openNode(id: string) {
+  modalNode.value = id
+  selected.value = id
+  modalOpen.value = true
+}
+function forgetExecutions() {
+  executions.value = {}
+  samples.value = {}
+  modalOpen.value = false
+}
+const parentsOf = (id: string) => pipeline.value?.connections.filter(c => c.to === id) ?? []
+const nodeLabel = (id: string) => {
+  const n = pipeline.value?.nodes.find(x => x.id === id)
+  return n?.name || nodeTypes.value.find(t => t.key.toLowerCase() === n?.type.toLowerCase())?.name || n?.type || id
+}
+/** What a connection brought from its node's last execution; null when it hasn't been executed. */
+function itemsFrom(c: { from: string; output: string }) {
+  const done = executions.value[c.from]
+  return done ? done.result.items.filter(i => (i.output ?? '').toLowerCase() === c.output.toLowerCase()).map(i => ({ output: i.output, state: i.state })) : null
+}
+function sampleStates(id: string): StepState[] {
+  const text = samples.value[id]?.trim()
+  if (!text) return []
+  const parsed = JSON.parse(text)
+  return (Array.isArray(parsed) ? parsed : [parsed]).map(values => ({ values }))
+}
+/** A node's input: its sample values for a first step, else what its connections brought (null until they've all been executed). */
+function inputsOf(id: string): StepState[] | null {
+  const parents = parentsOf(id)
+  if (!parents.length) return sampleStates(id)
+  const items = parents.map(itemsFrom)
+  return items.some(i => i === null) ? null : items.flatMap(i => i!.map(x => x.state))
+}
+const modalInput = computed<StepInput | null>(() => {
+  const id = modalNode.value
+  if (!id || !pipeline.value) return null
+  const parents = parentsOf(id)
+  return parents.length
+    ? { kind: 'from', sources: parents.map(c => ({ id: c.from, label: nodeLabel(c.from), output: c.output, items: itemsFrom(c) })) }
+    : { kind: 'first' }
+})
+/** Executes a node on the server over its input, executing the steps before it first when they haven't been. */
+async function execute(id: string, depth = 0) {
+  if (!pipeline.value || depth > 25) return
+  let inputs = inputsOf(id)
+  if (inputs === null) {
+    for (const c of parentsOf(id))
+      if (!executions.value[c.from]) await execute(c.from, depth + 1)
+    inputs = inputsOf(id)
+    if (inputs === null) return // one before it couldn't be executed
+  }
+  running.value = id
+  try {
+    const result = await api.executeStep(props.projectId, pipeline.value, id, inputs)
+    const node = pipeline.value.nodes.find(n => n.id === id)
+    executions.value = { ...executions.value, [id]: { result, settings: JSON.stringify(node?.settings ?? {}), at: Date.now() } }
+  } catch (e) {
+    toast.add({ title: `${nodeLabel(id)} couldn't be executed.`, description: errorText(e, 'Execute step failed.'), color: 'error' })
+  } finally {
+    running.value = null
+  }
+}
+/** Each executed node's counts and how it went, for the canvas. */
+const ran = computed(() => {
+  const result: Record<string, PipelineNodeData['ran']> = {}
+  for (const [id, done] of Object.entries(executions.value)) {
+    const node = pipeline.value?.nodes.find(n => n.id === id)
+    if (!node) continue
+    const counts: Record<string, number> = {}
+    for (const item of done.result.items) counts[item.output ?? ''] = (counts[item.output ?? ''] ?? 0) + 1
+    const outcomes = done.result.outcomes.map(o => o.outcome)
+    result[id] = {
+      counts, stale: done.settings !== JSON.stringify(node.settings),
+      status: outcomes.includes('Failure') ? 'failed' : outcomes.includes('Review') ? 'review' : 'ok'
+    }
+  }
+  return result
+})
+function removeFromModal(id: string) {
+  modalOpen.value = false
+  canvas.value?.removeNode(id)
+}
 onBeforeUnmount(() => clearTimeout(foldTimer))
 const errorCount = computed(() => issues.value.filter(i => i.severity === 'Error').length)
 const warningCount = computed(() => issues.value.filter(i => i.severity === 'Warning').length)
@@ -451,14 +552,14 @@ const problemLabel = computed(() => [
       <div class="pipeline-work">
         <div class="pipeline-stage">
           <PipelineCanvas ref="canvas" :key="`${savedName ?? 'new'}`" v-model:selected="selected" :pipeline="pipeline" :node-types="nodeTypes" :issues="issues" :read-only="readOnly"
-            @open-nodes="openNodes" />
+            :ran="ran" @open-nodes="openNodes" @open-node="openNode" />
           <!-- The node list: over the canvas's right edge, folding itself away -->
           <aside v-if="!readOnly" v-show="nodesOpen" class="pipeline-nodes" aria-label="Node types" @mouseenter="holdOpen" @mouseleave="foldSoon">
             <NodePanel ref="nodePanel" :node-types="nodeTypes" :catalog="catalog" :has-worker="hasWorker" :refreshing="refreshing"
               @add="addNode" @refresh="refreshCatalog" @close="nodesOpen = false" />
           </aside>
         </div>
-        <PipelineInspector v-show="inspectorOpen" :pipeline="pipeline" :node="node" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" @remove="id => canvas?.removeNode(id)" />
+        <PipelineInspector v-show="inspectorOpen" :pipeline="pipeline" :node="null" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" />
         <!-- The right nav bar -->
         <nav class="pipeline-rail" aria-label="Canvas panels">
           <TTooltip v-if="!readOnly" text="Nodes (N)" placement="start">
@@ -468,12 +569,16 @@ const problemLabel = computed(() => [
             <TButton size="sm" variant="ghost" :color="nodesPinned ? 'primary' : 'neutral'" :icon="nodesPinned ? 'pinned' : 'pin'" :aria-label="nodesPinned ? 'Unpin the node list' : 'Pin the node list'" :aria-pressed="nodesPinned"
               @click="nodesPinned = !nodesPinned" />
           </TTooltip>
-          <TTooltip :text="inspectorOpen ? 'Hide the inspector' : 'Show the inspector'" placement="start">
-            <TButton size="sm" :variant="inspectorOpen ? 'soft' : 'ghost'" :color="inspectorOpen ? 'primary' : 'neutral'" icon="adjustments-horizontal" aria-label="Inspector" :aria-pressed="inspectorOpen"
+          <TTooltip :text="inspectorOpen ? 'Hide the pipeline\'s settings' : 'The pipeline\'s settings: name, description, stages'" placement="start">
+            <TButton size="sm" :variant="inspectorOpen ? 'soft' : 'ghost'" :color="inspectorOpen ? 'primary' : 'neutral'" icon="adjustments-horizontal" aria-label="Pipeline settings" :aria-pressed="inspectorOpen"
               @click="inspectorOpen = !inspectorOpen" />
           </TTooltip>
         </nav>
       </div>
+      <NodeModal v-model:open="modalOpen" :pipeline="pipeline" :node-id="modalNode" :node-types="nodeTypes" :issues="issues" :read-only="readOnly"
+        :choices="choices" :project-id="projectId" :executions="executions" :running="running" :input="modalInput"
+        :sample="modalNode ? samples[modalNode] ?? '' : ''" @update:sample="v => modalNode && (samples[modalNode] = v)"
+        @execute="id => execute(id)" @remove="removeFromModal" />
     </TCard>
   </TSectionLayout>
 </template>

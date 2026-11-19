@@ -1475,6 +1475,32 @@ second, and the run's trace shows every step.
      - The input is the output of the step before, from its last execution, or the sample
        values typed for a first step.
      - Each step's last output is kept for the session, and the canvas shows each node's count.
+
+     *2b built 2026-11-19, awaiting review:*
+     - **Opening a node:** `NodeModal.vue` opens on a double-click, or Enter on the selected
+       node. It has three panes:
+       - Input, from the steps before it, with a source picker when there are several;
+       - Parameters and Settings tabs: `PipelineInspector` in `section` mode, `embedded`;
+       - Output: a badge per outcome, the messages, "Would add 2 in CustomerRecord", any
+         warnings, then the items.
+       
+       `StepItems.vue` shows the items per output as a table or as JSON. A field that needs
+       review is shaded, with its message on hover.
+     - **Execute step** first executes any step before this one that hasn't been. Executions
+       are kept until another pipeline is opened. A first step runs once, with optional
+       starting values (JSON).
+     - **The canvas** shows the item count on each output, and a mark for how the step went
+       (all through, some held, some failed). The mark is faded once the node's settings
+       change since it ran, and the modal shows "Changed since".
+     - **The side panel** now holds only the pipeline's own settings: name, description and
+       stages. It's closed by default, and nodes open in the modal.
+     - **Browser check** (no Worker):
+       - Opening Validate says Map has to be executed first.
+       - Execute step runs Data Source, Map and Validate: 2 Success, 1 Review. The input is
+         Map's three rows, with the holders trimmed; the output is the two that went on.
+       - The counts on the canvas, then Enter on the Data Source: "Would add 2", and nothing
+         stored.
+       - Dark theme, and no page errors.
 3. **Workflows.**
    - `.gears/workflows`, the Workflows page on the same canvas.
    - The server's executor with its limits and queue, a Manual trigger.

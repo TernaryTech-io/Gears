@@ -1,0 +1,171 @@
+<script setup lang="ts">
+// A node, opened from the canvas (double-click, or Enter on the selected node): what comes in on
+// the left, its Parameters (the settings its node type declares) and Settings (name, id, stage,
+// worker, retries, connections) in the middle with Execute step, and what it sent on, on the right.
+// The input is what the steps before it sent this way the last time they were executed (executing
+// one that hasn't been executes it first); a first step runs once, with sample values if it's given
+// any. Execute step runs Gears' own node types on the server, as a dry run.
+import { computed, ref, watch } from 'vue'
+import type { NodeTypeInfo, PipelineChoices, PipelineDefinition, PipelineIssue, StepResult } from '../../api'
+import PipelineInspector from './PipelineInspector.vue'
+import StepItems, { type ShownItem } from './StepItems.vue'
+
+/** A node's last Execute step, and its settings then (to tell when it's changed since). */
+export interface Execution { result: StepResult; settings: string; at: number }
+/** Where the open node's input comes from. */
+export type StepInput =
+  | { kind: 'first' }
+  | { kind: 'from'; sources: { id: string; label: string; output: string; items: ShownItem[] | null }[] }
+
+const props = defineProps<{
+  pipeline: PipelineDefinition; nodeId: string | null; nodeTypes: NodeTypeInfo[]; issues: PipelineIssue[]; readOnly: boolean
+  choices?: PipelineChoices; projectId: string; executions: Record<string, Execution>; running: string | null; input: StepInput | null
+  /** Sample values for a first step, as JSON (an object, or a list of them). */
+  sample: string
+}>()
+const open = defineModel<boolean>('open', { default: false })
+const emit = defineEmits<{ execute: [id: string]; remove: [id: string]; 'update:sample': [text: string] }>()
+
+const node = computed(() => props.pipeline.nodes.find(n => n.id === props.nodeId) ?? null)
+const info = computed(() => node.value ? props.nodeTypes.find(t => t.key.toLowerCase() === node.value!.type.toLowerCase()) ?? null : null)
+const title = computed(() => node.value?.name || info.value?.name || node.value?.type || '')
+const tab = ref('parameters')
+watch(() => props.nodeId, () => { tab.value = 'parameters' })
+
+/** Gears' own node types run here; a developer's only in the Worker. */
+const executable = computed(() => !!info.value?.standard)
+const execution = computed(() => props.nodeId ? props.executions[props.nodeId] ?? null : null)
+const stale = computed(() => !!execution.value && !!node.value && execution.value.settings !== JSON.stringify(node.value.settings))
+const busy = computed(() => props.running !== null)
+
+// The input: a source at a time when it comes from several.
+const source = ref(0)
+watch(() => props.nodeId, () => { source.value = 0 })
+const sources = computed(() => props.input?.kind === 'from' ? props.input.sources : [])
+const current = computed(() => sources.value[source.value] ?? sources.value[0] ?? null)
+const sampleError = computed(() => {
+  if (!props.sample.trim()) return undefined
+  try {
+    const parsed = JSON.parse(props.sample)
+    const list = Array.isArray(parsed) ? parsed : [parsed]
+    return list.every(v => v && typeof v === 'object' && !Array.isArray(v)) ? undefined : 'Write an object of values, or a list of them.'
+  } catch (e) {
+    return e instanceof Error ? e.message : 'It isn\'t JSON.'
+  }
+})
+
+// The output: how it went, what it would have written, then the items.
+const outputItems = computed<ShownItem[]>(() => execution.value?.result.items.map(i => ({ output: i.output, state: i.state })) ?? [])
+const summary = computed(() => {
+  const outcomes = execution.value?.result.outcomes ?? []
+  const by = new Map<string, number>()
+  for (const o of outcomes) by.set(o.outcome, (by.get(o.outcome) ?? 0) + 1)
+  return [...by.entries()]
+})
+const messages = computed(() => [...new Set((execution.value?.result.outcomes ?? []).filter(o => o.outcome !== 'Success' && o.message).map(o => o.message!))].slice(0, 5))
+const outcomeColor = (outcome: string) => outcome === 'Success' ? 'success' : outcome === 'Review' ? 'warning' : outcome === 'Failure' ? 'error' : 'neutral'
+const when = computed(() => execution.value ? new Date(execution.value.at).toLocaleTimeString() : '')
+</script>
+
+<template>
+  <TModal v-model:open="open" size="full" :title="title">
+    <template #header>
+      <div v-if="node" class="d-flex align-items-center gap-2 w-100 me-2" style="min-width: 0">
+        <TIcon :name="info ? 'box' : 'box-off'" class="text-secondary fs-2" />
+        <div style="min-width: 0">
+          <h5 class="modal-title text-truncate">{{ title }}</h5>
+          <div class="small text-secondary text-truncate"><code>{{ node.id }}</code><template v-if="node.name || !info"> · {{ info?.name ?? node.type }}</template><template v-if="info?.category"> · {{ info.category }}</template></div>
+        </div>
+        <div class="ms-auto d-flex align-items-center gap-2">
+          <TTooltip :text="executable ? 'Run it over the input, on the server. A dry run: nothing is written.' : 'Your own node types run only in the Worker.'">
+            <TButton icon="player-play" label="Execute step" :loading="running === node.id" :disabled="!executable || busy || readOnly || !!sampleError" @click="emit('execute', node.id)" />
+          </TTooltip>
+          <TButton v-if="!readOnly" variant="ghost" color="error" icon="trash" aria-label="Remove the node" @click="emit('remove', node.id)" />
+        </div>
+      </div>
+    </template>
+
+    <div v-if="node" class="node-modal">
+      <!-- Input -->
+      <section class="node-modal-pane" aria-label="Input">
+        <div class="node-modal-heading">
+          <span>Input</span>
+          <TSelect v-if="sources.length > 1" v-model="source" size="sm" aria-label="From" class="ms-auto node-modal-from"
+            :items="sources.map((s, i) => ({ label: `${s.label} · ${s.output}`, value: i }))" />
+          <span v-else-if="current" class="ms-auto small text-secondary text-truncate">From <code>{{ current.id }}</code> · {{ current.output }}</span>
+        </div>
+        <div v-if="input?.kind === 'first'" class="p-3 vstack gap-2 overflow-auto">
+          <p class="small text-secondary mb-0">Nothing comes before it: it runs once, with an empty item, as a run starts it. Give it values to start with, if it reads them.</p>
+          <TFormField label="Starting values (JSON)" :error="sampleError" hint="An object, or a list of them for several items.">
+            <TTextarea class="font-monospace" :rows="8" :model-value="sample" :disabled="readOnly" placeholder='{ "Account": "A-1" }'
+              @update:model-value="v => emit('update:sample', v ?? '')" />
+          </TFormField>
+        </div>
+        <TEmpty v-else-if="current && current.items === null" icon="player-play" :title="`${current.label} hasn't been executed`"
+          description="Its output is this step's input. Executing this step executes it first.">
+          <TButton size="sm" color="neutral" icon="player-play" :label="`Execute ${current.label}`" :disabled="busy || readOnly" :loading="running === current.id" @click="emit('execute', current.id)" />
+        </TEmpty>
+        <StepItems v-else-if="current" :items="current.items ?? []" :empty="`${current.label} sent nothing out of ${current.output}.`" />
+      </section>
+
+      <!-- Parameters and Settings -->
+      <section class="node-modal-pane node-modal-middle" aria-label="Parameters and settings">
+        <div class="px-3 pt-2">
+          <TTabs v-model="tab" :items="[{ label: 'Parameters', value: 'parameters' }, { label: 'Settings', value: 'settings' }]" />
+        </div>
+        <div class="flex-fill overflow-auto p-3" style="min-height: 0">
+          <p v-if="info?.description && tab === 'parameters'" class="small text-secondary">{{ info.description }}</p>
+          <PipelineInspector embedded :section="tab === 'parameters' ? 'parameters' : 'settings'" :pipeline="pipeline" :node="node" :node-types="nodeTypes"
+            :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" />
+        </div>
+      </section>
+
+      <!-- Output -->
+      <section class="node-modal-pane" aria-label="Output">
+        <div class="node-modal-heading">
+          <span>Output</span>
+          <span v-if="execution" class="ms-auto small text-secondary text-truncate">
+            {{ when }} · {{ execution.result.milliseconds }} ms
+            <TBadge v-if="stale" color="warning" variant="soft" label="Changed since" class="ms-1" />
+          </span>
+        </div>
+        <div v-if="running === node.id" class="d-flex align-items-center justify-content-center gap-2 p-4 text-secondary"><TSpinner size="sm" /> Executing…</div>
+        <TEmpty v-else-if="!execution" icon="player-play" :title="executable ? 'Not executed yet' : 'Runs only in the Worker'"
+          :description="executable ? 'Execute step runs it over the input on the server, writing nothing, and shows what it sends on.' : 'It\'s your own node type: run the pipeline in the Worker to see what it does.'" />
+        <template v-else>
+          <div class="node-modal-summary">
+            <div class="d-flex flex-wrap gap-1">
+              <TBadge v-for="[outcome, count] in summary" :key="outcome" :color="outcomeColor(outcome)" variant="soft" :label="`${count} ${outcome}`" />
+            </div>
+            <ul v-if="messages.length" class="small mb-0 ps-3">
+              <li v-for="m in messages" :key="m">{{ m }}</li>
+            </ul>
+            <div v-for="w in execution.result.writes" :key="w.model" class="small text-secondary">
+              <TIcon name="database" /> Would {{ [w.inserted ? `add ${w.inserted}` : '', w.updated ? `update ${w.updated}` : ''].filter(Boolean).join(' and ') }}
+              in <code>{{ w.model }}</code>: a dry run writes nothing.
+            </div>
+            <TAlert v-for="(line, i) in execution.result.log" :key="i" color="warning" :title="line" class="mb-0" />
+          </div>
+          <StepItems :items="outputItems" :total="execution.result.total" empty="It sent nothing on." class="flex-fill" />
+        </template>
+      </section>
+    </div>
+  </TModal>
+</template>
+
+<style scoped>
+.node-modal { display: grid; grid-template-columns: minmax(0, 1fr) minmax(22rem, 1.1fr) minmax(0, 1fr); height: calc(100vh - 11rem); min-height: 24rem;
+  margin: calc(-1 * var(--tblr-modal-padding, 1rem)); }
+.node-modal-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--tblr-bg-surface-secondary, var(--tblr-body-bg)); }
+.node-modal-middle { background: var(--tblr-bg-surface); border-inline: 1px solid var(--tblr-border-color); }
+.node-modal-heading { display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--tblr-border-color);
+  font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tblr-secondary); min-height: 2.75rem; }
+.node-modal-heading > :not(:first-child) { text-transform: none; letter-spacing: normal; font-weight: normal; }
+.node-modal-from { max-width: 16rem; }
+.node-modal-summary { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border-bottom: 1px solid var(--tblr-border-color); }
+@media (max-width: 991.98px) {
+  .node-modal { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .node-modal-middle { border-inline: 0; border-block: 1px solid var(--tblr-border-color); }
+  .node-modal-pane { min-height: 16rem; }
+}
+</style>

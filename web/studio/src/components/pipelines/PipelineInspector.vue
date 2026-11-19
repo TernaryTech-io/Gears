@@ -3,6 +3,9 @@
 // its connections with it), its stage and worker, the settings its node type declares (a form
 // from the Worker's catalog; as JSON when the catalog doesn't have the type), how it retries,
 // and its connections. With nothing selected: the pipeline's name, description and stages.
+// The node modal shows a node's parts apart (`section`): its Parameters (the settings its node
+// type declares) and its Settings (name, id, stage, worker, retries, connections), `embedded`
+// without the side panel's frame.
 import { computed, ref, watch } from 'vue'
 import FilterGroupEditor from '../FilterGroupEditor.vue'
 import { ExpressionError, hasExpression, read as readExpression } from '../pages/expressions'
@@ -11,7 +14,11 @@ import MappingGrid, { type MapEntry } from './MappingGrid.vue'
 import { STRIDE } from './layout'
 import { api, type FilterGroup, type NodeSettingField, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type PipelineNode, type QuerySource, type RecordModel } from '../../api'
 
-const props = defineProps<{ pipeline: PipelineDefinition; node: PipelineNode | null; nodeTypes: NodeTypeInfo[]; issues: PipelineIssue[]; readOnly: boolean; choices?: PipelineChoices; projectId?: string }>()
+const props = withDefaults(defineProps<{
+  pipeline: PipelineDefinition; node: PipelineNode | null; nodeTypes: NodeTypeInfo[]; issues: PipelineIssue[]; readOnly: boolean; choices?: PipelineChoices; projectId?: string
+  section?: 'all' | 'parameters' | 'settings'; embedded?: boolean
+}>(), { section: 'all', embedded: false })
+const shows = (part: 'parameters' | 'settings') => props.section === 'all' || props.section === part
 const emit = defineEmits<{ remove: [id: string] }>()
 
 const info = computed(() => props.node ? props.nodeTypes.find(t => t.key.toLowerCase() === props.node!.type.toLowerCase()) ?? null : null)
@@ -237,21 +244,22 @@ function moveStage(index: number, by: number) {
 </script>
 
 <template>
-  <aside class="pipeline-inspector" aria-label="Inspector">
+  <aside :class="embedded ? 'pipeline-inspector-embedded' : 'pipeline-inspector'" :aria-label="embedded ? undefined : 'Inspector'">
     <!-- A node -->
-    <div v-if="node" class="vstack gap-3 p-3">
-      <div class="d-flex align-items-start gap-2">
+    <div v-if="node" :class="['vstack gap-3', embedded ? '' : 'p-3']">
+      <div v-if="section === 'all'" class="d-flex align-items-start gap-2">
         <div class="flex-fill" style="min-width: 0">
           <div class="small text-secondary">{{ info?.category ?? 'Node' }}</div>
           <h3 class="mb-0 text-truncate">{{ node.name || info?.name || node.type }}</h3>
         </div>
         <TButton v-if="!readOnly" size="sm" variant="ghost" color="error" icon="trash" aria-label="Remove the node" @click="emit('remove', node.id)" />
       </div>
-      <p v-if="info?.description" class="small text-secondary mb-0">{{ info.description }}</p>
-      <TAlert v-if="!info && nodeTypes.length && !nodeIssues.some(i => i.code === 'node-type')" color="warning" class="mb-0" :title="`The Worker has no node type ${node.type}.`"
+      <p v-if="info?.description && section === 'all'" class="small text-secondary mb-0">{{ info.description }}</p>
+      <TAlert v-if="shows('parameters') && !info && nodeTypes.length && !nodeIssues.some(i => i.code === 'node-type')" color="warning" class="mb-0" :title="`The Worker has no node type ${node.type}.`"
         description="It may have been renamed or removed from the code, or not built yet." />
-      <TAlert v-for="(issue, i) in nodeIssues" :key="i" :color="issue.severity === 'Error' ? 'error' : 'warning'" :title="issue.message" class="mb-0" />
+      <TAlert v-for="(issue, i) in shows('parameters') ? nodeIssues : []" :key="i" :color="issue.severity === 'Error' ? 'error' : 'warning'" :title="issue.message" class="mb-0" />
 
+      <template v-if="shows('settings')">
       <TFormField label="Name" description="What the canvas shows. The node type's name otherwise.">
         <TInput :model-value="node.name ?? ''" :placeholder="info?.name ?? node.type" :disabled="readOnly" @update:model-value="v => node!.name = v ? String(v) : null" />
       </TFormField>
@@ -270,8 +278,10 @@ function moveStage(index: number, by: number) {
         <template v-else-if="info?.gather === 'Batch'"> · a batch at a time</template>
         <template v-if="info?.changesShape"> · changes the shape</template>
       </div>
+      </template>
 
-      <TSeparator label="Settings" />
+      <template v-if="shows('parameters')">
+      <TSeparator v-if="section === 'all'" label="Settings" />
       <template v-if="info">
         <p v-if="!fields.length && !extra.length" class="small text-secondary mb-0">{{ info.name }} has no settings.</p>
         <template v-for="f in fields" :key="f.name">
@@ -347,7 +357,9 @@ function moveStage(index: number, by: number) {
       <TFormField v-else label="Settings (JSON)" description="The catalog doesn't describe this node type, so its settings are edited as JSON." :error="allJsonError">
         <TTextarea class="font-monospace" :rows="5" :model-value="allJson" :disabled="readOnly" @update:model-value="v => setAllJson(v ?? '')" />
       </TFormField>
+      </template>
 
+      <template v-if="shows('settings')">
       <TSeparator label="Retries" />
       <p class="small text-secondary mb-0">When it throws. A Failure result isn't retried: it's a decision, not an accident.</p>
       <div class="row g-2">
@@ -374,6 +386,7 @@ function moveStage(index: number, by: number) {
         </span>
         <TButton v-if="!readOnly" class="ms-auto" size="sm" variant="ghost" color="neutral" icon="x" aria-label="Remove the connection" @click="disconnect(c)" />
       </div>
+      </template>
     </div>
 
     <!-- The pipeline -->
@@ -407,7 +420,7 @@ function moveStage(index: number, by: number) {
         <TButton size="sm" variant="ghost" color="neutral" icon="plus" label="Add a stage" @click="addStage" />
         <TButton v-if="!pipeline.stages.length" size="sm" variant="ghost" color="neutral" icon="columns" label="Use the five stages" @click="useStandardStages" />
       </div>
-      <p class="small text-secondary mb-0">Select a node to see its settings.</p>
+      <p class="small text-secondary mb-0">Double-click a node (or select it and press <kbd>Enter</kbd>) to open it.</p>
       <p v-if="!readOnly" class="small text-secondary mb-0">
         <kbd>Delete</kbd> removes the selected node or connection; arrow keys move a node.
         <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> redoes, <kbd>Ctrl</kbd>+<kbd>S</kbd> saves.
@@ -417,6 +430,7 @@ function moveStage(index: number, by: number) {
 </template>
 
 <style scoped>
+.pipeline-inspector-embedded { min-width: 0; }
 .pipeline-inspector { width: 320px; flex: 0 0 320px; overflow-y: auto; border-inline-start: 1px solid var(--tblr-border-color); background: var(--tblr-bg-surface); }
 @media (max-width: 991.98px) {
   .pipeline-inspector { width: auto; flex: none; overflow: visible; border-inline-start: 0; border-top: 1px solid var(--tblr-border-color); }

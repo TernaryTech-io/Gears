@@ -5,6 +5,7 @@
 // a column per step. Dragging from an output's handle to a node connects them; Delete removes the
 // selected node, connection or group. Node types come from the node list (the round + opens it):
 // drag one onto the canvas, or click it to add it after the selected node, connected to it.
+// Double-clicking a node opens it (the node modal).
 // Groups are labelled rectangles drawn around nodes, only for looks: drawn with Group, renamed by
 // double-clicking their label, resized from their corner, and moved with what's inside them.
 // The pipeline is edited in place; positions and groups are saved with it, for the canvas only.
@@ -19,9 +20,13 @@ import type { CanvasGroup, NodeTypeInfo, PipelineDefinition, PipelineIssue, Pipe
 import { GRID, LANE, NODE, STRIDE, arrange, heightOf, laneOf as laneIn, onGrid } from './layout'
 import PipelineNodeCard, { type PipelineNodeData } from './PipelineNodeCard.vue'
 
-const props = defineProps<{ pipeline: PipelineDefinition; nodeTypes: NodeTypeInfo[]; issues: PipelineIssue[]; readOnly: boolean }>()
+const props = defineProps<{
+  pipeline: PipelineDefinition; nodeTypes: NodeTypeInfo[]; issues: PipelineIssue[]; readOnly: boolean
+  /** Each executed node's last Execute step, for its counts. */
+  ran?: Record<string, PipelineNodeData['ran']>
+}>()
 const selected = defineModel<string | null>('selected', { default: null })
-const emit = defineEmits<{ 'open-nodes': [] }>()
+const emit = defineEmits<{ 'open-nodes': []; 'open-node': [id: string] }>()
 
 const flowId = `pipeline-${Math.random().toString(36).slice(2)}`
 const { screenToFlowCoordinate, fitView, viewport } = useVueFlow(flowId)
@@ -62,7 +67,7 @@ const nodes = computed<Node[]>(() => [
   ...props.pipeline.nodes.map(n => ({
     id: n.id, type: 'pipeline', position: { ...positions.value.get(n.id)! }, selected: n.id === selected.value,
     draggable: !props.readOnly, connectable: !props.readOnly, deletable: !props.readOnly,
-    data: { node: n, info: typeOf(n.type), outputs: outputsOf(n), issues: issuesOf(n.id), readOnly: props.readOnly } satisfies PipelineNodeData
+    data: { node: n, info: typeOf(n.type), outputs: outputsOf(n), issues: issuesOf(n.id), readOnly: props.readOnly, ran: props.ran?.[n.id] ?? null } satisfies PipelineNodeData
   }))
 ])
 const edges = computed<Edge[]>(() => props.pipeline.connections.map((c, i) => {
@@ -368,7 +373,7 @@ function onDrop(event: DragEvent) {
       :nodes-draggable="!readOnly" :nodes-connectable="!readOnly" :elements-selectable="true" :delete-key-code="readOnly || editing ? null : ['Delete', 'Backspace']"
       :select-nodes-on-drag="false" disable-keyboard-a11y :snap-to-grid="true" :snap-grid="[GRID, GRID]"
       @node-drag-start="onDragStart" @node-drag="onDrag" @node-drag-stop="onDragStop" @connect="onConnect" @nodes-change="onNodesChange" @edges-change="onEdgesChange"
-      @node-click="({ node }) => onNodeClick(node)" @pane-click="onPaneClick" @pane-ready="fitNodes">
+      @node-click="({ node }) => onNodeClick(node)" @node-double-click="({ node }) => node.type === 'pipeline' && emit('open-node', node.id)" @pane-click="onPaneClick" @pane-ready="fitNodes">
       <template #node-lane="{ data }">
         <div class="pipeline-lane"><div class="pipeline-lane-title">{{ data.name }}</div></div>
       </template>

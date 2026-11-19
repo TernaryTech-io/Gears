@@ -520,6 +520,18 @@ export interface NodeSettingField {
   options?: string[] | null
 }
 /** What a pipeline's settings can pick from: the project's models and shapes, its data sources, and Development's files. */
+/** An item's state as a step gets and gives it: its values, its shape, and its fields' results. */
+export interface StepState {
+  values: Record<string, unknown>; shape?: string | null
+  fields?: Record<string, { status: 'ok' | 'ignored' | 'needsReview'; source?: string | null; message?: string | null }> | null
+}
+/** An item a step sent on: out of which output, from which input (or emitted), its state and source record. */
+export interface StepItem { input: number | null; output: string | null; state: StepState; source: { type: string; id: string } | null; emitted: boolean }
+/** What Execute step did: each input's outcome, the items sent on (at most 200; `total` counts them), what it would have written. */
+export interface StepResult {
+  outcomes: { input: number; outcome: 'Success' | 'Failure' | 'Skipped' | 'Review' | 'Waiting'; output: string | null; message: string | null }[]
+  items: StepItem[]; total: number; writes: { model: string; inserted: number; updated: number }[]; log: string[]; milliseconds: number
+}
 export interface PipelineChoices {
   models: RecordModel[]; dataSources: { name: string; kind: DataSourceKind }[]; files: string[]
   /** The project's Converters: what each gives. */
@@ -1115,6 +1127,9 @@ export const api = {
     request<PipelineState>('GET', `/projects/${id}/pipelines/${encodeURIComponent(name)}` + (kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : '')),
   /** The checks of a pipeline being drawn, without saving it. */
   checkPipeline: (id: string, pipeline: PipelineDefinition) => request<PipelineIssue[]>('POST', `/projects/${id}/pipelines/check`, { pipeline }),
+  /** Execute step: one standard node over the input states, on the server, as a dry run on Development. */
+  executeStep: (id: string, pipeline: PipelineDefinition, node: string, inputs: StepState[]) =>
+    request<StepResult>('POST', `/projects/${id}/pipelines/step`, { pipeline, node, inputs }),
   /** Adds a pipeline (Builders): a commit to Development. */
   createPipeline: (id: string, pipeline: PipelineDefinition) => request<PipelineState>('POST', `/projects/${id}/pipelines`, { pipeline }),
   /** Saves a pipeline, renaming it when its name changed (Builders): a commit to Development. */
