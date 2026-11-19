@@ -76,7 +76,7 @@ public class DefinitionTests
         var standard = Ternary.Gears.Hosting.NodeCatalogs.Standard;
         Assert.All(standard, t => Assert.True(t.Standard));
         Assert.Equal(
-            [("Conversion", "Transform"), ("DataSource", "Core"), ("ExternalApi", "App"), ("ExternalDatabase", "App"), ("Map", "Transform"), ("Rule", "Flow"), ("Validate", "HumanReview")],
+            [("Conversion", "Transform"), ("DataSource", "Core"), ("ExternalApi", "App"), ("ExternalDatabase", "App"), ("ManualTrigger", "Trigger"), ("Map", "Transform"), ("Rule", "Flow"), ("Validate", "HumanReview")],
             standard.Select(t => (t.Key, t.Kind)));
     }
 

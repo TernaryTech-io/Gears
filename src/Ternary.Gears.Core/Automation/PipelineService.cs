@@ -30,6 +30,25 @@ public sealed record PipelineState(string? Commit, PipelineDefinition Pipeline, 
 /// can't run.
 /// </remarks>
 public sealed class PipelineService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses, NodeCatalogs catalogs)
+    : AutomationFiles(WorkerProject.PipelinesFolder, "pipeline", workspace, queue, environments, licenses, catalogs);
+
+/// <summary>
+/// The workflows in <c>.gears/workflows/{name}.json</c>: the same format and canvas as pipelines,
+/// saved and promoted the same way. The Gears server runs them (<see cref="WorkflowRunner"/>).
+/// </summary>
+public sealed class WorkflowService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses, NodeCatalogs catalogs)
+    : AutomationFiles(WorkflowsFolder, "workflow", workspace, queue, environments, licenses, catalogs)
+{
+    /// <summary>Where workflows are kept in the repository.</summary>
+    public const string WorkflowsFolder = ".gears/workflows";
+}
+
+/// <summary>
+/// Pipelines' and workflows' files (one format): read at an environment's commit, or saved and
+/// deleted on Development, each a commit. <paramref name="noun"/> is what messages call one.
+/// </summary>
+public abstract class AutomationFiles(string repositoryFolder, string noun, ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments,
+    LicenseService licenses, NodeCatalogs catalogs)
 {
     /// <summary>The pipelines in an environment: at the head of Development, or at another's commit.</summary>
     public async Task<PipelineSet> ListAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token = default)
@@ -47,7 +66,7 @@ public sealed class PipelineService(ProjectWorkspace workspace, BuildQueue queue
     {
         var (commit, files) = await FilesAsync(project, environment, token);
         var pipeline = Parse(files).Pipelines.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
-            ?? throw new GearsException(GearsError.NotFound, $"There's no pipeline {name}{(environment.IsDevelopment ? "" : $" in {environments.Info(project, environment).Name}")}.");
+            ?? throw new GearsException(GearsError.NotFound, $"There's no {noun} {name}{(environment.IsDevelopment ? "" : $" in {environments.Info(project, environment).Name}")}.");
         return new PipelineState(commit, pipeline, Check(project, environment, commit, pipeline));
     }
 
@@ -66,17 +85,17 @@ public sealed class PipelineService(ProjectWorkspace workspace, BuildQueue queue
         var commit = await ChangeAsync(project, user, root =>
         {
             var existing = originalName is null ? null : FileOf(root, originalName)
-                ?? throw new GearsException(GearsError.NotFound, $"There's no pipeline {originalName}.");
+                ?? throw new GearsException(GearsError.NotFound, $"There's no {noun} {originalName}.");
             var renamed = existing is not null && !string.Equals(Path.GetFileNameWithoutExtension(existing), pipeline.Name, StringComparison.Ordinal);
             if ((existing is null || renamed) && FileOf(root, pipeline.Name) is { } other && other != existing)
-                throw new GearsException(GearsError.Conflict, $"There's already a pipeline {pipeline.Name}.");
+                throw new GearsException(GearsError.Conflict, $"There's already a {noun} {pipeline.Name}.");
             if (existing is not null)
                 File.Delete(existing);
             var folder = Folder(root);
             Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, $"{pipeline.Name}.json"), pipeline.ToJson().ReplaceLineEndings("\n") + "\n");
-            return renamed ? $"Rename the pipeline {Path.GetFileNameWithoutExtension(existing)} to {pipeline.Name}"
-                : existing is null ? $"Add the pipeline {pipeline.Name}" : $"Save the pipeline {pipeline.Name}";
+            return renamed ? $"Rename the {noun} {Path.GetFileNameWithoutExtension(existing)} to {pipeline.Name}"
+                : existing is null ? $"Add the {noun} {pipeline.Name}" : $"Save the {noun} {pipeline.Name}";
         }, token);
         return new PipelineState(commit, pipeline, issues);
     }
@@ -86,9 +105,9 @@ public sealed class PipelineService(ProjectWorkspace workspace, BuildQueue queue
     public Task<string> DeleteAsync(GearsProject project, GearsUser user, string name, CancellationToken token = default)
         => ChangeAsync(project, user, root =>
         {
-            var file = FileOf(root, name) ?? throw new GearsException(GearsError.NotFound, $"There's no pipeline {name}.");
+            var file = FileOf(root, name) ?? throw new GearsException(GearsError.NotFound, $"There's no {noun} {name}.");
             File.Delete(file);
-            return $"Delete the pipeline {Path.GetFileNameWithoutExtension(file)}";
+            return $"Delete the {noun} {Path.GetFileNameWithoutExtension(file)}";
         }, token);
 
     /// <summary>
@@ -113,7 +132,7 @@ public sealed class PipelineService(ProjectWorkspace workspace, BuildQueue queue
         if (!environment.IsDevelopment)
         {
             var commit = environments.Info(project, environment).AppliedCommit;
-            return commit is null ? (null, []) : (commit, await workspace.ReadFilesAtAsync(project, commit, WorkerProject.PipelinesFolder, token));
+            return commit is null ? (null, []) : (commit, await workspace.ReadFilesAtAsync(project, commit, repositoryFolder, token));
         }
         using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
         {
@@ -148,17 +167,17 @@ public sealed class PipelineService(ProjectWorkspace workspace, BuildQueue queue
             var before = await workspace.HeadAsync(project, token);
             var message = change(workspace.Root(project));
             var commit = await workspace.CommitAsync(project, user, message, null, token);
-            // A pipeline needs no build or database change, so Development stays applied if it was.
+            // A pipeline or workflow needs no build or database change, so Development stays applied if it was.
             if (commit != before && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == before)
                 environments.MarkApplied(project, EnvironmentSlug.Development, commit);
             return commit;
         }
     }
 
-    private static string Folder(string root) => Path.Combine(root, WorkerProject.PipelinesFolder.Replace('/', Path.DirectorySeparatorChar));
+    private string Folder(string root) => Path.Combine(root, repositoryFolder.Replace('/', Path.DirectorySeparatorChar));
 
     // A pipeline's file, by name in any case.
-    private static string? FileOf(string root, string name)
+    private string? FileOf(string root, string name)
     {
         var folder = Folder(root);
         return Directory.Exists(folder)

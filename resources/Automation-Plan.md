@@ -1505,6 +1505,50 @@ second, and the run's trace shows every step.
    - `.gears/workflows`, the Workflows page on the same canvas.
    - The server's executor with its limits and queue, a Manual trigger.
    - Runs with their traces, and the data previews on the canvas's sides.
+
+   - **3a, the server.**
+     *Built 2026-11-19, awaiting review:*
+     - **Files:** `AutomationFiles` is the shared base, over a folder and a noun.
+       `PipelineService` uses `.gears/pipelines`, and `WorkflowService` uses `.gears/workflows`.
+       Workflows have the same format, checks, commits and promotion as pipelines.
+     - **The Manual trigger** (`ManualTrigger`, Timers & Triggers) is a standard node. The
+       item it sends on holds the values the run started with.
+     - **`NodeHost`** is shared by Execute step and workflow runs. It sets up the node
+       services (`NodeScope`) and runs one node over one item. A run that writes also gets the
+       Project Database, on Development's database, as an existing one: nothing is migrated or
+       created. It's registered by a generated `GearsServerDatabases`, compiled with the models.
+     - **`WorkflowRunner`:**
+       - It checks the workflow against the standard node types (a developer's type is a
+         problem here).
+       - It needs a node nothing comes into, and orders the nodes so each runs after every
+         node feeding it. A loop is refused for now.
+       - It runs each node over every item that reached it, and sends the items on along the
+         connections from their outputs, emitted items included.
+       - **Limits:** 30 seconds, 1,000 steps (a node over one item), and per project 2 runs at
+         once with 8 waiting. Beyond that it's 429 (`GearsError.Busy`).
+       - Runs are on Development, with the workflow as drawn, and they write for real.
+       - Each run is a `GearsWorkflowRun` (`gears_workflow_runs`): its trigger, status
+         (Running, Completed or Failed), who started it, its times, its error, and its trace.
+         The trace keeps each step's input and output, up to 50 items each. The newest 50
+         runs of a workflow are kept.
+     - **Endpoints:** `/api/projects/{id}/workflows`:
+       - list, get, check, save and delete, as pipelines have;
+       - `POST /run` with `{ workflow, values }` (Builders);
+       - `GET /runs?workflow=` (without the traces) and `GET /runs/{runId}` (with its trace).
+     - **Tests:** `WorkflowTests` (Server, no Worker):
+       - The workflow is saved in its own folder.
+       - A Manual, Data Source, Map and Validate run stores Ada and Alan for real. Its trace
+         has four steps, with Grace held.
+       - The run is kept, and read back with its trace.
+       - A Rule fails a negative Amount from the starting values.
+       - A loop and a developer's node type are refused.
+   - **3b, the Studio:**
+     - The Workflows page, on the pipeline canvas and node modal.
+     - Run with starting values. The run's counts are drawn on the canvas, and opening a
+       node shows its trace.
+     - A runs list, with one run's trace.
+     - The canvas's sides preview the data: the trigger's input on the left, the last
+       step's output on the right.
 4. **Triggers and core nodes:** Web hook, Record changed and File arrived; HTTP request, Respond,
    Script (Jint), Notify and Email, the user's core node list, and Run in worker / Run pipeline.
 5. The exit test.

@@ -21,10 +21,11 @@ namespace Ternary.Gears.Automation;
 /// </summary>
 public sealed class CompiledModels
 {
-    internal CompiledModels(Assembly assembly, Action<IServiceCollection, IConfiguration> registerDatabases)
+    internal CompiledModels(Assembly assembly, Action<IServiceCollection, IConfiguration> registerDatabases, Action<IServiceCollection, IConfiguration> registerProjectDatabase)
     {
         Assembly = assembly;
         RegisterDatabases = registerDatabases;
+        RegisterProjectDatabase = registerProjectDatabase;
         var library = assembly.GetTypes().FirstOrDefault(t => t.Name == "ModelLibrary");
         Categories = Read(library, "Categories");
         Databases = Read(library, "Databases");
@@ -40,6 +41,13 @@ public sealed class CompiledModels
 
     /// <summary>Registers the Database Data Sources whose connection strings <c>TernaryData:DataSources:{Name}</c> gives.</summary>
     public Action<IServiceCollection, IConfiguration> RegisterDatabases { get; }
+
+    /// <summary>
+    /// Registers the Project Database's categories on <c>TernaryData:DataSources:Database</c>, as an
+    /// existing database: nothing is migrated, created or dropped (Gears applies the migrations
+    /// when it builds the environment).
+    /// </summary>
+    public Action<IServiceCollection, IConfiguration> RegisterProjectDatabase { get; }
 
     private static IReadOnlyList<Type> Read(Type? library, string property)
         => library?.GetProperty(property, BindingFlags.Public | BindingFlags.Static)?.GetValue(null) as IReadOnlyList<Type> ?? [];
@@ -72,7 +80,7 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
         var folder = Folder(root, project.RootNamespace);
         if (!Directory.Exists(folder))
             throw new GearsException(GearsError.Conflict, "The project has no models yet. Save its model first.");
-        var sources = Sources(folder, root, project.RootNamespace);
+        var sources = Sources(folder, root, project.RootNamespace, project.Provider);
         var hash = Hash(sources);
         if (_libraries.TryGetValue(project.Slug, out var known) && known.Hash == hash)
             return known.Models;
@@ -108,7 +116,7 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
     /// The Models project's C# files (not its build output), and the Worker's database registrations
     /// as Gears writes them from <c>.gears/datasources.json</c>.
     /// </summary>
-    private static List<(string Path, string Text)> Sources(string folder, string root, string rootNamespace)
+    private static List<(string Path, string Text)> Sources(string folder, string root, string rootNamespace, Ternary.Data.DataSourceProvider provider)
     {
         var files = Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)
             .Where(f => !Path.GetRelativePath(folder, f).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
@@ -118,8 +126,34 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
             .ToList();
         var definitions = Pipelines.Data.GearsDefinitions.Load(Path.Combine(root, ".gears"));
         files.Add(("GearsWorkDatabases.cs", DatabaseCode.WorkerRegistration(rootNamespace, definitions.DataSources)));
+        files.Add(("GearsServerDatabases.cs", ProjectRegistration(rootNamespace, provider)));
         return files;
     }
+
+    /// <summary>The Project Database's registration for the server: its categories on an existing database.</summary>
+    private static string ProjectRegistration(string rootNamespace, Ternary.Data.DataSourceProvider provider) => $$"""
+        using Ternary.Data;
+        using Ternary.Data.{{provider}};
+        using {{rootNamespace}}.Models;
+
+        namespace {{rootNamespace}}.Worker;
+
+        internal static class GearsServerDatabases
+        {
+            public static void Register(IServiceCollection services, IConfiguration configuration)
+            {
+                foreach (var category in ModelLibrary.Categories)
+                {
+                    var settings = ModelLibrary.Settings(configuration, category);
+                    settings.Mode = DataSourceMode.ExistingDatabase;
+                    settings.Protection.NeverDeleteDatabase = true;
+                    settings.Migrations.Enabled = false;
+                    services.Use{{provider}}DataSource(category, settings);
+                }
+            }
+        }
+        """;
+
 
     private static string Hash(List<(string Path, string Text)> sources)
     {
@@ -167,7 +201,9 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
         var context = new AssemblyLoadContext($"gears-models:{name}", isCollectible: true);
         var assembly = context.LoadFromStream(image);
         var register = assembly.GetType($"{rootNamespace}.Worker.GearsWorkDatabases")?.GetMethod("Register", BindingFlags.Public | BindingFlags.Static);
-        return (new CompiledModels(assembly, (services, configuration) => Invoke(register, services, configuration)), context);
+        var project = assembly.GetType($"{rootNamespace}.Worker.GearsServerDatabases")?.GetMethod("Register", BindingFlags.Public | BindingFlags.Static);
+        return (new CompiledModels(assembly, (services, configuration) => Invoke(register, services, configuration),
+            (services, configuration) => Invoke(project, services, configuration)), context);
     }
 
     private static void Invoke(MethodInfo? register, IServiceCollection services, IConfiguration configuration)

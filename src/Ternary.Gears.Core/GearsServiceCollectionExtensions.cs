@@ -88,6 +88,9 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Automation.PipelineService>();
         services.TryAddSingleton<Automation.ModelLibraries>();
         services.TryAddSingleton<Automation.StepRunner>();
+        services.TryAddSingleton<Automation.NodeHost>();
+        services.TryAddSingleton<Automation.WorkflowService>();
+        services.TryAddSingleton<Automation.WorkflowRunner>();
         services.TryAddSingleton<Hosting.AppHostManager>();
         services.TryAddSingleton<QueryRunner>();
         services.TryAddSingleton<QueryService>();

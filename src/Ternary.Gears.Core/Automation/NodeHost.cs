@@ -1,0 +1,138 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Ternary.Gears.Files;
+using Ternary.Gears.Modeling;
+using Ternary.Gears.Pipelines;
+using Ternary.Gears.Pipelines.Data;
+using Ternary.Gears.Records;
+using Ternary.Gears.Vault;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Automation;
+
+/// <summary>What a node did with one item: its result, the item's state after it, what it emitted, and where it carries on from.</summary>
+public sealed record NodeRun(NodeResult Result, WorkState State, IReadOnlyList<(WorkState State, string Output, SourceRef? Source)> Emitted, SourceRef? Source);
+
+/// <summary>
+/// The standard node types' services on the server (as the Worker registers them), for one
+/// Execute step or workflow run: the <c>.gears</c> definitions, the project's models (its own
+/// classes, compiled by <see cref="ModelLibraries"/>), the environment's File Storage, and its
+/// databases: the Project Database (for a run that writes) and the Database Data Sources, with
+/// the environment's connection strings.
+/// </summary>
+public sealed class NodeScope : IAsyncDisposable
+{
+    internal NodeScope(ServiceProvider services, ILogger log)
+    {
+        Services = services;
+        Log = log;
+        Models = services.GetRequiredService<GearsModels>();
+    }
+
+    public ServiceProvider Services { get; }
+    public GearsModels Models { get; }
+    public ILogger Log { get; }
+
+    public ValueTask DisposeAsync() => Services.DisposeAsync();
+}
+
+/// <summary>
+/// Runs Gears' own node types on the server: sets up their services (<see cref="NodeScope"/>)
+/// and runs one node over one item, as the Worker's runtime does.
+/// </summary>
+public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspace, ProjectVault vault, ProjectFiles files, EnvironmentService environments,
+    ILoggerFactory loggers)
+{
+    /// <summary>Gears' own node types: the ones the server runs.</summary>
+    public static NodeTypeRegistry Standard => StandardTypes.Value;
+
+    private static readonly Lazy<NodeTypeRegistry> StandardTypes = new(() => NodeTypeRegistry.FromAssemblies(typeof(PipelineRuntime).Assembly));
+
+    /// <summary>
+    /// The services for Development: <paramref name="dryRun"/> writes nothing (Execute step);
+    /// otherwise the Project Database is registered on Development's database, as an existing one
+    /// (nothing is migrated or created: Gears applied its migrations when it built Development).
+    /// </summary>
+    /// <exception cref="GearsException">The models don't compile, or the project has none.</exception>
+    public async Task<NodeScope> CreateAsync(GearsProject project, bool dryRun, ILogger log, CancellationToken token = default)
+    {
+        var environment = EnvironmentSlug.Development;
+        var models = await libraries.GetAsync(project, token);
+        var definitions = GearsDefinitions.Load(Path.Combine(workspace.Root(project), ".gears"));
+        var settings = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var source in DatabaseCode.Databases(definitions.DataSources))
+        {
+            if (vault.Reveal(project, environment, source.Database!.Secret) is { Length: > 0 } value)
+                settings[$"TernaryData:DataSources:{DatabaseCode.ConfigurationName(source)}:ConnectionString"] = value;
+            else
+                log.LogWarning("{Source} has no connection string in Development (the Vault secret {Secret} has no value), so it can't be read.", source.Name, source.Database.Secret);
+        }
+        if (!dryRun)
+        {
+            settings["TernaryData:DataSources:Database:Provider"] = project.Provider.ToString();
+            settings["TernaryData:DataSources:Database:ConnectionString"] = environments.ConnectionString(project, environment)
+                ?? throw new GearsException(GearsError.Conflict, "Development has no database yet. Save the project's model first.");
+        }
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+
+        var services = new ServiceCollection();
+        services.AddSingleton(loggers);
+        services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
+        services.AddSingleton<IConfiguration>(configuration);
+        models.RegisterDatabases(services, configuration);
+        if (!dryRun)
+            models.RegisterProjectDatabase(services, configuration);
+        services.AddSingleton(definitions);
+        services.AddSingleton(sp => GearsModels.Of(sp, [.. models.Categories, .. models.Databases], definitions, dryRun));
+        services.AddSingleton<IGearsFiles>(new EnvironmentFiles(files, project, environment));
+        return new NodeScope(services.BuildServiceProvider(), log);
+    }
+
+    /// <summary>Runs <paramref name="node"/> over one item, in a scope of its own; an exception is a Failure with its message.</summary>
+    /// <exception cref="GearsException">It isn't one of Gears' own node types, or it takes items in sets.</exception>
+    public static async Task<NodeRun> RunAsync(NodeScope scope, PipelineDefinition pipeline, NodeDefinition node, Guid runId, WorkState input, SourceRef? source,
+        CancellationToken token)
+    {
+        var type = Standard.Find(node.Type)
+            ?? throw new GearsException(GearsError.Validation, $"{node.Type} isn't one of Gears' own node types: it runs only in the Worker, so it can't run on the server.");
+        if (typeof(ISetNode).IsAssignableFrom(type.Type))
+            throw new GearsException(GearsError.Validation, $"{type.Name} takes items in sets, which the server doesn't run yet.");
+        await using var services = scope.Services.CreateAsyncScope();
+        var item = new WorkItem { RunId = runId, Pipeline = pipeline.Name, NodeId = node.Id, SourceType = source?.Type, SourceId = source?.Id };
+        var state = input.Clone();
+        var context = new NodeContext(item, state, new InMemoryWorkStore(), services.ServiceProvider, scope.Log, token);
+        NodeResult result;
+        try
+        {
+            var instance = ActivatorUtilities.CreateInstance(services.ServiceProvider, type.Type);
+            if (instance is INodeWithSettings withSettings)
+                withSettings.Use(NodeTypeRegistry.ReadSettings(type, node.Settings));
+            result = await ((INode)instance).RunAsync(context);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            result = NodeResult.Failure(e.GetBaseException().Message);
+        }
+        return new NodeRun(result, state, [.. context.Emitted.Select(e => (e.State, e.Output, e.Source))], context.HandedOffTo ?? context.Source);
+    }
+
+    /// <summary>A state as JSON.</summary>
+    public static JsonObject Json(WorkState state) => (JsonObject)JsonNode.Parse(state.ToJson())!;
+
+    /// <summary>An environment's File Storage, as the Data Source node reads it, through <see cref="ProjectFiles"/>.</summary>
+    private sealed class EnvironmentFiles(ProjectFiles files, GearsProject project, EnvironmentSlug slug) : IGearsFiles
+    {
+        public GearsFile? DataSourceFile(string source)
+            => List().Where(f => string.Equals(f.DataSource, source, StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.UploadedAt).FirstOrDefault();
+
+        public GearsFile? Named(string name)
+            => List().Where(f => string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f.UploadedAt).FirstOrDefault();
+
+        public Stream Open(GearsFile file) => files.Download(project, slug, file.Id).Content;
+
+        private IEnumerable<GearsFile> List()
+            => files.List(project, slug).Select(f => new GearsFile(f.Id, f.FileName, f.Size, f.UploadedAt, f.DataSource));
+    }
+}

@@ -639,3 +639,39 @@ public class GearsNodeCatalog : RecordBase, IGearsRecord
     /// <summary>When it was described (UTC).</summary>
     public DateTime Described { get; set; }
 }
+
+/// <summary>
+/// A workflow's run on the Gears server: what started it, how it went, and its trace (each
+/// step's input and output, as JSON). The newest runs of each workflow are kept.
+/// </summary>
+[DbTable("gears_workflow_runs")]
+public class GearsWorkflowRun : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment it ran in (its slug).</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The workflow's name.</summary>
+    public string Workflow { get; set; } = string.Empty;
+
+    /// <summary>What started it: Manual, Web hook, Record changed, File arrived.</summary>
+    public string Trigger { get; set; } = string.Empty;
+
+    /// <summary>Running, Completed or Failed.</summary>
+    public string Status { get; set; } = string.Empty;
+
+    /// <summary>Who started it, for a manual run.</summary>
+    public string? StartedBy { get; set; }
+
+    /// <summary>When it started and finished (UTC).</summary>
+    public DateTime Started { get; set; }
+    public DateTime? Finished { get; set; }
+
+    /// <summary>Why it failed.</summary>
+    public string? Error { get; set; }
+
+    /// <summary>Its trace: each step's input and output (JSON).</summary>
+    public string Trace { get; set; } = "[]";
+}
