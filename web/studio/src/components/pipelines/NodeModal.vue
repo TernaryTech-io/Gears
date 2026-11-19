@@ -6,7 +6,8 @@
 // one that hasn't been executes it first); a first step runs once, with sample values if it's given
 // any. Execute step runs Gears' own node types on the server, as a dry run.
 import { computed, ref, watch } from 'vue'
-import type { NodeTypeInfo, PipelineChoices, PipelineDefinition, PipelineIssue, StepResult } from '../../api'
+import { appStubOf, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type StepResult } from '../../api'
+import { session } from '../../session'
 import PipelineInspector from './PipelineInspector.vue'
 import StepItems, { type ShownItem } from './StepItems.vue'
 
@@ -64,6 +65,14 @@ const summary = computed(() => {
 })
 const messages = computed(() => [...new Set((execution.value?.result.outcomes ?? []).filter(o => o.outcome !== 'Success' && o.message).map(o => o.message!))].slice(0, 5))
 const outcomeColor = (outcome: string) => outcome === 'Success' ? 'success' : outcome === 'Review' ? 'warning' : outcome === 'Failure' ? 'error' : 'neutral'
+// A web hook's address in the environment shown: each environment has its own.
+const stub = ref('')
+watch(() => props.projectId, async id => { stub.value = await appStubOf(id) }, { immediate: true })
+const hookAddress = computed(() => {
+  if (node.value?.type.toLowerCase() !== 'webhooktrigger') return null
+  const path = String(node.value.settings.path ?? '').trim().replace(/^\/+|\/+$/g, '')
+  return `${window.location.origin}/hooks/${session.environment}/${stub.value}/${path || '{path}'}`
+})
 const when = computed(() => execution.value ? new Date(execution.value.at).toLocaleTimeString() : '')
 </script>
 
@@ -115,6 +124,13 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
         </div>
         <div class="flex-fill overflow-auto p-3" style="min-height: 0">
           <p v-if="info?.description && tab === 'parameters'" class="small text-secondary">{{ info.description }}</p>
+          <div v-if="hookAddress && tab === 'parameters'" class="node-modal-address mb-3">
+            <div class="small text-secondary mb-1">Its address in this environment (each has its own)</div>
+            <div class="d-flex align-items-center gap-2">
+              <code class="text-truncate flex-fill" :title="hookAddress">{{ hookAddress }}</code>
+              <TCopyButton :text="hookAddress" size="sm" />
+            </div>
+          </div>
           <PipelineInspector embedded :section="tab === 'parameters' ? 'parameters' : 'settings'" :pipeline="pipeline" :node="node" :node-types="nodeTypes"
             :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" />
         </div>
@@ -162,6 +178,7 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
   font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tblr-secondary); min-height: 2.75rem; }
 .node-modal-heading > :not(:first-child) { text-transform: none; letter-spacing: normal; font-weight: normal; }
 .node-modal-from { max-width: 16rem; }
+.node-modal-address { padding: 0.5rem 0.75rem; border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); background: var(--tblr-bg-surface-secondary, transparent); }
 .node-modal-summary { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border-bottom: 1px solid var(--tblr-border-color); }
 @media (max-width: 991.98px) {
   .node-modal { grid-template-columns: minmax(0, 1fr); height: auto; }

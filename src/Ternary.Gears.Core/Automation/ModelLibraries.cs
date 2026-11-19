@@ -81,22 +81,46 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
         if (!Directory.Exists(folder))
             throw new GearsException(GearsError.Conflict, "The project has no models yet. Save its model first.");
         var sources = Sources(folder, root, project.RootNamespace, project.Provider);
-        var hash = Hash(sources);
-        if (_libraries.TryGetValue(project.Slug, out var known) && known.Hash == hash)
-            return known.Models;
+        return await CompiledAsync(project, project.Slug, Hash(sources), () => Task.FromResult(sources), token);
+    }
 
+    /// <summary>
+    /// The project's models as they were at <paramref name="commit"/> (another environment's), for
+    /// that environment: compiled once per commit.
+    /// </summary>
+    /// <exception cref="GearsException">The commit has no Models project, or it doesn't compile here.</exception>
+    public Task<CompiledModels> GetAtAsync(GearsProject project, EnvironmentSlug environment, string commit, CancellationToken token = default)
+        => CompiledAsync(project, $"{project.Slug}@{environment.Value}", commit, async () =>
+        {
+            var models = (await workspace.ReadFilesAtAsync(project, commit, $"src/{project.RootNamespace}.Models", token))
+                .Where(f => f.Path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+                    && !f.Path.Split('/').Any(part => part is "bin" or "obj"))
+                .OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+            if (models.Count == 0)
+                throw new GearsException(GearsError.Conflict, $"The project has no models at {commit[..Math.Min(7, commit.Length)]}.");
+            var gears = await workspace.ReadFilesAtAsync(project, commit, ".gears", token);
+            var definitions = Pipelines.Data.GearsDefinitions.From(name => gears.FirstOrDefault(f => f.Path == $".gears/{name}").Text);
+            return [.. models, ("GearsWorkDatabases.cs", DatabaseCode.WorkerRegistration(project.RootNamespace, definitions.DataSources)),
+                ("GearsServerDatabases.cs", ProjectRegistration(project.RootNamespace, project.Provider))];
+        }, token);
+
+    private async Task<CompiledModels> CompiledAsync(GearsProject project, string key, string hash, Func<Task<List<(string Path, string Text)>>> sources,
+        CancellationToken token)
+    {
+        if (_libraries.TryGetValue(key, out var known) && known.Hash == hash)
+            return known.Models;
         await _compiling.WaitAsync(token);
         try
         {
-            if (_libraries.TryGetValue(project.Slug, out known) && known.Hash == hash)
+            if (_libraries.TryGetValue(key, out known) && known.Hash == hash)
                 return known.Models;
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            var (models, context) = Compile($"{project.RootNamespace}.Models", sources, project.RootNamespace);
-            log.LogInformation("Compiled {Project}'s models for the server in {Elapsed} ms.", project.Slug,
+            var (models, context) = Compile($"{project.RootNamespace}.Models", await sources(), project.RootNamespace);
+            log.LogInformation("Compiled {Library}'s models for the server in {Elapsed} ms.", key,
                 (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-            if (_libraries.TryGetValue(project.Slug, out var old))
+            if (_libraries.TryGetValue(key, out var old))
                 old.Context.Unload();
-            _libraries[project.Slug] = new Entry(hash, models, context);
+            _libraries[key] = new Entry(hash, models, context);
             return models;
         }
         finally
@@ -108,8 +132,9 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
     /// <summary>Forgets a project's library (it was deleted).</summary>
     public void Forget(GearsProject project)
     {
-        if (_libraries.TryRemove(project.Slug, out var old))
-            old.Context.Unload();
+        foreach (var key in _libraries.Keys.Where(k => k == project.Slug || k.StartsWith(project.Slug + "@", StringComparison.Ordinal)).ToList())
+            if (_libraries.TryRemove(key, out var old))
+                old.Context.Unload();
     }
 
     /// <summary>

@@ -78,6 +78,41 @@ internal static class WorkflowEndpoints
         return api;
     }
 
+    /// <summary>
+    /// <c>/hooks/{environment}/{app}/{path}</c>: another system's call to a workflow's Web hook
+    /// trigger, checked by the trigger (a secret, a signature or an Api Key), not by Gears' sign-in.
+    /// </summary>
+    public static IEndpointRouteBuilder MapWebHookEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.Map("/hooks/{environment}/{stub}/{**path}", async (string environment, string stub, string? path, HttpContext context,
+            ProjectService projects, WebHooks hooks, CancellationToken token) =>
+        {
+            var project = projects.FindByStub(stub) ?? throw new GearsException(GearsError.NotFound, $"No app is named {stub}.");
+            var request = context.Request;
+            if (request.ContentLength > WebHooks.MaxBody)
+                throw new GearsException(GearsError.Validation, $"The body is over {WebHooks.MaxBody / 1024} KB.");
+            using var body = new MemoryStream();
+            var buffer = new byte[8192];
+            int read;
+            while ((read = await request.Body.ReadAsync(buffer, token)) > 0)
+            {
+                body.Write(buffer, 0, read);
+                if (body.Length > WebHooks.MaxBody)
+                    throw new GearsException(GearsError.Validation, $"The body is over {WebHooks.MaxBody / 1024} KB.");
+            }
+            var call = new HookCall(request.Method,
+                request.Headers.ToDictionary(h => h.Key, h => h.Value.ToString(), StringComparer.OrdinalIgnoreCase),
+                request.Query.ToDictionary(q => q.Key, q => q.Value.ToString()), body.ToArray(), request.ContentType);
+            var answer = await hooks.CallAsync(project, HostingEndpoints.Kind(environment), path ?? string.Empty, call, token);
+            if (answer.Body is null)
+                return Results.StatusCode(answer.Status);
+            var text = answer.Body is JsonValue value && value.TryGetValue<string>(out var plain) && !answer.ContentType.Contains("json", StringComparison.OrdinalIgnoreCase)
+                ? plain : answer.Body.ToJsonString();
+            return Results.Text(text, answer.ContentType, System.Text.Encoding.UTF8, answer.Status);
+        }).AllowAnonymous();
+        return app;
+    }
+
     private static PipelineDefinition Required(WorkflowRequest request)
         => request.Workflow ?? throw new GearsException(GearsError.Validation, "Send the workflow.");
 

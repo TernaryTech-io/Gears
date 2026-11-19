@@ -1578,6 +1578,80 @@ second, and the run's trace shows every step.
        - Dark theme, and no page errors.
 4. **Triggers and core nodes:** Web hook, Record changed and File arrived; HTTP request, Respond,
    Script (Jint), Notify and Email, the user's core node list, and Run in worker / Run pipeline.
+
+   Split 2026-11-19:
+   - **4a, workflows in every environment, the Web hook trigger, and Respond.**
+     - **Environments:** a triggered run uses its environment's commit: the workflow file,
+       the `.gears` definitions and the Models source there, compiled for that environment.
+       It also uses the environment's database, Vault and File Storage.
+     - **The address:** `/hooks/{environment}/{stub}/{path}`, beside `/apps/` and `/docs/`. The
+       Web hook trigger sets the path and method, and one check:
+       - none;
+       - a secret in a header, compared in constant time;
+       - a signature (HMAC SHA-256 or SHA-1 of the body, in a header, `sha256=` allowed);
+       - an Api Key (an API Builder key of the project).
+       
+       The secrets are named Vault secrets. A request that fails its check gets 401, and is
+       logged without its body.
+     - **The run's values:** `body` (JSON, or the text), `query`, `headers` (without
+       Authorization and Cookie), and `method`.
+     - **Replying:** the trigger's Respond setting decides it.
+       - When it's done (the default): 200 with the last step's first item. A failed run gets
+         500 with the error.
+       - At once: 202, and the run goes on in the background.
+       - From a Respond node: its status and body (an expression), taken from the first one
+         reached; 204 when none is reached.
+
+     *4a built 2026-11-19, awaiting review:*
+     - **Any environment:**
+       - `NodeHost.CreateAsync(project, environment, …)` reads another environment's
+         definitions at its commit.
+       - `ModelLibraries.GetAtAsync` compiles its Models source there, cached per environment
+         by commit.
+       - The run uses the environment's own database, Vault and File Storage.
+       - `GearsDefinitions.From` reads definitions from any source.
+     - **`WorkflowRunner`** runs in an environment from one trigger (`startAt`). A
+       `WorkflowReply` is registered in the run's services for the Respond node. Runs record
+       their environment.
+     - **New standard nodes:**
+       - `WebHookTrigger` (Timers & Triggers), with path, method, check, secret, header,
+         algorithm and reply;
+       - `Respond` (Core), with a status, a body expression (the item's values when it's
+         empty), and a content type. The first one reached answers.
+     - **`WebHooks`** finds the environment's workflow with that path and method (the method
+       is a 404 when only the path matches) and checks the call:
+       - a secret, in constant time;
+       - an HMAC, hex with an optional `sha256=` prefix, or base64;
+       - an Api Key of that project and environment.
+       
+       A refusal is logged without the body. The run's values are `body`, `query`, `headers`
+       (without Authorization, Cookie or Proxy-Authorization) and `method`. Bodies are capped
+       at 1 MB.
+     - **The endpoint:** `/hooks/{environment}/{stub}/{**path}`, anonymous, beside
+       `/apps/` and `/docs/`.
+     - **The Studio:** the Web hook trigger's modal shows its address in the current
+       environment, with a copy button.
+     - **Tests:**
+       - `WebHookTests` (no Worker):
+         - a secret check with Rule and two Respond nodes (201 with 10, and 422);
+         - a wrong or missing secret gives 401, a wrong method or unknown path gives 404;
+         - a signed GitHub-style hook echoes the call when done (no Authorization in the
+           headers), and a bad signature gives 401;
+         - at once gives 202, and the run is kept;
+         - the runs are named by their trigger.
+       - `WebHookEnvironmentTests` (Integration, a promotion):
+         - Testing's address and Testing's secret work, and Development's secret is refused;
+         - Map and Validate against Order as compiled at Testing's commit give 201, or 422
+           for a number that's too long;
+         - the runs record Testing.
+       - A browser check: the address in the modal, and calling it gives 201 with "A-7".
+     - **Noted:** in expressions, nested members match case exactly (`body.Amount`), while
+       top-level names don't.
+
+   - **4b, Record changed and File arrived.** A file uploaded to File Storage, or a record
+     written through the app's API, starts the workflows that listen for it.
+   - **4c, the core nodes:** HTTP request, Script (Jint), Set values, Branch, Notify and Email,
+     Run pipeline (hand off to the Worker), and the user's core node list.
 5. The exit test.
 
 ### Later

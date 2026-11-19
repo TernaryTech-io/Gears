@@ -842,7 +842,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 /** Each project's app stub, once read: the app's name in its address. */
 const appStubs = new Map<string, Promise<string>>()
 /** A project's app stub, read once (and again after it changes); the project's id, which Gears redirects, if it can't be read. */
-function appStubOf(projectId: string): Promise<string> {
+export function appStubOf(projectId: string): Promise<string> {
   let stub = appStubs.get(projectId)
   if (!stub) {
     stub = request<AppStub>('GET', `/projects/${projectId}/app-stub`).then(s => s.stub).catch(() => {

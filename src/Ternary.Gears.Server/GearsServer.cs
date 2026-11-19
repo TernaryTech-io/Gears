@@ -113,6 +113,7 @@ public static class GearsServer
 
         // Published API documentation, for anyone.
         app.MapPublicApiDocs();
+        app.MapWebHookEndpoints();
 
         // Everything else is the Studio (a single-page app).
         app.MapFallbackToFile("index.html");

@@ -60,6 +60,14 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
             [.. p.Nodes.Select(n => n.Worker).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)]))], unreadable);
     }
 
+    /// <summary>The definitions in an environment (at the head of Development, or at another's commit), and that commit.</summary>
+    public async Task<(string? Commit, IReadOnlyList<PipelineDefinition> Definitions)> DefinitionsAsync(GearsProject project, EnvironmentSlug environment,
+        CancellationToken token = default)
+    {
+        var (commit, files) = await FilesAsync(project, environment, token);
+        return (commit, Parse(files).Pipelines);
+    }
+
     /// <summary>One pipeline in an environment, with its checks.</summary>
     /// <exception cref="GearsException">There's no such pipeline there.</exception>
     public async Task<PipelineState> GetAsync(GearsProject project, EnvironmentSlug environment, string name, CancellationToken token = default)

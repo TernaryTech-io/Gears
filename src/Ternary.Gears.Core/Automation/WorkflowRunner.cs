@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Ternary.Data;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Records;
@@ -46,8 +47,19 @@ public sealed class WorkflowRunner(NodeHost host, IDataSourceProvider<IGearsReco
 
     /// <summary>Runs <paramref name="workflow"/> on Development, started with <paramref name="values"/>, and returns the run with its trace.</summary>
     /// <exception cref="GearsException">It can't run (a problem, no trigger, a loop), or too many runs are waiting.</exception>
-    public async Task<WorkflowRunInfo> RunAsync(GearsProject project, GearsUser? user, PipelineDefinition workflow, JsonObject? values, string trigger,
+    public Task<WorkflowRunInfo> RunAsync(GearsProject project, GearsUser? user, PipelineDefinition workflow, JsonObject? values, string trigger,
         CancellationToken token = default)
+        => RunAsync(project, EnvironmentSlug.Development, user, workflow, values, trigger, null, null, token);
+
+    /// <summary>
+    /// Runs <paramref name="workflow"/> in <paramref name="environment"/> (its database, Vault and
+    /// files; another environment's models at its commit), from <paramref name="startAt"/> (a
+    /// trigger node; every node nothing comes into when null), with <paramref name="values"/>.
+    /// A Respond node answers through <paramref name="reply"/>.
+    /// </summary>
+    /// <exception cref="GearsException">It can't run (a problem, no trigger, a loop), or too many runs are waiting.</exception>
+    public async Task<WorkflowRunInfo> RunAsync(GearsProject project, EnvironmentSlug environment, GearsUser? user, PipelineDefinition workflow,
+        JsonObject? values, string trigger, string? startAt, Pipelines.Standard.WorkflowReply? reply, CancellationToken token = default)
     {
         var order = Order(workflow);
         var gate = _gates.GetOrAdd(project.Slug, _ => new Gate());
@@ -61,7 +73,7 @@ public sealed class WorkflowRunner(NodeHost host, IDataSourceProvider<IGearsReco
             await gate.Running.WaitAsync(token);
             try
             {
-                return await RunCoreAsync(project, user, workflow, order, values ?? [], trigger, token);
+                return await RunCoreAsync(project, environment, user, workflow, order, values ?? [], trigger, startAt, reply, token);
             }
             finally
             {
@@ -74,12 +86,12 @@ public sealed class WorkflowRunner(NodeHost host, IDataSourceProvider<IGearsReco
         }
     }
 
-    private async Task<WorkflowRunInfo> RunCoreAsync(GearsProject project, GearsUser? user, PipelineDefinition workflow, IReadOnlyList<NodeDefinition> order,
-        JsonObject values, string trigger, CancellationToken token)
+    private async Task<WorkflowRunInfo> RunCoreAsync(GearsProject project, EnvironmentSlug environment, GearsUser? user, PipelineDefinition workflow,
+        IReadOnlyList<NodeDefinition> order, JsonObject values, string trigger, string? startAt, Pipelines.Standard.WorkflowReply? reply, CancellationToken token)
     {
         var record = new GearsWorkflowRun
         {
-            ProjectId = project.Id, Environment = EnvironmentSlug.Development.ToString(), Workflow = workflow.Name, Trigger = trigger,
+            ProjectId = project.Id, Environment = environment.Value, Workflow = workflow.Name, Trigger = trigger,
             Status = "Running", StartedBy = user?.Id.ToString(), Started = DateTime.UtcNow
         };
         db.Insert(record);
@@ -91,10 +103,11 @@ public sealed class WorkflowRunner(NodeHost host, IDataSourceProvider<IGearsReco
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(Timeout);
             var log = new StepLog();
-            await using var scope = await host.CreateAsync(project, dryRun: false, log, timeout.Token);
+            await using var scope = await host.CreateAsync(project, environment, dryRun: false, log, timeout.Token,
+                services => { if (reply is not null) services.AddSingleton(reply); });
             var runId = Guid.NewGuid();
             var arrived = workflow.Nodes.ToDictionary(n => n.Id, _ => new List<(WorkState State, SourceRef? Source)>());
-            foreach (var entry in workflow.EntryNodes())
+            foreach (var entry in workflow.EntryNodes().Where(n => startAt is null || n.Id == startAt))
                 arrived[entry.Id].Add((WorkState.Of(values), null));
             var steps = 0;
             foreach (var node in order)

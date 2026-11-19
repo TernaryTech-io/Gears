@@ -50,30 +50,50 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
 
     private static readonly Lazy<NodeTypeRegistry> StandardTypes = new(() => NodeTypeRegistry.FromAssemblies(typeof(PipelineRuntime).Assembly));
 
+    /// <summary>The services for Development (Execute step and runs from the Studio).</summary>
+    public Task<NodeScope> CreateAsync(GearsProject project, bool dryRun, ILogger log, CancellationToken token = default)
+        => CreateAsync(project, EnvironmentSlug.Development, dryRun, log, token);
+
     /// <summary>
-    /// The services for Development: <paramref name="dryRun"/> writes nothing (Execute step);
-    /// otherwise the Project Database is registered on Development's database, as an existing one
-    /// (nothing is migrated or created: Gears applied its migrations when it built Development).
+    /// The services for an environment: Development's working copy, or another's commit (its
+    /// definitions and models as they were there). <paramref name="dryRun"/> writes nothing
+    /// (Execute step); otherwise the Project Database is registered on the environment's database,
+    /// as an existing one (nothing is migrated or created: Gears applied its migrations when it
+    /// built the environment).
     /// </summary>
-    /// <exception cref="GearsException">The models don't compile, or the project has none.</exception>
-    public async Task<NodeScope> CreateAsync(GearsProject project, bool dryRun, ILogger log, CancellationToken token = default)
+    /// <exception cref="GearsException">The models don't compile, the project has none, or the environment hasn't been built.</exception>
+    public async Task<NodeScope> CreateAsync(GearsProject project, EnvironmentSlug environment, bool dryRun, ILogger log, CancellationToken token = default,
+        Action<IServiceCollection>? configure = null)
     {
-        var environment = EnvironmentSlug.Development;
-        var models = await libraries.GetAsync(project, token);
-        var definitions = GearsDefinitions.Load(Path.Combine(workspace.Root(project), ".gears"));
+        CompiledModels models;
+        GearsDefinitions definitions;
+        if (environment.IsDevelopment)
+        {
+            models = await libraries.GetAsync(project, token);
+            definitions = GearsDefinitions.Load(Path.Combine(workspace.Root(project), ".gears"));
+        }
+        else
+        {
+            var commit = environments.Info(project, environment).AppliedCommit
+                ?? throw new GearsException(GearsError.Conflict, $"{environments.Info(project, environment).Name} hasn't been built yet.");
+            models = await libraries.GetAtAsync(project, environment, commit, token);
+            var gears = await workspace.ReadFilesAtAsync(project, commit, ".gears", token);
+            definitions = GearsDefinitions.From(name => gears.FirstOrDefault(f => f.Path == $".gears/{name}").Text);
+        }
         var settings = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var source in DatabaseCode.Databases(definitions.DataSources))
         {
             if (vault.Reveal(project, environment, source.Database!.Secret) is { Length: > 0 } value)
                 settings[$"TernaryData:DataSources:{DatabaseCode.ConfigurationName(source)}:ConnectionString"] = value;
             else
-                log.LogWarning("{Source} has no connection string in Development (the Vault secret {Secret} has no value), so it can't be read.", source.Name, source.Database.Secret);
+                log.LogWarning("{Source} has no connection string in {Environment} (the Vault secret {Secret} has no value), so it can't be read.", source.Name,
+                    environments.Info(project, environment).Name, source.Database.Secret);
         }
         if (!dryRun)
         {
             settings["TernaryData:DataSources:Database:Provider"] = project.Provider.ToString();
             settings["TernaryData:DataSources:Database:ConnectionString"] = environments.ConnectionString(project, environment)
-                ?? throw new GearsException(GearsError.Conflict, "Development has no database yet. Save the project's model first.");
+                ?? throw new GearsException(GearsError.Conflict, $"{environments.Info(project, environment).Name} has no database yet.");
         }
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
 
@@ -87,6 +107,7 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
         services.AddSingleton(definitions);
         services.AddSingleton(sp => GearsModels.Of(sp, [.. models.Categories, .. models.Databases], definitions, dryRun));
         services.AddSingleton<IGearsFiles>(new EnvironmentFiles(files, project, environment));
+        configure?.Invoke(services);
         return new NodeScope(services.BuildServiceProvider(), log);
     }
 

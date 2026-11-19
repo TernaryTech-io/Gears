@@ -1,3 +1,8 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Ternary.Gears.Expressions;
+
 namespace Ternary.Gears.Pipelines.Standard;
 
 /// <summary>
@@ -9,4 +14,142 @@ namespace Ternary.Gears.Pipelines.Standard;
 public sealed class ManualTriggerNode : Node<NoSettings>
 {
     public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+}
+
+/// <summary>The method a web hook takes.</summary>
+public enum HookMethod { Post, Get, Put, Patch, Delete, Any }
+
+/// <summary>How a web hook's caller proves it may call.</summary>
+public enum HookCheck
+{
+    /// <summary>Anyone who has the address.</summary>
+    None,
+    /// <summary>A secret in a header, the same as a Vault secret's value.</summary>
+    Secret,
+    /// <summary>A signature in a header: the HMAC of the body with a Vault secret (as GitHub and Stripe send them).</summary>
+    Signature,
+    /// <summary>An API Builder Api Key of the project, as <c>Authorization: Bearer</c>.</summary>
+    ApiKey
+}
+
+/// <summary>The HMAC a signature is made with.</summary>
+public enum HookAlgorithm { Sha256, Sha1 }
+
+/// <summary>When and how a web hook's caller is answered.</summary>
+public enum HookReply
+{
+    /// <summary>When the run is done: the last step's first item.</summary>
+    WhenDone,
+    /// <summary>At once, with 202: the run goes on.</summary>
+    AtOnce,
+    /// <summary>From the first Respond node the run reaches.</summary>
+    RespondNode
+}
+
+/// <summary>The Web hook trigger's settings.</summary>
+public sealed class WebHookSettings
+{
+    [Required]
+    [Display(Name = "Path", Description = "Its address is /hooks/{environment}/{app}/{path}: orders, or github/push.")]
+    public string? Path { get; set; }
+
+    [Display(Name = "Method")]
+    public HookMethod Method { get; set; } = HookMethod.Post;
+
+    [Display(Name = "Check", Description = "How the caller proves it may call. A call that fails it gets 401.")]
+    public HookCheck Check { get; set; } = HookCheck.None;
+
+    [Display(Name = "Secret", Description = "The Vault secret the header's value or the signature is checked with (each environment has its own value).")]
+    public string? Secret { get; set; }
+
+    [Display(Name = "Header", Description = "The header holding the secret (X-Gears-Secret) or the signature (X-Signature-256, X-Hub-Signature-256).")]
+    public string? Header { get; set; }
+
+    [Display(Name = "Algorithm", Description = "The signature's HMAC.")]
+    public HookAlgorithm Algorithm { get; set; } = HookAlgorithm.Sha256;
+
+    [Display(Name = "Reply", Description = "When the caller is answered, and with what.")]
+    public HookReply Reply { get; set; } = HookReply.WhenDone;
+}
+
+/// <summary>
+/// Timers &amp; Triggers: a call to the workflow's address, from another system. The item it sends
+/// on holds the call: <c>body</c> (its JSON, or its text), <c>query</c>, <c>headers</c> and
+/// <c>method</c>. The Gears server checks the call before the run starts.
+/// </summary>
+[NodeType("Web hook", Key = "WebHookTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
+    Description = "Starts a run when another system calls its address, checked by a secret, a signature or an Api Key.")]
+public sealed class WebHookTriggerNode : Node<WebHookSettings>
+{
+    public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+}
+
+/// <summary>A workflow's reply to the call that started it, set by its first Respond node.</summary>
+public sealed class WorkflowReply
+{
+    private readonly Lock _lock = new();
+
+    public int? Status { get; private set; }
+    public JsonNode? Body { get; private set; }
+    public string ContentType { get; private set; } = "application/json";
+
+    /// <summary>Sets the reply, unless one was set already; returns whether this one was.</summary>
+    public bool TrySet(int status, JsonNode? body, string? contentType)
+    {
+        lock (_lock)
+        {
+            if (Status is not null)
+                return false;
+            Status = status;
+            Body = body;
+            if (!string.IsNullOrWhiteSpace(contentType))
+                ContentType = contentType;
+            return true;
+        }
+    }
+}
+
+/// <summary>The Respond node's settings.</summary>
+public sealed class RespondSettings
+{
+    [Range(100, 599)]
+    [Display(Name = "Status", Description = "The HTTP status: 200, 201, 400…")]
+    public int Status { get; set; } = 200;
+
+    [Picks(SettingPicks.Expression)]
+    [Display(Name = "Body", Description = "What to answer with: {{ }} expressions on the item's values. The item's values when it's empty.")]
+    public string? Body { get; set; }
+
+    [Display(Name = "Content type")]
+    public string ContentType { get; set; } = "application/json";
+}
+
+/// <summary>
+/// Core: answers the call that started the workflow (a web hook set to reply from a Respond node),
+/// with a status and a body worked out from the item. Only the first one reached answers; the
+/// item goes on either way. In a run nothing called, it does nothing.
+/// </summary>
+[NodeType("Respond", Key = "Respond", Category = "Core", Kind = NodeKind.Core,
+    Description = "Answers the web hook call that started the workflow: a status, and a body from the item.")]
+public sealed class RespondNode(WorkflowReply? reply = null) : Node<RespondSettings>
+{
+    public override Task<NodeResult> RunAsync(NodeContext context)
+    {
+        if (reply is null)
+            return Task.FromResult(Success("Nothing called this run, so there's nothing to answer."));
+        JsonNode? body;
+        try
+        {
+            body = string.IsNullOrWhiteSpace(Settings.Body)
+                ? context.State.Values.DeepClone()
+                : JsonSerializer.SerializeToNode(Expressions.Expressions.Evaluate(Settings.Body, Correction.NamesOf(context.State)));
+        }
+        catch (ExpressionException e)
+        {
+            return Task.FromResult(Failure($"The body doesn't read: {e.Message}"));
+        }
+        return Task.FromResult(reply.TrySet(Settings.Status, body, Settings.ContentType)
+            ? Success()
+            : Success("The call was answered already, by a Respond node before this one."));
+    }
 }
