@@ -168,7 +168,7 @@ public sealed class ProjectNodePackages(ProjectWorkspace workspace, BuildQueue q
         // Like the Worker's settings, a package needs no database change: Development has it at once.
         if (commit != head && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == head)
             environments.MarkApplied(project, EnvironmentSlug.Development, commit);
-        catalog = catalogs.Keep(project, commit, json);
+        catalog = await catalogs.KeepAsync(project, commit, json, context.Token);
         context.Log($"  Node types: {string.Join(", ", NodeCatalogs.WithStandard(catalog).Where(t => !t.Standard).Select(t => t.Key).DefaultIfEmpty("none of the project's own"))}.");
         return NodeCatalogs.Report(catalog, context.Log) ? new BuildOutcome(BuildStatus.Warning, commit) : new BuildOutcome(BuildStatus.Succeeded, commit);
     }

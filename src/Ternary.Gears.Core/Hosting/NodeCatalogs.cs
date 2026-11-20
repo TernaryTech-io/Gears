@@ -13,16 +13,27 @@ namespace Ternary.Gears.Hosting;
 /// <c>OutputsFrom</c>: the setting whose values are outputs too (an output per model an Extract node reads).
 /// <c>Kind</c>: its "Add a next step" list (<see cref="NodeKind"/>); null from a Worker built before kinds.
 /// <c>Standard</c>: one of Gears' own (in Ternary.Gears.Core), which needs no Worker build to be offered.
+/// <c>Package</c>: the node package it's from, in the palette.
 /// </remarks>
 public sealed record NodeTypeInfo(string Key, string Name, string? Category, string? Description, string Gather, bool ChangesShape,
     IReadOnlyList<string> Outputs, IReadOnlyList<NodeSettingField> Settings, string? Assembly, string? OutputsFrom = null,
-    string? Kind = null, bool Standard = false)
+    string? Kind = null, bool Standard = false, string? Package = null)
 {
     /// <summary>What the catalog says of a node type found in code.</summary>
     public static NodeTypeInfo From(NodeTypeDescriptor t, bool standard = false)
         => new(t.Key, t.Name, t.Category, t.Description, t.Gather.ToString(), t.ChangesShape, t.Outputs, t.Settings,
             t.Type.Assembly.GetName().Name, t.OutputsFrom, t.Kind.ToString(), standard);
 }
+
+/// <summary>A node package in the palette: its node types' keys, and whether a Worker has been built with it to list them.</summary>
+public sealed record PalettePackage(string Id, string? Version, IReadOnlyList<string> NodeTypes, bool Read);
+
+/// <summary>
+/// What the palette offers at a commit: Gears' own node types, the node packages', and a
+/// Worker in the repository's; the packages; and the commit's catalog (its pipelines' checks).
+/// </summary>
+/// <remarks><c>Complete</c>: every node type the commit has is known (no package or Worker in the repository waits for a build to list its own).</remarks>
+public sealed record NodePalette(string? Commit, IReadOnlyList<NodeTypeInfo> NodeTypes, IReadOnlyList<PalettePackage> Packages, NodeCatalog? Catalog, bool Complete = true);
 
 /// <summary>A pipeline's checks against the node types it was built with.</summary>
 public sealed record PipelineCheck(string Name, IReadOnlyList<PipelineIssue> Issues);
@@ -72,7 +83,7 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
     /// </summary>
     /// <exception cref="GearsException">The Worker couldn't describe itself (its output is the message).</exception>
     public async Task<NodeCatalog> DescribeGeneratedAsync(GearsProject project, string folder, string commit, CancellationToken token = default)
-        => Keep(project, commit, DescribedLine(await workspace.DescribeGeneratedWorkerAsync(project, folder, token)));
+        => await KeepAsync(project, commit, DescribedLine(await workspace.DescribeGeneratedWorkerAsync(project, folder, token)), token);
 
     /// <summary>
     /// Describes the generated Worker in <paramref name="folder"/> without keeping it: what a
@@ -85,8 +96,11 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
         return (Parse("", DateTime.UtcNow, line), line);
     }
 
-    /// <summary>Keeps what a Worker described at <paramref name="commit"/>, replacing what was kept there.</summary>
-    public NodeCatalog Keep(GearsProject project, string commit, string line)
+    /// <summary>
+    /// Keeps what a Worker described at <paramref name="commit"/>, replacing what was kept there,
+    /// and each of the commit's node packages' node types (<see cref="GearsNodePackage"/>).
+    /// </summary>
+    public async Task<NodeCatalog> KeepAsync(GearsProject project, string commit, string line, CancellationToken token = default)
     {
         var catalog = Parse(commit, DateTime.UtcNow, line);
         var record = db.Find<GearsNodeCatalog>(q => q.ToList()).FirstOrDefault(c => c.ProjectId == project.Id && c.Commit == commit);
@@ -98,8 +112,91 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
             record.Described = catalog.Described;
             db.Update(record);
         }
+        await RememberPackagesAsync(project, commit, catalog, token);
         return catalog;
     }
+
+    /// <summary>Records the node types of each node package at <paramref name="commit"/> that isn't recorded yet, from <paramref name="catalog"/>.</summary>
+    private async Task RememberPackagesAsync(GearsProject project, string commit, NodeCatalog catalog, CancellationToken token)
+    {
+        var known = db.Find<GearsNodePackage>(q => q.ToList()).Where(p => p.ProjectId == project.Id).Select(p => p.Blob).ToHashSet(StringComparer.Ordinal);
+        foreach (var (path, blob) in await workspace.NodePackagesAtAsync(project, commit, token))
+        {
+            if (known.Contains(blob) || await workspace.ReadBytesAtAsync(project, commit, path, token) is not { } bytes)
+                continue;
+            NodePackage package;
+            try { package = NodePackageFile.Read(bytes, project.RootNamespace); }
+            catch (GearsException) { continue; }
+            var names = package.AssemblyNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var types = catalog.NodeTypes.Where(t => t.Assembly is { } a && names.Contains(a)).ToList();
+            db.Insert(new GearsNodePackage
+            {
+                ProjectId = project.Id, Blob = blob, PackageId = package.Id, PackageVersion = package.Version,
+                Json = JsonSerializer.Serialize(types, Json), Described = catalog.Described
+            });
+            known.Add(blob);
+        }
+    }
+
+    /// <summary>
+    /// What the palette offers at an environment's commit (Development's head), with no build:
+    /// Gears' own node types, each node package's from when a Worker was built with it (by the
+    /// package file's blob, so at any commit that has the same file), and a Worker in the
+    /// repository's own from the commit's catalog (or the last one, on Development).
+    /// </summary>
+    public async Task<NodePalette> PaletteAsync(GearsProject project, EnvironmentSlug kind, string? applied, CancellationToken token = default)
+    {
+        var commit = kind.IsDevelopment && workspace.Exists(project) ? await workspace.HeadAsync(project, token) : applied;
+        if (commit is null)
+            return new NodePalette(null, Standard, [], null);
+        var catalog = Get(project, commit) ?? (kind.IsDevelopment ? Latest(project) : null);
+        var recorded = db.Find<GearsNodePackage>(q => q.ToList()).Where(p => p.ProjectId == project.Id).ToDictionary(p => p.Blob, StringComparer.Ordinal);
+        List<PalettePackage> packages = [];
+        List<NodeTypeInfo> types = [.. Standard];
+        HashSet<string> packageAssemblies = new(StringComparer.OrdinalIgnoreCase);
+        void Add(IEnumerable<NodeTypeInfo> more)
+        {
+            foreach (var type in more.Where(t => !types.Any(s => string.Equals(s.Key, t.Key, StringComparison.OrdinalIgnoreCase))))
+                types.Add(type);
+        }
+        foreach (var (path, blob) in await workspace.NodePackagesAtAsync(project, commit, token))
+        {
+            if (recorded.TryGetValue(blob, out var record))
+            {
+                var own = JsonSerializer.Deserialize<List<NodeTypeInfo>>(record.Json, Json) ?? [];
+                packages.Add(new PalettePackage(record.PackageId, record.PackageVersion, [.. own.Select(t => t.Key)], true));
+                foreach (var assembly in own.Select(t => t.Assembly).OfType<string>())
+                    packageAssemblies.Add(assembly);
+                Add(own.Select(t => t with { Package = record.PackageId }));
+                continue;
+            }
+            // In the commit, but no Worker has been built with it yet (committed with a code push, say).
+            var name = Path.GetFileNameWithoutExtension(path);
+            NodePackage? read = null;
+            if (await workspace.ReadBytesAtAsync(project, commit, path, token) is { } bytes)
+                try { read = NodePackageFile.Read(bytes, project.RootNamespace); } catch (GearsException) { }
+            packages.Add(new PalettePackage(read?.Id ?? name, read?.Version, [], false));
+            foreach (var assembly in read?.AssemblyNames ?? [])
+                packageAssemblies.Add(assembly);
+            // What the last Worker build listed of it, if it had this assembly then.
+            Add((catalog?.NodeTypes ?? []).Where(t => t.Assembly is { } a && read is not null && read.AssemblyNames.Contains(a, StringComparer.OrdinalIgnoreCase))
+                .Select(t => t with { Package = read!.Id }));
+        }
+        // A Worker in the repository's own (until it's moved): what the catalog has from no package.
+        var worker = $"{project.RootNamespace}.Worker";
+        var inRepository = await workspace.ReadBytesAtAsync(project, commit, $"src/{worker}/{worker}.csproj", token) is not null;
+        // (A Worker built before node types named their assembly lists them without one.)
+        Add((catalog?.NodeTypes ?? []).Where(t => t.Assembly is null || !packageAssemblies.Contains(t.Assembly) && t.Assembly.Equals(worker, StringComparison.OrdinalIgnoreCase)));
+        var complete = catalog is not null || (!inRepository && packages.All(p => p.Read));
+        return new NodePalette(commit, types, packages, catalog, complete);
+    }
+
+    /// <summary>What the checks need of a palette's node types; null while some aren't known (so types aren't checked).</summary>
+    public static Func<string, NodeTypeShape?>? Lookup(NodePalette palette)
+        => !palette.Complete ? null
+            : key => palette.NodeTypes.FirstOrDefault(t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase)) is { } t
+                ? new NodeTypeShape(t.Key, t.Name, t.Outputs) { OutputsFrom = t.OutputsFrom }
+                : null;
 
     /// <summary>The JSON line a <c>gears-work describe</c> printed.</summary>
     /// <exception cref="GearsException">It failed, or printed none.</exception>

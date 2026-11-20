@@ -48,11 +48,11 @@ internal static class WorkflowEndpoints
             CancellationToken token) =>
             Results.Ok(await service.GetAsync(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(environment), name, token)));
 
-        workflows.MapPost("/check", (string id, WorkflowRequest request, ProjectService projects, WorkflowService service, EnvironmentService environments,
-            HttpContext context) =>
+        workflows.MapPost("/check", async (string id, WorkflowRequest request, ProjectService projects, WorkflowService service, EnvironmentService environments,
+            HttpContext context, CancellationToken token) =>
         {
             var project = Access(projects, context, id, ProjectRole.Viewer).Project;
-            return Results.Ok(service.Check(project, EnvironmentSlug.Development, environments.Info(project, EnvironmentSlug.Development).AppliedCommit, Required(request)));
+            return Results.Ok(await service.CheckAsync(project, EnvironmentSlug.Development, environments.Info(project, EnvironmentSlug.Development).AppliedCommit, Required(request), token));
         });
 
         workflows.MapPost("", async (string id, WorkflowRequest request, ProjectService projects, WorkflowService service, HttpContext context, CancellationToken token) =>

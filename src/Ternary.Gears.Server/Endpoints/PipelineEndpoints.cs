@@ -34,12 +34,12 @@ internal static class PipelineEndpoints
             Results.Ok(await service.GetAsync(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(environment), name, token)));
 
         // The checks of a pipeline being drawn, without saving it.
-        pipelines.MapPost("/check", (string id, PipelineRequest request, ProjectService projects, PipelineService service, EnvironmentService environments,
-            HttpContext context) =>
+        pipelines.MapPost("/check", async (string id, PipelineRequest request, ProjectService projects, PipelineService service, EnvironmentService environments,
+            HttpContext context, CancellationToken token) =>
         {
             var project = Access(projects, context, id, ProjectRole.Viewer).Project;
-            return Results.Ok(service.Check(project, EnvironmentSlug.Development, environments.Info(project, EnvironmentSlug.Development).AppliedCommit,
-                request.Pipeline ?? throw new GearsException(GearsError.Validation, "Send the pipeline to check.")));
+            return Results.Ok(await service.CheckAsync(project, EnvironmentSlug.Development, environments.Info(project, EnvironmentSlug.Development).AppliedCommit,
+                request.Pipeline ?? throw new GearsException(GearsError.Validation, "Send the pipeline to check."), token));
         });
 
         // Execute step: one standard node, on the server, over the input shown; a dry run on Development.

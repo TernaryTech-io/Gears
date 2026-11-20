@@ -26,12 +26,14 @@ public sealed record WorkerDto(EnvironmentSlug Kind, AppStatus Status, string? C
 public sealed record WorkerSettingsRequest(IReadOnlyList<EnvironmentWorkerChange> Workers);
 
 /// <summary>
-/// The node types an environment's commit was built with, if it was described. On Development a
-/// later commit (a pipeline saved, which needs no build) gets the last described, and
-/// <see cref="BuiltAt"/> says which commit that was.
+/// The node types at an environment's commit (Development's head), with no build: Gears' own and
+/// the node packages' (<see cref="Packages"/>; <see cref="Complete"/> when none waits for a build
+/// to list its own). <see cref="Described"/>: a Worker was built for it (or, on Development, for
+/// an earlier commit, which <see cref="BuiltAt"/> names), and its pipelines' checks are from that.
 /// </summary>
 public sealed record NodeCatalogDto(string? Commit, bool Described, DateTime? Since, IReadOnlyList<NodeTypeInfo> NodeTypes,
-    IReadOnlyList<PipelineCheck> Pipelines, IReadOnlyList<UnreadablePipeline> Unreadable, string? BuiltAt = null);
+    IReadOnlyList<PipelineCheck> Pipelines, IReadOnlyList<UnreadablePipeline> Unreadable, string? BuiltAt = null,
+    IReadOnlyList<PalettePackage>? Packages = null, bool Complete = true);
 
 /// <summary>A run to start: a pipeline, the values its first item starts with, and optionally its node and source record.</summary>
 public sealed record StartRunRequest(string Pipeline, System.Text.Json.Nodes.JsonObject? Values, string? Node, string? SourceType, string? SourceId);
@@ -99,18 +101,17 @@ internal static partial class WorkerEndpoints
 
         // The node types: an environment's commit's (Development's by default), as its Worker was built.
         var nodes = api.MapGroup("/projects/{id}/nodes").RequireAuthorization();
-        nodes.MapGet("", (string id, string? environment, ProjectService projects, NodeCatalogs catalogs, EnvironmentService environments, HttpContext context) =>
+        nodes.MapGet("", async (string id, string? environment, ProjectService projects, NodeCatalogs catalogs, EnvironmentService environments, HttpContext context,
+            CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Viewer);
             var kind = HostingEndpoints.Kind(environment ?? "development");
-            var commit = environments.Info(access.Project, kind).AppliedCommit;
-            var catalog = commit is null ? null : catalogs.Get(access.Project, commit);
-            if (catalog is null && kind.IsDevelopment)
-                catalog = catalogs.Latest(access.Project);
-            // The standard node types are always there; the Worker's own once it's been built.
-            return Results.Ok(catalog is not null
-                ? new NodeCatalogDto(commit, true, catalog.Described, NodeCatalogs.WithStandard(catalog), catalog.Pipelines, catalog.Unreadable, catalog.Commit)
-                : new NodeCatalogDto(commit, false, null, NodeCatalogs.Standard, [], []));
+            // The palette needs no build: Gears' own node types and the node packages' (step 3). The
+            // pipelines' checks are from the last Worker build, when there was one.
+            var palette = await catalogs.PaletteAsync(access.Project, kind, environments.Info(access.Project, kind).AppliedCommit, token);
+            var catalog = palette.Catalog;
+            return Results.Ok(new NodeCatalogDto(palette.Commit, catalog is not null, catalog?.Described, palette.NodeTypes, catalog?.Pipelines ?? [], catalog?.Unreadable ?? [],
+                catalog?.Commit, palette.Packages, palette.Complete));
         });
         nodes.MapPost("/refresh", async (string id, ProjectService projects, NodeCatalogs catalogs, HttpContext context) =>
         {

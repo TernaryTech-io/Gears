@@ -583,12 +583,20 @@ export interface NodeTypeInfo {
   kind?: NodeKind | null
   /** One of Gears' own (Ternary.Gears.Core): offered without a Worker build. */
   standard?: boolean
+  /** The node package it's from. */
+  package?: string | null
 }
 export type NodeKind = 'Ai' | 'App' | 'Transform' | 'Flow' | 'Core' | 'HumanReview' | 'Trigger'
-/** The node types the project's Worker was built with (`described` false before its first build). */
+/** A node package at the commit: its node types, and whether a Worker has been built with it to list them. */
+export interface PalettePackage { id: string; version: string | null; nodeTypes: string[]; read: boolean }
+/**
+ * The node types at an environment's commit, with no build: Gears' own and the node packages'
+ * (`complete` when none waits for a build). `described`: a Worker was built, and the pipelines' checks are from it.
+ */
 export interface NodeCatalogInfo {
   commit: string | null; described: boolean; since: string | null; builtAt: string | null; nodeTypes: NodeTypeInfo[]
   pipelines: { name: string; issues: PipelineIssue[] }[]; unreadable: { file: string; error: string }[]
+  packages?: PalettePackage[]; complete?: boolean
 }
 export interface MigrationStep { category: string; operation: string; succeeded: boolean; changed: boolean; pending: string[] | null; script: string | null }
 export interface PromotionPlan {

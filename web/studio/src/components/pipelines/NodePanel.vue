@@ -3,7 +3,8 @@
 // Map & Transform, Rules & Routing, Core, Validations, Timers & Triggers, AI), then each kind's node
 // types by category. A search finds any node type. A node type is added by clicking it (beside
 // the selected node) or dragging it onto the canvas. Gears' own node types are always here; a
-// developer's come from the Worker's build. It folds itself away (see the canvas's panel).
+// developer's come from the node packages, with no build once a push has listed them. It folds
+// itself away (see the canvas's panel).
 import { computed, nextTick, ref, watch } from 'vue'
 import type { NodeCatalogInfo, NodeKind, NodeTypeInfo } from '../../api'
 
@@ -46,6 +47,10 @@ const groups = computed(() => {
 })
 const listing = computed(() => filter.value.trim() !== '' || kind.value !== null)
 const current = computed(() => kinds.find(k => k.kind === kind.value) ?? null)
+
+// The node packages at the commit, and whether one waits for a Worker build to list its node types.
+const packages = computed(() => props.catalog?.packages ?? [])
+const unread = computed(() => packages.value.some(p => !p.read))
 
 const customType = ref('')
 function addCustom() {
@@ -109,6 +114,7 @@ defineExpose({ reset })
             <span class="flex-fill" style="min-width: 0">
               <span class="d-block text-truncate">{{ t.name }}</span>
               <span v-if="t.description" class="d-block small text-secondary node-panel-description">{{ t.description }}</span>
+              <span v-if="t.package" class="d-block small text-secondary text-truncate"><TIcon name="package" class="me-1" />{{ t.package }}</span>
             </span>
           </button>
         </template>
@@ -119,12 +125,20 @@ defineExpose({ reset })
     <div class="p-3 border-top vstack gap-2">
       <div v-if="serverOnly" class="small text-secondary">Workflows run on the Gears server, with Gears' own node types.</div>
       <div v-else class="small text-secondary">
-        <template v-if="catalog?.described">
-          Your own node types are from the node packages at <code>{{ (catalog.builtAt ?? catalog.commit ?? '').slice(0, 7) }}</code>.
+        <template v-if="packages.length">
+          <div class="mb-1">Your own node types, from node packages:</div>
+          <ul class="list-unstyled mb-1">
+            <li v-for="p in packages" :key="p.id" class="d-flex align-items-baseline gap-1">
+              <TIcon name="package" class="flex-shrink-0" />
+              <span class="text-truncate"><span class="text-body">{{ p.id }}</span> {{ p.version }}</span>
+              <span class="ms-auto flex-shrink-0">{{ p.read ? `${p.nodeTypes.length} node type${p.nodeTypes.length === 1 ? '' : 's'}` : 'not read yet' }}</span>
+            </li>
+          </ul>
+          <template v-if="unread">A package the Worker hasn't been built with yet: read them to list its node types.{{ ' ' }}</template>
         </template>
         <template v-else-if="hasWorker === false">Your own node types come from node packages, once the project's model is saved.</template>
         <template v-else>Your own node types come from node packages: <code>gears nodes new</code>, then <code>gears nodes push</code>.</template>
-        <TButton v-if="hasWorker" size="sm" variant="link" class="p-0 align-baseline" :loading="refreshing" label="Read them again" @click="emit('refresh')" />
+        <TButton v-if="hasWorker && (unread || catalog?.complete === false)" size="sm" variant="link" class="p-0 align-baseline" :loading="refreshing" label="Read them" @click="emit('refresh')" />
       </div>
       <div v-if="!serverOnly" class="d-flex gap-1">
         <TInput v-model="customType" size="sm" placeholder="Add by a node type's key" aria-label="Node type key" class="flex-fill" @keydown.enter="addCustom" />

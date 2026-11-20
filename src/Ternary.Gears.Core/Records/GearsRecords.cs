@@ -641,6 +641,32 @@ public class GearsNodeCatalog : RecordBase, IGearsRecord
 }
 
 /// <summary>
+/// A node package's node types, as a Worker built with it listed them, by the package file's git
+/// blob id: the palette shows them at any commit that has that file, with no build.
+/// </summary>
+[DbTable("gears_node_packages")]
+public class GearsNodePackage : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The package file's git blob id.</summary>
+    public string Blob { get; set; } = string.Empty;
+
+    /// <summary>The package id.</summary>
+    public string PackageId { get; set; } = string.Empty;
+
+    /// <summary>Its version (the record's own <c>Version</c> is the row's).</summary>
+    public string PackageVersion { get; set; } = string.Empty;
+
+    /// <summary>Its node types (JSON, as the catalog has them).</summary>
+    public string Json { get; set; } = "[]";
+
+    /// <summary>When they were listed (UTC).</summary>
+    public DateTime Described { get; set; }
+}
+
+/// <summary>
 /// A workflow's run on the Gears server: what started it, how it went, and its trace (each
 /// step's input and output, as JSON). The newest runs of each workflow are kept.
 /// </summary>

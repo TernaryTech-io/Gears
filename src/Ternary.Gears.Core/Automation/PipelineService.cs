@@ -79,7 +79,7 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
         var (commit, files) = await FilesAsync(project, environment, token);
         var pipeline = Parse(files).Pipelines.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
             ?? throw new GearsException(GearsError.NotFound, $"There's no {noun} {name}{(environment.IsDevelopment ? "" : $" in {environments.Info(project, environment).Name}")}.");
-        return new PipelineState(commit, pipeline, Check(project, environment, commit, pipeline));
+        return new PipelineState(commit, pipeline, await CheckAsync(project, environment, commit, pipeline, token));
     }
 
     /// <summary>
@@ -90,7 +90,7 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
     public async Task<PipelineState> SaveAsync(GearsProject project, GearsUser user, PipelineDefinition pipeline, string? originalName, CancellationToken token = default)
     {
         pipeline.Name = pipeline.Name?.Trim() ?? string.Empty;
-        var issues = PipelineChecks.Check(pipeline, NodeCatalogs.Lookup(catalogs.Latest(project)));
+        var issues = PipelineChecks.Check(pipeline, NodeCatalogs.Lookup(await catalogs.PaletteAsync(project, EnvironmentSlug.Development, null, token)));
         var broken = issues.Where(i => i.Severity == IssueSeverity.Error && IsStructural(i)).ToList();
         if (broken.Count > 0)
             throw new GearsException(GearsError.Validation, string.Join(" ", broken.Select(i => i.Message)));
@@ -127,16 +127,12 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
         }, token);
 
     /// <summary>
-    /// A pipeline's checks: against the catalog of its environment's commit when there is one,
-    /// otherwise (Development, after a save) the one last described.
+    /// A pipeline's checks: against the palette at its environment's commit (Gears' own node
+    /// types and its node packages'), with no build.
     /// </summary>
-    public IReadOnlyList<PipelineIssue> Check(GearsProject project, EnvironmentSlug environment, string? commit, PipelineDefinition pipeline)
-    {
-        var catalog = commit is null ? null : catalogs.Get(project, commit);
-        if (catalog is null && environment.IsDevelopment)
-            catalog = catalogs.Latest(project);
-        return PipelineChecks.Check(pipeline, NodeCatalogs.Lookup(catalog));
-    }
+    public async Task<IReadOnlyList<PipelineIssue>> CheckAsync(GearsProject project, EnvironmentSlug environment, string? commit, PipelineDefinition pipeline,
+        CancellationToken token = default)
+        => PipelineChecks.Check(pipeline, NodeCatalogs.Lookup(await catalogs.PaletteAsync(project, environment, commit, token)));
 
     // Broken as a file, whatever the node types are.
     private static bool IsStructural(PipelineIssue issue) => issue.Code is null;

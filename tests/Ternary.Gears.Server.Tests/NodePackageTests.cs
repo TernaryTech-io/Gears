@@ -143,6 +143,13 @@ public class NodePackageTests
             Assert.Contains("WaveNode", output.ToString());
             Assert.DoesNotContain("Greeting", output.ToString());
 
+            // The palette (step 3): each node type says its package, and the package its node types.
+            var palette = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/nodes"));
+            Assert.Equal("Acme.Nodes", palette.GetProperty("nodeTypes").EnumerateArray().Single(t => t.GetProperty("key").GetString() == "WaveNode").GetProperty("package").GetString());
+            var inPalette = Assert.Single(palette.GetProperty("packages").EnumerateArray());
+            Assert.Equal(("Acme.Nodes", "1.1.0", true), (inPalette.GetProperty("id").GetString(), inPalette.GetProperty("version").GetString(), inPalette.GetProperty("read").GetBoolean()));
+            var released = await workspace.ReadBytesAtAsync(project, await workspace.HeadAsync(project, cancel), ".gears/nodes/Acme.Nodes.nupkg", cancel);
+
             // Removed, its node types leave the palette.
             await Problem(await viewer.DeleteAsync($"/api/projects/{id}/nodes/packages/Acme.Nodes"), 403, "forbidden");
             await Problem(await owner.DeleteAsync($"/api/projects/{id}/nodes/packages/Nowhere.Nodes"), 404, "not_found");
@@ -151,6 +158,33 @@ public class NodePackageTests
             catalog = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/nodes"));
             Assert.DoesNotContain(catalog.GetProperty("nodeTypes").EnumerateArray(), t => t.GetProperty("assembly").GetString() == "Acme.Nodes");
             Assert.Null(await workspace.ReadBytesAtAsync(project, await workspace.HeadAsync(project, cancel), ".gears/nodes/Acme.Nodes.nupkg", cancel));
+
+            // No build needed: the same file committed again (as a code push would bring it) is in the palette at once,
+            // and a pipeline that uses its node type checks clean.
+            var nodesFolder = Path.Combine(workspace.Root(project), ".gears", "nodes");
+            Directory.CreateDirectory(nodesFolder);
+            await File.WriteAllBytesAsync(Path.Combine(nodesFolder, "Acme.Nodes.nupkg"), released!, cancel);
+            var user = app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Find<GearsUser>(q => q.ToList()).First();
+            await workspace.CommitAsync(project, user, "Bring the package back", null, cancel);
+            palette = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/nodes"));
+            Assert.True(palette.GetProperty("packages").EnumerateArray().Single().GetProperty("read").GetBoolean());
+            Assert.Contains(palette.GetProperty("nodeTypes").EnumerateArray(), t => t.GetProperty("key").GetString() == "WaveNode");
+            var checks = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/pipelines/check", new
+            {
+                pipeline = new { name = "waves", nodes = new[] { new { id = "wave", type = "WaveNode" } }, connections = Array.Empty<object>() }
+            }, Json));
+            Assert.DoesNotContain(checks.EnumerateArray(), i => i.GetProperty("message").GetString()!.Contains("no node type", StringComparison.OrdinalIgnoreCase));
+
+            // A package no Worker has been built with is there, waiting to be read.
+            await File.WriteAllBytesAsync(Path.Combine(nodesFolder, "Acme.Nodes.nupkg"), bytes, cancel);
+            await workspace.CommitAsync(project, user, "Another build of the package", null, cancel);
+            palette = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/nodes"));
+            var waiting = palette.GetProperty("packages").EnumerateArray().Single();
+            Assert.Equal(("Acme.Nodes", "1.0.0", false), (waiting.GetProperty("id").GetString(), waiting.GetProperty("version").GetString(), waiting.GetProperty("read").GetBoolean()));
+            await RunSucceedsAsync(owner, id, await Ok<JsonElement>(await owner.PostAsync($"/api/projects/{id}/nodes/refresh", null)));
+            palette = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/nodes"));
+            Assert.True(palette.GetProperty("packages").EnumerateArray().Single().GetProperty("read").GetBoolean());
+            Assert.Contains(palette.GetProperty("nodeTypes").EnumerateArray(), t => t.GetProperty("key").GetString() == "Greeting");
             Directory.Delete(packed, recursive: true);
         }
         finally

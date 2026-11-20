@@ -684,6 +684,17 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     }
 
     /// <summary>
+    /// The node packages in <c>.gears/nodes</c> at <paramref name="commit"/>: each file's path and
+    /// git blob id, which changes exactly when its content does.
+    /// </summary>
+    public async Task<IReadOnlyList<(string Path, string Blob)>> NodePackagesAtAsync(GearsProject project, string commit, CancellationToken token = default)
+        => [.. (await GitAsync(project, ["ls-tree", "-r", commit, "--", NodePackageFile.Folder], null, token)).Output
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line => line.Split('\t', 2))
+            .Where(parts => parts.Length == 2 && parts[1].EndsWith(".nupkg", StringComparison.OrdinalIgnoreCase) && parts[0].Split(' ') is [_, "blob", _])
+            .Select(parts => (parts[1], parts[0].Split(' ')[2]))];
+
+    /// <summary>
     /// A file's bytes at <paramref name="commit"/> (images, say, which <see cref="ReadFilesAtAsync"/>
     /// would mangle as text); <see langword="null"/> when it isn't there.
     /// </summary>

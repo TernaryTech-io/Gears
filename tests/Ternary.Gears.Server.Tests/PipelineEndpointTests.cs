@@ -11,8 +11,9 @@ namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
 /// Automation A3, step 1: the pipelines in .gears/pipelines, which the canvas edits. A save commits
-/// to Development without a build; a file that's broken is refused, and node types the catalog
-/// doesn't have are reported but saved; other environments read theirs at their commit.
+/// to Development without a build; a file that's broken is refused, and node types the palette
+/// doesn't have (Gears' own, the node packages', a Worker's) are reported but saved; other
+/// environments read theirs at their commit.
 /// </summary>
 public class PipelineEndpointTests
 {
@@ -51,7 +52,9 @@ public class PipelineEndpointTests
         Assert.Equal(System.Net.HttpStatusCode.Created, saved.StatusCode);
         var state = await saved.Content.ReadFromJsonAsync<JsonElement>(Json);
         var commit = state.GetProperty("commit").GetString();
-        Assert.Empty(state.GetProperty("issues").EnumerateArray()); // no catalog yet: the node types aren't checked
+        // The project has neither node type (no node package, no Worker in its code): reported, and saved anyway.
+        Assert.Equal(["nodes[split]", "nodes[greet]"], state.GetProperty("issues").EnumerateArray()
+            .Where(i => i.GetProperty("code").GetString() == "node-type").Select(i => i.GetProperty("path").GetString()));
         var development = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development"));
         Assert.Equal(commit, development.GetProperty("appliedCommit").GetString());
         var project = app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Find<GearsProject>(q => q.ToList()).Single(p => p.Id.ToString() == id);

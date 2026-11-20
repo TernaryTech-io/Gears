@@ -1430,6 +1430,43 @@ showed until the Worker was built against a fed package):
        - dark theme, and no page errors.
        - Fixed on the way: the move button was squeezed off the card.
 3. The palette from Core's standard nodes and the pushed packages, with no build needed.
+
+   *Built 2026-11-20, awaiting review:*
+   - **A package's node types are recorded once:** each time a Worker build is kept (a push, a
+     move, a refresh, a start, a promotion), the node types of each package at that commit go
+     in `gears_node_packages`. They're keyed by the package file's git blob id, which changes
+     exactly when the file does.
+   - **The palette** (`NodeCatalogs.PaletteAsync`; `GET …/nodes`) needs no build. It's built
+     from:
+     - Gears' own node types;
+     - the node types recorded for each package file at the environment's commit (Development's
+       head), so the same file at any commit, or committed again, is listed at once;
+     - a Worker still in the repository's own types, from the commit's catalog (Development:
+       the last one).
+   - **What it says:**
+     - each node type names its package (`package`);
+     - each package lists its node types, or says no Worker has been built with it yet (`read`
+       false: committed with a code push, say);
+     - `complete` is false while a package, or a Worker in the repository, waits for a build.
+   - **Pipeline checks** use the palette, so a pipeline with a package's node type checks clean
+     at a commit no Worker was built for. Node types aren't checked while the palette isn't
+     complete, as before a first build.
+   - **The Studio's node list** shows each node type's package under it. Its footer lists the
+     packages with their node type counts, or "not read yet" with a **Read them** button (the
+     refresh, which builds the Worker).
+   - **Tests:** `NodePackageTests` (Server, Integration) also covers:
+     - each node type's package, and the package's version and node types;
+     - after a removal, the same file committed again directly is listed at once, and a
+       pipeline using its node type checks clean;
+     - another build of the package, committed directly, is "not read yet" until a refresh
+       reads it.
+   - **A changed check:** a project with no node packages and no Worker in its code has only
+     Gears' own node types. A pipeline's other node types are now reported when it's saved,
+     where before the first build they weren't checked. It's still saved
+     (`PipelineEndpointTests`).
+   - **Browser check:** the node list with a package's node type, one package read and one
+     not, with the footer and Read them; dark theme; no page errors. With the answer stubbed;
+     the real flow is in `NodePackageTests`.
 4. Pipelines without default stages, and a "Run pipeline" node.
 5. The A4 step 5 Code node is generated into the background Worker, as before.
 
