@@ -109,7 +109,7 @@ function expressionProblem(text: unknown): string | undefined {
 }
 /** "needsReview" as "Needs review". */
 const choiceLabel = (value: string) => value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase()).replace(/ ([A-Z])/g, (_, c: string) => ` ${c.toLowerCase()}`)
-  .replace(/\bjson\b/i, 'JSON')
+  .replace(/\bjson\b/i, 'JSON').replace(/\bhtml\b/i, 'HTML').replace(/^Google chat$/, 'Google Chat')
 
 // ---- The Conversion and Map grids ----
 const modelNamed = (name: unknown) => (props.choices?.models ?? []).find(m => m.name === name)
@@ -176,6 +176,16 @@ function showsField(f: NodeSettingField) {
 function templateProblem(text: unknown): string | undefined {
   if (typeof text !== 'string' || !hasExpression(text)) return undefined
   try { readExpression(text); return undefined } catch (e) { return e instanceof ExpressionError ? `It doesn't read: ${e.message}` : undefined }
+}
+/** Why a message (longer than an expression may be) doesn't read: each {{ }} in it is checked on its own. */
+function messageProblem(text: unknown): string | undefined {
+  if (typeof text !== 'string' || !hasExpression(text)) return undefined
+  if (text.length > 100_000) return 'It can be at most 100,000 characters.'
+  for (const part of text.match(/\{\{[\s\S]*?\}\}/g) ?? []) {
+    try { readExpression(part) } catch (e) { return e instanceof ExpressionError ? `It doesn't read: ${e.message}` : undefined }
+  }
+  const open = text.lastIndexOf('{{')
+  return open >= 0 && text.indexOf('}}', open) < 0 ? "It doesn't read: an expression isn't closed with }}." : undefined
 }
 /** The rows a list setting edits, and how they're labelled. */
 const rowsOf = (f: NodeSettingField) => ({
@@ -326,6 +336,10 @@ function moveStage(index: number, by: number) {
           </TFormField>
           <TFormField v-else-if="f.picks === 'template'" :label="f.label" :description="f.description ?? undefined" :required="f.required" :error="templateProblem(setting(f.name))">
             <TTextarea class="font-monospace" :rows="2" autoresize :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly"
+              @update:model-value="v => setSetting(f.name, v)" />
+          </TFormField>
+          <TFormField v-else-if="f.picks === 'message'" :label="f.label" :description="f.description ?? undefined" :required="f.required" :error="messageProblem(setting(f.name))">
+            <TTextarea :rows="6" autoresize style="min-height: 9rem" :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly" :aria-label="f.label"
               @update:model-value="v => setSetting(f.name, v)" />
           </TFormField>
           <TFormField v-else-if="rowsOf(f)" :label="f.label" :description="f.description ?? undefined" :required="f.required">

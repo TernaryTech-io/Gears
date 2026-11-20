@@ -105,6 +105,7 @@ public static class GearsServer
         api.MapDataSourceEndpoints();
         api.MapFileEndpoints();
         api.MapVaultEndpoints();
+        api.MapMailEndpoints();
         api.MapLicenseEndpoints();
         api.MapFallback(() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No such API endpoint."));
 

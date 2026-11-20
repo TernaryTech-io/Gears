@@ -1762,14 +1762,67 @@ second, and the run's trace shows every step.
        - **Noted:** the HTTP request can reach any address the server can, including internal
          ones. A list of allowed hosts per environment can come later if that's needed.
      - **4c-2, nodes that need the server's help:** Notify, Email (a mail server set up for
-       each environment), and Run pipeline (hand off to the Worker). Their decisions are
-       taken at 4c-1's review. The user's list follows.
+       each environment), and Run pipeline (hand off to the Worker). The user's list follows.
+       Decided at 4c-1's review (2026-11-19):
+       - **Email:** each environment has its own mail server (SMTP), set up on a new
+         Environment › Mail page, with the password as a secret in its Vault.
+       - **Notify:** posts to a chat channel's incoming web hook (Teams, Slack, Discord or
+         Google Chat), whose address is a Vault secret. No Studio inbox.
+       - **Run pipeline** moves to the background Worker step, so it's built where pipelines
+         are run.
+
+       *4c-2 built 2026-11-19, awaiting review:*
+       - **Mail servers** (`Mail/MailServers.cs`, table `gears_mail_servers`):
+         - kept by Gears, not in git, one per environment, so promotion doesn't bring them;
+         - server, port, security (Automatic, STARTTLS, TLS or None), an optional user with
+           the password's Vault secret, and the From address and name;
+         - sent with MailKit 4.18.2 (MIT), with a 30 s limit and at most 50 addresses;
+         - a test email goes to the signed-in user;
+         - `GET`, `PUT` and `DELETE /api/projects/{id}/environments/{env}/mail`, and
+           `POST …/mail/test`: Viewers read, Builders change and test.
+       - **Email** (`Email`, External Connections):
+         - To, Cc, Bcc and Reply to take `{{ }}`: text split by commas, or a list's items;
+         - a subject, and a body in text or HTML; in HTML, values are encoded, so an item
+           can't add markup;
+         - what was sent goes in a value (`email` by default) with its message id;
+         - Execute step doesn't send: it shows the email a run would send.
+       - **Notify** (`Notify`, External Connections):
+         - a title and a message, each with `{{ }}`;
+         - Teams gets an Adaptive Card; Slack, Discord and Google Chat get their text
+           formats;
+         - the web hook's address works as a password, so messages name the service, never
+           the address;
+         - only https addresses; Execute step doesn't post.
+       - **Messages:** `Expressions.Render` works out text up to 100,000 characters (an
+         expression is at most 2,000), with each value optionally encoded. The new
+         `message` picker is a larger box that checks each `{{ }}` in it.
+       - **The Studio:** the Mail page under Environment, after Vault.
+       - **Tests:**
+         - `CoreNodeTests` (Pipelines): Email composed from the item, with long HTML
+           encoded; Execute step; no recipients and a refusal; Notify's formats for each
+           service, the Teams card, failures that don't show the address, and Execute step.
+         - `MailWorkflowTests` (Server), against a small SMTP server in the test:
+           - a bad From address is refused, and a missing password secret is reported;
+           - the test email signs in with the Vault's password;
+           - a web hook's order is emailed (Bcc kept out of the headers) and posted to
+             a chat web hook;
+           - no password or hook address in the run kept;
+           - Execute step sends and posts nothing;
+           - with the mail server removed, the Email node fails and says where to set one up.
+         - A browser check, against an SMTP sink in the script:
+           - the Mail page set up with sign-in off, saved, and a test email received;
+           - a web hook's order emailed with the name HTML-encoded;
+           - the Email modal's large Body box flags an expression that doesn't read;
+           - Execute step sends nothing;
+           - the Notify modal shows its service and Vault secret;
+           - a reload keeps sign-in off; dark theme, and no page errors.
 5. The exit test.
 
 ### Later
 
 - A Workflow step that waits for a person, or for a time, measured in days.
-- Pipelines started by a workflow, and the other way around.
+- Pipelines started by a workflow (the Run pipeline node, with the background Worker; moved
+  from 4c-2), and the other way around.
 - Moving the canvas into Gears UI, if pages ever need it.
 - States in File Storage instead of the database, for very large runs.
 

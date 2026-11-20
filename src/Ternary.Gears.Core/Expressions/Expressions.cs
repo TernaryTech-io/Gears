@@ -47,6 +47,39 @@ public static class Expressions
         return result.ToString();
     }
 
+    /// <summary>The longest message: an email's body, a notification.</summary>
+    public const int MaxMessageLength = 100_000;
+
+    /// <summary>
+    /// A message: text, up to <see cref="MaxMessageLength"/> characters, with each expression's
+    /// value in it as text, passed through <paramref name="encode"/> (HTML-encoding, for an HTML
+    /// email) so values from an item can't add markup.
+    /// </summary>
+    /// <exception cref="ExpressionException">An expression doesn't read, or calls what it can't.</exception>
+    public static string Render(string? text, Func<string, object?> names, Func<string, string>? encode = null)
+    {
+        if (string.IsNullOrEmpty(text))
+            return string.Empty;
+        var result = new StringBuilder();
+        foreach (var part in Read(text, MaxMessageLength).Parts)
+            result.Append(part.Node is null ? part.Text : encode is null ? Display(Run(part.Node, names)) : encode(Display(Run(part.Node, names))));
+        return result.ToString();
+    }
+
+    /// <summary>Why the message <paramref name="text"/> doesn't read; null when it does.</summary>
+    public static string? CheckMessage(string text)
+    {
+        try
+        {
+            Read(text, MaxMessageLength);
+            return null;
+        }
+        catch (ExpressionException e)
+        {
+            return e.Message;
+        }
+    }
+
     /// <summary>The expression <paramref name="text"/> as a yes or no (<see cref="Truthy"/>).</summary>
     /// <exception cref="ExpressionException">It doesn't read.</exception>
     public static bool Test(string text, Func<string, object?> names) => Truthy(Evaluate(text, names));
@@ -275,14 +308,16 @@ public static class Expressions
     private static readonly string[] Operators = ["===", "!==", "&&", "||", "??", "==", "!=", "<=", ">=", "<", ">", "+", "-", "*", "/", "%", "!", "?", ":", ".", ",", "(", ")", "[", "]"];
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> Cache = new();
 
-    private static Template Read(string text)
+    private static Template Read(string text, int max = MaxLength)
     {
-        if (Cache.TryGetValue(text, out var known))
+        // Messages (longer than expressions) aren't kept: they're read once a run.
+        var keep = text.Length <= MaxLength;
+        if (keep && Cache.TryGetValue(text, out var known))
             return known is ExpressionException e ? throw new ExpressionException(e.Message) : (Template)known;
         try
         {
-            if (text.Length > MaxLength)
-                throw new ExpressionException($"it can be at most {MaxLength:N0} characters.");
+            if (text.Length > max)
+                throw new ExpressionException($"it can be at most {max:N0} characters.");
             List<Part> parts = [];
             var at = 0;
             while (at < text.Length)
@@ -301,6 +336,8 @@ public static class Expressions
             }
             var expressions = parts.Count(p => p.Node is not null);
             var template = new Template(parts, expressions == 1 && parts.All(p => p.Node is not null || string.IsNullOrWhiteSpace(p.Text)));
+            if (!keep)
+                return template;
             if (Cache.Count > 2000)
                 Cache.Clear();
             Cache[text] = template;
@@ -308,7 +345,8 @@ public static class Expressions
         }
         catch (ExpressionException e)
         {
-            Cache[text] = e;
+            if (keep)
+                Cache[text] = e;
             throw;
         }
     }

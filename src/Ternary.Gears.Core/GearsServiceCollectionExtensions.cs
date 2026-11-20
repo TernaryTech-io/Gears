@@ -80,6 +80,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Files.ProjectFiles>();
         services.TryAddSingleton<Vault.VaultKeys>();
         services.TryAddSingleton<Vault.ProjectVault>();
+        services.TryAddSingleton<Mail.MailServers>();
         services.TryAddSingleton<DataSourceFiles>();
         services.TryAddSingleton<DataSourceLoads>();
         services.TryAddSingleton<DatabaseService>();

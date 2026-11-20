@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Ternary.Gears.Files;
+using Ternary.Gears.Mail;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
@@ -43,7 +44,7 @@ public sealed class NodeScope : IAsyncDisposable
 /// and runs one node over one item, as the Worker's runtime does.
 /// </summary>
 public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspace, ProjectVault vault, ProjectFiles files, EnvironmentService environments,
-    ILoggerFactory loggers, IServiceProvider root)
+    MailServers mail, ILoggerFactory loggers, IServiceProvider root)
 {
     /// <summary>Gears' own node types: the ones the server runs.</summary>
     public static NodeTypeRegistry Standard => StandardTypes.Value;
@@ -118,6 +119,7 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
         });
         services.AddSingleton<IGearsFiles>(new EnvironmentFiles(files, project, environment));
         services.AddSingleton<IGearsSecrets>(new EnvironmentSecrets(vault, project, environment));
+        services.AddSingleton<IGearsMail>(new EnvironmentMail(mail, project, environment));
         services.AddSingleton(new NodeRunOptions { DryRun = dryRun });
         // The server's HTTP clients (pooled across runs), for the HTTP request node.
         if (root.GetService<IHttpClientFactory>() is { } clients)
@@ -161,6 +163,12 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
     private sealed class EnvironmentSecrets(ProjectVault vault, GearsProject project, EnvironmentSlug slug) : IGearsSecrets
     {
         public string? Reveal(string name) => vault.Reveal(project, slug, name);
+    }
+
+    /// <summary>An environment's mail server, as the Email node sends through it.</summary>
+    private sealed class EnvironmentMail(MailServers mail, GearsProject project, EnvironmentSlug slug) : IGearsMail
+    {
+        public Task<GearsMailSent> SendAsync(GearsMailMessage message, CancellationToken token) => mail.SendAsync(project, slug, message, token);
     }
 
     /// <summary>An environment's File Storage, as the Data Source node reads it, through <see cref="ProjectFiles"/>.</summary>

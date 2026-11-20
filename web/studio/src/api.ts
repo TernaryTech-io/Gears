@@ -305,6 +305,23 @@ export interface VaultSecret {
 /** An environment's vault. `available` is false before its database exists. */
 export interface VaultListing { available: boolean; message: string | null; secrets: VaultSecret[] }
 
+/** How the connection to a mail server is secured. */
+export type MailSecurity = 'Auto' | 'StartTls' | 'Tls' | 'None'
+
+/** An environment's mail server, which its workflows' Email nodes send through. The password is a Vault secret's name. */
+export interface MailServerSettings {
+  host: string
+  port: number
+  security: MailSecurity
+  user: string | null
+  passwordSecret: string | null
+  fromAddress: string
+  fromName: string | null
+}
+
+/** An environment's mail server: no settings until it's set up, and why it can't send yet. */
+export interface MailServerInfo { settings: MailServerSettings | null; updatedAt: string | null; updatedBy: string | null; problem: string | null }
+
 // ---- Page Builder ----
 // The component types (ComponentCatalog on the server) and pages as saved in .gears/pages/.
 export type ComponentPlacement = 'Content' | 'Frame' | 'Page'
@@ -511,7 +528,7 @@ export interface NodeSettingField {
   name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
   /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
   picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings'
-    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | null
+    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | null
   of?: string | null
   /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. */
   kinds?: string | null
@@ -1046,6 +1063,16 @@ export const api = {
     request<{ name: string; value: string | null }>('GET', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/value`),
   deleteSecret: (id: string, kind: EnvironmentSlug, name: string) =>
     request<void>('DELETE', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}`),
+  /** An environment's mail server. */
+  mailServer: (id: string, kind: EnvironmentSlug) =>
+    request<MailServerInfo>('GET', `/projects/${id}/environments/${kind}/mail`),
+  saveMailServer: (id: string, kind: EnvironmentSlug, settings: MailServerSettings) =>
+    request<MailServerInfo>('PUT', `/projects/${id}/environments/${kind}/mail`, settings),
+  deleteMailServer: (id: string, kind: EnvironmentSlug) =>
+    request<void>('DELETE', `/projects/${id}/environments/${kind}/mail`),
+  /** Sends a test email to the signed-in user through the environment's mail server. */
+  testMailServer: (id: string, kind: EnvironmentSlug) =>
+    request<{ to: string; server: string }>('POST', `/projects/${id}/environments/${kind}/mail/test`),
   componentCatalog: () => request<ComponentCatalog>('GET', '/page-builder/components'),
   /** What tables can be bound to: the data sources and their models, and the shared saved queries. */
   pageDataSchema: (id: string) => request<PageDataSchema>('GET', `/projects/${id}/page-builder/data`),

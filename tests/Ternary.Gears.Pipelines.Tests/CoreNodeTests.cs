@@ -12,6 +12,8 @@ namespace Ternary.Gears.Pipelines.Tests;
 /// Automation A7, step 4c-1: the core nodes. Set values sets values from expressions; Branch sends
 /// items along the case that holds; Script runs sandboxed JavaScript over the item; HTTP request
 /// calls an API with a Vault secret and keeps its response (and sends only GET in a dry run).
+/// Step 4c-2: Email sends through the environment's mail server, Notify posts to a chat web hook;
+/// neither sends in a dry run.
 /// </summary>
 public sealed class CoreNodeTests
 {
@@ -165,7 +167,13 @@ public sealed class CoreNodeTests
 
     private sealed class Secrets : IGearsSecrets
     {
-        public string? Reveal(string name) => name == "crm-token" ? "s3cret" : throw new GearsException(GearsError.NotFound, $"The vault has no secret named {name}.");
+        public string? Reveal(string name) => name switch
+        {
+            "crm-token" => "s3cret",
+            "chat-hook" => "https://hooks.example.com/T1/s3cret-path",
+            "empty" => null,
+            _ => throw new GearsException(GearsError.NotFound, $"The vault has no secret named {name}.")
+        };
     }
 
     private static Action<IServiceCollection> Http(Calls calls, bool dryRun = false) => services => services
@@ -247,5 +255,132 @@ public sealed class CoreNodeTests
 
         await RunAsync(Node("HttpRequest", new JsonObject { ["url"] = "https://crm.example.com/orders" }), ["Success"], Http(calls, dryRun: true), new JsonObject());
         Assert.Single(calls.Seen);
+    }
+
+    // ---- Email ----
+
+    private sealed class Mailbox : IGearsMail
+    {
+        public List<GearsMailMessage> Sent { get; } = [];
+        public string? Refuse { get; set; }
+
+        public Task<GearsMailSent> SendAsync(GearsMailMessage message, CancellationToken token)
+        {
+            if (Refuse is not null)
+                throw new GearsException(GearsError.Conflict, Refuse);
+            Sent.Add(message);
+            return Task.FromResult(new GearsMailSent("shop@example.com", [.. message.To, .. message.Cc, .. message.Bcc], "smtp.example.com:587", "<m-1@example.com>"));
+        }
+    }
+
+    private static Action<IServiceCollection> Mail(Mailbox mailbox, bool dryRun = false) => services => services
+        .AddSingleton<IGearsMail>(mailbox).AddSingleton(new NodeRunOptions { DryRun = dryRun });
+
+    private static JsonObject Order() => new()
+    {
+        ["number"] = "N-7",
+        ["name"] = "<b>Ada</b> & co",
+        ["customer"] = new JsonObject { ["email"] = "ada@example.com" },
+        ["managers"] = new JsonArray("lead@example.com", "boss@example.com")
+    };
+
+    [Fact]
+    public async Task Email_is_composed_from_the_items_values_and_sent()
+    {
+        var mailbox = new Mailbox();
+        var filler = new string('.', 3000);
+        var node = Node("Email", new JsonObject
+        {
+            ["to"] = "{{ customer.email }}, sales@example.com", ["cc"] = "{{ managers }}", ["replyTo"] = "help@example.com",
+            ["subject"] = "Order {{ number }} for {{ name }}", ["format"] = "html",
+            ["body"] = "<p>Hello {{ name }}</p><p>" + filler + "</p><p>{{ number }}</p>"
+        });
+        var ran = await RunAsync(node, ["Success"], Mail(mailbox), Order());
+
+        var sent = Assert.Single(mailbox.Sent);
+        Assert.Equal(["ada@example.com", "sales@example.com"], sent.To);
+        Assert.Equal(["lead@example.com", "boss@example.com"], sent.Cc);
+        Assert.Equal(("help@example.com", "Order N-7 for <b>Ada</b> & co", true), (sent.ReplyTo, sent.Subject, sent.Html));
+        // A message can be longer than an expression, and its values are encoded in HTML.
+        Assert.Equal("<p>Hello &lt;b&gt;Ada&lt;/b&gt; &amp; co</p><p>" + filler + "</p><p>N-7</p>", sent.Body);
+        var email = ran.Values("Success")["email"]!;
+        Assert.Equal((true, "<m-1@example.com>", 4), ((bool)email["sent"]!, (string?)email["messageId"], email["to"]!.AsArray().Count));
+        Assert.StartsWith("Sent to ada@example.com, sales@example.com and 2 more", ran.At("node").Message);
+    }
+
+    [Fact]
+    public async Task An_execute_step_shows_the_email_without_sending_it()
+    {
+        var mailbox = new Mailbox();
+        var node = Node("Email", new JsonObject { ["to"] = "{{ customer.email }}", ["subject"] = "Order {{ number }}", ["body"] = "Hi {{ name }}" });
+        var ran = await RunAsync(node, ["Success"], Mail(mailbox, dryRun: true), Order());
+        Assert.Empty(mailbox.Sent);
+        var email = ran.Values("Success")["email"]!;
+        Assert.Equal((false, "Order N-7", "Hi <b>Ada</b> & co"), ((bool)email["sent"]!, (string?)email["subject"], (string?)email["body"]));
+        Assert.Equal("Not sent: an Execute step doesn't send email. A run sends it to ada@example.com.", ran.At("node").Message);
+    }
+
+    [Theory]
+    [InlineData("{{ missing }}", null, "no one to go to")]
+    [InlineData("{{ customer.email }}", "smtp.example.com:587 refused the email (550): no such mailbox", "refused the email (550)")]
+    public async Task An_email_that_cant_go_fails(string to, string? refuse, string reason)
+    {
+        var mailbox = new Mailbox { Refuse = refuse };
+        var ran = await RunAsync(Node("Email", new JsonObject { ["to"] = to, ["subject"] = "Hello" }), ["Failure"], Mail(mailbox), Order());
+        Assert.Contains(reason, ran.At("node").Message);
+        Assert.Empty(mailbox.Sent);
+    }
+
+    // ---- Notify ----
+
+    [Theory]
+    [InlineData("slack", "text", "*Order N-7*\nFor <b>Ada</b> & co")]
+    [InlineData("googleChat", "text", "*Order N-7*\nFor <b>Ada</b> & co")]
+    [InlineData("discord", "content", "**Order N-7**\nFor <b>Ada</b> & co")]
+    public async Task Notify_posts_to_the_chat_web_hook_from_the_vault(string service, string field, string text)
+    {
+        var calls = new Calls();
+        var node = Node("Notify", new JsonObject { ["service"] = service, ["address"] = "chat-hook", ["title"] = "Order {{ number }}", ["message"] = "For {{ name }}" });
+        var ran = await RunAsync(node, ["Success"], Http(calls), Order());
+        var (request, body) = Assert.Single(calls.Seen);
+        Assert.Equal("POST https://hooks.example.com/T1/s3cret-path", $"{request.Method} {request.RequestUri}");
+        Assert.Equal(text, (string?)JsonNode.Parse(body!)![field]);
+        Assert.DoesNotContain("s3cret", ran.At("node").Message);
+    }
+
+    [Fact]
+    public async Task Notify_posts_an_adaptive_card_to_teams()
+    {
+        var calls = new Calls { Answer = _ => new HttpResponseMessage(HttpStatusCode.Accepted) };
+        var node = Node("Notify", new JsonObject { ["service"] = "teams", ["address"] = "chat-hook", ["title"] = "Order {{ number }}", ["message"] = "For {{ name }}" });
+        var ran = await RunAsync(node, ["Success"], Http(calls), Order());
+        var card = JsonNode.Parse(Assert.Single(calls.Seen).Body!)!;
+        Assert.Equal("message", (string?)card["type"]);
+        var content = card["attachments"]![0]!["content"]!;
+        Assert.Equal(("AdaptiveCard", "Order N-7", "For <b>Ada</b> & co"), ((string?)content["type"], (string?)content["body"]![0]!["text"], (string?)content["body"]![1]!["text"]));
+        Assert.Equal("Posted to Teams.", ran.At("node").Message);
+    }
+
+    [Theory]
+    [InlineData("chat-hook", 404, "Slack answered 404 Not Found.")]
+    [InlineData("empty", 200, "The Vault secret empty has no value in this environment.")]
+    [InlineData("crm-token", 200, "The Vault secret crm-token isn't an https address.")]
+    public async Task A_notification_that_cant_go_fails_without_showing_the_address(string secret, int status, string reason)
+    {
+        var calls = new Calls { Answer = _ => new HttpResponseMessage((HttpStatusCode)status) };
+        var node = Node("Notify", new JsonObject { ["service"] = "slack", ["address"] = secret, ["message"] = "Hello" });
+        var ran = await RunAsync(node, ["Failure"], Http(calls), new JsonObject());
+        Assert.Equal(reason, ran.At("node").Message);
+        Assert.DoesNotContain("s3cret", ran.At("node").Message);
+    }
+
+    [Fact]
+    public async Task An_execute_step_doesnt_post_a_notification()
+    {
+        var calls = new Calls();
+        var node = Node("Notify", new JsonObject { ["service"] = "slack", ["address"] = "chat-hook", ["message"] = "Order {{ number }} is in" });
+        var ran = await RunAsync(node, ["Success"], Http(calls, dryRun: true), Order());
+        Assert.Empty(calls.Seen);
+        Assert.Equal("Not sent: an Execute step doesn't post. A run posts this to Slack: Order N-7 is in", ran.At("node").Message);
     }
 }

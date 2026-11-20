@@ -134,6 +134,10 @@ export const sectionGroups: SectionGroup[] = [
         description: 'Secrets and credentials for the environment selected in the top bar, stored encrypted in its database. Code in the app reads them by name.'
       },
       {
+        id: 'mail', label: 'Mail', icon: 'mail',
+        description: "The mail server of the environment selected in the top bar, which its workflows' Email nodes send through. The password is a secret in its Vault."
+      },
+      {
         id: 'repository', label: 'Repository', icon: 'git-branch',
         description: 'A git repository the project\'s code is kept in.',
         planned: ['GitHub', 'GitLab', 'Gitea']

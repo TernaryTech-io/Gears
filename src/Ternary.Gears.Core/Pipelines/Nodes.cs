@@ -115,7 +115,9 @@ public enum SettingPicks
     /// <summary>A list of names, such as a Script node's outputs.</summary>
     Names,
     /// <summary>Text with <c>{{ }}</c> expressions in it, or none: an address, a body.</summary>
-    Template
+    Template,
+    /// <summary>A long message with <c>{{ }}</c> in it: an email's body, a notification.</summary>
+    Message
 }
 
 /// <summary>

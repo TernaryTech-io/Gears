@@ -15,6 +15,7 @@ import DataSourcesPanel from '../components/DataSourcesPanel.vue'
 import FileStoragePanel from '../components/FileStoragePanel.vue'
 import FilesPanel from '../components/FilesPanel.vue'
 import VaultPanel from '../components/VaultPanel.vue'
+import MailPanel from '../components/MailPanel.vue'
 import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
 import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
@@ -179,6 +180,7 @@ async function destroy() {
       <FilesPanel v-else-if="current.id === 'files'" :key="`files-${id}`" :project-id="id" :can-edit="isEditor" :can-purge="isBuilder" />
 
       <VaultPanel v-else-if="current.id === 'vault'" :key="`vault-${id}`" :project-id="id" :can-edit="isBuilder" />
+      <MailPanel v-else-if="current.id === 'mail'" :key="`mail-${id}`" :project-id="id" :can-edit="isBuilder" />
 
       <ConvertersPanel v-else-if="current.id === 'converters'" :key="`converters-${id}`" :project-id="id" :can-edit="isBuilder" />
 
