@@ -45,6 +45,8 @@ public static class GearsServer
                 workspaces.DeploymentsPath = Path.Combine(options.DataPath, "deployments");
             if (section[nameof(Workspaces.WorkspaceOptions.HostsPath)] is null)
                 workspaces.HostsPath = Path.Combine(options.DataPath, "hosts");
+            if (section[nameof(Workspaces.WorkspaceOptions.WorkersPath)] is null)
+                workspaces.WorkersPath = Path.Combine(options.DataPath, "workers");
         });
         services.AddGearsAuth();
         services.AddSingleton<TernarySignIn>();

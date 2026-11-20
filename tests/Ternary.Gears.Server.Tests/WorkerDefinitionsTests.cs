@@ -51,11 +51,11 @@ public class WorkerDefinitionsTests
         var balance = document["models"]!.AsArray().Single(m => (string?)m!["name"] == "Account")!["properties"]!.AsArray().Single(p => (string?)p!["name"] == "Balance")!;
         balance["conversions"] = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["converter"] = "German money" });
         await SaveModelAsync(owner, id, JsonDocument.Parse(document.ToJsonString()).RootElement);
-        await Ok<JsonElement>(await owner.PostAsync($"/api/projects/{id}/worker", null));
-
-        // The developer's node type, as a push would bring it: it uses what the Worker registers.
+        // A Worker in the repository, as a project from before decision 30 has (Gears compiles its code into the one it generates),
+        // with the developer's node type, as a push would bring it: it uses what the Worker registers.
         var project = app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Find<GearsProject>(q => q.ToList()).Single(p => p.Id.ToString() == id);
         var root = app.Services.GetRequiredService<ProjectWorkspace>().Root(project);
+        Assert.True(app.Services.GetRequiredService<ProjectWorkspace>().AddWorker(project));
         var nodes = Path.Combine(root, "src", "Ledger.Worker", "Nodes");
         Directory.CreateDirectory(nodes);
         File.WriteAllText(Path.Combine(nodes, "CheckDefinitions.cs"), """
@@ -114,7 +114,7 @@ public class WorkerDefinitionsTests
             var worker = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development/worker"));
             return worker.GetProperty("status").GetString() == "Running";
         });
-        var built = Directory.EnumerateDirectories(Path.Combine(root, "src", "Ledger.Worker", "bin"), "gears", SearchOption.AllDirectories).ToList();
+        var built = Directory.EnumerateDirectories(Path.Combine(app.DataPath, "workers", project.Slug, "development", "src", "Ledger.Worker", "bin"), "gears", SearchOption.AllDirectories).ToList();
         Assert.NotEmpty(built);
         Assert.All(built, folder => Assert.Equal(["converters.json", "shapes.json"], Directory.EnumerateFiles(folder).Select(Path.GetFileName).Order()));
 

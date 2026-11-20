@@ -100,8 +100,7 @@ async function save() {
     </template>
 
     <p v-if="worker && !worker.hasWorker" class="text-secondary mb-0">
-      This project has no Worker. A Worker runs the project's pipelines; a Builder adds one in
-      <RouterLink :to="{ name: 'project', params: { id: projectId, section: 'settings' } }">Settings</RouterLink>.
+      The Worker runs the project's pipelines. Gears makes it once the project's model has been saved.
     </p>
 
     <template v-else-if="worker">

@@ -162,7 +162,10 @@ public static partial class GeneratedWorker
             .Append("  <ItemGroup>\n")
             .Append("    <PackageReference Include=\"Ternary.Gears.Core\" Version=\"").Append(Escape(coreVersion)).Append("\" />\n")
             .Append("    <PackageReference Include=\"Microsoft.Extensions.Hosting\" Version=\"").Append(Escape(hostingVersion)).Append("\" />\n");
-        foreach (var dependency in packages.SelectMany(p => p.Dependencies).GroupBy(d => d.Id, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+        // A node project in the repository that uses the models by type depends on them: the Worker has their project.
+        foreach (var dependency in packages.SelectMany(p => p.Dependencies)
+            .Where(d => !d.Id.Equals($"{rootNamespace}.Models", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(d => d.Id, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
             // Two packages that want the same one: the later version (NuGet takes the highest a range allows).
             text.Append("    <PackageReference Include=\"").Append(Escape(dependency.Key)).Append("\" Version=\"")
                 .Append(Escape(dependency.Select(d => d.Version).MaxBy(LowerBound)!)).Append("\" />\n");

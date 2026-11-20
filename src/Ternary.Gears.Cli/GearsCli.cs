@@ -344,8 +344,19 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
     /// </summary>
     public async Task<int> NodesPushAsync(string directory, string? package, CancellationToken cancel = default)
     {
-        var (folder, link) = NodeProjectLink.Find(directory)
-            ?? throw new CliException("This isn't a node project: there's no gears-node.json here or above. Create one with gears nodes new.");
+        string folder;
+        NodeProjectLink link;
+        if (NodeProjectLink.Find(directory) is { } found)
+            (folder, link) = found;
+        else
+        {
+            // A node project in a clone (the one Gears made when it moved the Worker, say) is the clone's project's.
+            var repo = await LocalRepository.FindAsync(directory, cancel);
+            var (cloneServer, cloneProject) = repo is null ? (null, null) : (await repo.ServerAsync(cancel), await repo.ProjectAsync(cancel));
+            if (cloneServer is null || cloneProject is null || (package is null && Directory.GetFiles(directory, "*.csproj").Length == 0))
+                throw new CliException("This isn't a node project: there's no gears-node.json here or above, and no .csproj in a clone. Create one with gears nodes new.");
+            (folder, link) = (Path.GetFullPath(directory), new NodeProjectLink(CliConfig.Normalize(cloneServer), cloneProject));
+        }
         using var client = Client(link.Server);
         var output = Path.Combine(Path.GetTempPath(), "gears-nodes", Guid.NewGuid().ToString("N"));
         try

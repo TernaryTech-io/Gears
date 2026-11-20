@@ -198,29 +198,33 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
             context.Log("The build failed.");
             return null;
         }
-        return await PipelinesRunAsync(project, folder, commit, context) ? folder : null;
+        return await PipelinesRunAsync(project, target, folder, commit, context) ? folder : null;
     }
 
     /// <summary>
-    /// Whether the commit's pipelines can run in the target: a commit with pipelines needs a
-    /// Worker, and its Worker's pipelines must pass their checks against the node types it was
-    /// built with (a node type the code no longer has, say). Logs why not.
+    /// Whether the commit's pipelines can run in the target: the Worker Gears generates for the
+    /// checkout must build with its node packages, and the pipelines must pass their checks
+    /// against its node types (a node type a package no longer has, say). Logs why not. A
+    /// commit with no pipelines needs no Worker.
     /// </summary>
-    private async Task<bool> PipelinesRunAsync(GearsProject project, string folder, string commit, BuildContext context)
+    private async Task<bool> PipelinesRunAsync(GearsProject project, EnvironmentSlug target, string folder, string commit, BuildContext context)
     {
         var pipelines = Path.Combine(folder, WorkerProject.PipelinesFolder.Replace('/', Path.DirectorySeparatorChar));
-        var hasPipelines = Directory.Exists(pipelines) && Directory.EnumerateFiles(pipelines, "*.json").Any();
-        if (!WorkerProject.Exists(folder, project.RootNamespace))
-        {
-            if (hasPipelines)
-                context.Log("The commit has pipelines in .gears/pipelines but no Worker to run them. Add a Worker in Settings, then promote again.");
-            return !hasPipelines;
-        }
-        context.Log("Checking the pipelines against the Worker's node types.");
+        if (!Directory.Exists(pipelines) || !Directory.EnumerateFiles(pipelines, "*.json").Any())
+            return true;
+        context.Log("Building the Worker and checking the pipelines against its node types.");
         Hosting.NodeCatalog catalog;
         try
         {
-            catalog = (await catalogs.DescribeAsync(project, folder, commit, context.Token))!;
+            var (build, generated, packages) = await workspace.BuildGeneratedWorkerAsync(project, target, folder, context.Log, context.Token);
+            foreach (var problem in packages.Problems)
+                context.Log($"  {problem}");
+            if (!build.Succeeded)
+            {
+                context.Log("The Worker didn't build, so the commit's pipelines couldn't run. It isn't promoted.");
+                return false;
+            }
+            catalog = await catalogs.DescribeGeneratedAsync(project, generated, commit, context.Token);
         }
         catch (GearsException ex)
         {

@@ -40,6 +40,7 @@ public sealed class GearsHost : IDisposable
             ["EnvironmentsPath"] = Path.Combine(WorkFolder, "environments"),
             ["DeploymentsPath"] = Path.Combine(WorkFolder, "deployments"),
             ["HostsPath"] = Path.Combine(WorkFolder, "hosts"),
+            ["WorkersPath"] = Path.Combine(WorkFolder, "workers"),
             ["TemplatesPath"] = Path.Combine(GearsRoot, "src", "Ternary.Gears.Templates", "content"),
             ["PackageFeed"] = Path.Combine(GearsRoot, "artifacts", "packages")
         }).Build();

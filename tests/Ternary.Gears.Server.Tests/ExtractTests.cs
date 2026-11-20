@@ -66,8 +66,7 @@ public class ExtractTests
             new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["converter"] = "German money", ["source"] = "Customer List" });
         await SaveModelAsync(owner, id, JsonDocument.Parse(document.ToJsonString()).RootElement);
 
-        // The Worker: the standard nodes are in its palette.
-        await Ok<JsonElement>(await owner.PostAsync($"/api/projects/{id}/worker", null));
+        // The Worker Gears generates: the standard nodes are in its palette.
         await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/pipelines", new
         {
             pipeline = new

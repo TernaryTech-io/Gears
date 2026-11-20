@@ -67,18 +67,6 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
         => [.. Standard, .. (catalog?.NodeTypes ?? []).Where(t => !Standard.Any(s => string.Equals(s.Key, t.Key, StringComparison.OrdinalIgnoreCase)))];
 
     /// <summary>
-    /// Describes the Worker built in <paramref name="folder"/> at <paramref name="commit"/>, and keeps
-    /// it. Null when it has no Worker; throws when describing fails.
-    /// </summary>
-    /// <exception cref="GearsException">The Worker couldn't describe itself (its output is the message).</exception>
-    public async Task<NodeCatalog?> DescribeAsync(GearsProject project, string folder, string commit, CancellationToken token = default)
-    {
-        if (!WorkerProject.Exists(folder, project.RootNamespace))
-            return null;
-        return Keep(project, commit, DescribedLine(await workspace.DescribeWorkerAsync(project, folder, token)));
-    }
-
-    /// <summary>
     /// Describes the Worker Gears generated and built in <paramref name="folder"/>
     /// (<see cref="ProjectWorkspace.BuildGeneratedWorkerAsync"/>) at <paramref name="commit"/>, and keeps it.
     /// </summary>

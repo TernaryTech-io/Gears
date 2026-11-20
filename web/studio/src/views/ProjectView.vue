@@ -7,7 +7,7 @@ import { useRouter } from 'vue-router'
 import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
 import {
   api, errorText, projectRoles,
-  type DirectoryUser, type Member, type Project, type ProjectRole
+  type DirectoryUser, type Member, type Project, type ProjectRole, type ProjectWorkerInfo
 } from '../api'
 import CodePanel from '../components/CodePanel.vue'
 import DatabasePanel from '../components/DatabasePanel.vue'
@@ -87,7 +87,7 @@ async function load() {
     scripts.value = settings?.scripts ?? true
     scriptSeconds.value = settings?.scriptSeconds ?? 5
     domainsDraft.value = [...(settings?.frameDomains ?? [])]
-    hasWorker.value = (await api.projectWorker(props.id).catch(() => null))?.hasWorker ?? null
+    projectWorker.value = await api.projectWorker(props.id).catch(() => null)
   } catch (e) {
     error.value = errorText(e, 'The project could not be loaded.')
   }
@@ -110,10 +110,24 @@ async function run(action: () => Promise<unknown>, success?: string) {
 
 const save = () => run(() => api.updateProject(props.id, edit.value), 'Saved.')
 
-// Whether the project has a Worker, which runs its pipelines (null until known); Builders add one.
-const hasWorker = ref<boolean | null>(null)
-const addWorker = () => run(() => api.addWorker(props.id),
-  'Added the Worker. Start it from the Environment page; it runs the pipelines in .gears/pipelines.')
+// The Worker Gears generates (null until known), and one still in the repository, whose node types a Builder moves to a node project.
+const projectWorker = ref<ProjectWorkerInfo | null>(null)
+const moving = ref(false)
+const moveWorker = async () => {
+  moving.value = true
+  try {
+    await run(async () => {
+      let { run: moved } = await api.moveWorker(props.id)
+      while (moved.status === 'Queued' || moved.status === 'Running') {
+        await new Promise(resolve => setTimeout(resolve, 1500))
+        moved = await api.build(props.id, moved.id)
+      }
+      if (moved.status === 'Failed') throw new Error("The move didn't work, so nothing changed. Its log is in Environment › History.")
+    }, `Moved the Worker's node types into ${projectWorker.value?.movesTo}. Gears makes the Worker now.`)
+  } finally {
+    moving.value = false
+  }
+}
 
 // Whether pages' scripts run, and how long one may (Owners).
 const scripts = ref(true)
@@ -286,14 +300,19 @@ async function destroy() {
           <TSeparator class="my-3" />
           <div class="d-flex align-items-start justify-content-between gap-3">
             <div>
-              <div class="fw-medium">Worker <TBadge v-if="hasWorker" color="success" label="Added" class="ms-1" /></div>
+              <div class="fw-medium">Worker <TBadge v-if="projectWorker?.inRepository" color="warning" label="In the code" class="ms-1" /></div>
               <div class="small text-secondary">
-                A host Gears runs beside each environment's app, for the project's pipelines: bulk work such as conversions and migrations.
-                <template v-if="hasWorker">Start it, and set how its workers run, on the Environment page.</template>
-                <template v-else>Adding it adds a Worker project to the code (yours to add node types to), committed to Development.</template>
+                A host Gears makes and runs beside each environment's app, for the project's pipelines: bulk work such as conversions and migrations.
+                Start it, and set how its workers run, on the Environment page. Your own node types come from node packages
+                (<code>gears nodes new</code>, then <code>gears nodes push</code>).
+                <template v-if="projectWorker?.inRepository">
+                  This project still has a Worker in its code. Moving it puts its node types in a node project at
+                  <code>{{ projectWorker.movesTo }}</code>, packs that, and takes the Worker out of the code, committed to Development.
+                </template>
               </div>
             </div>
-            <TButton v-if="hasWorker === false && isBuilder" color="neutral" variant="outline" icon="plus" label="Add a Worker" @click="addWorker" />
+            <TButton v-if="projectWorker?.inRepository && isBuilder" color="neutral" variant="outline" icon="arrow-move-right" label="Move to a node project"
+              class="flex-shrink-0 text-nowrap" :loading="moving" @click="moveWorker" />
           </div>
           <TSeparator class="my-3" />
           <div class="d-flex align-items-start justify-content-between gap-3">

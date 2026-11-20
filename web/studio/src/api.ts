@@ -471,6 +471,8 @@ export interface ModelIssue { path: string; message: string }
 export interface ModelChange { risk: 'Safe' | 'Risky' | 'Destructive'; target: string; description: string }
 export interface SaveResult { issues: ModelIssue[]; changes: ModelChange[]; needsConfirmation: boolean }
 export type BuildStatus = 'Queued' | 'Running' | 'Succeeded' | 'Warning' | 'Failed'
+/** The project's Worker: whether it can run one (Gears makes it), whether one is still in its code, and where moving that one puts its node types. */
+export interface ProjectWorkerInfo { hasWorker: boolean; inRepository: boolean; movesTo: string }
 export interface BuildRun { id: string; title: string; status: BuildStatus; commit: string | null; started: string | null; finished: string | null; log: string | null }
 export interface Commit { commit: string; author: string; date: string; subject: string }
 /** An environment's slug, as addresses name it: `development`, `staging`. */
@@ -1148,10 +1150,10 @@ export const api = {
   appLogs: (id: string, kind: EnvironmentSlug, after: number) =>
     request<{ lines: AppLogLine[] }>('GET', `/projects/${id}/environments/${kind}/app/logs?after=${after}`),
 
-  /** Whether the project has a Worker (which runs its pipelines). */
-  projectWorker: (id: string) => request<{ hasWorker: boolean; commit: string | null }>('GET', `/projects/${id}/worker`),
-  /** Adds the Worker to the project (Builders), committed to Development. */
-  addWorker: (id: string) => request<{ hasWorker: boolean; commit: string | null }>('POST', `/projects/${id}/worker`),
+  /** Whether the project can run a Worker (Gears makes it), and whether one is still in its code. */
+  projectWorker: (id: string) => request<ProjectWorkerInfo>('GET', `/projects/${id}/worker`),
+  /** Moves the node types of the Worker in the code into a node project (Builders): a run, committed to Development. */
+  moveWorker: (id: string) => request<{ run: BuildRun }>('POST', `/projects/${id}/worker/move`),
   /** An environment's Worker: its process, the pipelines at its commit, and its workers' settings there. */
   worker: (id: string, kind: EnvironmentSlug) => request<WorkerInfo>('GET', `/projects/${id}/environments/${kind}/worker`),
   startWorker: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/worker/start`),

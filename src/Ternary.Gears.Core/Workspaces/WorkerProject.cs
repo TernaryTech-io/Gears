@@ -121,6 +121,25 @@ public static partial class WorkerProject
     private static bool WriteData(string root, string rootNamespace, DataSourceProvider provider)
         => ProviderDataFile.Write(Path.Combine(Folder(root, rootNamespace), DataFile), DataClasses(rootNamespace, provider));
 
+    /// <summary>
+    /// Takes the Worker out of the repository: its folder and its line in the solution (decision
+    /// 30; Gears generates the Worker outside it). Its package versions stay, which is harmless.
+    /// </summary>
+    public static void Remove(string root, string rootNamespace)
+    {
+        var folder = Folder(root, rootNamespace);
+        if (Directory.Exists(folder))
+            Directory.Delete(folder, recursive: true);
+        var solution = Path.Combine(root, $"{rootNamespace}.slnx");
+        if (!File.Exists(solution))
+            return;
+        var path = $"src/{rootNamespace}.Worker/{rootNamespace}.Worker.csproj";
+        var lines = File.ReadAllText(solution).Split('\n');
+        var kept = lines.Where(l => !l.Contains($"\"{path}\"", StringComparison.Ordinal)).ToArray();
+        if (kept.Length != lines.Length)
+            File.WriteAllText(solution, string.Join('\n', kept));
+    }
+
     private static void AddToSolution(string root, string rootNamespace)
     {
         var solution = Path.Combine(root, $"{rootNamespace}.slnx");

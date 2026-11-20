@@ -7,8 +7,11 @@ using Ternary.Gears.Server.Auth;
 
 namespace Ternary.Gears.Server.Endpoints;
 
-/// <summary>Whether a project has a Worker, and the commit that added it.</summary>
-public sealed record ProjectWorkerDto(bool HasWorker, string? Commit = null);
+/// <summary>
+/// Whether a project can run a Worker (it has a repository, so Gears generates one), whether a
+/// Worker from before that is still in its repository, and where moving it puts its node types.
+/// </summary>
+public sealed record ProjectWorkerDto(bool HasWorker, bool InRepository, string MovesTo);
 
 /// <summary>An environment's Worker: its process, the pipelines at its commit, and its workers' settings there.</summary>
 public sealed record WorkerDto(EnvironmentSlug Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message, bool Wanted,
@@ -36,7 +39,8 @@ public sealed record StartRunRequest(string Pipeline, System.Text.Json.Nodes.Jso
 internal static partial class WorkerEndpoints
 {
     /// <summary>
-    /// <c>/api/projects/{id}/worker</c>: whether the project has a Worker; Builders add one.
+    /// <c>/api/projects/{id}/worker</c>: whether the project can run a Worker (Gears generates it),
+    /// and whether one is still in its repository; Builders move that one's node types out.
     /// <c>/api/projects/{id}/environments/{kind}/worker</c>: the environment's Worker. Anyone on
     /// the project sees its status and workers; Builders start and stop it, read its output and
     /// set its workers' settings.
@@ -45,12 +49,15 @@ internal static partial class WorkerEndpoints
     {
         var project = api.MapGroup("/projects/{id}/worker").RequireAuthorization();
         project.MapGet("", (string id, ProjectService projects, ProjectWorkers workers, HttpContext context) =>
-            Results.Ok(new ProjectWorkerDto(workers.HasWorker(Access(projects, context, id, ProjectRole.Viewer).Project))));
-        project.MapPost("", async (string id, ProjectService projects, ProjectWorkers workers, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            return Results.Ok(new ProjectWorkerDto(workers.HasWorker(access.Project), workers.InRepository(access.Project), ProjectWorkers.MovedFolder(access.Project.RootNamespace)));
+        });
+        project.MapPost("/move", async (string id, ProjectService projects, ProjectWorkers workers, HttpContext context) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
-            var commit = await workers.AddAsync(access.Project, context.CurrentUser(), token);
-            return Results.Ok(new ProjectWorkerDto(true, commit));
+            var run = await workers.MoveAsync(access.Project, context.CurrentUser());
+            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
         });
 
         var worker = api.MapGroup("/projects/{id}/environments/{kind}/worker").RequireAuthorization();

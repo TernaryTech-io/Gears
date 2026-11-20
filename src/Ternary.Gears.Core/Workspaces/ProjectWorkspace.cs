@@ -505,13 +505,25 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     }
 
     /// <summary>
-    /// Runs <c>gears-work describe</c> in the Worker checked out in <paramref name="folder"/>, which
-    /// must be built: the node types it was built with and its pipelines' checks, as one JSON line.
-    /// It needs no database.
+    /// <c>dotnet pack</c> of the node project in <paramref name="folder"/>: the result, and the
+    /// package's bytes when it made one.
     /// </summary>
-    public Task<ProcessResult> DescribeWorkerAsync(GearsProject project, string folder, CancellationToken token = default)
-        => DotnetAsync(folder, ["run", "--project", Path.Combine("src", $"{project.RootNamespace}.Worker"), "--no-build", "--", "gears-work", "describe"],
-            null, null, token);
+    public async Task<(ProcessResult Result, byte[]? Package)> PackNodeProjectAsync(string folder, Action<string>? log, CancellationToken token = default)
+    {
+        var output = Path.Combine(Path.GetTempPath(), "gears-pack", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var result = await DotnetAsync(folder, ["pack", "-c", "Release", "-o", output, "-nologo", "-v", "quiet", "-clp:NoSummary",
+                "-nodeReuse:false", "-p:UseSharedCompilation=false"], null, log, token);
+            var file = Directory.Exists(output) ? Directory.GetFiles(output, "*.nupkg").FirstOrDefault() : null;
+            return (result, result.Succeeded && file is not null ? await File.ReadAllBytesAsync(file, token) : null);
+        }
+        finally
+        {
+            if (Directory.Exists(output))
+                Directory.Delete(output, recursive: true);
+        }
+    }
 
     /// <summary>Where Gears generates <paramref name="kind"/>'s Worker (<see cref="GeneratedWorker"/>).</summary>
     public string GeneratedWorkerFolder(GearsProject project, EnvironmentSlug kind)

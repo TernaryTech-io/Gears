@@ -122,7 +122,7 @@ public sealed class AppHostManager : IDisposable
     public async Task<BuildRun> StartAsync(GearsProject project, GearsUser user, EnvironmentSlug kind, TimeSpan? wait = null, HostedPart part = HostedPart.Api)
     {
         if (part == HostedPart.Worker && !_workers.HasWorker(project))
-            throw new GearsException(GearsError.Conflict, "The project has no Worker. Add one in Settings.");
+            throw new GearsException(GearsError.Conflict, "The project has no repository yet. Save its model first.");
         var info = _environments.Info(project, kind);
         if (info.AppliedCommit is null)
             throw new GearsException(GearsError.Conflict, kind == EnvironmentSlug.Development
@@ -248,17 +248,31 @@ public sealed class AppHostManager : IDisposable
             }
             host.Commit = commit;
 
+            // The app builds in the checkout; the Worker is the one Gears generates for it (decision 30).
             var api = Path.Combine(folder, "src", $"{project.RootNamespace}.{part}");
-            if (part == HostedPart.Worker && !WorkerProject.Exists(folder, project.RootNamespace))
-                return host.Fail(context, $"{Name(project, kind)}'s commit has no Worker. Add one in Settings, then promote it.");
             if (part == HostedPart.Api && !File.Exists(Path.Combine(api, "GearsHost.cs")))
                 return host.Fail(context, kind == EnvironmentSlug.Development
                     ? "This project is older than app hosting. Run Update database on Development (it adds GearsHost.cs), then start the app."
                     : $"This commit is older than app hosting. Run Update database on Development (it adds GearsHost.cs), then promote it to {Name(project, kind)}.");
 
-            context.Log("Building.");
-            if (!(await _workspace.BuildAsync(project, folder, context.Log, context.Token)).Succeeded)
-                return host.Fail(context, "The build failed.");
+            string? workerFolder = null;
+            if (part == HostedPart.Worker)
+            {
+                context.Log("Building the Worker.");
+                var (build, generated, packages) = await _workspace.BuildGeneratedWorkerAsync(project, kind, folder, context.Log, context.Token);
+                foreach (var unusable in packages.Problems)
+                    context.Log($"  {unusable}");
+                if (!build.Succeeded)
+                    return host.Fail(context, "The Worker didn't build.");
+                workerFolder = generated;
+                api = Path.GetDirectoryName(GeneratedWorker.ProjectFile(generated, project.RootNamespace))!;
+            }
+            else
+            {
+                context.Log("Building.");
+                if (!(await _workspace.BuildAsync(project, folder, context.Log, context.Token)).Succeeded)
+                    return host.Fail(context, "The build failed.");
+            }
             var dll = $"{project.RootNamespace}.{part}.dll";
             var output = new DirectoryInfo(Path.Combine(api, "bin")).EnumerateFiles(dll, SearchOption.AllDirectories)
                 .Where(f => f.Directory?.Name is not ("ref" or "refint"))
@@ -267,10 +281,10 @@ public sealed class AppHostManager : IDisposable
             if (output is null)
                 return host.Fail(context, $"The build didn't produce {dll}.");
 
-            if (part == HostedPart.Worker)
+            if (workerFolder is not null)
             {
                 // What it was built with, for the Studio and for runs; a pipeline with errors doesn't run.
-                var catalog = (await _catalogs.DescribeAsync(project, folder, commit, context.Token))!;
+                var catalog = await _catalogs.DescribeGeneratedAsync(project, workerFolder, commit, context.Token);
                 context.Log($"  Node types: {(catalog.NodeTypes.Count == 0 ? "none yet" : string.Join(", ", catalog.NodeTypes.Select(t => t.Key)))}.");
                 if (NodeCatalogs.Report(catalog, context.Log))
                     context.Log("  The pipelines above have errors, so the Worker doesn't run them.");

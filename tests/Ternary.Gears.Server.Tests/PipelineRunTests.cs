@@ -8,8 +8,9 @@ using static Ternary.Gears.Server.Tests.GearsApp;
 namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
-/// Automation A2's exit: a developer pushes two node types and a pipeline in .gears/pipelines
-/// with the gears CLI, and they run in Development through the server. The Worker's node types are read from its build (the
+/// Automation A2's exit, with node projects (decisions 29 to 31): a developer pushes two node
+/// types in a node package and a pipeline in .gears/pipelines with the gears CLI, and they run in
+/// Development through the server, in the Worker Gears generates. The Worker's node types are read from its build (the
 /// catalog), a run is started and followed to Completed, and a pipeline using a node type the
 /// code doesn't have isn't promoted. Real builds and processes; needs a package feed with
 /// Ternary.Gears.Core (build/pack-local.ps1, or GEARS_PACKAGE_FEED). A few minutes.
@@ -35,9 +36,9 @@ public class PipelineRunTests
         });
         await AddEnvironmentsAsync(owner, id, "Testing");
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
-        await Ok<JsonElement>(await owner.PostAsync($"/api/projects/{id}/worker", null));
 
-        // The developer clones the project with the CLI, writes two node types and a pipeline, and pushes.
+        // The developer clones the project with the CLI, writes two node types in a node project in the
+        // clone (decision 31) and a pipeline, pushes the code, then the node package.
         var token = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/tokens", new { name = "cli" }, Json))).GetProperty("token").GetString()!;
         var output = new StringWriter();
         var console = AnsiConsole.Create(new AnsiConsoleSettings { Out = new AnsiConsoleOutput(output), Ansi = AnsiSupport.No, ColorSystem = ColorSystemSupport.NoColors });
@@ -47,13 +48,14 @@ public class PipelineRunTests
         var root = Path.Combine(Path.GetTempPath(), "ternary-gears-pipelines", Guid.NewGuid().ToString("N"), "mill");
         Assert.Equal(0, await cli.CloneAsync("greeter-mill", root, null, cancel));
         const string ns = "GreeterMill";
-        var nodes = Path.Combine(root, "src", $"{ns}.Worker", "Nodes");
-        Assert.True(Directory.Exists(Path.GetDirectoryName(nodes)), "The clone has the Worker the Studio added.");
-        Directory.CreateDirectory(nodes);
+        var nodeProject = Path.Combine(root, "nodes", $"{ns}.Nodes");
+        Assert.True(await cli.NodesNewAsync(root, $"{ns}.Nodes", Path.Combine("nodes", $"{ns}.Nodes"), null, null, cancel) == 0, output.ToString());
+        var nodes = Path.Combine(nodeProject, "Nodes");
+        File.Delete(Path.Combine(nodes, "GreetingNode.cs"));
         File.WriteAllText(Path.Combine(nodes, "Greetings.cs"), $$"""
             using Ternary.Gears.Pipelines;
 
-            namespace {{ns}}.Worker.Nodes;
+            namespace {{ns}}.Nodes.Nodes;
 
             public sealed class GreetSettings
             {
@@ -98,9 +100,14 @@ public class PipelineRunTests
             """);
         await PushAsync(cli, root, "Greet everyone", output, cancel);
 
-        // The catalog: not described until the Worker is built; a refresh builds and reads it.
+        // The catalog: not described until the Worker is built. The node package's push builds it,
+        // then the clone pulls the server's commit of the package; a refresh builds and reads it again.
         var catalog = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/nodes"));
         Assert.False(catalog.GetProperty("described").GetBoolean());
+        output.GetStringBuilder().Clear();
+        Assert.True(await cli.NodesPushAsync(nodeProject, null, cancel) == 0, output.ToString());
+        Assert.Equal(0, await cli.PullAsync(root, cancel));
+        Assert.True(File.Exists(Path.Combine(root, ".gears", "nodes", $"{ns}.Nodes.nupkg")));
         await Problem(await viewer.PostAsync($"/api/projects/{id}/nodes/refresh", null), 403, "forbidden");
         output.GetStringBuilder().Clear();
         Assert.True(await cli.NodesListAsync(root, "development", refresh: true, cancel) == 0, output.ToString());

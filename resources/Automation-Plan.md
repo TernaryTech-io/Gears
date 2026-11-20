@@ -1375,6 +1375,60 @@ showed until the Worker was built against a fed package):
        (`ModelLibraries.WarmAt`), as a save does for Development.
 2. The Worker in the background: no Build button. Gears generates it when it's missing, and
    builds it with the pushed packages when one of them or the definitions change.
+
+   *Built 2026-11-20, awaiting review (decisions 31 and 32):*
+   - **Every project with a repository has a Worker:** "Add a Worker" is gone (`POST
+     /api/projects/{id}/worker` with it). `GET …/worker` answers `hasWorker` (the project has a
+     repository), `inRepository` (a Worker from before decision 30 is still in its code) and
+     `movesTo`.
+   - **Starting it** (the Environment page, and a wanted Worker after a new commit or a Gears
+     restart) writes and builds the generated Worker for the environment's checkout:
+     Development's working copy, or the environment's commit. It runs from its output, and
+     what it lists is that commit's catalog. Runs still need it running (decision 32).
+   - **Promotion** builds the target's generated Worker when the commit has pipelines, and
+     checks them against its node types. A commit with no pipelines needs no Worker; before,
+     one with pipelines and no Worker in its code wasn't promoted.
+   - **The move** (`POST …/worker/move`, Builders; Settings › Worker, "Move to a node project"):
+     - It lists the node types as they are, with the Worker's code compiled in.
+     - It writes `nodes/{Namespace}.Nodes` from the template, without the example. The project
+       references the Models project, so its node types keep using the models by type (the
+       generated Worker leaves out the package's dependency on them, since it has their
+       project).
+     - It copies the Worker's own `.cs` files (not Gears' files, `Program.cs`, the project file,
+       `bin` or `obj`). Other files are named in the log and left out.
+     - When `Program.cs` registered services, `NodeServices.cs` gets an empty
+       `IGearsNodeServices` with the old `Program.cs` in a comment, and the log says to move
+       the registrations.
+     - It packs the project on the server into `.gears/nodes`, and removes
+       `src/{Namespace}.Worker` and its solution line.
+     - It's committed only once the generated Worker lists every node type it had. Otherwise
+       the working copy is put back, the new folder is removed, and the log says "Nothing was
+       changed."
+   - **`gears nodes push` in a clone** works without `gears-node.json`: the clone's project, and
+     the `.csproj` in the current folder.
+   - **The server's data folder** now holds the generated Workers (`{DataPath}/workers`), like
+     its other folders.
+   - **The Studio:**
+     - Settings › Worker describes the Worker Gears makes, and offers the move when one is in
+       the code.
+     - The Environment page's Worker card no longer points to Settings.
+     - The node list says the project's own node types come from node packages.
+   - **Tests:**
+     - `WorkerHostingTests` (Server): no Worker to move at first; a Worker in the code (with a
+       service in `Program.cs`) runs in the generated one; the move keeps Greet and SplitNames,
+       commits the package and the node project, takes the Worker out of the code, and the
+       Worker starts again.
+     - `PipelineRunTests` now uses a node project in the clone (`gears nodes new`, `push`, then
+       `pull`).
+     - `WorkerDefinitionsTests` keeps a Worker in the code. `ExtractTests` and
+       `ExternalDatabaseTests` need no Worker added.
+     - A browser check:
+       - Settings › Worker with no Add button;
+       - the move offer, with the answer stubbed, and a refused move showing the server's
+         reason;
+       - the Worker card's Start, and the node list's note;
+       - dark theme, and no page errors.
+       - Fixed on the way: the move button was squeezed off the card.
 3. The palette from Core's standard nodes and the pushed packages, with no build needed.
 4. Pipelines without default stages, and a "Run pipeline" node.
 5. The A4 step 5 Code node is generated into the background Worker, as before.
@@ -1990,6 +2044,12 @@ Decided 2026-11-20 (the user):
 30. **The Worker leaves the repo.** Gears generates it in a server-side folder for each
     environment's commit and builds it with that commit's packages. Node types in an existing
     `src/{Namespace}.Worker` move to a node project, which Gears offers to do.
+31. **The move puts the node project in the repo,** at `nodes/{Namespace}.Nodes`. Gears packs it
+    and commits the package to `.gears/nodes`. The source stays versioned with the project, and
+    it can use the project's models by type. After a change, its developer runs
+    `gears nodes push` there.
+32. **Only the Environment page starts the Worker.** A run on a Worker that isn't running is
+    refused, as now. Runs don't start it.
 
 ## Open questions
 

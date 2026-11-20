@@ -120,10 +120,10 @@ defineExpose({ reset })
       <div v-if="serverOnly" class="small text-secondary">Workflows run on the Gears server, with Gears' own node types.</div>
       <div v-else class="small text-secondary">
         <template v-if="catalog?.described">
-          Your own node types are from the Worker's build at <code>{{ (catalog.builtAt ?? catalog.commit ?? '').slice(0, 7) }}</code>.
+          Your own node types are from the node packages at <code>{{ (catalog.builtAt ?? catalog.commit ?? '').slice(0, 7) }}</code>.
         </template>
-        <template v-else-if="hasWorker === false">Your own node types come from a Worker, which the project doesn't have.</template>
-        <template v-else>Your own node types appear once the Worker is built.</template>
+        <template v-else-if="hasWorker === false">Your own node types come from node packages, once the project's model is saved.</template>
+        <template v-else>Your own node types come from node packages: <code>gears nodes new</code>, then <code>gears nodes push</code>.</template>
         <TButton v-if="hasWorker" size="sm" variant="link" class="p-0 align-baseline" :loading="refreshing" label="Read them again" @click="emit('refresh')" />
       </div>
       <div v-if="!serverOnly" class="d-flex gap-1">
