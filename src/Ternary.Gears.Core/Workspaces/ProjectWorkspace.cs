@@ -513,6 +513,57 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         => DotnetAsync(folder, ["run", "--project", Path.Combine("src", $"{project.RootNamespace}.Worker"), "--no-build", "--", "gears-work", "describe"],
             null, null, token);
 
+    /// <summary>Where Gears generates <paramref name="kind"/>'s Worker (<see cref="GeneratedWorker"/>).</summary>
+    public string GeneratedWorkerFolder(GearsProject project, EnvironmentSlug kind)
+        => Path.GetFullPath(Path.Combine(Options.WorkersPath, project.Slug, kind.ToString().ToLowerInvariant()));
+
+    /// <summary>
+    /// Writes <paramref name="kind"/>'s Worker for the checkout in <paramref name="source"/> (the
+    /// repository, for Development) and builds it. Returns the build, the folder, and the node
+    /// packages it has and couldn't use.
+    /// </summary>
+    public async Task<(ProcessResult Build, string Folder, GeneratedWorkerPackages Packages)> BuildGeneratedWorkerAsync(GearsProject project, EnvironmentSlug kind,
+        string source, Action<string>? log, CancellationToken token = default)
+    {
+        var folder = GeneratedWorkerFolder(project, kind);
+        var packages = GeneratedWorker.Write(Options.TemplatesPath, source, folder, project.RootNamespace, project.Provider, ReadDataSourcesIn(source), TernaryDataVersion());
+        var build = await DotnetAsync(folder, ["build", GeneratedWorker.ProjectFile(folder, project.RootNamespace), "-nologo", "-v", "quiet", "-clp:NoSummary",
+            "-nodeReuse:false", "-p:UseSharedCompilation=false"], null, log, token);
+        return (build, folder, packages);
+    }
+
+    /// <summary>
+    /// Runs <c>gears-work describe</c> in the generated Worker in <paramref name="folder"/>, which
+    /// must be built (<see cref="BuildGeneratedWorkerAsync"/>). It needs no database.
+    /// </summary>
+    public Task<ProcessResult> DescribeGeneratedWorkerAsync(GearsProject project, string folder, CancellationToken token = default)
+        => DotnetAsync(folder, ["run", "--project", GeneratedWorker.ProjectFile(folder, project.RootNamespace), "--no-build", "--", "gears-work", "describe"],
+            null, null, token);
+
+    /// <summary>
+    /// The files of a new node project named <paramref name="name"/> (the <c>gears-node</c>
+    /// template), at the engine version and package feed of the project's Worker.
+    /// </summary>
+    public IReadOnlyList<(string Path, string Text)> NodeProjectFiles(GearsProject project, string name)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "gears-node", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var version = Exists(project) && File.Exists(Path.Combine(Root(project), "Directory.Packages.props"))
+                && CorePackageVersion().Match(File.ReadAllText(Path.Combine(Root(project), "Directory.Packages.props"))) is { Success: true } match
+                ? match.Groups[1].Value
+                : TernaryDataVersion();
+            var written = TemplateEngine.Instantiate(Path.Combine(Options.TemplatesPath, "gears-node"), folder, name,
+                new Dictionary<string, string> { ["ternaryDataVersion"] = version, ["packageFeed"] = Feed() });
+            return [.. written.Order(StringComparer.Ordinal).Select(path => (path.Replace('\\', '/'), File.ReadAllText(Path.Combine(folder, path))))];
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+                Directory.Delete(folder, recursive: true);
+        }
+    }
+
     /// <summary>
     /// Runs <c>gears-db <paramref name="command"/></c> in the generated API host against
     /// <paramref name="connectionString"/>. The solution must be built.

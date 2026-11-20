@@ -33,7 +33,7 @@ public sealed record NodeCatalogDto(string? Commit, bool Described, DateTime? Si
 /// <summary>A run to start: a pipeline, the values its first item starts with, and optionally its node and source record.</summary>
 public sealed record StartRunRequest(string Pipeline, System.Text.Json.Nodes.JsonObject? Values, string? Node, string? SourceType, string? SourceId);
 
-internal static class WorkerEndpoints
+internal static partial class WorkerEndpoints
 {
     /// <summary>
     /// <c>/api/projects/{id}/worker</c>: whether the project has a Worker; Builders add one.
@@ -112,6 +112,31 @@ internal static class WorkerEndpoints
             return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
         });
 
+        // Node packages (decision 29): kept in .gears/nodes, pushed with gears nodes push.
+        nodes.MapGet("/packages", async (string id, ProjectService projects, ProjectNodePackages packages, HttpContext context, CancellationToken token) =>
+            Results.Ok(await packages.ListAsync(Access(projects, context, id, ProjectRole.Viewer).Project, token)));
+        nodes.MapPost("/packages", async (string id, ProjectService projects, ProjectNodePackages packages, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var bytes = await ReadPackageAsync(context.Request, token);
+            var (run, package) = await packages.PushAsync(access.Project, context.CurrentUser(), bytes);
+            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false), package = new { package.Id, package.Version } });
+        });
+        nodes.MapDelete("/packages/{packageId}", async (string id, string packageId, ProjectService projects, ProjectNodePackages packages, HttpContext context) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var run = await packages.RemoveAsync(access.Project, context.CurrentUser(), packageId);
+            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
+        });
+        // A new node project's files (the gears-node template), for gears nodes new.
+        nodes.MapGet("/template", (string id, string? name, ProjectService projects, ProjectWorkspace workspace, HttpContext context) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            if (string.IsNullOrWhiteSpace(name) || !NodeProjectName().IsMatch(name))
+                throw new GearsException(GearsError.Validation, "Name the node project like a C# namespace: Acme.Nodes, say.");
+            return Results.Ok(new { name, files = workspace.NodeProjectFiles(access.Project, name).Select(f => new { path = f.Path, content = f.Text }) });
+        });
+
         // Runs, through the environment's running Worker.
         var runs = api.MapGroup("/projects/{id}/environments/{kind}/runs").RequireAuthorization();
         runs.MapPost("", async (string id, string kind, StartRunRequest request, ProjectService projects, AppHostManager hosts, HttpContext context, CancellationToken token) =>
@@ -138,4 +163,25 @@ internal static class WorkerEndpoints
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
         => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum);
+
+    /// <summary>A pushed package's bytes, refused once it's larger than the server keeps.</summary>
+    private static async Task<byte[]> ReadPackageAsync(HttpRequest request, CancellationToken token)
+    {
+        var tooLarge = $"The package is larger than the {NodePackageFile.MaxBytes / 1024 / 1024} MB the server keeps.";
+        if (request.ContentLength > NodePackageFile.MaxBytes)
+            throw new GearsException(GearsError.Validation, tooLarge);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await request.Body.ReadAsync(chunk, token)) > 0)
+        {
+            if (buffer.Length + read > NodePackageFile.MaxBytes)
+                throw new GearsException(GearsError.Validation, tooLarge);
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")]
+    private static partial System.Text.RegularExpressions.Regex NodeProjectName();
 }

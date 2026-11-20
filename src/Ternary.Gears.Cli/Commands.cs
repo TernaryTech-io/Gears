@@ -5,7 +5,7 @@ namespace Ternary.Gears.Cli;
 
 /// <summary>The <c>gears</c> commands.</summary>
 [HasSubCommands(typeof(DbCommands), "db", Description = "Database commands: migrate your own database, or update the server's Development database.")]
-[HasSubCommands(typeof(NodesCommands), "nodes", Description = "The Worker's node types: what pipelines can use.")]
+[HasSubCommands(typeof(NodesCommands), "nodes", Description = "Node types and node projects: what pipelines can use.")]
 public sealed class GearsCommands
 {
     private static GearsCli Cli => new(AnsiConsole.Console);
@@ -76,6 +76,25 @@ public sealed class NodesCommands
         [Option('e', Description = "The environment (development by default)")] string environment = "development",
         [Option("refresh", Description = "Have the server build the head of Development first")] bool refresh = false)
         => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesListAsync(Environment.CurrentDirectory, environment, refresh));
+
+    [Command("new", Description = "Create a node project: node types you build and push to the server.")]
+    public Task<int> New(
+        [Argument(Description = "Its name, like a namespace: Acme.Nodes")] string name,
+        [Argument(Description = "The folder; defaults to the name")] string? directory = null,
+        [Option('p', Description = "The project it's for (slug, name or id); the clone's when run inside one")] string? project = null,
+        [Option('s')] string? server = null)
+        => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesNewAsync(Environment.CurrentDirectory, name, directory, project, server));
+
+    [Command("push", Description = "Pack the node project here and send it; the server keeps it once its Worker builds with it.")]
+    public Task<int> Push([Option("package", Description = "Send this .nupkg instead of packing")] string? package = null)
+        => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesPushAsync(Environment.CurrentDirectory, package));
+
+    [Command("packages", Description = "List the node packages the project has, and their node types.")]
+    public Task<int> Packages() => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesPackagesAsync(Environment.CurrentDirectory));
+
+    [Command("remove", Description = "Remove a node package from the project.")]
+    public Task<int> Remove([Argument(Description = "The package id")] string id)
+        => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesRemoveAsync(Environment.CurrentDirectory, id));
 }
 
 public sealed class DbCommands

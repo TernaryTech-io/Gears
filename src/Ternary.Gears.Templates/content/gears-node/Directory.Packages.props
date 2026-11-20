@@ -1,0 +1,6 @@
+<Project>
+  <!-- The project's versions are its own: a clone's central package versions don't apply here. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+</Project>

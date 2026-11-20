@@ -291,6 +291,136 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
         }
     }
 
+    // ---- Node projects ----
+
+    /// <summary>
+    /// <c>gears nodes new</c>: writes a node project from the server's template into
+    /// <paramref name="target"/> (the name by default), linked to the project (the clone's, or
+    /// <paramref name="project"/>) in its <c>gears-node.json</c>.
+    /// </summary>
+    public async Task<int> NodesNewAsync(string directory, string name, string? target, string? project, string? server, CancellationToken cancel = default)
+    {
+        string serverUrl, projectId;
+        if (project is null)
+        {
+            var repo = await LocalRepository.FindAsync(directory, cancel);
+            var (cloneServer, cloneProject) = repo is null ? (null, null) : (await repo.ServerAsync(cancel), await repo.ProjectAsync(cancel));
+            if (cloneServer is null || cloneProject is null)
+                throw new CliException("Name the project it's for with --project, or run this inside a clone (gears clone).");
+            (serverUrl, projectId) = (cloneServer, cloneProject);
+        }
+        else
+        {
+            serverUrl = ServerOrDefault(server);
+            using var lookup = Client(serverUrl);
+            projectId = (await lookup.ProjectsAsync(cancel)).FirstOrDefault(p => p.Slug.Equals(project, StringComparison.OrdinalIgnoreCase) || p.Id == project
+                || p.Name.Equals(project, StringComparison.OrdinalIgnoreCase))?.Id
+                ?? throw new CliException($"There's no project '{project}' you can see on {serverUrl}. Run gears projects to list them.");
+        }
+
+        var folder = Path.GetFullPath(target ?? name, directory);
+        if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
+            throw new CliException($"{folder} exists and isn't empty.");
+        using var client = Client(serverUrl);
+        var template = await client.NodeTemplateAsync(projectId, name, cancel);
+        foreach (var file in template.Files)
+        {
+            var path = Path.GetFullPath(Path.Combine(folder, file.Path));
+            // The server names the files; none of them goes outside the folder.
+            if (!path.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new CliException($"The template has a file outside the project: {file.Path}.");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, file.Content, cancel);
+        }
+        new NodeProjectLink(serverUrl, projectId).Save(folder);
+        console.MarkupLine($"[green]Created[/] the node project {Markup.Escape(name)} in {Markup.Escape(folder)}.");
+        console.MarkupLine("Write node types in [bold]Nodes/[/], then run [bold]gears nodes push[/] there.");
+        return 0;
+    }
+
+    /// <summary>
+    /// <c>gears nodes push</c>: packs the node project (or takes <paramref name="package"/>) and
+    /// sends it; the server keeps it once its Worker builds with it and lists its node types.
+    /// </summary>
+    public async Task<int> NodesPushAsync(string directory, string? package, CancellationToken cancel = default)
+    {
+        var (folder, link) = NodeProjectLink.Find(directory)
+            ?? throw new CliException("This isn't a node project: there's no gears-node.json here or above. Create one with gears nodes new.");
+        using var client = Client(link.Server);
+        var output = Path.Combine(Path.GetTempPath(), "gears-nodes", Guid.NewGuid().ToString("N"));
+        try
+        {
+            string file;
+            if (package is not null)
+                file = Path.GetFullPath(package, directory);
+            else
+            {
+                var projects = Directory.GetFiles(folder, "*.csproj");
+                if (projects.Length != 1)
+                    throw new CliException(projects.Length == 0 ? $"There's no .csproj in {folder}." : $"{folder} has more than one .csproj; push one with --package.");
+                console.MarkupLine($"Packing {Markup.Escape(Path.GetFileName(projects[0]))}…");
+                var packed = await Processes.RunAsync("dotnet", ["pack", projects[0], "-c", "Release", "-o", output, "-nologo", "-v", "quiet", "-clp:NoSummary"], folder, token: cancel);
+                if (!packed.Succeeded)
+                {
+                    console.WriteLine(packed.Text.Trim());
+                    console.MarkupLine("[red]The pack failed.[/]");
+                    return 1;
+                }
+                file = Directory.GetFiles(output, "*.nupkg").SingleOrDefault()
+                    ?? throw new CliException("dotnet pack made no package. Is IsPackable false in the project?");
+            }
+            if (!File.Exists(file))
+                throw new CliException($"There's no {file}.");
+            console.MarkupLine($"Sending {Markup.Escape(Path.GetFileName(file))}…");
+            var run = await FollowAsync(client, link.Project, await client.PushNodePackageAsync(link.Project, file, cancel), cancel);
+            return run.Status is "Failed" ? 1 : 0;
+        }
+        finally
+        {
+            if (Directory.Exists(output))
+                Directory.Delete(output, recursive: true);
+        }
+    }
+
+    /// <summary><c>gears nodes packages</c>: the project's node packages and their node types.</summary>
+    public async Task<int> NodesPackagesAsync(string directory, CancellationToken cancel = default)
+    {
+        var (client, project) = await NodeTargetAsync(directory, cancel);
+        using (client)
+        {
+            var packages = await client.NodePackagesAsync(project, cancel);
+            if (packages.Count == 0)
+            {
+                console.MarkupLine("The project has no node packages. Create a node project with gears nodes new, then gears nodes push.");
+                return 0;
+            }
+            var table = new Table().AddColumns("Package", "Version", "Node types", "Built against");
+            foreach (var p in packages)
+                table.AddRow(Markup.Escape(p.Id), Markup.Escape(p.Version ?? ""),
+                    p.Problem is { } problem ? $"[red]{Markup.Escape(problem)}[/]" : Markup.Escape(string.Join(", ", p.NodeTypes)),
+                    Markup.Escape(p.CoreVersion is null ? "" : $"Ternary.Gears.Core {p.CoreVersion}"));
+            console.Write(table);
+            return packages.Any(p => p.Problem is not null) ? 1 : 0;
+        }
+    }
+
+    /// <summary><c>gears nodes remove</c>: removes a node package.</summary>
+    public async Task<int> NodesRemoveAsync(string directory, string id, CancellationToken cancel = default)
+    {
+        var (client, project) = await NodeTargetAsync(directory, cancel);
+        using (client)
+            return (await FollowAsync(client, project, await client.RemoveNodePackageAsync(project, id, cancel), cancel)).Status is "Failed" ? 1 : 0;
+    }
+
+    /// <summary>The project a node command is for: the node project's link, or the clone's.</summary>
+    private async Task<(GearsClient Client, string Project)> NodeTargetAsync(string directory, CancellationToken cancel)
+    {
+        if (NodeProjectLink.Find(directory) is { } found)
+            return (Client(found.Link.Server), found.Link.Project);
+        var (_, client, project) = await OpenAsync(directory, cancel);
+        return (client, project);
+    }
+
     // ---- Helpers ----
 
     private async Task<BuildRun> FollowAsync(GearsClient client, string project, BuildRun run, CancellationToken cancel)

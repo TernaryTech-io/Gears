@@ -108,6 +108,25 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
     }
 
     /// <summary>
+    /// Compiles the models at <paramref name="commit"/> for <paramref name="environment"/> in the
+    /// background when that commit has workflows: what a promotion does, so the environment's first
+    /// web hook doesn't spend its 30 seconds waiting for the compiler. A failure is only logged.
+    /// </summary>
+    public void WarmAt(GearsProject project, EnvironmentSlug environment, string commit)
+        => _ = Task.Run(async () =>
+        {
+            try
+            {
+                if ((await workspace.ReadFilesAtAsync(project, commit, WorkflowService.WorkflowsFolder)).Any(f => f.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
+                    await GetAtAsync(project, environment, commit);
+            }
+            catch (Exception e)
+            {
+                log.LogDebug(e, "{Project}'s models at {Commit} weren't compiled ahead of its workflows.", project.Slug, commit);
+            }
+        });
+
+    /// <summary>
     /// The project's models as they were at <paramref name="commit"/> (another environment's), for
     /// that environment: compiled once per commit.
     /// </summary>

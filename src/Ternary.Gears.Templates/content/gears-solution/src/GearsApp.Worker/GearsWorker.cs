@@ -63,6 +63,9 @@ public static class GearsWorker
             var filesProvider = ModelLibrary.Settings(builder.Configuration, filesCategory).Provider;
             builder.Services.AddSingleton<IGearsFiles>(sp => new FileStoreFiles(sp, filesCategory, filesProvider));
         }
+        // The node packages' own services (IGearsNodeServices), then the developer's.
+        foreach (var setup in NodeServices(types))
+            setup.Register(builder.Services, builder.Configuration);
         configure?.Invoke(builder.Services);
         var usable = pipelines.Where(p => !PipelineChecks.Check(p, types).Any(i => i.Severity == IssueSeverity.Error)).ToList();
         builder.Services.AddSingleton(sp => new PipelineRuntime(sp.GetRequiredService<IWorkStore>(), types, usable, sp, sp.GetRequiredService<ILoggerFactory>()));
@@ -135,6 +138,13 @@ public static class GearsWorker
             yield return assembly;
         }
     }
+
+    /// <summary>Each public <see cref="IGearsNodeServices"/> in the assemblies with node types (not the engine's).</summary>
+    private static IEnumerable<IGearsNodeServices> NodeServices(NodeTypeRegistry types)
+        => types.Types.Select(t => t.Type.Assembly).Distinct().Where(a => a != typeof(PipelineRuntime).Assembly)
+            .SelectMany(a => a.GetExportedTypes())
+            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IGearsNodeServices).IsAssignableFrom(t) && t.GetConstructor(Type.EmptyTypes) is not null)
+            .Select(t => (IGearsNodeServices)Activator.CreateInstance(t)!);
 
     /// <summary>The workers this instance runs: <c>Gears:Workers</c>, or every worker the pipelines name.</summary>
     private static List<WorkerSettings> Workers(IConfiguration configuration, IReadOnlyList<PipelineDefinition> pipelines)

@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Ternary Technology",
+  "classifications": [ "Gears", "Nodes" ],
+  "identity": "Ternary.Gears.Nodes",
+  "name": "Gears node project: node types for pipelines",
+  "shortName": "gears-node",
+  "sourceName": "GearsNodes",
+  "preferNameDirectory": false,
+  "tags": { "language": "C#", "type": "project" },
+  "symbols": {
+    "ternaryDataVersion": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "The version of Ternary.Gears.Core, which the server's Worker runs.",
+      "defaultValue": "1.0.0",
+      "replaces": "GEARS_TERNARY_DATA_VERSION"
+    },
+    "packageFeed": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "A NuGet feed with the Ternary packages (a folder or URL).",
+      "defaultValue": "https://api.nuget.org/v3/index.json",
+      "replaces": "GEARS_PACKAGE_FEED"
+    }
+  }
+}

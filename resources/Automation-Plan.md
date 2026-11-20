@@ -1310,6 +1310,69 @@ showed until the Worker was built against a fed package):
 **Steps:**
 1. The node project template (`gears-node`), and `gears nodes push` to send its package to the
    server. The server keeps the packages per project and records their node types.
+
+   *Built 2026-11-20, awaiting review (decisions 29 and 30):*
+   - **The template** (`Ternary.Gears.Templates/content/gears-node`):
+     - a class library referencing `Ternary.Gears.Core` at the project's version;
+     - its own `Directory.Build.props`, `Directory.Packages.props` (no central versions) and
+       `nuget.config` with the Gears feed, so it builds the same inside a clone or outside;
+     - an example node type (`Nodes/GreetingNode.cs`) and a README.
+   - **`IGearsNodeServices`** (Core): a package's way to register the services its node types
+     take, now that the Worker's `Program.cs` isn't the developer's. The Worker calls each one
+     it finds before it runs anything.
+   - **The CLI:**
+     - `gears nodes new <Name> [folder] [--project]` asks the server for the template's files
+       (so the engine version and feed are the server's) and writes `gears-node.json` with the
+       server and project. Inside a clone, it's the clone's project. No token is kept there.
+     - `gears nodes push [--package file]` finds `gears-node.json` here or above, runs
+       `dotnet pack -c Release`, sends the package and follows the run.
+     - `gears nodes packages` lists them with their node types; `gears nodes remove <id>`.
+   - **What the server checks** (`NodePackageFile`), without loading anything:
+     - a `.nupkg` of at most 25 MB, at most 5,000 files and 200 MB unpacked;
+     - a NuGet id and version;
+     - assemblies for net10.0 (or net9.0, net8.0, netstandard2.1 or 2.0);
+     - a dependency on `Ternary.Gears.Core`;
+     - no id or assembly named like Gears' own packages (`Ternary.Gears.*`, `Ternary.Data.*`,
+       `Ternary.Code.*`) or the project's (`{Namespace}.Models`, `.Worker`, `.Api`).
+   - **Kept in git:** `.gears/nodes/{Id}.nupkg`, one per package; pushing it again (any version)
+     replaces it, and git keeps the history. The commit is "Push the node package {Id}
+     {Version}" on Development, which has it at once (no database change).
+   - **Kept only once it works:** the push's run writes the file, builds the Worker with it and
+     lists the node types. If the build or the listing fails, or the package has no node types,
+     the working copy is put back and the run says "Nothing was kept."
+   - **The generated Worker** (`GeneratedWorker`, decision 30):
+     - written under `Gears:Workspaces:WorkersPath` (`data/workers/{slug}/{environment}`);
+     - the template's `GearsWorker.cs` and `GearsWork.cs`, the data and databases files, and a
+       generated `Program.cs`;
+     - it references the checkout's Models project, its pipelines and definitions, and the
+       packages' assemblies directly (`nodes/{Id}/*.dll`), with their other dependencies as
+       package references. A package pushed again at the same version is never NuGet's cached
+       copy;
+     - stopper `Directory.*` files, so nothing above the folder applies;
+     - only changed files are written, and a package is unpacked again only when it changed.
+   - **Listing node types now uses the generated Worker:** after a push or a removal, and on
+     `nodes/refresh` (`gears nodes list --refresh`), so a project with no Worker of its own gets
+     its packages' node types in the palette. A Worker still in the repository has its own code
+     compiled in (without its Gears-owned files and `Program.cs`) until step 2 moves it.
+   - **Endpoints:** `GET /api/projects/{id}/nodes/packages` (Viewers); `POST` (the package's
+     bytes) and `DELETE …/packages/{packageId}` (Builders), each answering 202 with the run;
+     `GET …/nodes/template?name=` (Builders).
+   - **Tests:**
+     - `NodePackageTests` (Core): a package read from its nuspec, nine refusals each saying
+       why, only `lib/{framework}` assemblies taken out, and the generated Worker's project,
+       with incremental writes, a removed package, and an in-repository Worker.
+     - `NodePackageTests` (Server, Integration): `gears nodes new`, then `push` with two node
+       types, committed and in the catalog with the standard ones; Viewers refused; a package
+       with no node types not kept; 1.1.0 replacing 1.0.0; `remove`.
+   - **Still on the in-repository Worker until step 2:** starting the Worker, runs, and
+     promotion's build.
+   - **Fixed on the way (workflows):**
+     - Under load (several builds at once), a promoted workflow's first web hook ran out of its
+       30 seconds while the Testing commit's models compiled.
+     - A run's 30 seconds now start once its services are ready. The compile has its own
+       2-minute limit and says so when it's passed.
+     - A promotion also compiles the commit's models in the background when it has workflows
+       (`ModelLibraries.WarmAt`), as a save does for Development.
 2. The Worker in the background: no Build button. Gears generates it when it's missing, and
    builds it with the pushed packages when one of them or the definitions change.
 3. The palette from Core's standard nodes and the pushed packages, with no build needed.
@@ -1920,14 +1983,20 @@ Decided 2026-11-19 (the user):
     nav, previews of the data on each side, the node list in an auto-folding right nav bar, a
     large round (+), groups, unbounded zoom, and an n8n-style modal for a node's configuration.
 
+Decided 2026-11-20 (the user):
+29. **Pushed node packages are kept in the project's git,** as `.nupkg` files under
+    `.gears/nodes/`. Each environment runs the packages at its commit, so promoting the commit
+    promotes them, as with pipelines.
+30. **The Worker leaves the repo.** Gears generates it in a server-side folder for each
+    environment's commit and builds it with that commit's packages. Node types in an existing
+    `src/{Namespace}.Worker` move to a node project, which Gears offers to do.
+
 ## Open questions
 
 - **A workflow's hand-off to the worker host:** does a "Run in worker" node end the workflow, or
   wait for the result (with a limit), so a web hook can reply with it?
 - **A worker host for workflows only:** a project with workflows and no pipelines needs no worker
   host, unless a workflow uses a developer's node type.
-- **Pushed node packages:** where the server keeps them (File Storage, or the project's git),
-  whether they're versioned per environment, and whether they're promoted with the commit.
 - **Core nodes:** the user's list, to come.
 
 - **Scale targets:** how many records the largest migration had, how many workers, and how long

@@ -42,7 +42,7 @@ public sealed record PromotionPlan(
 /// migrations against the target database, then pins the commit.
 /// </summary>
 public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, LicenseService licenses,
-    Vault.ProjectVault vault, Hosting.NodeCatalogs catalogs)
+    Vault.ProjectVault vault, Hosting.NodeCatalogs catalogs, Automation.ModelLibraries libraries)
 {
     // The last preview per project and target: the commit it was for, and its migrations.
     private readonly ConcurrentDictionary<(Key Project, EnvironmentSlug Target), (string Commit, IReadOnlyList<DatabaseStep> Steps)> _previews = new();
@@ -137,6 +137,8 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
                     context.Log("  The datasets' values couldn't all be written.");
             }
             environments.MarkApplied(project, target, commit, new ReleaseNote(user, $"Promote to {Name(project, target)}"));
+            // Its workflows run on the server: their models compile now, not on the first web hook.
+            libraries.WarmAt(project, target, commit);
             _previews.TryRemove((project.Id, target), out _);
             context.Log($"  {Name(project, target)} is on {Short(commit)}.");
             // The vault's names come along, without values: they're filled in on the target.

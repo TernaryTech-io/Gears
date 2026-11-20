@@ -33,6 +33,9 @@ public sealed record WorkflowRunInfo(string Id, string Workflow, string Environm
 public sealed class WorkflowRunner(NodeHost host, IDataSourceProvider<IGearsRecord, Key> db)
 {
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a run may wait for its services: the models' compile at a new commit, once.</summary>
+    public static readonly TimeSpan PrepareTimeout = TimeSpan.FromMinutes(2);
     public const int MaxSteps = 1000;
     public const int MaxRunning = 2;
     public const int MaxWaiting = 8;
@@ -101,10 +104,22 @@ public sealed class WorkflowRunner(NodeHost host, IDataSourceProvider<IGearsReco
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(Timeout);
             var log = new StepLog();
-            await using var scope = await host.CreateAsync(project, environment, dryRun: false, log, timeout.Token,
-                services => { if (reply is not null) services.AddSingleton(reply); });
+            // The run's services first: the first run at a commit may compile its models, which every
+            // later run shares, so that isn't the workflow's time (it has its own, longer limit).
+            timeout.CancelAfter(PrepareTimeout);
+            NodeScope prepared;
+            try
+            {
+                prepared = await host.CreateAsync(project, environment, dryRun: false, log, timeout.Token,
+                    services => { if (reply is not null) services.AddSingleton(reply); });
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                throw new GearsException(GearsError.Conflict, $"The project's models took longer than {PrepareTimeout.TotalSeconds:0} seconds to compile, so the workflow didn't run.");
+            }
+            await using var scope = prepared;
+            timeout.CancelAfter(Timeout);
             var runId = Guid.NewGuid();
             var arrived = workflow.Nodes.ToDictionary(n => n.Id, _ => new List<(WorkState State, SourceRef? Source)>());
             foreach (var entry in workflow.EntryNodes().Where(n => startAt is null || n.Id == startAt))

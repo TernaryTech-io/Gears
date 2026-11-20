@@ -75,10 +75,31 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
     {
         if (!WorkerProject.Exists(folder, project.RootNamespace))
             return null;
-        var result = await workspace.DescribeWorkerAsync(project, folder, token);
-        var line = result.Output.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith('{'));
-        if (!result.Succeeded || line is null)
-            throw new GearsException(GearsError.Validation, $"The Worker couldn't list its node types: {result.Output.Trim()}");
+        return Keep(project, commit, DescribedLine(await workspace.DescribeWorkerAsync(project, folder, token)));
+    }
+
+    /// <summary>
+    /// Describes the Worker Gears generated and built in <paramref name="folder"/>
+    /// (<see cref="ProjectWorkspace.BuildGeneratedWorkerAsync"/>) at <paramref name="commit"/>, and keeps it.
+    /// </summary>
+    /// <exception cref="GearsException">The Worker couldn't describe itself (its output is the message).</exception>
+    public async Task<NodeCatalog> DescribeGeneratedAsync(GearsProject project, string folder, string commit, CancellationToken token = default)
+        => Keep(project, commit, DescribedLine(await workspace.DescribeGeneratedWorkerAsync(project, folder, token)));
+
+    /// <summary>
+    /// Describes the generated Worker in <paramref name="folder"/> without keeping it: what a
+    /// change that isn't committed yet (a node package being pushed) would give.
+    /// </summary>
+    /// <exception cref="GearsException">The Worker couldn't describe itself (its output is the message).</exception>
+    public async Task<(NodeCatalog Catalog, string Json)> TryDescribeGeneratedAsync(GearsProject project, string folder, CancellationToken token = default)
+    {
+        var line = DescribedLine(await workspace.DescribeGeneratedWorkerAsync(project, folder, token));
+        return (Parse("", DateTime.UtcNow, line), line);
+    }
+
+    /// <summary>Keeps what a Worker described at <paramref name="commit"/>, replacing what was kept there.</summary>
+    public NodeCatalog Keep(GearsProject project, string commit, string line)
+    {
         var catalog = Parse(commit, DateTime.UtcNow, line);
         var record = db.Find<GearsNodeCatalog>(q => q.ToList()).FirstOrDefault(c => c.ProjectId == project.Id && c.Commit == commit);
         if (record is null)
@@ -90,6 +111,16 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
             db.Update(record);
         }
         return catalog;
+    }
+
+    /// <summary>The JSON line a <c>gears-work describe</c> printed.</summary>
+    /// <exception cref="GearsException">It failed, or printed none.</exception>
+    private static string DescribedLine(ProcessResult result)
+    {
+        var line = result.Output.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith('{'));
+        if (!result.Succeeded || line is null)
+            throw new GearsException(GearsError.Validation, $"The Worker couldn't list its node types: {result.Output.Trim()}");
+        return line;
     }
 
     /// <summary>The catalog described at a commit, if it was.</summary>
@@ -117,28 +148,30 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
             : null;
 
     /// <summary>
-    /// Starts a run that builds the head of Development and describes its Worker, so the catalog
-    /// is current without starting it.
+    /// Starts a run that builds the Worker for the head of Development (the one Gears generates,
+    /// with the node packages) and describes it, so the catalog is current without starting it.
     /// </summary>
-    /// <exception cref="GearsException">The project has no repository or no Worker, or a build is running.</exception>
+    /// <exception cref="GearsException">The project has no repository, or a build is running.</exception>
     public async Task<BuildRun> RefreshAsync(GearsProject project, GearsUser user)
     {
-        if (!workspace.Exists(project) || !WorkerProject.Exists(workspace.Root(project), project.RootNamespace))
-            throw new GearsException(GearsError.Conflict, "The project has no Worker. Add one in Settings.");
+        if (!workspace.Exists(project))
+            throw new GearsException(GearsError.Conflict, "The project has no repository yet. Save its model first.");
         var projectLock = await queue.LockAsync(project);
         try
         {
             return queue.Start(project, user, "List the Worker's node types", projectLock, async context =>
             {
-                var folder = workspace.Root(project);
                 var commit = await workspace.HeadAsync(project, context.Token);
-                context.Log("Building.");
-                if (!(await workspace.BuildAsync(project, folder, context.Log, context.Token)).Succeeded)
+                context.Log("Building the Worker.");
+                var (build, folder, packages) = await workspace.BuildGeneratedWorkerAsync(project, EnvironmentSlug.Development, workspace.Root(project), context.Log, context.Token);
+                foreach (var problem in packages.Problems)
+                    context.Log($"  {problem}");
+                if (!build.Succeeded)
                 {
                     context.Log("The build failed.");
                     return new BuildOutcome(BuildStatus.Failed);
                 }
-                var catalog = (await DescribeAsync(project, folder, commit, context.Token))!;
+                var catalog = await DescribeGeneratedAsync(project, folder, commit, context.Token);
                 context.Log($"  {catalog.NodeTypes.Count} node type{(catalog.NodeTypes.Count == 1 ? "" : "s")}: {string.Join(", ", catalog.NodeTypes.Select(t => t.Key))}.");
                 return Report(catalog, context.Log) ? new BuildOutcome(BuildStatus.Warning, commit) : new BuildOutcome(BuildStatus.Succeeded, commit);
             });

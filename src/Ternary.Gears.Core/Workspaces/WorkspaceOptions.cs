@@ -31,6 +31,12 @@ public sealed class WorkspaceOptions
     /// </summary>
     public string HostsPath { get; set; } = Path.Combine("data", "hosts");
 
+    /// <summary>
+    /// The folder for the Workers Gears generates, by project slug and environment: each is
+    /// written outside the repository and built with the node packages at the environment's commit.
+    /// </summary>
+    public string WorkersPath { get; set; } = Path.Combine("data", "workers");
+
     /// <summary>How long a starting app may take to answer before the start fails.</summary>
     public TimeSpan AppStartTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
