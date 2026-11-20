@@ -1276,7 +1276,8 @@ beside the developer's own node types. The list isn't complete: more can come la
 5. **Code, Import and the exit.**
    - **The Code node:** the C# editor and template, the generated class, and compile errors
      shown on the node.
-   - **Import:** create, update or upsert, by lineage or a key.
+   - **Import:** create, update or upsert, by lineage or a key. *Built in A7 step 5 by a key
+     (2026-11-19); lineage remains here.*
    - The exit test.
 
 **Later** (after A5, or when the functionality exists):
@@ -1816,7 +1817,32 @@ second, and the run's trace shows every step.
            - Execute step sends nothing;
            - the Notify modal shows its service and Vault secret;
            - a reload keeps sign-in off; dark theme, and no page errors.
-5. The exit test.
+5. **The exit test.** No standard node wrote a record yet, so Import comes forward from A4
+   step 5 (without lineage, which stays there with the Code node).
+
+   *Built 2026-11-19, awaiting review; the A7 exit test passes.*
+   - **Import** (`Import`, Core, `Pipelines/Standard/ImportNode.cs`):
+     - saves the item's values (or a value's, such as a web hook's `body`) as a record of a
+       Project Database model;
+     - Create, Update or Upsert; Update and Upsert find the record by a key property, and
+       more than one match is a Failure;
+     - the saved record, with its Id, goes in a value (`record` by default), and the item
+       points to it (`HandOff`);
+     - the write starts Record changed workflows (the depth guard of 4b still applies);
+     - Execute step writes nothing: a created record gets a made-up Id, and Update or
+       Upsert says what a run would do.
+   - **No compile wait on the first run:** the server compiles a project's models the first
+     time a workflow needs them (2–7 s). `ModelLibraries.Warm` now does it in the background
+     after a model build and after a workflow's save, for projects with workflows.
+   - **Tests:**
+     - `ImportNodeTests` (Pipelines, SQLite): create from `body`, with the item pointing to
+       the record; update and upsert by a key; six failures, each saying why; Execute step.
+     - `WorkflowExitTests` (Server, no Worker): a web hook upserts an Order, posts it with a
+       Vault token to a shipping API, and replies 201 with the order's number and the tracking
+       number. Both calls answer in under a second (521 ms and 81 ms here, after the save's
+       warm-up); the records are in the Project Database, the API got each one's Id, and the
+       trace shows hook, save, ship and reply, each Success, without the token. The same
+       order again updates its record.
 
 ### Later
 

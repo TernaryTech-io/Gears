@@ -33,7 +33,8 @@ public sealed class ModelService(
     BuildQueue queue,
     EnvironmentService environments,
     IDataSourceProvider<IGearsRecord, Key> db,
-    LicenseService licenses)
+    LicenseService licenses,
+    Automation.ModelLibraries libraries)
 {
     /// <summary>
     /// The model at the head commit; an empty document before the first save. With
@@ -421,6 +422,8 @@ public sealed class ModelService(
             }
         }
         environments.MarkApplied(project, EnvironmentSlug.Development, commit, release);
+        // The workflows' first run after a model change shouldn't wait for the compiler.
+        libraries.Warm(project);
         return new BuildOutcome(outcome, commit);
     }
 

@@ -77,7 +77,7 @@ public class DefinitionTests
         Assert.All(standard, t => Assert.True(t.Standard));
         Assert.Equal(
             [("Branch", "Flow"), ("Conversion", "Transform"), ("DataSource", "Core"), ("Email", "App"), ("ExternalApi", "App"), ("ExternalDatabase", "App"),
-                ("FileArrivedTrigger", "Trigger"), ("HttpRequest", "App"), ("ManualTrigger", "Trigger"), ("Map", "Transform"), ("Notify", "App"),
+                ("FileArrivedTrigger", "Trigger"), ("HttpRequest", "App"), ("Import", "Core"), ("ManualTrigger", "Trigger"), ("Map", "Transform"), ("Notify", "App"),
                 ("RecordChangedTrigger", "Trigger"), ("Respond", "Core"), ("Rule", "Flow"), ("Script", "Core"), ("SetValues", "Transform"),
                 ("Validate", "HumanReview"), ("WebHookTrigger", "Trigger")],
             standard.Select(t => (t.Key, t.Kind)));

@@ -36,11 +36,15 @@ public sealed class PipelineService(ProjectWorkspace workspace, BuildQueue queue
 /// The workflows in <c>.gears/workflows/{name}.json</c>: the same format and canvas as pipelines,
 /// saved and promoted the same way. The Gears server runs them (<see cref="WorkflowRunner"/>).
 /// </summary>
-public sealed class WorkflowService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses, NodeCatalogs catalogs)
+public sealed class WorkflowService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses, NodeCatalogs catalogs,
+    ModelLibraries libraries)
     : AutomationFiles(WorkflowsFolder, "workflow", workspace, queue, environments, licenses, catalogs)
 {
     /// <summary>Where workflows are kept in the repository.</summary>
     public const string WorkflowsFolder = ".gears/workflows";
+
+    /// <summary>A saved workflow's first run shouldn't wait for the models to compile.</summary>
+    protected override void Saved(GearsProject project) => libraries.Warm(project);
 }
 
 /// <summary>
@@ -105,8 +109,12 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
             return renamed ? $"Rename the {noun} {Path.GetFileNameWithoutExtension(existing)} to {pipeline.Name}"
                 : existing is null ? $"Add the {noun} {pipeline.Name}" : $"Save the {noun} {pipeline.Name}";
         }, token);
+        Saved(project);
         return new PipelineState(commit, pipeline, issues);
     }
+
+    /// <summary>After a save.</summary>
+    protected virtual void Saved(GearsProject project) { }
 
     /// <summary>Deletes a pipeline (from Development; environments keep theirs until promoted).</summary>
     /// <exception cref="GearsException">There's no such pipeline.</exception>

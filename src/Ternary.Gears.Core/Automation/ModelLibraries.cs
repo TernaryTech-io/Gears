@@ -85,6 +85,29 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
     }
 
     /// <summary>
+    /// Compiles Development's models in the background when the project has workflows, so the
+    /// first web hook after a model change (or a workflow's save) doesn't wait for the compiler.
+    /// Nothing happens when they're compiled already; a failure is only logged (the run reports it).
+    /// </summary>
+    public void Warm(GearsProject project)
+    {
+        var folder = Path.Combine(workspace.Root(project), WorkflowService.WorkflowsFolder.Replace('/', Path.DirectorySeparatorChar));
+        if (!Directory.Exists(folder) || !Directory.EnumerateFiles(folder, "*.json").Any())
+            return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await GetAsync(project);
+            }
+            catch (Exception e)
+            {
+                log.LogDebug(e, "{Project}'s models weren't compiled ahead of its workflows.", project.Slug);
+            }
+        });
+    }
+
+    /// <summary>
     /// The project's models as they were at <paramref name="commit"/> (another environment's), for
     /// that environment: compiled once per commit.
     /// </summary>
