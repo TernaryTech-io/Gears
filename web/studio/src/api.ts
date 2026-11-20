@@ -530,7 +530,7 @@ export interface NodeSettingField {
   name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
   /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
   picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings'
-    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | null
+    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | 'pipeline' | null
   of?: string | null
   /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. */
   kinds?: string | null
@@ -572,6 +572,8 @@ export interface PipelineChoices {
   secrets?: string[]
   /** The project's Converters: what each gives. */
   converters: { name: string; output: PropertyType }[]
+  /** Development's pipelines, by name (Add to pipeline). */
+  pipelines?: string[]
 }
 /** A node type in the Worker's build: what the canvas's palette shows. */
 export interface NodeTypeInfo {

@@ -79,8 +79,50 @@ public sealed class PipelineRuntime
         string? commit = null, CancellationToken cancellation = default)
     {
         var pipeline = Pipeline(pipelineName);
+        var run = new WorkRun { Pipeline = pipeline.Name, Commit = commit, StartedBy = startedBy, Started = Now };
+        var (items, states) = Seed(pipeline, run, seeds);
+        await Store.CreateRunAsync(run, cancellation);
+        await Store.EnqueueAsync(items, states, cancellation);
+        return run;
+    }
+
+    /// <summary>What <see cref="AddAsync"/> starts its runs as: they collect the items added to a pipeline.</summary>
+    public const string AddedBy = "gears:added";
+
+    /// <summary>
+    /// Adds items to a pipeline's queue (the Add to pipeline node): they join its open run of
+    /// added items, and its workers take them with their next batch. Once that run has finished
+    /// everything it had, the next items start a new one. Returns the run they joined.
+    /// </summary>
+    public async Task<WorkRun> AddAsync(string pipelineName, IEnumerable<WorkSeed> seeds, CancellationToken cancellation = default)
+    {
+        var pipeline = Pipeline(pipelineName);
+        var list = seeds.ToList();
+        // One at a time per pipeline, so items added at once (a worker runs several) find the same run.
+        // (Two Worker processes adding at the same moment can still start a run each.)
+        var gate = _adding.GetOrAdd(pipeline.Name, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellation);
+        try
+        {
+            if (await Store.GetOpenRunAsync(pipeline.Name, AddedBy, cancellation) is not { } run)
+                return await StartAsync(pipeline.Name, list, AddedBy, cancellation: cancellation);
+            var (items, states) = Seed(pipeline, run, list);
+            await Store.EnqueueAsync(items, states, cancellation);
+            // It may have finished its last items meanwhile: it's running again, for these.
+            await Store.SetRunStatusAsync(run.Id, RunStatus.Completed, RunStatus.Running, cancellation);
+            return run;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _adding = new(StringComparer.OrdinalIgnoreCase);
+
+    private (List<WorkItem> Items, List<StateEntry> States) Seed(PipelineDefinition pipeline, WorkRun run, IEnumerable<WorkSeed> seeds)
+    {
         var now = Now;
-        var run = new WorkRun { Pipeline = pipeline.Name, Commit = commit, StartedBy = startedBy, Started = now };
         var items = new List<WorkItem>();
         var states = new List<StateEntry>();
         string? onlyEntry = null;
@@ -97,9 +139,7 @@ public sealed class PipelineRuntime
             items.Add(item);
             states.Add(new StateEntry { ItemId = item.Id, Input = true, Kind = StateKind.Whole, Json = seed.State.ToJson() });
         }
-        await Store.CreateRunAsync(run, cancellation);
-        await Store.EnqueueAsync(items, states, cancellation);
-        return run;
+        return (items, states);
     }
 
     /// <summary>

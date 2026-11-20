@@ -20,6 +20,9 @@ public interface IWorkStore
     /// <summary>Moves a run from one status to another, if it's still in the first; true when it was.</summary>
     Task<bool> SetRunStatusAsync(Guid runId, RunStatus from, RunStatus to, CancellationToken cancellation = default);
 
+    /// <summary>The newest run of <paramref name="pipeline"/> started by <paramref name="startedBy"/> that's still running, if any.</summary>
+    Task<WorkRun?> GetOpenRunAsync(string pipeline, string startedBy, CancellationToken cancellation = default);
+
     /// <summary>
     /// Takes the run's lock until a time, if no one holds it (or theirs ran out): a worker holds
     /// it while it claims a barrier's set, so two workers never split one. True when it took it.
@@ -267,6 +270,14 @@ public sealed class InMemoryWorkStore : IWorkStore
             run.Status = to;
             return Task.FromResult(true);
         }
+    }
+
+    public Task<WorkRun?> GetOpenRunAsync(string pipeline, string startedBy, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+            return Task.FromResult(_runs.Values
+                .Where(r => r.Status == RunStatus.Running && string.Equals(r.Pipeline, pipeline, StringComparison.OrdinalIgnoreCase) && r.StartedBy == startedBy)
+                .OrderByDescending(r => r.Started).Select(Copy).FirstOrDefault());
     }
 
     public Task EnqueueAsync(IReadOnlyCollection<WorkItem> items, IReadOnlyCollection<StateEntry> states, CancellationToken cancellation = default)

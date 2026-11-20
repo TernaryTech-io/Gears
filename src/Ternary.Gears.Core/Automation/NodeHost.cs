@@ -121,6 +121,8 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
         services.AddSingleton<IGearsSecrets>(new EnvironmentSecrets(vault, project, environment));
         services.AddSingleton<IGearsMail>(new EnvironmentMail(mail, project, environment));
         services.AddSingleton(new NodeRunOptions { DryRun = dryRun });
+        // The environment's pipelines, through its running Worker (Add to pipeline).
+        services.AddSingleton<IGearsPipelines>(new EnvironmentPipelines(root, project, environment));
         // The server's HTTP clients (pooled across runs), for the HTTP request node.
         if (root.GetService<IHttpClientFactory>() is { } clients)
             services.AddSingleton(clients);
@@ -158,6 +160,31 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
 
     /// <summary>A state as JSON.</summary>
     public static JsonObject Json(WorkState state) => (JsonObject)JsonNode.Parse(state.ToJson())!;
+
+    /// <summary>
+    /// An environment's pipelines, as a workflow's Add to pipeline node adds to them: through the
+    /// environment's running Worker (<c>gears-work add</c>). Runs don't start it (decision 32).
+    /// </summary>
+    private sealed class EnvironmentPipelines(IServiceProvider root, GearsProject project, EnvironmentSlug slug) : IGearsPipelines
+    {
+        public async Task<PipelineAdded> AddAsync(string pipeline, WorkSeed seed, CancellationToken cancellation = default)
+        {
+            var hosts = root.GetRequiredService<Hosting.AppHostManager>();
+            List<string> args = ["add", pipeline, "--values", seed.State.Values.ToJsonString(), "--by", "workflow"];
+            if (seed.Node is { } node) args.AddRange(["--node", node]);
+            if (seed.Source is { } source) args.AddRange(["--source", $"{source.Type}:{source.Id}"]);
+            System.Text.Json.JsonElement added;
+            try
+            {
+                added = await hosts.WorkerCommandAsync(project, slug, args, cancellation);
+            }
+            catch (GearsException e)
+            {
+                throw new InvalidOperationException(e.Message, e);
+            }
+            return new PipelineAdded(added.GetProperty("pipeline").GetString()!, Guid.Parse(added.GetProperty("runId").GetString()!));
+        }
+    }
 
     /// <summary>An environment's Vault, as the HTTP request node reads it.</summary>
     private sealed class EnvironmentSecrets(ProjectVault vault, GearsProject project, EnvironmentSlug slug) : IGearsSecrets

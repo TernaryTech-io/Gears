@@ -1468,6 +1468,49 @@ showed until the Worker was built against a fed package):
      not, with the footer and Read them; dark theme; no page errors. With the answer stubbed;
      the real flow is in `NodePackageTests`.
 4. Pipelines without default stages, and a "Run pipeline" node.
+
+   *Built 2026-11-20, awaiting review (decision 33):*
+   - **No default stages:** a new pipeline already started without them (A7's canvas), and
+     "Use the five stages" stays an option. The empty page no longer describes the stages.
+   - **Add to pipeline** (`AddToPipeline`, Core, `Pipelines/Standard/AddToPipelineNode.cs`):
+     - **Settings:** Pipeline (a picker of Development's pipelines), Start at (an entry node;
+       the only one by default), From (a value such as a web hook's `body`; the item's own
+       values when empty), and Into (`added` by default).
+     - **What it does:** the item's values join the other pipeline's queue, with the item's
+       source record. The item goes on at once, with `added` holding the pipeline and the run.
+     - **Execute step** adds nothing. A missing value, an unknown pipeline, or a Worker that
+       isn't running fails and says why.
+   - **The queue** (`PipelineRuntime.AddAsync`):
+     - Added items join the pipeline's open run of added items (started by `gears:added`), and
+       its workers take them with their next claim.
+     - Once that run has finished everything, the next items start a new run. A run that
+       finished just as items arrived is set running again.
+     - Adds to one pipeline are made one at a time within a Worker, so items added together
+       share a run. Two Worker processes adding at the same moment could still start a run
+       each.
+     - `IWorkStore.GetOpenRunAsync` finds the open run (in memory and in the database).
+   - **Where it adds** (`IGearsPipelines`):
+     - in the Worker, its own runtime (`RuntimePipelines`, registered by `GearsWorker.cs`);
+     - in a workflow, the environment's running Worker, through a new `gears-work add`
+       command.
+   - **Tests:**
+     - `AddToPipelineTests` (Pipelines):
+       - added items share the open run, and a new run starts after it finishes;
+       - a pipeline adds both its items to another, which keeps their sources, in one run;
+       - Execute step, a missing value, and unreachable pipelines.
+     - `AddToPipelineTests` (Server, Integration, a real Worker):
+       - with the Worker stopped, the node fails with "Worker isn't running";
+       - started, a web hook replies 202 with the run, and the Worker saves both orders.
+   - **Browser check:**
+     - the empty page's new text;
+     - the node's modal: the Pipeline picker lists Development's pipelines and keeps the pick,
+       with Start at, From and Into below it;
+     - dark theme, and no page errors.
+     - Into shows empty when unset, though it's `added`, as Import's Into does: text settings
+       don't show their default yet.
+   - **Also:** `ImportNodeTests`' upsert failed once in a full run and passed six times
+     alone. It runs two items at once on SQLite, which can refuse a write while another holds
+     the file. The test now says the node's messages when it fails.
 5. The A4 step 5 Code node is generated into the background Worker, as before.
 
 ### A5: Watching and correcting
@@ -2087,6 +2130,13 @@ Decided 2026-11-20 (the user):
     `gears nodes push` there.
 32. **Only the Environment page starts the Worker.** A run on a Worker that isn't running is
     refused, as now. Runs don't start it.
+
+Decided 2026-11-20 (the user, step 4):
+33. **"Add to pipeline", not "Run pipeline".**
+    - The item is queued in the other pipeline, and that pipeline's workers pick it up with
+      their next batch.
+    - In a workflow, the node adds the item and the workflow goes on at once, with the run it
+      joined in a value. A web hook can reply "added" straight away.
 
 ## Open questions
 

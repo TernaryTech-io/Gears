@@ -100,7 +100,9 @@ public sealed class ImportNodeTests : IAsyncLifetime
         Assert.Empty(models.FindBy(customer, "Name", "Bob"));
 
         var upsert = new JsonObject { ["model"] = "TestCustomer", ["mode"] = "upsert", ["key"] = "AccountNumber" };
-        await RunAsync(models, upsert, new JsonObject { ["accountNumber"] = "B-2", ["name"] = "Bob" }, new JsonObject { ["accountNumber"] = "A-1", ["name"] = "Ada L." });
+        var upserted = await RunAsync(models, upsert, new JsonObject { ["accountNumber"] = "B-2", ["name"] = "Bob" }, new JsonObject { ["accountNumber"] = "A-1", ["name"] = "Ada L." });
+        // Both saved (a failure says why: SQLite refuses a write while another holds the file).
+        Assert.True(upserted.Kept.All(k => k.Model == "Success"), string.Join(" ", upserted.Items.Where(i => i.NodeId == "import").Select(i => i.Message)));
         Assert.Single(models.FindBy(customer, "Name", "Bob"));
         Assert.Equal("Ada L.", ((TestCustomer)Assert.Single(models.FindBy(customer, "AccountNumber", "A-1"))).Name);
     }

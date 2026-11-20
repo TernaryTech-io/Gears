@@ -48,18 +48,20 @@ const catalog = ref<NodeCatalogInfo | null>(null)
 /** What settings pick from (models, shapes, data sources, files): read once the pipelines are. */
 const choices = ref<PipelineChoices>({ models: [], dataSources: [], files: [], converters: [] })
 async function loadChoices() {
-  const [model, files, converters, vault] = await Promise.all([
+  const [model, files, converters, vault, pipelines] = await Promise.all([
     api.model(props.projectId).catch(() => null),
     props.canEdit ? api.files(props.projectId, 'development').catch(() => []) : Promise.resolve([]),
     api.converters(props.projectId).then(c => c.converters).catch(() => []),
-    props.canEdit ? api.vault(props.projectId, 'development').catch(() => null) : Promise.resolve(null)
+    props.canEdit ? api.vault(props.projectId, 'development').catch(() => null) : Promise.resolve(null),
+    api.pipelines(props.projectId).catch(() => null)
   ])
   choices.value = {
     models: model?.document.models ?? [],
     dataSources: (model?.document.dataSources ?? []).map(s => ({ name: s.name, kind: s.kind })),
     files: [...new Set(files.map(f => f.fileName))].sort(),
     converters: converters.map(c => ({ name: c.name, output: c.output })),
-    secrets: (vault?.secrets ?? []).map(v => v.name).sort()
+    secrets: (vault?.secrets ?? []).map(v => v.name).sort(),
+    pipelines: (pipelines?.pipelines ?? []).map(p => p.name).sort()
   }
 }
 /** Whether the project has a Worker (where node types are written); null until read. */
@@ -614,7 +616,7 @@ const problemLabel = computed(() => [
       <TEmpty :icon="icon" :title="`No ${nouns} yet`"
         :description="isWorkflow
           ? 'A workflow runs a few steps at once, for one item, on the Gears server: started by hand, and soon by a web hook, a schedule or a record changing.'
-          : 'A pipeline moves records in bulk, stage by stage: extract them, organize, transform and map, correct and validate, then import them to their target. Its nodes run in the project\'s Worker.'">
+          : 'A pipeline moves records in bulk: it reads them, transforms and checks them, and imports them to their target. Its nodes run in the project\'s Worker, and one pipeline can add its items to another\'s queue.'">
         <TButton v-if="canEdit && isDevelopment" icon="plus" :label="`New ${noun}`" @click="create" />
       </TEmpty>
     </TCard>

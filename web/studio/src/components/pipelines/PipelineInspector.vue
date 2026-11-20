@@ -202,6 +202,14 @@ function secretItems(f: NodeSettingField) {
     items.unshift({ label: current, value: current, description: "Not in Development's Vault", icon: 'alert-triangle' })
   return [{ label: 'None', value: '' }, ...items]
 }
+/** Development's pipelines (Add to pipeline); the value it has stays listed when it's gone. */
+function pipelineItems(f: NodeSettingField) {
+  const current = setting(f.name)
+  const items: { label: string; value: string; icon?: string; description?: string }[] = (props.choices?.pipelines ?? []).map(name => ({ label: name, value: name, icon: 'route-2' }))
+  if (typeof current === 'string' && current && !items.some(i => i.value === current))
+    items.unshift({ label: current, value: current, description: "Not in Development's pipelines", icon: 'alert-triangle' })
+  return [{ label: 'Pick a pipeline', value: '' }, ...items]
+}
 const extra = computed(() => props.node ? Object.keys(props.node.settings).filter(k => !fields.value.some(f => f.name.toLowerCase() === k.toLowerCase())) : [])
 function setting(name: string) {
   const s = props.node?.settings ?? {}
@@ -349,6 +357,10 @@ function moveStage(index: number, by: number) {
           <TFormField v-else-if="f.picks === 'script'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
             <CodeField language="javascript" :label="f.label" :title="`${node.name || info.name}: ${f.label}`" height="14rem" :read-only="readOnly"
               :model-value="(setting(f.name) as string | undefined) ?? (typeof f.default === 'string' ? f.default : '')" @update:model-value="v => setSetting(f.name, v)" />
+          </TFormField>
+          <TFormField v-else-if="f.picks === 'pipeline'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
+            <TSelect :model-value="(setting(f.name) as string | undefined) ?? ''" :items="pipelineItems(f)" :disabled="readOnly" :aria-label="f.label"
+              @update:model-value="v => setSetting(f.name, v || undefined)" />
           </TFormField>
           <TFormField v-else-if="f.picks === 'secret'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
             <TSelect :model-value="(setting(f.name) as string | undefined) ?? ''" :items="secretItems(f)" :disabled="readOnly" :aria-label="f.label"

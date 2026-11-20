@@ -117,7 +117,9 @@ public enum SettingPicks
     /// <summary>Text with <c>{{ }}</c> expressions in it, or none: an address, a body.</summary>
     Template,
     /// <summary>A long message with <c>{{ }}</c> in it: an email's body, a notification.</summary>
-    Message
+    Message,
+    /// <summary>One of the project's pipelines, by name.</summary>
+    Pipeline
 }
 
 /// <summary>

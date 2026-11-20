@@ -60,7 +60,7 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
         JsonObject values;
         if (string.IsNullOrWhiteSpace(Settings.From))
             values = context.State.Values;
-        else if (Find(context.State.Values, Settings.From) is JsonObject found)
+        else if (ValuePaths.Get(context.State.Values, Settings.From) is JsonObject found)
             values = found;
         else
             return Failure($"The item has no values in {Settings.From.Trim()} to save.");
@@ -125,15 +125,6 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
     }
 
     private string IntoName => string.IsNullOrWhiteSpace(Settings.Into) ? "record" : Settings.Into.Trim();
-
-    /// <summary>A value by name (<c>body</c>, <c>order.customer</c>), ignoring case.</summary>
-    private static JsonNode? Find(JsonObject values, string path)
-    {
-        JsonNode? at = values;
-        foreach (var name in path.Split('.', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-            at = at is JsonObject o ? o.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value : null;
-        return at;
-    }
 
     private static string Shown(JsonNode value) => value is JsonValue v && v.TryGetValue<string>(out var s) ? s : value.ToJsonString();
 }

@@ -17,6 +17,7 @@ namespace GearsApp.Worker;
 /// <list type="bullet">
 /// <item><c>gears-work describe</c>: the node types and each pipeline's checks. Needs no database.</item>
 /// <item><c>gears-work start &lt;pipeline&gt; [--node id] [--values json] [--source Type:Id]</c>: starts a run with one item.</item>
+/// <item><c>gears-work add &lt;pipeline&gt; [--node id] [--values json] [--source Type:Id]</c>: adds an item to the pipeline's queue.</item>
 /// <item><c>gears-work status &lt;run&gt;</c>: a run's status and its counts by node and field.</item>
 /// <item><c>gears-work drain</c>: runs every worker until there's nothing to do.</item>
 /// </list>
@@ -69,6 +70,8 @@ public static class GearsWorker
         configure?.Invoke(builder.Services);
         var usable = pipelines.Where(p => !PipelineChecks.Check(p, types).Any(i => i.Severity == IssueSeverity.Error)).ToList();
         builder.Services.AddSingleton(sp => new PipelineRuntime(sp.GetRequiredService<IWorkStore>(), types, usable, sp, sp.GetRequiredService<ILoggerFactory>()));
+        // The Add to pipeline node adds to this host's own pipelines.
+        builder.Services.AddSingleton<IGearsPipelines>(sp => new RuntimePipelines(sp.GetRequiredService<PipelineRuntime>()));
         var workers = Workers(builder.Configuration, usable);
         if (command is null)
             foreach (var settings in workers)
@@ -86,12 +89,14 @@ public static class GearsWorker
                 return 0;
             case "start":
                 return Write(await StartAsync(runtime, args));
+            case "add":
+                return Write(await AddAsync(runtime, args));
             case "status":
                 return Write(await StatusAsync(runtime.Store, args));
             case "drain":
                 return Write(await DrainAsync(runtime, workers));
             default:
-                return Write(new JsonObject { ["error"] = $"There's no gears-work command {command}: use describe, start, status or drain." }, 2);
+                return Write(new JsonObject { ["error"] = $"There's no gears-work command {command}: use describe, start, add, status or drain." }, 2);
         }
     }
 
@@ -203,6 +208,24 @@ public static class GearsWorker
         catch (Exception ex) when (ex is KeyNotFoundException or ArgumentException)
         {
             // No such pipeline (or one with errors, which doesn't run), or no such entry node.
+            return new JsonObject { ["error"] = ex.Message };
+        }
+    }
+
+    /// <summary><c>add &lt;pipeline&gt;</c>: an item added to the pipeline's queue (its run of added items).</summary>
+    private static async Task<JsonObject> AddAsync(PipelineRuntime runtime, string[] args)
+    {
+        if (args.Length < 3)
+            return new JsonObject { ["error"] = "Name the pipeline: gears-work add <pipeline>." };
+        var values = Option(args, "--values") is { } json ? JsonNode.Parse(json) as JsonObject ?? [] : [];
+        SourceRef? source = Option(args, "--source") is { } text && text.Split(':', 2) is [var type, var id] ? new SourceRef(type, id) : null;
+        try
+        {
+            var run = await runtime.AddAsync(args[2], [new WorkSeed(WorkState.Of(values), source, Option(args, "--node"))]);
+            return new JsonObject { ["runId"] = run.Id.ToString(), ["pipeline"] = run.Pipeline };
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or ArgumentException)
+        {
             return new JsonObject { ["error"] = ex.Message };
         }
     }

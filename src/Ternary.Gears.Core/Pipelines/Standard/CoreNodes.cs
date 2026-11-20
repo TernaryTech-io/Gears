@@ -31,6 +31,15 @@ internal static class ValuePaths
         target[KeyOf(target, names[^1])] = value;
     }
 
+    /// <summary>The value at <paramref name="path"/> (<c>body</c>, <c>order.customer</c>), each name ignoring case; null when it isn't there.</summary>
+    public static JsonNode? Get(JsonObject values, string path)
+    {
+        JsonNode? at = values;
+        foreach (var name in path.Split('.', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            at = at is JsonObject o ? o.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value : null;
+        return at;
+    }
+
     private static string KeyOf(JsonObject target, string name)
         => target.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Key ?? name;
 

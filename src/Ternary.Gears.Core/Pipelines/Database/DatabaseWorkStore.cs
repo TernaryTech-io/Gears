@@ -56,6 +56,15 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, to), cancellation) > 0;
     }
 
+    public async Task<WorkRun?> GetOpenRunAsync(string pipeline, string startedBy, CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        var record = await db.Set<TRun>().AsNoTracking()
+            .Where(r => r.Status == RunStatus.Running && r.Pipeline == pipeline && r.StartedBy == startedBy)
+            .OrderByDescending(r => r.Started).FirstOrDefaultAsync(cancellation);
+        return record is null ? null : FromRecord(record);
+    }
+
     public async Task<bool> TryLockRunAsync(Guid runId, string owner, DateTime now, DateTime until, CancellationToken cancellation = default)
     {
         await using var db = Open();
