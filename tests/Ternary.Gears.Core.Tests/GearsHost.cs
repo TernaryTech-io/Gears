@@ -54,6 +54,9 @@ public sealed class GearsHost : IDisposable
 
     public ServiceProvider Services { get; }
 
+    /// <summary>The temp SQLite file, when the host made one.</summary>
+    public string? DatabaseFile => _file;
+
     /// <summary>This test run's repositories and environment databases.</summary>
     public string WorkFolder { get; }
 

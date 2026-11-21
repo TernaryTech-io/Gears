@@ -36,7 +36,7 @@ public static class Replays
     private static readonly HashSet<WorkStatus> Counted = [WorkStatus.Done, WorkStatus.Failed, WorkStatus.Skipped, WorkStatus.Review];
 
     /// <summary>The most items a rerun or a rollback covers, after them included.</summary>
-    public const int MaxItems = 200_000;
+    public const int MaxItems = 1_000_000;
 
     private const int Page = 500;
 

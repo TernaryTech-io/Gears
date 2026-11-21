@@ -71,8 +71,27 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
             ? await context.PreviousImportsAsync() : [];
         // A rerun: what this run wrote for the source record before, so Create updates it rather than making it twice.
         IReadOnlyList<LineageEntry> earlier = models.DryRun ? [] : await context.EarlierImportsInRunAsync();
-        return Run(context, previous, earlier);
+        // A database busy with other writers (SQLite's "database is locked", a deadlock) is tried again, a little later.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return Run(context, previous, earlier);
+            }
+            catch (Exception e) when (Transient(e))
+            {
+                if (attempt == MaxTries)
+                    return Failure($"The {Settings.Model} couldn't be saved: {e.GetBaseException().Message} (tried {MaxTries} times).");
+                await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(50, 150) * attempt), context.Cancellation);
+            }
+        }
     }
+
+    /// <summary>How many times a save is tried while the database is busy.</summary>
+    public const int MaxTries = 8;
+
+    private static bool Transient(Exception e) => e.GetBaseException() is System.Data.Common.DbException { IsTransient: true }
+        || e.GetBaseException().Message.Contains("database is locked", StringComparison.OrdinalIgnoreCase);
 
     private NodeResult Run(NodeContext context, IReadOnlyList<SourceRef> previous, IReadOnlyList<LineageEntry> earlier)
     {
@@ -193,7 +212,7 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
         {
             return Failure(e.Message);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (e is not OperationCanceledException && !Transient(e))
         {
             return Failure($"The {model.Name} couldn't be saved: {e.GetBaseException().Message}");
         }

@@ -26,6 +26,11 @@ public sealed class GearsDatabaseBuilder(IDataSourceBuilder builder)
         var result = Builder.CreateDatabase(dropIfExists: false);
         if (!result.IsSuccess)
             throw new InvalidOperationException($"The Gears database couldn't be created or updated: {result.Message}", result.Exception);
+        // A newer Gears' columns on tables an older one made (a setting added to a record): creating
+        // the database only adds missing tables, so a query naming the new column would fail.
+        var updated = Builder.UpdateTables();
+        if (!updated.IsSuccess)
+            throw new InvalidOperationException($"The Gears database's tables couldn't be brought up to date: {updated.Message}", updated.Exception);
     }
 }
 

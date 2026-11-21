@@ -760,7 +760,10 @@ public sealed class WorkTables(IDataSourceBuilder builder, IDataSourceProvider p
     /// <summary>
     /// Adds any missing table; existing ones (and the project's own) are left as they are. On
     /// SQL Server it also turns off lock escalation on the work tables: a large save (a
-    /// barrier's set) would otherwise lock a whole table, and every worker would wait on it.
+    /// barrier's set) would otherwise lock a whole table, and every worker would wait on it. On
+    /// SQLite it puts the database in WAL mode (kept in the file): otherwise a large write (an
+    /// extract's rows, a batch's saves) locks readers out until it ends, and the Gears server's
+    /// reads of a run, and other workers, give up after 30 seconds.
     /// </summary>
     /// <exception cref="InvalidOperationException">The builder couldn't.</exception>
     public void EnsureCreated()
@@ -769,6 +772,8 @@ public sealed class WorkTables(IDataSourceBuilder builder, IDataSourceProvider p
         if (!result.IsSuccess)
             throw new InvalidOperationException($"The pipeline tables couldn't be made: {result.Message}", result.Exception);
         using var source = provider.OpenDataSource() as IDisposable;
+        if (source is DbContext sqlite && sqlite.Database.ProviderName?.Contains("Sqlite", StringComparison.Ordinal) == true)
+            sqlite.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
         if (source is DbContext db && db.Database.ProviderName?.Contains("SqlServer", StringComparison.Ordinal) == true)
             foreach (var entity in db.Model.GetEntityTypes())
             {

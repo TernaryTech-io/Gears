@@ -60,6 +60,8 @@ public sealed class GearsApp(Edition edition = Edition.Community, Action<IServic
     public async Task<HttpClient> ActivateAsync()
     {
         var client = CreateClient();
+        // Long requests (a rerun of 100,000 items) outlast HttpClient's default 100 seconds.
+        client.Timeout = TimeSpan.FromMinutes(30);
         var device = await Ok<JsonElement>(await client.PostAsJsonAsync("/api/setup/activate", new { setupCode = SetupCode, instanceName = "Test" }, Json));
         var poll = await Ok<JsonElement>(await client.PostAsJsonAsync("/api/setup/activate/complete",
             new { setupCode = SetupCode, deviceCode = device.GetProperty("deviceCode").GetString() }, Json));
@@ -71,6 +73,8 @@ public sealed class GearsApp(Edition edition = Edition.Community, Action<IServic
     public async Task<HttpClient> LoginAsync(string email, string password)
     {
         var client = CreateClient();
+        // Long requests (a rerun of 100,000 items) outlast HttpClient's default 100 seconds.
+        client.Timeout = TimeSpan.FromMinutes(30);
         await Ok<JsonElement>(await client.PostAsJsonAsync("/api/auth/login", new { email, password }, Json));
         return client;
     }
