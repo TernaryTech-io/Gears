@@ -527,6 +527,13 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
         return [.. (await db.Set<TLineage>().AsNoTracking().Where(l => l.RunId == runId).ToListAsync(cancellation)).Select(FromRecord)];
     }
 
+    public async Task<IReadOnlyList<WorkItem>> GetItemsAtAsync(Guid runId, string nodeId, CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        return [.. (await db.Set<TItem>().AsNoTracking().Where(i => i.RunId == runId && i.NodeId == nodeId)
+            .OrderBy(i => i.Created).ThenBy(i => i.ItemId).ToListAsync(cancellation)).Select(FromRecord)];
+    }
+
     public async Task<IReadOnlyList<WorkItem>> GetChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellation = default)
     {
         List<WorkItem> children = [];

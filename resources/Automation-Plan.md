@@ -1982,17 +1982,24 @@ node rerun, and the run's history shows each person's part.
    - a mistake in a Map fixed, and that node rerun;
    - the run's history showing each person's part.
 
-   *In progress 2026-11-21:*
+   *Built 2026-11-21, awaiting review; the A5 exit test passes at 100,000 rows:*
    - **`A5ExitTests`** (Server, a Scale test, run on its own; `GEARS_EXIT_ROWS` for fewer rows):
-     - a CSV is extracted, mapped (the Map's label lacking the account), put through a Gate
-       holding every 50th row, and saved;
+     - a CSV of 100,000 rows is extracted, mapped (the Map's label lacking the account), put
+       through a Gate holding every 50th row, and saved;
      - a fixer corrects the Map and reruns it on every row: the lines are updated, not made
        twice;
      - a reviewer corrects the held lines' reference and approves them all;
-     - the history shows Started, Reran (by the fixer) and Approved (by the reviewer, with the
-       correction).
-     - **Results:** it passes at 500 rows. At 100,000, the first pass takes about 17½ minutes
-       (98,000 saved, 2,000 held); the rest is being run.
+     - the history shows Started, Reran (by the fixer, 100,000 items, 198,000 after them
+       replaced) and Approved (by the reviewer, 2,000, with the correction).
+   - **At 100,000 rows, on SQLite:**
+
+     | Stage | Took |
+     |---|---|
+     | First pass: 98,000 saved, 2,000 held | 16 min |
+     | Rerun of the Map (the request) | 65 s |
+     | Second pass: the lines updated | 29 min |
+     | Approval: 2,000 saved | 30 s |
+
    - **Found and fixed on the way:**
      - **SQLite readers locked out:** an environment's SQLite database is put in WAL mode when its
        work tables are made. A large write (an extract, a batch of saves) locked the Gears
@@ -2001,11 +2008,22 @@ node rerun, and the run's history shows each person's part.
        (up to 8 times) rather than failing the item.
      - **A rerun covers up to 1,000,000 items:** it was 200,000. A Map's 100,000 rows have
        300,000 items with those after them.
+     - **A rerun at scale is ten times faster** (747 s to 65 s):
+       - a node's items are read in one query (paging by offset grew with the square of them);
+       - for many, the run's items and links are read once and followed in memory, rather than
+         a level and a slice at a time.
+       - `ReplayScaleTests` (Pipelines, Scale, with `GEARS_REPLAY_ROWS`) times each part.
      - **The Gears database gains a newer Gears' columns at start:** it only added missing
        tables. Step 5's Schedules switch broke every read of an environment's settings on an
-       existing database, and with it the node list.
-   - **Still to do:** the 100,000-row run through the rerun and the approval; making the rerun
-     faster if it's too slow at that size.
+       existing database, and with it the node list. `GearsDatabaseUpgradeTests` (Core).
+     - **An old Worker in the code moves off `Ternary.Gears.Runtime` when an app starts,** in its
+       project as well as the package versions (it failed to build with NU1010).
+   - **Seen, not changed:**
+     - A model save brings an in-repository Worker's Gears files up to the template even when
+       the package feed's `Ternary.Gears.Core` is older than the template needs. The build then
+       fails on types it doesn't have; `build/pack-local.ps1` fixes it.
+     - The second pass is slower than the first: Import updates (a read and a write per
+       record) rather than inserting.
 
 ### A6: Connectors and credentials
 

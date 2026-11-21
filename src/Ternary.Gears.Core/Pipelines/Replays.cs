@@ -38,7 +38,8 @@ public static class Replays
     /// <summary>The most items a rerun or a rollback covers, after them included.</summary>
     public const int MaxItems = 1_000_000;
 
-    private const int Page = 500;
+    // Past this many items at the node, the run's items and links are read whole rather than by slices.
+    private const int ManyItems = 2000;
 
     /// <summary>
     /// What a rerun or a rollback at <paramref name="nodeId"/> covers: the chosen items there, or
@@ -66,25 +67,23 @@ public static class Replays
         }
         else
         {
-            for (var skip = 0; ; skip += Page)
-            {
-                var (page, _) = await store.GetNodeItemsAsync(runId, nodeId, null, skip, Page, cancellation);
-                items.AddRange(page.Where(Can));
-                if (page.Count < Page)
-                    break;
-                if (items.Count > MaxItems)
-                    throw new InvalidOperationException($"A rerun or a rollback covers at most {MaxItems:N0} items.");
-            }
+            // Every one at the node, in one read (paging by offset grows with the square of the items).
+            items.AddRange((await store.GetItemsAtAsync(runId, nodeId, cancellation)).Where(Can));
+            if (items.Count > MaxItems)
+                throw new InvalidOperationException($"A rerun or a rollback covers at most {MaxItems:N0} items.");
         }
 
         // Everything after them, a level at a time. What a rerun replaced or a rollback undid already stays as it is.
+        // Many: the run's items are read once and followed here, rather than asked for a level and a slice at a time.
+        var many = items.Count > ManyItems;
+        ILookup<Guid?, WorkItem>? byParent = many ? (await store.GetRunItemsAsync(runId, cancellation)).ToLookup(i => i.ParentId) : null;
         List<WorkItem> after = [];
         var seen = items.Select(i => i.Id).ToHashSet();
         IReadOnlyCollection<Guid> level = seen;
         while (level.Count > 0)
         {
-            var children = (await store.GetChildrenAsync(level, cancellation))
-                .Where(c => c.Status is not (WorkStatus.Replaced or WorkStatus.RolledBack) && seen.Add(c.Id)).ToList();
+            var found = byParent is null ? await store.GetChildrenAsync(level, cancellation) : [.. level.SelectMany(id => byParent[id])];
+            var children = found.Where(c => c.Status is not (WorkStatus.Replaced or WorkStatus.RolledBack) && seen.Add(c.Id)).ToList();
             after.AddRange(children);
             if (items.Count + after.Count > MaxItems)
                 throw new InvalidOperationException($"A rerun or a rollback covers at most {MaxItems:N0} items, with those after them.");
@@ -97,7 +96,9 @@ public static class Replays
                 ? "An item after them is running: wait for it, or cancel the run."
                 : $"{running} items after them are running: wait for them, or cancel the run.");
 
-        var imports = (await store.GetItemLineageAsync([.. seen], cancellation))
+        var lineage = many ? (await store.GetRunLineageAsync(runId, cancellation)).Where(l => seen.Contains(l.ItemId)).ToList()
+            : await store.GetItemLineageAsync([.. seen], cancellation);
+        var imports = lineage
             .Where(l => l.Kind == LineageKind.Import && l.TargetType is not null && l.TargetId is not null)
             .OrderByDescending(l => l.Created).ToList();
         return new ReplayPlan(runId, nodeId, items, after, imports, skipped);

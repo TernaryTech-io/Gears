@@ -116,6 +116,9 @@ public interface IWorkStore
     /// </summary>
     Task<IReadOnlyList<ProfileTally>> GetProfileAsync(Guid runId, string? nodeId, CancellationToken cancellation = default);
 
+    /// <summary>Every item of a run at a node, in one read.</summary>
+    Task<IReadOnlyList<WorkItem>> GetItemsAtAsync(Guid runId, string nodeId, CancellationToken cancellation = default);
+
     /// <summary>The items made from these (whose parent is one of them).</summary>
     Task<IReadOnlyList<WorkItem>> GetChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellation = default);
 
@@ -569,6 +572,13 @@ public sealed class InMemoryWorkStore : IWorkStore
     {
         lock (_lock)
             return Task.FromResult(ValueProfiler.Merge(_profile.Where(p => p.RunId == runId && (nodeId is null || p.NodeId == nodeId))));
+    }
+
+    public Task<IReadOnlyList<WorkItem>> GetItemsAtAsync(Guid runId, string nodeId, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+            return Task.FromResult<IReadOnlyList<WorkItem>>([.. _items.Values.Where(i => i.RunId == runId && i.NodeId == nodeId)
+                .OrderBy(i => i.Created).ThenBy(i => i.Id).Select(Copy)]);
     }
 
     public Task<IReadOnlyList<WorkItem>> GetChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellation = default)
