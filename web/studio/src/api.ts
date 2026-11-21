@@ -587,6 +587,18 @@ export interface HeldRequest {
 export interface RunEventInfo { action: string; nodeId: string | null; count: number; details: string | null; by: string; at: string }
 /** Who did what to one of an environment's runs: the History section's Automation list. */
 export interface EnvironmentRunEventInfo extends RunEventInfo { runId: string; pipeline: string }
+/** A property's profile (Analyze's, decision 38): presence, values, formats, range and what won't fit the target. */
+export interface PropertyProfile {
+  property: string; seen: number; null: number; empty: number
+  /** The most common values listed, and how many distinct ones were listed; `others` counts the values past the list's limit. */
+  common: { value: string; count: number }[]; distinct: number; others: number
+  formats: { value: string; count: number }[]; min: string | null; max: string | null; minLength: number | null; maxLength: number | null
+  misfits: { value: string; count: number }[]; attention: string[]
+}
+/** An Analyze node's profile in a run. */
+export interface RunNodeProfile { nodeId: string; target: string | null; items: number; properties: PropertyProfile[] }
+/** A model's table, profiled on demand (its first rows, up to a limit). */
+export interface ModelProfile { model: string; target: string | null; rows: number; partial: boolean; properties: PropertyProfile[] }
 /** What a rerun or a rollback did (A5 step 3). */
 export interface ReplayResult { items: number; after: number; skipped: number; deleted: number; restored: number; left: string[] | null }
 
@@ -1273,6 +1285,12 @@ export const api = {
     request<{ decided: number; skipped: number }>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/held`, decision),
   runHistory: (id: string, kind: EnvironmentSlug, runId: string) =>
     request<RunEventInfo[]>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/history`),
+  /** A run's profiles: each Analyze node's, or one node's. */
+  runProfile: (id: string, kind: EnvironmentSlug, runId: string, node?: string) =>
+    request<RunNodeProfile[]>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/profile` + (node ? `?node=${encodeURIComponent(node)}` : '')),
+  /** Profiles a Project Database model's table, against a target model or shape when one is named. */
+  modelProfile: (id: string, kind: EnvironmentSlug, model: string, target?: string | null) =>
+    request<ModelProfile>('GET', `/projects/${id}/environments/${kind}/profile?model=${encodeURIComponent(model)}` + (target ? `&target=${encodeURIComponent(target)}` : '')),
   environmentRunHistory: (id: string, kind: EnvironmentSlug) =>
     request<EnvironmentRunEventInfo[]>('GET', `/projects/${id}/environments/${kind}/run-history`),
   /** Runs a node's items again (those chosen, or every finished one), with everything after them. */

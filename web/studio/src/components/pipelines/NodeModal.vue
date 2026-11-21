@@ -6,12 +6,13 @@
 // one that hasn't been executes it first); a first step runs once, with sample values if it's given
 // any. Execute step runs Gears' own node types on the server, as a dry run.
 import { computed, ref, watch } from 'vue'
-import { appStubOf, type EnvironmentSlug, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type StepResult, type WorkItemStatus } from '../../api'
+import { api, appStubOf, errorText, type RunNodeProfile, type EnvironmentSlug, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type StepResult, type WorkItemStatus } from '../../api'
 import { session } from '../../session'
 import PipelineInspector from './PipelineInspector.vue'
 import StepItems, { type ShownItem } from './StepItems.vue'
 import RunItems from './RunItems.vue'
 import ItemPath from './ItemPath.vue'
+import ProfileTable from './ProfileTable.vue'
 
 /** A pipeline run shown on the canvas: the Output side lists the node's items in it. */
 export interface ShownRun {
@@ -49,6 +50,21 @@ const labelOf = (id: string) => {
 }
 
 const node = computed(() => props.pipeline.nodes.find(n => n.id === props.nodeId) ?? null)
+
+// ---- An Analyze node in a run: its profile, beside its items ----
+const analyzes = computed(() => node.value?.type.toLowerCase() === 'analyze')
+const runView = ref<'profile' | 'items'>('profile')
+const profile = ref<RunNodeProfile | null>(null)
+const profileError = ref('')
+watch(() => [props.run?.runId, props.run?.version, node.value?.id, analyzes.value] as const, async () => {
+  if (!props.run || !node.value || !analyzes.value) { profile.value = null; return }
+  try {
+    profile.value = (await api.runProfile(props.projectId, props.run.kind, props.run.runId, node.value.id))[0] ?? null
+    profileError.value = ''
+  } catch (e) {
+    profileError.value = errorText(e, "The profile couldn't be read.")
+  }
+}, { immediate: true })
 const info = computed(() => node.value ? props.nodeTypes.find(t => t.key.toLowerCase() === node.value!.type.toLowerCase()) ?? null : null)
 const title = computed(() => node.value?.name || info.value?.name || node.value?.type || '')
 const tab = ref('parameters')
@@ -172,7 +188,17 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
             <TBadge v-if="stale" color="warning" variant="soft" label="Changed since" class="ms-1" />
           </span>
         </div>
-        <ItemPath v-if="run && pathItem" :project-id="projectId" :kind="run.kind" :item-id="pathItem" :node-label="labelOf" :can-decide="canDecide"
+        <div v-if="run && analyzes && !pathItem" class="d-flex align-items-center gap-2 px-3 py-2 border-bottom">
+          <TTabs v-model="runView" variant="segmented" size="sm" :items="[{ label: 'Profile', value: 'profile' }, { label: 'Items', value: 'items' }]" />
+          <span v-if="profile && runView === 'profile'" class="small text-secondary text-truncate">
+            {{ profile.items.toLocaleString() }} {{ profile.items === 1 ? 'item' : 'items' }}<template v-if="profile.target"> · against {{ profile.target }}</template>
+          </span>
+        </div>
+        <div v-if="run && analyzes && !pathItem && runView === 'profile'" class="node-modal-profile">
+          <div v-if="profileError" class="text-danger small p-3">{{ profileError }}</div>
+          <ProfileTable v-else compact :properties="profile?.properties ?? []" :target="profile?.target" />
+        </div>
+        <ItemPath v-else-if="run && pathItem" :project-id="projectId" :kind="run.kind" :item-id="pathItem" :node-label="labelOf" :can-decide="canDecide"
           @back="pathItem = null" @decided="emit('decided')" />
         <RunItems v-else-if="run" :project-id="projectId" :kind="run.kind" :run-id="run.runId" :node-id="node.id" :counts="run.counts[node.id] ?? []"
           :version="run.version" :can-decide="canDecide" :node-label="labelOf(node.id)" :states-deleted="run.statesDeleted" @open="id => pathItem = id" @decided="emit('decided')" />
@@ -204,6 +230,7 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
 .node-modal { display: grid; grid-template-columns: minmax(0, 1fr) minmax(22rem, 1.1fr) minmax(0, 1fr); height: calc(100vh - 11rem); min-height: 24rem;
   margin: calc(-1 * var(--tblr-modal-padding, 1rem)); }
 .node-modal-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--tblr-bg-surface-secondary, var(--tblr-body-bg)); }
+.node-modal-profile { flex: 1 1 auto; min-height: 0; overflow: auto; background: var(--tblr-bg-surface); }
 .node-modal-middle { background: var(--tblr-bg-surface); border-inline: 1px solid var(--tblr-border-color); }
 .node-modal-heading { display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--tblr-border-color);
   font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tblr-secondary); min-height: 2.75rem; }

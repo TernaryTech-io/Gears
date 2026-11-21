@@ -54,6 +54,10 @@ public sealed class GearsModel
     /// <summary>A property by name, ignoring case.</summary>
     public GearsModelProperty? Property(string name)
         => Properties.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Its properties as a profile compares values with them (decision 39); a record's Id isn't one.</summary>
+    public ProfileTarget ProfileTarget()
+        => new(Name, [.. Properties.Where(p => p.Name != nameof(IRecord.Id)).Select(p => new ProfileTargetProperty(p.Name, p.Type, p.Required, p.MaxLength))]);
 }
 
 /// <summary>

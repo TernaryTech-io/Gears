@@ -13,7 +13,7 @@ import { TCodeEditor } from '@ternarytech-io/gears-ui/code-editor'
 import TAdvancedSelect from '@ternarytech-io/gears-ui/components/TAdvancedSelect.vue'
 import {
   api, errorText,
-  type DataSourceLoad, type EnvironmentSlug, type FilterGroup, type ModelDocument, type QueryAggregate, type QueryGroup, type QueryModel, type QueryResult,
+  type DataSourceLoad, type EnvironmentSlug, type FilterGroup, type ModelDocument, type ModelProfile, type QueryAggregate, type QueryGroup, type QueryModel, type QueryResult,
   type QuerySchema, type SavedQuery, type Translation
 } from '../api'
 import { completeFilter } from '../filters'
@@ -23,6 +23,7 @@ import { currentDocument } from '../modelDraft'
 import FilterGroupEditor from './FilterGroupEditor.vue'
 import QueryResults from './QueryResults.vue'
 import SummaryEditor from './SummaryEditor.vue'
+import ProfileTable from './pipelines/ProfileTable.vue'
 
 const props = defineProps<{ projectId: string }>()
 
@@ -64,6 +65,31 @@ const modes = computed<TabItem[]>(() => [
 const mode = ref('builder')
 // The environment selected in the top bar; saved queries open in it.
 const environment = computed<EnvironmentSlug>(() => session.environment)
+
+// ---- Profile (Analyze's, decision 38): the Project Database model's table, against a target ----
+const profileOpen = ref(false)
+const profileTarget = ref<string | null>(null)
+const profiled = ref<ModelProfile | null>(null)
+const profiling = ref(false)
+const profileError = ref('')
+/** The models and shapes a profile can compare with: any but the one profiled. */
+const targetItems = computed(() => [{ label: 'None: the values only', value: '' },
+  ...(document.value?.models ?? []).filter(m => !m.source && m.name !== sourceName.value)
+    .map(m => ({ label: m.name, value: m.name, description: m.shape ? 'Shape' : 'Model' }))])
+async function profileModel() {
+  if (!sourceName.value) return
+  profileOpen.value = true
+  profiling.value = true
+  try {
+    profiled.value = await api.modelProfile(props.projectId, environment.value, sourceName.value, profileTarget.value || null)
+    profileError.value = ''
+  } catch (e) {
+    profiled.value = null
+    profileError.value = errorText(e, "The model couldn't be profiled.")
+  } finally {
+    profiling.value = false
+  }
+}
 const schema = ref<QuerySchema | null>(null)
 const sourceName = ref<string | undefined>()
 const columns = ref<string[]>([])
@@ -486,6 +512,7 @@ function addSort() {
                 <TSelect v-model="pageSize" :items="[10, 25, 50, 100, 250]" size="sm" style="width: 6rem" @update:model-value="page = 1" />
               </TFormField>
               <TButton size="sm" icon="player-play" label="Run" :loading="busy" @click="page = 1; run()" />
+              <TButton v-if="!external" size="sm" color="neutral" variant="outline" icon="chart-histogram" label="Profile" :disabled="!sourceName" @click="profileModel" />
             </div>
           </template>
 
@@ -548,6 +575,26 @@ function addSort() {
         <QueryResults v-model:maximized="maximized" :result="result" :paged="mode === 'builder'" :page="page" :page-size="pageSize" @update:page="setPage" />
       </template>
     </TSplitter>
+    <!-- A model's profile: its table's values, per property, against a target -->
+    <TModal v-model:open="profileOpen" :title="`Profile of ${profiled?.model ?? sourceName ?? ''}`" size="xl" scrollable
+      :description="`${environmentName(environment)}'s table, per property: how full it is, its values and formats, and what won't fit the target.`">
+      <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+        <TFormField label="Compare with" style="width: 16rem">
+          <TSelect :model-value="profileTarget ?? ''" :items="targetItems" size="sm" aria-label="Compare with"
+            @update:model-value="v => { profileTarget = v ? String(v) : null; profileModel() }" />
+        </TFormField>
+        <TButton size="sm" color="neutral" variant="outline" icon="refresh" label="Profile again" :loading="profiling" @click="profileModel" />
+      </div>
+      <TAlert v-if="profileError" color="error" :title="profileError" class="mb-3" />
+      <div v-else-if="profiling && !profiled" class="text-secondary small">Reading the table…</div>
+      <template v-else-if="profiled">
+        <p class="small text-secondary mb-2">
+          {{ profiled.rows.toLocaleString() }} {{ profiled.rows === 1 ? 'row' : 'rows' }}<template v-if="profiled.partial">: the first only, as a profile reads at most that many</template>.
+          <template v-if="profiled.properties.some(p => p.attention.length)">{{ profiled.properties.filter(p => p.attention.length).length }} need attention.</template>
+        </p>
+        <ProfileTable :properties="profiled.properties" :target="profiled.target" />
+      </template>
+    </TModal>
   </TSectionLayout>
 </template>
 

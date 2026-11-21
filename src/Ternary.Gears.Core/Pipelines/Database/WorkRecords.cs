@@ -11,7 +11,7 @@ namespace Ternary.Gears.Pipelines;
 //   [DbTable("gears_work_run")]   public class GearsWorkRun : WorkRunRecord, IGearsWorkRecord { }
 //   [DbTable("gears_work_item")]  public class GearsWorkItem : WorkItemRecord, IGearsWorkRecord { }
 //   [DbTable("gears_work_state")] public class GearsWorkState : WorkStateRecord, IGearsWorkRecord { }
-//   (and gears_work_lineage, gears_work_count and gears_work_host likewise)
+//   (and gears_work_lineage, gears_work_count, gears_work_host and gears_work_profile likewise)
 //
 // Records refer to each other by Guid, never by navigation, so the tables work on every provider.
 
@@ -161,6 +161,35 @@ public abstract class WorkCountRecord : RecordBase
 
     [MaxLength(300)]
     [DbIndex(GroupId = 1, Unique = true)]
+    public string Owner { get; set; } = string.Empty;
+
+    public int Count { get; set; }
+}
+
+/// <summary>
+/// One worker's count of a profile measure at a node in a run (Analyze's, decision 40): a value,
+/// a format, a misfit, or an extreme (Min, Max and the lengths keep the furthest key). Each worker
+/// keeps its own rows, as with <see cref="WorkCountRecord"/>; a run's profile is their sum.
+/// </summary>
+public abstract class WorkProfileRecord : RecordBase
+{
+    [DbIndex(GroupId = 1)]
+    public Guid RunId { get; set; }
+
+    [MaxLength(200)]
+    [DbIndex(GroupId = 1)]
+    public string NodeId { get; set; } = string.Empty;
+
+    [MaxLength(200)]
+    public string Property { get; set; } = string.Empty;
+
+    public ProfileKind Kind { get; set; }
+
+    /// <summary>The value, format or reason (cut to <see cref="ValueProfiler.KeyLength"/>); empty for plain counts.</summary>
+    [MaxLength(100)]
+    public string Key { get; set; } = string.Empty;
+
+    [MaxLength(300)]
     public string Owner { get; set; } = string.Empty;
 
     public int Count { get; set; }

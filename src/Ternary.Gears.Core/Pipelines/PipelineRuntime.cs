@@ -221,6 +221,13 @@ public abstract class ItemScope
     internal SourceRef? HandedOffTo { get; private set; }
     internal IReadOnlyList<ImportRecord> Imports => _imports;
 
+    private readonly List<(string Property, ProfileKind Kind, string Key)> _profile = [];
+
+    /// <summary>Adds a measure of the item to its run's profile at this node (Analyze's, decision 38).</summary>
+    public void AddToProfile(string property, ProfileKind kind, string key = "") => _profile.Add((property, kind, key));
+
+    internal IReadOnlyList<(string Property, ProfileKind Kind, string Key)> Profiled => _profile;
+
     internal sealed record ImportRecord(SourceRef Target, bool Created, string? Before);
 }
 
@@ -693,7 +700,8 @@ public sealed class PipelineWorker
         }
 
         var counts = state.Fields.Select(f => new FieldTally(item.RunId, item.NodeId, f.Key, f.Value.Status, 1)).ToList();
-        return new Finished(new WorkCompletion(Owner, item, next, states) { Lineage = lineage, Counts = counts });
+        var profile = scope.Profiled.Select(p => new ProfileTally(item.RunId, item.NodeId, p.Property, p.Kind, p.Key, 1)).ToList();
+        return new Finished(new WorkCompletion(Owner, item, next, states) { Lineage = lineage, Counts = counts, Profile = profile });
     }
 
     private static WorkItem Child(WorkItem parent, string nodeId, int depth, SourceRef? source, DateTime now) => new()

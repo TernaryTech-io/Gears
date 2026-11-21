@@ -178,4 +178,20 @@ public abstract class WorkStoreTests<THost>(THost host) : IClassFixture<THost> w
         Assert.NotNull((await store.GetRunAsync(run.Id))!.StatesDeleted);
         Assert.Empty(await store.DeleteStatesAsync(pipeline.Name, clock.GetUtcNow().UtcDateTime, clock.GetUtcNow().UtcDateTime));
     }
+    [Fact]
+    public async Task A_runs_profile_adds_up_its_batches_and_keeps_the_extremes()
+    {
+        var pipeline = Chain(("profile", "test-profile"));
+        var (runtime, _, _) = Runtime(pipeline);
+        var run = await runtime.StartAsync(pipeline.Name, [.. new[] { ("ada", 3), ("bea", 9), ("ada", 1), ("cy", 4), ("ada", 12) }
+            .Select(l => Seed(new() { Name = l.Item1, Pages = l.Item2 }))]);
+        // Two at a time, so the profile rows are added to and their extremes moved.
+        await Drain(runtime.Worker(new WorkerSettings { BatchSize = 2 }));
+
+        var profile = await runtime.Store.GetProfileAsync(run.Id, "profile");
+        Assert.Equal(5, profile.Single(p => p.Property == "name" && p.Kind == ProfileKind.Seen).Count);
+        Assert.Equal(3, profile.Single(p => p.Property == "name" && p.Kind == ProfileKind.Value && p.Key == "ada").Count);
+        Assert.Equal(("1", "12"), (profile.Single(p => p.Kind == ProfileKind.Min).Key, profile.Single(p => p.Kind == ProfileKind.Max).Key));
+        Assert.Empty(await runtime.Store.GetProfileAsync(run.Id, "elsewhere"));
+    }
 }

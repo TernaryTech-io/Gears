@@ -39,6 +39,10 @@ public class GearsWorkCount : WorkCountRecord, IGearsWorkRecord;
 [DbTable("gears_work_host")]
 public class GearsWorkHost : WorkHostRecord, IGearsWorkRecord;
 
+/// <summary>A worker's count of a profile measure (Analyze's).</summary>
+[DbTable("gears_work_profile")]
+public class GearsWorkProfile : WorkProfileRecord, IGearsWorkRecord;
+
 /// <summary>Registers the work queue on the project database.</summary>
 public static class GearsWork
 {
@@ -55,7 +59,7 @@ public static class GearsWork
         settings.MaxBatchSize = Math.Max(settings.MaxBatchSize, 1000);
         settings.ExecutionTimeout = Math.Max(settings.ExecutionTimeout, 300);
         services.UseGearsProviderDataSource(typeof(IGearsWorkRecord), settings);
-        return services.AddPipelineStore<GearsWorkRun, GearsWorkItem, GearsWorkState, GearsWorkLineage, GearsWorkCount, GearsWorkHost>(
+        return services.AddPipelineStore<GearsWorkRun, GearsWorkItem, GearsWorkState, GearsWorkLineage, GearsWorkCount, GearsWorkHost, GearsWorkProfile>(
             typeof(IGearsWorkRecord), DataSourceProvider.GearsProvider);
     }
 }

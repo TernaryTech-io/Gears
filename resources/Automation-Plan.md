@@ -1851,7 +1851,64 @@ node rerun, and the run's history shows each person's part.
      - **Record changed workflows:** a rollback's deletes and restores don't start them.
      - **Items without a source record:** for them, a rerun of Import set to Create makes the
        record again. Find by Key or Lineage avoids that.
-4. **Analyze's profile:** per source model, the values that need attention.
+4. **Analyze's profile:** per source model, the values that need attention (decisions 38–40).
+
+   *Built 2026-11-21, awaiting review:*
+   - **What's measured** (`ValueProfiler`, Core), per property:
+     - how many items had it, and how many were missing (null) or empty;
+     - its values, most common first: up to 100 distinct ones each, and past that counted as
+       "more", so a column of ids doesn't make a row per value;
+     - its formats: digits as 9, a run of capitals as A and of small letters as a (2026-01-31 is
+       9999-99-99), up to 30;
+     - its range (numbers, numbers in text, and dates), and its shortest and longest text;
+     - **against a target** (decision 39), the values that won't fit it, by why: longer than its
+       max length, not a whole number, a number, a date (and so on), missing or empty but
+       required, or not in the target at all.
+   - **What needs attention:** values that won't fit; some empty or missing; mixed formats (the
+     most common under 90%). Those properties are listed first.
+   - **The Analyze node** (Core, Extract):
+     - **Settings:** Target (a model or shape; empty profiles the values only) and From (a value
+       holding them, such as a web hook's body).
+     - **What it does:** it profiles each item and sends it on unchanged.
+     - **How counts are kept:** workers add the counts to the run's profile as they save items,
+       as with field results.
+   - **Where a run's profile is kept** (decision 40): `gears_work_profile` in the environment's
+     database, a row per worker, node, property and measure. Counts are added; Min, Max and the
+     lengths keep the furthest seen. The template's `GearsWork.cs` declares it.
+   - **A model's profile** (decision 38): the server reads a Project Database model's table (the
+     first 50,000 rows), against a model or shape when one is chosen.
+   - **Server:**
+     - `GET …/runs/{runId}/profile?node=`: each Analyze node's profile, with its target;
+     - `GET /environments/{kind}/profile?model=&target=`: a model's.
+   - **The Studio:**
+     - **An Analyze node's window, with a run shown:** Profile and Items tabs.
+       - Profile lists each property: how full, how many distinct, the most common value, its
+         format, range and length, and how many won't fit.
+       - Open one for its values, formats and reasons.
+     - **Queries:** Profile beside Run, for a Project Database model, in a wide window: a table of
+       the same, with "Compare with" (any model or shape) and Profile again.
+   - **Tests:**
+     - `ProfilingTests` (Pipelines): formats; why values won't fit; values past the limit;
+       Analyze over four items against a shape.
+     - `WorkStoreTests` (SQLite and SQL Server): a profile over several batches, adding up and
+       keeping the extremes.
+     - `ProfileTests` (Server, Integration, a real Worker): three rows through Analyze against
+       Order. The bad row's run profile says why each value won't fit. The saved rows'
+       model, profiled with and without Order, and unknown models refused.
+   - **Browser check** (a real Worker):
+     - the bad row's run: the Analyze node's profile shows three properties that won't fit;
+       Total opens to "not a whole number"; Items lists its item;
+     - Queries: Row's profile read 3 rows, and compared with Order marks all three properties;
+     - dark theme, and no page errors.
+   - **Fixed along the way:**
+     - The table didn't fit the node window's Output pane, so the window shows a stacked list
+       instead.
+     - A date without a time showed with its midnight.
+   - **Not done:**
+     - A rerun through Analyze counts its items again: the profile isn't taken back as field
+       results are.
+     - A model's profile covers Project Database models, not Database Data Sources' (read them
+       live in Queries).
 5. **Triggers.**
    - **Schedule**, for pipelines and workflows, fired by the server (decision 36).
    - **Page action:** D11c's "run a workflow on the selected rows".
@@ -2495,6 +2552,17 @@ Decided 2026-11-20 for A5 (the user):
     - **Created records:** deleted.
     - **Updated records:** get their earlier values back. Import keeps a record's values from
       before it changed them, with its lineage.
+
+Decided 2026-11-21 for A5 step 4 (the user):
+38. **Analyze profiles in two places.**
+    - **A node, per run:** an Analyze node in a pipeline profiles each item as it passes, and the
+      workers add to the run's running counts, as with field results.
+    - **The Studio, on a model:** a Profile button on a Project Database model has the server
+      read its table and profile it on demand.
+39. **Analyze compares with a target.** An optional target model or shape: per property, it
+    counts the values that won't fit (too long, the wrong type, missing where required).
+40. **A run's profile is kept in the environment's database,** in a work table of its own
+    (`gears_work_profile`) beside the counts. The server reads it as it reads runs.
 
 ## Open questions
 

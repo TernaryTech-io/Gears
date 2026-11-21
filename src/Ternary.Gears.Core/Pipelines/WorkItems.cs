@@ -152,6 +152,39 @@ public sealed record FieldCount(string NodeId, string Field, FieldStatus Status,
 /// <summary>Field results a worker counted for a run, to add to its totals.</summary>
 public sealed record FieldTally(Guid RunId, string NodeId, string Field, FieldStatus Status, int Count);
 
+/// <summary>What a profile counts of a property (decision 38): Analyze's measures.</summary>
+public enum ProfileKind
+{
+    /// <summary>Items that had the property, or should have (the target's).</summary>
+    Seen,
+    /// <summary>Missing or null.</summary>
+    Null,
+    /// <summary>Text that's empty or only spaces.</summary>
+    Empty,
+    /// <summary>A value (its text, cut short), counted while there are few enough to list.</summary>
+    Value,
+    /// <summary>Values beyond those listed: there are too many distinct ones to count each.</summary>
+    Other,
+    /// <summary>Text's format: digits as 9, letters as A or a (a run of them as one), the rest as it is.</summary>
+    Format,
+    /// <summary>The smallest number or date seen.</summary>
+    Min,
+    /// <summary>The largest number or date seen.</summary>
+    Max,
+    /// <summary>The shortest text.</summary>
+    MinLength,
+    /// <summary>The longest text.</summary>
+    MaxLength,
+    /// <summary>Values that won't fit the target, by why (decision 39).</summary>
+    Misfit
+}
+
+/// <summary>
+/// A count of a profile measure for a run's node (or, for Min and Max and the lengths, the
+/// extreme seen, with how many items it covers): added up across workers like field results.
+/// </summary>
+public sealed record ProfileTally(Guid RunId, string NodeId, string Property, ProfileKind Kind, string Key, int Count);
+
 /// <summary>A worker as it reports itself: where it runs and when it was last seen. The Workers page.</summary>
 public sealed class WorkerHost
 {

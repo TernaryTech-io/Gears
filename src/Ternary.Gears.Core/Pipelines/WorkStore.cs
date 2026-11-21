@@ -110,6 +110,12 @@ public interface IWorkStore
 
     Task<IReadOnlyList<LineageEntry>> GetRunLineageAsync(Guid runId, CancellationToken cancellation = default);
 
+    /// <summary>
+    /// A run's profile (Analyze's counts, decision 40): a node's, or every Analyze node's. The
+    /// workers' counts are added up; for Min and Max and the lengths, the extremes are taken.
+    /// </summary>
+    Task<IReadOnlyList<ProfileTally>> GetProfileAsync(Guid runId, string? nodeId, CancellationToken cancellation = default);
+
     /// <summary>The items made from these (whose parent is one of them).</summary>
     Task<IReadOnlyList<WorkItem>> GetChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellation = default);
 
@@ -153,6 +159,9 @@ public sealed record WorkCompletion(string Owner, WorkItem Item, IReadOnlyCollec
 
     /// <summary>The item's field results, counted for its run's totals.</summary>
     public IReadOnlyCollection<FieldTally> Counts { get; init; } = [];
+
+    /// <summary>What Analyze counted of the item, for its run's profile.</summary>
+    public IReadOnlyCollection<ProfileTally> Profile { get; init; } = [];
 }
 
 public static class WorkStoreExtensions
@@ -285,6 +294,7 @@ public sealed class InMemoryWorkStore : IWorkStore
     private readonly List<LineageEntry> _lineage = [];
     private readonly Dictionary<(Guid Run, string Node, string Field, FieldStatus Status), int> _fields = [];
     private readonly Dictionary<string, WorkerHost> _hosts = [];
+    private readonly List<ProfileTally> _profile = [];
     private readonly Dictionary<Guid, (string Owner, DateTime Until)> _locks = [];
 
     public Task<bool> TryLockRunAsync(Guid runId, string owner, DateTime now, DateTime until, CancellationToken cancellation = default)
@@ -414,6 +424,7 @@ public sealed class InMemoryWorkStore : IWorkStore
                     continue;
                 _items[current.Id] = Copy(completion.Item);
                 Add(completion.NewItems, completion.States, completion.Lineage);
+                _profile.AddRange(completion.Profile);
                 saved.Add(current.Id);
                 foreach (var count in completion.Counts)
                 {
@@ -552,6 +563,12 @@ public sealed class InMemoryWorkStore : IWorkStore
     {
         lock (_lock)
             return Task.FromResult<IReadOnlyList<LineageEntry>>([.. _lineage.Where(l => l.RunId == runId).Select(Copy)]);
+    }
+
+    public Task<IReadOnlyList<ProfileTally>> GetProfileAsync(Guid runId, string? nodeId, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+            return Task.FromResult(ValueProfiler.Merge(_profile.Where(p => p.RunId == runId && (nodeId is null || p.NodeId == nodeId))));
     }
 
     public Task<IReadOnlyList<WorkItem>> GetChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellation = default)

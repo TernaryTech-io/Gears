@@ -34,6 +34,9 @@ public class TestWorkCount : WorkCountRecord, ITestWorkRecord;
 [DbTable("gears_work_host")]
 public class TestWorkHost : WorkHostRecord, ITestWorkRecord;
 
+[DbTable("gears_work_profile")]
+public class TestWorkProfile : WorkProfileRecord, ITestWorkRecord;
+
 public class TestWorkSqlLiteDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
     : SqlLiteDataSource<TestWorkSqlLiteDb, ITestWorkRecord>(settings, options, logger);
 
@@ -90,7 +93,7 @@ public abstract class WorkStoreHost : IAsyncLifetime
             DataSourceProvider.MsSql => services.UseMsSqlDataSource(typeof(ITestWorkRecord), settings),
             _ => throw new NotSupportedException()
         };
-        services.AddPipelineStore<TestWorkRun, TestWorkItem, TestWorkState, TestWorkLineage, TestWorkCount, TestWorkHost>(typeof(ITestWorkRecord), Provider);
+        services.AddPipelineStore<TestWorkRun, TestWorkItem, TestWorkState, TestWorkLineage, TestWorkCount, TestWorkHost, TestWorkProfile>(typeof(ITestWorkRecord), Provider);
         _services = services.BuildServiceProvider();
         _services.GetRequiredService<WorkTables>().EnsureCreated();
         return ValueTask.CompletedTask;

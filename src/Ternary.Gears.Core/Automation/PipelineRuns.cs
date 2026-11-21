@@ -47,6 +47,12 @@ public sealed record RunEvent(string Action, string? NodeId, int Count, string? 
 /// <summary>An environment's history of what people did to its runs, newest first: the History section's Automation list.</summary>
 public sealed record EnvironmentRunEvent(Guid RunId, string Pipeline, string Action, string? NodeId, int Count, string? Details, string By, DateTime At);
 
+/// <summary>An Analyze node's profile in a run (decision 38): how many items it profiled, against which target.</summary>
+public sealed record RunNodeProfile(string NodeId, string? Target, int Items, IReadOnlyList<PropertyProfile> Properties);
+
+/// <summary>A model's profile, read from its table on demand (decision 38): its first rows, up to a limit.</summary>
+public sealed record ModelProfile(string Model, string? Target, int Rows, bool Partial, IReadOnlyList<PropertyProfile> Properties);
+
 /// <summary>A rerun or a rollback at a node: the items chosen there, or every finished one.</summary>
 public sealed record ReplayRequest(string Node, IReadOnlyList<Guid>? Items);
 
@@ -411,6 +417,100 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
         {
             throw new GearsException(GearsError.Conflict, e.Message);
         }
+    }
+
+    /// <summary>The most rows a model's profile reads.</summary>
+    public const int MaxProfiled = 50_000;
+
+    /// <summary>A run's profiles: each Analyze node's (or one node's), per property, against its target.</summary>
+    /// <exception cref="GearsException">There's no such run.</exception>
+    public async Task<IReadOnlyList<RunNodeProfile>> ProfileAsync(GearsProject project, EnvironmentSlug environment, Guid runId, string? nodeId,
+        CancellationToken token = default)
+    {
+        var store = await StoreAsync(project, environment, token);
+        var run = await RunAsync(store, runId, token);
+        IReadOnlyList<ProfileTally> tallies;
+        try
+        {
+            tallies = await store.GetProfileAsync(runId, string.IsNullOrWhiteSpace(nodeId) ? null : nodeId, token);
+        }
+        catch (Exception e) when (NoWorkTables(e))
+        {
+            // Work tables an older Worker made, before profiles had a table.
+            tallies = [];
+        }
+        PipelineDefinition? pipeline = null;
+        try
+        {
+            pipeline = (await pipelines.DefinitionsAsync(project, environment, token)).Item2
+                .FirstOrDefault(p => string.Equals(p.Name, run.Pipeline, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (GearsException) { }
+        return [.. tallies.GroupBy(t => t.NodeId).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g =>
+        {
+            var properties = ProfileReport.Properties(g);
+            var target = pipeline?.Node(g.Key)?.Settings?["target"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var t) && t.Length > 0 ? t : null;
+            return new RunNodeProfile(g.Key, target, properties.Count == 0 ? 0 : properties.Max(p => p.Seen), properties);
+        })];
+    }
+
+    /// <summary>
+    /// Profiles a Project Database model's table (decision 38): its first <see cref="MaxProfiled"/>
+    /// rows, per property, against a target model or shape when one is named (decision 39).
+    /// </summary>
+    /// <exception cref="GearsException">There's no such model, or target, in the environment's build.</exception>
+    public async Task<ModelProfile> ProfileModelAsync(GearsProject project, EnvironmentSlug environment, string modelName, string? targetName,
+        CancellationToken token = default)
+    {
+        var opened = await OpenAsync(project, environment, token);
+        var model = opened.Records.Find(modelName) is { IsShape: false } found ? found
+            : throw new GearsException(GearsError.NotFound, $"There's no Project Database model {modelName} in {environments.Info(project, environment).Name}'s build.");
+        ProfileTarget? target = null;
+        if (!string.IsNullOrWhiteSpace(targetName))
+        {
+            // A model, or a shape: a class of the Models library that isn't stored.
+            var type = opened.Records.Find(targetName)?.Type ?? opened.Models.Assembly.GetTypes().FirstOrDefault(t =>
+                t is { IsClass: true, IsAbstract: false, IsPublic: true } && t.Name.Equals(targetName, StringComparison.OrdinalIgnoreCase)
+                && !typeof(IRecord).IsAssignableFrom(t) && t.GetConstructor(Type.EmptyTypes) is not null)
+                ?? throw new GearsException(GearsError.NotFound, $"There's no model or shape {targetName} in {environments.Info(project, environment).Name}'s build.");
+            target = new GearsModels(opened.Services, [], [type]).Find(type.Name)!.ProfileTarget();
+        }
+        var limits = new ProfileLimits();
+        var tallies = new Dictionary<(string, ProfileKind, string), int>();
+        var extremes = new List<ProfileTally>();
+        var rows = 0;
+        var partial = false;
+        await Task.Run(() =>
+        {
+            foreach (var record in opened.Records.Query(model))
+            {
+                token.ThrowIfCancellationRequested();
+                if (rows == MaxProfiled)
+                {
+                    partial = true;
+                    break;
+                }
+                rows++;
+                var values = GearsModels.ToJson(model, record);
+                values.Remove(nameof(IRecord.Id));
+                foreach (var (property, kind, key) in ValueProfiler.Profile(values, target, limits))
+                {
+                    if (ValueProfiler.IsExtreme(kind))
+                        extremes.Add(new ProfileTally(Guid.Empty, model.Name, property, kind, key, 1));
+                    else
+                        tallies[(property, kind, key)] = tallies.GetValueOrDefault((property, kind, key)) + 1;
+                }
+                // Extremes kept as they go, so they don't pile up.
+                if (extremes.Count > 10_000)
+                {
+                    var merged = ValueProfiler.Merge(extremes);
+                    extremes.Clear();
+                    extremes.AddRange(merged);
+                }
+            }
+        }, token);
+        var all = tallies.Select(t => new ProfileTally(Guid.Empty, model.Name, t.Key.Item1, t.Key.Item2, t.Key.Item3, t.Value)).Concat(extremes);
+        return new ModelProfile(model.Name, target?.Name, rows, partial, ProfileReport.Properties(all));
     }
 
     private static string NameOf(GearsUser user) => string.IsNullOrWhiteSpace(user.Name) ? user.Email : user.Name;

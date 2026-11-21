@@ -23,13 +23,14 @@ namespace Ternary.Gears.Pipelines;
 /// document providers come later.
 /// </para>
 /// </remarks>
-public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THost>(IDataSourceProvider provider) : IWorkStore
+public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THost, TProfile>(IDataSourceProvider provider) : IWorkStore
     where TRun : WorkRunRecord, new()
     where TItem : WorkItemRecord, new()
     where TState : WorkStateRecord, new()
     where TLineage : WorkLineageRecord, new()
     where TCount : WorkCountRecord, new()
     where THost : WorkHostRecord, new()
+    where TProfile : WorkProfileRecord, new()
 {
     // Large id lists go in slices, so no provider meets its parameter limit.
     private const int Slice = 500;
@@ -265,9 +266,50 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
         }
 
         await AddCountsAsync(db, owner, counts, cancellation);
+        await AddProfileAsync(db, owner, completions.Where(c => saved.Contains(c.Item.Id)).SelectMany(c => c.Profile), cancellation);
         await db.SaveChangesAsync(cancellation);
         await transaction.CommitAsync(cancellation);
         return saved;
+    }
+
+    // This owner's own profile rows for the runs and nodes in the batch, read once and changed in
+    // memory: no other writer uses them. Counts are added; an extreme's row keeps the furthest key.
+    private static async Task AddProfileAsync(DbContext db, string owner, IEnumerable<ProfileTally> tallies, CancellationToken cancellation)
+    {
+        var merged = ValueProfiler.Merge(tallies);
+        if (merged.Count == 0)
+            return;
+        foreach (var group in merged.GroupBy(t => (t.RunId, t.NodeId)))
+        {
+            var (runId, nodeId) = group.Key;
+            var rows = await db.Set<TProfile>().Where(r => r.RunId == runId && r.NodeId == nodeId && r.Owner == owner).ToListAsync(cancellation);
+            foreach (var t in group)
+            {
+                var extreme = ValueProfiler.IsExtreme(t.Kind);
+                var row = rows.FirstOrDefault(r => r.Property == t.Property && r.Kind == t.Kind && (extreme || r.Key == t.Key));
+                if (row is null)
+                {
+                    row = new TProfile { RunId = runId, NodeId = nodeId, Property = Cut(t.Property, 200), Kind = t.Kind, Key = Cut(t.Key, ValueProfiler.KeyLength), Owner = owner, Count = t.Count };
+                    rows.Add(row);
+                    db.Add(row);
+                    continue;
+                }
+                row.Count += t.Count;
+                if (extreme && ValueProfiler.Beyond(t.Kind, t.Key, row.Key))
+                    row.Key = Cut(t.Key, ValueProfiler.KeyLength);
+            }
+        }
+    }
+
+    private static string Cut(string text, int length) => text.Length > length ? text[..length] : text;
+
+    public async Task<IReadOnlyList<ProfileTally>> GetProfileAsync(Guid runId, string? nodeId, CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        var query = db.Set<TProfile>().AsNoTracking().Where(r => r.RunId == runId);
+        if (nodeId is not null)
+            query = query.Where(r => r.NodeId == nodeId);
+        return ValueProfiler.Merge((await query.ToListAsync(cancellation)).Select(r => new ProfileTally(r.RunId, r.NodeId, r.Property, r.Kind, r.Key, r.Count)));
     }
 
     // This owner's own count rows: no other writer uses them, so add to them or make them.
@@ -692,7 +734,7 @@ public static class WorkStoreRegistration
     /// already registered, by <c>UsePgSqlDataSource</c> or another), and
     /// <see cref="WorkTables"/> to make their tables.
     /// </summary>
-    public static IServiceCollection AddPipelineStore<TRun, TItem, TState, TLineage, TCount, THost>(this IServiceCollection services,
+    public static IServiceCollection AddPipelineStore<TRun, TItem, TState, TLineage, TCount, THost, TProfile>(this IServiceCollection services,
         Type recordInterface, DataSourceProvider provider)
         where TRun : WorkRunRecord, new()
         where TItem : WorkItemRecord, new()
@@ -700,9 +742,10 @@ public static class WorkStoreRegistration
         where TLineage : WorkLineageRecord, new()
         where TCount : WorkCountRecord, new()
         where THost : WorkHostRecord, new()
+        where TProfile : WorkProfileRecord, new()
     {
         var config = ITernaryData.GetDynamicConfiguraton(recordInterface, provider);
-        services.AddSingleton<IWorkStore>(sp => new DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THost>(
+        services.AddSingleton<IWorkStore>(sp => new DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THost, TProfile>(
             (IDataSourceProvider)sp.GetRequiredService(config.ServiceType)));
         if (config.BuilderType is { } builderType)
             services.AddTransient(sp => new WorkTables((IDataSourceBuilder)sp.GetRequiredService(builderType),

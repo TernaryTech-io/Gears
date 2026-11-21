@@ -184,6 +184,14 @@ internal static partial class WorkerEndpoints
             HttpContext context, CancellationToken token) =>
             Results.Ok(await runs.RollBackAsync(Access(projects, context, id, ProjectRole.Builder).Project, HostingEndpoints.Kind(kind), RunId(runId), request,
                 context.CurrentUser(), token)));
+        // Analyze's profiles (decision 38): a run's, by node; and a model's table, read on demand.
+        runs.MapGet("/{runId}/profile", async (string id, string kind, string runId, string? node, ProjectService projects, PipelineRuns runs,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await runs.ProfileAsync(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), RunId(runId), node, token)));
+        api.MapGet("/projects/{id}/environments/{kind}/profile", async (string id, string kind, string model, string? target, ProjectService projects,
+            PipelineRuns runs, HttpContext context, CancellationToken token) =>
+            Results.Ok(await runs.ProfileModelAsync(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), model, target, token)))
+            .RequireAuthorization();
         // What people did to an environment's runs: the History section's Automation list.
         api.MapGet("/projects/{id}/environments/{kind}/run-history", (string id, string kind, int? take, ProjectService projects, PipelineRuns runs,
             HttpContext context) =>
