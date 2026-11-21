@@ -137,6 +137,10 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     {
         folder ??= Root(project);
         List<string> changed = [];
+        // A Worker in the code from before the engine moved into Ternary.Gears.Core: its project
+        // and the package versions both name Core, or the build fails (NU1010).
+        if (WorkerProject.MoveOffRuntime(folder, project.RootNamespace))
+            changed.Add("Moved the Worker off Ternary.Gears.Runtime onto Ternary.Gears.Core.");
         var config = Path.Combine(folder, "nuget.config");
         if (File.Exists(config))
         {

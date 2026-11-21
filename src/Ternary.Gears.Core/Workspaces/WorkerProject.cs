@@ -72,7 +72,7 @@ public static partial class WorkerProject
     /// A Worker from before the engine moved into Ternary.Gears.Core references its old package
     /// (Ternary.Gears.Runtime): it references Core's now, in its project and the package versions.
     /// </summary>
-    private static bool MoveOffRuntime(string root, string rootNamespace)
+    internal static bool MoveOffRuntime(string root, string rootNamespace)
     {
         var changed = false;
         foreach (var file in new[] { Path.Combine(Folder(root, rootNamespace), $"{rootNamespace}.Worker.csproj"), Path.Combine(root, "Directory.Packages.props") })
