@@ -515,6 +515,8 @@ export interface PipelineConnection { from: string; output: string; to: string }
 /** A pipeline as it's saved in .gears/pipelines/{name}.json. */
 export interface PipelineDefinition {
   name: string; description?: string | null; stages: PipelineStage[]; nodes: PipelineNode[]; connections: PipelineConnection[]
+  /** Days a run's states are kept once it's over; kept for good when empty. */
+  keepStatesDays?: number | null
   /** Groups drawn around nodes, only for looks. */
   groups?: CanvasGroup[] | null
 }
@@ -554,12 +556,14 @@ export interface WorkflowStepTrace {
 export interface PipelineRunSummary {
   runId: string; pipeline: string; status: 'Running' | 'Completed' | 'Cancelled'; started: string; startedBy: string | null; commit: string | null
 }
-export type WorkItemStatus = 'Queued' | 'Running' | 'Done' | 'Failed' | 'Skipped' | 'Review' | 'Cancelled' | 'Delayed'
+export type WorkItemStatus = 'Queued' | 'Running' | 'Done' | 'Failed' | 'Skipped' | 'Review' | 'Cancelled' | 'Delayed' | 'Replaced' | 'RolledBack'
 /** A run's counts: items by node and status, by node and output (the canvas), and field results. */
 export interface PipelineRunDetail extends PipelineRunSummary {
   nodes: { nodeId: string; status: WorkItemStatus; count: number }[]
   outputs: { nodeId: string; output: string; count: number }[]
   fields: { nodeId: string; field: string; status: string; count: number }[]
+  /** When its states were deleted, after the time its pipeline keeps them: it can't be rerun or rolled back. */
+  statesDeleted: string | null
 }
 /** An item at a node: how it went, the state it arrived with (input) and left with (result). */
 export interface PipelineRunItem {
@@ -581,6 +585,10 @@ export interface HeldRequest {
 }
 /** Who did what to a run. */
 export interface RunEventInfo { action: string; nodeId: string | null; count: number; details: string | null; by: string; at: string }
+/** Who did what to one of an environment's runs: the History section's Automation list. */
+export interface EnvironmentRunEventInfo extends RunEventInfo { runId: string; pipeline: string }
+/** What a rerun or a rollback did (A5 step 3). */
+export interface ReplayResult { items: number; after: number; skipped: number; deleted: number; restored: number; left: string[] | null }
 
 export interface WorkflowRunInfo {
   id: string; workflow: string; environment: string; trigger: string; status: 'Running' | 'Completed' | 'Failed'; startedBy: string | null
@@ -1265,6 +1273,14 @@ export const api = {
     request<{ decided: number; skipped: number }>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/held`, decision),
   runHistory: (id: string, kind: EnvironmentSlug, runId: string) =>
     request<RunEventInfo[]>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/history`),
+  environmentRunHistory: (id: string, kind: EnvironmentSlug) =>
+    request<EnvironmentRunEventInfo[]>('GET', `/projects/${id}/environments/${kind}/run-history`),
+  /** Runs a node's items again (those chosen, or every finished one), with everything after them. */
+  rerunItems: (id: string, kind: EnvironmentSlug, runId: string, node: string, items?: string[]) =>
+    request<ReplayResult>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/rerun`, { node, items }),
+  /** Rolls a node's items back to before it, with everything after them and what their imports wrote. */
+  rollBackItems: (id: string, kind: EnvironmentSlug, runId: string, node: string, items?: string[]) =>
+    request<ReplayResult>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/rollback`, { node, items }),
   cancelPipelineRun: (id: string, kind: EnvironmentSlug, runId: string) =>
     request<{ cancelled: number }>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/cancel`),
 

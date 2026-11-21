@@ -14,6 +14,9 @@ public sealed class WorkRun
 
     public DateTime Started { get; set; }
     public RunStatus Status { get; set; } = RunStatus.Running;
+
+    /// <summary>When its items' states were deleted, after the time its pipeline keeps them (UTC).</summary>
+    public DateTime? StatesDeleted { get; set; }
 }
 
 public enum RunStatus { Running, Completed, Cancelled }
@@ -85,7 +88,11 @@ public enum WorkStatus
     Review,
     Cancelled,
     /// <summary>Waiting until its node has nothing else queued, then queued again.</summary>
-    Delayed
+    Delayed,
+    /// <summary>Run again: a new item took its place at its node, or it came after one that did.</summary>
+    Replaced,
+    /// <summary>Rolled back: its node (or one before it) was undone, with what its imports wrote.</summary>
+    RolledBack
 }
 
 /// <summary>How one record led to another.</summary>
@@ -122,6 +129,12 @@ public sealed class LineageEntry
     public string? TargetType { get; set; }
     public string? TargetId { get; set; }
     public DateTime Created { get; set; }
+
+    /// <summary>An import: whether it created the target record (rather than changing it).</summary>
+    public bool TargetCreated { get; set; }
+
+    /// <summary>An import that changed the target: its values before, as JSON, so a rollback can restore them (decision 37).</summary>
+    public string? Before { get; set; }
 }
 
 /// <summary>How many of a run's items at a node have a status.</summary>

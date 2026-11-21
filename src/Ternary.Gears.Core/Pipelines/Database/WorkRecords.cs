@@ -38,6 +38,8 @@ public abstract class WorkRunRecord : RecordBase
     public string? LockOwner { get; set; }
 
     public DateTime? LockUntil { get; set; }
+
+    public DateTime? StatesDeleted { get; set; }
 }
 
 /// <summary>A work item's columns (<see cref="WorkItem"/>).</summary>
@@ -133,6 +135,8 @@ public abstract class WorkLineageRecord : RecordBase
     public string? TargetId { get; set; }
 
     public DateTime Created { get; set; }
+    public bool TargetCreated { get; set; }
+    public string? Before { get; set; }
 }
 
 /// <summary>

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 // The History section: the build runs (saves, database updates, promotions, app starts) in the
 // side panel, newest first, and the selected run's log filling the work area. "Commits" shows
-// the repository's history instead.
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+// the repository's history instead, and "Automation" what people did to the environment's
+// pipeline runs (started, cancelled, decided, reran, rolled back).
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, errorText, formatDate, type BuildRun, type Commit } from '../api'
+import { api, errorText, formatDate, type BuildRun, type Commit, type EnvironmentRunEventInfo } from '../api'
+import { environmentName, session } from '../session'
 import BuildLog from './BuildLog.vue'
 
 const props = defineProps<{ projectId: string }>()
@@ -26,6 +28,26 @@ const shown = computed(() => {
   const term = search.value.trim().toLowerCase()
   return term ? runs.value.filter(r => r.title.toLowerCase().includes(term) || r.commit?.startsWith(term)) : runs.value
 })
+
+// ---- Automation: what people did to the environment's pipeline runs ----
+const automation = ref<EnvironmentRunEventInfo[]>([])
+const automationError = ref('')
+async function loadAutomation() {
+  try {
+    automation.value = await api.environmentRunHistory(props.projectId, session.environment)
+    automationError.value = ''
+  } catch (e) {
+    automationError.value = errorText(e, 'What was done to the runs could not be read.')
+  }
+}
+watch([() => session.environment, () => selected.value === 'automation'], ([, shown]) => { if (shown) loadAutomation() }, { immediate: true })
+/** What an event says: "rolled back 2 items at map", "started it". */
+function eventText(e: EnvironmentRunEventInfo) {
+  const action = e.action.toLowerCase()
+  if (e.action === 'Started') return `started a run of ${e.pipeline}`
+  if (e.action === 'Cancelled') return `cancelled a run of ${e.pipeline} (${e.count} ${e.count === 1 ? 'item' : 'items'} stopped)`
+  return `${action} ${e.count} ${e.count === 1 ? 'item' : 'items'}${e.nodeId ? ` at ${e.nodeId}` : ''} in ${e.pipeline}`
+}
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let unmounted = false
@@ -71,6 +93,10 @@ async function finished(run: BuildRun) {
           <span class="flex-fill">Commits</span>
           <span class="t-panel-list-trailing">{{ commits.length }}</span>
         </button>
+        <button type="button" :class="['t-panel-list-item', { active: selected === 'automation' }]" @click="select('automation')">
+          <TIcon name="route-2" class="t-panel-list-icon" />
+          <span class="flex-fill">Automation</span>
+        </button>
       </div>
       <div class="t-panel-list">
         <div class="t-panel-list-heading">Runs</div>
@@ -96,6 +122,22 @@ async function finished(run: BuildRun) {
           <code class="small flex-shrink-0">{{ c.commit.slice(0, 10) }}</code>
           <span class="text-truncate flex-fill" :title="c.subject">{{ c.subject }}</span>
           <span class="small text-secondary flex-shrink-0">{{ c.author }} · {{ formatDate(c.date) }}</span>
+        </div>
+      </div>
+    </TCard>
+
+    <TCard v-else-if="selected === 'automation'" title="Automation" :subtitle="`What people did to ${environmentName(session.environment)}'s pipeline runs, newest first.`"
+      flush class="flex-fill mb-0 d-flex flex-column" style="min-height: 0">
+      <TAlert v-if="automationError" color="error" :title="automationError" class="m-3 mb-0" />
+      <p v-else-if="!automation.length" class="card-body text-secondary mb-0">Nothing yet: runs started, decided, rerun or rolled back show here.</p>
+      <div v-else class="list-group list-group-flush overflow-auto">
+        <div v-for="(e, i) in automation" :key="i" class="list-group-item py-2">
+          <div class="d-flex align-items-center gap-3">
+            <span class="text-truncate flex-fill"><strong>{{ e.by }}</strong> {{ eventText(e) }}</span>
+            <code class="small flex-shrink-0" :title="e.runId">run {{ e.runId.slice(0, 8) }}</code>
+            <span class="small text-secondary flex-shrink-0">{{ formatDate(e.at) }}</span>
+          </div>
+          <div v-if="e.details" class="small text-secondary text-truncate" :title="e.details">{{ e.details }}</div>
         </div>
       </div>
     </TCard>

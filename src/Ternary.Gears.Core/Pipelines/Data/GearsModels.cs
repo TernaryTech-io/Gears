@@ -235,6 +235,18 @@ public sealed class GearsModels
     public IReadOnlyList<IRecord> Update(GearsModel model, IEnumerable<IRecord> records)
         => DryRun ? Pretend(model, records, insert: false) : Wrote(model, false, [.. Provider(model).Update(records)]);
 
+    /// <summary>Deletes a record of the model by its key (a rollback's); false when there was none.</summary>
+    /// <exception cref="InvalidOperationException">It's a dry run: nothing is deleted.</exception>
+    public bool Delete(GearsModel model, Key id)
+    {
+        if (DryRun)
+            throw new InvalidOperationException("A dry run deletes nothing.");
+        if (Fetch(model, id) is null)
+            return false;
+        Provider(model).Delete(model.Type, id);
+        return true;
+    }
+
     /// <summary>A record of the model by its key; null when there's none.</summary>
     public IRecord? Fetch(GearsModel model, Key id)
     {

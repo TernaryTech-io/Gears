@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // An item's way through a pipeline run (A5): its source record, each node it passed with how it
-// went and what that node changed, and where its source record went (lineage, in every run).
+// went and what that node changed, and where its source record went (lineage, in every run). From a
+// step: run it again from that node, or roll it back to before it (A5 step 3).
 import { computed, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, type EnvironmentSlug, type HeldRequest, type PipelineItemPath, type PipelineRunItem, type WorkItemStatus } from '../../api'
@@ -29,7 +30,9 @@ watch(() => props.itemId, async () => {
   }
 }, { immediate: true })
 
-const color = (s: WorkItemStatus) => s === 'Done' ? 'success' : s === 'Failed' ? 'error' : s === 'Review' ? 'warning' : s === 'Cancelled' || s === 'Skipped' ? 'neutral' : 'info'
+const color = (s: WorkItemStatus) => s === 'Done' ? 'success' : s === 'Failed' ? 'error' : s === 'Review' ? 'warning'
+  : s === 'Cancelled' || s === 'Skipped' || s === 'Replaced' || s === 'RolledBack' ? 'neutral' : 'info'
+const statusLabel = (s: WorkItemStatus) => s === 'RolledBack' ? 'Rolled back' : s
 const show = (v: unknown) => v === undefined ? '' : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)
 
 /** What a node changed in the item's values: added, changed and removed. */
@@ -89,6 +92,36 @@ async function decide(decision: HeldRequest['decision']) {
   }
 }
 const time = (iso: string | null) => iso ? new Date(iso).toLocaleString() : ''
+
+// ---- From a step: run it again from there, or roll it back to before it ----
+const FINISHED: WorkItemStatus[] = ['Done', 'Failed', 'Skipped', 'Cancelled', 'Review', 'RolledBack']
+const canRerun = (step: PipelineRunItem) => FINISHED.includes(step.status) && step.output !== 'Corrected'
+const replaying = ref(false)
+async function replay(step: PipelineRunItem, back: boolean) {
+  if (!path.value) return
+  if (back && !confirm(`Roll this item back to before ${props.nodeLabel(step.nodeId)}, with everything after it? `
+    + 'Records its imports created are deleted, and records they changed get their earlier values back.')) return
+  replaying.value = true
+  try {
+    const result = back
+      ? await api.rollBackItems(props.projectId, props.kind, path.value.runId, step.nodeId, [step.id])
+      : await api.rerunItems(props.projectId, props.kind, path.value.runId, step.nodeId, [step.id])
+    if (!result.items) toast.add({ title: back ? "It couldn't be rolled back: it isn't finished there." : "It couldn't be run again: it isn't finished there.", color: 'warning' })
+    else if (back) toast.add({
+      title: `Rolled back to before ${props.nodeLabel(step.nodeId)}.`,
+      description: [result.deleted ? `${result.deleted} ${result.deleted === 1 ? 'record' : 'records'} deleted.` : '',
+        result.restored ? `${result.restored} ${result.restored === 1 ? 'record' : 'records'} restored.` : '', ...(result.left ?? [])].filter(Boolean).join(' ') || undefined,
+      color: (result.left?.length ?? 0) > 0 ? 'warning' : 'success'
+    })
+    else toast.add({ title: `Sent to ${props.nodeLabel(step.nodeId)} again.`, description: 'The nodes after it run again.', color: 'success' })
+    emit('decided')
+    emit('back')
+  } catch (e) {
+    toast.add({ title: back ? "It couldn't be rolled back." : "It couldn't be run again.", description: errorText(e, ''), color: 'error' })
+  } finally {
+    replaying.value = false
+  }
+}
 </script>
 
 <template>
@@ -109,7 +142,7 @@ const time = (iso: string | null) => iso ? new Date(iso).toLocaleString() : ''
       <ol class="item-path">
         <li v-for="step in path.path" :key="step.id" class="item-step">
           <button type="button" class="item-step-head" :aria-expanded="expanded === step.id" @click="expanded = expanded === step.id ? null : step.id">
-            <TBadge :color="color(step.status)" variant="soft" :label="step.status" />
+            <TBadge :color="color(step.status)" variant="soft" :label="statusLabel(step.status)" />
             <span class="fw-medium text-truncate">{{ nodeLabel(step.nodeId) }}</span>
             <span v-if="step.output && step.status === 'Done'" class="small text-secondary">→ {{ step.output }}</span>
             <span v-if="step.attempt > 1" class="small text-secondary">try {{ step.attempt }}</span>
@@ -136,6 +169,11 @@ const time = (iso: string | null) => iso ? new Date(iso).toLocaleString() : ''
               <summary class="text-secondary">Its values as they {{ step.result ? 'left' : 'arrived' }} (JSON)</summary>
               <pre class="item-json">{{ JSON.stringify((step.result ?? step.input).values, null, 2) }}</pre>
             </details>
+            <div v-if="canDecide && canRerun(step)" class="d-flex flex-wrap gap-1" :aria-label="`From ${nodeLabel(step.nodeId)}`">
+              <TButton size="sm" variant="soft" color="primary" icon="player-play" label="Run again from here" :disabled="replaying" @click="replay(step, false)" />
+              <TButton v-if="step.status !== 'RolledBack'" size="sm" variant="soft" color="warning" icon="arrow-back-up" label="Roll back to before this" :disabled="replaying"
+                @click="replay(step, true)" />
+            </div>
           </div>
         </li>
       </ol>

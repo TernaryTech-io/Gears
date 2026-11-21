@@ -23,6 +23,13 @@ public sealed class PipelineDefinition
 
     public List<NodeConnection> Connections { get; set; } = [];
 
+    /// <summary>
+    /// How many days its runs' states are kept, once a run is over; kept for good when empty. The
+    /// run, its items' outcomes, counts and lineage, and its history stay: only the values each
+    /// item had at each node go, and with them rerun and rollback.
+    /// </summary>
+    public int? KeepStatesDays { get; set; }
+
     /// <summary>Groups drawn on the canvas around nodes, as labelled dividers. Only for looks: they don't change how it runs.</summary>
     public List<CanvasGroup>? Groups { get; set; }
 

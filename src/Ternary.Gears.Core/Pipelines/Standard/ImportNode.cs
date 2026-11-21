@@ -54,8 +54,10 @@ public sealed class ImportSettings
 /// <summary>
 /// Load: saves the item's values as a record of a Project Database model, creating it, or
 /// changing the one its key or its lineage finds. Every save is recorded in lineage: where the
-/// item's source record went, so a later run (Find by Lineage) updates that record. The saved record (with its Id) goes in a value, and the item
-/// points to it from then on. The write starts the environment's Record changed workflows. An
+/// item's source record went, so a later run (Find by Lineage) updates that record, and a rerun of
+/// Create updates the record this run made for it rather than making another. A change keeps the
+/// record's values before, so a rollback restores them. The saved record (with its Id) goes in a
+/// value, and the item points to it from then on. The write starts the environment's Record changed workflows. An
 /// Execute step writes nothing: a created record gets a made-up Id.
 /// </summary>
 [NodeType("Import", Key = "Import", Category = "Load", Kind = NodeKind.Core,
@@ -67,10 +69,12 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
         // Where this item's source record was saved before, for Find by Lineage.
         IReadOnlyList<SourceRef> previous = Settings.Mode != ImportMode.Create && Settings.Match == ImportMatch.Lineage
             ? await context.PreviousImportsAsync() : [];
-        return Run(context, previous);
+        // A rerun: what this run wrote for the source record before, so Create updates it rather than making it twice.
+        IReadOnlyList<LineageEntry> earlier = models.DryRun ? [] : await context.EarlierImportsInRunAsync();
+        return Run(context, previous, earlier);
     }
 
-    private NodeResult Run(NodeContext context, IReadOnlyList<SourceRef> previous)
+    private NodeResult Run(NodeContext context, IReadOnlyList<SourceRef> previous, IReadOnlyList<LineageEntry> earlier)
     {
         if (models.Find(Settings.Model ?? string.Empty) is not { } model)
             return Failure($"There's no model {Settings.Model} in this build.");
@@ -88,7 +92,12 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
         try
         {
             IRecord? existing = null;
-            if (Settings.Mode != ImportMode.Create && Settings.Match == ImportMatch.Lineage)
+            if (Settings.Mode == ImportMode.Create)
+            {
+                if (earlier.LastOrDefault(e => string.Equals(e.TargetType, model.Name, StringComparison.OrdinalIgnoreCase)) is { } wrote)
+                    existing = models.Fetch(model, new Key(wrote.TargetId!));
+            }
+            else if (Settings.Match == ImportMatch.Lineage)
             {
                 if (context.Source is null)
                 {
@@ -147,6 +156,7 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
 
             IRecord saved;
             bool created;
+            JsonObject? before = null;
             if (existing is null)
             {
                 saved = models.Insert(model, [(IRecord)models.New(model, values)])[0];
@@ -154,6 +164,8 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
             }
             else
             {
+                // Its values before, kept with the lineage so a rollback can restore them (decision 37).
+                before = GearsModels.ToJson(model, existing);
                 GearsModels.Set(model, existing, values);
                 saved = models.Update(model, [existing])[0];
                 created = false;
@@ -161,9 +173,17 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
 
             ValuePaths.Set(context.State.Values, IntoName, GearsModels.ToJson(model, saved));
             var target = new SourceRef(model.Name, saved.Id.ToString());
+            // Written earlier in this run (by a try a rerun replaced): what the run first did to it stands, for a rollback.
+            var made = created;
+            if (earlier.FirstOrDefault(e => string.Equals(e.TargetType, target.Type, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(e.TargetId, target.Id, StringComparison.OrdinalIgnoreCase)) is { } first)
+            {
+                made = first.TargetCreated;
+                before = first.Before is { } json ? JsonNode.Parse(json) as JsonObject : null;
+            }
             // Lineage: where the item's source record went (none for a dry run's made-up record).
             if (!models.DryRun)
-                context.RecordImport(target);
+                context.RecordImport(target, made, made ? null : before);
             context.HandOff(target);
             return Success(models.DryRun
                 ? $"Not saved: an Execute step writes nothing. A run {(created ? "creates" : "updates")} this {model.Name}."

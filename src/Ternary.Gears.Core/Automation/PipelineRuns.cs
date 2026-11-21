@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Ternary.Data;
 using Ternary.Gears.Pipelines;
+using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Records;
 using Ternary.Gears.Workspaces;
 
@@ -15,7 +16,7 @@ public sealed record RunSummary(Guid RunId, string Pipeline, string Status, Date
 
 /// <summary>A run's counts: its items by node and status, by node and output (the canvas), and its field results.</summary>
 public sealed record RunDetail(Guid RunId, string Pipeline, string Status, DateTime Started, string? StartedBy, string? Commit,
-    IReadOnlyList<RunNodeCount> Nodes, IReadOnlyList<OutputCount> Outputs, IReadOnlyList<RunFieldCount> Fields);
+    IReadOnlyList<RunNodeCount> Nodes, IReadOnlyList<OutputCount> Outputs, IReadOnlyList<RunFieldCount> Fields, DateTime? StatesDeleted = null);
 
 public sealed record RunNodeCount(string NodeId, string Status, int Count);
 
@@ -43,6 +44,20 @@ public sealed record HeldResult(int Decided, int Skipped);
 /// <summary>A run's history: who did what, and when.</summary>
 public sealed record RunEvent(string Action, string? NodeId, int Count, string? Details, string By, DateTime At);
 
+/// <summary>An environment's history of what people did to its runs, newest first: the History section's Automation list.</summary>
+public sealed record EnvironmentRunEvent(Guid RunId, string Pipeline, string Action, string? NodeId, int Count, string? Details, string By, DateTime At);
+
+/// <summary>A rerun or a rollback at a node: the items chosen there, or every finished one.</summary>
+public sealed record ReplayRequest(string Node, IReadOnlyList<Guid>? Items);
+
+/// <summary>
+/// What a rerun or a rollback did: the items at the node it covered, those after them, and the
+/// chosen ones it couldn't (still to run, or already replaced). A rollback also says what it
+/// undid in the Project Database, and what it left (records in a Database Data Source, or
+/// written before Gears kept their earlier values).
+/// </summary>
+public sealed record ReplayResult(int Items, int After, int Skipped, int Deleted = 0, int Restored = 0, IReadOnlyList<string>? Left = null);
+
 /// <summary>
 /// An environment's pipeline runs, read and changed in its database (decision 34): the work tables
 /// the Worker uses, through Core's database store with the work classes compiled on the server
@@ -64,7 +79,7 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
     /// <summary>The most steps an item's path is followed back.</summary>
     public const int MaxPath = 500;
 
-    private sealed record Opened(CompiledModels Models, string Connection, ServiceProvider Services, IWorkStore Store);
+    private sealed record Opened(CompiledModels Models, string Connection, ServiceProvider Services, IWorkStore Store, GearsModels Records);
 
     private readonly ConcurrentDictionary<string, Opened> _opened = new();
     private readonly SemaphoreSlim _opening = new(1, 1);
@@ -96,7 +111,9 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
         return new RunDetail(run.Id, run.Pipeline, run.Status.ToString(), run.Started, run.StartedBy, run.Commit,
             [.. (await store.GetNodeCountsAsync(runId, token)).Select(c => new RunNodeCount(c.NodeId, c.Status.ToString(), c.Count))],
             await store.GetOutputCountsAsync(runId, token),
-            [.. (await store.GetFieldCountsAsync(runId, token)).Select(c => new RunFieldCount(c.NodeId, c.Field, c.Status.ToString(), c.Count))]);
+            [.. (await store.GetFieldCountsAsync(runId, token)).Select(c => new RunFieldCount(c.NodeId, c.Field, c.Status.ToString(), c.Count))
+                .Where(c => c.Count != 0)],
+            run.StatesDeleted);
     }
 
     /// <summary>A page of a run's items at a node, in a status or any, with the state each arrived with.</summary>
@@ -209,8 +226,8 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
             && !pipeline.Connections.Any(c => c.Output.Equals(output, StringComparison.OrdinalIgnoreCase)) && !output.Equals(NodeOutputs.Success, StringComparison.OrdinalIgnoreCase))
             throw new GearsException(GearsError.Validation, $"Nothing is connected to {output}: approve them by Success, or by an output that's connected.");
 
-        var owner = $"gears-server:{user.Id}:{Guid.NewGuid():N}";
-        var by = string.IsNullOrWhiteSpace(user.Name) ? user.Email : user.Name;
+        var owner = Owner(user);
+        var by = NameOf(user);
         int decided = 0, sentOn = 0;
         string? node = request.Node;
         foreach (var slice in ids.Chunk(MaxPage))
@@ -257,6 +274,155 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
         return new HeldResult(decided, ids.Count - decided);
     }
 
+    /// <summary>
+    /// Runs a node's items again (all its finished ones, or those chosen) with the state they
+    /// arrived with: they and everything after them are replaced, and the nodes after run again.
+    /// The environment's Worker picks them up.
+    /// </summary>
+    /// <exception cref="GearsException">There's no such run or node, its states are deleted, or items after them are running.</exception>
+    public async Task<ReplayResult> RerunAsync(GearsProject project, EnvironmentSlug environment, Guid runId, ReplayRequest request, GearsUser user,
+        CancellationToken token = default)
+    {
+        var (store, run, plan) = await PlanAsync(project, environment, runId, request, rollBack: false, token);
+        var by = NameOf(user);
+        var sent = await Replays.RerunAsync(store, plan, Owner(user), by, DateTime.UtcNow, token);
+        if (sent > 0)
+            Record(project, environment, run.Id, run.Pipeline, "Reran", plan.NodeId, sent,
+                plan.After.Count > 0 ? $"{plan.After.Count:N0} {(plan.After.Count == 1 ? "item" : "items")} after it replaced" : null, user);
+        return new ReplayResult(sent, plan.After.Count, plan.Skipped);
+    }
+
+    /// <summary>
+    /// Rolls a node's items back to their state before it (all its finished ones, or those
+    /// chosen), with everything after them (decision 37): the records their imports created in
+    /// the Project Database are deleted, and those they changed get their earlier values back.
+    /// Records in a Database Data Source are left as they are. The items can be rerun after.
+    /// </summary>
+    /// <exception cref="GearsException">
+    /// There's no such run or node, its states are deleted, items after them are running, or a
+    /// record was changed since by another run (roll that back first).
+    /// </exception>
+    public async Task<ReplayResult> RollBackAsync(GearsProject project, EnvironmentSlug environment, Guid runId, ReplayRequest request, GearsUser user,
+        CancellationToken token = default)
+    {
+        var (store, run, plan) = await PlanAsync(project, environment, runId, request, rollBack: true, token);
+        var models = (await OpenAsync(project, environment, token)).Records;
+        var mine = plan.All.Select(i => i.Id).ToHashSet();
+        List<string> left = [];
+        var undo = new List<(LineageEntry Import, GearsModel Model)>();
+        foreach (var import in plan.Imports)
+        {
+            if (models.Find(import.TargetType!) is { IsShape: false } model)
+                undo.Add((import, model));
+            else
+                left.Add($"{import.TargetType} {import.TargetId} isn't in the Project Database: Gears can't roll it back.");
+        }
+        // A record another run's import wrote since can't go back without losing that: it's rolled back first.
+        // What tries a rerun replaced wrote to the same records in this run goes with them (the standing import carries it).
+        HashSet<Guid> earlierTries = [];
+        foreach (var group in undo.GroupBy(p => p.Model.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            var ours = group.ToList();
+            var others = (await store.GetImportsIntoAsync(ours[0].Import.TargetType!, [.. ours.Select(o => o.Import.TargetId!)], token))
+                .Where(l => !mine.Contains(l.ItemId)).ToList();
+            foreach (var (import, model) in ours)
+            {
+                var same = others.Where(o => string.Equals(o.TargetId, import.TargetId, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (same.FirstOrDefault(o => o.Created > import.Created) is { } later)
+                    throw new GearsException(GearsError.Conflict,
+                        $"{model.Name} {import.TargetId} was written since by {(later.RunId == run.Id ? "another item of this run" : $"run {later.RunId.ToString()[..8]}")}: roll that back first.");
+                earlierTries.UnionWith(same.Where(o => o.RunId == run.Id).Select(o => o.ItemId));
+            }
+        }
+        if (earlierTries.Count > 0)
+            earlierTries = [.. (await store.GetItemsAsync(earlierTries, token)).Where(i => i.Status == WorkStatus.Replaced).Select(i => i.Id)];
+
+        // Newest first, so a record written twice ends with its values from before the first.
+        int deleted = 0, restored = 0;
+        foreach (var (import, model) in undo)
+        {
+            var key = new Key(import.TargetId!);
+            try
+            {
+                if (import.TargetCreated)
+                {
+                    if (models.Delete(model, key))
+                        deleted++;
+                }
+                else if (import.Before is { } before && System.Text.Json.Nodes.JsonNode.Parse(before) is System.Text.Json.Nodes.JsonObject values)
+                {
+                    if (models.Fetch(model, key) is { } record)
+                    {
+                        GearsModels.Set(model, record, values);
+                        models.Update(model, [record]);
+                        restored++;
+                    }
+                    else
+                        left.Add($"{model.Name} {import.TargetId} is gone, so its earlier values weren't restored.");
+                }
+                else
+                    left.Add($"{model.Name} {import.TargetId} was changed before Gears kept a record's earlier values: it's left as it is.");
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                throw new GearsException(GearsError.Conflict,
+                    $"{model.Name} {import.TargetId} couldn't be rolled back ({e.GetBaseException().Message}). {deleted} deleted and {restored} restored before it; the items aren't rolled back yet.");
+            }
+        }
+
+        var rolledBack = await Replays.RollBackAsync(store, plan, Owner(user), NameOf(user), DateTime.UtcNow, token);
+        if (earlierTries.Count > 0)
+            await store.RemoveLineageAsync(earlierTries, token);
+        if (rolledBack > 0)
+        {
+            List<string> details = [];
+            if (plan.After.Count > 0) details.Add($"{plan.After.Count:N0} {(plan.After.Count == 1 ? "item" : "items")} after it");
+            if (deleted > 0) details.Add($"{deleted:N0} {(deleted == 1 ? "record" : "records")} deleted");
+            if (restored > 0) details.Add($"{restored:N0} restored");
+            if (left.Count > 0) details.Add($"{left.Count:N0} left as they were");
+            Record(project, environment, run.Id, run.Pipeline, "Rolled back", plan.NodeId, rolledBack, details.Count == 0 ? null : string.Join(", ", details), user);
+        }
+        return new ReplayResult(rolledBack, plan.After.Count, plan.Skipped, deleted, restored, left);
+    }
+
+    private async Task<(IWorkStore Store, WorkRun Run, ReplayPlan Plan)> PlanAsync(GearsProject project, EnvironmentSlug environment, Guid runId,
+        ReplayRequest request, bool rollBack, CancellationToken token)
+    {
+        var store = await StoreAsync(project, environment, token);
+        var run = await RunAsync(store, runId, token);
+        if (run.StatesDeleted is { } deleted)
+            throw new GearsException(GearsError.Conflict, $"This run's states were deleted on {deleted:yyyy-MM-dd}, after the time its pipeline keeps them: it can't be rerun or rolled back.");
+        if (string.IsNullOrWhiteSpace(request.Node))
+            throw new GearsException(GearsError.Validation, "Name the node to rerun or roll back from.");
+        var (_, definitions) = await pipelines.DefinitionsAsync(project, environment, token);
+        var pipeline = definitions.FirstOrDefault(p => string.Equals(p.Name, run.Pipeline, StringComparison.OrdinalIgnoreCase))
+            ?? throw new GearsException(GearsError.Conflict, $"The pipeline {run.Pipeline} isn't in {environments.Info(project, environment).Name} any more.");
+        if (pipeline.Node(request.Node) is null)
+            throw new GearsException(GearsError.Conflict, $"{run.Pipeline} has no node {request.Node} any more.");
+        try
+        {
+            return (store, run, await Replays.PlanAsync(store, runId, request.Node, request.Items, rollBack, token));
+        }
+        catch (ArgumentException e)
+        {
+            throw new GearsException(GearsError.Validation, e.Message);
+        }
+        catch (InvalidOperationException e)
+        {
+            throw new GearsException(GearsError.Conflict, e.Message);
+        }
+    }
+
+    private static string NameOf(GearsUser user) => string.IsNullOrWhiteSpace(user.Name) ? user.Email : user.Name;
+
+    private static string Owner(GearsUser user) => $"gears-server:{user.Id}:{Guid.NewGuid():N}";
+
+    /// <summary>What people did to an environment's runs, newest first: the History section's Automation list.</summary>
+    public IReadOnlyList<EnvironmentRunEvent> EnvironmentHistory(GearsProject project, EnvironmentSlug environment, int take = 200)
+        => [.. db.Find<GearsRunEvent>(q => q.Where(e => e.ProjectId == project.Id && e.Environment == environment.Value)
+                .OrderByDescending(e => e.At).Take(Math.Clamp(take, 1, 1000)).ToList())
+            .Select(e => new EnvironmentRunEvent(e.RunId, e.Pipeline, e.Action, e.NodeId, e.Count, e.Details, e.UserName, DateTime.SpecifyKind(e.At, DateTimeKind.Utc)))];
+
     /// <summary>A run's history (who started, cancelled or decided what), oldest first.</summary>
     public IReadOnlyList<RunEvent> History(GearsProject project, EnvironmentSlug environment, Guid runId)
         => [.. db.Find<GearsRunEvent>(q => q.Where(e => e.RunId == runId).ToList())
@@ -270,7 +436,7 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
         => db.Insert(new GearsRunEvent
         {
             ProjectId = project.Id, Environment = environment.Value, RunId = runId, Pipeline = pipeline, NodeId = nodeId, Action = action,
-            Count = count, Details = details, UserId = user.Id, UserName = string.IsNullOrWhiteSpace(user.Name) ? user.Email : user.Name, At = DateTime.UtcNow
+            Count = count, Details = details, UserId = user.Id, UserName = NameOf(user), At = DateTime.UtcNow
         });
 
     /// <summary>Forgets an environment's open store (its database was replaced, or the project deleted).</summary>
@@ -314,6 +480,34 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
         }
     }
 
+    /// <summary>
+    /// Adds the columns a newer Gears has to work tables an older Worker made (their earlier
+    /// values, for a rollback). Tables that aren't there yet are left for the Worker to make.
+    /// </summary>
+    private async Task AddColumnsAsync(IServiceProvider provider, IWorkStore store, CancellationToken token)
+    {
+        try
+        {
+            await store.ListRunsAsync(null, 1, token);
+        }
+        catch (Exception e) when (NoWorkTables(e) && !e.GetBaseException().Message.Contains("column", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // A missing column: the tables are there, from an older Worker.
+        }
+        try
+        {
+            provider.GetService<WorkTables>()?.EnsureCreated();
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            loggers.CreateLogger<PipelineRuns>().LogWarning(e, "The work tables' new columns couldn't be added.");
+        }
+    }
+
     // The work tables are made when the Worker first runs in the environment.
     private static bool NoWorkTables(Exception e)
         => e is not (OperationCanceledException or GearsException) && e.GetBaseException().Message is var message
@@ -324,6 +518,10 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
 
     /// <summary>The environment's work store, on its database, with the work classes as its build has them.</summary>
     private async Task<IWorkStore> StoreAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
+        => (await OpenAsync(project, environment, token)).Store;
+
+    /// <summary>The environment's work store, and its Project Database's records (for a rollback), as its build has them.</summary>
+    private async Task<Opened> OpenAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
     {
         var info = environments.Info(project, environment);
         CompiledModels models;
@@ -336,12 +534,12 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
             ?? throw new GearsException(GearsError.Conflict, $"{info.Name} has no database yet.");
         var key = $"{project.Slug}@{environment.Value}";
         if (_opened.TryGetValue(key, out var known) && known.Models == models && known.Connection == connection)
-            return known.Store;
+            return known;
         await _opening.WaitAsync(token);
         try
         {
             if (_opened.TryGetValue(key, out known) && known.Models == models && known.Connection == connection)
-                return known.Store;
+                return known;
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TernaryData:DataSources:Database:Provider"] = project.Provider.ToString(),
@@ -352,13 +550,17 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
             services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
             services.AddSingleton<IConfiguration>(configuration);
             models.RegisterWorkStore(services, configuration);
+            models.RegisterProjectDatabase(services, configuration);
             var provider = services.BuildServiceProvider();
-            var opened = new Opened(models, connection, provider, provider.GetService<IWorkStore>()
-                ?? throw new GearsException(GearsError.Conflict, "The project's work tables couldn't be opened on the server."));
+            var store = provider.GetService<IWorkStore>()
+                ?? throw new GearsException(GearsError.Conflict, "The project's work tables couldn't be opened on the server.");
+            await AddColumnsAsync(provider, store, token);
+            // The Project Database's models only: a rollback never writes to a Database Data Source.
+            var opened = new Opened(models, connection, provider, store, new GearsModels(provider, models.Categories, []));
             if (_opened.TryGetValue(key, out var old))
                 _ = old.Services.DisposeAsync();
             _opened[key] = opened;
-            return opened.Store;
+            return opened;
         }
         finally
         {

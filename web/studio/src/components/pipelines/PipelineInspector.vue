@@ -485,6 +485,11 @@ function moveStage(index: number, by: number) {
       <TFormField label="Description">
         <TTextarea :model-value="pipeline.description ?? ''" :rows="2" autoresize :disabled="readOnly" @update:model-value="v => pipeline.description = v || null" />
       </TFormField>
+      <TFormField v-if="kind === 'pipeline'" label="Keep states for (days)"
+        description="Once a run is over, the values each item had at each node are deleted after this many days, and with them rerun and roll back. The run, its counts and its history stay. Empty keeps them for good.">
+        <TInput type="number" min="1" :model-value="pipeline.keepStatesDays ?? ''" placeholder="For good" :disabled="readOnly" aria-label="Keep states for (days)"
+          @update:model-value="v => pipeline.keepStatesDays = Number(v) > 0 ? Math.floor(Number(v)) : null" />
+      </TFormField>
 
       <TSeparator label="Stages" />
       <p class="small text-secondary mb-0">The canvas's lanes, left to right. Moving a node into a lane puts it in that stage.</p>

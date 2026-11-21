@@ -14,7 +14,11 @@ import RunItems from './RunItems.vue'
 import ItemPath from './ItemPath.vue'
 
 /** A pipeline run shown on the canvas: the Output side lists the node's items in it. */
-export interface ShownRun { kind: EnvironmentSlug; runId: string; counts: Record<string, { status: WorkItemStatus; count: number }[]>; version: number }
+export interface ShownRun {
+  kind: EnvironmentSlug; runId: string; counts: Record<string, { status: WorkItemStatus; count: number }[]>; version: number
+  /** When its states were deleted (it can't be rerun or rolled back). */
+  statesDeleted?: string | null
+}
 
 /** A node's last Execute step, and its settings then (to tell when it's changed since). */
 export interface Execution { result: StepResult; settings: string; at: number }
@@ -171,7 +175,7 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
         <ItemPath v-if="run && pathItem" :project-id="projectId" :kind="run.kind" :item-id="pathItem" :node-label="labelOf" :can-decide="canDecide"
           @back="pathItem = null" @decided="emit('decided')" />
         <RunItems v-else-if="run" :project-id="projectId" :kind="run.kind" :run-id="run.runId" :node-id="node.id" :counts="run.counts[node.id] ?? []"
-          :version="run.version" :can-decide="canDecide" @open="id => pathItem = id" @decided="emit('decided')" />
+          :version="run.version" :can-decide="canDecide" :node-label="labelOf(node.id)" :states-deleted="run.statesDeleted" @open="id => pathItem = id" @decided="emit('decided')" />
         <div v-else-if="running === node.id" class="d-flex align-items-center justify-content-center gap-2 p-4 text-secondary"><TSpinner size="sm" /> Executing…</div>
         <TEmpty v-else-if="!execution" icon="player-play" :title="executable ? 'Not executed yet' : 'Runs only in the Worker'"
           :description="executable ? 'Execute step runs it over the input on the server, writing nothing, and shows what it sends on.' : whyNot" />

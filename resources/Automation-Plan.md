@@ -1769,6 +1769,88 @@ node rerun, and the run's history shows each person's part.
      values back (decision 37).
    - **History:** these and the step 2 actions also go to the environment's History.
    - **Retention:** states are deleted after each pipeline's time.
+
+   *Built 2026-11-21, awaiting review:*
+   - **Two new item statuses:**
+     - **Replaced:** a rerun took its place at its node, or it came after one that did.
+     - **Rolled back:** its node, or one before it, was undone.
+     - Neither counts on the canvas or in the field totals: the server takes back the field
+       results the workers counted for them, so a run's numbers count only what stands.
+   - **Rerun** (`Replays`, Core):
+     - **What it covers:** a node's items in a run (those chosen, or every finished one: done,
+       failed, skipped, cancelled, held or rolled back), and every item made from them after.
+     - **What it does:** those items are replaced. New items arrive at the node with the state the
+       old ones arrived with, and the nodes after run again in the Worker.
+     - **An item a person corrected** (step 2's "run again") isn't rerun: the newer copy at the
+       node stands for it.
+     - **Refused** while an item after them is running.
+   - **Rollback:**
+     - **What it does:** the same items are marked rolled back and their lineage removed. A
+       rolled-back item keeps its state from before the node, so it can be rerun.
+     - **The records** (decision 37), undone by the server in the Project Database:
+       - **Created ones:** deleted.
+       - **Changed ones:** get their earlier values back. Import keeps a record's values from
+         before it changed them, with its lineage (two new lineage columns: created, before).
+       - **Newest first,** so a record written twice ends with its values from before the first.
+       - **Left as they are:** records in a Database Data Source (Gears can't roll them back),
+         and records changed before Gears kept earlier values. The result lists them.
+       - **Refused** when another import wrote the record since (another run, or a later item):
+         that one is rolled back first.
+   - **Reruns don't write twice:**
+     - **Import set to Create:** on a rerun, it updates the record this run already made for
+       that source record, rather than making another.
+     - **What the run first did stands:** the new import keeps the first try's "created" and
+       "values before". Rolling back after a rerun deletes a record the run made, or restores
+       its values from before the run.
+     - **The replaced tries' links:** a rollback removes them with the record, so Find by
+       Lineage finds one record afterwards.
+   - **Retention:**
+     - **The setting:** Keep states for (days), in the pipeline's settings. Empty keeps them for
+       good.
+     - **What's deleted:** an idle Worker deletes, once an hour, the states of runs that are
+       over (not running, with nothing to do or held) and older than that.
+     - **What stays:** the run, its items' outcomes, counts and lineage, and its history.
+     - **The run says so:** "States deleted" on the run bar. Rerun and rollback are refused
+       for it.
+   - **Server:**
+     - `POST …/runs/{runId}/rerun` and `…/rollback` (Builders), with a node and optional items;
+     - `GET /environments/{kind}/run-history`: what people did to the environment's runs, newest
+       first;
+     - **The run's history** gains Reran and Rolled back, with how many items after, and the
+       records deleted, restored or left.
+     - **Older work tables:** the server adds the new columns to tables an older Worker made
+       when it opens them.
+   - **The Studio:**
+     - **The node's items, with a run shown:** any finished item can be chosen.
+       - Run again N / Roll back N for the chosen ones;
+       - Run all N again / Roll back all at the node.
+       - A rollback asks first. The toast says what was deleted, restored or left.
+     - **An item's path:** each finished step offers "Run again from here" and "Roll back to
+       before this".
+     - **History › Automation:** what people did to the current environment's runs (started,
+       cancelled, decided, reran, rolled back), with the run and the details.
+   - **Tests:**
+     - `ReplaysTests` (Pipelines, in memory):
+       - a rerun from a node: what came after is replaced, the new item arrives with the old
+         one's state, and the counts stay at two;
+       - a rollback of every item at a node, with its imports to undo, then a rerun;
+       - a change keeps the values before;
+       - running items after refuse it, and an item from another node is refused;
+       - old runs' states deleted after the pipeline's days, and newer ones kept.
+     - `WorkStoreTests` (SQLite and SQL Server; PostgreSQL wasn't running): the same on the
+       database store, with the lineage queries and deleting states.
+     - `RerunTests` (Server, Integration, a real Worker):
+       - a Map saves ten times the total; fixed, and rerun, the order is updated, not made
+         twice;
+       - rolled back from the Map, the order is deleted; rerun, it's made again;
+       - another pipeline's update is rolled back, and the order has its total back; the first
+         run's rollback is refused meanwhile;
+       - an unknown node is refused;
+       - each run's history and the environment's.
+   - **Not done:**
+     - **Record changed workflows:** a rollback's deletes and restores don't start them.
+     - **Items without a source record:** for them, a rerun of Import set to Create makes the
+       record again. Find by Key or Lineage avoids that.
 4. **Analyze's profile:** per source model, the values that need attention.
 5. **Triggers.**
    - **Schedule**, for pipelines and workflows, fired by the server (decision 36).

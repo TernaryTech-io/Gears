@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -73,6 +74,19 @@ public sealed class PipelineRuntime
         => _pipelines.GetValueOrDefault(name) ?? throw new KeyNotFoundException($"This host has no pipeline {name}.");
 
     internal DateTime Now => Time.GetUtcNow().UtcDateTime;
+
+    /// <summary>
+    /// Deletes the states of runs older than their pipeline keeps them (<see cref="PipelineDefinition.KeepStatesDays"/>),
+    /// once they're over. How many runs' states it deleted.
+    /// </summary>
+    public async Task<int> DeleteOldStatesAsync(CancellationToken cancellation = default)
+    {
+        var deleted = 0;
+        var now = Now;
+        foreach (var pipeline in Pipelines.Where(p => p.KeepStatesDays is > 0))
+            deleted += (await Store.DeleteStatesAsync(pipeline.Name, now.AddDays(-pipeline.KeepStatesDays!.Value), now, cancellation)).Count;
+        return deleted;
+    }
 
     /// <summary>Starts a run: its first items are queued at their entry nodes.</summary>
     public async Task<WorkRun> StartAsync(string pipelineName, IEnumerable<WorkSeed> seeds, string? startedBy = null,
@@ -169,7 +183,7 @@ public sealed class PipelineRuntime
 /// <summary>What an item gets at a node, one at a time or in a set: its state, and ways to say where it goes.</summary>
 public abstract class ItemScope
 {
-    private readonly List<SourceRef> _imports = [];
+    private readonly List<ImportRecord> _imports = [];
 
     private protected ItemScope(WorkItem item, WorkState state)
     {
@@ -197,11 +211,17 @@ public abstract class ItemScope
     /// </summary>
     public void HandOff(SourceRef target) => HandedOffTo = target;
 
-    /// <summary>Records that the item's record was written to a target, for reruns and rollback.</summary>
-    public void RecordImport(SourceRef target) => _imports.Add(target);
+    /// <summary>
+    /// Records that the item's record was written to a target, for reruns and rollback: whether
+    /// the write created it, and if it changed one, its values before (so a rollback restores them).
+    /// </summary>
+    public void RecordImport(SourceRef target, bool created = false, JsonObject? before = null)
+        => _imports.Add(new(target, created, before?.ToJsonString()));
 
     internal SourceRef? HandedOffTo { get; private set; }
-    internal IReadOnlyList<SourceRef> Imports => _imports;
+    internal IReadOnlyList<ImportRecord> Imports => _imports;
+
+    internal sealed record ImportRecord(SourceRef Target, bool Created, string? Before);
 }
 
 /// <summary>What a node type's code gets for one item: the item, its state, and ways to emit new items.</summary>
@@ -241,6 +261,16 @@ public sealed class NodeContext : ItemScope
         => Source is null ? [] : [.. (await _store.GetLineageAsync(Source.Type, Source.Id, Cancellation))
             .Where(l => l.Kind == LineageKind.Import && l.TargetType is not null && l.TargetId is not null)
             .Select(l => new SourceRef(l.TargetType!, l.TargetId!)).Distinct()];
+
+    /// <summary>
+    /// The imports of this item's source record at this node earlier in this run, by items a rerun
+    /// replaced (oldest first): so a rerun updates what it wrote rather than writing it again, and
+    /// keeps what the run first did to it (made it, or its values before) for a rollback.
+    /// </summary>
+    public async Task<IReadOnlyList<LineageEntry>> EarlierImportsInRunAsync()
+        => Source is null ? [] : [.. (await _store.GetLineageAsync(Source.Type, Source.Id, Cancellation))
+            .Where(l => l.Kind == LineageKind.Import && l.RunId == RunId && l.NodeId == NodeId && l.ItemId != ItemId && l.TargetType is not null && l.TargetId is not null)
+            .OrderBy(l => l.Created)];
 
     internal IReadOnlyList<Emission> Emitted => _emitted;
 }
@@ -309,6 +339,10 @@ public sealed class PipelineWorker
     private readonly ConcurrentQueue<Finished> _finished = new();
     private readonly SemaphoreSlim _saving = new(1, 1);
     private readonly DateTime _started;
+    private DateTime _statesChecked;
+
+    /// <summary>How often an idle worker deletes the states its pipelines no longer keep.</summary>
+    public static readonly TimeSpan DeleteStatesEvery = TimeSpan.FromHours(1);
 
     internal PipelineWorker(PipelineRuntime runtime, WorkerSettings settings, string owner)
     {
@@ -349,6 +383,19 @@ public sealed class PipelineWorker
             {
                 _log.LogError(ex, "A work cycle failed; trying again after the poll interval.");
                 done = 0;
+            }
+            if (done == 0 && _runtime.Now - _statesChecked >= DeleteStatesEvery)
+            {
+                _statesChecked = _runtime.Now;
+                try
+                {
+                    if (await _runtime.DeleteOldStatesAsync(cancellation) is > 0 and var runs)
+                        _log.LogInformation("Deleted the states of {Runs} runs older than their pipelines keep them.", runs);
+                }
+                catch (Exception ex) when (!cancellation.IsCancellationRequested)
+                {
+                    _log.LogWarning(ex, "Old states couldn't be deleted; trying again in {Every}.", DeleteStatesEvery);
+                }
             }
             if (done == 0)
                 try { await Task.Delay(Settings.PollInterval, _runtime.Time, cancellation); }
@@ -608,8 +655,13 @@ public sealed class PipelineWorker
             RunId = item.RunId, Pipeline = item.Pipeline, NodeId = item.NodeId, Kind = kind, ItemId = item.Id, TargetItemId = targetItem,
             SourceType = source?.Type, SourceId = source?.Id, TargetType = target?.Type, TargetId = target?.Id, Created = now
         };
-        foreach (var target in scope.Imports)
-            lineage.Add(Link(LineageKind.Import, scope.Source, target));
+        foreach (var import in scope.Imports)
+        {
+            var link = Link(LineageKind.Import, scope.Source, import.Target);
+            link.TargetCreated = import.Created;
+            link.Before = import.Before;
+            lineage.Add(link);
+        }
         var carriesOn = scope.Source;
         if (scope.HandedOffTo is { } handOff)
         {

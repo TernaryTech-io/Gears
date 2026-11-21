@@ -264,7 +264,15 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
             }
         }
 
-        // This owner's own count rows: no other worker writes them, so add to them or make them.
+        await AddCountsAsync(db, owner, counts, cancellation);
+        await db.SaveChangesAsync(cancellation);
+        await transaction.CommitAsync(cancellation);
+        return saved;
+    }
+
+    // This owner's own count rows: no other writer uses them, so add to them or make them.
+    private static async Task AddCountsAsync(DbContext db, string owner, Dictionary<(Guid, string, string, FieldStatus), int> counts, CancellationToken cancellation)
+    {
         foreach (var ((runId, nodeId, field, status), count) in counts)
         {
             var existing = await db.Set<TCount>()
@@ -273,9 +281,6 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
             if (existing == 0)
                 db.Add(new TCount { RunId = runId, NodeId = nodeId, Field = field, Status = status, Owner = owner, Count = count });
         }
-        await db.SaveChangesAsync(cancellation);
-        await transaction.CommitAsync(cancellation);
-        return saved;
     }
 
     private static void Apply(TItem row, WorkItem outcome)
@@ -397,7 +402,8 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
     public async Task<IReadOnlyList<OutputCount>> GetOutputCountsAsync(Guid runId, CancellationToken cancellation = default)
     {
         await using var db = Open();
-        var rows = await db.Set<TItem>().AsNoTracking().Where(i => i.RunId == runId && i.Output != null)
+        var rows = await db.Set<TItem>().AsNoTracking()
+            .Where(i => i.RunId == runId && i.Output != null && i.Status != WorkStatus.Replaced && i.Status != WorkStatus.RolledBack)
             .GroupBy(i => new { i.NodeId, i.Output })
             .Select(g => new { g.Key.NodeId, g.Key.Output, Count = g.Count() })
             .ToListAsync(cancellation);
@@ -479,6 +485,103 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
         return [.. (await db.Set<TLineage>().AsNoTracking().Where(l => l.RunId == runId).ToListAsync(cancellation)).Select(FromRecord)];
     }
 
+    public async Task<IReadOnlyList<WorkItem>> GetChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellation = default)
+    {
+        List<WorkItem> children = [];
+        await using var db = Open();
+        foreach (var slice in parentIds.Distinct().Chunk(Slice))
+        {
+            var ids = slice.Select(id => (Guid?)id).ToList();
+            children.AddRange((await db.Set<TItem>().AsNoTracking().Where(i => ids.Contains(i.ParentId)).ToListAsync(cancellation)).Select(FromRecord));
+        }
+        return children;
+    }
+
+    public async Task<int> SetStatusAsync(IReadOnlyCollection<Guid> itemIds, WorkStatus status, string? message, DateTime now, string owner,
+        IReadOnlyCollection<FieldTally> counts, CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellation);
+        var changed = 0;
+        DateTime? finished = now;
+        foreach (var slice in itemIds.Distinct().Chunk(Slice))
+        {
+            var ids = slice.ToList();
+            changed += await db.Set<TItem>().Where(i => ids.Contains(i.ItemId))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(i => i.Status, status)
+                    .SetProperty(i => i.Message, message)
+                    .SetProperty(i => i.LeaseOwner, (string?)null)
+                    .SetProperty(i => i.LeaseUntil, (DateTime?)null)
+                    .SetProperty(i => i.Finished, i => i.Finished ?? finished), cancellation);
+        }
+        var totals = new Dictionary<(Guid, string, string, FieldStatus), int>();
+        foreach (var count in counts)
+        {
+            var key = (count.RunId, count.NodeId, count.Field, count.Status);
+            totals[key] = totals.GetValueOrDefault(key) + count.Count;
+        }
+        await AddCountsAsync(db, owner, totals, cancellation);
+        await db.SaveChangesAsync(cancellation);
+        await transaction.CommitAsync(cancellation);
+        return changed;
+    }
+
+    public async Task<IReadOnlyList<LineageEntry>> GetItemLineageAsync(IReadOnlyCollection<Guid> itemIds, CancellationToken cancellation = default)
+    {
+        List<LineageEntry> lineage = [];
+        await using var db = Open();
+        foreach (var slice in itemIds.Distinct().Chunk(Slice))
+        {
+            var ids = slice.ToList();
+            lineage.AddRange((await db.Set<TLineage>().AsNoTracking().Where(l => ids.Contains(l.ItemId)).ToListAsync(cancellation)).Select(FromRecord));
+        }
+        return lineage;
+    }
+
+    public async Task<IReadOnlyList<LineageEntry>> GetImportsIntoAsync(string targetType, IReadOnlyCollection<string> targetIds, CancellationToken cancellation = default)
+    {
+        List<LineageEntry> lineage = [];
+        await using var db = Open();
+        foreach (var slice in targetIds.Distinct().Chunk(Slice))
+        {
+            var ids = slice.Select(id => (string?)id).ToList();
+            lineage.AddRange((await db.Set<TLineage>().AsNoTracking()
+                .Where(l => l.Kind == LineageKind.Import && l.TargetType == targetType && ids.Contains(l.TargetId)).ToListAsync(cancellation)).Select(FromRecord));
+        }
+        return lineage;
+    }
+
+    public async Task<int> RemoveLineageAsync(IReadOnlyCollection<Guid> itemIds, CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        var removed = 0;
+        foreach (var slice in itemIds.Distinct().Chunk(Slice))
+        {
+            var ids = slice.ToList();
+            removed += await db.Set<TLineage>().Where(l => ids.Contains(l.ItemId)).ExecuteDeleteAsync(cancellation);
+        }
+        return removed;
+    }
+
+    public async Task<IReadOnlyList<Guid>> DeleteStatesAsync(string pipeline, DateTime startedBefore, DateTime now, CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        // Runs that are over: not running, and nothing in them still to do or held for a person.
+        var open = new[] { WorkStatus.Queued, WorkStatus.Running, WorkStatus.Delayed, WorkStatus.Review }.ToList();
+        var runs = await db.Set<TRun>().AsNoTracking()
+            .Where(r => r.Pipeline == pipeline && r.Started < startedBefore && r.Status != RunStatus.Running && r.StatesDeleted == null)
+            .Where(r => !db.Set<TItem>().Any(i => i.RunId == r.RunId && open.Contains(i.Status)))
+            .Select(r => r.RunId).ToListAsync(cancellation);
+        DateTime? deleted = now;
+        foreach (var runId in runs)
+        {
+            await db.Set<TState>().Where(s => db.Set<TItem>().Any(i => i.ItemId == s.ItemId && i.RunId == runId)).ExecuteDeleteAsync(cancellation);
+            await db.Set<TRun>().Where(r => r.RunId == runId).ExecuteUpdateAsync(s => s.SetProperty(r => r.StatesDeleted, deleted), cancellation);
+        }
+        return runs;
+    }
+
     public async Task HeartbeatAsync(WorkerHost host, CancellationToken cancellation = default)
     {
         await using var db = Open();
@@ -532,12 +635,14 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
 
     private static TRun ToRecord(WorkRun r) => new()
     {
-        RunId = r.Id, Pipeline = r.Pipeline, Commit = r.Commit, StartedBy = r.StartedBy, Started = r.Started, Status = r.Status
+        RunId = r.Id, Pipeline = r.Pipeline, Commit = r.Commit, StartedBy = r.StartedBy, Started = r.Started, Status = r.Status,
+        StatesDeleted = r.StatesDeleted
     };
 
     private static WorkRun FromRecord(TRun r) => new()
     {
-        Id = r.RunId, Pipeline = r.Pipeline, Commit = r.Commit, StartedBy = r.StartedBy, Started = Utc(r.Started), Status = r.Status
+        Id = r.RunId, Pipeline = r.Pipeline, Commit = r.Commit, StartedBy = r.StartedBy, Started = Utc(r.Started), Status = r.Status,
+        StatesDeleted = Utc(r.StatesDeleted)
     };
 
     private static TItem ToRecord(WorkItem i) => new()
@@ -563,13 +668,15 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
     private static TLineage ToRecord(LineageEntry l) => new()
     {
         RunId = l.RunId, Pipeline = l.Pipeline, NodeId = l.NodeId, Kind = l.Kind, ItemId = l.ItemId, TargetItemId = l.TargetItemId,
-        SourceType = l.SourceType, SourceId = l.SourceId, TargetType = l.TargetType, TargetId = l.TargetId, Created = l.Created
+        SourceType = l.SourceType, SourceId = l.SourceId, TargetType = l.TargetType, TargetId = l.TargetId, Created = l.Created,
+        TargetCreated = l.TargetCreated, Before = l.Before
     };
 
     private static LineageEntry FromRecord(TLineage l) => new()
     {
         RunId = l.RunId, Pipeline = l.Pipeline, NodeId = l.NodeId, Kind = l.Kind, ItemId = l.ItemId, TargetItemId = l.TargetItemId,
-        SourceType = l.SourceType, SourceId = l.SourceId, TargetType = l.TargetType, TargetId = l.TargetId, Created = Utc(l.Created)
+        SourceType = l.SourceType, SourceId = l.SourceId, TargetType = l.TargetType, TargetId = l.TargetId, Created = Utc(l.Created),
+        TargetCreated = l.TargetCreated, Before = l.Before
     };
 
     // Times are stored as UTC; providers that don't keep the kind (SQL Server, SQLite) give it back.

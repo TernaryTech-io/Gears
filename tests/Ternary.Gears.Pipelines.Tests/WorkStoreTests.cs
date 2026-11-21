@@ -136,4 +136,46 @@ public abstract class WorkStoreTests<THost>(THost host) : IClassFixture<THost> w
         var items = await runtime.Store.GetRunItemsAsync(run.Id);
         Assert.Equal(1200, items.Count(i => i.Status == WorkStatus.Done));
     }
+    [Fact]
+    public async Task A_rerun_replaces_what_came_after_and_a_rollback_removes_its_imports_and_old_states_go()
+    {
+        var pipeline = Chain(("check", "check-account"), ("save", "test-save"), ("record", "RecordItems"));
+        pipeline.KeepStatesDays = 3;
+        var (runtime, seen, clock) = Runtime(pipeline);
+        var store = runtime.Store;
+        var run = await runtime.StartAsync(pipeline.Name, [Seed(new() { Name = "ada", Account = " 1 " }), Seed(new() { Name = "bea", Account = "2" })]);
+        await Drain(runtime.Worker(new WorkerSettings()));
+
+        // Rerun from check for every item: six replaced, two new, and the counts count what stands.
+        var rerun = await Replays.PlanAsync(store, run.Id, "check", null, rollBack: false);
+        Assert.Equal((2, 4, 2), (rerun.Items.Count, rerun.After.Count, rerun.Imports.Count));
+        Assert.Equal(2, await Replays.RerunAsync(store, rerun, "server", "Ada", clock.GetUtcNow().UtcDateTime));
+        await Drain(runtime.Worker(new WorkerSettings()));
+        Assert.Equal(4, seen.Count);
+        var counts = await store.GetNodeCountsAsync(run.Id);
+        Assert.Equal(6, counts.Where(c => c.Status == WorkStatus.Replaced).Sum(c => c.Count));
+        Assert.Contains(new OutputCount("check", "Success", 2), await store.GetOutputCountsAsync(run.Id));
+        Assert.Equal(2, (await store.GetFieldCountsAsync(run.Id)).Where(c => c.NodeId == "check").Sum(c => c.Count));
+        var again = (await store.GetNodeItemsAsync(run.Id, "check", WorkStatus.Done, 0, 10)).Items;
+        Assert.Equal(" 1 ", (await WorkStates.InputsOfAsync(store, again)).Values.Select(s => s.Get<string>("account")).Single(a => a!.Trim() == "1"));
+
+        // Roll back the save of one: it and what came after, with its import's link (which knew it created the record).
+        var save = (await store.GetNodeItemsAsync(run.Id, "save", WorkStatus.Done, 0, 10)).Items.Single(i => i.SourceId == "ada");
+        var back = await Replays.PlanAsync(store, run.Id, "save", [save.Id], rollBack: true);
+        Assert.True(Assert.Single(back.Imports).TargetCreated);
+        Assert.Equal(1, await Replays.RollBackAsync(store, back, "server", "Ada", clock.GetUtcNow().UtcDateTime));
+        Assert.Equal(WorkStatus.RolledBack, (await store.GetItemAsync(save.Id))!.Status);
+        Assert.Empty(await store.GetItemLineageAsync([save.Id]));
+        // The replaced first saves keep their links; the rerun's save of ada lost its own.
+        var into = await store.GetImportsIntoAsync("Order", ["ada", "bea"]);
+        Assert.Equal((1, 2), (into.Count(l => l.TargetId == "ada"), into.Count(l => l.TargetId == "bea")));
+        Assert.DoesNotContain(into, l => l.ItemId == save.Id);
+
+        // Three days on, the run's states go; its items stay.
+        clock.Advance(TimeSpan.FromDays(4));
+        Assert.Equal([run.Id], await store.DeleteStatesAsync(pipeline.Name, clock.GetUtcNow().UtcDateTime.AddDays(-3), clock.GetUtcNow().UtcDateTime));
+        Assert.Empty(await store.GetStatesAsync([.. (await store.GetRunItemsAsync(run.Id)).Select(i => i.Id)]));
+        Assert.NotNull((await store.GetRunAsync(run.Id))!.StatesDeleted);
+        Assert.Empty(await store.DeleteStatesAsync(pipeline.Name, clock.GetUtcNow().UtcDateTime, clock.GetUtcNow().UtcDateTime));
+    }
 }

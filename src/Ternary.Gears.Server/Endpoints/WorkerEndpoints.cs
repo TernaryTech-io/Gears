@@ -175,6 +175,20 @@ internal static partial class WorkerEndpoints
                 context.CurrentUser(), token)));
         runs.MapGet("/{runId}/history", (string id, string kind, string runId, ProjectService projects, PipelineRuns runs, HttpContext context) =>
             Results.Ok(runs.History(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), RunId(runId))));
+        // Rerun and roll back (A5 step 3): a node's items, or those chosen, with everything after them.
+        runs.MapPost("/{runId}/rerun", async (string id, string kind, string runId, ReplayRequest request, ProjectService projects, PipelineRuns runs,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await runs.RerunAsync(Access(projects, context, id, ProjectRole.Builder).Project, HostingEndpoints.Kind(kind), RunId(runId), request,
+                context.CurrentUser(), token)));
+        runs.MapPost("/{runId}/rollback", async (string id, string kind, string runId, ReplayRequest request, ProjectService projects, PipelineRuns runs,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await runs.RollBackAsync(Access(projects, context, id, ProjectRole.Builder).Project, HostingEndpoints.Kind(kind), RunId(runId), request,
+                context.CurrentUser(), token)));
+        // What people did to an environment's runs: the History section's Automation list.
+        api.MapGet("/projects/{id}/environments/{kind}/run-history", (string id, string kind, int? take, ProjectService projects, PipelineRuns runs,
+            HttpContext context) =>
+            Results.Ok(runs.EnvironmentHistory(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), take ?? 200)))
+            .RequireAuthorization();
         runs.MapPost("", async (string id, string kind, StartRunRequest request, ProjectService projects, AppHostManager hosts, PipelineRuns runs, HttpContext context,
             CancellationToken token) =>
         {

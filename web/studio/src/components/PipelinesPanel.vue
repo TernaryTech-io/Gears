@@ -23,7 +23,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useToast, type PanelListItem } from '@ternarytech-io/gears-ui'
 import {
-  api, errorText,
+  api, errorText, formatDate,
   type NodeCatalogInfo, type PipelineChoices, type StepState, type PipelineDefinition, type PipelineIssue, type PipelineSet, type WorkflowRunInfo,
   type PipelineRunDetail, type PipelineRunSummary, type WorkItemStatus, type HeldCount, type RunEventInfo
 } from '../api'
@@ -660,7 +660,7 @@ const modalRun = computed<ShownRun | null>(() => {
   if (!pipelineRun.value) return null
   const counts: ShownRun['counts'] = {}
   for (const c of pipelineRun.value.nodes) (counts[c.nodeId] ??= []).push({ status: c.status, count: c.count })
-  return { kind: session.environment, runId: pipelineRun.value.runId, counts, version: runVersion.value }
+  return { kind: session.environment, runId: pipelineRun.value.runId, counts, version: runVersion.value, statesDeleted: pipelineRun.value.statesDeleted }
 })
 // ---- Held items (decision 35): this pipeline's, in this environment; and a run's history ----
 const held = ref<HeldCount[]>([])
@@ -831,6 +831,9 @@ const problemLabel = computed(() => [
         </span>
         <TSpinner v-if="live" size="sm" class="text-secondary" aria-label="Updating" />
         <TButton class="ms-auto" size="sm" variant="ghost" color="neutral" icon="refresh" aria-label="Read the counts again" @click="refreshRun" />
+        <TTooltip v-if="pipelineRun.statesDeleted" :text="`Deleted ${formatDate(pipelineRun.statesDeleted)}, after the days its pipeline keeps them: its items can't be run again or rolled back.`">
+          <TBadge color="neutral" variant="soft" label="States deleted" />
+        </TTooltip>
         <TButton size="sm" variant="ghost" color="neutral" icon="list-details" label="History" @click="openHistory" />
         <TButton v-if="canEdit && pipelineRun.status === 'Running'" size="sm" variant="ghost" color="error" icon="player-stop" label="Cancel" :loading="cancelling" @click="cancelPipelineRun" />
         <TButton size="sm" variant="ghost" color="neutral" icon="x" label="Clear" @click="clearPipelineRun" />
@@ -917,7 +920,7 @@ const problemLabel = computed(() => [
       </TSlideover>
 
       <!-- A run's history -->
-      <TSlideover v-model:open="historyOpen" title="The run's history" description="Who started it, cancelled it, and decided its held items.">
+      <TSlideover v-model:open="historyOpen" title="The run's history" description="Who started it, cancelled it, decided its held items, and ran or rolled back its items again.">
         <p v-if="!history.length" class="text-secondary small mb-0">Nothing yet: it was started by a trigger or the CLI, and nobody has acted on it.</p>
         <ol v-else class="list-unstyled vstack gap-2 mb-0">
           <li v-for="(e, i) in history" :key="i" class="small">

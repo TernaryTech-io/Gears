@@ -110,6 +110,33 @@ public interface IWorkStore
 
     Task<IReadOnlyList<LineageEntry>> GetRunLineageAsync(Guid runId, CancellationToken cancellation = default);
 
+    /// <summary>The items made from these (whose parent is one of them).</summary>
+    Task<IReadOnlyList<WorkItem>> GetChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellation = default);
+
+    /// <summary>
+    /// Sets items' status and message whatever they were (a rerun replacing them, a rollback),
+    /// dropping any lease, so a worker still running one can't save it; and adds
+    /// <paramref name="counts"/> (negative ones take back what they counted) under
+    /// <paramref name="owner"/>, together. How many it changed.
+    /// </summary>
+    Task<int> SetStatusAsync(IReadOnlyCollection<Guid> itemIds, WorkStatus status, string? message, DateTime now, string owner,
+        IReadOnlyCollection<FieldTally> counts, CancellationToken cancellation = default);
+
+    /// <summary>The links these items made.</summary>
+    Task<IReadOnlyList<LineageEntry>> GetItemLineageAsync(IReadOnlyCollection<Guid> itemIds, CancellationToken cancellation = default);
+
+    /// <summary>The imports into these records of a model, in every run.</summary>
+    Task<IReadOnlyList<LineageEntry>> GetImportsIntoAsync(string targetType, IReadOnlyCollection<string> targetIds, CancellationToken cancellation = default);
+
+    /// <summary>Removes the links these items made (they were rolled back); how many.</summary>
+    Task<int> RemoveLineageAsync(IReadOnlyCollection<Guid> itemIds, CancellationToken cancellation = default);
+
+    /// <summary>
+    /// Deletes the states of a pipeline's runs started before a time that are over (not running,
+    /// with nothing to do or held), and marks them so. Their items, counts and lineage stay. The runs.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> DeleteStatesAsync(string pipeline, DateTime startedBefore, DateTime now, CancellationToken cancellation = default);
+
     /// <summary>Records that a worker is running, or still is.</summary>
     Task HeartbeatAsync(WorkerHost host, CancellationToken cancellation = default);
 
@@ -461,7 +488,8 @@ public sealed class InMemoryWorkStore : IWorkStore
     public Task<IReadOnlyList<OutputCount>> GetOutputCountsAsync(Guid runId, CancellationToken cancellation = default)
     {
         lock (_lock)
-            return Task.FromResult<IReadOnlyList<OutputCount>>([.. _items.Values.Where(i => i.RunId == runId && i.Output != null)
+            return Task.FromResult<IReadOnlyList<OutputCount>>([.. _items.Values
+                .Where(i => i.RunId == runId && i.Output != null && i.Status is not (WorkStatus.Replaced or WorkStatus.RolledBack))
                 .GroupBy(i => (i.NodeId, i.Output!)).Select(g => new OutputCount(g.Key.NodeId, g.Key.Item2, g.Count()))]);
     }
 
@@ -526,6 +554,85 @@ public sealed class InMemoryWorkStore : IWorkStore
             return Task.FromResult<IReadOnlyList<LineageEntry>>([.. _lineage.Where(l => l.RunId == runId).Select(Copy)]);
     }
 
+    public Task<IReadOnlyList<WorkItem>> GetChildrenAsync(IReadOnlyCollection<Guid> parentIds, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+        {
+            var parents = parentIds.ToHashSet();
+            return Task.FromResult<IReadOnlyList<WorkItem>>([.. _items.Values.Where(i => i.ParentId is { } p && parents.Contains(p)).Select(Copy)]);
+        }
+    }
+
+    public Task<int> SetStatusAsync(IReadOnlyCollection<Guid> itemIds, WorkStatus status, string? message, DateTime now, string owner,
+        IReadOnlyCollection<FieldTally> counts, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+        {
+            var changed = 0;
+            foreach (var id in itemIds.Distinct())
+                if (_items.TryGetValue(id, out var item))
+                {
+                    item.Status = status;
+                    item.Message = message;
+                    item.LeaseOwner = null;
+                    item.LeaseUntil = null;
+                    item.Finished ??= now;
+                    changed++;
+                }
+            foreach (var count in counts)
+            {
+                var key = (count.RunId, count.NodeId, count.Field, count.Status);
+                _fields[key] = _fields.GetValueOrDefault(key) + count.Count;
+            }
+            return Task.FromResult(changed);
+        }
+    }
+
+    public Task<IReadOnlyList<LineageEntry>> GetItemLineageAsync(IReadOnlyCollection<Guid> itemIds, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+        {
+            var ids = itemIds.ToHashSet();
+            return Task.FromResult<IReadOnlyList<LineageEntry>>([.. _lineage.Where(l => ids.Contains(l.ItemId)).Select(Copy)]);
+        }
+    }
+
+    public Task<IReadOnlyList<LineageEntry>> GetImportsIntoAsync(string targetType, IReadOnlyCollection<string> targetIds, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+        {
+            var ids = targetIds.ToHashSet();
+            return Task.FromResult<IReadOnlyList<LineageEntry>>([.. _lineage
+                .Where(l => l.Kind == LineageKind.Import && l.TargetType == targetType && l.TargetId is { } t && ids.Contains(t)).Select(Copy)]);
+        }
+    }
+
+    public Task<int> RemoveLineageAsync(IReadOnlyCollection<Guid> itemIds, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+        {
+            var ids = itemIds.ToHashSet();
+            return Task.FromResult(_lineage.RemoveAll(l => ids.Contains(l.ItemId)));
+        }
+    }
+
+    public Task<IReadOnlyList<Guid>> DeleteStatesAsync(string pipeline, DateTime startedBefore, DateTime now, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+        {
+            var open = new[] { WorkStatus.Queued, WorkStatus.Running, WorkStatus.Delayed, WorkStatus.Review };
+            var runs = _runs.Values.Where(r => string.Equals(r.Pipeline, pipeline, StringComparison.OrdinalIgnoreCase) && r.Started < startedBefore
+                && r.Status != RunStatus.Running && r.StatesDeleted is null && !_items.Values.Any(i => i.RunId == r.Id && open.Contains(i.Status))).ToList();
+            foreach (var run in runs)
+            {
+                foreach (var item in _items.Values.Where(i => i.RunId == run.Id))
+                    _states.Remove(item.Id);
+                run.StatesDeleted = now;
+            }
+            return Task.FromResult<IReadOnlyList<Guid>>([.. runs.Select(r => r.Id)]);
+        }
+    }
+
     public Task HeartbeatAsync(WorkerHost host, CancellationToken cancellation = default)
     {
         lock (_lock)
@@ -570,7 +677,8 @@ public sealed class InMemoryWorkStore : IWorkStore
 
     private static WorkRun Copy(WorkRun r) => new()
     {
-        Id = r.Id, Pipeline = r.Pipeline, Commit = r.Commit, StartedBy = r.StartedBy, Started = r.Started, Status = r.Status
+        Id = r.Id, Pipeline = r.Pipeline, Commit = r.Commit, StartedBy = r.StartedBy, Started = r.Started, Status = r.Status,
+        StatesDeleted = r.StatesDeleted
     };
 
     private static StateEntry Copy(StateEntry s) => new() { ItemId = s.ItemId, Input = s.Input, Kind = s.Kind, Json = s.Json };
@@ -578,7 +686,8 @@ public sealed class InMemoryWorkStore : IWorkStore
     private static LineageEntry Copy(LineageEntry l) => new()
     {
         RunId = l.RunId, Pipeline = l.Pipeline, NodeId = l.NodeId, Kind = l.Kind, ItemId = l.ItemId, TargetItemId = l.TargetItemId,
-        SourceType = l.SourceType, SourceId = l.SourceId, TargetType = l.TargetType, TargetId = l.TargetId, Created = l.Created
+        SourceType = l.SourceType, SourceId = l.SourceId, TargetType = l.TargetType, TargetId = l.TargetId, Created = l.Created,
+        TargetCreated = l.TargetCreated, Before = l.Before
     };
 
     private static WorkerHost Copy(WorkerHost h) => new()
