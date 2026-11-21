@@ -18,6 +18,12 @@ public sealed record ProjectModel(ModelDocument Document, DataSourceProvider Pro
 /// <param name="Run">The started run, when saving went ahead.</param>
 public sealed record SaveResult(List<ModelIssue> Issues, List<ModelChange> Changes, bool NeedsConfirmation, BuildRun? Run = null);
 
+/// <summary>
+/// What a build of Development would do (Project-Build-Plan step 1): its built commit, the model
+/// saves since (how many, from which commit), their changes, and whether any needs confirming.
+/// </summary>
+public sealed record BuildPreview(string? BuiltCommit, int Saves, string? Since, IReadOnlyList<ModelChange> Changes, bool NeedsConfirmation);
+
 /// <summary>What a push did: why it was refused, or the run it started.</summary>
 /// <param name="Ingest">The check of the pushed generated code.</param>
 /// <param name="Run">The started run, when the push was accepted.</param>
@@ -45,6 +51,16 @@ public sealed class ModelService(
     {
         if (!workspace.Exists(project))
             return new ProjectModel(new ModelDocument { Interface = BaseInterface(project) }, project.Provider);
+        // As committed: read from git at the head, without the project's lock, so it never waits on a
+        // build (one can take minutes). Saves commit at once, so the head is what's saved.
+        try
+        {
+            return await ReadAtHeadAsync(project, shapes, token);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // No model committed yet (a new repository): the working copy, under the lock.
+        }
         using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
         {
             var head = await workspace.HeadAsync(project, token);
@@ -57,6 +73,23 @@ public sealed class ModelService(
             Converters.ConverterUses.Apply(document.Models, Converters.ConverterSettings.Read(workspace.Root(project)).Uses);
             return new ProjectModel(document, project.Provider);
         }
+    }
+
+    /// <summary>The model as the head commit has it, read from git (no working copy, no lock).</summary>
+    private async Task<ProjectModel> ReadAtHeadAsync(GearsProject project, bool shapes, CancellationToken token)
+    {
+        var head = await workspace.HeadAsync(project, token);
+        var spec = await workspace.ReadSpecAtAsync(project, head, token);
+        var document = ExternalDataSources.Split(Datasets.Split(ModelMapper.Read(spec, head), await workspace.ReadDatasetsAtAsync(project, head, token)),
+            await workspace.ReadDataSourcesAtAsync(project, head, token));
+        if (shapes)
+            Shapes.Split(document, Shapes.Parse(await workspace.ReadBytesAtAsync(project, head, Shapes.Path, token) is { } shaped
+                ? System.Text.Encoding.UTF8.GetString(shaped) : null));
+        document.Interface = BaseInterface(project);
+        ModelFormSettings.Apply(document.Models, await workspace.ReadBytesAtAsync(project, head, ModelFormSettings.Path, token) is { } forms
+            ? ModelFormSettings.Parse(forms) : []);
+        Converters.ConverterUses.Apply(document.Models, Converters.ConverterSettings.Parse(await workspace.ReadBytesAtAsync(project, head, Converters.ConverterSettings.Path, token)).Uses);
+        return new ProjectModel(document, project.Provider);
     }
 
     /// <summary>The interface every model of <paramref name="project"/> implements, from its root namespace.</summary>
@@ -72,10 +105,14 @@ public sealed class ModelService(
     /// <summary>
     /// Saves <paramref name="document"/>: checks it, then starts a run that writes the spec and
     /// code, builds, adds a migration, commits and updates the Development database. Risky or
-    /// destructive changes need <paramref name="confirmed"/>.
+    /// destructive changes need <paramref name="confirmed"/>. Without <paramref name="build"/>
+    /// (the Studio's Save, Project-Build-Plan step 1) it only writes and commits: nothing is
+    /// compiled and the database isn't touched until <see cref="BuildDevelopmentAsync"/>, which
+    /// confirms the risky changes instead.
     /// </summary>
     /// <exception cref="GearsException">The project changed since the document was read (<see cref="GearsError.Conflict"/>), or a build is running.</exception>
-    public async Task<SaveResult> SaveAsync(GearsProject project, GearsUser user, ModelDocument document, bool confirmed, string? message, CancellationToken token = default)
+    public async Task<SaveResult> SaveAsync(GearsProject project, GearsUser user, ModelDocument document, bool confirmed, string? message, CancellationToken token = default,
+        bool build = true)
     {
         licenses.EnsureWritable();
         document.Interface = BaseInterface(project);
@@ -91,7 +128,7 @@ public sealed class ModelService(
             var existed = workspace.Exists(project);
             await workspace.EnsureCreatedAsync(project, user, null, token);
             var (result, spec) = await CheckAsync(project, document, token, requireBase: existed);
-            if (result.Issues.Count > 0 || (result.NeedsConfirmation && !confirmed))
+            if (result.Issues.Count > 0 || (result.NeedsConfirmation && !confirmed && build))
             {
                 projectLock.Dispose();
                 return result;
@@ -118,7 +155,7 @@ public sealed class ModelService(
             var syncs = Datasets.Sync(existed ? workspace.ReadDatasets(project) : [], document);
             var run = queue.Start(project, user, "Save model", projectLock,
                 context => RunSaveAsync(project, user, spec!, title, result.Changes, context, datasets: datasets, syncs: syncs, sources: sources, formSettings: formSettings, uses: uses,
-                    shapes: shapes,
+                    shapes: shapes, build: build,
                     // A shape has no table, pages or routes to follow its new name.
                     renames: document.Models.Where(m => !m.Shape && m.OriginalName is { Length: > 0 } && m.OriginalName != m.Name).ToDictionary(m => m.Name, m => m.OriginalName!)));
             return result with { Run = run };
@@ -201,17 +238,49 @@ public sealed class ModelService(
 
     /// <summary>
     /// Starts a run that brings the Gears files and Ternary.Data packages up to date (committing
-    /// them), builds the head and updates the Development database.
+    /// them), builds the head and updates the Development database: a build
+    /// (<see cref="BuildDevelopmentAsync"/>).
     /// </summary>
+    /// <exception cref="GearsException">Saved changes that affect existing data aren't built yet: they're confirmed at Build, in Models.</exception>
     public async Task<BuildRun> UpdateDevelopmentAsync(GearsProject project, GearsUser user, CancellationToken token = default)
+        => (await BuildDevelopmentAsync(project, user, confirmed: false, token, "Update Development database")).Run
+            ?? throw new GearsException(GearsError.Conflict, "Saved model changes that affect existing data aren't built yet. Build them from Models, where you confirm them.");
+
+    /// <summary>
+    /// What a build of Development would do: the model saves not built yet, with their changes
+    /// (risky ones need confirming).
+    /// </summary>
+    public BuildPreview PreviewBuild(GearsProject project)
+    {
+        var info = environments.Info(project, EnvironmentSlug.Development);
+        var pending = environments.PendingBuild(project);
+        var changes = pending is null ? [] : EnvironmentService.PendingChanges(pending).OrderByDescending(c => c.Risk).ToList();
+        return new BuildPreview(info.AppliedCommit, pending?.Saves ?? 0, pending?.Since, changes, changes.Any(c => c.Risk != ChangeRisk.Safe));
+    }
+
+    /// <summary>
+    /// Builds Development (Project-Build-Plan step 1): brings the Gears files and packages up to
+    /// date, compiles, adds a migration for the model saves since the last build, commits what
+    /// that wrote, updates the database and writes the saves' dataset values, in order. The head
+    /// becomes Development's built (applied) commit, which promotion takes. A failed build leaves
+    /// the saves in place. Risky changes need <paramref name="confirmed"/>.
+    /// </summary>
+    /// <exception cref="GearsException">A build is running.</exception>
+    public async Task<SaveResult> BuildDevelopmentAsync(GearsProject project, GearsUser user, bool confirmed, CancellationToken token = default, string title = "Build")
     {
         licenses.EnsureWritable();
+        var preview = PreviewBuild(project);
+        if (preview.NeedsConfirmation && !confirmed)
+            return new SaveResult([], [.. preview.Changes], true);
         var projectLock = await queue.LockAsync(project);
         try
         {
             await workspace.EnsureCreatedAsync(project, user, null, token);
-            return queue.Start(project, user, "Update Development database", projectLock, async context =>
+            var run = queue.Start(project, user, title, projectLock, async context =>
             {
+                var pending = environments.PendingBuild(project);
+                if (pending is not null)
+                    context.Log($"Building {pending.Saves} model {(pending.Saves == 1 ? "save" : "saves")} since {pending.Since[..Math.Min(10, pending.Since.Length)]}.");
                 // Older projects get the current Gears files here too, committed, so they can be promoted and hosted.
                 var refreshed = workspace.RefreshInfrastructure(project);
                 if (refreshed)
@@ -222,18 +291,53 @@ public sealed class ModelService(
                     refreshed = true;
                 }
                 if (!await BuildAsync(project, context))
-                    return refreshed ? await FailAsync(project, context) : new BuildOutcome(BuildStatus.Failed);
-                var head = refreshed
-                    ? await workspace.CommitAsync(project, user, "Update the Gears files and Ternary.Data to the current versions", context.Log, context.Token)
+                    return await FailBuildAsync(project, context, refreshed);
+                var migrated = false;
+                if (pending is not null && project.Provider.SupportsMigrations())
+                {
+                    var name = $"Gears{DateTime.UtcNow:yyyyMMddHHmmss}";
+                    context.Log($"Adding migration {name}.");
+                    var connection = environments.ConnectionString(project, EnvironmentSlug.Development) ?? PlaceholderConnection(project.Provider);
+                    var (result, steps) = await workspace.DatabaseAsync(project, "add-migration", connection, context.Log, context.Token, name);
+                    if (!result.Succeeded)
+                    {
+                        context.Log("Adding the migration failed.");
+                        return await FailBuildAsync(project, context, true);
+                    }
+                    migrated = steps.Any(s => s.Changed);
+                    if (migrated)
+                    {
+                        context.Log($"  Migrations added for: {string.Join(", ", steps.Where(s => s.Changed).Select(s => s.Category))}.");
+                        if (!await BuildAsync(project, context))
+                            return await FailBuildAsync(project, context, true);
+                    }
+                    else
+                        context.Log("  No database changes.");
+                }
+                var head = refreshed || migrated
+                    ? await workspace.CommitAsync(project, user, migrated ? "Build: the database migration for the saved model" : "Update the Gears files and Ternary.Data to the current versions",
+                        context.Log, context.Token)
                     : await workspace.HeadAsync(project, context.Token);
-                return await ApplyAsync(project, head, context, new ReleaseNote(user, "Update Development database"));
+                return await ApplyBuiltAsync(project, head, context, new ReleaseNote(user, title), pending is null ? null : environments.PendingSyncs(project));
             });
+            return new SaveResult([], [.. preview.Changes], preview.NeedsConfirmation, run);
         }
         catch
         {
             projectLock.Dispose();
             throw;
         }
+    }
+
+    // A failed build leaves the saves as they are (they're committed); only what it wrote is undone.
+    private async Task<BuildOutcome> FailBuildAsync(GearsProject project, BuildContext context, bool wrote)
+    {
+        if (wrote)
+            await workspace.ResetAsync(project, null, CancellationToken.None, "HEAD");
+        context.Log(environments.PendingBuild(project) is null
+            ? "The build failed. Fix the problem above, then build again."
+            : "The build failed; the saved changes are kept. Fix the problem above, then build again.");
+        return new BuildOutcome(BuildStatus.Failed);
     }
 
     /// <summary>
@@ -282,7 +386,7 @@ public sealed class ModelService(
         string origin = "studio", string resetTo = "HEAD",
         IReadOnlyList<DatasetOptions>? datasets = null, IReadOnlyList<DatasetSync>? syncs = null, IReadOnlyList<DataSourceOptions>? sources = null,
         IReadOnlyDictionary<string, string>? renames = null, IReadOnlyList<ModelFormEntry>? formSettings = null, IReadOnlyList<Converters.ConverterUse>? uses = null,
-        IReadOnlyList<RecordModel>? shapes = null)
+        IReadOnlyList<RecordModel>? shapes = null, bool build = true)
     {
         try
         {
@@ -308,7 +412,8 @@ public sealed class ModelService(
             }
             var written = workspace.WriteCode(project, spec);
             context.Log($"  {written.Written.Count} written, {written.Deleted.Count} deleted, {written.Scaffolded.Count} new partial class files.");
-            if (workspace.RefreshInfrastructure(project))
+            // The Gears files and packages are brought up to date by the build.
+            if (build && workspace.RefreshInfrastructure(project))
             {
                 context.Log("  Updated the Gears files (GearsDb.cs, GearsHost.cs, the vault, .gitattributes) to the current template.");
                 // They're written against the current Ternary.Data, so its packages move with them.
@@ -323,10 +428,10 @@ public sealed class ModelService(
             var shaped = workspace.WriteShapeCode(project, shapes ?? workspace.ReadShapes(project));
             if (shaped.Written.Count + shaped.Deleted.Count > 0)
                 context.Log($"  Shapes: {shaped.Written.Count} written, {shaped.Deleted.Count} deleted.");
-            if (!await BuildAsync(project, context))
+            if (build && !await BuildAsync(project, context))
                 return await FailAsync(project, context, null, resetTo);
 
-            if (project.Provider.SupportsMigrations())
+            if (build && project.Provider.SupportsMigrations())
             {
                 var name = $"Gears{DateTime.UtcNow:yyyyMMddHHmmss}";
                 context.Log($"Adding migration {name}.");
@@ -367,8 +472,18 @@ public sealed class ModelService(
             var commit = await workspace.CommitAsync(project, user, body.Length > 0 ? $"{message}\n\n{body}" : message, context.Log, context.Token);
             db.Insert(new ProjectSpec { ProjectId = project.Id, Commit = commit, Spec = CodeSpecJson.Serialize(spec), Origin = origin, AuthorId = user.Id, Message = message });
             context.Log($"  {commit[..Math.Min(10, commit.Length)]} {message}");
+            if (!build)
+            {
+                // Saved, not built: the build compiles it, migrates and writes the datasets' values.
+                environments.AddPendingBuild(project, commit, syncs ?? [], changes);
+                context.Log("Saved. It isn't built yet: Build compiles it and updates the Development database.");
+                return new BuildOutcome(BuildStatus.Succeeded, commit);
+            }
 
-            var applied = await ApplyAsync(project, commit, context, new ReleaseNote(user, message), syncs);
+            // Saves not built before this one are built with it: their values first, then its own.
+            var applied = environments.PendingBuild(project) is null
+                ? await ApplyAsync(project, commit, context, new ReleaseNote(user, message), syncs)
+                : await ApplyBuiltAsync(project, commit, context, new ReleaseNote(user, message), [.. environments.PendingSyncs(project), syncs ?? []]);
             return applied with { Commit = commit };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -391,7 +506,8 @@ public sealed class ModelService(
     /// Updates the Development database, if it's configured, then writes the datasets' values:
     /// <paramref name="syncs"/> (a save's changes), or every dataset's values as the options file has them.
     /// </summary>
-    private async Task<BuildOutcome> ApplyAsync(GearsProject project, string commit, BuildContext context, ReleaseNote release, IReadOnlyList<DatasetSync>? syncs = null)
+    private async Task<BuildOutcome> ApplyAsync(GearsProject project, string commit, BuildContext context, ReleaseNote release, IReadOnlyList<DatasetSync>? syncs = null,
+        IReadOnlyList<IReadOnlyList<DatasetSync>>? batches = null)
     {
         var connection = environments.ConnectionString(project, EnvironmentSlug.Development);
         if (connection is null)
@@ -407,9 +523,11 @@ public sealed class ModelService(
             return new BuildOutcome(BuildStatus.Warning, commit);
         }
         context.Log("  Up to date.");
-        var values = syncs ?? [.. workspace.ReadDatasets(project).Where(o => o.Values is { Count: > 0 }).Select(o => new DatasetSync(o.Name, o.Values!, [], []))];
+        // A build of several saves writes each one's values in order (a renamed value, then its next name).
+        IReadOnlyList<IReadOnlyList<DatasetSync>> sets = batches is not null ? [.. batches.Where(b => b.Count > 0)]
+            : [syncs ?? [.. workspace.ReadDatasets(project).Where(o => o.Values is { Count: > 0 }).Select(o => new DatasetSync(o.Name, o.Values!, [], []))]];
         var outcome = BuildStatus.Succeeded;
-        if (values.Count > 0)
+        foreach (var values in sets.Where(s => s.Count > 0))
         {
             context.Log("Writing the datasets' values.");
             var (written, steps) = await workspace.SyncDatasetsAsync(project, workspace.Root(project), values, connection, context.Log, context.Token);
@@ -419,12 +537,27 @@ public sealed class ModelService(
             {
                 context.Log("The datasets' values couldn't all be written; the change is committed. Fix the problem above, then update the database from the Environment section.");
                 outcome = BuildStatus.Warning;
+                break;
             }
         }
         environments.MarkApplied(project, EnvironmentSlug.Development, commit, release);
         // The workflows' first run after a model change shouldn't wait for the compiler.
         libraries.Warm(project);
         return new BuildOutcome(outcome, commit);
+    }
+
+    /// <summary>
+    /// Updates the database for a build and, once Development is on <paramref name="commit"/> (or
+    /// has no database to update), forgets the saves it built, so other changes move its applied
+    /// commit again.
+    /// </summary>
+    private async Task<BuildOutcome> ApplyBuiltAsync(GearsProject project, string commit, BuildContext context, ReleaseNote release,
+        IReadOnlyList<IReadOnlyList<DatasetSync>>? batches)
+    {
+        var outcome = await ApplyAsync(project, commit, context, release, batches: batches);
+        if (environments.Info(project, EnvironmentSlug.Development).AppliedCommit == commit || environments.ConnectionString(project, EnvironmentSlug.Development) is null)
+            environments.ClearPendingBuild(project);
+        return outcome;
     }
 
     private async Task<BuildOutcome> FailAsync(GearsProject project, BuildContext context, string? message = null, string resetTo = "HEAD")

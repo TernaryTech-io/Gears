@@ -775,3 +775,30 @@ public class GearsScheduleState : RecordBase, IGearsRecord
     /// <summary>Whether it missed its last time.</summary>
     public bool Missed { get; set; }
 }
+
+/// <summary>
+/// A project's model saves on Development that aren't built yet (Project-Build-Plan step 1): the
+/// commit of the first, how many, and each save's changes to the datasets' values (renames and
+/// removals are known only then), applied in order by the build. While there is one, Development's
+/// applied commit stays at the last build, so promotion takes only built commits.
+/// </summary>
+[DbTable("gears_pending_builds")]
+public class GearsPendingBuild : RecordBase, IGearsRecord
+{
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The first unbuilt save's commit.</summary>
+    public string Since { get; set; } = string.Empty;
+
+    /// <summary>How many saves wait for the build.</summary>
+    public int Saves { get; set; }
+
+    /// <summary>Each save's dataset changes, in order: a JSON array of arrays of <c>DatasetSync</c>.</summary>
+    public string Syncs { get; set; } = "[]";
+
+    /// <summary>The saves' model changes, in order (a JSON array of <c>ModelChange</c>): risky ones are confirmed at the build.</summary>
+    public string Changes { get; set; } = "[]";
+
+    /// <summary>When the first was saved (UTC).</summary>
+    public DateTime At { get; set; }
+}

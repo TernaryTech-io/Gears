@@ -97,6 +97,59 @@ The project, then:
      Build, when the database changes.
    - A failed build leaves the save in place, with what to fix.
    - Promotion takes built commits only.
+
+   *Built 2026-11-21, awaiting review:*
+   - **Save** (`PUT /model` with `build: false`): checks the model, writes `.gears/model.json`, the
+     generated code and Gears' forms, and commits. Nothing is compiled, and the database isn't
+     touched. Risky changes are listed, and confirmed at Build.
+     - The API's `PUT /model` still builds unless told not to, so the CLI and the tests keep their
+       one step.
+   - **Saved, not built:** a `gears_pending_builds` record (Gears database) keeps the first
+     unbuilt save's commit, how many, their model changes, and each save's changes to the
+     datasets' values (a value's rename is known only then).
+     - **While there is one,** other saves (pages, pipelines, Converters, the API Builder) still
+       commit, but don't move Development's applied commit: it stays the last build's, and
+       promotion takes it.
+   - **Build** (`GET /build` to preview, `POST /build` to run):
+     - It brings the Gears files and packages up to date, compiles, adds a migration for the saves
+       (renamed models and properties keep their table and column names, so deferring them is
+       safe), commits what it wrote, updates the database, and writes each save's dataset values
+       in order.
+     - **The head becomes the built commit;** the pending record is forgotten only once
+       Development is on it.
+     - **Risky changes** need confirming (409 `confirmation_required` otherwise).
+     - **A failed build** undoes only what it wrote: the saves stay, and the log says to fix the
+       problem and build again.
+     - **"Update database"** (Environment page) is the same build, and refuses risky changes not
+       yet confirmed, pointing to Models.
+     - **A save that builds** at once builds any saves before it too.
+   - **The Studio (Models):**
+     - **[ Save | Build | Discard ]**, joined.
+       - **Save:** reviews the changes, then saves.
+       - **Build:** counts the saves waiting, and asks to confirm risky ones. It waits while
+         there's an unsaved draft.
+       - **Discard:** drops the draft.
+     - **The status:** "Draft · not saved", "Saved · 1 save not built", or "Built · {commit}".
+   - **Tests:** `SaveWithoutBuildTests` (Server, Integration):
+     - a model saved without building: its table isn't there, and the built commit stays;
+     - a page saved meanwhile doesn't move the built commit;
+     - a risky save: Build and "Update database" refuse it unconfirmed;
+     - the confirmed build: the table is there, and the head is built;
+     - afterwards, a page save moves Development along again.
+   - **Fixed along the way:** the scheduler (Automation A5 step 5) read Development's pipelines and
+     workflows under the project's lock every 20 seconds, so a Worker's start (which waits 2 seconds
+     for the lock) could find "a build is running". It reads them from git at the head now, without
+     the lock, as page actions do. (`DatasetTests` and `RerunTests` had each failed on it once.)
+     - **Reading the model** (`GET /model`, the Studio's Models) waited up to 30 seconds for the same
+       lock, which a build holds while it runs (minutes, under load), and then failed. It reads the
+       model from git at the head now (the model, datasets, data sources, shapes, form settings and
+       Converter uses), with the working copy under the lock only before anything is committed.
+   - **Browser check:**
+     - built at first, with Save and Discard waiting for a change;
+     - a new model is a draft, and Build waits for it to be saved;
+     - the save runs without a build, and the status counts it;
+     - Build (1) adds the migration and updates the database, and it's built again;
+     - dark theme, and no page errors.
 2. **The button group everywhere, and one Build.**
    - **[ Save | Build | Discard ]** on each editor; Build counts what's saved and not built.
    - **What a save needs:** recorded with it (database, API, Worker), so Build does only that

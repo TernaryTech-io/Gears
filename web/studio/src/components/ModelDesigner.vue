@@ -737,11 +737,13 @@ async function review() {
 async function save() {
   busy.value = true
   try {
-    const result = await api.saveModel(props.projectId, doc.value, needsConfirmation.value, text(message.value))
+    // Saved, not built (Project-Build-Plan step 1): Build compiles it and updates the database.
+    const result = await api.saveModel(props.projectId, doc.value, false, text(message.value), false)
     reviewOpen.value = false
     clearDraft()
     if (result.run) {
       runId.value = result.run.id
+      runKind.value = 'Save'
       runDone.value = false
       buildOpen.value = true
     }
@@ -761,6 +763,39 @@ async function finished(run: BuildRun) {
     emit('saved')
   }
 }
+
+// ---- Building: the saves not built yet; risky changes are confirmed here, when the database changes ----
+const runKind = ref<'Save' | 'Build'>('Build')
+const buildConfirmOpen = ref(false)
+const buildChanges = ref<ModelChange[]>([])
+const buildAcknowledged = ref(false)
+const pendingSaves = computed(() => model.value?.build?.saves ?? 0)
+const builtCommit = computed(() => model.value?.build?.builtCommit ?? null)
+async function build(confirmed = false) {
+  error.value = ''
+  busy.value = true
+  try {
+    const result = await api.buildProject(props.projectId, confirmed)
+    buildConfirmOpen.value = false
+    runId.value = result.run.id
+    runKind.value = 'Build'
+    runDone.value = false
+    buildOpen.value = true
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'confirmation_required') {
+      buildChanges.value = (e.body?.changes ?? []) as ModelChange[]
+      buildAcknowledged.value = false
+      buildConfirmOpen.value = true
+    } else error.value = e instanceof ApiError ? e.message : 'The project could not be built.'
+  } finally {
+    busy.value = false
+  }
+}
+/** What the status says: unsaved, saved and not built, or built at a commit. */
+const status = computed(() => dirty.value ? 'Draft · not saved'
+  : pendingSaves.value ? `Saved · ${pendingSaves.value} ${pendingSaves.value === 1 ? 'save' : 'saves'} not built`
+  : builtCommit.value ? `Built · ${builtCommit.value.slice(0, 7)}`
+  : doc.value.baseCommit ? `Saved · ${doc.value.baseCommit.slice(0, 7)}` : 'Nothing saved yet')
 
 // Closing the build window keeps the run going; once it's done, closing forgets it.
 watch(buildOpen, open => {
@@ -889,10 +924,16 @@ const slideoverOpen = computed({
 
     <Teleport defer to="#project-actions">
       <template v-if="model?.canEdit">
-        <span class="small text-secondary text-nowrap">{{ dirty ? 'Draft · not built yet' : doc.baseCommit ? `Saved · ${doc.baseCommit.slice(0, 7)}` : 'Nothing saved yet' }}</span>
-        <TButton v-if="runId && !runDone" color="neutral" loading label="Building…" @click="buildOpen = true" />
-        <TButton color="neutral" icon="arrow-back-up" :disabled="!dirty || busy || !canEdit" label="Discard" @click="discard" />
-        <TButton icon="device-floppy" :loading="busy" :disabled="!dirty || !canEdit" label="Save and build" @click="review" />
+        <span class="small text-secondary text-nowrap" aria-live="polite">{{ status }}</span>
+        <TButton v-if="runId && !runDone" color="neutral" loading :label="runKind === 'Save' ? 'Saving…' : 'Building…'" @click="buildOpen = true" />
+        <!-- [ Save | Build | Discard ] (Project-Build-Plan): saving keeps the changes; building compiles them and updates the database. -->
+        <div class="btn-group" role="group" aria-label="Save, build or discard">
+          <TButton icon="device-floppy" :loading="busy && !buildOpen" :disabled="!dirty || !canEdit" label="Save" @click="review" />
+          <TButton color="neutral" icon="hammer" :disabled="dirty || busy || !canEdit" :label="pendingSaves ? `Build (${pendingSaves})` : 'Build'"
+            :title="dirty ? 'Save first: a build builds what\'s saved.' : pendingSaves ? 'Build the saved changes and update the Development database.' : 'Build the project as it is.'"
+            @click="build()" />
+          <TButton color="neutral" icon="arrow-back-up" :disabled="!dirty || busy || !canEdit" label="Discard" @click="discard" />
+        </div>
       </template>
     </Teleport>
 
@@ -1289,20 +1330,39 @@ const slideoverOpen = computed({
             <span><strong>{{ c.target }}</strong>: {{ c.description }}</span>
           </li>
         </ul>
-        <TAlert v-if="needsConfirmation" color="warning" class="mb-0">
-          <TCheckbox v-model="acknowledged" label="I understand these changes affect existing data." class="mb-0" />
-        </TAlert>
+        <TAlert v-if="needsConfirmation" color="warning" class="mb-0" title="Some changes affect existing data."
+          description="Saving keeps them; Build asks you to confirm them before it changes the database." />
         <TFormField label="Commit message" hint="Optional">
           <TInput v-model="message" placeholder="Describes the change in the project's history" />
         </TFormField>
       </form>
       <template #footer>
         <TButton color="neutral" variant="ghost" label="Cancel" @click="reviewOpen = false" />
-        <TButton type="submit" form="review-form" :loading="busy" :disabled="needsConfirmation && !acknowledged" label="Save, build and migrate" />
+        <TButton type="submit" form="review-form" :loading="busy" label="Save" />
       </template>
     </TModal>
 
-    <TModal v-model:open="buildOpen" title="Build" size="lg">
+    <!-- Build: risky saved changes are confirmed before the database changes -->
+    <TModal v-model:open="buildConfirmOpen" title="Build: confirm the changes" size="lg">
+      <div class="vstack gap-3">
+        <p class="small mb-0">These saved changes affect existing data in the Development database when they're built.</p>
+        <ul class="list-unstyled vstack gap-2 mb-0 overflow-auto" style="max-height: 20rem">
+          <li v-for="(c, i) in buildChanges" :key="i" class="d-flex align-items-baseline gap-2">
+            <TBadge :color="riskColor[c.risk]" :label="c.risk" class="flex-shrink-0" />
+            <span><strong>{{ c.target }}</strong>: {{ c.description }}</span>
+          </li>
+        </ul>
+        <TAlert color="warning" class="mb-0">
+          <TCheckbox v-model="buildAcknowledged" label="I understand these changes affect existing data." class="mb-0" />
+        </TAlert>
+      </div>
+      <template #footer>
+        <TButton color="neutral" variant="ghost" label="Cancel" @click="buildConfirmOpen = false" />
+        <TButton icon="hammer" :loading="busy" :disabled="!buildAcknowledged" label="Build and migrate" @click="build(true)" />
+      </template>
+    </TModal>
+
+    <TModal v-model:open="buildOpen" :title="runKind" size="lg">
       <BuildLog v-if="runId" :project-id="projectId" :run-id="runId" @finished="finished" />
       <template #footer>
         <TButton color="neutral" :label="runDone ? 'Close' : 'Hide (keeps running)'" @click="buildOpen = false" />

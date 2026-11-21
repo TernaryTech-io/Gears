@@ -56,11 +56,12 @@ public sealed class AutomationTriggers(PipelineService pipelines, WorkflowServic
             IReadOnlyList<PipelineDefinition> definitions;
             try
             {
-                definitions = (await files.DefinitionsAsync(project, environment, token)).Definitions;
+                // Read from git, without the project's lock: the scheduler runs every 20 seconds, and mustn't hold up a build or a Worker's start.
+                definitions = await files.CommittedDefinitionsAsync(project, environment, token);
             }
-            catch (GearsException)
+            catch (Exception e) when (e is not OperationCanceledException)
             {
-                // Not built there yet, or no repository.
+                // Not built there yet, no repository, or no commit yet.
                 continue;
             }
             found.AddRange(definitions.SelectMany(d => d.Nodes.Where(n => string.Equals(n.Type, type, StringComparison.OrdinalIgnoreCase))

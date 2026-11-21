@@ -466,7 +466,13 @@ export interface DataSourceLoad {
   problemCount: number; problems: DataSourceLoadProblem[]
 }
 export interface DataSourceLoadRows { columns: string[]; rows: unknown[][]; total: number }
-export interface ProjectModel { document: ModelDocument; provider: Provider; navigations: boolean; references: boolean; migrations: boolean; canEdit: boolean }
+export interface ProjectModel {
+  document: ModelDocument; provider: Provider; navigations: boolean; references: boolean; migrations: boolean; canEdit: boolean
+  /** What's saved and not built yet (Project-Build-Plan step 1). */
+  build: BuildPreview
+}
+/** Development's built commit, and the model saves since that a build would build (risky ones need confirming). */
+export interface BuildPreview { builtCommit: string | null; saves: number; since: string | null; changes: ModelChange[]; needsConfirmation: boolean }
 export interface ModelIssue { path: string; message: string }
 export interface ModelChange { risk: 'Safe' | 'Risky' | 'Destructive'; target: string; description: string }
 export interface SaveResult { issues: ModelIssue[]; changes: ModelChange[]; needsConfirmation: boolean }
@@ -1061,8 +1067,13 @@ export const api = {
 
   model: (id: string) => request<ProjectModel>('GET', `/projects/${id}/model`),
   previewModel: (id: string, document: ModelDocument) => request<SaveResult>('POST', `/projects/${id}/model/preview`, document),
-  saveModel: (id: string, document: ModelDocument, confirmed: boolean, message: string | null) =>
-    request<{ run: BuildRun | null; changes: ModelChange[] }>('PUT', `/projects/${id}/model`, { document, confirmed, message }),
+  /** Saves the model; with `build` false it's written and committed, and built later (Build). */
+  saveModel: (id: string, document: ModelDocument, confirmed: boolean, message: string | null, build = true) =>
+    request<{ run: BuildRun | null; changes: ModelChange[] }>('PUT', `/projects/${id}/model`, { document, confirmed, message, build }),
+  buildPreview: (id: string) => request<BuildPreview>('GET', `/projects/${id}/build`),
+  /** Builds Development: the saves not built yet, confirmed when risky (409 confirmation_required otherwise). */
+  buildProject: (id: string, confirmed: boolean) =>
+    request<{ run: BuildRun; changes: ModelChange[] }>('POST', `/projects/${id}/build`, { confirmed }),
   builds: (id: string) => request<BuildRun[]>('GET', `/projects/${id}/builds`),
   build: (id: string, runId: string) => request<BuildRun>('GET', `/projects/${id}/builds/${runId}`),
   commits: (id: string) => request<Commit[]>('GET', `/projects/${id}/commits`),

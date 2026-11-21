@@ -182,6 +182,19 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
     // Broken as a file, whatever the node types are.
     private static bool IsStructural(PipelineIssue issue) => issue.Code is null;
 
+    /// <summary>
+    /// The definitions as committed in an environment (Development's head), read from git without
+    /// the project's lock: for what runs often in the background (the scheduler, page actions), so
+    /// it never holds up a build or a Worker's start. Saves commit at once, so it's what's saved.
+    /// </summary>
+    public async Task<IReadOnlyList<PipelineDefinition>> CommittedDefinitionsAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token = default)
+    {
+        if (!workspace.Exists(project))
+            return [];
+        var commit = environment.IsDevelopment ? await workspace.HeadAsync(project, token) : environments.Info(project, environment).AppliedCommit;
+        return commit is null ? [] : Parse(await workspace.ReadFilesAtAsync(project, commit, repositoryFolder, token)).Pipelines;
+    }
+
     private async Task<(string? Commit, IReadOnlyList<(string Path, string Text)> Files)> FilesAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
     {
         if (!workspace.Exists(project))

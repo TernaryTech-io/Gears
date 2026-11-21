@@ -211,6 +211,10 @@ public sealed class EnvironmentService(
     /// </summary>
     public void MarkApplied(GearsProject project, EnvironmentSlug slug, string commit, ReleaseNote? release = null)
     {
+        // A change that needs no build (a page) doesn't move Development past model saves not built yet:
+        // its applied commit is what promotion takes.
+        if (release is null && slug.IsDevelopment && PendingBuild(project) is not null)
+            return;
         var record = Get(project, slug);
         record.AppliedCommit = commit;
         record.AppliedAt = DateTime.UtcNow;
@@ -225,6 +229,52 @@ public sealed class EnvironmentService(
             });
         }
         Applied?.Invoke(project, slug);
+    }
+
+    /// <summary>Development's model saves not built yet, if any.</summary>
+    public GearsPendingBuild? PendingBuild(GearsProject project)
+        => db.Find<GearsPendingBuild>(q => q.ToList()).FirstOrDefault(p => p.ProjectId == project.Id);
+
+    /// <summary>Records a model save on Development that isn't built: the first's commit, and its dataset changes in order.</summary>
+    public void AddPendingBuild(GearsProject project, string commit, IReadOnlyList<Modeling.DatasetSync> syncs, IReadOnlyList<Modeling.ModelChange> changes)
+    {
+        lock (_gate)
+        {
+            var pending = PendingBuild(project);
+            var all = pending is null ? new List<List<Modeling.DatasetSync>>()
+                : System.Text.Json.JsonSerializer.Deserialize<List<List<Modeling.DatasetSync>>>(pending.Syncs) ?? [];
+            all.Add([.. syncs]);
+            var allChanges = (pending is null ? [] : PendingChanges(pending)).Concat(changes).ToList();
+            var json = System.Text.Json.JsonSerializer.Serialize(all);
+            var changesJson = System.Text.Json.JsonSerializer.Serialize(allChanges);
+            if (pending is null)
+                db.Insert(new GearsPendingBuild { ProjectId = project.Id, Since = commit, Saves = 1, Syncs = json, Changes = changesJson, At = DateTime.UtcNow });
+            else
+            {
+                pending.Saves++;
+                pending.Syncs = json;
+                pending.Changes = changesJson;
+                db.Update(pending);
+            }
+        }
+    }
+
+    /// <summary>The pending saves' model changes, in order.</summary>
+    public static IReadOnlyList<Modeling.ModelChange> PendingChanges(GearsPendingBuild pending)
+        => System.Text.Json.JsonSerializer.Deserialize<List<Modeling.ModelChange>>(pending.Changes) ?? [];
+
+    /// <summary>The pending saves' dataset changes, in order.</summary>
+    public IReadOnlyList<IReadOnlyList<Modeling.DatasetSync>> PendingSyncs(GearsProject project)
+        => PendingBuild(project) is { } pending
+            ? System.Text.Json.JsonSerializer.Deserialize<List<List<Modeling.DatasetSync>>>(pending.Syncs) ?? []
+            : [];
+
+    /// <summary>Forgets the pending saves: they're built.</summary>
+    public void ClearPendingBuild(GearsProject project)
+    {
+        lock (_gate)
+            if (PendingBuild(project) is { } pending)
+                db.Delete(pending);
     }
 
     /// <summary>An environment's releases, newest first: its version is the first.</summary>
