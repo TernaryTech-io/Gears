@@ -595,6 +595,16 @@ export interface PropertyProfile {
   formats: { value: string; count: number }[]; min: string | null; max: string | null; minLength: number | null; maxLength: number | null
   misfits: { value: string; count: number }[]; attention: string[]
 }
+/** An automation a page can run (decision 42), and the least role that may (decision 43). */
+export interface PageActionInfo { kind: 'pipeline' | 'workflow'; automation: string; nodeId: string; role: string }
+/** What a page action started: a workflow's run and result, or a pipeline's run with an item per row. */
+export interface PageActionResult { kind: string; runId: string | null; status: string; result: unknown; error: string | null; items: number }
+/** A Schedule trigger in an environment: what it says, its next times, and how it went last. */
+export interface ScheduleInfo {
+  kind: 'pipeline' | 'workflow'; automation: string; nodeId: string; nodeName: string | null; description: string; problem: string | null
+  next: string[]; lastFired: string | null; lastResult: string | null; missed: boolean
+}
+export interface ScheduleSet { on: boolean; schedules: ScheduleInfo[] }
 /** An Analyze node's profile in a run. */
 export interface RunNodeProfile { nodeId: string; target: string | null; items: number; properties: PropertyProfile[] }
 /** A model's table, profiled on demand (its first rows, up to a limit). */
@@ -1285,6 +1295,17 @@ export const api = {
     request<{ decided: number; skipped: number }>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/held`, decision),
   runHistory: (id: string, kind: EnvironmentSlug, runId: string) =>
     request<RunEventInfo[]>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/history`),
+  /** The environment's automations a page can run (with a Page action trigger), and who may. */
+  pageActions: (id: string, kind: EnvironmentSlug) =>
+    request<PageActionInfo[]>('GET', `/projects/${id}/environments/${kind}/page-actions`),
+  /** Runs an automation from a page, on rows, as the signed-in person. */
+  runPageAction: (id: string, kind: EnvironmentSlug, action: { kind: string; name: string; rows?: unknown[] | null; values?: Record<string, unknown> | null; model?: string | null }) =>
+    request<PageActionResult>('POST', `/projects/${id}/environments/${kind}/page-actions/run`, action),
+  /** The environment's schedules, and whether they fire there. */
+  schedules: (id: string, kind: EnvironmentSlug) => request<ScheduleSet>('GET', `/projects/${id}/environments/${kind}/schedules`),
+  setSchedules: (id: string, kind: EnvironmentSlug, on: boolean) => request<ScheduleSet>('PUT', `/projects/${id}/environments/${kind}/schedules`, { on }),
+  runSchedule: (id: string, kind: EnvironmentSlug, automationKind: string, automation: string, node: string) =>
+    request<{ result: string }>('POST', `/projects/${id}/environments/${kind}/schedules/run`, { kind: automationKind, automation, node }),
   /** A run's profiles: each Analyze node's, or one node's. */
   runProfile: (id: string, kind: EnvironmentSlug, runId: string, node?: string) =>
     request<RunNodeProfile[]>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/profile` + (node ? `?node=${encodeURIComponent(node)}` : '')),

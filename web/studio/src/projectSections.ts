@@ -107,6 +107,10 @@ export const sectionGroups: SectionGroup[] = [
       { id: 'pipelines', label: 'Pipelines', icon: 'route-2', workspace: true },
       { id: 'workflows', label: 'Workflows', icon: 'git-merge', workspace: true },
       {
+        id: 'schedules', label: 'Schedules', icon: 'clock',
+        description: "The Schedule triggers of the environment selected in the top bar's pipelines and workflows: when they fire next, how they went, and whether they fire there."
+      },
+      {
         id: 'runs', label: 'Runs', icon: 'player-play',
         description: 'The runs of the environment selected in the top bar: their progress per node, and the states each item went through.',
         planned: [

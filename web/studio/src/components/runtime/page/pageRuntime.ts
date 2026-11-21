@@ -958,6 +958,25 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
           return 'failed'
         }
       }
+      case 'runAutomation': {
+        // A workflow or a pipeline with a Page action trigger (decision 42), as the signed-in person; the server checks their role.
+        const name = text(params_.name)
+        const rows = Array.isArray(params_.rows) ? params_.rows : params_.rows && typeof params_.rows === 'object' ? [params_.rows] : null
+        const values = params_.values && typeof params_.values === 'object' && !Array.isArray(params_.values) ? params_.values as Record<string, unknown> : null
+        try {
+          const run = await api.runPageAction(data.projectId, data.environment, { kind: text(params_.kind) || 'workflow', name, rows, values, model: text(params_.model) || null })
+          if (run.status === 'Failed') {
+            toast.add({ title: `${name} failed.`, description: run.error ?? undefined, color: 'error', position: toastPlace(prop(null, 'toastPosition')) })
+            return 'failed'
+          }
+          const into = text(params_.result)
+          if (into && (page.variables ?? []).some(v => v.name === into && !v.input)) variables[into] = copy((run.result ?? null) as JsonValue)
+          return 'ok'
+        } catch (e) {
+          toast.add({ title: `${name || 'The automation'} couldn't run.`, description: errorText(e, ''), color: 'error', position: toastPlace(prop(null, 'toastPosition')) })
+          return 'failed'
+        }
+      }
       case 'download': {
         const href = urlOf(sourceOf(params_.src), data.projectId, data.environment)
         if (!href) return 'ok'

@@ -1,0 +1,318 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Ternary.Data;
+using Ternary.Gears.Hosting;
+using Ternary.Gears.Pipelines;
+using Ternary.Gears.Pipelines.Standard;
+using Ternary.Gears.Records;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Automation;
+
+/// <summary>A Schedule trigger in an environment: what it says, when it fires next, and how it went last.</summary>
+public sealed record ScheduleInfo(string Kind, string Automation, string NodeId, string? NodeName, string Description, string? Problem,
+    IReadOnlyList<DateTime> Next, DateTime? LastFired, string? LastResult, bool Missed);
+
+/// <summary>An environment's schedules, and whether they fire there (decision 41).</summary>
+public sealed record ScheduleSet(bool On, IReadOnlyList<ScheduleInfo> Schedules);
+
+/// <summary>An automation a page can run (decision 42): its kind, name, Page action trigger, and who may run it (decision 43).</summary>
+public sealed record PageActionInfo(string Kind, string Automation, string NodeId, ProjectRole Role);
+
+/// <summary>A page's "Run automation" action: the automation, the rows it passes, other values, and the rows' model.</summary>
+public sealed record PageActionRequest(string Kind, string Name, JsonArray? Rows, JsonObject? Values, string? Model);
+
+/// <summary>
+/// What a page action started: a workflow's run with its result (a Respond node's body, or the
+/// last step's first item), or a pipeline's run with an item per row.
+/// </summary>
+public sealed record PageActionResult(string Kind, string? RunId, string Status, JsonNode? Result, string? Error, int Items);
+
+/// <summary>
+/// The triggers the Gears server fires (A5 step 5): Schedule triggers in every environment whose
+/// Schedules are on (decisions 36, 41), and Page action triggers, from an app's "Run automation"
+/// action (decisions 42, 43). A workflow runs on the server; a pipeline starts in the environment's
+/// running Worker, and when it isn't running a schedule misses its time, which is kept.
+/// </summary>
+public sealed class AutomationTriggers(PipelineService pipelines, WorkflowService workflows, WorkflowRunner runner, AppHostManager hosts,
+    EnvironmentService environments, PipelineRuns runs, IDataSourceProvider<IGearsRecord, Key> db, ILogger<AutomationTriggers> log)
+{
+    /// <summary>A time missed by longer than this (the server was stopped) isn't made up: it's kept as missed.</summary>
+    public static readonly TimeSpan Grace = TimeSpan.FromMinutes(5);
+
+    private const string Pipeline = "pipeline", Workflow = "workflow";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly Lock _states = new();
+
+    private sealed record Trigger(string Kind, PipelineDefinition Definition, NodeDefinition Node);
+
+    /// <summary>The environment's pipelines' and workflows' trigger nodes of a type; none when it has none yet.</summary>
+    private async Task<IReadOnlyList<Trigger>> TriggersAsync(GearsProject project, EnvironmentSlug environment, string type, CancellationToken token)
+    {
+        List<Trigger> found = [];
+        foreach (var (kind, files) in new (string, AutomationFiles)[] { (Pipeline, pipelines), (Workflow, workflows) })
+        {
+            IReadOnlyList<PipelineDefinition> definitions;
+            try
+            {
+                definitions = (await files.DefinitionsAsync(project, environment, token)).Definitions;
+            }
+            catch (GearsException)
+            {
+                // Not built there yet, or no repository.
+                continue;
+            }
+            found.AddRange(definitions.SelectMany(d => d.Nodes.Where(n => string.Equals(n.Type, type, StringComparison.OrdinalIgnoreCase))
+                .Select(n => new Trigger(kind, d, n))));
+        }
+        return found;
+    }
+
+    private static ScheduleSettings ScheduleOf(NodeDefinition node)
+        => (ScheduleSettings)NodeTypeRegistry.ReadSettings(NodeHost.Standard.Find("ScheduleTrigger")!, node.Settings)!;
+
+    // ---- Schedules ----
+
+    /// <summary>The environment's schedules: each one's next times and last result.</summary>
+    public async Task<ScheduleSet> SchedulesAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token = default)
+    {
+        var states = States(project, environment);
+        var now = DateTime.UtcNow;
+        List<ScheduleInfo> list = [];
+        foreach (var t in await TriggersAsync(project, environment, "ScheduleTrigger", token))
+        {
+            var settings = ScheduleOf(t.Node);
+            List<DateTime> next = [];
+            for (var at = Schedules.Next(settings, now); at is { } a && next.Count < 3; at = Schedules.Next(settings, a))
+                next.Add(a);
+            var state = states.FirstOrDefault(s => Same(s, t));
+            list.Add(new ScheduleInfo(t.Kind, t.Definition.Name, t.Node.Id, t.Node.Name, Schedules.Describe(settings), Schedules.Problem(settings), next,
+                Utc(state?.LastFired), state?.LastResult, state?.Missed == true));
+        }
+        return new ScheduleSet(environments.SchedulesOn(project, environment),
+            [.. list.OrderBy(s => s.Kind).ThenBy(s => s.Automation, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.NodeId, StringComparer.Ordinal)]);
+    }
+
+    /// <summary>
+    /// Fires every schedule that's due, in every project and environment whose Schedules are on.
+    /// A schedule seen for the first time starts counting from now. Each firing runs apart, so one
+    /// slow workflow doesn't hold the rest.
+    /// </summary>
+    public async Task TickAsync(DateTime now, CancellationToken token = default)
+    {
+        foreach (var project in db.Find<GearsProject>(q => q.ToList()))
+            foreach (var info in environments.List(project))
+            {
+                if (token.IsCancellationRequested)
+                    return;
+                if (!info.SchedulesOn || (!info.Slug.IsDevelopment && info.AppliedCommit is null))
+                    continue;
+                try
+                {
+                    await TickAsync(project, info.Slug, now, token);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    log.LogWarning(e, "The schedules of {Project} ({Environment}) couldn't be checked.", project.Slug, info.Slug.Value);
+                }
+            }
+    }
+
+    private async Task TickAsync(GearsProject project, EnvironmentSlug environment, DateTime now, CancellationToken token)
+    {
+        var triggers = await TriggersAsync(project, environment, "ScheduleTrigger", token);
+        if (triggers.Count == 0)
+            return;
+        var states = States(project, environment);
+        foreach (var t in triggers)
+        {
+            var state = states.FirstOrDefault(s => Same(s, t));
+            if (state is null)
+            {
+                // New: it counts from now.
+                db.Insert(new GearsScheduleState
+                {
+                    ProjectId = project.Id, Environment = environment.Value, Kind = t.Kind, Automation = t.Definition.Name, NodeId = t.Node.Id, LastDue = now
+                });
+                continue;
+            }
+            var settings = ScheduleOf(t.Node);
+            if (Schedules.Next(settings, Utc(state.LastDue)) is not { } due || due > now)
+                continue;
+            state.LastDue = now;
+            if (now - due > Grace)
+            {
+                Missed(state, $"Missed {due:yyyy-MM-dd HH:mm} UTC: the Gears server wasn't running.");
+                continue;
+            }
+            Save(state);
+            _ = Task.Run(async () =>
+            {
+                var (_, result, missed) = await FireAsync(project, environment, t, due, null, CancellationToken.None);
+                lock (_states)
+                {
+                    state.LastFired = missed ? state.LastFired : DateTime.UtcNow;
+                    state.LastResult = result;
+                    state.Missed = missed;
+                    db.Update(state);
+                }
+            }, CancellationToken.None);
+        }
+    }
+
+    /// <summary>Runs a scheduled automation now, by hand, as its schedule would.</summary>
+    /// <exception cref="GearsException">There's no such schedule there.</exception>
+    public async Task<string> RunNowAsync(GearsProject project, EnvironmentSlug environment, string kind, string automation, string nodeId, GearsUser user,
+        CancellationToken token = default)
+    {
+        var t = (await TriggersAsync(project, environment, "ScheduleTrigger", token))
+            .FirstOrDefault(x => x.Kind == kind && string.Equals(x.Definition.Name, automation, StringComparison.OrdinalIgnoreCase) && x.Node.Id == nodeId)
+            ?? throw new GearsException(GearsError.NotFound, $"There's no schedule {nodeId} in the {kind} {automation} here.");
+        var now = DateTime.UtcNow;
+        var (_, result, missed) = await FireAsync(project, environment, t, now, user, token);
+        if (missed)
+            throw new GearsException(GearsError.Conflict, result);
+        // Its last run, as the Schedules list shows it; its schedule still counts from its own last time.
+        lock (_states)
+        {
+            if (States(project, environment).FirstOrDefault(s => Same(s, t)) is { } state)
+            {
+                state.LastFired = now;
+                state.LastResult = $"{result} By hand.";
+                state.Missed = false;
+                db.Update(state);
+            }
+            else
+                db.Insert(new GearsScheduleState
+                {
+                    ProjectId = project.Id, Environment = environment.Value, Kind = t.Kind, Automation = t.Definition.Name, NodeId = t.Node.Id,
+                    LastDue = now, LastFired = now, LastResult = $"{result} By hand."
+                });
+        }
+        return result;
+    }
+
+    /// <summary>Starts a scheduled run: the run's id, what to show, and whether it missed (the Worker wasn't running).</summary>
+    private async Task<(string? RunId, string Result, bool Missed)> FireAsync(GearsProject project, EnvironmentSlug environment, Trigger t, DateTime due,
+        GearsUser? user, CancellationToken token)
+    {
+        var values = new JsonObject { ["scheduledFor"] = due.ToString("O") };
+        var by = user is null ? "Schedule" : string.IsNullOrWhiteSpace(user.Name) ? user.Email : user.Name;
+        try
+        {
+            if (t.Kind == Workflow)
+            {
+                var run = await runner.RunAsync(project, environment, user, t.Definition, values, "Schedule", t.Node.Id, null, token);
+                return (run.Id, run.Status == "Failed" ? $"Run {Short(run.Id)} failed: {run.Error}" : $"Run {Short(run.Id)} {run.Status.ToLowerInvariant()}.", false);
+            }
+            var started = await hosts.WorkerCommandAsync(project, environment,
+                ["start", t.Definition.Name, "--node", t.Node.Id, "--values", values.ToJsonString(), "--by", user?.Id.ToString() ?? "schedule"], token);
+            if (started.TryGetProperty("runId", out var id) && Guid.TryParse(id.GetString(), out var runId))
+            {
+                runs.Record(project, environment, runId, t.Definition.Name, "Started", t.Node.Id, 1, user is null ? "By its schedule" : "By hand, as its schedule would", by);
+                return (runId.ToString(), $"Started run {Short(runId.ToString())}.", false);
+            }
+            var error = started.TryGetProperty("error", out var e) ? e.GetString() : null;
+            return (null, $"Missed {due:yyyy-MM-dd HH:mm} UTC: {error ?? "the Worker didn't start it."}", true);
+        }
+        catch (GearsException e)
+        {
+            log.LogWarning("The schedule {Node} of the {Kind} {Automation} in {Project} ({Environment}) missed {Due}: {Reason}", t.Node.Id, t.Kind,
+                t.Definition.Name, project.Slug, environment.Value, due, e.Message);
+            return (null, $"Missed {due:yyyy-MM-dd HH:mm} UTC: {e.Message}", true);
+        }
+    }
+
+    private void Missed(GearsScheduleState state, string why)
+    {
+        state.LastResult = why;
+        state.Missed = true;
+        Save(state);
+        log.LogWarning("{Why} ({Kind} {Automation}, {Node})", why, state.Kind, state.Automation, state.NodeId);
+    }
+
+    private void Save(GearsScheduleState state)
+    {
+        lock (_states)
+            db.Update(state);
+    }
+
+    private List<GearsScheduleState> States(GearsProject project, EnvironmentSlug environment)
+        => [.. db.Find<GearsScheduleState>(q => q.ToList()).Where(s => s.ProjectId == project.Id && s.Environment == environment.Value)];
+
+    private static bool Same(GearsScheduleState s, Trigger t)
+        => s.Kind == t.Kind && string.Equals(s.Automation, t.Definition.Name, StringComparison.OrdinalIgnoreCase) && s.NodeId == t.Node.Id;
+
+    private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
+    private static DateTime? Utc(DateTime? value) => value is { } v ? Utc(v) : null;
+    private static string Short(string id) => id.Length > 8 ? id[..8] : id;
+
+    // ---- Page actions ----
+
+    /// <summary>The environment's automations a page can run: those with a Page action trigger.</summary>
+    public async Task<IReadOnlyList<PageActionInfo>> PageActionsAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token = default)
+        => [.. (await TriggersAsync(project, environment, "PageActionTrigger", token))
+            .GroupBy(t => (t.Kind, t.Definition.Name)).Select(g => g.First())
+            .Select(t => new PageActionInfo(t.Kind, t.Definition.Name, t.Node.Id, RoleOf(t.Node)))
+            .OrderBy(a => a.Automation, StringComparer.OrdinalIgnoreCase)];
+
+    private static ProjectRole RoleOf(NodeDefinition node)
+        => ((PageActionSettings)NodeTypeRegistry.ReadSettings(NodeHost.Standard.Find("PageActionTrigger")!, node.Settings)!).Role;
+
+    /// <summary>
+    /// Runs an automation from a page (decision 42), if the caller's role there is at least its
+    /// trigger's (decision 43): a workflow on the server, with <c>rows</c> and the values, giving
+    /// back its result; or a pipeline in the running Worker, an item per row.
+    /// </summary>
+    /// <exception cref="GearsException">There's no such automation with a Page action trigger, the caller may not run it, or it can't start.</exception>
+    public async Task<PageActionResult> RunPageActionAsync(GearsProject project, EnvironmentSlug environment, ProjectRole role, GearsUser user,
+        PageActionRequest request, CancellationToken token = default)
+    {
+        var kind = request.Kind?.Trim().ToLowerInvariant();
+        if (kind is not (Pipeline or Workflow))
+            throw new GearsException(GearsError.Validation, "Say whether it's a pipeline or a workflow.");
+        var t = (await TriggersAsync(project, environment, "PageActionTrigger", token))
+            .FirstOrDefault(x => x.Kind == kind && string.Equals(x.Definition.Name, request.Name, StringComparison.OrdinalIgnoreCase))
+            ?? throw new GearsException(GearsError.NotFound, $"There's no {kind} {request.Name} with a Page action trigger in {environments.Info(project, environment).Name}.");
+        var needed = RoleOf(t.Node);
+        if (role < needed)
+            throw new GearsException(GearsError.Forbidden, $"Only a {needed} or above may run {t.Definition.Name}.");
+        var rows = request.Rows ?? [];
+        var by = string.IsNullOrWhiteSpace(user.Name) ? user.Email : user.Name;
+
+        if (kind == Workflow)
+        {
+            var values = (JsonObject?)request.Values?.DeepClone() ?? [];
+            values["rows"] = rows.DeepClone();
+            var reply = new WorkflowReply();
+            var run = await runner.RunAsync(project, environment, user, t.Definition, values, "Page action", t.Node.Id, reply, token);
+            JsonNode? result = reply.Status is not null ? reply.Body?.DeepClone() : run.Trace?.LastOrDefault(s => s.Items.Count > 0)?.Items[0].State["values"]?.DeepClone();
+            return new PageActionResult(Workflow, run.Id, run.Status, run.Status == "Failed" ? null : result, run.Error, 1);
+        }
+
+        // A pipeline: an item per row (or one, with the values, when there are none), from a file, so many rows fit.
+        var file = Path.Combine(Path.GetTempPath(), $"gears-rows-{Guid.NewGuid():N}.json");
+        try
+        {
+            List<string> args = ["start", t.Definition.Name, "--node", t.Node.Id, "--values", (request.Values ?? []).ToJsonString(), "--by", user.Id.ToString()];
+            if (rows.Count > 0)
+            {
+                await File.WriteAllTextAsync(file, rows.ToJsonString(), token);
+                args.AddRange(["--rows-file", file]);
+                if (!string.IsNullOrWhiteSpace(request.Model))
+                    args.AddRange(["--rows-model", request.Model.Trim()]);
+            }
+            var started = await hosts.WorkerCommandAsync(project, environment, args, token);
+            if (!started.TryGetProperty("runId", out var id) || !Guid.TryParse(id.GetString(), out var runId))
+                throw new GearsException(GearsError.Conflict, started.TryGetProperty("error", out var e) ? e.GetString() ?? "It didn't start." : "It didn't start.");
+            var items = Math.Max(rows.Count, 1);
+            runs.Record(project, environment, runId, t.Definition.Name, "Started", t.Node.Id, items, $"From a page, with {items} {(items == 1 ? "item" : "items")}", by);
+            return new PageActionResult(Pipeline, runId.ToString(), "Running", null, null, items);
+        }
+        finally
+        {
+            try { File.Delete(file); } catch (IOException) { }
+        }
+    }
+}

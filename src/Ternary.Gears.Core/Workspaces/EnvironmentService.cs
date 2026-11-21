@@ -16,9 +16,10 @@ namespace Ternary.Gears.Workspaces;
 /// <param name="AppliedCommit">The commit last applied.</param>
 /// <param name="AppliedAt">When.</param>
 /// <param name="ResultLimit">The most rows a page's component reads at once (a table without pages, a CSV download).</param>
+/// <param name="SchedulesOn">Whether its Schedule triggers fire (decision 41: on unless turned off).</param>
 public sealed record EnvironmentInfo(EnvironmentSlug Slug, string Name, string? Description, int Order,
     bool Configured, bool IsDefault, string? ConnectionString, string? AppliedCommit, DateTime? AppliedAt,
-    int ResultLimit = EnvironmentService.DefaultResultLimit);
+    int ResultLimit = EnvironmentService.DefaultResultLimit, bool SchedulesOn = true);
 
 /// <summary>Who released a commit to an environment, and what did (<c>Promote to Staging</c>), for its release.</summary>
 public sealed record ReleaseNote(GearsUser By, string What);
@@ -172,6 +173,28 @@ public sealed class EnvironmentService(
         return Describe(project, record);
     }
 
+    /// <summary>Whether the environment's Schedule triggers fire (decision 41): on unless turned off.</summary>
+    public bool SchedulesOn(GearsProject project, EnvironmentSlug slug) => Settings(project, slug)?.SchedulesOff != true;
+
+    /// <summary>Turns the environment's Schedule triggers on or off.</summary>
+    /// <exception cref="GearsException">The project has no such environment.</exception>
+    public EnvironmentInfo SetSchedules(GearsProject project, EnvironmentSlug slug, bool on)
+    {
+        licenses.EnsureWritable();
+        var record = Get(project, slug);
+        lock (_gate)
+        {
+            if (Settings(project, slug) is { } settings)
+            {
+                settings.SchedulesOff = !on;
+                db.Update(settings);
+            }
+            else
+                db.Insert(new GearsEnvironmentSettings { ProjectId = project.Id, Environment = slug.Value, SchedulesOff = !on });
+        }
+        return Describe(project, record);
+    }
+
     private GearsEnvironmentSettings? Settings(GearsProject project, EnvironmentSlug slug)
         => db.Find<GearsEnvironmentSettings>(q => q.ToList()).FirstOrDefault(s => s.ProjectId == project.Id && s.Environment == slug.Value);
 
@@ -275,7 +298,8 @@ public sealed class EnvironmentService(
         var configured = record.ProtectedConnectionString is { Length: > 0 };
         var connection = configured ? protector.Unprotect(record.ProtectedConnectionString!) : DefaultConnectionString(project, slug);
         return new EnvironmentInfo(slug, record.Name, record.Description, record.Order, connection is not null, !configured && connection is not null,
-            Mask(connection), record.AppliedCommit, record.AppliedAt, Settings(project, slug)?.ResultLimit ?? DefaultResultLimit);
+            Mask(connection), record.AppliedCommit, record.AppliedAt, Settings(project, slug)?.ResultLimit ?? DefaultResultLimit,
+            Settings(project, slug)?.SchedulesOff != true);
     }
 
     private string? DefaultConnectionString(GearsProject project, EnvironmentSlug slug)

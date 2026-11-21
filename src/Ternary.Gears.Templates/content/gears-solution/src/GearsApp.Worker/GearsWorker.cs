@@ -17,7 +17,7 @@ namespace GearsApp.Worker;
 /// command it runs as a service. The commands Gears runs, each printing one JSON object:
 /// <list type="bullet">
 /// <item><c>gears-work describe</c>: the node types and each pipeline's checks. Needs no database.</item>
-/// <item><c>gears-work start &lt;pipeline&gt; [--node id] [--values json] [--source Type:Id]</c>: starts a run with one item.</item>
+/// <item><c>gears-work start &lt;pipeline&gt; [--node id] [--values json] [--source Type:Id] [--rows-file path [--rows-model Model]]</c>: starts a run with one item, or one per row of the file's JSON array (a page action's rows, each over the values; with a model, each row's Id is its source record).</item>
 /// <item><c>gears-work add &lt;pipeline&gt; [--node id] [--values json] [--source Type:Id]</c>: adds an item to the pipeline's queue.</item>
 /// <item><c>gears-work status &lt;run&gt;</c>: a run's status and its counts by node and field.</item>
 /// <item><c>gears-work drain</c>: runs every worker until there's nothing to do.</item>
@@ -203,9 +203,24 @@ public static class GearsWorker
             return new JsonObject { ["error"] = "Name the pipeline: gears-work start <pipeline>." };
         var values = Option(args, "--values") is { } json ? JsonNode.Parse(json) as JsonObject ?? [] : [];
         SourceRef? source = Option(args, "--source") is { } text && text.Split(':', 2) is [var type, var id] ? new SourceRef(type, id) : null;
+        List<WorkSeed> seeds = [new WorkSeed(WorkState.Of(values), source, Option(args, "--node"))];
+        if (Option(args, "--rows-file") is { } file)
+        {
+            if (JsonNode.Parse(await File.ReadAllTextAsync(file)) is not JsonArray rows || rows.Count == 0)
+                return new JsonObject { ["error"] = "There are no rows to start the run with." };
+            var model = Option(args, "--rows-model");
+            seeds = [.. rows.OfType<JsonObject>().Select(row =>
+            {
+                var state = (JsonObject)values.DeepClone();
+                foreach (var (name, value) in row)
+                    state[name] = value?.DeepClone();
+                var id = row.FirstOrDefault(p => string.Equals(p.Key, "id", StringComparison.OrdinalIgnoreCase)).Value?.ToString();
+                return new WorkSeed(WorkState.Of(state), model is not null && id is not null ? new SourceRef(model, id) : source, Option(args, "--node"));
+            })];
+        }
         try
         {
-            var run = await runtime.StartAsync(args[2], [new WorkSeed(WorkState.Of(values), source, Option(args, "--node"))], Option(args, "--by") ?? "gears-work");
+            var run = await runtime.StartAsync(args[2], seeds, Option(args, "--by") ?? "gears-work");
             return new JsonObject { ["runId"] = run.Id.ToString(), ["pipeline"] = run.Pipeline };
         }
         catch (Exception ex) when (ex is KeyNotFoundException or ArgumentException)

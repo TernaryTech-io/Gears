@@ -293,7 +293,7 @@ public static class ComponentCatalog
 
     /// <summary>The actions' names.</summary>
     public const string RefreshData = "refreshData", SetVariable = "setVariable", GoTo = "goTo", ShowNotification = "showNotification",
-        Confirm = "confirm", CopyToClipboard = "copyToClipboard", Download = "download", RunScript = "runScript";
+        Confirm = "confirm", CopyToClipboard = "copyToClipboard", Download = "download", RunScript = "runScript", RunAutomation = "runAutomation";
 
     /// <summary>The most characters a Run script handler's script has.</summary>
     public const int MaxScript = 20_000;
@@ -331,7 +331,11 @@ public static class ComponentCatalog
             [new("src", "File", PropertyKind.Pdf, true), new("fileName", "File name", PropertyKind.Text)]),
         new(RunScript, "Run script",
             "Runs JavaScript in a sandbox: it reads the page's values, calls components' methods, sets variables and reads data, through gears. Its result can go in a variable for Then. It fails when it throws or runs past the time limit.",
-            null, [new("script", "Script", PropertyKind.Text, true), new("result", "Result in", PropertyKind.Text)], true)
+            null, [new("script", "Script", PropertyKind.Text, true), new("result", "Result in", PropertyKind.Text)], true),
+        new(RunAutomation, "Run automation",
+            "Runs a workflow or a pipeline with a Page action trigger on rows (a table's selected rows), as the signed-in person. A workflow's result can go in a variable for Then; a pipeline starts an item per row. It fails when it can't run, or the person's role is below the trigger's.",
+            null, [new("kind", "Pipeline or workflow", PropertyKind.Choice, true), new("name", "Automation", PropertyKind.Text, true), new("rows", "Rows", PropertyKind.Json),
+                new("values", "Values", PropertyKind.Json), new("model", "The rows' model", PropertyKind.Text), new("result", "Result in", PropertyKind.Text)], true)
     ];
 
     /// <summary>The actions' names, in order.</summary>

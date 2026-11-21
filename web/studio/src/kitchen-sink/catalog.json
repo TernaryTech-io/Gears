@@ -222,6 +222,51 @@
         }
       ],
       "canFail": true
+    },
+    {
+      "name": "runAutomation",
+      "label": "Run automation",
+      "description": "Runs a workflow or a pipeline with a Page action trigger on rows (a table\u0027s selected rows), as the signed-in person. A workflow\u0027s result can go in a variable for Then; a pipeline starts an item per row. It fails when it can\u0027t run, or the person\u0027s role is below the trigger\u0027s.",
+      "target": null,
+      "parameters": [
+        {
+          "name": "kind",
+          "label": "Pipeline or workflow",
+          "kind": "Choice",
+          "required": true
+        },
+        {
+          "name": "name",
+          "label": "Automation",
+          "kind": "Text",
+          "required": true
+        },
+        {
+          "name": "rows",
+          "label": "Rows",
+          "kind": "Json",
+          "required": false
+        },
+        {
+          "name": "values",
+          "label": "Values",
+          "kind": "Json",
+          "required": false
+        },
+        {
+          "name": "model",
+          "label": "The rows\u0027 model",
+          "kind": "Text",
+          "required": false
+        },
+        {
+          "name": "result",
+          "label": "Result in",
+          "kind": "Text",
+          "required": false
+        }
+      ],
+      "canFail": true
     }
   ],
   "types": [

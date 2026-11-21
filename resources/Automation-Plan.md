@@ -1913,6 +1913,69 @@ node rerun, and the run's history shows each person's part.
    - **Schedule**, for pipelines and workflows, fired by the server (decision 36).
    - **Page action:** D11c's "run a workflow on the selected rows".
    - **Manual** for pipelines: the Run of step 1, from the canvas.
+
+   *Built 2026-11-21, awaiting review (decisions 36, 41–43):*
+   - **The Schedule trigger** (Core, Triggers):
+     - **Every:** so many minutes or hours (on the clock: every 15 runs at :00, :15, :30, :45); a day,
+       weekdays, a day of the week or of the month (a shorter month's last day), at a time; or a
+       cron expression (five fields, with lists, ranges and steps).
+     - **Time zone:** as Europe/London; UTC when empty. Summer time is followed: a time the
+       clock skips doesn't happen.
+     - **The item it sends on** holds `scheduledFor`, the time it was due.
+     - **Problems** (a time that isn't one, a bad cron field, an unknown zone) are named, and
+       such a schedule doesn't fire.
+   - **The server fires them** (`AutomationTriggers`, `ScheduleService`):
+     - **When:** every 20 seconds it checks every project's environments whose Schedules are on
+       (Development included, decision 41).
+     - **What it starts:** a workflow runs on the server; a pipeline starts in the environment's
+       running Worker, from that node, and its history says "By its schedule".
+     - **Counting:** a schedule seen for the first time counts from then.
+     - **Missed:** a time missed by more than five minutes (the server was stopped) isn't made
+       up; it's kept as missed. A pipeline's time with the Worker stopped is missed too, with why.
+     - **Its state** (last due, last run, what happened) is kept in the Gears database
+       (`gears_schedules`).
+   - **The Schedules switch:** per environment, on by default, kept by Gears rather than in git.
+   - **The Page action trigger** (Core, Triggers): Who may run it (a role, Viewer by default,
+     decision 43).
+   - **Running one from a page** (decision 42):
+     - **The action:** Run automation, a page action: the automation (Development's pipelines
+       and workflows with a Page action trigger, listed), Rows (such as
+       `{{ ordersTable.selectedRows }}`), the rows' model, and Result in.
+     - **A workflow** runs on the server with `rows` and the values. Its result (a Respond
+       node's body, or the last step's first item) goes in the variable for Then.
+     - **A pipeline** starts in the running Worker with an item per row. With a model, each
+       row's Id is its source record. The Worker's `start` takes `--rows-file`, so many rows fit.
+     - **Who may:** the server checks the caller's role against the trigger's (403 below it).
+     - **What the person sees:** a failure shows a notification, and If it fails runs.
+   - **Server:**
+     - `GET/PUT /environments/{kind}/schedules`: the schedules (next three times, last result)
+       and the switch (Builders);
+     - `POST …/schedules/run`: Run now, for Builders, recorded as its last run, by hand;
+     - `GET …/page-actions` and `POST …/page-actions/run`.
+   - **The Studio:**
+     - **Automation › Schedules:** each schedule with what it says, its next times and its last
+       result (missed ones marked), Run now, and the environment's switch.
+     - **The App Builder:** the Run automation action's form.
+   - **Tests:**
+     - `ScheduleTests` (Pipelines): minutes and hours on the clock; days, weekdays, weeks and
+       months; a time zone and summer time; cron; problems.
+     - `TriggerTests` (Server, Integration, a real Worker):
+       - a workflow's schedule ticked: counted from first sight, fired when due (its record
+         saved with the time), then a missed time kept;
+       - the switch off stops it;
+       - a pipeline's schedule run by hand misses while the Worker is stopped;
+       - a page action: refused for a Viewer, run for an Editor with two rows (an item each),
+         and its history;
+       - a workflow's page action gives back its rows.
+   - **Browser check** (a real Worker):
+     - Schedules lists the workflow with its next times; Run now runs it and shows it as its
+       last run; the switch stops them;
+     - an app page's button runs the pipeline on the two chosen orders, and Then's notification
+       shows; the Worker saves those two;
+     - dark theme, and no page errors.
+   - **Fixed along the way:** Run now wasn't shown as the schedule's last run.
+   - **Not done:** a page action can't start a pipeline while the Worker is stopped (as with Run);
+     it fails with why.
 6. **The exit test:**
    - 100k rows;
    - a Gate where 2% are corrected and approved;
@@ -2563,6 +2626,16 @@ Decided 2026-11-21 for A5 step 4 (the user):
     counts the values that won't fit (too long, the wrong type, missing where required).
 40. **A run's profile is kept in the environment's database,** in a work table of its own
     (`gears_work_profile`) beside the counts. The server reads it as it reads runs.
+
+Decided 2026-11-21 for A5 step 5 (the user):
+41. **Schedules fire in every environment they're in,** Development included. Each environment
+    has a Schedules switch (on by default, not in git) to stop them there.
+42. **A page action starts workflows and pipelines.** A "Run automation" page action names a
+    workflow or a pipeline with a Page action trigger and passes the selected rows.
+    - **A workflow** runs on the server and can give the page a result for Then.
+    - **A pipeline** starts in the running Worker, an item per row.
+43. **The Page action trigger says who may run it:** a role (Viewer by default). The server
+    checks the caller's role in that environment.
 
 ## Open questions
 

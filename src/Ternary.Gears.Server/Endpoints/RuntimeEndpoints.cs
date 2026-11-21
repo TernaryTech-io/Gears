@@ -154,3 +154,37 @@ internal sealed class ViewCleanupService(ViewCleanup cleanup, Setup.SetupService
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
+
+/// <summary>
+/// Fires the Schedule triggers that are due (decision 36), every <see cref="Every"/>, once setup is
+/// complete: every project's environments whose Schedules are on (see <see cref="Automation.AutomationTriggers"/>).
+/// </summary>
+internal sealed class ScheduleService(Automation.AutomationTriggers triggers, Setup.SetupService setup, IHostApplicationLifetime lifetime,
+    ILogger<ScheduleService> logger) : BackgroundService
+{
+    public static readonly TimeSpan Every = TimeSpan.FromSeconds(20);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(Timeout.Infinite, lifetime.ApplicationStarted).ContinueWith(_ => { }, TaskScheduler.Default);
+            using var timer = new PeriodicTimer(Every);
+            do
+            {
+                if (!setup.IsComplete)
+                    continue;
+                try
+                {
+                    await triggers.TickAsync(DateTime.UtcNow, stoppingToken);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    logger.LogError(e, "The schedules couldn't be checked.");
+                }
+            }
+            while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException) { }
+    }
+}

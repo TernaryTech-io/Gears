@@ -282,6 +282,9 @@ public class GearsEnvironmentSettings : RecordBase, IGearsRecord
     /// <see langword="null"/> for the default.
     /// </summary>
     public int? ResultLimit { get; set; }
+
+    /// <summary>Whether its Schedule triggers are stopped (decision 41: they fire everywhere unless this is set).</summary>
+    public bool SchedulesOff { get; set; }
 }
 
 /// <summary>
@@ -737,4 +740,38 @@ public class GearsRunEvent : RecordBase, IGearsRecord
 
     /// <summary>When (UTC).</summary>
     public DateTime At { get; set; }
+}
+
+/// <summary>
+/// A Schedule trigger's last firing in an environment (decision 36): when it was last due, and
+/// what happened, so the server fires each time once, and the Studio shows it.
+/// </summary>
+[DbTable("gears_schedules")]
+public class GearsScheduleState : RecordBase, IGearsRecord
+{
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>pipeline or workflow.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>The pipeline's or workflow's name.</summary>
+    public string Automation { get; set; } = string.Empty;
+
+    /// <summary>The Schedule trigger node's id.</summary>
+    public string NodeId { get; set; } = string.Empty;
+
+    /// <summary>When it was last due, fired or not (UTC); the next time is after it.</summary>
+    public DateTime LastDue { get; set; }
+
+    /// <summary>When it last started a run (UTC).</summary>
+    public DateTime? LastFired { get; set; }
+
+    /// <summary>What happened last: the run it started, or why it missed.</summary>
+    public string? LastResult { get; set; }
+
+    /// <summary>Whether it missed its last time.</summary>
+    public bool Missed { get; set; }
 }

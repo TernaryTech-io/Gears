@@ -1603,6 +1603,20 @@ public static partial class PageRules
                 if (Text("result") is { Length: > 0 } into && variables.All(v => v.Name != into || v.Input))
                     add(where, $"Run script's result goes in a variable; there's no variable named {into}.");
                 break;
+            case ComponentCatalog.RunAutomation:
+                if (Text("kind") is { } automationKind && automationKind is not ("pipeline" or "workflow"))
+                    add(where, "Run automation runs a pipeline or a workflow.");
+                if (Text("name") is { } automation && (string.IsNullOrWhiteSpace(automation) || automation.Length > 64))
+                    add(where, "Run automation needs the automation's name.");
+                if (Text("result") is { Length: > 0 } resultInto)
+                {
+                    if (variables.All(v => v.Name != resultInto || v.Input))
+                        add(where, $"Run automation's result goes in a variable; there's no variable named {resultInto}.");
+                    if (Text("kind") == "pipeline")
+                        add(where, "A pipeline gives no result: it starts, and its items go on in the Worker.");
+                }
+                Within("model", 200);
+                break;
             case ComponentCatalog.GoTo:
                 var page = Text("page");
                 var url = Text("url");

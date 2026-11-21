@@ -1,0 +1,279 @@
+using System.ComponentModel.DataAnnotations;
+using System.Globalization;
+using Ternary.Gears.Records;
+
+namespace Ternary.Gears.Pipelines.Standard;
+
+/// <summary>How often a Schedule trigger fires.</summary>
+public enum ScheduleEvery
+{
+    /// <summary>Every so many minutes, on the clock (every 15: at :00, :15, :30, :45).</summary>
+    Minutes,
+    /// <summary>Every so many hours, on the hour.</summary>
+    Hours,
+    /// <summary>Every day at a time.</summary>
+    Day,
+    /// <summary>Monday to Friday at a time.</summary>
+    Weekdays,
+    /// <summary>One day of the week at a time.</summary>
+    Week,
+    /// <summary>One day of the month at a time (the last day, in a shorter month).</summary>
+    Month,
+    /// <summary>A cron expression: minute, hour, day of the month, month, day of the week.</summary>
+    Cron
+}
+
+/// <summary>The Schedule trigger's settings.</summary>
+public sealed class ScheduleSettings
+{
+    [Display(Name = "Every", Description = "How often it runs.")]
+    public ScheduleEvery Every { get; set; } = ScheduleEvery.Day;
+
+    [ShownWhen(nameof(Every), ScheduleEvery.Minutes, ScheduleEvery.Hours)]
+    [Display(Name = "How many", Description = "Every this many minutes or hours, on the clock: every 15 minutes runs at :00, :15, :30 and :45.")]
+    public int Interval { get; set; } = 15;
+
+    [ShownWhen(nameof(Every), ScheduleEvery.Day, ScheduleEvery.Weekdays, ScheduleEvery.Week, ScheduleEvery.Month)]
+    [Display(Name = "At", Description = "The time of day, as 08:00 (24-hour).")]
+    public string At { get; set; } = "08:00";
+
+    [ShownWhen(nameof(Every), ScheduleEvery.Week)]
+    [Display(Name = "On", Description = "The day of the week.")]
+    public DayOfWeek Day { get; set; } = DayOfWeek.Monday;
+
+    [ShownWhen(nameof(Every), ScheduleEvery.Month)]
+    [Display(Name = "Day of the month", Description = "1 to 31; a shorter month runs on its last day.")]
+    public int DayOfMonth { get; set; } = 1;
+
+    [ShownWhen(nameof(Every), ScheduleEvery.Cron)]
+    [Display(Name = "Cron", Description = "Five fields: minute, hour, day of the month, month, day of the week (0 or 7 is Sunday). As 0 8 * * 1-5: 08:00 on weekdays.")]
+    public string? Cron { get; set; }
+
+    [Display(Name = "Time zone", Description = "Whose clock the times are on, as Europe/London or America/Chicago. UTC when empty.")]
+    public string? TimeZone { get; set; }
+}
+
+/// <summary>
+/// Timers &amp; Triggers: a run on a schedule, fired by the Gears server (decision 36) in every
+/// environment whose Schedules are on (decision 41). A workflow runs on the server; a pipeline
+/// starts in the environment's running Worker (a stopped one misses its time, and that's kept).
+/// The item it sends on holds <c>scheduledFor</c>, the time it was due (UTC).
+/// </summary>
+[NodeType("Schedule", Key = "ScheduleTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
+    Description = "Starts a run on a schedule: every so many minutes or hours, daily, on weekdays, weekly, monthly, or by cron.")]
+public sealed class ScheduleTriggerNode : Node<ScheduleSettings>
+{
+    public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+}
+
+/// <summary>The Page action trigger's settings.</summary>
+public sealed class PageActionSettings
+{
+    [Display(Name = "Who may run it", Description = "The least role in the environment that may run it from a page; the server checks it.")]
+    public ProjectRole Role { get; set; } = ProjectRole.Viewer;
+}
+
+/// <summary>
+/// Timers &amp; Triggers: a run started from an app's page, by its "Run automation" action
+/// (decision 42), with the rows it passes (a table's selected rows). A workflow gets one item
+/// holding <c>rows</c> and the action's values, and its last step's first item (or a Respond
+/// node's body) goes back to the page. A pipeline gets an item per row. Only callers with the
+/// role it names may run it (decision 43).
+/// </summary>
+[NodeType("Page action", Key = "PageActionTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
+    Description = "Starts a run from an app's page, on the rows it passes (a table's selected rows).")]
+public sealed class PageActionTriggerNode : Node<PageActionSettings>
+{
+    public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+}
+
+/// <summary>When a Schedule trigger fires: its next time, and how it reads.</summary>
+public static class Schedules
+{
+    /// <summary>The furthest ahead a next time is looked for.</summary>
+    private const int MaxDays = 366 * 5;
+
+    /// <summary>What's wrong with a schedule's settings; null when it can run.</summary>
+    public static string? Problem(ScheduleSettings s)
+    {
+        if (Zone(s) is null)
+            return $"There's no time zone {s.TimeZone}: name one as Europe/London.";
+        return s.Every switch
+        {
+            ScheduleEvery.Minutes when s.Interval is < 1 or > 1440 => "Every 1 to 1,440 minutes.",
+            ScheduleEvery.Hours when s.Interval is < 1 or > 24 => "Every 1 to 24 hours.",
+            ScheduleEvery.Day or ScheduleEvery.Weekdays or ScheduleEvery.Week or ScheduleEvery.Month when Time(s.At) is null => $"{s.At} isn't a time: as 08:00.",
+            ScheduleEvery.Month when s.DayOfMonth is < 1 or > 31 => "The day of the month is 1 to 31.",
+            ScheduleEvery.Cron => CronSchedule.TryParse(s.Cron, out _, out var why) ? null : why,
+            _ => null
+        };
+    }
+
+    /// <summary>The first time after <paramref name="afterUtc"/> it fires (UTC); null when it can't run, or never does.</summary>
+    public static DateTime? Next(ScheduleSettings s, DateTime afterUtc)
+    {
+        if (Problem(s) is not null || Zone(s) is not { } zone)
+            return null;
+        var (days, minutes) = Pattern(s);
+        var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(afterUtc, DateTimeKind.Utc), zone);
+        var startMinute = local.Hour * 60 + local.Minute;
+        for (var d = 0; d < MaxDays; d++)
+        {
+            var day = DateOnly.FromDateTime(local).AddDays(d);
+            if (!days(day))
+                continue;
+            foreach (var minute in minutes)
+            {
+                if (d == 0 && minute <= startMinute)
+                    continue;
+                var at = day.ToDateTime(new TimeOnly(minute / 60, minute % 60));
+                // A time the clock skips (summer time starting) doesn't happen; one it repeats fires the first time.
+                if (zone.IsInvalidTime(at))
+                    continue;
+                var utc = TimeZoneInfo.ConvertTimeToUtc(at, zone);
+                if (utc > afterUtc)
+                    return utc;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>How the schedule reads: "Every day at 08:00 (UTC)".</summary>
+    public static string Describe(ScheduleSettings s)
+    {
+        var zone = string.IsNullOrWhiteSpace(s.TimeZone) ? "UTC" : s.TimeZone.Trim();
+        return s.Every switch
+        {
+            ScheduleEvery.Minutes => s.Interval == 1 ? "Every minute" : $"Every {s.Interval} minutes",
+            ScheduleEvery.Hours => s.Interval == 1 ? "Every hour" : $"Every {s.Interval} hours",
+            ScheduleEvery.Day => $"Every day at {s.At} ({zone})",
+            ScheduleEvery.Weekdays => $"Weekdays at {s.At} ({zone})",
+            ScheduleEvery.Week => $"Every {s.Day} at {s.At} ({zone})",
+            ScheduleEvery.Month => $"Monthly on day {s.DayOfMonth} at {s.At} ({zone})",
+            _ => $"Cron {s.Cron?.Trim()} ({zone})"
+        };
+    }
+
+    private static TimeZoneInfo? Zone(ScheduleSettings s)
+    {
+        if (string.IsNullOrWhiteSpace(s.TimeZone) || s.TimeZone.Trim().Equals("UTC", StringComparison.OrdinalIgnoreCase))
+            return TimeZoneInfo.Utc;
+        try
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById(s.TimeZone.Trim());
+        }
+        catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException)
+        {
+            return null;
+        }
+    }
+
+    private static int? Time(string? text)
+        => TimeOnly.TryParseExact(text?.Trim(), ["H:mm", "HH:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? t.Hour * 60 + t.Minute : null;
+
+    // The days it runs on, and the minutes of those days, in order.
+    private static (Func<DateOnly, bool> Days, int[] Minutes) Pattern(ScheduleSettings s)
+    {
+        var at = Time(s.At) ?? 0;
+        return s.Every switch
+        {
+            ScheduleEvery.Minutes => (_ => true, [.. Enumerable.Range(0, 1440).Where(m => m % s.Interval == 0)]),
+            ScheduleEvery.Hours => (_ => true, [.. Enumerable.Range(0, 24).Where(h => h % s.Interval == 0).Select(h => h * 60)]),
+            ScheduleEvery.Day => (_ => true, [at]),
+            ScheduleEvery.Weekdays => (d => d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday), [at]),
+            ScheduleEvery.Week => (d => d.DayOfWeek == s.Day, [at]),
+            ScheduleEvery.Month => (d => d.Day == Math.Min(s.DayOfMonth, DateTime.DaysInMonth(d.Year, d.Month)), [at]),
+            _ => CronSchedule.TryParse(s.Cron, out var cron, out _) ? (cron!.Matches, cron.Minutes) : (_ => false, [])
+        };
+    }
+}
+
+/// <summary>A five-field cron expression: minute, hour, day of the month, month, day of the week.</summary>
+public sealed class CronSchedule
+{
+    private readonly HashSet<int> _days, _months, _weekdays;
+    private readonly bool _anyDay, _anyWeekday;
+
+    private CronSchedule(int[] minutes, HashSet<int> days, bool anyDay, HashSet<int> months, HashSet<int> weekdays, bool anyWeekday)
+    {
+        Minutes = minutes;
+        _days = days;
+        _anyDay = anyDay;
+        _months = months;
+        _weekdays = weekdays;
+        _anyWeekday = anyWeekday;
+    }
+
+    /// <summary>The minutes of the day it fires at, in order.</summary>
+    public int[] Minutes { get; }
+
+    /// <summary>Whether it fires on a day. As cron has it, with both days restricted either one does.</summary>
+    public bool Matches(DateOnly day)
+    {
+        if (!_months.Contains(day.Month))
+            return false;
+        var byDay = _days.Contains(day.Day);
+        var byWeekday = _weekdays.Contains((int)day.DayOfWeek);
+        return _anyDay && _anyWeekday ? true : _anyDay ? byWeekday : _anyWeekday ? byDay : byDay || byWeekday;
+    }
+
+    /// <summary>Reads an expression; false with why when it isn't one.</summary>
+    public static bool TryParse(string? text, out CronSchedule? cron, out string? why)
+    {
+        cron = null;
+        var fields = (text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (fields.Length != 5)
+        {
+            why = "A cron expression has five fields: minute, hour, day of the month, month, day of the week.";
+            return false;
+        }
+        string[] names = ["minute", "hour", "day of the month", "month", "day of the week"];
+        (int Min, int Max)[] ranges = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)];
+        var sets = new HashSet<int>[5];
+        for (var i = 0; i < 5; i++)
+        {
+            if (Field(fields[i], ranges[i].Min, ranges[i].Max) is not { } set)
+            {
+                why = $"The {names[i]} ({fields[i]}) isn't one: numbers {ranges[i].Min}–{ranges[i].Max}, *, lists (1,15), ranges (1-5) and steps (*/10).";
+                return false;
+            }
+            sets[i] = set;
+        }
+        // 7 is Sunday too.
+        if (sets[4].Remove(7))
+            sets[4].Add(0);
+        cron = new CronSchedule([.. sets[1].Order().SelectMany(h => sets[0].Order().Select(m => h * 60 + m))],
+            sets[2], fields[2] == "*", sets[3], sets[4], fields[4] == "*");
+        why = null;
+        return true;
+    }
+
+    private static HashSet<int>? Field(string field, int min, int max)
+    {
+        var set = new HashSet<int>();
+        foreach (var part in field.Split(','))
+        {
+            var step = 1;
+            var range = part;
+            if (part.Split('/') is [var r, var s])
+            {
+                if (!int.TryParse(s, out step) || step < 1)
+                    return null;
+                range = r;
+            }
+            int from, to;
+            if (range == "*")
+                (from, to) = (min, max);
+            else if (range.Split('-') is [var a, var b] && int.TryParse(a, out from) && int.TryParse(b, out to)) { }
+            else if (int.TryParse(range, out from))
+                to = part.Contains('/') ? max : from;
+            else
+                return null;
+            if (from < min || to > max || from > to)
+                return null;
+            for (var v = from; v <= to; v += step)
+                set.Add(v);
+        }
+        return set;
+    }
+}

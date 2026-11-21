@@ -533,10 +533,15 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
     /// <summary>Keeps what a person did to a run in its history.</summary>
     public void Record(GearsProject project, EnvironmentSlug environment, Guid runId, string pipeline, string action, string? nodeId, int count,
         string? details, GearsUser user)
+        => Record(project, environment, runId, pipeline, action, nodeId, count, details, NameOf(user), user.Id);
+
+    /// <summary>Keeps what happened to a run in its history, by a name: a person's, or a trigger's (Schedule).</summary>
+    public void Record(GearsProject project, EnvironmentSlug environment, Guid runId, string pipeline, string action, string? nodeId, int count,
+        string? details, string by, Key? userId = null)
         => db.Insert(new GearsRunEvent
         {
             ProjectId = project.Id, Environment = environment.Value, RunId = runId, Pipeline = pipeline, NodeId = nodeId, Action = action,
-            Count = count, Details = details, UserId = user.Id, UserName = NameOf(user), At = DateTime.UtcNow
+            Count = count, Details = details, UserId = userId ?? Key.NewKey(), UserName = by, At = DateTime.UtcNow
         });
 
     /// <summary>Forgets an environment's open store (its database was replaced, or the project deleted).</summary>

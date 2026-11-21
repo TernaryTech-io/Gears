@@ -192,6 +192,31 @@ internal static partial class WorkerEndpoints
             PipelineRuns runs, HttpContext context, CancellationToken token) =>
             Results.Ok(await runs.ProfileModelAsync(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), model, target, token)))
             .RequireAuthorization();
+        // Triggers the server fires (A5 step 5): schedules (decisions 36, 41) and page actions (42, 43).
+        var environmentApi = api.MapGroup("/projects/{id}/environments/{kind}").RequireAuthorization();
+        environmentApi.MapGet("/schedules", async (string id, string kind, ProjectService projects, AutomationTriggers triggers, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(await triggers.SchedulesAsync(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), token)));
+        environmentApi.MapPut("/schedules", async (string id, string kind, SchedulesRequest request, ProjectService projects, EnvironmentService environments,
+            AutomationTriggers triggers, HttpContext context, CancellationToken token) =>
+        {
+            var project = Access(projects, context, id, ProjectRole.Builder).Project;
+            environments.SetSchedules(project, HostingEndpoints.Kind(kind), request.On);
+            return Results.Ok(await triggers.SchedulesAsync(project, HostingEndpoints.Kind(kind), token));
+        });
+        environmentApi.MapPost("/schedules/run", async (string id, string kind, RunScheduleRequest request, ProjectService projects, AutomationTriggers triggers,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(new { result = await triggers.RunNowAsync(Access(projects, context, id, ProjectRole.Builder).Project, HostingEndpoints.Kind(kind),
+                request.Kind, request.Automation, request.Node, context.CurrentUser(), token) }));
+        environmentApi.MapGet("/page-actions", async (string id, string kind, ProjectService projects, AutomationTriggers triggers, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(await triggers.PageActionsAsync(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), token)));
+        environmentApi.MapPost("/page-actions/run", async (string id, string kind, PageActionRequest request, ProjectService projects, AutomationTriggers triggers,
+            HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            return Results.Ok(await triggers.RunPageActionAsync(access.Project, HostingEndpoints.Kind(kind), access.Role, context.CurrentUser(), request, token));
+        });
         // What people did to an environment's runs: the History section's Automation list.
         api.MapGet("/projects/{id}/environments/{kind}/run-history", (string id, string kind, int? take, ProjectService projects, PipelineRuns runs,
             HttpContext context) =>
@@ -244,3 +269,9 @@ internal static partial class WorkerEndpoints
     [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")]
     private static partial System.Text.RegularExpressions.Regex NodeProjectName();
 }
+
+/// <summary>Turns an environment's Schedule triggers on or off.</summary>
+public sealed record SchedulesRequest(bool On);
+
+/// <summary>Runs a scheduled automation now: its kind (pipeline or workflow), name and Schedule node.</summary>
+public sealed record RunScheduleRequest(string Kind, string Automation, string Node);
