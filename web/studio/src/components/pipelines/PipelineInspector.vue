@@ -165,10 +165,14 @@ const pickHint = (f: NodeSettingField) => f.picks === 'file'
 
 // ---- Settings: a form from the catalog; JSON for fields the catalog doesn't describe ----
 const fields = computed(() => info.value?.settings ?? [])
-/** Whether a setting shows: always, or while the setting it depends on has one of its values (any set value when it names none). */
-function showsField(f: NodeSettingField) {
+/**
+ * Whether a setting shows: always, or while the setting it depends on shows and has one of its
+ * values (any set value when it names none). Import's Key shows with Find by, which shows for Update and Upsert.
+ */
+function showsField(f: NodeSettingField, depth = 0): boolean {
   if (!f.when) return true
   const other = fields.value.find(x => x.name.toLowerCase() === f.when!.setting.toLowerCase())
+  if (other && depth < 5 && !showsField(other, depth + 1)) return false
   const value = String(setting(f.when.setting) ?? other?.default ?? '')
   return f.when.values.length ? f.when.values.some(v => v.toLowerCase() === value.toLowerCase()) : !!value && value.toLowerCase() !== 'none'
 }
@@ -334,7 +338,7 @@ function moveStage(index: number, by: number) {
       <TSeparator v-if="section === 'all'" label="Settings" />
       <template v-if="info">
         <p v-if="!fields.length && !extra.length" class="small text-secondary mb-0">{{ info.name }} has no settings.</p>
-        <template v-for="f in fields.filter(showsField)" :key="f.name">
+        <template v-for="f in fields.filter(f => showsField(f))" :key="f.name">
           <TSwitch v-if="f.type === 'boolean'" :model-value="(setting(f.name) ?? f.default) === true" :label="f.label" :description="f.description ?? undefined" :disabled="readOnly"
             @update:model-value="v => setSetting(f.name, v || undefined)" />
           <TFormField v-else-if="f.picks === 'expression'" :label="f.label" :description="f.description ?? undefined" :required="f.required"

@@ -48,7 +48,11 @@ public sealed class ImportNodeTests : IAsyncLifetime
         public string? Message => Assert.Single(Items, i => i.NodeId == "import").Message;
     }
 
-    private static async Task<Ran> RunAsync(GearsModels models, JsonObject settings, params JsonObject[] rows)
+    private static Task<Ran> RunAsync(GearsModels models, JsonObject settings, params JsonObject[] rows)
+        => RunAsync(models, settings, new InMemoryWorkStore(), [.. rows.Select(r => new WorkSeed(WorkState.Of(r), null))]);
+
+    // One item at a time: SQLite refuses a write while another holds the file.
+    private static async Task<Ran> RunAsync(GearsModels models, JsonObject settings, IWorkStore store, WorkSeed[] seeds, int batch = 10)
     {
         string[] outputs = ["Success", "Failure"];
         var pipeline = new PipelineDefinition
@@ -60,9 +64,9 @@ public sealed class ImportNodeTests : IAsyncLifetime
         };
         var kept = new KeptStates();
         var services = new ServiceCollection().AddSingleton(new GearsDefinitions()).AddSingleton(kept).AddSingleton(models).BuildServiceProvider();
-        var runtime = new PipelineRuntime(new InMemoryWorkStore(), Types, [pipeline], services);
-        var run = await runtime.StartAsync(pipeline.Name, [.. rows.Select(r => new WorkSeed(WorkState.Of(r), null))]);
-        var worker = runtime.Worker(new WorkerSettings { BatchSize = 10 });
+        var runtime = new PipelineRuntime(store, Types, [pipeline], services);
+        var run = await runtime.StartAsync(pipeline.Name, seeds);
+        var worker = runtime.Worker(new WorkerSettings { BatchSize = batch });
         while (await worker.RunOnceAsync() > 0) { }
         return new Ran(await runtime.Store.GetRunItemsAsync(run.Id), [.. kept.States]);
     }
@@ -105,6 +109,36 @@ public sealed class ImportNodeTests : IAsyncLifetime
         Assert.True(upserted.Kept.All(k => k.Model == "Success"), string.Join(" ", upserted.Items.Where(i => i.NodeId == "import").Select(i => i.Message)));
         Assert.Single(models.FindBy(customer, "Name", "Bob"));
         Assert.Equal("Ada L.", ((TestCustomer)Assert.Single(models.FindBy(customer, "AccountNumber", "A-1"))).Name);
+    }
+
+    [Fact]
+    public async Task Find_by_lineage_updates_what_a_source_record_was_saved_as_in_an_earlier_run()
+    {
+        var models = Models();
+        var customer = models.Get("TestCustomer");
+        var store = new InMemoryWorkStore();
+        WorkSeed Row(string id, string name) => new(WorkState.Of(new JsonObject { ["name"] = name, ["accountNumber"] = $"R-{id}" }), new SourceRef("Row", id));
+        var upsert = new JsonObject { ["model"] = "TestCustomer", ["mode"] = "upsert", ["match"] = "lineage" };
+
+        // First run: nothing saved before, so both are created, and lineage says where each went.
+        var first = await RunAsync(models, upsert, store, [Row("1", "Ada"), Row("2", "Bob")], batch: 1);
+        Assert.True(first.Kept.All(k => k.Model == "Success"), string.Join(" ", first.Items.Select(i => i.Message)));
+        var ada = (TestCustomer)Assert.Single(models.FindBy(customer, "Name", "Ada"));
+        Assert.Contains(await store.GetLineageAsync("Row", "1"), l => l.Kind == LineageKind.Import && l.TargetType == "TestCustomer" && l.TargetId == ada.Id.ToString());
+
+        // A rerun updates Ada's record (even with a new account number, which a key couldn't follow) and creates Cyd's.
+        var second = await RunAsync(models, upsert, store, [Row("1", "Ada L."), Row("3", "Cyd")], batch: 1);
+        Assert.True(second.Kept.All(k => k.Model == "Success"), string.Join(" ", second.Items.Select(i => i.Message)));
+        Assert.Equal($"Updated TestCustomer {ada.Id}.", second.Items.Single(i => i.NodeId == "import" && i.SourceId == "1").Message);
+        Assert.Equal("Ada L.", ((TestCustomer)models.Fetch(customer, ada.Id)!).Name);
+        Assert.Equal(3, models.Query(customer).Count());
+
+        // Update by lineage: a source record never saved, and an item with no source record, fail and say why.
+        var update = new JsonObject { ["model"] = "TestCustomer", ["mode"] = "update", ["match"] = "lineage" };
+        Assert.Equal("Row 9 hasn't been saved as a TestCustomer before.", (await RunAsync(models, update, store, [Row("9", "Dee")])).Message);
+        Assert.Equal("The item has no source record, so lineage can't find the TestCustomer it was saved as.",
+            (await RunAsync(models, update, new JsonObject { ["name"] = "Eve" })).Message);
+        Assert.Equal(3, models.Query(customer).Count());
     }
 
     [Theory]

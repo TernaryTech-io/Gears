@@ -17,6 +17,15 @@ public enum ImportMode
     Upsert
 }
 
+/// <summary>How Update and Upsert find the record.</summary>
+public enum ImportMatch
+{
+    /// <summary>By a property, such as Number: the record whose Number is the item's.</summary>
+    Key,
+    /// <summary>By lineage: the record this item's source record was saved as before, in any run.</summary>
+    Lineage
+}
+
 /// <summary>The Import node's settings.</summary>
 public sealed class ImportSettings
 {
@@ -27,7 +36,11 @@ public sealed class ImportSettings
     [Display(Name = "Action")]
     public ImportMode Mode { get; set; } = ImportMode.Create;
 
-    [Picks(SettingPicks.Property, Of = nameof(Model)), ShownWhen(nameof(Mode), ImportMode.Update, ImportMode.Upsert)]
+    [ShownWhen(nameof(Mode), ImportMode.Update, ImportMode.Upsert)]
+    [Display(Name = "Find by", Description = "Key: the record whose key property is the item's. Lineage: the record this item's source record was saved as before, so a rerun updates rather than makes another.")]
+    public ImportMatch Match { get; set; } = ImportMatch.Key;
+
+    [Picks(SettingPicks.Property, Of = nameof(Model)), ShownWhen(nameof(Match), ImportMatch.Key)]
     [Display(Name = "Key", Description = "The property that finds the record, such as Number: the record whose Number is the item's.")]
     public string? Key { get; set; }
 
@@ -40,17 +53,24 @@ public sealed class ImportSettings
 
 /// <summary>
 /// Load: saves the item's values as a record of a Project Database model, creating it, or
-/// changing the one its key finds. The saved record (with its Id) goes in a value, and the item
+/// changing the one its key or its lineage finds. Every save is recorded in lineage: where the
+/// item's source record went, so a later run (Find by Lineage) updates that record. The saved record (with its Id) goes in a value, and the item
 /// points to it from then on. The write starts the environment's Record changed workflows. An
 /// Execute step writes nothing: a created record gets a made-up Id.
 /// </summary>
 [NodeType("Import", Key = "Import", Category = "Load", Kind = NodeKind.Core,
-    Description = "Saves the item as a record: creates it, or updates the one its key finds.")]
+    Description = "Saves the item as a record: creates it, or updates the one its key or lineage finds.")]
 public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
 {
-    public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Run(context));
+    public override async Task<NodeResult> RunAsync(NodeContext context)
+    {
+        // Where this item's source record was saved before, for Find by Lineage.
+        IReadOnlyList<SourceRef> previous = Settings.Mode != ImportMode.Create && Settings.Match == ImportMatch.Lineage
+            ? await context.PreviousImportsAsync() : [];
+        return Run(context, previous);
+    }
 
-    private NodeResult Run(NodeContext context)
+    private NodeResult Run(NodeContext context, IReadOnlyList<SourceRef> previous)
     {
         if (models.Find(Settings.Model ?? string.Empty) is not { } model)
             return Failure($"There's no model {Settings.Model} in this build.");
@@ -68,7 +88,38 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
         try
         {
             IRecord? existing = null;
-            if (Settings.Mode != ImportMode.Create)
+            if (Settings.Mode != ImportMode.Create && Settings.Match == ImportMatch.Lineage)
+            {
+                if (context.Source is null)
+                {
+                    if (Settings.Mode == ImportMode.Update)
+                        return Failure($"The item has no source record, so lineage can't find the {model.Name} it was saved as.");
+                }
+                else
+                {
+                    var saves = previous.Where(p => string.Equals(p.Type, model.Name, StringComparison.OrdinalIgnoreCase)).Select(p => p.Id)
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (saves.Count > 1)
+                        return Failure($"{context.Source.Type} {context.Source.Id} was saved as {saves.Count} {model.Name} records before: lineage should find one.");
+                    if (saves.Count == 1)
+                    {
+                        try
+                        {
+                            existing = models.Fetch(model, new Key(saves[0]));
+                        }
+                        catch (InvalidOperationException) when (models.DryRun)
+                        {
+                            ValuePaths.Set(context.State.Values, IntoName, values.DeepClone());
+                            return Success($"Not saved: an Execute step doesn't read the Project Database. A run updates the {model.Name} {saves[0]}.");
+                        }
+                    }
+                    if (existing is null && Settings.Mode == ImportMode.Update)
+                        return Failure(saves.Count == 1
+                            ? $"{context.Source.Type} {context.Source.Id} was saved as {model.Name} {saves[0]}, which is gone."
+                            : $"{context.Source.Type} {context.Source.Id} hasn't been saved as a {model.Name} before.");
+                }
+            }
+            else if (Settings.Mode != ImportMode.Create)
             {
                 if (string.IsNullOrWhiteSpace(Settings.Key) || model.Property(Settings.Key) is not { } key)
                     return Failure(string.IsNullOrWhiteSpace(Settings.Key) ? $"{Settings.Mode} needs a key: the property that finds the record."
@@ -109,7 +160,11 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
             }
 
             ValuePaths.Set(context.State.Values, IntoName, GearsModels.ToJson(model, saved));
-            context.HandOff(new SourceRef(model.Name, saved.Id.ToString()));
+            var target = new SourceRef(model.Name, saved.Id.ToString());
+            // Lineage: where the item's source record went (none for a dry run's made-up record).
+            if (!models.DryRun)
+                context.RecordImport(target);
+            context.HandOff(target);
             return Success(models.DryRun
                 ? $"Not saved: an Execute step writes nothing. A run {(created ? "creates" : "updates")} this {model.Name}."
                 : $"{(created ? "Created" : "Updated")} {model.Name} {saved.Id}.");

@@ -1280,6 +1280,39 @@ beside the developer's own node types. The list isn't complete: more can come la
      (2026-11-19); lineage remains here.*
    - The exit test.
 
+   *The Code node was built in node projects step 5. Lineage and the exit built 2026-11-20,
+   awaiting review:*
+   - **Import by lineage:**
+     - **Find by:** a new setting for Update and Upsert, either Key (as before) or Lineage.
+     - **What Lineage finds:** the record this item's source record was saved as before, in
+       any run (`PreviousImportsAsync`), so a rerun updates it rather than making another. A key
+       that changed (a new account number) doesn't matter.
+     - **Every save is recorded:** a real save is recorded in lineage (`RecordImport`), whatever
+       Find by says. A dry run's made-up record isn't.
+     - **What fails, and says why:**
+       - Update with no earlier save;
+       - an item with no source record;
+       - a record that was saved but is gone;
+       - a source record saved as more than one record of the model.
+     - **Upsert creates** when lineage finds nothing.
+     - **Where it applies:**
+       - an item retried or rerun;
+       - rows whose source is their key elsewhere (a database's rows, without a project copy).
+     - **Where a key is the match:**
+       - A file read again is stored as new source records, so lineage won't match its rows.
+       - Workflows keep no lineage between runs (each has its own work store).
+   - **Settings that depend on a hidden one hide too:** Import's Key shows only when Find by
+     does (Update or Upsert) and is Key. The inspector now follows a condition's own condition.
+   - **The exit test** (`A4ExitTests`, Server, Integration, a real Worker):
+     - a CSV with four customers is read by Data Source into CustomerRecord, with German money
+       converted;
+     - Map trims holders to StatementLine's 10 characters;
+     - Validate holds Grace (her balance doesn't read), and a Rule holds Joan (negative);
+     - a Code node adds a reference, using `Models.StatementLine`;
+     - Import saves Ada and Alan, with their references.
+   - **Tests:** `ImportNodeTests` (Pipelines) gains Find by lineage across two runs: creating,
+     then updating Ada's record despite a new account number, and the two Update failures.
+
 **Later** (after A5, or when the functionality exists):
 - Organize's Split, Combine, Classify, Filter and Deduplicate.
 - Analyze's profile.
