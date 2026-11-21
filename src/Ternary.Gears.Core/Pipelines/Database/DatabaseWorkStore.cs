@@ -394,6 +394,37 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
         return [.. rows.Select(r => new NodeCount(r.NodeId, r.Status, r.Count))];
     }
 
+    public async Task<IReadOnlyList<OutputCount>> GetOutputCountsAsync(Guid runId, CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        var rows = await db.Set<TItem>().AsNoTracking().Where(i => i.RunId == runId && i.Output != null)
+            .GroupBy(i => new { i.NodeId, i.Output })
+            .Select(g => new { g.Key.NodeId, g.Key.Output, Count = g.Count() })
+            .ToListAsync(cancellation);
+        return [.. rows.Select(r => new OutputCount(r.NodeId, r.Output!, r.Count))];
+    }
+
+    public async Task<IReadOnlyList<WorkRun>> ListRunsAsync(string? pipeline, int take, CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        var query = db.Set<TRun>().AsNoTracking();
+        if (pipeline is not null)
+            query = query.Where(r => r.Pipeline == pipeline);
+        return [.. (await query.OrderByDescending(r => r.Started).Take(take).ToListAsync(cancellation)).Select(FromRecord)];
+    }
+
+    public async Task<(IReadOnlyList<WorkItem> Items, int Total)> GetNodeItemsAsync(Guid runId, string nodeId, WorkStatus? status, int skip, int take,
+        CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        var query = db.Set<TItem>().AsNoTracking().Where(i => i.RunId == runId && i.NodeId == nodeId);
+        if (status is { } wanted)
+            query = query.Where(i => i.Status == wanted);
+        var total = await query.CountAsync(cancellation);
+        var items = await query.OrderBy(i => i.Created).ThenBy(i => i.ItemId).Skip(skip).Take(take).ToListAsync(cancellation);
+        return ([.. items.Select(FromRecord)], total);
+    }
+
     public async Task<IReadOnlyList<FieldCount>> GetFieldCountsAsync(Guid runId, CancellationToken cancellation = default)
     {
         await using var db = Open();

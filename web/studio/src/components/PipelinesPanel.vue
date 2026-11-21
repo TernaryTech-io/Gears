@@ -24,13 +24,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useToast, type PanelListItem } from '@ternarytech-io/gears-ui'
 import {
   api, errorText,
-  type NodeCatalogInfo, type PipelineChoices, type StepState, type PipelineDefinition, type PipelineIssue, type PipelineSet, type WorkflowRunInfo
+  type NodeCatalogInfo, type PipelineChoices, type StepState, type PipelineDefinition, type PipelineIssue, type PipelineSet, type WorkflowRunInfo,
+  type PipelineRunDetail, type PipelineRunSummary, type WorkItemStatus
 } from '../api'
 import { environmentName, session } from '../session'
 import PipelineCanvas from './pipelines/PipelineCanvas.vue'
 import PipelineInspector from './pipelines/PipelineInspector.vue'
 import NodePanel from './pipelines/NodePanel.vue'
-import NodeModal, { type Execution, type StepInput } from './pipelines/NodeModal.vue'
+import NodeModal, { type Execution, type ShownRun, type StepInput } from './pipelines/NodeModal.vue'
 import type { PipelineNodeData } from './pipelines/PipelineNodeCard.vue'
 import StepItems, { type ShownItem } from './pipelines/StepItems.vue'
 
@@ -473,6 +474,17 @@ async function execute(id: string, depth = 0) {
 /** Each executed node's counts and how it went, for the canvas. */
 const ran = computed(() => {
   const result: Record<string, PipelineNodeData['ran']> = {}
+  const run = pipelineRun.value
+  if (run) {
+    for (const node of pipeline.value?.nodes ?? []) {
+      const counts: Record<string, number> = {}
+      for (const c of run.outputs.filter(o => o.nodeId === node.id)) counts[c.output] = c.count
+      const statuses = run.nodes.filter(c => c.nodeId === node.id && c.count > 0).map(c => c.status)
+      if (!statuses.length) continue
+      result[node.id] = { counts, stale: false, status: statuses.includes('Failed') ? 'failed' : statuses.includes('Review') ? 'review' : 'ok' }
+    }
+    return result
+  }
   for (const [id, done] of Object.entries(executions.value)) {
     const node = pipeline.value?.nodes.find(n => n.id === id)
     if (!node) continue
@@ -502,6 +514,7 @@ const runError = computed(() => {
 })
 const runBusy = ref(false)
 async function runWorkflow() {
+  if (!isWorkflow.value) return runPipeline()
   if (!pipeline.value || runError.value) return
   runBusy.value = true
   try {
@@ -536,10 +549,11 @@ const runsOpen = ref(false)
 const runs = ref<WorkflowRunInfo[]>([])
 const runsLoading = ref(false)
 async function loadRuns() {
-  if (!savedName.value) { runs.value = []; return }
+  if (!savedName.value) { runs.value = []; pipelineRuns.value = []; return }
   runsLoading.value = true
   try {
-    runs.value = await api.workflowRuns(props.projectId, savedName.value)
+    if (isWorkflow.value) runs.value = await api.workflowRuns(props.projectId, savedName.value)
+    else pipelineRuns.value = await api.pipelineRuns(props.projectId, session.environment, savedName.value)
   } catch (e) {
     toast.add({ title: 'The runs couldn\'t be read.', description: errorText(e, ''), color: 'error' })
   } finally {
@@ -559,7 +573,97 @@ async function showRun(id: string) {
   }
 }
 const time = (iso: string | null) => iso ? new Date(iso).toLocaleString() : ''
-const statusColor = (status: string) => status === 'Completed' ? 'success' : status === 'Failed' ? 'error' : 'info'
+const statusColor = (status: string) => status === 'Completed' ? 'success' : status === 'Failed' ? 'error' : status === 'Cancelled' ? 'neutral' : 'info'
+
+// ---- Pipelines: Run in the environment's Worker; runs read from its database (A5) ----
+const pipelineRuns = ref<PipelineRunSummary[]>([])
+/** The pipeline run drawn on the canvas: its counts, read again every 2 s while it has work. */
+const pipelineRun = ref<PipelineRunDetail | null>(null)
+const runVersion = ref(0)
+let runPoll: ReturnType<typeof setTimeout> | undefined
+const ACTIVE: WorkItemStatus[] = ['Queued', 'Running', 'Delayed']
+const runTotals = computed(() => {
+  const totals = { done: 0, held: 0, failed: 0, active: 0 }
+  for (const c of pipelineRun.value?.nodes ?? []) {
+    if (c.status === 'Review') totals.held += c.count
+    else if (c.status === 'Failed') totals.failed += c.count
+    else if (ACTIVE.includes(c.status)) totals.active += c.count
+  }
+  // Items done at a last node: through the whole pipeline.
+  const ends = new Set(lastSteps.value.map(n => n.id))
+  totals.done = (pipelineRun.value?.nodes ?? []).filter(c => c.status === 'Done' && ends.has(c.nodeId)).reduce((s, c) => s + c.count, 0)
+  return totals
+})
+const live = computed(() => !!pipelineRun.value && pipelineRun.value.status === 'Running' && runTotals.value.active > 0)
+function pollRun() {
+  clearTimeout(runPoll)
+  if (live.value) runPoll = setTimeout(refreshRun, 2000)
+}
+async function refreshRun() {
+  if (!pipelineRun.value) return
+  try {
+    pipelineRun.value = await api.pipelineRun(props.projectId, session.environment, pipelineRun.value.runId)
+    runVersion.value++
+  } catch (e) {
+    toast.add({ title: 'The run couldn\'t be read.', description: errorText(e, ''), color: 'error' })
+  }
+  pollRun()
+}
+async function showPipelineRun(runId: string) {
+  try {
+    pipelineRun.value = await api.pipelineRun(props.projectId, session.environment, runId)
+    executions.value = {}
+    shownRun.value = null
+    runsOpen.value = false
+    runVersion.value++
+    pollRun()
+  } catch (e) {
+    toast.add({ title: 'The run couldn\'t be read.', description: errorText(e, ''), color: 'error' })
+  }
+}
+function clearPipelineRun() {
+  clearTimeout(runPoll)
+  pipelineRun.value = null
+}
+async function runPipeline() {
+  if (!pipeline.value || runError.value || savedName.value === null) return
+  runBusy.value = true
+  try {
+    const values = runValues.value.trim() ? JSON.parse(runValues.value) : undefined
+    const started = await api.startPipelineRun(props.projectId, session.environment, savedName.value, values)
+    runOpen.value = false
+    toast.add({ title: `Started ${savedName.value}.`, description: 'Its counts show on the canvas as the Worker takes its items.', color: 'success' })
+    await showPipelineRun(started.runId)
+  } catch (e) {
+    toast.add({ title: 'It couldn\'t be started.', description: errorText(e, 'Run failed.'), color: 'error' })
+  } finally {
+    runBusy.value = false
+  }
+}
+const cancelling = ref(false)
+async function cancelPipelineRun() {
+  if (!pipelineRun.value) return
+  cancelling.value = true
+  try {
+    const { cancelled } = await api.cancelPipelineRun(props.projectId, session.environment, pipelineRun.value.runId)
+    toast.add({ title: `Cancelled the run: ${cancelled} ${cancelled === 1 ? 'item' : 'items'} won't go on.`, color: 'success' })
+    await refreshRun()
+  } catch (e) {
+    toast.add({ title: 'It couldn\'t be cancelled.', description: errorText(e, ''), color: 'error' })
+  } finally {
+    cancelling.value = false
+  }
+}
+/** The run as the node modal lists its items. */
+const modalRun = computed<ShownRun | null>(() => {
+  if (!pipelineRun.value) return null
+  const counts: ShownRun['counts'] = {}
+  for (const c of pipelineRun.value.nodes) (counts[c.nodeId] ??= []).push({ status: c.status, count: c.count })
+  return { kind: session.environment, runId: pipelineRun.value.runId, counts, version: runVersion.value }
+})
+watch(savedName, clearPipelineRun)
+watch(() => session.environment, clearPipelineRun)
+onBeforeUnmount(() => clearTimeout(runPoll))
 
 // ---- The sides: what came in (the first steps' output) and what went out (the last steps') ----
 const sideIn = ref(false)
@@ -637,6 +741,12 @@ const problemLabel = computed(() => [
           <TButton size="sm" variant="ghost" color="neutral" icon="history" label="Runs" :disabled="savedName === null" @click="openRuns" />
           <TButton v-if="!readOnly" size="sm" icon="player-play" label="Run" :disabled="!pipeline.nodes.length" @click="runOpen = true" />
         </template>
+        <template v-else>
+          <TButton size="sm" variant="ghost" color="neutral" icon="history" label="Runs" :disabled="savedName === null || dirty" @click="openRuns" />
+          <TTooltip :text="dirty ? 'Save it first: the Worker runs what\'s saved.' : `Start a run in ${environment}'s Worker`">
+            <TButton v-if="canEdit" size="sm" icon="player-play" label="Run" :disabled="!pipeline.nodes.length || savedName === null || dirty" @click="runOpen = true" />
+          </TTooltip>
+        </template>
         <template v-if="!readOnly">
           <TTooltip text="Undo (Ctrl+Z)">
             <TButton size="sm" variant="ghost" color="neutral" icon="corner-up-left" aria-label="Undo" :disabled="!undoStack.length && !dirty" @click="undo" />
@@ -668,6 +778,18 @@ const problemLabel = computed(() => [
         </button>
       </div>
 
+      <!-- A pipeline run on the canvas -->
+      <div v-if="pipelineRun" class="pipeline-run-bar border-bottom" aria-label="The run on the canvas">
+        <TBadge :color="statusColor(pipelineRun.status)" variant="soft" :label="pipelineRun.status" />
+        <span class="small text-truncate">
+          The run of {{ time(pipelineRun.started) }} ·
+          {{ runTotals.done }} through<template v-if="runTotals.held"> · {{ runTotals.held }} held</template><template v-if="runTotals.failed"> · {{ runTotals.failed }} failed</template><template v-if="runTotals.active"> · {{ runTotals.active }} to go</template>
+        </span>
+        <TSpinner v-if="live" size="sm" class="text-secondary" aria-label="Updating" />
+        <TButton class="ms-auto" size="sm" variant="ghost" color="neutral" icon="refresh" aria-label="Read the counts again" @click="refreshRun" />
+        <TButton v-if="canEdit && pipelineRun.status === 'Running'" size="sm" variant="ghost" color="error" icon="player-stop" label="Cancel" :loading="cancelling" @click="cancelPipelineRun" />
+        <TButton size="sm" variant="ghost" color="neutral" icon="x" label="Clear" @click="clearPipelineRun" />
+      </div>
       <!-- The run on the canvas -->
       <div v-if="shownRun" class="pipeline-run-bar border-bottom">
         <TBadge :color="statusColor(shownRun.status)" variant="soft" :label="shownRun.status" />
@@ -723,10 +845,11 @@ const problemLabel = computed(() => [
       <NodeModal v-model:open="modalOpen" :pipeline="pipeline" :node-id="modalNode" :node-types="nodeTypes" :issues="issues" :read-only="readOnly"
         :choices="choices" :project-id="projectId" :executions="executions" :running="running" :input="modalInput"
         :sample="modalNode ? samples[modalNode] ?? '' : ''" @update:sample="v => modalNode && (samples[modalNode] = v)"
-        @execute="id => execute(id)" @remove="removeFromModal" />
+        :run="modalRun" @execute="id => execute(id)" @remove="removeFromModal" />
 
       <!-- Run: the values it starts with -->
-      <TModal v-model:open="runOpen" :title="`Run ${pipeline.name}`" description="On Development, as it's drawn now. It writes for real.">
+      <TModal v-model:open="runOpen" :title="`Run ${pipeline.name}`"
+        :description="isWorkflow ? 'On Development, as it\'s drawn now. It writes for real.' : `In ${environment}'s Worker, as it was saved. It writes for real.`">
         <TFormField label="Starting values (JSON)" :error="runError" hint="What the trigger sends on: an object of values.">
           <TTextarea v-model="runValues" class="font-monospace" :rows="6" placeholder='{ "Amount": 120 }' />
         </TFormField>
@@ -739,6 +862,16 @@ const problemLabel = computed(() => [
       <!-- The runs kept -->
       <TSlideover v-model:open="runsOpen" :title="`Runs of ${savedName ?? ''}`">
         <div v-if="runsLoading" class="text-secondary small p-2">Loading…</div>
+        <template v-else-if="!isWorkflow">
+          <p v-if="!pipelineRuns.length" class="text-secondary small mb-0">No runs in {{ environment }} yet. Run it, and each run shows here with its counts.</p>
+          <div v-else class="list-group list-group-flush">
+            <button v-for="r in pipelineRuns" :key="r.runId" type="button" class="list-group-item list-group-item-action d-flex align-items-center gap-2" @click="showPipelineRun(r.runId)">
+              <TBadge :color="statusColor(r.status)" variant="soft" :label="r.status" />
+              <span class="flex-fill text-truncate small">{{ time(r.started) }}<template v-if="r.startedBy"> · {{ r.startedBy }}</template></span>
+              <TIcon name="chevron-right" class="text-secondary" />
+            </button>
+          </div>
+        </template>
         <p v-else-if="!runs.length" class="text-secondary small mb-0">No runs yet. Run it, and each run is kept here with its trace.</p>
         <div v-else class="list-group list-group-flush">
           <button v-for="r in runs" :key="r.id" type="button" class="list-group-item list-group-item-action d-flex align-items-center gap-2" @click="showRun(r.id)">

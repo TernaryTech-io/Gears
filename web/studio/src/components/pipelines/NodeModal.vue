@@ -6,10 +6,15 @@
 // one that hasn't been executes it first); a first step runs once, with sample values if it's given
 // any. Execute step runs Gears' own node types on the server, as a dry run.
 import { computed, ref, watch } from 'vue'
-import { appStubOf, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type StepResult } from '../../api'
+import { appStubOf, type EnvironmentSlug, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type StepResult, type WorkItemStatus } from '../../api'
 import { session } from '../../session'
 import PipelineInspector from './PipelineInspector.vue'
 import StepItems, { type ShownItem } from './StepItems.vue'
+import RunItems from './RunItems.vue'
+import ItemPath from './ItemPath.vue'
+
+/** A pipeline run shown on the canvas: the Output side lists the node's items in it. */
+export interface ShownRun { kind: EnvironmentSlug; runId: string; counts: Record<string, { status: WorkItemStatus; count: number }[]>; version: number }
 
 /** A node's last Execute step, and its settings then (to tell when it's changed since). */
 export interface Execution { result: StepResult; settings: string; at: number }
@@ -23,9 +28,19 @@ const props = defineProps<{
   choices?: PipelineChoices; projectId: string; executions: Record<string, Execution>; running: string | null; input: StepInput | null
   /** Sample values for a first step, as JSON (an object, or a list of them). */
   sample: string
+  /** The pipeline run on the canvas, if one is. */
+  run?: ShownRun | null
 }>()
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ execute: [id: string]; remove: [id: string]; 'update:sample': [text: string] }>()
+/** The run item whose path the Output side shows, if one. */
+const pathItem = ref<string | null>(null)
+watch(() => [props.nodeId, props.run?.runId], () => { pathItem.value = null })
+/** A node as the path names it: its name, its type's, or its id. */
+const labelOf = (id: string) => {
+  const n = props.pipeline.nodes.find(x => x.id === id)
+  return n?.name || (n && props.nodeTypes.find(t => t.key.toLowerCase() === n.type.toLowerCase())?.name) || id
+}
 
 const node = computed(() => props.pipeline.nodes.find(n => n.id === props.nodeId) ?? null)
 const info = computed(() => node.value ? props.nodeTypes.find(t => t.key.toLowerCase() === node.value!.type.toLowerCase()) ?? null : null)
@@ -106,7 +121,9 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
             :items="sources.map((s, i) => ({ label: `${s.label} · ${s.output}`, value: i }))" />
           <span v-else-if="current" class="ms-auto small text-secondary text-truncate">From <code>{{ current.id }}</code> · {{ current.output }}</span>
         </div>
-        <div v-if="input?.kind === 'first'" class="p-3 vstack gap-2 overflow-auto">
+        <TEmpty v-if="run" icon="route" title="Each item's own way in"
+          description="This node's items in the run are on the right. Open one to see the values it arrived with, and what each node before it changed." />
+        <div v-else-if="input?.kind === 'first'" class="p-3 vstack gap-2 overflow-auto">
           <p class="small text-secondary mb-0">Nothing comes before it: it runs once, with an empty item, as a run starts it. Give it values to start with, if it reads them.</p>
           <TFormField label="Starting values (JSON)" :error="sampleError" hint="An object, or a list of them for several items.">
             <TTextarea class="font-monospace" :rows="8" :model-value="sample" :disabled="readOnly" placeholder='{ "Account": "A-1" }'
@@ -143,12 +160,16 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
       <section class="node-modal-pane" aria-label="Output">
         <div class="node-modal-heading">
           <span>Output</span>
-          <span v-if="execution" class="ms-auto small text-secondary text-truncate">
+          <span v-if="run" class="ms-auto small text-secondary">In the run on the canvas</span>
+          <span v-else-if="execution" class="ms-auto small text-secondary text-truncate">
             {{ when }} · {{ execution.result.milliseconds }} ms
             <TBadge v-if="stale" color="warning" variant="soft" label="Changed since" class="ms-1" />
           </span>
         </div>
-        <div v-if="running === node.id" class="d-flex align-items-center justify-content-center gap-2 p-4 text-secondary"><TSpinner size="sm" /> Executing…</div>
+        <ItemPath v-if="run && pathItem" :project-id="projectId" :kind="run.kind" :item-id="pathItem" :node-label="labelOf" @back="pathItem = null" />
+        <RunItems v-else-if="run" :project-id="projectId" :kind="run.kind" :run-id="run.runId" :node-id="node.id" :counts="run.counts[node.id] ?? []"
+          :version="run.version" @open="id => pathItem = id" />
+        <div v-else-if="running === node.id" class="d-flex align-items-center justify-content-center gap-2 p-4 text-secondary"><TSpinner size="sm" /> Executing…</div>
         <TEmpty v-else-if="!execution" icon="player-play" :title="executable ? 'Not executed yet' : 'Runs only in the Worker'"
           :description="executable ? 'Execute step runs it over the input on the server, writing nothing, and shows what it sends on.' : whyNot" />
         <template v-else>

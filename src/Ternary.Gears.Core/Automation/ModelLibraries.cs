@@ -22,8 +22,9 @@ namespace Ternary.Gears.Automation;
 public sealed class CompiledModels
 {
     internal CompiledModels(Assembly assembly, CSharpCompilation compilation, Action<IServiceCollection, IConfiguration> registerDatabases,
-        Action<IServiceCollection, IConfiguration> registerProjectDatabase)
+        Action<IServiceCollection, IConfiguration> registerProjectDatabase, Action<IServiceCollection, IConfiguration> registerWorkStore)
     {
+        RegisterWorkStore = registerWorkStore;
         Assembly = assembly;
         Compilation = compilation;
         RegisterDatabases = registerDatabases;
@@ -53,6 +54,12 @@ public sealed class CompiledModels
     /// when it builds the environment).
     /// </summary>
     public Action<IServiceCollection, IConfiguration> RegisterProjectDatabase { get; }
+
+    /// <summary>
+    /// Registers the work tables' store (<see cref="Pipelines.IWorkStore"/>) on
+    /// <c>TernaryData:DataSources:Database</c>, as the Worker does (<c>GearsWork.AddGearsWork</c>).
+    /// </summary>
+    public Action<IServiceCollection, IConfiguration> RegisterWorkStore { get; }
 
     private static IReadOnlyList<Type> Read(Type? library, string property)
         => library?.GetProperty(property, BindingFlags.Public | BindingFlags.Static)?.GetValue(null) as IReadOnlyList<Type> ?? [];
@@ -86,6 +93,7 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
         if (!Directory.Exists(folder))
             throw new GearsException(GearsError.Conflict, "The project has no models yet. Save its model first.");
         var sources = Sources(folder, root, project.RootNamespace, project.Provider);
+        sources.AddRange(WorkSources(project));
         return await CompiledAsync(project, project.Slug, Hash(sources), () => Task.FromResult(sources), token);
     }
 
@@ -147,7 +155,7 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
                 throw new GearsException(GearsError.Conflict, $"The project has no models at {commit[..Math.Min(7, commit.Length)]}.");
             var gears = await workspace.ReadFilesAtAsync(project, commit, ".gears", token);
             var definitions = Pipelines.Data.GearsDefinitions.From(name => gears.FirstOrDefault(f => f.Path == $".gears/{name}").Text);
-            return [.. models, ("GearsWorkDatabases.cs", DatabaseCode.WorkerRegistration(project.RootNamespace, definitions.DataSources)),
+            return [.. models, .. WorkSources(project), ("GearsWorkDatabases.cs", DatabaseCode.WorkerRegistration(project.RootNamespace, definitions.DataSources)),
                 ("GearsServerDatabases.cs", ProjectRegistration(project.RootNamespace, project.Provider))];
         }, token);
 
@@ -201,6 +209,18 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
         files.Add(("GearsServerDatabases.cs", ProjectRegistration(rootNamespace, provider)));
         return files;
     }
+
+    private static readonly ConcurrentDictionary<(string, Ternary.Data.DataSourceProvider), (string Path, string Text)[]> Work = new();
+
+    /// <summary>
+    /// The Worker's work tables (the template's <c>GearsWork.cs</c> and its data source), so the
+    /// server can read and change an environment's runs (decision 34).
+    /// </summary>
+    private (string Path, string Text)[] WorkSources(GearsProject project)
+        => Work.GetOrAdd((project.RootNamespace, project.Provider), key => [
+            ("GearsWork.cs", Workspaces.TemplateEngine.Render(Path.Combine(workspace.TemplatesPath, "gears-solution"), "src/GearsApp.Worker/GearsWork.cs",
+                key.Item1, new Dictionary<string, string> { ["provider"] = key.Item2.ToString() })),
+            (WorkerProject.DataFile, WorkerProject.DataClasses(key.Item1, key.Item2))]);
 
     /// <summary>The Project Database's registration for the server: its categories on an existing database.</summary>
     private static string ProjectRegistration(string rootNamespace, Ternary.Data.DataSourceProvider provider) => $$"""
@@ -274,8 +294,9 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
         var assembly = context.LoadFromStream(image);
         var register = assembly.GetType($"{rootNamespace}.Worker.GearsWorkDatabases")?.GetMethod("Register", BindingFlags.Public | BindingFlags.Static);
         var project = assembly.GetType($"{rootNamespace}.Worker.GearsServerDatabases")?.GetMethod("Register", BindingFlags.Public | BindingFlags.Static);
+        var work = assembly.GetType($"{rootNamespace}.Worker.GearsWork")?.GetMethod("AddGearsWork", BindingFlags.Public | BindingFlags.Static);
         return (new CompiledModels(assembly, compilation, (services, configuration) => Invoke(register, services, configuration),
-            (services, configuration) => Invoke(project, services, configuration)), context);
+            (services, configuration) => Invoke(project, services, configuration), (services, configuration) => Invoke(work, services, configuration)), context);
     }
 
     private static void Invoke(MethodInfo? register, IServiceCollection services, IConfiguration configuration)

@@ -71,6 +71,23 @@ public static class TemplateEngine
         return written;
     }
 
+    /// <summary>One file of a template as it's written (<paramref name="path"/> as the template has it, with <c>/</c>), as text.</summary>
+    public static string Render(string templateFolder, string path, string name, IReadOnlyDictionary<string, string> parameters)
+    {
+        var output = Directory.CreateTempSubdirectory("gears-template-").FullName;
+        try
+        {
+            var written = Instantiate(templateFolder, output, name, parameters, p => p == path);
+            if (written.Count != 1)
+                throw new InvalidOperationException($"{templateFolder} has no {path}.");
+            return File.ReadAllText(Path.Combine(output, written[0]));
+        }
+        finally
+        {
+            Directory.Delete(output, recursive: true);
+        }
+    }
+
     private static string Replace(string text, List<(string Token, string Value)> replacements)
     {
         foreach (var (token, value) in replacements)

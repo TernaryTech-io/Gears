@@ -1622,6 +1622,97 @@ showed until the Worker was built against a fed package):
 **Exit:** 100k rows, a Gate where 2% are corrected and approved, a mistake in a Map fixed and that
 node rerun, and the run's history shows each person's part.
 
+**Steps** (a review after each; decisions 34–37):
+1. **Runs in the Studio.**
+   - **Where they're read:** the server reads an environment's work tables directly
+     (decision 34).
+   - **Pages:**
+     - a pipeline's runs;
+     - a run drawn on its canvas, with live counts per node and errors and held items marked;
+     - a node's items;
+     - an item: its source record, its path, its state at each node with what changed, its
+       messages and its lineage.
+   - **Actions:** Run (with starting values) and Cancel, from the Studio.
+
+   *Built 2026-11-20, awaiting review:*
+   - **The server opens the work tables itself** (`PipelineRuns`, Core):
+     - **The classes:** the work tables' classes are per project, so `ModelLibraries` compiles
+       the template's `GearsWork.cs` and its data source with the models.
+       `CompiledModels.RegisterWorkStore` registers Core's database store, as the Worker does.
+     - **The store:** one is kept open per environment, and opened again when the models or the
+       connection change.
+     - **Before anything has run:** an environment has no work tables then, so it lists no runs,
+       and a run or item there is "not found".
+   - **The store gains:**
+     - `ListRunsAsync` (newest first);
+     - `GetOutputCountsAsync` (by node and output: the canvas's counts);
+     - `GetNodeItemsAsync` (a page of a node's items, in a status or any).
+   - **Endpoints** (`/projects/{id}/environments/{kind}/runs`):
+     - `GET ?pipeline=`: the runs;
+     - `GET /{runId}`: counts by node and status, by output, and field results. It used to ask
+       the Worker; it reads the database now, in the same shape plus `outputs`.
+     - `GET /{runId}/items?node=&status=&skip=&take=`: a page of items, each with the state it
+       arrived with;
+     - `GET /items/{itemId}`: its path, each node with the state it arrived and left with, and
+       its source record's lineage;
+     - `POST /{runId}/cancel`, for Builders.
+     - Starting a run still goes through the running Worker (decision 32).
+   - **The Studio (pipelines):**
+     - **Run:** starts a saved pipeline in the environment's Worker, with starting values.
+     - **Runs:** lists the environment's runs of the pipeline.
+     - **A run on the canvas:**
+       - each node shows its counts per output and its state (ok, held, failed);
+       - a bar shows how many went through, are held, failed, or are to go;
+       - it reads the counts again every 2 s while there's work;
+       - Refresh, Cancel and Clear.
+     - **A node's window, with a run shown:** the Output side lists the node's items in the run,
+       filtered by status with counts, 50 at a time, each with its message and values.
+     - **An item:** opens its path in place of the list, with Back. Each node shows its status,
+       output, try, times and what it changed (before and after), with fields needing review
+       and its values as JSON. Lineage shows where its source record went. The Input side says
+       to open an item, instead of offering Execute step's input.
+     - **Browser check** (a real Worker):
+       - Run with starting values: the bar counts the held item;
+       - the Runs list has both runs;
+       - the canvas shows a run's counts;
+       - Import's items show one done from Row 1, and its path shows both nodes and the import
+         in its lineage;
+       - dark theme, and no page errors.
+     - **Seen, not changed:** a run whose only item is held reads Running at first, and
+       Completed once a worker sees nothing left to do. Held items are acted on in step 2.
+   - **Tests:** `PipelineRunsTests` (Server, Integration, a real Worker):
+     - nothing listed before anything has run;
+     - two runs, read with the Worker stopped:
+       - the list;
+       - the counts by output;
+       - the held item, with its message and values;
+       - an unknown status refused;
+       - the saved item's path, its source record, and its lineage to the Order it became;
+       - cancelling a finished run.
+2. **Reviews and the Gate node.**
+   - **Reviews:** every held item (decision 35), with its reason, its values and the fields to
+     correct.
+   - **Actions:** approve, reject or correct, for one item, a selection or all at a node.
+   - **The Gate node:** holds every item, or those matching a condition.
+   - **The audit:** who did what, against the run.
+3. **Rerun and roll back.**
+   - **Rerun from a node:** a run's, a node's, or chosen items, with the state they had there.
+   - **Roll back a node:** items return to their state before it.
+   - **Roll back an import:** created records are deleted, and updated ones get their earlier
+     values back (decision 37).
+   - **History:** these and the step 2 actions also go to the environment's History.
+   - **Retention:** states are deleted after each pipeline's time.
+4. **Analyze's profile:** per source model, the values that need attention.
+5. **Triggers.**
+   - **Schedule**, for pipelines and workflows, fired by the server (decision 36).
+   - **Page action:** D11c's "run a workflow on the selected rows".
+   - **Manual** for pipelines: the Run of step 1, from the canvas.
+6. **The exit test:**
+   - 100k rows;
+   - a Gate where 2% are corrected and approved;
+   - a mistake in a Map fixed, and that node rerun;
+   - the run's history showing each person's part.
+
 ### A6: Connectors and credentials
 
 - Credentials in the Vault, with every kind, including the OAuth 2 flows and token refresh.
@@ -2237,6 +2328,24 @@ Decided 2026-11-20 (the user, step 4):
       their next batch.
     - In a workflow, the node adds the item and the workflow goes on at once, with the run it
       joined in a value. A web hook can reply "added" straight away.
+
+Decided 2026-11-20 for A5 (the user):
+34. **The server reads and changes runs in the environment's database.** It opens the work
+    tables directly, through Core's database store, so runs show while the Worker is stopped.
+    A correction requeues items, and the Worker's next claim picks them up.
+35. **Reviews cover every held item, plus a Gate node.**
+    - **Held items:** whatever Validate, Rule or any node's Review result held.
+    - **The Gate node:** holds items for approval, or only those matching a condition.
+    - **What a person can do:** approve, reject, or correct values, for one item, a selection
+      or all.
+36. **The Gears server fires Schedule triggers.**
+    - **A workflow:** the server runs it.
+    - **A pipeline:** the server starts it in the environment's running Worker. A stopped Worker
+      misses the time, and that's logged (decision 32).
+37. **Rolling back an import deletes and restores.**
+    - **Created records:** deleted.
+    - **Updated records:** get their earlier values back. Import keeps a record's values from
+      before it changed them, with its lineage.
 
 ## Open questions
 

@@ -550,6 +550,29 @@ export interface WorkflowStepTrace {
   outcomes: StepResult['outcomes']; items: StepItem[]; total: number
 }
 /** A workflow's run on the Gears server; `trace` only when one run is read. */
+/** A pipeline's run in an environment, read from its database (A5). */
+export interface PipelineRunSummary {
+  runId: string; pipeline: string; status: 'Running' | 'Completed' | 'Cancelled'; started: string; startedBy: string | null; commit: string | null
+}
+export type WorkItemStatus = 'Queued' | 'Running' | 'Done' | 'Failed' | 'Skipped' | 'Review' | 'Cancelled' | 'Delayed'
+/** A run's counts: items by node and status, by node and output (the canvas), and field results. */
+export interface PipelineRunDetail extends PipelineRunSummary {
+  nodes: { nodeId: string; status: WorkItemStatus; count: number }[]
+  outputs: { nodeId: string; output: string; count: number }[]
+  fields: { nodeId: string; field: string; status: string; count: number }[]
+}
+/** An item at a node: how it went, the state it arrived with (input) and left with (result). */
+export interface PipelineRunItem {
+  id: string; nodeId: string; status: WorkItemStatus; output: string | null; message: string | null; attempt: number
+  source: { type: string; id: string } | null; created: string; started: string | null; finished: string | null
+  input: StepState; result: StepState | null
+}
+/** A record's way through a run, first node first, and where its source record went (in every run). */
+export interface PipelineItemPath {
+  runId: string; pipeline: string; source: { type: string; id: string } | null; path: PipelineRunItem[]
+  lineage: { runId: string; pipeline: string; nodeId: string; kind: string; targetType: string | null; targetId: string | null; created: string }[]
+}
+
 export interface WorkflowRunInfo {
   id: string; workflow: string; environment: string; trigger: string; status: 'Running' | 'Completed' | 'Failed'; startedBy: string | null
   started: string; finished: string | null; milliseconds: number | null; error: string | null; trace: WorkflowStepTrace[] | null
@@ -1215,6 +1238,20 @@ export const api = {
   workflowRuns: (id: string, workflow?: string) =>
     request<WorkflowRunInfo[]>('GET', `/projects/${id}/workflows/runs` + (workflow ? `?workflow=${encodeURIComponent(workflow)}` : '')),
   workflowRun: (id: string, runId: string) => request<WorkflowRunInfo>('GET', `/projects/${id}/workflows/runs/${encodeURIComponent(runId)}`),
+  /** Starts a pipeline run in the environment's running Worker. */
+  startPipelineRun: (id: string, kind: EnvironmentSlug, pipeline: string, values?: Record<string, unknown>) =>
+    request<{ runId: string; pipeline: string }>('POST', `/projects/${id}/environments/${kind}/runs`, { pipeline, values }),
+  pipelineRuns: (id: string, kind: EnvironmentSlug, pipeline?: string) =>
+    request<PipelineRunSummary[]>('GET', `/projects/${id}/environments/${kind}/runs` + (pipeline ? `?pipeline=${encodeURIComponent(pipeline)}` : '')),
+  pipelineRun: (id: string, kind: EnvironmentSlug, runId: string) =>
+    request<PipelineRunDetail>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}`),
+  pipelineRunItems: (id: string, kind: EnvironmentSlug, runId: string, node: string, status: string | null, skip: number, take: number) =>
+    request<{ items: PipelineRunItem[]; total: number }>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/items?node=${encodeURIComponent(node)}`
+      + (status ? `&status=${encodeURIComponent(status)}` : '') + `&skip=${skip}&take=${take}`),
+  pipelineItemPath: (id: string, kind: EnvironmentSlug, itemId: string) =>
+    request<PipelineItemPath>('GET', `/projects/${id}/environments/${kind}/runs/items/${encodeURIComponent(itemId)}`),
+  cancelPipelineRun: (id: string, kind: EnvironmentSlug, runId: string) =>
+    request<{ cancelled: number }>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/cancel`),
 
   // With a Database Data Source's name, these read that database live instead of the Project Database.
   querySchema: (id: string, environment: EnvironmentSlug, dataSource?: string) =>

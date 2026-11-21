@@ -81,6 +81,16 @@ public interface IWorkStore
     /// <summary>A run's items by node and status.</summary>
     Task<IReadOnlyList<NodeCount>> GetNodeCountsAsync(Guid runId, CancellationToken cancellation = default);
 
+    /// <summary>A run's finished items by node and the output they left by.</summary>
+    Task<IReadOnlyList<OutputCount>> GetOutputCountsAsync(Guid runId, CancellationToken cancellation = default);
+
+    /// <summary>The runs, newest first: a pipeline's, or all of them.</summary>
+    Task<IReadOnlyList<WorkRun>> ListRunsAsync(string? pipeline, int take, CancellationToken cancellation = default);
+
+    /// <summary>A page of a run's items at a node (in a status, or any), oldest first, and how many there are.</summary>
+    Task<(IReadOnlyList<WorkItem> Items, int Total)> GetNodeItemsAsync(Guid runId, string nodeId, WorkStatus? status, int skip, int take,
+        CancellationToken cancellation = default);
+
     /// <summary>A run's field results by node, field and status, as the workers counted them.</summary>
     Task<IReadOnlyList<FieldCount>> GetFieldCountsAsync(Guid runId, CancellationToken cancellation = default);
 
@@ -427,6 +437,32 @@ public sealed class InMemoryWorkStore : IWorkStore
         lock (_lock)
             return Task.FromResult<IReadOnlyList<NodeCount>>([.. _items.Values.Where(i => i.RunId == runId)
                 .GroupBy(i => (i.NodeId, i.Status)).Select(g => new NodeCount(g.Key.NodeId, g.Key.Status, g.Count()))]);
+    }
+
+    public Task<IReadOnlyList<OutputCount>> GetOutputCountsAsync(Guid runId, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+            return Task.FromResult<IReadOnlyList<OutputCount>>([.. _items.Values.Where(i => i.RunId == runId && i.Output != null)
+                .GroupBy(i => (i.NodeId, i.Output!)).Select(g => new OutputCount(g.Key.NodeId, g.Key.Item2, g.Count()))]);
+    }
+
+    public Task<IReadOnlyList<WorkRun>> ListRunsAsync(string? pipeline, int take, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+            return Task.FromResult<IReadOnlyList<WorkRun>>([.. _runs.Values
+                .Where(r => pipeline is null || string.Equals(r.Pipeline, pipeline, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(r => r.Started).Take(take).Select(Copy)]);
+    }
+
+    public Task<(IReadOnlyList<WorkItem> Items, int Total)> GetNodeItemsAsync(Guid runId, string nodeId, WorkStatus? status, int skip, int take,
+        CancellationToken cancellation = default)
+    {
+        lock (_lock)
+        {
+            var items = _items.Values.Where(i => i.RunId == runId && i.NodeId == nodeId && (status is null || i.Status == status))
+                .OrderBy(i => i.Created).ThenBy(i => i.Id).ToList();
+            return Task.FromResult<(IReadOnlyList<WorkItem>, int)>(([.. items.Skip(skip).Take(take).Select(Copy)], items.Count));
+        }
     }
 
     public Task<IReadOnlyList<FieldCount>> GetFieldCountsAsync(Guid runId, CancellationToken cancellation = default)

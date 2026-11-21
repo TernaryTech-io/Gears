@@ -26,6 +26,9 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
 
     private WorkspaceOptions Options => options.Value;
 
+    /// <summary>The folder with Gears' templates (gears-solution, gears-node).</summary>
+    public string TemplatesPath => Options.TemplatesPath;
+
     /// <summary>The repository folder of <paramref name="project"/>.</summary>
     public string Root(GearsProject project) => Path.GetFullPath(Path.Combine(Options.RepositoriesPath, project.Slug));
 

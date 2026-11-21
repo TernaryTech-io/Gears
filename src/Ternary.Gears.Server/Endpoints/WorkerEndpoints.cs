@@ -1,4 +1,5 @@
 using Ternary.Data;
+using Ternary.Gears.Automation;
 using Ternary.Gears.Hosting;
 using Ternary.Gears.Projects;
 using Ternary.Gears.Workspaces;
@@ -145,8 +146,22 @@ internal static partial class WorkerEndpoints
             return Results.Ok(new { name, files = workspace.NodeProjectFiles(access.Project, name).Select(f => new { path = f.Path, content = f.Text }) });
         });
 
-        // Runs, through the environment's running Worker.
+        // Runs: started through the environment's running Worker; read and cancelled in its database (decision 34).
         var runs = api.MapGroup("/projects/{id}/environments/{kind}/runs").RequireAuthorization();
+        runs.MapGet("", async (string id, string kind, string? pipeline, int? take, ProjectService projects, PipelineRuns runs, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(await runs.ListAsync(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), pipeline, take ?? 50, token)));
+        runs.MapGet("/{runId}/items", async (string id, string kind, string runId, string node, string? status, int? skip, int? take, ProjectService projects,
+            PipelineRuns runs, HttpContext context, CancellationToken token) =>
+            Results.Ok(await runs.ItemsAsync(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), RunId(runId), node, status,
+                skip ?? 0, take ?? 50, token)));
+        runs.MapGet("/items/{itemId}", async (string id, string kind, string itemId, ProjectService projects, PipelineRuns runs, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(await runs.PathAsync(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind),
+                Guid.TryParse(itemId, out var item) ? item : throw new GearsException(GearsError.NotFound, "No such item."), token)));
+        runs.MapPost("/{runId}/cancel", async (string id, string kind, string runId, ProjectService projects, PipelineRuns runs, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(new { cancelled = await runs.CancelAsync(Access(projects, context, id, ProjectRole.Builder).Project, HostingEndpoints.Kind(kind), RunId(runId), token) }));
         runs.MapPost("", async (string id, string kind, StartRunRequest request, ProjectService projects, AppHostManager hosts, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
@@ -158,16 +173,13 @@ internal static partial class WorkerEndpoints
             if (!string.IsNullOrWhiteSpace(request.SourceType) && !string.IsNullOrWhiteSpace(request.SourceId)) args.AddRange(["--source", $"{request.SourceType}:{request.SourceId}"]);
             return Results.Ok(await hosts.WorkerCommandAsync(access.Project, HostingEndpoints.Kind(kind), args, token));
         });
-        runs.MapGet("/{runId}", async (string id, string kind, string runId, ProjectService projects, AppHostManager hosts, HttpContext context, CancellationToken token) =>
-        {
-            var access = Access(projects, context, id, ProjectRole.Viewer);
-            if (!Guid.TryParse(runId, out var run))
-                throw new GearsException(GearsError.NotFound, "No such run.");
-            return Results.Ok(await hosts.WorkerCommandAsync(access.Project, HostingEndpoints.Kind(kind), ["status", run.ToString()], token));
-        });
+        runs.MapGet("/{runId}", async (string id, string kind, string runId, ProjectService projects, PipelineRuns runs, HttpContext context, CancellationToken token) =>
+            Results.Ok(await runs.GetAsync(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), RunId(runId), token)));
 
         return api;
     }
+
+    private static Guid RunId(string runId) => Guid.TryParse(runId, out var run) ? run : throw new GearsException(GearsError.NotFound, "No such run.");
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
         => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum);
