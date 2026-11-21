@@ -358,6 +358,10 @@ function moveStage(index: number, by: number) {
             <CodeField language="javascript" :label="f.label" :title="`${node.name || info.name}: ${f.label}`" height="14rem" :read-only="readOnly"
               :model-value="(setting(f.name) as string | undefined) ?? (typeof f.default === 'string' ? f.default : '')" @update:model-value="v => setSetting(f.name, v)" />
           </TFormField>
+          <TFormField v-else-if="f.picks === 'code'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
+            <CodeField language="csharp" :label="f.label" :title="`${node.name || info.name}: ${f.label}`" height="16rem" :read-only="readOnly"
+              :model-value="(setting(f.name) as string | undefined) ?? (typeof f.default === 'string' ? f.default : '')" @update:model-value="v => setSetting(f.name, v)" />
+          </TFormField>
           <TFormField v-else-if="f.picks === 'pipeline'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
             <TSelect :model-value="(setting(f.name) as string | undefined) ?? ''" :items="pipelineItems(f)" :disabled="readOnly" :aria-label="f.label"
               @update:model-value="v => setSetting(f.name, v || undefined)" />

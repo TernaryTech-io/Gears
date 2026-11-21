@@ -49,6 +49,8 @@ public sealed class StepRunner(NodeHost host)
         var node = pipeline.Node(nodeId) ?? throw new GearsException(GearsError.NotFound, $"The pipeline has no node {nodeId}.");
         var type = NodeHost.Standard.Find(node.Type)
             ?? throw new GearsException(GearsError.Validation, $"{node.Type} isn't one of Gears' own node types: it runs only in the Worker, so it can't be executed here.");
+        if (type.WorkerOnly)
+            throw new GearsException(GearsError.Validation, $"{type.Name} runs only in the Worker, built with its pipeline, so it can't be executed here. Start a run to try it.");
         if (inputs.Count > MaxInputs)
             throw new GearsException(GearsError.Validation, $"Execute step takes at most {MaxInputs} input items.");
         if (typeof(ISetNode).IsAssignableFrom(type.Type))

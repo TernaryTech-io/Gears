@@ -530,7 +530,7 @@ export interface NodeSettingField {
   name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
   /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
   picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings'
-    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | 'pipeline' | null
+    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | 'pipeline' | 'code' | null
   of?: string | null
   /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. */
   kinds?: string | null
@@ -587,6 +587,8 @@ export interface NodeTypeInfo {
   standard?: boolean
   /** The node package it's from. */
   package?: string | null
+  /** It runs only in the Worker (the Code node): not in workflows, nor with Execute step. */
+  workerOnly?: boolean
 }
 export type NodeKind = 'Ai' | 'App' | 'Transform' | 'Flow' | 'Core' | 'HumanReview' | 'Trigger'
 /** A node package at the commit: its node types, and whether a Worker has been built with it to list them. */

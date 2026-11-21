@@ -21,9 +21,11 @@ namespace Ternary.Gears.Automation;
 /// </summary>
 public sealed class CompiledModels
 {
-    internal CompiledModels(Assembly assembly, Action<IServiceCollection, IConfiguration> registerDatabases, Action<IServiceCollection, IConfiguration> registerProjectDatabase)
+    internal CompiledModels(Assembly assembly, CSharpCompilation compilation, Action<IServiceCollection, IConfiguration> registerDatabases,
+        Action<IServiceCollection, IConfiguration> registerProjectDatabase)
     {
         Assembly = assembly;
+        Compilation = compilation;
         RegisterDatabases = registerDatabases;
         RegisterProjectDatabase = registerProjectDatabase;
         var library = assembly.GetTypes().FirstOrDefault(t => t.Name == "ModelLibrary");
@@ -32,6 +34,9 @@ public sealed class CompiledModels
     }
 
     public Assembly Assembly { get; }
+
+    /// <summary>What it was compiled from: the Code nodes are checked against it (<see cref="Pipelines.Standard.CodeNodes.Check"/>).</summary>
+    public CSharpCompilation Compilation { get; }
 
     /// <summary>The Project Database's record interfaces (<c>ModelLibrary.Categories</c>).</summary>
     public IReadOnlyList<Type> Categories { get; }
@@ -269,7 +274,7 @@ public sealed class ModelLibraries(ProjectWorkspace workspace, ILogger<ModelLibr
         var assembly = context.LoadFromStream(image);
         var register = assembly.GetType($"{rootNamespace}.Worker.GearsWorkDatabases")?.GetMethod("Register", BindingFlags.Public | BindingFlags.Static);
         var project = assembly.GetType($"{rootNamespace}.Worker.GearsServerDatabases")?.GetMethod("Register", BindingFlags.Public | BindingFlags.Static);
-        return (new CompiledModels(assembly, (services, configuration) => Invoke(register, services, configuration),
+        return (new CompiledModels(assembly, compilation, (services, configuration) => Invoke(register, services, configuration),
             (services, configuration) => Invoke(project, services, configuration)), context);
     }
 

@@ -94,11 +94,41 @@ public static partial class GeneratedWorker
 
             """);
 
+        WriteCodeNodes(source, worker, rootNamespace);
+
         var packages = WritePackages(source, worker, rootNamespace);
         var versions = Versions(source);
         WriteIfChanged(ProjectFile(folder, rootNamespace), Project(source, rootNamespace, packages.Packages,
             versions.Core ?? fallbackVersion, versions.Hosting ?? "10.0.12"));
         return packages;
+    }
+
+    /// <summary>
+    /// A class per Code node of the checkout's pipelines, in <c>CodeNodes</c> (decision 23);
+    /// the ones for nodes that are gone are deleted. A pipeline that isn't a readable file has none.
+    /// </summary>
+    private static void WriteCodeNodes(string source, string worker, string rootNamespace)
+    {
+        var folder = Path.Combine(worker, Pipelines.Standard.CodeNodes.Folder.Replace('/', Path.DirectorySeparatorChar));
+        HashSet<string> written = new(StringComparer.OrdinalIgnoreCase);
+        var pipelines = Path.Combine(source, WorkerProject.PipelinesFolder.Replace('/', Path.DirectorySeparatorChar));
+        if (Directory.Exists(pipelines))
+            foreach (var file in Directory.EnumerateFiles(pipelines, "*.json"))
+            {
+                Pipelines.PipelineDefinition pipeline;
+                try { pipeline = Pipelines.PipelineDefinition.Parse(File.ReadAllText(file)); }
+                catch (System.Text.Json.JsonException) { continue; }
+                foreach (var (node, code) in Pipelines.Standard.CodeNodes.Of(pipeline))
+                {
+                    Directory.CreateDirectory(folder);
+                    var name = Pipelines.Standard.CodeNodes.FileName(pipeline.Name, node.Id);
+                    WriteIfChanged(Path.Combine(folder, name), Pipelines.Standard.CodeNodes.Source(rootNamespace, pipeline.Name, node.Id, code));
+                    written.Add(name);
+                }
+            }
+        if (Directory.Exists(folder))
+            foreach (var stale in Directory.EnumerateFiles(folder, "*.cs").Where(f => !written.Contains(Path.GetFileName(f))))
+                File.Delete(stale);
     }
 
     /// <summary>Takes each package's assemblies out into <c>nodes/{Id}</c>, again only when the package changed.</summary>

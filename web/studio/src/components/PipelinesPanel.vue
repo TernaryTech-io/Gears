@@ -83,7 +83,7 @@ const isDevelopment = computed(() => session.environment === 'development')
 const readOnly = computed(() => !props.canEdit || !isDevelopment.value)
 const environment = computed(() => environmentName(session.environment))
 // A workflow runs on the server, which has only Gears' own node types.
-const nodeTypes = computed(() => (catalog.value?.nodeTypes ?? []).filter(t => !isWorkflow.value || t.standard))
+const nodeTypes = computed(() => (catalog.value?.nodeTypes ?? []).filter(t => !isWorkflow.value || (t.standard && !t.workerOnly)))
 const dirty = computed(() => !!pipeline.value && (savedName.value === null || JSON.stringify(pipeline.value) !== JSON.stringify(loaded.value)))
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
 const kind = () => isDevelopment.value ? undefined : session.environment

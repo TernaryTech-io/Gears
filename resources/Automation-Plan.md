@@ -1513,6 +1513,73 @@ showed until the Worker was built against a fed package):
      the file. The test now says the node's messages when it fails.
 5. The A4 step 5 Code node is generated into the background Worker, as before.
 
+   *Built 2026-11-20, awaiting review (decision 23):*
+   - **The node** (`CodeNode`, Core, key `Code`):
+     - **Settings:** Code (C#, a lambda over the node's context, starting from the template) and
+       Outputs (besides Success and Failure, as Script's).
+     - **In the palette at once:** it's in Core, so it needs no build. It's marked `WorkerOnly`.
+     - **What it does:** it finds the class Gears generated for it in the Worker and runs it.
+     - **Without that class it fails and says why:**
+       - outside the Worker: "Code nodes run only in the Worker";
+       - in a Worker built before the node was added: build it again.
+   - **The generated class** (`CodeNodes.Source`):
+     - **Where:** one per Code node, in the generated Worker's `CodeNodes` folder; the ones for
+       removed nodes are deleted.
+     - **Not `Nodes/Generated`:** Windows doesn't tell that from the packages' `nodes/`, whose
+       cleanup deleted it.
+     - **Its shape:**
+       - `[CodeFor(pipeline, node)]`, deriving from `CodeBody`;
+       - its constructor sets a `Func<NodeContext, Task<NodeResult>>` from the code, and
+         `RunAsync` calls it;
+       - a plain lambda and an `async` one both work.
+     - **What the code has:**
+       - the node's `Success()`, `Output()`, `Failure()`, `Skip()` and `Review()`;
+       - `context.State`;
+       - `context.Services` for DI;
+       - the project's models as `Models.{Name}`. That's an alias, because importing their
+         namespace would let a model named Task clash.
+     - **Line numbers:** `#line 1 "{pipeline}.{node}.code"` numbers the code's own lines from 1,
+       in the Worker's build too.
+     - **Class names:** `Code_{pipeline}_{node}_{hash}`, so `a-b` and `a_b` stay apart.
+     - **Registration:** the Worker template registers `CodeBodies.FromAssemblies`.
+   - **Compile errors on the node:**
+     - **When:** a pipeline's save and check compile its Code nodes with the models, as the
+       server compiled them. `CompiledModels.Compilation` is kept for this, so it's quick once
+       the models are compiled.
+     - **Where they show:** each error is an issue on `nodes[{id}].settings.code`, such as
+       "Line 3: The name 'x' does not exist… (CS0103)", at most five per node. The node's modal
+       shows it with its parameters.
+     - **The save:** a pipeline with errors is still saved, as one with an unknown node type is.
+       The Worker's build won't compile it, though.
+     - **Models that don't compile:** the code isn't checked, and the node gets a warning.
+   - **Where it doesn't run:**
+     - **Execute step:** refuses it with "runs only in the Worker… Start a run to try it". The
+       modal says why.
+     - **Workflows:** the server runs them, so Code isn't in their palette. A workflow with one
+       gets an error on the node: "use Script".
+   - **Tests:**
+     - `CodeNodeTests` (Pipelines):
+       - the generated classes compiled and run: a sync body using a model, an async one
+         routing to an output;
+       - the check's line and message;
+       - a body that returns nothing, and the template compiling as it is;
+       - the failures without a class;
+       - class names.
+     - `NodePackageTests` (Core): a class per Code node in `CodeNodes`, and a removed node's class
+       deleted.
+     - `CodeNodeTests` (Server, Integration, a real Worker):
+       - a mistake shows on the node with its line;
+       - Execute step and a workflow refuse it;
+       - fixed, the Worker's build compiles it, and runs size and save two orders.
+   - **Browser check:**
+     - the modal shows the error with its line above the C# editor;
+     - Execute step is disabled, and the output pane says it runs only in the Worker;
+     - the palette marks Code as standard and Worker-only;
+     - dark theme, and no page errors.
+   - **Two small things seen, not changed:**
+     - the first-step input's "Starting values (JSON)" runs into its hint with no space;
+     - in dark theme the active tab stays light.
+
 ### A5: Watching and correcting
 
 - Runs on the canvas, items and their states, Analyze's profiles, and Reviews.

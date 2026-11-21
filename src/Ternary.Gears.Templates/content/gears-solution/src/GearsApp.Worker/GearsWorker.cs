@@ -7,6 +7,7 @@ using Ternary.Data;
 using Ternary.Data.GearsProvider;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
+using Ternary.Gears.Pipelines.Standard;
 
 namespace GearsApp.Worker;
 
@@ -70,6 +71,8 @@ public static class GearsWorker
         configure?.Invoke(builder.Services);
         var usable = pipelines.Where(p => !PipelineChecks.Check(p, types).Any(i => i.Severity == IssueSeverity.Error)).ToList();
         builder.Services.AddSingleton(sp => new PipelineRuntime(sp.GetRequiredService<IWorkStore>(), types, usable, sp, sp.GetRequiredService<ILoggerFactory>()));
+        // The Code nodes' classes, which Gears generates into CodeNodes from the pipelines.
+        builder.Services.AddSingleton(CodeBodies.FromAssemblies([.. NodeAssemblies()]));
         // The Add to pipeline node adds to this host's own pipelines.
         builder.Services.AddSingleton<IGearsPipelines>(sp => new RuntimePipelines(sp.GetRequiredService<PipelineRuntime>()));
         var workers = Workers(builder.Configuration, usable);

@@ -39,6 +39,12 @@ public sealed class NodeTypeAttribute(string name) : Attribute
     /// it is still running. A <see cref="SetNode{TSettings}"/> takes Batch unless it says Run.
     /// </summary>
     public NodeGather Gather { get; set; } = NodeGather.Item;
+
+    /// <summary>
+    /// It runs only in the Worker (the Code node, whose C# is built into it): not in workflows on
+    /// the server, and not with Execute step.
+    /// </summary>
+    public bool WorkerOnly { get; set; }
 }
 
 /// <summary>The kinds of node the canvas's (+) offers, as "Add a next step".</summary>
@@ -119,7 +125,9 @@ public enum SettingPicks
     /// <summary>A long message with <c>{{ }}</c> in it: an email's body, a notification.</summary>
     Message,
     /// <summary>One of the project's pipelines, by name.</summary>
-    Pipeline
+    Pipeline,
+    /// <summary>C#: the Code node's body, built into the Worker.</summary>
+    Code
 }
 
 /// <summary>
@@ -293,6 +301,9 @@ public sealed record NodeTypeDescriptor(
     IReadOnlyList<string> Outputs, Type Type, Type SettingsType, IReadOnlyList<NodeSettingField> Settings,
     NodeGather Gather = NodeGather.Item, string? OutputsFrom = null, NodeKind Kind = NodeKind.App)
 {
+    /// <summary>It runs only in the Worker (<see cref="NodeTypeAttribute.WorkerOnly"/>).</summary>
+    public bool WorkerOnly { get; init; }
+
     public bool HasOutput(string output) => Outputs.Contains(output, StringComparer.OrdinalIgnoreCase);
 }
 
@@ -352,7 +363,8 @@ public sealed class NodeTypeRegistry
                 outputs.Add(output);
         var outputsFrom = type.GetCustomAttribute<OutputsFromAttribute>()?.Setting is { } setting ? JsonNamingPolicy.CamelCase.ConvertName(setting) : null;
         var descriptor = new NodeTypeDescriptor(key, attribute.Name, attribute.Category, attribute.Description,
-            attribute.ChangesShape, outputs, type, settingsType, FieldsOf(settingsType), gather, outputsFrom, attribute.Kind);
+            attribute.ChangesShape, outputs, type, settingsType, FieldsOf(settingsType), gather, outputsFrom, attribute.Kind)
+        { WorkerOnly = attribute.WorkerOnly };
         _types[key] = descriptor;
         return descriptor;
     }

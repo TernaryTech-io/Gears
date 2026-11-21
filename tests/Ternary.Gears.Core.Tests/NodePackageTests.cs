@@ -160,6 +160,48 @@ public class NodePackageTests
         }
     }
 
+    [Fact]
+    public void The_generated_worker_has_a_class_per_code_node_and_drops_the_ones_for_nodes_that_are_gone()
+    {
+        var source = Directory.CreateTempSubdirectory("gears-source-").FullName;
+        var target = Directory.CreateTempSubdirectory("gears-worker-").FullName;
+        try
+        {
+            TemplateEngine.Instantiate(Path.Combine(Templates, "gears-solution"), source, "Shop",
+                new Dictionary<string, string> { ["provider"] = "SqlLite", ["ternaryDataVersion"] = "1.0.0-dev.7" },
+                path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
+            var pipelines = Directory.CreateDirectory(Path.Combine(source, ".gears", "pipelines")).FullName;
+            void Save(params string[] nodes) => File.WriteAllText(Path.Combine(pipelines, "orders.json"), new Pipelines.PipelineDefinition
+            {
+                Name = "orders",
+                Nodes = [.. nodes.Select(id => new Pipelines.NodeDefinition { Id = id, Type = "Code",
+                    Settings = new System.Text.Json.Nodes.JsonObject { ["code"] = $"(NodeContext context) => Success(\"{id}\")" } })]
+            }.ToJson());
+            File.WriteAllText(Path.Combine(pipelines, "broken.json"), "{ not json");
+            Save("stamp", "check");
+
+            GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.SqlLite, [], "9.9.9");
+            var folder = Path.Combine(Path.GetDirectoryName(GeneratedWorker.ProjectFile(target, "Shop"))!, "CodeNodes");
+            Assert.Equal([Pipelines.Standard.CodeNodes.FileName("orders", "check"), Pipelines.Standard.CodeNodes.FileName("orders", "stamp")],
+                Directory.GetFiles(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+            var stamp = File.ReadAllText(Path.Combine(folder, Pipelines.Standard.CodeNodes.FileName("orders", "stamp")));
+            Assert.Contains("namespace Shop.Worker.GeneratedCode;", stamp);
+            Assert.Contains("[CodeFor(\"orders\", \"stamp\")]", stamp);
+            Assert.Contains("#line 1 \"orders.stamp.code\"\n(NodeContext context) => Success(\"stamp\")\n#line default", stamp);
+            // The Worker registers what it finds.
+            Assert.Contains("CodeBodies.FromAssemblies", File.ReadAllText(Path.Combine(target, "src", "Shop.Worker", "GearsWorker.cs")));
+
+            Save("stamp");
+            GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.SqlLite, [], "9.9.9");
+            Assert.Equal([Pipelines.Standard.CodeNodes.FileName("orders", "stamp")], Directory.GetFiles(folder).Select(Path.GetFileName));
+        }
+        finally
+        {
+            Directory.Delete(source, recursive: true);
+            Directory.Delete(target, recursive: true);
+        }
+    }
+
     private static string GearsRoot { get; } = FindUp(AppContext.BaseDirectory);
 
     private static string Templates => Path.Combine(GearsRoot, "src", "Ternary.Gears.Templates", "content");

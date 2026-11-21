@@ -137,6 +137,8 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
     {
         var type = Standard.Find(node.Type)
             ?? throw new GearsException(GearsError.Validation, $"{node.Type} isn't one of Gears' own node types: it runs only in the Worker, so it can't run on the server.");
+        if (type.WorkerOnly)
+            throw new GearsException(GearsError.Validation, $"{type.Name} runs only in the Worker, built with its pipeline, so it can't run on the server.");
         if (typeof(ISetNode).IsAssignableFrom(type.Type))
             throw new GearsException(GearsError.Validation, $"{type.Name} takes items in sets, which the server doesn't run yet.");
         await using var services = scope.Services.CreateAsyncScope();

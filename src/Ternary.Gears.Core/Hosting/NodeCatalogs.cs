@@ -14,15 +14,16 @@ namespace Ternary.Gears.Hosting;
 /// <c>Kind</c>: its "Add a next step" list (<see cref="NodeKind"/>); null from a Worker built before kinds.
 /// <c>Standard</c>: one of Gears' own (in Ternary.Gears.Core), which needs no Worker build to be offered.
 /// <c>Package</c>: the node package it's from, in the palette.
+/// <c>WorkerOnly</c>: it runs only in the Worker (the Code node): not in workflows, nor with Execute step.
 /// </remarks>
 public sealed record NodeTypeInfo(string Key, string Name, string? Category, string? Description, string Gather, bool ChangesShape,
     IReadOnlyList<string> Outputs, IReadOnlyList<NodeSettingField> Settings, string? Assembly, string? OutputsFrom = null,
-    string? Kind = null, bool Standard = false, string? Package = null)
+    string? Kind = null, bool Standard = false, string? Package = null, bool WorkerOnly = false)
 {
     /// <summary>What the catalog says of a node type found in code.</summary>
     public static NodeTypeInfo From(NodeTypeDescriptor t, bool standard = false)
         => new(t.Key, t.Name, t.Category, t.Description, t.Gather.ToString(), t.ChangesShape, t.Outputs, t.Settings,
-            t.Type.Assembly.GetName().Name, t.OutputsFrom, t.Kind.ToString(), standard);
+            t.Type.Assembly.GetName().Name, t.OutputsFrom, t.Kind.ToString(), standard, WorkerOnly: t.WorkerOnly);
 }
 
 /// <summary>A node package in the palette: its node types' keys, and whether a Worker has been built with it to list them.</summary>

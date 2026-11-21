@@ -33,8 +33,11 @@ const title = computed(() => node.value?.name || info.value?.name || node.value?
 const tab = ref('parameters')
 watch(() => props.nodeId, () => { tab.value = 'parameters' })
 
-/** Gears' own node types run here; a developer's only in the Worker. */
-const executable = computed(() => !!info.value?.standard)
+/** Gears' own node types run here; a developer's (and Code, built into the Worker) only in the Worker. */
+const executable = computed(() => !!info.value?.standard && !info.value.workerOnly)
+const whyNot = computed(() => info.value?.workerOnly
+  ? 'Its code is built into the Worker: start a run to see what it does. Its compile errors show with its parameters.'
+  : 'It\'s your own node type: run the pipeline in the Worker to see what it does.')
 const execution = computed(() => props.nodeId ? props.executions[props.nodeId] ?? null : null)
 const stale = computed(() => !!execution.value && !!node.value && execution.value.settings !== JSON.stringify(node.value.settings))
 const busy = computed(() => props.running !== null)
@@ -86,7 +89,7 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
           <div class="small text-secondary text-truncate"><code>{{ node.id }}</code><template v-if="node.name || !info"> · {{ info?.name ?? node.type }}</template><template v-if="info?.category"> · {{ info.category }}</template></div>
         </div>
         <div class="ms-auto d-flex align-items-center gap-2">
-          <TTooltip :text="executable ? 'Run it over the input, on the server. A dry run: nothing is written.' : 'Your own node types run only in the Worker.'">
+          <TTooltip :text="executable ? 'Run it over the input, on the server. A dry run: nothing is written.' : info?.workerOnly ? 'Code runs only in the Worker.' : 'Your own node types run only in the Worker.'">
             <TButton icon="player-play" label="Execute step" :loading="running === node.id" :disabled="!executable || busy || readOnly || !!sampleError" @click="emit('execute', node.id)" />
           </TTooltip>
           <TButton v-if="!readOnly" variant="ghost" color="error" icon="trash" aria-label="Remove the node" @click="emit('remove', node.id)" />
@@ -147,7 +150,7 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
         </div>
         <div v-if="running === node.id" class="d-flex align-items-center justify-content-center gap-2 p-4 text-secondary"><TSpinner size="sm" /> Executing…</div>
         <TEmpty v-else-if="!execution" icon="player-play" :title="executable ? 'Not executed yet' : 'Runs only in the Worker'"
-          :description="executable ? 'Execute step runs it over the input on the server, writing nothing, and shows what it sends on.' : 'It\'s your own node type: run the pipeline in the Worker to see what it does.'" />
+          :description="executable ? 'Execute step runs it over the input on the server, writing nothing, and shows what it sends on.' : whyNot" />
         <template v-else>
           <div class="node-modal-summary">
             <div class="d-flex flex-wrap gap-1">

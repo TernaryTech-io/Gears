@@ -29,8 +29,35 @@ public sealed record PipelineState(string? Commit, PipelineDefinition Pipeline, 
 /// returned, since the catalog may be older than the code. Promotion refuses a pipeline that
 /// can't run.
 /// </remarks>
-public sealed class PipelineService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses, NodeCatalogs catalogs)
-    : AutomationFiles(WorkerProject.PipelinesFolder, "pipeline", workspace, queue, environments, licenses, catalogs);
+public sealed class PipelineService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses, NodeCatalogs catalogs,
+    ModelLibraries libraries)
+    : AutomationFiles(WorkerProject.PipelinesFolder, "pipeline", workspace, queue, environments, licenses, catalogs)
+{
+    /// <summary>
+    /// The Code nodes' C#, compiled with the project's models as the server has them, so a mistake
+    /// shows on its node (with its line) before the Worker is built. Models that don't compile here
+    /// leave the code unchecked, with a warning.
+    /// </summary>
+    protected override async Task<IReadOnlyList<PipelineIssue>> MoreIssuesAsync(GearsProject project, EnvironmentSlug environment, string? commit,
+        PipelineDefinition pipeline, CancellationToken token)
+    {
+        var code = Pipelines.Standard.CodeNodes.Of(pipeline).ToList();
+        if (code.Count == 0)
+            return [];
+        try
+        {
+            var models = environment.IsDevelopment || commit is null
+                ? await libraries.GetAsync(project, token)
+                : await libraries.GetAtAsync(project, environment, commit, token);
+            return Pipelines.Standard.CodeNodes.Check(models.Compilation, project.RootNamespace, pipeline);
+        }
+        catch (GearsException e)
+        {
+            return [.. code.Select(c => new PipelineIssue(IssueSeverity.Warning, $"nodes[{c.Node.Id}].settings.code",
+                $"The code wasn't checked: {e.Message}") { Code = "code" })];
+        }
+    }
+}
 
 /// <summary>
 /// The workflows in <c>.gears/workflows/{name}.json</c>: the same format and canvas as pipelines,
@@ -45,6 +72,14 @@ public sealed class WorkflowService(ProjectWorkspace workspace, BuildQueue queue
 
     /// <summary>A saved workflow's first run shouldn't wait for the models to compile.</summary>
     protected override void Saved(GearsProject project) => libraries.Warm(project);
+
+    /// <summary>The server runs workflows, so a node type that runs only in the Worker (Code) can't be in one.</summary>
+    protected override Task<IReadOnlyList<PipelineIssue>> MoreIssuesAsync(GearsProject project, EnvironmentSlug environment, string? commit,
+        PipelineDefinition pipeline, CancellationToken token)
+        => Task.FromResult<IReadOnlyList<PipelineIssue>>([.. pipeline.Nodes
+            .Where(n => NodeHost.Standard.Find(n.Type) is { WorkerOnly: true })
+            .Select(n => new PipelineIssue(IssueSeverity.Error, $"nodes[{n.Id}]",
+                $"{NodeHost.Standard.Find(n.Type)!.Name} runs only in pipelines, in the Worker: in a workflow, use Script.") { Code = "node-type" })]);
 }
 
 /// <summary>
@@ -90,7 +125,7 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
     public async Task<PipelineState> SaveAsync(GearsProject project, GearsUser user, PipelineDefinition pipeline, string? originalName, CancellationToken token = default)
     {
         pipeline.Name = pipeline.Name?.Trim() ?? string.Empty;
-        var issues = PipelineChecks.Check(pipeline, NodeCatalogs.Lookup(await catalogs.PaletteAsync(project, EnvironmentSlug.Development, null, token)));
+        var issues = await CheckAsync(project, EnvironmentSlug.Development, null, pipeline, token);
         var broken = issues.Where(i => i.Severity == IssueSeverity.Error && IsStructural(i)).ToList();
         if (broken.Count > 0)
             throw new GearsException(GearsError.Validation, string.Join(" ", broken.Select(i => i.Message)));
@@ -116,6 +151,10 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
     /// <summary>After a save.</summary>
     protected virtual void Saved(GearsProject project) { }
 
+    /// <summary>Checks of their own, after the node types' (a pipeline's Code nodes, say).</summary>
+    protected virtual Task<IReadOnlyList<PipelineIssue>> MoreIssuesAsync(GearsProject project, EnvironmentSlug environment, string? commit,
+        PipelineDefinition pipeline, CancellationToken token) => Task.FromResult<IReadOnlyList<PipelineIssue>>([]);
+
     /// <summary>Deletes a pipeline (from Development; environments keep theirs until promoted).</summary>
     /// <exception cref="GearsException">There's no such pipeline.</exception>
     public Task<string> DeleteAsync(GearsProject project, GearsUser user, string name, CancellationToken token = default)
@@ -132,7 +171,13 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
     /// </summary>
     public async Task<IReadOnlyList<PipelineIssue>> CheckAsync(GearsProject project, EnvironmentSlug environment, string? commit, PipelineDefinition pipeline,
         CancellationToken token = default)
-        => PipelineChecks.Check(pipeline, NodeCatalogs.Lookup(await catalogs.PaletteAsync(project, environment, commit, token)));
+    {
+        var issues = PipelineChecks.Check(pipeline, NodeCatalogs.Lookup(await catalogs.PaletteAsync(project, environment, commit, token)));
+        // A file that's broken as a file isn't checked further.
+        if (issues.Any(i => i.Severity == IssueSeverity.Error && IsStructural(i)))
+            return issues;
+        return [.. issues, .. await MoreIssuesAsync(project, environment, commit, pipeline, token)];
+    }
 
     // Broken as a file, whatever the node types are.
     private static bool IsStructural(PipelineIssue issue) => issue.Code is null;
