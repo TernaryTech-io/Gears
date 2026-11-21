@@ -84,6 +84,17 @@ public interface IWorkStore
     /// <summary>A run's finished items by node and the output they left by.</summary>
     Task<IReadOnlyList<OutputCount>> GetOutputCountsAsync(Guid runId, CancellationToken cancellation = default);
 
+    /// <summary>
+    /// Takes held items (in Review) for a person's decision, as a worker claims queued ones:
+    /// they're Running under <paramref name="owner"/>'s lease until <paramref name="until"/>, and
+    /// completed with <see cref="CompleteAsync"/>. Items no longer held are left as they are.
+    /// </summary>
+    /// <returns>The items taken.</returns>
+    Task<IReadOnlyList<WorkItem>> TakeHeldAsync(IReadOnlyCollection<Guid> itemIds, string owner, DateTime until, CancellationToken cancellation = default);
+
+    /// <summary>The held items (in Review), by run and node: a pipeline's, or every one's.</summary>
+    Task<IReadOnlyList<HeldCount>> GetHeldCountsAsync(string? pipeline, CancellationToken cancellation = default);
+
     /// <summary>The runs, newest first: a pipeline's, or all of them.</summary>
     Task<IReadOnlyList<WorkRun>> ListRunsAsync(string? pipeline, int take, CancellationToken cancellation = default);
 
@@ -166,6 +177,14 @@ public static class WorkStates
         var states = new Dictionary<Guid, List<StateEntry>>();
         var inputs = await InputNodesAsync(store, items, states, cancellation);
         return inputs.ToDictionary(i => i.Key, i => WorkState.FromNode(i.Value));
+    }
+
+    /// <summary>The states several items left their nodes with, read together, as <see cref="InputsOfAsync"/> reads their inputs.</summary>
+    public static async Task<IReadOnlyDictionary<Guid, WorkState>> OutputsOfAsync(IWorkStore store, IReadOnlyCollection<WorkItem> items, CancellationToken cancellation = default)
+    {
+        var states = new Dictionary<Guid, List<StateEntry>>();
+        var outputs = await OutputNodesAsync(store, items, states, cancellation);
+        return outputs.ToDictionary(i => i.Key, i => WorkState.FromNode(i.Value));
     }
 
     private static async Task<Dictionary<Guid, JsonObject>> InputNodesAsync(IWorkStore store, IReadOnlyCollection<WorkItem> items,
@@ -444,6 +463,29 @@ public sealed class InMemoryWorkStore : IWorkStore
         lock (_lock)
             return Task.FromResult<IReadOnlyList<OutputCount>>([.. _items.Values.Where(i => i.RunId == runId && i.Output != null)
                 .GroupBy(i => (i.NodeId, i.Output!)).Select(g => new OutputCount(g.Key.NodeId, g.Key.Item2, g.Count()))]);
+    }
+
+    public Task<IReadOnlyList<WorkItem>> TakeHeldAsync(IReadOnlyCollection<Guid> itemIds, string owner, DateTime until, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+        {
+            var taken = itemIds.Distinct().Where(_items.ContainsKey).Select(id => _items[id]).Where(i => i.Status == WorkStatus.Review).ToList();
+            foreach (var item in taken)
+            {
+                item.Status = WorkStatus.Running;
+                item.LeaseOwner = owner;
+                item.LeaseUntil = until;
+            }
+            return Task.FromResult<IReadOnlyList<WorkItem>>([.. taken.Select(Copy)]);
+        }
+    }
+
+    public Task<IReadOnlyList<HeldCount>> GetHeldCountsAsync(string? pipeline, CancellationToken cancellation = default)
+    {
+        lock (_lock)
+            return Task.FromResult<IReadOnlyList<HeldCount>>([.. _items.Values
+                .Where(i => i.Status == WorkStatus.Review && (pipeline is null || string.Equals(i.Pipeline, pipeline, StringComparison.OrdinalIgnoreCase)))
+                .GroupBy(i => (i.RunId, i.Pipeline, i.NodeId)).Select(g => new HeldCount(g.Key.RunId, g.Key.Pipeline, g.Key.NodeId, g.Count()))]);
     }
 
     public Task<IReadOnlyList<WorkRun>> ListRunsAsync(string? pipeline, int take, CancellationToken cancellation = default)

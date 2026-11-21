@@ -169,3 +169,41 @@ internal static class Correction
             : $"a {t.Name}";
     }
 }
+
+/// <summary>The Gate node's settings.</summary>
+public sealed class GateSettings
+{
+    [Picks(SettingPicks.Expression)]
+    [Display(Name = "Holds when", Description = "An expression on the item's values: only the items it's true for wait, such as {{ Amount > 10000 }}. Empty: every item waits.")]
+    public string? Condition { get; set; }
+
+    [Picks(SettingPicks.Template)]
+    [Display(Name = "Reason", Description = "Why it waits, for whoever approves it. It can hold expressions: {{ Amount }} needs a second look.")]
+    public string? Message { get; set; }
+}
+
+/// <summary>
+/// Correction &amp; Validation: holds items for a person to approve (decision 35): every item, or
+/// those its condition is true for; the rest go on. In Reviews, an approved item leaves by
+/// Success (with any values corrected) and a rejected one by Failure.
+/// </summary>
+[NodeType("Gate", Key = "Gate", Category = "Correction & Validation", Kind = NodeKind.HumanReview,
+    Description = "Holds items for a person to approve: every one, or those a condition picks. Approved ones go on; rejected ones fail.")]
+public sealed class GateNode : Node<GateSettings>
+{
+    public override Task<NodeResult> RunAsync(NodeContext context)
+    {
+        var names = Correction.NamesOf(context.State);
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(Settings.Condition) && !Expressions.Expressions.Test(Settings.Condition, names))
+                return Task.FromResult(Success());
+            var reason = string.IsNullOrWhiteSpace(Settings.Message) ? "It waits for approval." : Expressions.Expressions.Render(Settings.Message, names);
+            return Task.FromResult(Review(reason));
+        }
+        catch (ExpressionException e)
+        {
+            return Task.FromResult(Failure($"The gate doesn't read: {e.Message}"));
+        }
+    }
+}

@@ -30,9 +30,11 @@ const props = defineProps<{
   sample: string
   /** The pipeline run on the canvas, if one is. */
   run?: ShownRun | null
+  /** Whether the viewer may decide held items. */
+  canDecide?: boolean
 }>()
 const open = defineModel<boolean>('open', { default: false })
-const emit = defineEmits<{ execute: [id: string]; remove: [id: string]; 'update:sample': [text: string] }>()
+const emit = defineEmits<{ execute: [id: string]; remove: [id: string]; 'update:sample': [text: string]; decided: [] }>()
 /** The run item whose path the Output side shows, if one. */
 const pathItem = ref<string | null>(null)
 watch(() => [props.nodeId, props.run?.runId], () => { pathItem.value = null })
@@ -166,9 +168,10 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
             <TBadge v-if="stale" color="warning" variant="soft" label="Changed since" class="ms-1" />
           </span>
         </div>
-        <ItemPath v-if="run && pathItem" :project-id="projectId" :kind="run.kind" :item-id="pathItem" :node-label="labelOf" @back="pathItem = null" />
+        <ItemPath v-if="run && pathItem" :project-id="projectId" :kind="run.kind" :item-id="pathItem" :node-label="labelOf" :can-decide="canDecide"
+          @back="pathItem = null" @decided="emit('decided')" />
         <RunItems v-else-if="run" :project-id="projectId" :kind="run.kind" :run-id="run.runId" :node-id="node.id" :counts="run.counts[node.id] ?? []"
-          :version="run.version" @open="id => pathItem = id" />
+          :version="run.version" :can-decide="canDecide" @open="id => pathItem = id" @decided="emit('decided')" />
         <div v-else-if="running === node.id" class="d-flex align-items-center justify-content-center gap-2 p-4 text-secondary"><TSpinner size="sm" /> Executing…</div>
         <TEmpty v-else-if="!execution" icon="player-play" :title="executable ? 'Not executed yet' : 'Runs only in the Worker'"
           :description="executable ? 'Execute step runs it over the input on the server, writing nothing, and shows what it sends on.' : whyNot" />

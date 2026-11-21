@@ -701,3 +701,40 @@ public class GearsWorkflowRun : RecordBase, IGearsRecord
     /// <summary>Its trace: each step's input and output (JSON).</summary>
     public string Trace { get; set; } = "[]";
 }
+
+/// <summary>
+/// What a person did to a pipeline run, and when (A5's audit): started or cancelled it, or
+/// approved, rejected or corrected items held at a node. Every one goes through the Gears server,
+/// so it's kept here rather than in the environment's work tables.
+/// </summary>
+[DbTable("gears_run_events")]
+public class GearsRunEvent : RecordBase, IGearsRecord
+{
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    public Guid RunId { get; set; }
+    public string Pipeline { get; set; } = string.Empty;
+
+    /// <summary>The node, for a decision on held items.</summary>
+    public string? NodeId { get; set; }
+
+    /// <summary>Started, Cancelled, Approved, Rejected or Corrected.</summary>
+    public string Action { get; set; } = string.Empty;
+
+    /// <summary>How many items it was about.</summary>
+    public int Count { get; set; }
+
+    /// <summary>The values corrected, by name, and the reason given.</summary>
+    public string? Details { get; set; }
+
+    public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>The person's name then.</summary>
+    public string UserName { get; set; } = string.Empty;
+
+    /// <summary>When (UTC).</summary>
+    public DateTime At { get; set; }
+}

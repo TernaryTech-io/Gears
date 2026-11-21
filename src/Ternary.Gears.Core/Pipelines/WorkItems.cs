@@ -127,6 +127,9 @@ public sealed class LineageEntry
 /// <summary>How many of a run's items at a node have a status.</summary>
 public sealed record NodeCount(string NodeId, WorkStatus Status, int Count);
 
+/// <summary>How many items a run holds at a node for a person: the Reviews list.</summary>
+public sealed record HeldCount(Guid RunId, string Pipeline, string NodeId, int Count);
+
 /// <summary>How many of a run's items left a node by an output: the canvas's counts.</summary>
 public sealed record OutputCount(string NodeId, string Output, int Count);
 

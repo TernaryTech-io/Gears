@@ -1695,6 +1695,73 @@ node rerun, and the run's history shows each person's part.
    - **Actions:** approve, reject or correct, for one item, a selection or all at a node.
    - **The Gate node:** holds every item, or those matching a condition.
    - **The audit:** who did what, against the run.
+
+   *Built 2026-11-20, awaiting review:*
+   - **The Gate node** (Core, Correction & Validation):
+     - **Settings:** Holds when (an expression; empty holds every item) and Reason (a
+       template).
+     - **What it does:** it holds what its condition picks for review; the rest go on by
+       Success. A condition that doesn't read fails the item.
+   - **Decisions** (`HeldItems`, Core):
+     - **Approve:** the item leaves by Success, or another connected output.
+       - The values it left its node with go on, with any corrections.
+       - Corrected fields are Ok, "corrected by"; fields still needing review are Ok,
+         "approved by", so a later Validate doesn't hold it again.
+     - **Reject:** it fails by Failure, with "Rejected by {name}: {why}".
+     - **Correct and run again:** the item leaves its node as `Corrected`, and arrives there
+       again with its corrected values, so Validate or Rule checks it again.
+     - **How a decision is saved:**
+       - The server takes the items first (`TakeHeldAsync`: Review to Running under its own
+         lease), then saves them through the store's usual complete, as a worker would.
+       - An item someone else decided meanwhile is skipped.
+       - If the server stops in between, the lease runs out and the node runs the item again.
+       - The new items carry their state as their input, so the held item's own stays as it
+         was.
+     - **The run:** running again when items go on; completed when nothing is left to do.
+   - **Server:**
+     - `GET /environments/{kind}/held?pipeline=`: held items by run and node;
+     - `POST …/runs/{runId}/held` (Builders): a decision on chosen items, or every one held at
+       a node (at most 100,000), with corrections, a reason and an output;
+     - `GET …/runs/{runId}/history`: who started, cancelled or decided what.
+   - **The audit:** `GearsRunEvent`, in the Gears database, since every action goes through the
+     server.
+     - **What's recorded:** Started (from the Studio or the API), Cancelled, Approved, Rejected
+       and Corrected, with the node, how many, the corrections and the reason, by name.
+     - **Run lists:** they name the person who started a run, not their id.
+   - **The Studio:**
+     - **"N held":** a button on the pipeline lists its held items in the environment, by run and
+       node. One opens that run, and that node's window.
+     - **The node's items, with a run shown:** held ones can be checked. The actions are Approve
+       or Reject the chosen ones, or Approve all or Reject all held here, with an optional why.
+     - **A held item's path:** its values can be edited. The actions are Approve (corrected), or
+       Correct and run the node again, or Reject.
+     - **History:** a button on the run bar lists its history.
+   - **Tests:**
+     - `HeldItemsTests` (Pipelines):
+       - the Gate holds what its condition picks;
+       - approved with a correction, it goes on and is saved, and nobody else can take it;
+       - rejected, it fails by Failure with the reason;
+       - corrected, the Rule runs it again and it passes, its field Ok;
+       - approving by Failure is refused.
+     - `ReviewTests` (Server, Integration, a real Worker):
+       - two orders held at the gate, listed by run;
+       - one approved with its number corrected and saved; one rejected (all held at its gate);
+       - deciding again skips it;
+       - a decision without items or a node is refused;
+       - each run's history.
+   - **Browser check** (a real Worker):
+     - "2 held" lists both;
+     - one opened, its number corrected and approved;
+     - "1 held" left, and that one checked and rejected from the list with a why;
+     - the saved orders are N-1 and the corrected one;
+     - the rejected run's history;
+     - dark theme, and no page errors.
+   - **Fixed along the way:** the history's times were UTC shown as local time (read back from
+     the database without their kind). They're sent as UTC now, and `ReviewTests` checks it.
+   - **Seen, not changed:** an expression setting's hint ("Worked out for each item…") sits
+     above its box, right-aligned. Rule's does the same.
+   - **Open (who may do what):** decisions are for Builders, as starting and cancelling are. A
+     reviewer role may come with the plan's open question on roles.
 3. **Rerun and roll back.**
    - **Rerun from a node:** a run's, a node's, or chosen items, with the state they had there.
    - **Roll back a node:** items return to their state before it.

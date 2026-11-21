@@ -573,6 +573,15 @@ export interface PipelineItemPath {
   lineage: { runId: string; pipeline: string; nodeId: string; kind: string; targetType: string | null; targetId: string | null; created: string }[]
 }
 
+/** Items held for a person at a node of a run (decision 35). */
+export interface HeldCount { runId: string; pipeline: string; nodeId: string; count: number }
+/** A decision on held items: the chosen ones, or every one held at a node. */
+export interface HeldRequest {
+  decision: 'Approve' | 'Reject' | 'Retry'; items?: string[]; node?: string; corrections?: Record<string, unknown>; reason?: string; output?: string
+}
+/** Who did what to a run. */
+export interface RunEventInfo { action: string; nodeId: string | null; count: number; details: string | null; by: string; at: string }
+
 export interface WorkflowRunInfo {
   id: string; workflow: string; environment: string; trigger: string; status: 'Running' | 'Completed' | 'Failed'; startedBy: string | null
   started: string; finished: string | null; milliseconds: number | null; error: string | null; trace: WorkflowStepTrace[] | null
@@ -1250,6 +1259,12 @@ export const api = {
       + (status ? `&status=${encodeURIComponent(status)}` : '') + `&skip=${skip}&take=${take}`),
   pipelineItemPath: (id: string, kind: EnvironmentSlug, itemId: string) =>
     request<PipelineItemPath>('GET', `/projects/${id}/environments/${kind}/runs/items/${encodeURIComponent(itemId)}`),
+  heldItems: (id: string, kind: EnvironmentSlug, pipeline?: string) =>
+    request<HeldCount[]>('GET', `/projects/${id}/environments/${kind}/held` + (pipeline ? `?pipeline=${encodeURIComponent(pipeline)}` : '')),
+  decideHeld: (id: string, kind: EnvironmentSlug, runId: string, decision: HeldRequest) =>
+    request<{ decided: number; skipped: number }>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/held`, decision),
+  runHistory: (id: string, kind: EnvironmentSlug, runId: string) =>
+    request<RunEventInfo[]>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/history`),
   cancelPipelineRun: (id: string, kind: EnvironmentSlug, runId: string) =>
     request<{ cancelled: number }>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/cancel`),
 

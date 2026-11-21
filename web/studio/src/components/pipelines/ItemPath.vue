@@ -2,10 +2,12 @@
 // An item's way through a pipeline run (A5): its source record, each node it passed with how it
 // went and what that node changed, and where its source record went (lineage, in every run).
 import { computed, ref, watch } from 'vue'
-import { api, errorText, type EnvironmentSlug, type PipelineItemPath, type PipelineRunItem, type WorkItemStatus } from '../../api'
+import { useToast } from '@ternarytech-io/gears-ui'
+import { api, errorText, type EnvironmentSlug, type HeldRequest, type PipelineItemPath, type PipelineRunItem, type WorkItemStatus } from '../../api'
 
-const props = defineProps<{ projectId: string; kind: EnvironmentSlug; itemId: string | null; nodeLabel: (id: string) => string }>()
-const emit = defineEmits<{ back: [] }>()
+const props = defineProps<{ projectId: string; kind: EnvironmentSlug; itemId: string | null; nodeLabel: (id: string) => string; canDecide?: boolean }>()
+const emit = defineEmits<{ back: []; decided: [] }>()
+const toast = useToast()
 
 const path = ref<PipelineItemPath | null>(null)
 const error = ref('')
@@ -41,6 +43,51 @@ function changes(step: PipelineRunItem) {
 }
 const problems = (step: PipelineRunItem) => Object.entries((step.result ?? step.input).fields ?? {}).filter(([, f]) => f.status === 'needsReview')
 const imports = computed(() => path.value?.lineage ?? [])
+
+// ---- A held item: correct its values, then approve it, run its node again, or reject it ----
+const held = computed(() => path.value?.path.at(-1)?.status === 'Review' ? path.value.path.at(-1)! : null)
+const edits = ref<Record<string, string>>({})
+watch(held, step => {
+  edits.value = Object.fromEntries(Object.entries((step?.result ?? step?.input)?.values ?? {})
+    .map(([k, v]) => [k, typeof v === 'object' && v !== null ? JSON.stringify(v) : v === null || v === undefined ? '' : String(v)]))
+})
+const decideReason = ref('')
+const deciding = ref(false)
+/** The values changed, typed as they were (a number stays a number). */
+const corrections = computed(() => {
+  const step = held.value
+  if (!step) return {}
+  const before = (step.result ?? step.input).values ?? {}
+  const changed: Record<string, unknown> = {}
+  for (const [k, text] of Object.entries(edits.value)) {
+    const old = before[k]
+    const shown = typeof old === 'object' && old !== null ? JSON.stringify(old) : old === null || old === undefined ? '' : String(old)
+    if (text === shown) continue
+    if (typeof old === 'number' && text.trim() !== '' && !Number.isNaN(Number(text))) changed[k] = Number(text)
+    else if (typeof old === 'boolean' && (text === 'true' || text === 'false')) changed[k] = text === 'true'
+    else if (typeof old === 'object' && old !== null) { try { changed[k] = JSON.parse(text) } catch { changed[k] = text } }
+    else changed[k] = text === '' && old === null ? null : text
+  }
+  return changed
+})
+const changedCount = computed(() => Object.keys(corrections.value).length)
+async function decide(decision: HeldRequest['decision']) {
+  if (!held.value || !path.value) return
+  deciding.value = true
+  try {
+    const result = await api.decideHeld(props.projectId, props.kind, path.value.runId, {
+      decision, items: [held.value.id], corrections: changedCount.value ? corrections.value : undefined, reason: decideReason.value.trim() || undefined
+    })
+    if (!result.decided) toast.add({ title: 'Someone else decided it meanwhile.', color: 'warning' })
+    else toast.add({ title: decision === 'Approve' ? 'Approved: it goes on.' : decision === 'Retry' ? 'Corrected: its node runs it again.' : 'Rejected: it fails.', color: 'success' })
+    emit('decided')
+    emit('back')
+  } catch (e) {
+    toast.add({ title: 'It couldn\'t be decided.', description: errorText(e, ''), color: 'error' })
+  } finally {
+    deciding.value = false
+  }
+}
 const time = (iso: string | null) => iso ? new Date(iso).toLocaleString() : ''
 </script>
 
@@ -93,6 +140,23 @@ const time = (iso: string | null) => iso ? new Date(iso).toLocaleString() : ''
         </li>
       </ol>
 
+      <div v-if="held && canDecide" class="item-decide" aria-label="Decide this item">
+        <div class="small fw-medium">Held at {{ nodeLabel(held.nodeId) }}<template v-if="held.message">: {{ held.message }}</template></div>
+        <p class="small text-secondary mb-0">Correct its values, then approve it to send it on, or run {{ nodeLabel(held.nodeId) }} again on it.</p>
+        <div class="item-decide-values">
+          <template v-for="(_, key) in edits" :key="key">
+            <label class="small text-secondary" :for="`fix-${key}`">{{ key }}</label>
+            <TInput :id="`fix-${key}`" v-model="edits[key]" size="sm" :class="{ 'item-decide-changed': key in corrections }" />
+          </template>
+        </div>
+        <TInput v-model="decideReason" size="sm" placeholder="Why (optional)" aria-label="Why" />
+        <div class="d-flex flex-wrap gap-1">
+          <TButton size="sm" color="success" icon="check" :label="changedCount ? 'Approve, corrected' : 'Approve'" :loading="deciding" @click="decide('Approve')" />
+          <TButton size="sm" variant="soft" icon="refresh" :label="`Correct and run ${nodeLabel(held.nodeId)} again`" :disabled="!changedCount || deciding" @click="decide('Retry')" />
+          <TButton size="sm" variant="soft" color="error" icon="x" label="Reject" :disabled="deciding" @click="decide('Reject')" />
+        </div>
+      </div>
+
       <div v-if="path.source">
         <div class="small fw-medium mb-1">Where {{ path.source.type }} {{ path.source.id }} went</div>
         <p v-if="!imports.length" class="small text-secondary mb-0">Nothing was made from it yet.</p>
@@ -113,5 +177,8 @@ const time = (iso: string | null) => iso ? new Date(iso).toLocaleString() : ''
 .item-path { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
 .item-step { border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); padding: 0.5rem 0.75rem; }
 .item-step-head { display: flex; align-items: center; gap: 0.5rem; width: 100%; border: 0; background: none; padding: 0; text-align: start; color: var(--tblr-body-color); min-width: 0; }
+.item-decide { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--tblr-warning); border-radius: var(--tblr-border-radius); }
+.item-decide-values { display: grid; grid-template-columns: minmax(5rem, max-content) 1fr; gap: 0.25rem 0.5rem; align-items: center; }
+.item-decide-changed :deep(input), :deep(.item-decide-changed) { border-color: var(--tblr-primary); }
 .item-json { max-height: 16rem; overflow: auto; margin: 0.25rem 0 0; padding: 0.5rem; background: var(--tblr-bg-surface-secondary, rgba(0, 0, 0, 0.04)); border-radius: var(--tblr-border-radius); }
 </style>

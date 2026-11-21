@@ -25,7 +25,7 @@ import { useToast, type PanelListItem } from '@ternarytech-io/gears-ui'
 import {
   api, errorText,
   type NodeCatalogInfo, type PipelineChoices, type StepState, type PipelineDefinition, type PipelineIssue, type PipelineSet, type WorkflowRunInfo,
-  type PipelineRunDetail, type PipelineRunSummary, type WorkItemStatus
+  type PipelineRunDetail, type PipelineRunSummary, type WorkItemStatus, type HeldCount, type RunEventInfo
 } from '../api'
 import { environmentName, session } from '../session'
 import PipelineCanvas from './pipelines/PipelineCanvas.vue'
@@ -604,6 +604,7 @@ async function refreshRun() {
   try {
     pipelineRun.value = await api.pipelineRun(props.projectId, session.environment, pipelineRun.value.runId)
     runVersion.value++
+    loadHeld()
   } catch (e) {
     toast.add({ title: 'The run couldn\'t be read.', description: errorText(e, ''), color: 'error' })
   }
@@ -661,6 +662,48 @@ const modalRun = computed<ShownRun | null>(() => {
   for (const c of pipelineRun.value.nodes) (counts[c.nodeId] ??= []).push({ status: c.status, count: c.count })
   return { kind: session.environment, runId: pipelineRun.value.runId, counts, version: runVersion.value }
 })
+// ---- Held items (decision 35): this pipeline's, in this environment; and a run's history ----
+const held = ref<HeldCount[]>([])
+const heldOpen = ref(false)
+const heldTotal = computed(() => held.value.reduce((sum, h) => sum + h.count, 0))
+async function loadHeld() {
+  if (isWorkflow.value || !savedName.value) { held.value = []; return }
+  try {
+    held.value = await api.heldItems(props.projectId, session.environment, savedName.value)
+  } catch {
+    held.value = []
+  }
+}
+watch([savedName, () => session.environment], loadHeld, { immediate: true })
+/** Opens a run's node with its held items. */
+async function openHeld(h: HeldCount) {
+  heldOpen.value = false
+  await showPipelineRun(h.runId)
+  openNode(h.nodeId)
+}
+async function decided() {
+  await refreshRun()
+  await loadHeld()
+}
+/** What a run's event says, after who did it. */
+function eventText(e: RunEventInfo) {
+  const items = `${e.count} ${e.count === 1 ? 'item' : 'items'}`
+  if (e.action === 'Started') return 'started it'
+  if (e.action === 'Cancelled') return `cancelled it (${items} stopped)`
+  return `${e.action.toLowerCase()} ${items}${e.nodeId ? ` at ${nodeLabel(e.nodeId)}` : ''}`
+}
+const historyOpen = ref(false)
+const history = ref<RunEventInfo[]>([])
+async function openHistory() {
+  if (!pipelineRun.value) return
+  historyOpen.value = true
+  try {
+    history.value = await api.runHistory(props.projectId, session.environment, pipelineRun.value.runId)
+  } catch (e) {
+    toast.add({ title: 'The history couldn\'t be read.', description: errorText(e, ''), color: 'error' })
+  }
+}
+
 watch(savedName, clearPipelineRun)
 watch(() => session.environment, clearPipelineRun)
 onBeforeUnmount(() => clearTimeout(runPoll))
@@ -742,6 +785,7 @@ const problemLabel = computed(() => [
           <TButton v-if="!readOnly" size="sm" icon="player-play" label="Run" :disabled="!pipeline.nodes.length" @click="runOpen = true" />
         </template>
         <template v-else>
+          <TButton v-if="heldTotal" size="sm" variant="soft" color="warning" icon="hand-stop" :label="`${heldTotal} held`" @click="heldOpen = true; loadHeld()" />
           <TButton size="sm" variant="ghost" color="neutral" icon="history" label="Runs" :disabled="savedName === null || dirty" @click="openRuns" />
           <TTooltip :text="dirty ? 'Save it first: the Worker runs what\'s saved.' : `Start a run in ${environment}'s Worker`">
             <TButton v-if="canEdit" size="sm" icon="player-play" label="Run" :disabled="!pipeline.nodes.length || savedName === null || dirty" @click="runOpen = true" />
@@ -787,6 +831,7 @@ const problemLabel = computed(() => [
         </span>
         <TSpinner v-if="live" size="sm" class="text-secondary" aria-label="Updating" />
         <TButton class="ms-auto" size="sm" variant="ghost" color="neutral" icon="refresh" aria-label="Read the counts again" @click="refreshRun" />
+        <TButton size="sm" variant="ghost" color="neutral" icon="list-details" label="History" @click="openHistory" />
         <TButton v-if="canEdit && pipelineRun.status === 'Running'" size="sm" variant="ghost" color="error" icon="player-stop" label="Cancel" :loading="cancelling" @click="cancelPipelineRun" />
         <TButton size="sm" variant="ghost" color="neutral" icon="x" label="Clear" @click="clearPipelineRun" />
       </div>
@@ -845,7 +890,7 @@ const problemLabel = computed(() => [
       <NodeModal v-model:open="modalOpen" :pipeline="pipeline" :node-id="modalNode" :node-types="nodeTypes" :issues="issues" :read-only="readOnly"
         :choices="choices" :project-id="projectId" :executions="executions" :running="running" :input="modalInput"
         :sample="modalNode ? samples[modalNode] ?? '' : ''" @update:sample="v => modalNode && (samples[modalNode] = v)"
-        :run="modalRun" @execute="id => execute(id)" @remove="removeFromModal" />
+        :run="modalRun" :can-decide="canEdit" @decided="decided" @execute="id => execute(id)" @remove="removeFromModal" />
 
       <!-- Run: the values it starts with -->
       <TModal v-model:open="runOpen" :title="`Run ${pipeline.name}`"
@@ -858,6 +903,30 @@ const problemLabel = computed(() => [
           <TButton icon="player-play" label="Run" :loading="runBusy" :disabled="!!runError" @click="runWorkflow" />
         </template>
       </TModal>
+
+      <!-- Held items: this pipeline's in this environment -->
+      <TSlideover v-model:open="heldOpen" :title="`Held in ${environment}`" description="Items waiting for a person, by run and node. Open one to approve, correct or reject them.">
+        <p v-if="!held.length" class="text-secondary small mb-0">Nothing is held.</p>
+        <div v-else class="list-group list-group-flush">
+          <button v-for="h in held" :key="`${h.runId}/${h.nodeId}`" type="button" class="list-group-item list-group-item-action d-flex align-items-center gap-2" @click="openHeld(h)">
+            <TBadge color="warning" variant="soft" :label="`${h.count} held`" />
+            <span class="flex-fill text-truncate small">{{ nodeLabel(h.nodeId) }} · run {{ h.runId.slice(0, 8) }}</span>
+            <TIcon name="chevron-right" class="text-secondary" />
+          </button>
+        </div>
+      </TSlideover>
+
+      <!-- A run's history -->
+      <TSlideover v-model:open="historyOpen" title="The run's history" description="Who started it, cancelled it, and decided its held items.">
+        <p v-if="!history.length" class="text-secondary small mb-0">Nothing yet: it was started by a trigger or the CLI, and nobody has acted on it.</p>
+        <ol v-else class="list-unstyled vstack gap-2 mb-0">
+          <li v-for="(e, i) in history" :key="i" class="small">
+            <div><strong>{{ e.by }}</strong> {{ eventText(e) }}</div>
+            <div v-if="e.details" class="text-secondary">{{ e.details }}</div>
+            <div class="text-secondary">{{ time(e.at) }}</div>
+          </li>
+        </ol>
+      </TSlideover>
 
       <!-- The runs kept -->
       <TSlideover v-model:open="runsOpen" :title="`Runs of ${savedName ?? ''}`">

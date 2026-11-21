@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Ternary.Data;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Records;
 using Ternary.Gears.Workspaces;
@@ -31,13 +32,32 @@ public sealed record RunItemPage(IReadOnlyList<RunItem> Items, int Total);
 public sealed record RunItemPath(Guid RunId, string Pipeline, SourceRef? Source, IReadOnlyList<RunItem> Path, IReadOnlyList<LineageEntry> Lineage);
 
 /// <summary>
+/// A decision on held items (decision 35): the items chosen, or every one held at a node; values
+/// to correct; why; and for an approval, the output they leave by (Success when none).
+/// </summary>
+public sealed record HeldRequest(HeldDecision Decision, IReadOnlyList<Guid>? Items, string? Node, JsonObject? Corrections, string? Reason, string? Output);
+
+/// <summary>What a decision did: how many items it decided, and how many were no longer held (another person decided them).</summary>
+public sealed record HeldResult(int Decided, int Skipped);
+
+/// <summary>A run's history: who did what, and when.</summary>
+public sealed record RunEvent(string Action, string? NodeId, int Count, string? Details, string By, DateTime At);
+
+/// <summary>
 /// An environment's pipeline runs, read and changed in its database (decision 34): the work tables
 /// the Worker uses, through Core's database store with the work classes compiled on the server
 /// (<see cref="ModelLibraries"/>). They show whether the Worker is running or not; a change
 /// (a cancel) is picked up by its workers.
 /// </summary>
-public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService environments, ILoggerFactory loggers)
+public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService environments, PipelineService pipelines,
+    IDataSourceProvider<IGearsRecord, Key> db, ILoggerFactory loggers)
 {
+    /// <summary>The most items one decision covers.</summary>
+    public const int MaxDecided = 100_000;
+
+    /// <summary>How long the server holds items it took for a decision: if it stops meanwhile, their node runs them again.</summary>
+    public static readonly TimeSpan DecisionLease = TimeSpan.FromMinutes(5);
+
     /// <summary>The most items a page has.</summary>
     public const int MaxPage = 200;
 
@@ -56,7 +76,10 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
         var store = await StoreAsync(project, environment, token);
         try
         {
-            return [.. (await store.ListRunsAsync(string.IsNullOrWhiteSpace(pipeline) ? null : pipeline, Math.Clamp(take, 1, 200), token)).Select(Summary)];
+            var runs = await store.ListRunsAsync(string.IsNullOrWhiteSpace(pipeline) ? null : pipeline, Math.Clamp(take, 1, 200), token);
+            // Started by a person: their name, rather than their id.
+            var people = db.Find<GearsUser>(q => q.ToList()).ToDictionary(u => u.Id.ToString(), u => string.IsNullOrWhiteSpace(u.Name) ? u.Email : u.Name, StringComparer.OrdinalIgnoreCase);
+            return [.. runs.Select(r => Summary(r) with { StartedBy = r.StartedBy is { } by && people.TryGetValue(by, out var name) ? name : r.StartedBy })];
         }
         catch (Exception e) when (NoWorkTables(e))
         {
@@ -122,13 +145,133 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
 
     /// <summary>Cancels a run: what's queued or delayed is cancelled, and what's running finishes its node and goes no further.</summary>
     /// <returns>How many items were cancelled.</returns>
-    public async Task<int> CancelAsync(GearsProject project, EnvironmentSlug environment, Guid runId, CancellationToken token = default)
+    public async Task<int> CancelAsync(GearsProject project, EnvironmentSlug environment, Guid runId, GearsUser user, CancellationToken token = default)
     {
         var store = await StoreAsync(project, environment, token);
-        await RunAsync(store, runId, token);
+        var run = await RunAsync(store, runId, token);
         await store.SetRunStatusAsync(runId, RunStatus.Running, RunStatus.Cancelled, token);
-        return await store.CancelAsync(runId, cancellation: token);
+        var cancelled = await store.CancelAsync(runId, cancellation: token);
+        Record(project, environment, run.Id, run.Pipeline, "Cancelled", null, cancelled, null, user);
+        return cancelled;
     }
+
+    /// <summary>The items held for a person (in Review) in an environment, by run and node: a pipeline's, or every one's.</summary>
+    public async Task<IReadOnlyList<HeldCount>> HeldAsync(GearsProject project, EnvironmentSlug environment, string? pipeline, CancellationToken token = default)
+    {
+        var store = await StoreAsync(project, environment, token);
+        try
+        {
+            return [.. (await store.GetHeldCountsAsync(string.IsNullOrWhiteSpace(pipeline) ? null : pipeline, token))
+                .OrderBy(h => h.Pipeline, StringComparer.OrdinalIgnoreCase).ThenBy(h => h.RunId).ThenBy(h => h.NodeId, StringComparer.Ordinal)];
+        }
+        catch (Exception e) when (NoWorkTables(e))
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Decides held items (decision 35): approves them (with any corrections) so they go on,
+    /// rejects them so they fail, or corrects them so their node runs them again. Each is taken
+    /// first, so an item someone else decided meanwhile is skipped. The run goes on (it's running
+    /// again) when the items have somewhere to go, and the decision is kept in its history.
+    /// </summary>
+    /// <exception cref="GearsException">There's no such run, nothing was chosen, or its pipeline isn't in the environment any more.</exception>
+    public async Task<HeldResult> DecideAsync(GearsProject project, EnvironmentSlug environment, Guid runId, HeldRequest request, GearsUser user,
+        CancellationToken token = default)
+    {
+        var store = await StoreAsync(project, environment, token);
+        var run = await RunAsync(store, runId, token);
+        var (_, definitions) = await pipelines.DefinitionsAsync(project, environment, token);
+        var pipeline = definitions.FirstOrDefault(p => string.Equals(p.Name, run.Pipeline, StringComparison.OrdinalIgnoreCase))
+            ?? throw new GearsException(GearsError.Conflict, $"The pipeline {run.Pipeline} isn't in {environments.Info(project, environment).Name} any more.");
+
+        // The items: those chosen, or every one held at the node.
+        List<Guid> ids;
+        if (request.Items is { Count: > 0 } chosen)
+            ids = [.. chosen.Distinct()];
+        else if (!string.IsNullOrWhiteSpace(request.Node))
+        {
+            ids = [];
+            for (var skip = 0; ids.Count < MaxDecided; skip += MaxPage)
+            {
+                var (page, _) = await store.GetNodeItemsAsync(runId, request.Node, WorkStatus.Review, skip, MaxPage, token);
+                ids.AddRange(page.Select(i => i.Id));
+                if (page.Count < MaxPage)
+                    break;
+            }
+        }
+        else
+            throw new GearsException(GearsError.Validation, "Choose the items to decide, or the node whose held items they are.");
+        if (ids.Count > MaxDecided)
+            throw new GearsException(GearsError.Validation, $"A decision covers at most {MaxDecided:N0} items.");
+        if (request.Decision == HeldDecision.Approve && request.Output is { Length: > 0 } output
+            && !pipeline.Connections.Any(c => c.Output.Equals(output, StringComparison.OrdinalIgnoreCase)) && !output.Equals(NodeOutputs.Success, StringComparison.OrdinalIgnoreCase))
+            throw new GearsException(GearsError.Validation, $"Nothing is connected to {output}: approve them by Success, or by an output that's connected.");
+
+        var owner = $"gears-server:{user.Id}:{Guid.NewGuid():N}";
+        var by = string.IsNullOrWhiteSpace(user.Name) ? user.Email : user.Name;
+        int decided = 0, sentOn = 0;
+        string? node = request.Node;
+        foreach (var slice in ids.Chunk(MaxPage))
+        {
+            var now = DateTime.UtcNow;
+            var taken = await store.TakeHeldAsync(slice, owner, now + DecisionLease, token);
+            if (taken.Count == 0)
+                continue;
+            node ??= taken.Select(i => i.NodeId).Distinct().Count() == 1 ? taken[0].NodeId : null;
+            var inputs = await WorkStates.InputsOfAsync(store, taken, token);
+            var outputs = await WorkStates.OutputsOfAsync(store, taken, token);
+            List<WorkCompletion> completions;
+            try
+            {
+                completions = [.. taken.Select(i => HeldItems.Decide(pipeline, i, inputs[i.Id], outputs[i.Id], request.Decision, owner, by, now,
+                    request.Corrections, request.Reason, request.Output))];
+            }
+            catch (ArgumentException e)
+            {
+                throw new GearsException(GearsError.Validation, e.Message);
+            }
+            var saved = await store.CompleteAsync(owner, completions, token);
+            decided += saved.Count;
+            sentOn += completions.Where(c => saved.Contains(c.Item.Id)).Sum(c => c.NewItems.Count);
+        }
+        if (sentOn > 0)
+            await store.SetRunStatusAsync(runId, RunStatus.Completed, RunStatus.Running, token);
+        else if (decided > 0 && await store.CountActiveAsync(runId, new HashSet<string>(), token) == 0)
+            await store.SetRunStatusAsync(runId, RunStatus.Running, RunStatus.Completed, token);
+        if (decided > 0)
+        {
+            var details = new List<string>();
+            if (request.Corrections is { Count: > 0 } corrections)
+                details.Add($"Corrected {string.Join(", ", corrections.Select(c => $"{c.Key} to {c.Value?.ToJsonString() ?? "null"}"))}");
+            if (!string.IsNullOrWhiteSpace(request.Reason))
+                details.Add(request.Reason.Trim());
+            Record(project, environment, run.Id, run.Pipeline, request.Decision switch
+            {
+                HeldDecision.Approve => "Approved",
+                HeldDecision.Reject => "Rejected",
+                _ => "Corrected"
+            }, node, decided, details.Count == 0 ? null : string.Join(". ", details), user);
+        }
+        return new HeldResult(decided, ids.Count - decided);
+    }
+
+    /// <summary>A run's history (who started, cancelled or decided what), oldest first.</summary>
+    public IReadOnlyList<RunEvent> History(GearsProject project, EnvironmentSlug environment, Guid runId)
+        => [.. db.Find<GearsRunEvent>(q => q.Where(e => e.RunId == runId).ToList())
+            .Where(e => e.ProjectId == project.Id && e.Environment == environment.Value)
+            // Stored as UTC, read back without saying so.
+            .OrderBy(e => e.At).Select(e => new RunEvent(e.Action, e.NodeId, e.Count, e.Details, e.UserName, DateTime.SpecifyKind(e.At, DateTimeKind.Utc)))];
+
+    /// <summary>Keeps what a person did to a run in its history.</summary>
+    public void Record(GearsProject project, EnvironmentSlug environment, Guid runId, string pipeline, string action, string? nodeId, int count,
+        string? details, GearsUser user)
+        => db.Insert(new GearsRunEvent
+        {
+            ProjectId = project.Id, Environment = environment.Value, RunId = runId, Pipeline = pipeline, NodeId = nodeId, Action = action,
+            Count = count, Details = details, UserId = user.Id, UserName = string.IsNullOrWhiteSpace(user.Name) ? user.Email : user.Name, At = DateTime.UtcNow
+        });
 
     /// <summary>Forgets an environment's open store (its database was replaced, or the project deleted).</summary>
     public void Forget(GearsProject project)

@@ -404,6 +404,37 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
         return [.. rows.Select(r => new OutputCount(r.NodeId, r.Output!, r.Count))];
     }
 
+    public async Task<IReadOnlyList<WorkItem>> TakeHeldAsync(IReadOnlyCollection<Guid> itemIds, string owner, DateTime until, CancellationToken cancellation = default)
+    {
+        List<WorkItem> taken = [];
+        await using var db = Open();
+        DateTime? lease = until;
+        foreach (var slice in itemIds.Distinct().Chunk(Slice))
+        {
+            var ids = slice.ToList();
+            await db.Set<TItem>().Where(i => ids.Contains(i.ItemId) && i.Status == WorkStatus.Review)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(i => i.Status, WorkStatus.Running)
+                    .SetProperty(i => i.LeaseOwner, owner)
+                    .SetProperty(i => i.LeaseUntil, lease), cancellation);
+            taken.AddRange((await db.Set<TItem>().AsNoTracking()
+                .Where(i => ids.Contains(i.ItemId) && i.Status == WorkStatus.Running && i.LeaseOwner == owner)
+                .ToListAsync(cancellation)).Select(FromRecord));
+        }
+        return taken;
+    }
+
+    public async Task<IReadOnlyList<HeldCount>> GetHeldCountsAsync(string? pipeline, CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        var query = db.Set<TItem>().AsNoTracking().Where(i => i.Status == WorkStatus.Review);
+        if (pipeline is not null)
+            query = query.Where(i => i.Pipeline == pipeline);
+        var rows = await query.GroupBy(i => new { i.RunId, i.Pipeline, i.NodeId })
+            .Select(g => new { g.Key.RunId, g.Key.Pipeline, g.Key.NodeId, Count = g.Count() }).ToListAsync(cancellation);
+        return [.. rows.Select(r => new HeldCount(r.RunId, r.Pipeline, r.NodeId, r.Count))];
+    }
+
     public async Task<IReadOnlyList<WorkRun>> ListRunsAsync(string? pipeline, int take, CancellationToken cancellation = default)
     {
         await using var db = Open();

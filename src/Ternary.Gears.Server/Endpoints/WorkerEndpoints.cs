@@ -1,4 +1,5 @@
 using Ternary.Data;
+using Ternary.Gears.Pipelines;
 using Ternary.Gears.Automation;
 using Ternary.Gears.Hosting;
 using Ternary.Gears.Projects;
@@ -161,8 +162,21 @@ internal static partial class WorkerEndpoints
                 Guid.TryParse(itemId, out var item) ? item : throw new GearsException(GearsError.NotFound, "No such item."), token)));
         runs.MapPost("/{runId}/cancel", async (string id, string kind, string runId, ProjectService projects, PipelineRuns runs, HttpContext context,
             CancellationToken token) =>
-            Results.Ok(new { cancelled = await runs.CancelAsync(Access(projects, context, id, ProjectRole.Builder).Project, HostingEndpoints.Kind(kind), RunId(runId), token) }));
-        runs.MapPost("", async (string id, string kind, StartRunRequest request, ProjectService projects, AppHostManager hosts, HttpContext context, CancellationToken token) =>
+            Results.Ok(new { cancelled = await runs.CancelAsync(Access(projects, context, id, ProjectRole.Builder).Project, HostingEndpoints.Kind(kind), RunId(runId),
+                context.CurrentUser(), token) }));
+        // Held items (decision 35): the environment's, by run and node; a decision on some of a run's; and a run's history.
+        api.MapGet("/projects/{id}/environments/{kind}/held", async (string id, string kind, string? pipeline, ProjectService projects, PipelineRuns runs,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await runs.HeldAsync(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), pipeline, token)))
+            .RequireAuthorization();
+        runs.MapPost("/{runId}/held", async (string id, string kind, string runId, HeldRequest request, ProjectService projects, PipelineRuns runs,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await runs.DecideAsync(Access(projects, context, id, ProjectRole.Builder).Project, HostingEndpoints.Kind(kind), RunId(runId), request,
+                context.CurrentUser(), token)));
+        runs.MapGet("/{runId}/history", (string id, string kind, string runId, ProjectService projects, PipelineRuns runs, HttpContext context) =>
+            Results.Ok(runs.History(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), RunId(runId))));
+        runs.MapPost("", async (string id, string kind, StartRunRequest request, ProjectService projects, AppHostManager hosts, PipelineRuns runs, HttpContext context,
+            CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
             if (string.IsNullOrWhiteSpace(request.Pipeline))
@@ -171,7 +185,10 @@ internal static partial class WorkerEndpoints
             if (request.Values is { } values) args.AddRange(["--values", values.ToJsonString()]);
             if (!string.IsNullOrWhiteSpace(request.Node)) args.AddRange(["--node", request.Node]);
             if (!string.IsNullOrWhiteSpace(request.SourceType) && !string.IsNullOrWhiteSpace(request.SourceId)) args.AddRange(["--source", $"{request.SourceType}:{request.SourceId}"]);
-            return Results.Ok(await hosts.WorkerCommandAsync(access.Project, HostingEndpoints.Kind(kind), args, token));
+            var started = await hosts.WorkerCommandAsync(access.Project, HostingEndpoints.Kind(kind), args, token);
+            if (started.TryGetProperty("runId", out var run) && Guid.TryParse(run.GetString(), out var runId))
+                runs.Record(access.Project, HostingEndpoints.Kind(kind), runId, request.Pipeline, "Started", null, 1, null, context.CurrentUser());
+            return Results.Ok(started);
         });
         runs.MapGet("/{runId}", async (string id, string kind, string runId, ProjectService projects, PipelineRuns runs, HttpContext context, CancellationToken token) =>
             Results.Ok(await runs.GetAsync(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), RunId(runId), token)));
