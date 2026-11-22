@@ -131,13 +131,13 @@ public sealed class AppHostManager : IDisposable
             throw new GearsException(GearsError.Conflict, kind == EnvironmentSlug.Development
                 ? "Save the model first: Development runs once its database has been updated."
                 : $"{Name(project, kind)} has nothing deployed yet. Promote to it first.");
-        var connection = _environments.ConnectionString(project, kind)
+        _ = _environments.ConnectionString(project, kind)
             ?? throw new GearsException(GearsError.Validation, $"The {Name(project, kind)} database isn't configured. An owner can set its connection on the environment's Overview.");
         var projectLock = await _queue.LockAsync(project, wait);
         try
         {
             return _queue.Start(project, user, $"Start the {Name(project, kind)} {What(part)}", projectLock,
-                context => RunAsync(project, user, kind, info.AppliedCommit, connection, context, part));
+                context => RunAsync(project, user, kind, info.AppliedCommit, context, part));
         }
         catch
         {
@@ -218,12 +218,92 @@ public sealed class AppHostManager : IDisposable
             host.Kill("Gears stopped.");
     }
 
-    private async Task<BuildOutcome> RunAsync(GearsProject project, GearsUser user, EnvironmentSlug kind, string applied, string connection, BuildContext context,
+    /// <summary>
+    /// Stops the environment's running parts for a build, from inside a run that holds the
+    /// project's lock (Project-Build-Plan step 3). They stay wanted: the build's release starts
+    /// them on the new commit, and <see cref="RestoreAsync"/> starts their previous version again
+    /// when there's none. Returns the parts it stopped.
+    /// </summary>
+    public IReadOnlyList<HostedPart> StopForBuild(GearsProject project, EnvironmentSlug kind, Action<string> log)
+    {
+        List<HostedPart> stopped = [];
+        foreach (var part in Enum.GetValues<HostedPart>())
+        {
+            if (Find(project, kind, part) is not { Status: AppStatus.Running } host || Wanted(project, kind, part) is null)
+                continue;
+            host.Held = true;
+            host.Kill("Stopped for a build.");
+            log($"Stopped the {Name(project, kind)} {What(part)} ({Short(host.Commit)}) for the build.");
+            stopped.Add(part);
+        }
+        return stopped;
+    }
+
+    /// <summary>
+    /// Starts the previous version of the parts <see cref="StopForBuild"/> stopped, when the build
+    /// didn't bring a new one (it failed, or the database wasn't updated): the copy each ran, as it
+    /// was, without building. From inside the run that holds the project's lock.
+    /// </summary>
+    public async Task RestoreAsync(GearsProject project, EnvironmentSlug kind, IReadOnlyList<HostedPart> parts, BuildContext context, string why)
+    {
+        foreach (var part in parts)
+        {
+            if (Find(project, kind, part) is not { Held: true } host || host.Status is AppStatus.Running or AppStatus.Starting)
+                continue;
+            host.Held = false;
+            await StartPreviousAsync(project, kind, part, host, host.LastGood, context, why);
+        }
+    }
+
+    // The copy that ran last, started again as it was; false when there's none to start.
+    private async Task<bool> StartPreviousAsync(GearsProject project, EnvironmentSlug kind, HostedPart part, AppHost host, (string Dll, string Commit)? previous,
+        BuildContext context, string why)
+    {
+        if (previous is not { } last || !File.Exists(last.Dll))
+        {
+            context.Log($"The {Name(project, kind)} {What(part)} stays stopped: there's no previous version to start again.");
+            return false;
+        }
+        context.Log($"Starting the previous version of the {Name(project, kind)} {What(part)} ({Short(last.Commit)}) again.");
+        host.Begin(last.Commit);
+        host.Commit = last.Commit;
+        try
+        {
+            if (await LaunchAsync(project, kind, part, host, last.Dll, last.Commit, context, user: null) is { } problem)
+            {
+                host.Fail(context, $"The previous version didn't start either: {problem}");
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            host.Fail(context, $"The previous version didn't start either: {ex.Message}");
+            return false;
+        }
+        host.Note($"Running the previous version ({Short(last.Commit)}): {why}");
+        context.Log($"  The {Name(project, kind)} {What(part)} runs its previous version.");
+        return true;
+    }
+
+    private async Task<BuildOutcome> RunAsync(GearsProject project, GearsUser user, EnvironmentSlug kind, string applied, BuildContext context,
         HostedPart part)
     {
         var host = _hosts.GetOrAdd((project.Id, kind, part), _ => new AppHost());
+        // What ran, to start again if this one doesn't (Project-Build-Plan step 3): only when it was
+        // running, or stopped for a build.
+        var previous = host.Status == AppStatus.Running || host.Held ? host.LastGood : null;
+        host.Held = false;
         host.Kill(null);
         host.Begin(applied);
+        var outcome = await BuildAndLaunchAsync(project, user, kind, applied, context, part, host);
+        if (outcome.Status == BuildStatus.Failed && previous is not null && !context.Token.IsCancellationRequested)
+            await StartPreviousAsync(project, kind, part, host, previous, context, $"{Short(applied)} didn't start.");
+        return outcome;
+    }
+
+    private async Task<BuildOutcome> BuildAndLaunchAsync(GearsProject project, GearsUser user, EnvironmentSlug kind, string applied, BuildContext context,
+        HostedPart part, AppHost host)
+    {
         try
         {
             string folder;
@@ -234,11 +314,18 @@ public sealed class AppHostManager : IDisposable
             if (kind == EnvironmentSlug.Development)
             {
                 folder = _workspace.Root(project);
+                // The Gears files are written against the packages, so they move together: a newer
+                // Ternary.Gears.Core in the feed with an older GearsWork.cs doesn't compile.
+                var refreshed = _workspace.RefreshInfrastructure(project);
+                if (refreshed)
+                    context.Log("Updated the Gears files (GearsDb.cs, GearsHost.cs, the Worker's, the vault) to the current template.");
                 if (_workspace.UpdatePackages(project) is { } packages)
                 {
                     context.Log(packages);
-                    await _workspace.CommitAsync(project, user, "Update Ternary.Data to the current version", context.Log, context.Token);
+                    refreshed = true;
                 }
+                if (refreshed)
+                    await _workspace.CommitAsync(project, user, "Update the Gears files and Ternary.Data to the current versions", context.Log, context.Token);
                 commit = await _workspace.HeadAsync(project, context.Token);
             }
             else
@@ -297,38 +384,8 @@ public sealed class AppHostManager : IDisposable
             var copy = Path.Combine(hosts, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}");
             CopyFolder(output.Directory!.FullName, copy);
 
-            // The vault's table, so the app can read it (GearsVault.cs) even before anything is set.
-            if (_vault.Prepare(project, kind) is { } vaultProblem)
-                context.Log($"The vault isn't ready, so the app can't read its secrets: {vaultProblem}");
-
-            var port = FreePort();
-            var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-            context.Log($"Starting the {Name(project, kind)} {What(part)} on {Short(commit)}.");
-            // Each Database Data Source's connection string, from the environment's Vault (GearsDatabases.cs).
-            var databases = DatabaseConnections(project, kind, await _workspace.ReadDataSourcesAtAsync(project, commit, context.Token), context.Log);
-            var start = StartInfo(project, kind, Path.Combine(copy, dll), copy, port, key, connection, databases);
-            if (part == HostedPart.Worker)
-            {
-                // It has no address: its workers, and how each runs here.
-                foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("ASPNETCORE_", StringComparison.Ordinal) || k == "Gears__HostKey").ToList())
-                    start.Environment.Remove(name);
-                start.Environment["DOTNET_ENVIRONMENT"] = kind.IsDevelopment ? "Development" : Name(project, kind).Replace(" ", "");
-                var workers = await _workers.GetAsync(project, kind, context.Token);
-                foreach (var (name, value) in ProjectWorkers.Configuration(workers))
-                    start.Environment[name] = value;
-                context.Log(workers.Workers.Count == 0
-                    ? "  Its pipelines name no workers yet, so it has nothing to run."
-                    : $"  Workers: {string.Join(", ", workers.Workers.Select(w => w.Enabled ? $"{w.Name} ({w.Concurrency} at once)" : $"{w.Name} (off)"))}.");
-            }
-            host.Copy = Path.Combine(copy, dll);
-            if (host.Launch(start, part == HostedPart.Api ? new Uri($"http://127.0.0.1:{port}/") : null, key, context.Log, hosts) is { } jobProblem)
-                _logger.LogWarning("The {Environment} {Part} of {Project} isn't in Gears' job object, so it outlives Gears if Gears is killed: {Reason}", kind, What(part), project.Slug, jobProblem);
-
-            if (await (part == HostedPart.Api ? WaitUntilReadyAsync(host, context) : WaitUntilStartedAsync(host, context)) is { } problem)
+            if (await LaunchAsync(project, kind, part, host, Path.Combine(copy, dll), commit, context, user) is { } problem)
                 return host.Fail(context, problem);
-            host.Ready();
-            Remember(project, kind, user, part);
-            context.Log($"  The {Name(project, kind)} {What(part)} is running.");
             foreach (var old in Directory.EnumerateDirectories(hosts).Where(d => !string.Equals(d, copy, StringComparison.OrdinalIgnoreCase)))
                 TryDelete(old);
             return new BuildOutcome(BuildStatus.Succeeded, commit);
@@ -344,6 +401,54 @@ public sealed class AppHostManager : IDisposable
                 _logger.LogError(ex, "The {Environment} {Part} of {Project} couldn't start.", kind, What(part), project.Slug);
             return host.Fail(context, ex is GearsException ? ex.Message : $"The {What(part)} couldn't start: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Runs a built copy (<paramref name="dll"/>, under the hosts folder) and waits until it's ready.
+    /// Returns why it isn't running, or <see langword="null"/>. A <paramref name="user"/> is
+    /// remembered as wanting it; a previous version started again is wanted already.
+    /// </summary>
+    private async Task<string?> LaunchAsync(GearsProject project, EnvironmentSlug kind, HostedPart part, AppHost host, string dll, string commit, BuildContext context,
+        GearsUser? user)
+    {
+        var connection = _environments.ConnectionString(project, kind)
+            ?? throw new GearsException(GearsError.Validation, $"The {Name(project, kind)} database isn't configured.");
+        // The vault's table, so the app can read it (GearsVault.cs) even before anything is set.
+        if (_vault.Prepare(project, kind) is { } vaultProblem)
+            context.Log($"The vault isn't ready, so the app can't read its secrets: {vaultProblem}");
+
+        var folder = Path.GetDirectoryName(dll)!;
+        var port = FreePort();
+        var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        context.Log($"Starting the {Name(project, kind)} {What(part)} on {Short(commit)}.");
+        // Each Database Data Source's connection string, from the environment's Vault (GearsDatabases.cs).
+        var databases = DatabaseConnections(project, kind, await _workspace.ReadDataSourcesAtAsync(project, commit, context.Token), context.Log);
+        var start = StartInfo(project, kind, dll, folder, port, key, connection, databases);
+        if (part == HostedPart.Worker)
+        {
+            // It has no address: its workers, and how each runs here.
+            foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("ASPNETCORE_", StringComparison.Ordinal) || k == "Gears__HostKey").ToList())
+                start.Environment.Remove(name);
+            start.Environment["DOTNET_ENVIRONMENT"] = kind.IsDevelopment ? "Development" : Name(project, kind).Replace(" ", "");
+            var workers = await _workers.GetAsync(project, kind, context.Token);
+            foreach (var (name, value) in ProjectWorkers.Configuration(workers))
+                start.Environment[name] = value;
+            context.Log(workers.Workers.Count == 0
+                ? "  Its pipelines name no workers yet, so it has nothing to run."
+                : $"  Workers: {string.Join(", ", workers.Workers.Select(w => w.Enabled ? $"{w.Name} ({w.Concurrency} at once)" : $"{w.Name} (off)"))}.");
+        }
+        host.Copy = dll;
+        if (host.Launch(start, part == HostedPart.Api ? new Uri($"http://127.0.0.1:{port}/") : null, key, context.Log, HostsFolder(project, kind, part)) is { } jobProblem)
+            _logger.LogWarning("The {Environment} {Part} of {Project} isn't in Gears' job object, so it outlives Gears if Gears is killed: {Reason}", kind, What(part), project.Slug, jobProblem);
+
+        if (await (part == HostedPart.Api ? WaitUntilReadyAsync(host, context) : WaitUntilStartedAsync(host, context)) is { } problem)
+            return problem;
+        host.Ready();
+        host.LastGood = (dll, commit);
+        if (user is not null)
+            Remember(project, kind, user, part);
+        context.Log($"  The {Name(project, kind)} {What(part)} is running.");
+        return null;
     }
 
     private ProcessStartInfo StartInfo(GearsProject project, EnvironmentSlug kind, string dll, string folder, int port, string key, string connection,
@@ -660,6 +765,15 @@ public sealed class AppHostManager : IDisposable
 
         /// <summary>The running copy's DLL: the Worker's commands run with it.</summary>
         public string? Copy { get; set; }
+
+        /// <summary>The last copy that started (its DLL) and its commit: what starts again when a new one doesn't.</summary>
+        public (string Dll, string Commit)? LastGood { get; set; }
+
+        /// <summary>Stopped for a build, to start again after it (the new version, or <see cref="LastGood"/>).</summary>
+        public bool Held { get; set; }
+
+        /// <summary>A note on how it runs (the previous version, and why).</summary>
+        public void Note(string message) => Message = message;
 
         public AppInfo Info(EnvironmentSlug kind) => new(kind, Status, Commit, Started, Message);
 

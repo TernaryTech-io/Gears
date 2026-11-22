@@ -197,6 +197,32 @@ The project, then:
    - **The running parts:** what's running is noted and stopped, then started again after the
      build.
    - **A failed build:** the previous version is started again, rather than leaving them down.
+
+   *Built 2026-11-22, awaiting review:*
+   - **A build with model saves** (and "Update database", and a model save that builds at once,
+     as the CLI's and pushes are):
+     - **It first stops** Development's running API and Worker. They stay wanted, and the log
+       says which it stopped.
+     - **The database changes while nothing uses it.**
+     - **When it releases** (the database is updated to its commit), they start on that commit,
+       as before.
+     - **When it doesn't** (it failed, or the database wasn't updated), each starts its previous
+       version again:
+       - the copy it ran, as it was, without building;
+       - the Overview (and the Worker's card) says "Running the previous version (commit): the
+         build failed", and to fix the problem and build again.
+   - **A Build without model saves** restarts only the parts out of date (step 2). A restart that
+     doesn't build or start falls back to the version that was running, in the same way.
+   - **Kept for it:** each part's last copy that started (its folder under the hosts path stays
+     until a newer one starts).
+   - **The Overview's "Restarts"** on Development reads "On each Build" (saves don't restart
+     anything since step 2).
+   - **Tests:** `BuildRestoreTests` (Server, Integration), with the API running:
+     - a model saved and a file that doesn't compile: the build fails, its log says it stopped
+       the app and started its previous version, and the app runs its first commit with the note;
+     - fixed and built: the app runs the built commit, with no note.
+   - **Browser check:** the failed build's log; the Overview's note; the good build; then the note
+     gone, "On each Build", the dark theme, and no page errors.
 4. **The Worker and nodes in the repository.**
    - **`src/{Project}.Worker`:** generated and refreshed from the template, with the feed's
      age checked first.

@@ -106,6 +106,8 @@ async function save() {
     <template v-else-if="worker">
       <TAlert v-if="error" color="error" :title="error" class="mb-3" />
       <TAlert v-if="worker.status === 'Failed' && worker.message" color="error" :title="worker.message" class="mb-3" />
+      <TAlert v-else-if="worker.status === 'Running' && worker.message" color="warning" icon="history" :title="worker.message"
+        description="Fix the problem in the build's log, then build again." class="mb-3" />
       <TAlert v-for="file in worker.unreadable" :key="file" color="warning" :title="`A pipeline couldn't be read: ${file}`" class="mb-3" />
 
       <div class="details mb-3">
@@ -121,7 +123,7 @@ async function save() {
           <span v-for="name in worker.pipelines" :key="name" class="me-2"><TBadge color="neutral" :label="name" /></span>
         </div>
         <div class="text-secondary">Restarts</div>
-        <div class="text-secondary">{{ worker.wanted ? `On each new commit ${isDevelopment ? 'saved' : 'promoted'}, and when Gears restarts.` : 'Only when started.' }}</div>
+        <div class="text-secondary">{{ worker.wanted ? `${isDevelopment ? 'On each Build' : 'On each promotion'}, and when Gears restarts.` : 'Only when started.' }}</div>
       </div>
 
       <template v-if="worker.workers.length">

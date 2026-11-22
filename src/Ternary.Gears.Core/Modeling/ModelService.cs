@@ -47,7 +47,8 @@ public sealed class ModelService(
     EnvironmentService environments,
     IDataSourceProvider<IGearsRecord, Key> db,
     LicenseService licenses,
-    Automation.ModelLibraries libraries)
+    Automation.ModelLibraries libraries,
+    Hosting.AppHostManager apps)
 {
     /// <summary>
     /// The model at the head commit; an empty document before the first save. With
@@ -295,46 +296,7 @@ public sealed class ModelService(
                     environments.NotifyBuilt(project);
                     return new BuildOutcome(BuildStatus.Succeeded, await workspace.HeadAsync(project, context.Token));
                 }
-                if (pending is not null)
-                    context.Log($"Building {pending.Saves} model {(pending.Saves == 1 ? "save" : "saves")} since {pending.Since[..Math.Min(10, pending.Since.Length)]}.");
-                // Older projects get the current Gears files here too, committed, so they can be promoted and hosted.
-                var refreshed = workspace.RefreshInfrastructure(project);
-                if (refreshed)
-                    context.Log("Updated the Gears files (GearsDb.cs, GearsHost.cs, the vault, .gitattributes) to the current template.");
-                if (workspace.UpdatePackages(project) is { } packages)
-                {
-                    context.Log(packages);
-                    refreshed = true;
-                }
-                if (!await BuildAsync(project, context))
-                    return await FailBuildAsync(project, context, refreshed);
-                var migrated = false;
-                if (pending is not null && project.Provider.SupportsMigrations())
-                {
-                    var name = $"Gears{DateTime.UtcNow:yyyyMMddHHmmss}";
-                    context.Log($"Adding migration {name}.");
-                    var connection = environments.ConnectionString(project, EnvironmentSlug.Development) ?? PlaceholderConnection(project.Provider);
-                    var (result, steps) = await workspace.DatabaseAsync(project, "add-migration", connection, context.Log, context.Token, name);
-                    if (!result.Succeeded)
-                    {
-                        context.Log("Adding the migration failed.");
-                        return await FailBuildAsync(project, context, true);
-                    }
-                    migrated = steps.Any(s => s.Changed);
-                    if (migrated)
-                    {
-                        context.Log($"  Migrations added for: {string.Join(", ", steps.Where(s => s.Changed).Select(s => s.Category))}.");
-                        if (!await BuildAsync(project, context))
-                            return await FailBuildAsync(project, context, true);
-                    }
-                    else
-                        context.Log("  No database changes.");
-                }
-                var head = refreshed || migrated
-                    ? await workspace.CommitAsync(project, user, migrated ? "Build: the database migration for the saved model" : "Update the Gears files and Ternary.Data to the current versions",
-                        context.Log, context.Token)
-                    : await workspace.HeadAsync(project, context.Token);
-                return await ApplyBuiltAsync(project, head, context, new ReleaseNote(user, title), pending is null ? null : environments.PendingSyncs(project));
+                return await StoppedForBuildAsync(project, context, () => BuildSavesAsync(project, user, pending, title, context));
             });
             return new SaveResult([], [.. preview.Changes], preview.NeedsConfirmation, run);
         }
@@ -343,6 +305,75 @@ public sealed class ModelService(
             projectLock.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// Runs a build with Development's running parts stopped (Project-Build-Plan step 3): the
+    /// database changes while nothing uses it. A build that releases starts them on its commit
+    /// (<see cref="EnvironmentService.Applied"/>); otherwise (it failed, or the database wasn't
+    /// updated) their previous version starts again, as it was.
+    /// </summary>
+    private async Task<BuildOutcome> StoppedForBuildAsync(GearsProject project, BuildContext context, Func<Task<BuildOutcome>> build)
+    {
+        var stopped = apps.StopForBuild(project, EnvironmentSlug.Development, context.Log);
+        BuildOutcome? outcome = null;
+        try
+        {
+            outcome = await build();
+            return outcome;
+        }
+        finally
+        {
+            var released = outcome is { Status: not BuildStatus.Failed, Commit: { } commit }
+                && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == commit;
+            if (stopped.Count > 0 && !released && !context.Token.IsCancellationRequested)
+                await apps.RestoreAsync(project, EnvironmentSlug.Development, stopped, context,
+                    outcome is { Status: BuildStatus.Failed } ? "the build failed." : "the database wasn't updated.");
+        }
+    }
+
+    private async Task<BuildOutcome> BuildSavesAsync(GearsProject project, GearsUser user, GearsPendingBuild? pending, string title, BuildContext context)
+    {
+        if (pending is not null)
+            context.Log($"Building {pending.Saves} model {(pending.Saves == 1 ? "save" : "saves")} since {pending.Since[..Math.Min(10, pending.Since.Length)]}.");
+        // Older projects get the current Gears files here too, committed, so they can be promoted and hosted.
+        var refreshed = workspace.RefreshInfrastructure(project);
+        if (refreshed)
+            context.Log("Updated the Gears files (GearsDb.cs, GearsHost.cs, the vault, .gitattributes) to the current template.");
+        if (workspace.UpdatePackages(project) is { } packages)
+        {
+            context.Log(packages);
+            refreshed = true;
+        }
+        if (!await BuildAsync(project, context))
+            return await FailBuildAsync(project, context, refreshed);
+        var migrated = false;
+        if (pending is not null && project.Provider.SupportsMigrations())
+        {
+            var name = $"Gears{DateTime.UtcNow:yyyyMMddHHmmss}";
+            context.Log($"Adding migration {name}.");
+            var connection = environments.ConnectionString(project, EnvironmentSlug.Development) ?? PlaceholderConnection(project.Provider);
+            var (result, steps) = await workspace.DatabaseAsync(project, "add-migration", connection, context.Log, context.Token, name);
+            if (!result.Succeeded)
+            {
+                context.Log("Adding the migration failed.");
+                return await FailBuildAsync(project, context, true);
+            }
+            migrated = steps.Any(s => s.Changed);
+            if (migrated)
+            {
+                context.Log($"  Migrations added for: {string.Join(", ", steps.Where(s => s.Changed).Select(s => s.Category))}.");
+                if (!await BuildAsync(project, context))
+                    return await FailBuildAsync(project, context, true);
+            }
+            else
+                context.Log("  No database changes.");
+        }
+        var head = refreshed || migrated
+            ? await workspace.CommitAsync(project, user, migrated ? "Build: the database migration for the saved model" : "Update the Gears files and Ternary.Data to the current versions",
+                context.Log, context.Token)
+            : await workspace.HeadAsync(project, context.Token);
+        return await ApplyBuiltAsync(project, head, context, new ReleaseNote(user, title), pending is null ? null : environments.PendingSyncs(project));
     }
 
     // A failed build leaves the saves as they are (they're committed); only what it wrote is undone.
@@ -404,108 +435,114 @@ public sealed class ModelService(
         IReadOnlyDictionary<string, string>? renames = null, IReadOnlyList<ModelFormEntry>? formSettings = null, IReadOnlyList<Converters.ConverterUse>? uses = null,
         IReadOnlyList<RecordModel>? shapes = null, bool build = true)
     {
-        try
+        // A save that builds stops what runs on Development while the database changes (Project-Build-Plan step 3).
+        return build ? await StoppedForBuildAsync(project, context, RunAsync) : await RunAsync();
+
+        async Task<BuildOutcome> RunAsync()
         {
-            // The models before the save, so the forms Gears makes are for the new ones only.
-            var before = Pages.ModelForms.ModelsOf(workspace, project).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
-            context.Log("Writing .gears/model.json and the generated code.");
-            workspace.WriteSpec(project, spec);
-            // Pushes bring their own options file; Studio saves write it.
-            if (datasets is not null)
-                workspace.WriteDatasets(project, datasets);
-            if (sources is not null)
-                workspace.WriteDataSources(project, sources);
-            if (shapes is not null)
-                workspace.WriteShapes(project, shapes);
-            if (formSettings is not null)
-                ModelFormSettings.Write(workspace.Root(project), formSettings);
-            if (uses is not null)
+            try
             {
-                // The Converters stay as they are; only the properties' uses are the model's.
-                var file = Converters.ConverterSettings.Read(workspace.Root(project));
-                file.Uses = [.. uses];
-                Converters.ConverterSettings.Write(workspace.Root(project), file);
+                // The models before the save, so the forms Gears makes are for the new ones only.
+                var before = Pages.ModelForms.ModelsOf(workspace, project).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+                context.Log("Writing .gears/model.json and the generated code.");
+                workspace.WriteSpec(project, spec);
+                // Pushes bring their own options file; Studio saves write it.
+                if (datasets is not null)
+                    workspace.WriteDatasets(project, datasets);
+                if (sources is not null)
+                    workspace.WriteDataSources(project, sources);
+                if (shapes is not null)
+                    workspace.WriteShapes(project, shapes);
+                if (formSettings is not null)
+                    ModelFormSettings.Write(workspace.Root(project), formSettings);
+                if (uses is not null)
+                {
+                    // The Converters stay as they are; only the properties' uses are the model's.
+                    var file = Converters.ConverterSettings.Read(workspace.Root(project));
+                    file.Uses = [.. uses];
+                    Converters.ConverterSettings.Write(workspace.Root(project), file);
+                }
+                var written = workspace.WriteCode(project, spec);
+                context.Log($"  {written.Written.Count} written, {written.Deleted.Count} deleted, {written.Scaffolded.Count} new partial class files.");
+                // The Gears files and packages are brought up to date by the build.
+                if (build && workspace.RefreshInfrastructure(project))
+                {
+                    context.Log("  Updated the Gears files (GearsDb.cs, GearsHost.cs, the vault, .gitattributes) to the current template.");
+                    // They're written against the current Ternary.Data, so its packages move with them.
+                    if (workspace.UpdatePackages(project) is { } packages)
+                        context.Log($"  {packages}");
+                }
+                // The Database Data Sources' code, from the options file the save writes (or the push brought).
+                var databases = workspace.WriteDatabaseCode(project, sources ?? workspace.ReadDataSources(project));
+                if (databases.Written.Count + databases.Deleted.Count > 0)
+                    context.Log($"  Database Data Sources: {databases.Written.Count} written, {databases.Deleted.Count} deleted.");
+                // The shapes' classes, from the shapes file the save writes (or the push brought).
+                var shaped = workspace.WriteShapeCode(project, shapes ?? workspace.ReadShapes(project));
+                if (shaped.Written.Count + shaped.Deleted.Count > 0)
+                    context.Log($"  Shapes: {shaped.Written.Count} written, {shaped.Deleted.Count} deleted.");
+                if (build && !await BuildAsync(project, context))
+                    return await FailAsync(project, context, null, resetTo);
+
+                if (build && project.Provider.SupportsMigrations())
+                {
+                    var name = $"Gears{DateTime.UtcNow:yyyyMMddHHmmss}";
+                    context.Log($"Adding migration {name}.");
+                    var connection = environments.ConnectionString(project, EnvironmentSlug.Development) ?? PlaceholderConnection(project.Provider);
+                    var (result, steps) = await workspace.DatabaseAsync(project, "add-migration", connection, context.Log, context.Token, name);
+                    if (!result.Succeeded)
+                        return await FailAsync(project, context, "Adding the migration failed.", resetTo);
+                    if (steps.Any(s => s.Changed))
+                    {
+                        context.Log($"  Migrations added for: {string.Join(", ", steps.Where(s => s.Changed).Select(s => s.Category))}.");
+                        if (!await BuildAsync(project, context))
+                            return await FailAsync(project, context, null, resetTo);
+                    }
+                    else
+                    {
+                        context.Log("  No database changes.");
+                    }
+                }
+
+                // The forms Gears made from the models follow them (and new models get theirs).
+                var models = Pages.ModelForms.ModelsOf(workspace, project);
+                foreach (var model in models)
+                    if (renames?.GetValueOrDefault(model.Name) is { } was)
+                        model.OriginalName = was;
+                var application = Views.AppBuilderRules.ReadApplication(workspace.Root(project));
+                var added = Pages.ModelForms.Enabled(application)
+                    ? models.Where(m => !before.Contains(m.Name) && !(renames?.ContainsKey(m.Name) ?? false)).Select(m => m.Name).ToList()
+                    : [];
+                var forms = Pages.ModelForms.Sync(workspace.Root(project), models, added);
+                if (forms.Count > 0)
+                    context.Log($"  Forms: {string.Join("; ", forms)}.");
+                // Renamed models keep their API Builder settings.
+                if (ApiBuilder.ApiSettings.Rename(workspace.Root(project), renames))
+                    context.Log("  The API Builder's settings follow the renamed models.");
+
+                context.Log("Committing.");
+                var body = string.Join("\n", changes.Select(c => $"- [{c.Risk}] {c.Target}: {c.Description}").Concat(forms.Select(f => $"- {f}")));
+                var commit = await workspace.CommitAsync(project, user, body.Length > 0 ? $"{message}\n\n{body}" : message, context.Log, context.Token);
+                db.Insert(new ProjectSpec { ProjectId = project.Id, Commit = commit, Spec = CodeSpecJson.Serialize(spec), Origin = origin, AuthorId = user.Id, Message = message });
+                context.Log($"  {commit[..Math.Min(10, commit.Length)]} {message}");
+                if (!build)
+                {
+                    // Saved, not built: the build compiles it, migrates and writes the datasets' values.
+                    environments.AddPendingBuild(project, commit, syncs ?? [], changes);
+                    context.Log("Saved. It isn't built yet: Build compiles it and updates the Development database.");
+                    return new BuildOutcome(BuildStatus.Succeeded, commit);
+                }
+
+                // Saves not built before this one are built with it: their values first, then its own.
+                var applied = environments.PendingBuild(project) is null
+                    ? await ApplyAsync(project, commit, context, new ReleaseNote(user, message), syncs)
+                    : await ApplyBuiltAsync(project, commit, context, new ReleaseNote(user, message), [.. environments.PendingSyncs(project), syncs ?? []]);
+                return applied with { Commit = commit };
             }
-            var written = workspace.WriteCode(project, spec);
-            context.Log($"  {written.Written.Count} written, {written.Deleted.Count} deleted, {written.Scaffolded.Count} new partial class files.");
-            // The Gears files and packages are brought up to date by the build.
-            if (build && workspace.RefreshInfrastructure(project))
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                context.Log("  Updated the Gears files (GearsDb.cs, GearsHost.cs, the vault, .gitattributes) to the current template.");
-                // They're written against the current Ternary.Data, so its packages move with them.
-                if (workspace.UpdatePackages(project) is { } packages)
-                    context.Log($"  {packages}");
-            }
-            // The Database Data Sources' code, from the options file the save writes (or the push brought).
-            var databases = workspace.WriteDatabaseCode(project, sources ?? workspace.ReadDataSources(project));
-            if (databases.Written.Count + databases.Deleted.Count > 0)
-                context.Log($"  Database Data Sources: {databases.Written.Count} written, {databases.Deleted.Count} deleted.");
-            // The shapes' classes, from the shapes file the save writes (or the push brought).
-            var shaped = workspace.WriteShapeCode(project, shapes ?? workspace.ReadShapes(project));
-            if (shaped.Written.Count + shaped.Deleted.Count > 0)
-                context.Log($"  Shapes: {shaped.Written.Count} written, {shaped.Deleted.Count} deleted.");
-            if (build && !await BuildAsync(project, context))
+                context.Log(ex.Message);
                 return await FailAsync(project, context, null, resetTo);
-
-            if (build && project.Provider.SupportsMigrations())
-            {
-                var name = $"Gears{DateTime.UtcNow:yyyyMMddHHmmss}";
-                context.Log($"Adding migration {name}.");
-                var connection = environments.ConnectionString(project, EnvironmentSlug.Development) ?? PlaceholderConnection(project.Provider);
-                var (result, steps) = await workspace.DatabaseAsync(project, "add-migration", connection, context.Log, context.Token, name);
-                if (!result.Succeeded)
-                    return await FailAsync(project, context, "Adding the migration failed.", resetTo);
-                if (steps.Any(s => s.Changed))
-                {
-                    context.Log($"  Migrations added for: {string.Join(", ", steps.Where(s => s.Changed).Select(s => s.Category))}.");
-                    if (!await BuildAsync(project, context))
-                        return await FailAsync(project, context, null, resetTo);
-                }
-                else
-                {
-                    context.Log("  No database changes.");
-                }
             }
-
-            // The forms Gears made from the models follow them (and new models get theirs).
-            var models = Pages.ModelForms.ModelsOf(workspace, project);
-            foreach (var model in models)
-                if (renames?.GetValueOrDefault(model.Name) is { } was)
-                    model.OriginalName = was;
-            var application = Views.AppBuilderRules.ReadApplication(workspace.Root(project));
-            var added = Pages.ModelForms.Enabled(application)
-                ? models.Where(m => !before.Contains(m.Name) && !(renames?.ContainsKey(m.Name) ?? false)).Select(m => m.Name).ToList()
-                : [];
-            var forms = Pages.ModelForms.Sync(workspace.Root(project), models, added);
-            if (forms.Count > 0)
-                context.Log($"  Forms: {string.Join("; ", forms)}.");
-            // Renamed models keep their API Builder settings.
-            if (ApiBuilder.ApiSettings.Rename(workspace.Root(project), renames))
-                context.Log("  The API Builder's settings follow the renamed models.");
-
-            context.Log("Committing.");
-            var body = string.Join("\n", changes.Select(c => $"- [{c.Risk}] {c.Target}: {c.Description}").Concat(forms.Select(f => $"- {f}")));
-            var commit = await workspace.CommitAsync(project, user, body.Length > 0 ? $"{message}\n\n{body}" : message, context.Log, context.Token);
-            db.Insert(new ProjectSpec { ProjectId = project.Id, Commit = commit, Spec = CodeSpecJson.Serialize(spec), Origin = origin, AuthorId = user.Id, Message = message });
-            context.Log($"  {commit[..Math.Min(10, commit.Length)]} {message}");
-            if (!build)
-            {
-                // Saved, not built: the build compiles it, migrates and writes the datasets' values.
-                environments.AddPendingBuild(project, commit, syncs ?? [], changes);
-                context.Log("Saved. It isn't built yet: Build compiles it and updates the Development database.");
-                return new BuildOutcome(BuildStatus.Succeeded, commit);
-            }
-
-            // Saves not built before this one are built with it: their values first, then its own.
-            var applied = environments.PendingBuild(project) is null
-                ? await ApplyAsync(project, commit, context, new ReleaseNote(user, message), syncs)
-                : await ApplyBuiltAsync(project, commit, context, new ReleaseNote(user, message), [.. environments.PendingSyncs(project), syncs ?? []]);
-            return applied with { Commit = commit };
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            context.Log(ex.Message);
-            return await FailAsync(project, context, null, resetTo);
         }
     }
 

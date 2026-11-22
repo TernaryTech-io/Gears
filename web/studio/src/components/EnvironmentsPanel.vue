@@ -244,6 +244,8 @@ async function promoted() {
         </template>
 
         <TAlert v-if="app?.status === 'Failed' && app.message" color="error" :title="app.message" class="mb-3" />
+        <TAlert v-else-if="app?.status === 'Running' && app.message" color="warning" icon="history" :title="app.message"
+          description="Fix the problem in the build's log, then build again." class="mb-3" />
         <div class="details">
           <div class="text-secondary">Version</div>
           <div>
@@ -291,7 +293,7 @@ async function promoted() {
             <span v-else class="text-secondary">{{ env?.appliedCommit ? 'Not running' : `Nothing deployed to ${env?.name ?? selected} yet` }}</span>
           </div>
           <div class="text-secondary">Restarts</div>
-          <div class="text-secondary">{{ app?.wanted ? `On each new commit ${isDevelopment ? 'saved' : 'promoted'}, and when Gears restarts.` : 'Only when started.' }}</div>
+          <div class="text-secondary">{{ app?.wanted ? `${isDevelopment ? 'On each Build' : 'On each promotion'}, and when Gears restarts.` : 'Only when started.' }}</div>
         </div>
 
         <BuildLog v-if="appRun?.kind === selected" :key="appRun.id" class="mt-3" :project-id="project.id" :run-id="appRun.id" @finished="loadApps" />
