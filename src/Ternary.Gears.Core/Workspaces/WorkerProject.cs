@@ -76,7 +76,7 @@ public static partial class WorkerProject
             changed = true;
         }
         var kept = PackageFiles(root).Select(f => Package(f, rootNamespace)).OfType<NodePackage>().ToList();
-        if (kept.Count > 0 && AddPackageSource(root))
+        if (kept.Count > 0 && AddPackageSource(root, [.. kept.Select(p => p.Id)]))
         {
             log?.Invoke($"  {NodePackageFile.Folder} is a package source in nuget.config, for the packages without a node project here: {string.Join(", ", kept.Select(p => p.Id))}.");
             changed = true;
@@ -146,20 +146,38 @@ public static partial class WorkerProject
         return text.Replace($"    <!-- GEARS_NODE_REFERENCES -->{newline}", items, StringComparison.Ordinal);
     }
 
-    /// <summary>Adds <c>.gears/nodes</c> to <c>nuget.config</c>'s sources (decision 12). Returns whether it was added.</summary>
-    private static bool AddPackageSource(string root)
+    /// <summary>
+    /// Adds <c>.gears/nodes</c> to <c>nuget.config</c>'s sources (decision 12), and maps each kept
+    /// package's id to it where the config maps packages to sources (a generated one does, and an
+    /// unmapped package would be looked for on nuget.org only). Returns whether it changed.
+    /// </summary>
+    private static bool AddPackageSource(string root, IReadOnlyList<string> ids)
     {
         var file = Path.Combine(root, "nuget.config");
         if (!File.Exists(file))
             return false;
         var text = File.ReadAllText(file);
-        if (text.Contains("key=\"gears-nodes\"", StringComparison.Ordinal))
-            return false;
-        var at = text.IndexOf("</packageSources>", StringComparison.Ordinal);
-        if (at < 0)
-            return false;
+        var original = text;
         var newline = text.Contains("\r\n") ? "\r\n" : "\n";
-        File.WriteAllText(file, text.Insert(at, $"  <add key=\"gears-nodes\" value=\"{NodePackageFile.Folder}\" />{newline}  "));
+        if (!text.Contains("key=\"gears-nodes\"", StringComparison.Ordinal) && text.IndexOf("</packageSources>", StringComparison.Ordinal) is var sources and >= 0)
+            text = text.Insert(sources, $"  <add key=\"gears-nodes\" value=\"{NodePackageFile.Folder}\" />{newline}  ");
+        if (text.IndexOf("</packageSourceMapping>", StringComparison.Ordinal) is var mapping and >= 0)
+        {
+            const string open = "<packageSource key=\"gears-nodes\">";
+            if (!text.Contains(open, StringComparison.Ordinal))
+            {
+                text = text.Insert(mapping, $"  {open}{newline}    </packageSource>{newline}  ");
+            }
+            var at = text.IndexOf(open, StringComparison.Ordinal) + open.Length;
+            var end = text.IndexOf("</packageSource>", at, StringComparison.Ordinal);
+            var section = text[at..end];
+            var missing = ids.Where(id => !section.Contains($"pattern=\"{Escape(id)}\"", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (missing.Count > 0)
+                text = text.Insert(at, string.Concat(missing.Select(id => $"{newline}      <package pattern=\"{Escape(id)}\" />")));
+        }
+        if (text == original)
+            return false;
+        File.WriteAllText(file, text);
         return true;
     }
 

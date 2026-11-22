@@ -60,6 +60,7 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
             throw new GearsException(GearsError.Conflict, $"The folder {root} exists but isn't a Gears repository. Move it away first.");
 
+        CheckFeed();
         log?.Invoke($"Creating the repository at {root} from the gears-solution template.");
         TemplateEngine.Instantiate(Path.Combine(Options.TemplatesPath, "gears-solution"), root, project.RootNamespace, new Dictionary<string, string>
         {
@@ -97,12 +98,15 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     /// </remarks>
     public bool RefreshInfrastructure(GearsProject project, string? folder = null, Action<string>? log = null)
     {
+        CheckFeed();
         var repository = folder is null || Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) == Path.GetFullPath(Root(project)).TrimEnd(Path.DirectorySeparatorChar);
         folder ??= Root(project);
         // Template paths, and where they land in this project.
         string[] owned = ["src/GearsApp.Api/GearsDb.cs", "src/GearsApp.Api/GearsHost.cs", $"src/GearsApp.Api/{Vault.VaultAppFiles.Source}",
             // Since Database Data Sources (step 6): it keeps their interfaces off the project database.
-            "src/GearsApp.Models/ModelLibrary.cs"];
+            "src/GearsApp.Models/ModelLibrary.cs",
+            // Since Project-Build-Plan step 4b: the project builds on its own (gears build, CI).
+            BuildScript];
         string Local(string path) => Path.Combine(folder, path.Replace("GearsApp", project.RootNamespace).Replace('/', Path.DirectorySeparatorChar));
         var api = Path.Combine(folder, "src", $"{project.RootNamespace}.Api");
         var attributes = Path.Combine(folder, ".gitattributes");
@@ -113,6 +117,14 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             new Dictionary<string, string> { ["provider"] = project.Provider.ToString() },
             path => owned.Contains(path) || addAttributes && path == ".gitattributes");
         var vaultData = Vault.VaultAppFiles.WriteData(api, project.RootNamespace, project.Provider);
+        // What the build script publishes isn't committed (projects made before it).
+        var ignore = Path.Combine(folder, ".gitignore");
+        var ignored = false;
+        if (File.Exists(ignore) && !File.ReadAllLines(ignore).Any(l => l.Trim() is "artifacts/" or "artifacts" or "/artifacts/"))
+        {
+            File.WriteAllText(ignore, File.ReadAllText(ignore).TrimEnd('\r', '\n') + "\n# What build/build-script.ps1 publishes.\nartifacts/\n");
+            ignored = true;
+        }
         var worker = false;
         if (repository)
             worker = WorkerProject.Ensure(Options.TemplatesPath, folder, project.RootNamespace, project.Provider, TernaryDataVersion(), ReadDataSourcesIn(folder), log);
@@ -121,7 +133,7 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             worker = WorkerProject.Refresh(Options.TemplatesPath, folder, project.RootNamespace, project.Provider);
             worker |= WorkerProject.WriteDatabases(folder, project.RootNamespace, ReadDataSourcesIn(folder));
         }
-        return vaultData || worker || !owned.Select(f => Read(Local(f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
+        return vaultData || worker || ignored || !owned.Select(f => Read(Local(f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
     }
 
     /// <summary>
@@ -504,6 +516,30 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         => DotnetAsync(folder, ["build", $"{project.RootNamespace}.slnx", "-nologo", "-v", "quiet", "-clp:NoSummary", "-nodeReuse:false", "-p:UseSharedCompilation=false"], null, log, token);
 
     /// <summary>
+    /// The node projects' tests in <paramref name="folder"/> (<c>nodes/**/*.Tests.csproj</c>, as
+    /// <c>build/build-script.ps1</c> finds them), each run with <c>dotnet test</c>: the Studio's
+    /// Build runs them as the script does (Project-Build-Plan decision 10). Returns how many test
+    /// projects ran and whether they all passed.
+    /// </summary>
+    public async Task<(int Projects, bool Passed)> TestNodeProjectsAsync(string folder, Action<string>? log, CancellationToken token = default)
+    {
+        var nodes = Path.Combine(folder, WorkerProject.NodesFolder);
+        if (!Directory.Exists(nodes))
+            return (0, true);
+        var tests = Directory.EnumerateFiles(nodes, "*.Tests.csproj", SearchOption.AllDirectories)
+            .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(s => s is "bin" or "obj"))
+            .Order(StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var test in tests)
+        {
+            log?.Invoke($"Testing {Path.GetRelativePath(folder, test).Replace('\\', '/')}.");
+            var result = await DotnetAsync(folder, ["test", test, "-nologo", "-v", "quiet", "-nodeReuse:false", "-p:UseSharedCompilation=false"], null, log, token);
+            if (!result.Succeeded)
+                return (tests.Count, false);
+        }
+        return (tests.Count, true);
+    }
+
+    /// <summary>
     /// <c>dotnet build</c> of the API project alone (with the models it references), so the app
     /// starts whatever state the Worker and the node projects are in (Project-Build-Plan decision 3).
     /// </summary>
@@ -848,14 +884,59 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         return result;
     }
 
+    // A build, test or pack uses at most BuildCpuCount MSBuild workers, and leaves none running
+    // after it: several projects' builds at once (or a test run's) mustn't take the machine.
     private Task<ProcessResult> DotnetAsync(string folder, string[] args, IReadOnlyDictionary<string, string?>? environment, Action<string>? log, CancellationToken token)
-        => ProcessRunner.RunAsync(Options.Dotnet, args, folder, environment, Options.CommandTimeout, log, token);
+    {
+        if (args is ["build" or "test" or "pack" or "publish" or "restore", ..])
+        {
+            List<string> limited = [.. args];
+            if (!args.Any(a => a.StartsWith("-nodeReuse", StringComparison.OrdinalIgnoreCase)))
+                limited.Add("-nodeReuse:false");
+            if (Options.BuildCpuCount > 0 && !args.Any(a => a.StartsWith("-m:", StringComparison.OrdinalIgnoreCase) || a.StartsWith("-maxCpuCount", StringComparison.OrdinalIgnoreCase)))
+                limited.Add($"-maxCpuCount:{Options.BuildCpuCount}");
+            args = [.. limited];
+            environment = new Dictionary<string, string?>(environment ?? new Dictionary<string, string?>()) { ["MSBUILDDISABLENODEREUSE"] = "1" };
+        }
+        return ProcessRunner.RunAsync(Options.Dotnet, args, folder, environment, Options.CommandTimeout, log, token);
+    }
 
     /// <summary>The feed for generated <c>nuget.config</c> files: a folder as an absolute path with forward slashes.</summary>
     private string Feed()
         => Uri.TryCreate(Options.PackageFeed, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
             ? Options.PackageFeed
             : Path.GetFullPath(Options.PackageFeed).Replace('\\', '/');
+
+    /// <summary>The script that builds the project on its own (Project-Build-Plan decision 7), as the template has it.</summary>
+    public const string BuildScript = "build/build-script.ps1";
+
+    private (string File, DateTime Written)? _checkedFeed;
+
+    /// <summary>
+    /// Checks that the package feed's <c>Ternary.Gears.Core</c> (at the version projects get) has
+    /// what the files Gears writes need (<see cref="TemplateContract"/>), before Gears writes them
+    /// into a project (Project-Build-Plan step 4b). A feed on a server (http) isn't checked.
+    /// </summary>
+    /// <exception cref="GearsException">The feed has no Core at that version, or an older one: it says to pack again.</exception>
+    public void CheckFeed()
+    {
+        if (Uri.TryCreate(Options.PackageFeed, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            return;
+        var folder = Path.GetFullPath(Options.PackageFeed);
+        var version = TernaryDataVersion();
+        var file = Path.Combine(folder, $"Ternary.Gears.Core.{version}.nupkg");
+        if (!File.Exists(file))
+            throw new GearsException(GearsError.Conflict,
+                $"The package feed ({folder}) has Ternary.Data {version} but no Ternary.Gears.Core at that version, which the project's Worker needs. Run build/pack-local.ps1 (or update the feed), then try again.");
+        var written = File.GetLastWriteTimeUtc(file);
+        if (_checkedFeed is { } done && done.File == file && done.Written == written)
+            return;
+        var contract = TemplateContract.Of(file) ?? 0;
+        if (contract < TemplateContract.Current)
+            throw new GearsException(GearsError.Conflict,
+                $"The package feed's Ternary.Gears.Core {version} is older than this Gears: the files Gears writes into projects need its template contract {TemplateContract.Current}, and the package has {contract}. Run build/pack-local.ps1 (or update the feed), then try again.");
+        _checkedFeed = (file, written);
+    }
 
     /// <summary>The configured version, or the newest Ternary.Data.Core package in a folder feed.</summary>
     private string TernaryDataVersion()

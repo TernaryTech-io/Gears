@@ -126,11 +126,54 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
     /// <c>gears build</c> (D3): builds locally, then has the server read the generated model files
     /// and show what a push would change. 1 when there are problems.
     /// </summary>
-    public async Task<int> BuildAsync(string directory, IReadOnlyList<string> renames, bool compile = true, CancellationToken cancel = default)
+    public async Task<int> BuildAsync(string directory, IReadOnlyList<string> renames, bool compile = true, CancellationToken cancel = default,
+        bool publish = false, bool tests = true, string configuration = "Release")
     {
         var (repo, client, project) = await OpenAsync(directory, cancel);
         using (client)
+        {
+            // The project's own build (Project-Build-Plan decision 7): its build script, when it has one.
+            var script = Path.Combine(repo.Root, "build", "build-script.ps1");
+            if (compile && File.Exists(script))
+            {
+                List<string> args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Configuration", configuration];
+                if (!publish) args.Add("-NoPublish");
+                if (!tests) args.Add("-NoTests");
+                console.MarkupLine($"Running [bold]build/build-script.ps1[/] ({Markup.Escape(configuration)}{(publish ? ", publishing to artifacts/" : "")}{(tests ? "" : ", no tests")})…");
+                var built = await PowerShellAsync(args, repo.Root, cancel);
+                if (built is null)
+                {
+                    console.MarkupLine("[red]PowerShell isn't installed[/] (pwsh, or powershell on Windows): the build script needs it. Install PowerShell 7, or build with dotnet build.");
+                    return 1;
+                }
+                if (!built.Succeeded)
+                {
+                    console.MarkupLine("[red]The build failed.[/]");
+                    return 1;
+                }
+                compile = false;
+            }
+            else if (publish)
+                console.MarkupLine("[yellow]This clone has no build/build-script.ps1 yet[/] (gears pull brings it once the server has refreshed the project), so nothing is published.");
             return (await CheckAsync(repo, client, project, renames, compile, cancel)).Ok ? 0 : 1;
+        }
+    }
+
+    /// <summary>Runs PowerShell 7 (<c>pwsh</c>), or Windows PowerShell where that's missing, with its output live; null when neither is installed.</summary>
+    private async Task<Output?> PowerShellAsync(IReadOnlyList<string> args, string directory, CancellationToken cancel)
+    {
+        foreach (var shell in OperatingSystem.IsWindows() ? new[] { "pwsh", "powershell" } : ["pwsh"])
+        {
+            try
+            {
+                return await Processes.RunAsync(shell, args, directory, line => console.WriteLine(line), token: cancel);
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                // Not installed: the next one.
+            }
+        }
+        return null;
     }
 
     private async Task<(bool Ok, CheckResult? Result)> CheckAsync(LocalRepository repo, GearsClient client, string project, IReadOnlyList<string> renames, bool compile, CancellationToken cancel)
@@ -138,7 +181,7 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
         if (compile)
         {
             console.MarkupLine("Building…");
-            var build = await Processes.RunAsync("dotnet", ["build", $"{repo.RootNamespace}.slnx", "-nologo", "-v", "quiet", "-clp:NoSummary"], repo.Root, token: cancel);
+            var build = await Processes.RunAsync("dotnet", ["build", $"{repo.RootNamespace}.slnx", "-nologo", "-v", "quiet", "-clp:NoSummary", "-nodeReuse:false"], repo.Root, token: cancel);
             if (!build.Succeeded)
             {
                 console.WriteLine(build.Text.Trim());

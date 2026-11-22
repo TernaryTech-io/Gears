@@ -108,6 +108,12 @@ public class PipelineRunTests
         Assert.Equal(0, await cli.PullAsync(root, cancel));
         Assert.Contains($@"nodes\{ns}.Nodes\{ns}.Nodes.csproj", File.ReadAllText(Path.Combine(root, "src", $"{ns}.Worker", "Directory.Build.targets")));
         Assert.False(Directory.Exists(Path.Combine(root, ".gears", "nodes")));
+        // gears build: the project's build script (build and node tests), then the model check.
+        output.GetStringBuilder().Clear();
+        Assert.True(await cli.BuildAsync(root, [], cancel: cancel) == 0, output.ToString());
+        Assert.Contains("Running build/build-script.ps1", output.ToString());
+        Assert.Contains("==> Build", output.ToString());
+        Assert.Contains("Built.", output.ToString());
         await Problem(await viewer.PostAsync($"/api/projects/{id}/nodes/refresh", null), 403, "forbidden");
         output.GetStringBuilder().Clear();
         Assert.True(await cli.NodesListAsync(root, "development", refresh: true, cancel) == 0, output.ToString());

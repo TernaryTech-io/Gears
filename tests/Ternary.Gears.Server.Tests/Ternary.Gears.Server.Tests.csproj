@@ -26,4 +26,9 @@
     <ProjectReference Include="..\..\src\Ternary.Gears.Cli\Ternary.Gears.Cli.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Integration tests build and run real projects: four at a time keeps the machine usable. -->
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

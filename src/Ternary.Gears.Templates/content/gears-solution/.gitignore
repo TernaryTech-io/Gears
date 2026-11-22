@@ -6,3 +6,5 @@ obj/
 *.db-shm
 *.db-wal
 *.litedb
+# What build/build-script.ps1 publishes.
+artifacts/

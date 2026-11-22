@@ -27,9 +27,12 @@ public sealed class GearsCommands
     [Command("pull", Description = "Bring down the server's new commits (Studio saves, other pushes).")]
     public Task<int> Pull() => Run(() => Cli.PullAsync(Environment.CurrentDirectory));
 
-    [Command("build", Description = "Build, then check what a push would change in the model.")]
-    public Task<int> Build([Option("rename", Description = "A rename made in code: Model.Old=New, or OldModel=NewModel")] string[]? rename = null, [Option("no-compile")] bool noCompile = false)
-        => Run(() => Cli.BuildAsync(Environment.CurrentDirectory, rename ?? [], !noCompile));
+    [Command("build", Description = "Build the project (its build/build-script.ps1: build and node tests), then check what a push would change in the model.")]
+    public Task<int> Build([Option("rename", Description = "A rename made in code: Model.Old=New, or OldModel=NewModel")] string[]? rename = null, [Option("no-compile")] bool noCompile = false,
+        [Option("publish", Description = "Also publish the API and the Worker to artifacts/")] bool publish = false,
+        [Option("no-tests", Description = "Skip the node projects' tests")] bool noTests = false,
+        [Option('c', Description = "The configuration: Release (default) or Debug")] string configuration = "Release")
+        => Run(() => Cli.BuildAsync(Environment.CurrentDirectory, rename ?? [], !noCompile, publish: publish, tests: !noTests, configuration: configuration));
 
     [Command("push", Description = "Check, then send your commits; the server regenerates, migrates and commits.")]
     public Task<int> Push(

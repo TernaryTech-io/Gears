@@ -291,6 +291,10 @@ public sealed class ModelService(
                 // on the head where it reads changed files, once this run ends (Project-Build-Plan step 2).
                 if (pending is null && title == "Build")
                 {
+                    // A Worker to restart (its pipelines or node projects changed): the node projects' tests first.
+                    if ((await apps.OutOfDateAsync(project, EnvironmentSlug.Development, context.Token)).Any(p => p.Part == Hosting.HostedPart.Worker)
+                        && !await TestNodesAsync(project, context))
+                        return new BuildOutcome(BuildStatus.Failed);
                     context.Log("No model changes to build: the database is up to date.");
                     context.Log("What's running restarts on the head where it reads changed files.");
                     environments.NotifyBuilt(project);
@@ -346,6 +350,8 @@ public sealed class ModelService(
             refreshed = true;
         }
         if (!await BuildAsync(project, context))
+            return await FailBuildAsync(project, context, refreshed);
+        if (!await TestNodesAsync(project, context))
             return await FailBuildAsync(project, context, refreshed);
         var migrated = false;
         if (pending is not null && project.Provider.SupportsMigrations())
@@ -544,6 +550,15 @@ public sealed class ModelService(
                 return await FailAsync(project, context, null, resetTo);
             }
         }
+    }
+
+    // The node projects' tests, as build/build-script.ps1 runs them (Project-Build-Plan decision 10).
+    private async Task<bool> TestNodesAsync(GearsProject project, BuildContext context)
+    {
+        var (projects, passed) = await workspace.TestNodeProjectsAsync(workspace.Root(project), context.Log, context.Token);
+        if (projects > 0)
+            context.Log(passed ? $"  The node projects' tests passed ({projects} {(projects == 1 ? "project" : "projects")})." : "The node projects' tests failed.");
+        return passed;
     }
 
     private async Task<bool> BuildAsync(GearsProject project, BuildContext context)

@@ -237,7 +237,10 @@ public class NodePackageTests
 
             // The package whose node project is here went; the other stays, from a local source.
             Assert.Equal(["Other.Nodes.nupkg"], Directory.GetFiles(nodes).Select(Path.GetFileName));
-            Assert.Contains("<add key=\"gears-nodes\" value=\".gears/nodes\" />", File.ReadAllText(Path.Combine(root, "nuget.config")));
+            var config = File.ReadAllText(Path.Combine(root, "nuget.config"));
+            Assert.Contains("<add key=\"gears-nodes\" value=\".gears/nodes\" />", config);
+            // The config maps packages to sources, so the kept one is mapped to it (nuget.org has the rest).
+            Assert.Matches("<packageSource key=\"gears-nodes\">\\s*<package pattern=\"Other.Nodes\" />\\s*</packageSource>", config);
             Assert.Equal(["nodes/Acme.Nodes/Acme.Nodes.csproj"], WorkerProject.NodeProjects(root).Select(p => p.Path));
             var targets = File.ReadAllText(Path.Combine(worker, WorkerProject.TargetsFile));
             Assert.Contains(WorkerProject.LayoutMarker, targets);

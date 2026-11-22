@@ -330,6 +330,59 @@ The project, then:
      - **`gears build`:** runs it.
      - **The feed-age check:** before Gears refreshes its files, it checks that the feed has the
        `Ternary.Gears.Core` the template needs.
+
+     *4b built 2026-11-22, awaiting review:*
+     - **`build/build-script.ps1`:**
+       - **Gears owns it:** it's in the template, and refreshed into existing projects.
+       - **It runs** in Windows PowerShell 5.1 and in pwsh.
+       - **Its steps:** restore and build the solution, then test each `nodes/**/*.Tests.csproj`,
+         then publish `artifacts/api` and `artifacts/worker`.
+       - **Its switches:** `-Configuration` (Release), `-Output` (`artifacts`), `-NoTests` and
+         `-NoPublish`.
+       - **It stops at the first failure.**
+       - **Ignored:** `artifacts/` is added to the project's `.gitignore` (new projects have it
+         already).
+     - **`gears build`:**
+       - **It runs the script:** build and test by default; `--publish` publishes too,
+         `--no-tests` skips the tests, and `-c Debug` changes the configuration.
+       - **Then the model check,** as before.
+       - **The shell:** pwsh, or powershell on Windows; it says so when neither is installed.
+       - **A clone without the script** builds the solution as before.
+     - **The Studio's Build runs the node projects' tests itself** (decision 10). A failure
+       fails the Build, and with step 3 what was running starts again. They run:
+       - after the compile in a Build with model saves;
+       - in a Build without model saves when the Worker is out of date (a pipeline or node
+         project changed).
+     - **The feed check, by template contract:**
+       - **The number:** `TemplateContract.Value` (1 now) is written into
+         `Ternary.Gears.Core`'s assembly metadata. It's raised when a template file starts using
+         Core API an older package doesn't have.
+       - **When it runs:** before Gears writes its files into a project, at a project's creation
+         and at each refresh.
+       - **What it checks:** that the folder feed's Core, at the version projects get, carries
+         this contract or later. The assembly is read without being loaded.
+       - **When it fails** (older, none, or no Core at that version), it stops with a message to
+         run `build/pack-local.ps1`. An http feed isn't checked.
+     - **Fixed along the way:** a package kept in `.gears/nodes` gets a `packageSourceMapping`
+       entry too. The generated `nuget.config` maps every package to a source, so it would have
+       been looked for on nuget.org only.
+     - **Tests:**
+       - **`TemplateContractTests` (Core, unit):**
+         - Core carries the contract, and other assemblies none;
+         - the check refuses a missing or older Core, and passes a current one.
+       - **`WorkerProjectTests` (Core, Integration):** the script on a fresh project with a node
+         project:
+         - a failing node test fails it, and the Studio's test step;
+         - fixed, it publishes the API and the Worker, with the node project's assembly.
+       - **`PipelineRunTests`:** `gears build` in the clone runs the script.
+       - **`NodePackageTests`:** the kept package's source mapping.
+     - **The machine's load** (the user had to reboot during a test run, with hundreds of
+       dotnet processes running):
+       - **Gears' builds, tests and packs** use at most `Gears:Workspaces:BuildCpuCount` MSBuild
+         workers (4 by default), and leave none running (`-nodeReuse:false`).
+       - **The CLI's build and the build script** leave no workers either. The script has
+         `-MaxCpuCount` too.
+       - **The Core and Server test assemblies** run at most 4 tests at a time (`xunit.runner.json`).
 5. **Several Workers per environment.**
    - **Worker ids:** each Worker's id and configuration, in the environment's database.
    - **Starting one:** the Worker reads its configuration by its id.
