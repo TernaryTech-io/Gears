@@ -484,6 +484,8 @@ export interface ModelChange { risk: 'Safe' | 'Risky' | 'Destructive'; target: s
 export interface SaveResult { issues: ModelIssue[]; changes: ModelChange[]; needsConfirmation: boolean }
 export type BuildStatus = 'Queued' | 'Running' | 'Succeeded' | 'Warning' | 'Failed'
 /** The project's Worker: whether it can run one (Gears makes it), whether one is still in its code, and where moving that one puts its node types. */
+/** A group of pipelines or workflows (.gears/groups.json): System is Gears' own. */
+export interface AutomationGroup { name: string; items: string[]; system: boolean }
 export interface ProjectWorkerInfo { hasWorker: boolean; folder: string; nodeProjects: string[]; packages: string[] }
 export interface BuildRun { id: string; title: string; status: BuildStatus; commit: string | null; started: string | null; finished: string | null; log: string | null }
 export interface Commit { commit: string; author: string; date: string; subject: string }
@@ -1306,7 +1308,12 @@ export const api = {
       create: (id: string, definition: PipelineDefinition) => request<PipelineState>('POST', `/projects/${id}/${folder}`, { [key]: definition }),
       save: (id: string, name: string, definition: PipelineDefinition) =>
         request<PipelineState>('PUT', `/projects/${id}/${folder}/${encodeURIComponent(name)}`, { [key]: definition }),
-      remove: (id: string, name: string) => request<{ commit: string }>('DELETE', `/projects/${id}/${folder}/${encodeURIComponent(name)}`)
+      remove: (id: string, name: string) => request<{ commit: string }>('DELETE', `/projects/${id}/${folder}/${encodeURIComponent(name)}`),
+      /** Their groups in an environment (System first). */
+      groups: (id: string, kind?: EnvironmentSlug) => request<{ groups: AutomationGroup[] }>('GET', `/projects/${id}/automation-groups/${folder}${env(kind)}`),
+      /** Saves their groups as arranged, committed to Development at once. */
+      saveGroups: (id: string, groups: { name: string; items: string[] }[]) =>
+        request<{ groups: AutomationGroup[] }>('PUT', `/projects/${id}/automation-groups/${folder}`, { groups })
     }
   },
   /** Runs a workflow as drawn on Development, by hand (Builders): it writes for real, and returns the run with its trace. */

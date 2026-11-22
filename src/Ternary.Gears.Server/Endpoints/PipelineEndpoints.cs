@@ -12,6 +12,9 @@ namespace Ternary.Gears.Server.Endpoints;
 /// <summary>A pipeline to save.</summary>
 public sealed record PipelineRequest(PipelineDefinition Pipeline);
 
+/// <summary>Pipelines' or workflows' groups, arranged: each group's name and items, in order (System first, as it was).</summary>
+public sealed record GroupsRequest(IReadOnlyList<AutomationGroupEntry>? Groups);
+
 /// <summary>Execute step: the pipeline as drawn, the node to run, and its input states (none for a first step).</summary>
 public sealed record StepRequest(PipelineDefinition Pipeline, string Node, List<System.Text.Json.Nodes.JsonObject>? Inputs);
 
@@ -25,6 +28,23 @@ internal static class PipelineEndpoints
     public static RouteGroupBuilder MapPipelineEndpoints(this RouteGroupBuilder api)
     {
         var pipelines = api.MapGroup("/projects/{id}/pipelines").RequireAuthorization();
+
+        // Their groups and the workflows' (.gears/groups.json): read by anyone on the project, in an
+        // environment; arranged by Builders on Development, committed at once.
+        var groups = api.MapGroup("/projects/{id}/automation-groups/{kind}").RequireAuthorization();
+        AutomationFiles FilesOf(string kind, IServiceProvider services) => kind switch
+        {
+            "pipelines" => services.GetRequiredService<PipelineService>(),
+            "workflows" => services.GetRequiredService<WorkflowService>(),
+            _ => throw new GearsException(GearsError.NotFound, "Groups are for pipelines or workflows.")
+        };
+        groups.MapGet("", async (string id, string kind, string? environment, ProjectService projects, HttpContext context, CancellationToken token) =>
+            Results.Ok(new { groups = await FilesOf(kind, context.RequestServices).GroupsAsync(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(environment), token) }));
+        groups.MapPut("", async (string id, string kind, GroupsRequest request, ProjectService projects, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            return Results.Ok(new { groups = await FilesOf(kind, context.RequestServices).SaveGroupsAsync(access.Project, context.CurrentUser(), request.Groups ?? [], token) });
+        });
 
         pipelines.MapGet("", async (string id, string? environment, ProjectService projects, PipelineService service, HttpContext context, CancellationToken token) =>
             Results.Ok(await service.ListAsync(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(environment), token)));

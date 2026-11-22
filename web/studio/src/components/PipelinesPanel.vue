@@ -35,6 +35,7 @@ import NodeModal, { type Execution, type ShownRun, type StepInput } from './pipe
 import type { PipelineNodeData } from './pipelines/PipelineNodeCard.vue'
 import StepItems, { type ShownItem } from './pipelines/StepItems.vue'
 import SaveBuildGroup from './SaveBuildGroup.vue'
+import AutomationList from './pipelines/AutomationList.vue'
 import { projectSaved } from '../projectBuild'
 import DraftNotice from './DraftNotice.vue'
 import { draftKey, useEditorDraft, type StoredDraft } from '../editorDraft'
@@ -795,7 +796,8 @@ const problemLabel = computed(() => [
       </TTooltip>
     </template>
     <template #panel>
-      <TPanelList :model-value="chosen ?? undefined" :items="items" :empty="loading ? 'Loading…' : `No ${nouns} yet.`" @update:model-value="v => open(v as string)" />
+      <AutomationList :project-id="projectId" :folder="isWorkflow ? 'workflows' : 'pipelines'" :items="items" :selected="chosen" :editable="!readOnly"
+        :environment="session.environment" :noun="noun" :empty="loading ? 'Loading…' : `No ${nouns} yet.`" @select="name => open(name)" @error="message => error = message" />
       <div v-if="set?.unreadable.length" class="p-3 vstack gap-2">
         <TAlert v-for="u in set.unreadable" :key="u.file" color="error" :title="`${u.file} isn't a ${noun}.`" :description="u.error" class="mb-0" />
       </div>

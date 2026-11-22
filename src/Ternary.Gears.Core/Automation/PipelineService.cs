@@ -141,6 +141,9 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
             var folder = Folder(root);
             Directory.CreateDirectory(folder);
             File.WriteAllText(Path.Combine(folder, $"{pipeline.Name}.json"), pipeline.ToJson().ReplaceLineEndings("\n") + "\n");
+            // A renamed one keeps its place in its group.
+            if (renamed)
+                AutomationGroups.Rename(root, GroupsKind, Path.GetFileNameWithoutExtension(existing)!, pipeline.Name);
             return renamed ? $"Rename the {noun} {Path.GetFileNameWithoutExtension(existing)} to {pipeline.Name}"
                 : existing is null ? $"Add the {noun} {pipeline.Name}" : $"Save the {noun} {pipeline.Name}";
         }, token);
@@ -162,8 +165,58 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
         {
             var file = FileOf(root, name) ?? throw new GearsException(GearsError.NotFound, $"There's no {noun} {name}.");
             File.Delete(file);
+            AutomationGroups.Remove(root, GroupsKind, Path.GetFileNameWithoutExtension(file));
             return $"Delete the {noun} {Path.GetFileNameWithoutExtension(file)}";
         }, token);
+
+    /// <summary>Which list of the groups file is theirs: <c>pipelines</c> or <c>workflows</c>.</summary>
+    private string GroupsKind => Path.GetFileName(repositoryFolder);
+
+    /// <summary>
+    /// Their groups in an environment (<see cref="AutomationGroups"/>): as last saved on
+    /// Development, at its commit elsewhere; System first, and only items there are.
+    /// </summary>
+    public async Task<IReadOnlyList<AutomationGroup>> GroupsAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token = default)
+    {
+        var names = (await ListAsync(project, environment, token)).Pipelines.Select(p => p.Name).ToList();
+        AutomationGroupsFile file;
+        if (!workspace.Exists(project))
+            file = new AutomationGroupsFile();
+        else if (environment.IsDevelopment)
+            file = AutomationGroups.Read(workspace.Root(project));
+        else
+        {
+            var commit = environments.Info(project, environment).AppliedCommit;
+            var bytes = commit is null ? null : await workspace.ReadBytesAtAsync(project, commit, AutomationGroups.Path, token);
+            file = AutomationGroups.Parse(bytes is null ? null : System.Text.Encoding.UTF8.GetString(bytes));
+        }
+        return AutomationGroups.Arrange(AutomationGroups.Of(file, GroupsKind), names);
+    }
+
+    /// <summary>
+    /// Saves their groups as arranged (their order, and each one's items in order), committed to
+    /// Development at once: organizing them needs no build.
+    /// </summary>
+    /// <exception cref="GearsException">The arrangement has problems (<see cref="AutomationGroups.Problems"/>).</exception>
+    public async Task<IReadOnlyList<AutomationGroup>> SaveGroupsAsync(GearsProject project, GearsUser user, IReadOnlyList<AutomationGroupEntry> groups,
+        CancellationToken token = default)
+    {
+        var names = (await ListAsync(project, EnvironmentSlug.Development, token)).Pipelines.Select(p => p.Name).ToList();
+        var before = await GroupsAsync(project, EnvironmentSlug.Development, token);
+        var cleaned = groups.Select(g => new AutomationGroupEntry { Name = g.Name?.Trim() ?? string.Empty, Items = [.. g.Items ?? []] }).ToList();
+        if (AutomationGroups.Problems(cleaned, before, names).FirstOrDefault() is { } problem)
+            throw new GearsException(GearsError.Validation, problem);
+        await ChangeAsync(project, user, root =>
+        {
+            var file = AutomationGroups.Read(root);
+            var list = AutomationGroups.Of(file, GroupsKind);
+            list.Clear();
+            list.AddRange(cleaned);
+            AutomationGroups.Write(root, file);
+            return $"Arrange the {noun}s' groups";
+        }, token);
+        return await GroupsAsync(project, EnvironmentSlug.Development, token);
+    }
 
     /// <summary>
     /// A pipeline's checks: against the palette at its environment's commit (Gears' own node

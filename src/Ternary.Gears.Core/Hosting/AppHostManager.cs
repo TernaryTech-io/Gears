@@ -561,6 +561,7 @@ public sealed class AppHostManager : IDisposable
     /// </summary>
     internal static bool Unread(HostedPart part, string path)
         => Views.AppBuilderRules.IsRuntimeOnly(path)
+            || path == Automation.AutomationGroups.Path
             || path.StartsWith(Automation.WorkflowService.WorkflowsFolder + "/", StringComparison.Ordinal)
             || (part == HostedPart.Api && (path.StartsWith(WorkerProject.PipelinesFolder + "/", StringComparison.Ordinal)
                 // The Worker's project and the node projects it references (Project-Build-Plan step 4a).

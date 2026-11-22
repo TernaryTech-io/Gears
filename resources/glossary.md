@@ -252,6 +252,13 @@ A bulk, ETL-style automation: a trigger starts a long-running process over a lar
 
 An n8n-style automation: a trigger runs a few steps for one request or record, at once, on the Gears server. Not to be confused with a page's event handlers.
 
+### Group (automation)
+
+A folder in the side list of pipelines or of workflows, for organizing and classifying them. Groups are one level deep, and each item is in one group or in none (listed as **Ungrouped**).
+- **Where they're kept:** `.gears/groups.json`, committed as soon as they change; they need no build.
+- **System:** every project has a **System** group first, for Gears' own pre-built pipelines and workflows. It can't be renamed or removed, and nothing is moved into or out of it.
+- **Not to confuse with:** a pipeline's **stages**, or the canvas's **Group** of nodes.
+
 ### Node type / Node
 
 A **node type** is what a step can do: built in, written by a developer in C#, brought by a connector, or described by a **node template**. A **node** is a node type placed on a pipeline's or workflow's canvas, with its settings. (The Migrator's runner and step.)
