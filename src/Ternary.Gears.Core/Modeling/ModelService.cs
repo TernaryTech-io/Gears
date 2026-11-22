@@ -22,7 +22,14 @@ public sealed record SaveResult(List<ModelIssue> Issues, List<ModelChange> Chang
 /// What a build of Development would do (Project-Build-Plan step 1): its built commit, the model
 /// saves since (how many, from which commit), their changes, and whether any needs confirming.
 /// </summary>
-public sealed record BuildPreview(string? BuiltCommit, int Saves, string? Since, IReadOnlyList<ModelChange> Changes, bool NeedsConfirmation);
+public sealed record BuildPreview(string? BuiltCommit, int Saves, string? Since, IReadOnlyList<ModelChange> Changes, bool NeedsConfirmation)
+{
+    /// <summary>The running parts a build would restart (Project-Build-Plan step 2), filled in by the server.</summary>
+    public IReadOnlyList<Hosting.OutOfDatePart> Parts { get; init; } = [];
+
+    /// <summary>Whether a build has anything to do: saves to build, or parts to restart.</summary>
+    public bool Needed => Saves > 0 || Parts.Count > 0;
+}
 
 /// <summary>What a push did: why it was refused, or the run it started.</summary>
 /// <param name="Ingest">The check of the pushed generated code.</param>
@@ -279,6 +286,15 @@ public sealed class ModelService(
             var run = queue.Start(project, user, title, projectLock, async context =>
             {
                 var pending = environments.PendingBuild(project);
+                // No model saves to build (and not asked to update the database): what's running restarts
+                // on the head where it reads changed files, once this run ends (Project-Build-Plan step 2).
+                if (pending is null && title == "Build")
+                {
+                    context.Log("No model changes to build: the database is up to date.");
+                    context.Log("What's running restarts on the head where it reads changed files.");
+                    environments.NotifyBuilt(project);
+                    return new BuildOutcome(BuildStatus.Succeeded, await workspace.HeadAsync(project, context.Token));
+                }
                 if (pending is not null)
                     context.Log($"Building {pending.Saves} model {(pending.Saves == 1 ? "save" : "saves")} since {pending.Since[..Math.Min(10, pending.Since.Length)]}.");
                 // Older projects get the current Gears files here too, committed, so they can be promoted and hosted.

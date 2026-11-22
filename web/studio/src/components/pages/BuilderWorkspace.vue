@@ -25,6 +25,8 @@ import { asResult, rowObjectsOf, transformApi, transformError } from './transfor
 import { evaluateText } from './expressions'
 import { ApiError, type DataItem, type PageDataResult } from '../../api'
 import OutlineTab from './OutlineTab.vue'
+import SaveBuildGroup from '../SaveBuildGroup.vue'
+import { projectSaved } from '../../projectBuild'
 
 const props = defineProps<{ project: Project; catalog: ComponentCatalog; kind?: 'page' | 'module' }>()
 const moduleMode = computed(() => props.kind === 'module')
@@ -198,6 +200,7 @@ async function save() {
     original.value = page.name
     saved.value = JSON.stringify(page)
     toast.add({ title: `Saved ${page.name} to Development.`, color: 'success', icon: 'check' })
+    void projectSaved(props.project.id)
     router.replace({ query: { ...route.query, page: page.name } })
   } catch (e) {
     error.value = errorText(e, `The ${noun.value} could not be saved.`)
@@ -316,10 +319,9 @@ const previewDensity = computed({
 
 <template>
   <Teleport defer to="#project-actions">
-    <template v-if="canEdit && open">
-      <span class="small text-secondary text-nowrap">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
-      <TButton color="neutral" icon="arrow-back-up" label="Discard" :disabled="!dirty || busy" @click="discard" />
-      <TButton icon="device-floppy" label="Save" :loading="busy" :disabled="!dirty" @click="save" />
+    <template v-if="canEdit">
+      <span v-if="open" class="small text-secondary text-nowrap">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
+      <SaveBuildGroup :project-id="project.id" :dirty="!!open && dirty" :busy="busy" @save="save" @discard="discard" />
     </template>
   </Teleport>
 

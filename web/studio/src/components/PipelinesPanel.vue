@@ -34,6 +34,8 @@ import NodePanel from './pipelines/NodePanel.vue'
 import NodeModal, { type Execution, type ShownRun, type StepInput } from './pipelines/NodeModal.vue'
 import type { PipelineNodeData } from './pipelines/PipelineNodeCard.vue'
 import StepItems, { type ShownItem } from './pipelines/StepItems.vue'
+import SaveBuildGroup from './SaveBuildGroup.vue'
+import { projectSaved } from '../projectBuild'
 
 const props = withDefaults(defineProps<{ projectId: string; canEdit: boolean; kind?: 'pipeline' | 'workflow' }>(), { kind: 'pipeline' })
 const toast = useToast()
@@ -185,6 +187,7 @@ async function save() {
     toast.add(errors
       ? { title: `Saved ${state.pipeline.name}, with ${errors} ${errors === 1 ? 'problem' : 'problems'} to fix before it runs.`, color: 'warning' }
       : { title: `Saved ${state.pipeline.name}.`, color: 'success' })
+    void projectSaved(props.projectId)
   } catch (e) {
     // A refused save: show why on the canvas.
     issues.value = await files.value.check(props.projectId, pipeline.value).catch(() => issues.value)
@@ -734,10 +737,10 @@ const problemLabel = computed(() => [
 
 <template>
   <Teleport defer to="#project-actions">
-    <template v-if="pipeline && !readOnly">
-      <span class="small text-secondary text-nowrap d-none d-md-inline">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
-      <TButton color="neutral" icon="arrow-back-up" label="Discard" :disabled="!dirty || busy" @click="discard" />
-      <TButton icon="device-floppy" label="Save" :loading="busy" :disabled="!dirty" @click="save" />
+    <!-- Build is the project's: shown with nothing open too -->
+    <template v-if="!readOnly && canEdit">
+      <span v-if="pipeline" class="small text-secondary text-nowrap d-none d-md-inline">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
+      <SaveBuildGroup :project-id="projectId" :dirty="!!pipeline && dirty" :busy="busy" @save="save" @discard="discard" />
     </template>
   </Teleport>
 

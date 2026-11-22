@@ -254,13 +254,8 @@ public class DatabaseDataSourceTests
                 new { name = "Hash number", output = "Long", replace = new[] { new { find = "#" } } }
             }
         }, Json));
-        // Saving Converters commits, so the running app restarts on that commit first.
-        var converted = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development"))).GetProperty("appliedCommit").GetString();
-        await WaitForAsync(async () =>
-        {
-            var hosted = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development/app"));
-            return hosted.GetProperty("status").GetString() == "Running" && hosted.GetProperty("commit").GetString() == converted;
-        });
+        // Saving Converters commits without restarting the running app (Project-Build-Plan step 2);
+        // the model save below builds, and restarts it on the head.
         var current = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"));
         var draft = System.Text.Json.Nodes.JsonNode.Parse(current.GetProperty("document").GetRawText())!;
         draft["dataSources"]![0]!["database"]!["readOnly"] = false;

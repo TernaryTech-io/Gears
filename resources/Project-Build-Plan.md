@@ -154,6 +154,45 @@ The project, then:
    - **[ Save | Build | Discard ]** on each editor; Build counts what's saved and not built.
    - **What a save needs:** recorded with it (database, API, Worker), so Build does only that
      (decision 3).
+
+   *Built 2026-11-21, awaiting review:*
+   - **What a build needs, worked out rather than recorded:**
+     - **The database:** the model saves not built yet (step 1's record).
+     - **The API and the Worker:** a part wanted running is out of date when it runs on a commit
+       other than the head and files changed since that it reads. Pages and the App Builder's
+       other runtime files, and workflows, are read by neither; pipelines aren't the API's. A
+       part wanted and not running needs starting.
+   - **Saves no longer restart what's running on Development:**
+     - **A change with no release** (a page, a pipeline, Converters, the API Builder) commits, and
+       the running API and Worker stay on their commit until Build.
+     - **A release** (a model build, "Update database", a database recreated) still restarts them,
+       and promotions do in other environments, as before.
+   - **Build** (`POST /build`):
+     - **With model saves to build:** as step 1, and the release restarts what reads the change.
+     - **Without:** it compiles nothing ("the database is up to date"), and what's out of date
+       restarts on the head once the run ends.
+     - **`GET /build`** lists the parts it would restart, and says whether it's needed.
+   - **The Studio:**
+     - **One component** (`SaveBuildGroup`): Save and Discard are the editor's; Build is the
+       project's, the same everywhere.
+       - It counts what's waiting (model saves, and parts to restart).
+       - Its tooltip says what.
+       - It confirms risky changes, and shows the build's log.
+     - **On every editor:** Models, Pages and modules, Navigation, the Theme, pipelines and
+       workflows, Converters, and the API Builder's endpoints. It's shown whenever the user can
+       edit, even with nothing open, so Build is always at hand.
+     - **The count is the project's:** a save anywhere refreshes it everywhere.
+   - **Tests:** `BuildPartsTests` (Server, Integration), with the API running:
+     - a page needs nothing;
+     - saved Converters leave the API on its commit, and `GET /build` lists the API;
+     - Build restarts it on the head without compiling, and nothing waits after.
+   - **Fixed along the way:** a part starting on the head (just restarted) counted as needing a
+     start.
+   - **Browser check:**
+     - the group on Converters, pipelines, Pages, Navigation and the Theme;
+     - Converters saved while the API runs: the pipelines editor's Build shows "(1)";
+     - Build's log says nothing needed compiling, and once the API restarted nothing waits;
+     - dark theme, and no page errors.
 3. **Build stops and restores.**
    - **The running parts:** what's running is noted and stopped, then started again after the
      build.

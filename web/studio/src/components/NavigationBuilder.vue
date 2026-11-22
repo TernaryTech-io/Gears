@@ -10,6 +10,8 @@ import { useToast, type DropdownItem, type SelectItem } from '@ternarytech-io/ge
 import TSortableTree from '@ternarytech-io/gears-ui/components/TSortableTree.vue'
 import { api, errorText, type Project } from '../api'
 import { arrange, byPageOrder, defaultPageIcon, menuPages, type AppNavigation, type MenuNode, type MenuPage } from '../appNavigation'
+import SaveBuildGroup from './SaveBuildGroup.vue'
+import { projectSaved } from '../projectBuild'
 
 const props = defineProps<{ project: Project }>()
 const router = useRouter()
@@ -59,6 +61,7 @@ async function save() {
   try {
     apply((await api.saveNavigation(props.project.id, nav.value)).navigation)
     toast.add({ title: 'Menu saved.', description: 'Committed to Development.', color: 'success', icon: 'check' })
+    void projectSaved(props.project.id)
   } catch (e) {
     error.value = errorText(e, 'The menu could not be saved.')
   } finally {
@@ -158,10 +161,9 @@ const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n
 
 <template>
   <Teleport defer to="#project-actions">
-    <template v-if="canEdit && loaded && pages.length">
-      <span class="small text-secondary text-nowrap">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
-      <TButton color="neutral" icon="arrow-back-up" label="Discard" :disabled="!dirty || busy" @click="discard" />
-      <TButton icon="device-floppy" label="Save" :loading="busy" :disabled="!dirty" @click="save" />
+    <template v-if="canEdit && loaded">
+      <span v-if="pages.length" class="small text-secondary text-nowrap">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
+      <SaveBuildGroup :project-id="project.id" :dirty="dirty" :busy="busy" @save="save" @discard="discard" />
     </template>
   </Teleport>
 

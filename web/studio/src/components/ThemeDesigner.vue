@@ -11,6 +11,8 @@ import { useToast, type TabItem } from '@ternarytech-io/gears-ui'
 import { api, errorText, type AppBuilderSettings, type Project } from '../api'
 import { defaultTheme, withDefaults, type FullTheme } from '../appTheme'
 import { initials } from '../format'
+import SaveBuildGroup from './SaveBuildGroup.vue'
+import { projectSaved } from '../projectBuild'
 
 const props = defineProps<{ project: Project }>()
 const toast = useToast()
@@ -54,6 +56,7 @@ async function save() {
       settings = await api.saveTheme(props.project.id, theme.value)
     if (settings) apply(settings)
     toast.add({ title: 'Theme saved.', description: 'Committed to Development.', color: 'success', icon: 'check' })
+    void projectSaved(props.project.id)
   } catch (e) {
     error.value = errorText(e, 'The theme could not be saved.')
   } finally {
@@ -203,8 +206,7 @@ const rows = [
   <Teleport defer to="#project-actions">
     <template v-if="canEdit && loaded">
       <span class="small text-secondary text-nowrap">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
-      <TButton color="neutral" icon="arrow-back-up" label="Discard" :disabled="!dirty || busy" @click="discard" />
-      <TButton icon="device-floppy" label="Save" :loading="busy" :disabled="!dirty" @click="save" />
+      <SaveBuildGroup :project-id="project.id" :dirty="dirty" :busy="busy" @save="save" @discard="discard" />
     </template>
   </Teleport>
 

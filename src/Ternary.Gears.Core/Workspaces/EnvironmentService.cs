@@ -202,7 +202,18 @@ public sealed class EnvironmentService(
     /// Raised when an environment's database was updated to a commit (a save, an update or a
     /// promotion), from inside the run that did it.
     /// </summary>
-    public event Action<GearsProject, EnvironmentSlug>? Applied;
+    /// <remarks>
+    /// The flag says whether it was a release (a build, a promotion, a database recreated) or a
+    /// change that needed none (a page): on Development, only a release restarts what's running
+    /// (Project-Build-Plan step 2: saves wait for Build).
+    /// </remarks>
+    public event Action<GearsProject, EnvironmentSlug, bool>? Applied;
+
+    /// <summary>
+    /// Development was built without a release (no model saves to build): what's running restarts
+    /// on the head when the files it reads changed (Project-Build-Plan step 2).
+    /// </summary>
+    public void NotifyBuilt(GearsProject project) => Applied?.Invoke(project, EnvironmentSlug.Development, true);
 
     /// <summary>
     /// Records that <paramref name="commit"/> was applied: with <paramref name="release"/>, as the
@@ -228,7 +239,7 @@ public sealed class EnvironmentService(
                 UserId = release.By.Id, UserName = release.By.Name, At = record.AppliedAt.Value
             });
         }
-        Applied?.Invoke(project, slug);
+        Applied?.Invoke(project, slug, release is not null);
     }
 
     /// <summary>Development's model saves not built yet, if any.</summary>

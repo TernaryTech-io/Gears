@@ -14,6 +14,8 @@ import {
   api, ApiError, errorText,
   type ConverterCasing, type ConverterDefinition, type ConverterIssue, type ConverterOptions, type ConverterTestResult, type ConverterUse, type PropertyType
 } from '../api'
+import SaveBuildGroup from './SaveBuildGroup.vue'
+import { projectSaved } from '../projectBuild'
 
 const props = defineProps<{ projectId: string; canEdit: boolean }>()
 const toast = useToast()
@@ -73,6 +75,7 @@ async function save() {
     if (selected.value !== null && selected.value >= rows.value.length) selected.value = rows.value.length ? rows.value.length - 1 : null
     issues.value = []
     toast.add({ title: 'Saved the Converters.', color: 'success' })
+    void projectSaved(props.projectId)
   } catch (e) {
     if (e instanceof ApiError && Array.isArray(e.body?.issues)) {
       issues.value = e.body.issues as ConverterIssue[]
@@ -241,10 +244,7 @@ function summary(c: ConverterDefinition) {
           {{ rows.length.toLocaleString() }} {{ rows.length === 1 ? 'Converter' : 'Converters' }}. Properties use them on their Conversions tab.
         </span>
         <span class="ms-auto" />
-        <template v-if="canEdit && dirty">
-          <TButton variant="ghost" color="neutral" label="Discard" :disabled="saving" @click="discard" />
-          <TButton icon="device-floppy" label="Save" :loading="saving" @click="save" />
-        </template>
+        <SaveBuildGroup v-if="canEdit" :project-id="projectId" :dirty="dirty" :busy="saving" @save="save" @discard="discard" />
       </div>
 
       <div class="converters">

@@ -78,8 +78,11 @@ internal static class ModelEndpoints
         });
 
         // Build: the model saves not built yet (and the Gears files and packages), confirmed when risky.
-        project.MapGet("/build", (string id, ProjectService projects, ModelService models, HttpContext context) =>
-            Results.Ok(models.PreviewBuild(Access(projects, context, id, ProjectRole.Viewer).Project)));
+        project.MapGet("/build", async (string id, ProjectService projects, ModelService models, Hosting.AppHostManager hosts, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            return Results.Ok(models.PreviewBuild(access.Project) with { Parts = await hosts.OutOfDateAsync(access.Project, EnvironmentSlug.Development, token) });
+        });
         project.MapPost("/build", async (string id, BuildRequest request, ProjectService projects, ModelService models, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);

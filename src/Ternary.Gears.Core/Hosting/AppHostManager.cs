@@ -26,6 +26,9 @@ public enum AppStatus
 }
 
 /// <summary>The processes Gears runs for an environment.</summary>
+/// <summary>A part wanted running that a build would restart: what it runs now (its commit), and whether it's running.</summary>
+public sealed record OutOfDatePart(HostedPart Part, string? Commit, bool Running);
+
 public enum HostedPart
 {
     /// <summary>The API host, behind Gears' proxy.</summary>
@@ -437,9 +440,15 @@ public sealed class AppHostManager : IDisposable
             || path.StartsWith(Automation.WorkflowService.WorkflowsFolder + "/", StringComparison.Ordinal)
             || (part == HostedPart.Api && path.StartsWith(WorkerProject.PipelinesFolder + "/", StringComparison.Ordinal));
 
-    /// <summary>A new commit reached the environment: a wanted app (or Worker) restarts on it, once the current run ends.</summary>
-    private void OnApplied(GearsProject project, EnvironmentSlug kind)
+    /// <summary>
+    /// A new commit reached the environment: a wanted app (or Worker) restarts on it, once the
+    /// current run ends. On Development a save that needed no release (a page, a pipeline,
+    /// Converters) restarts nothing: Build does (Project-Build-Plan step 2).
+    /// </summary>
+    private void OnApplied(GearsProject project, EnvironmentSlug kind, bool released)
     {
+        if (kind.IsDevelopment && !released)
+            return;
         foreach (var part in Enum.GetValues<HostedPart>())
         {
             if (Wanted(project, kind, part) is not { } userId)
@@ -466,6 +475,38 @@ public sealed class AppHostManager : IDisposable
                 }
             });
         }
+    }
+
+    /// <summary>
+    /// The parts wanted running in an environment that a build would restart: running (or meant to
+    /// be) on a commit other than the head (Development's) or the applied one, with files changed
+    /// since that they read. What Build shows as needing it (Project-Build-Plan step 2).
+    /// </summary>
+    public async Task<IReadOnlyList<OutOfDatePart>> OutOfDateAsync(GearsProject project, EnvironmentSlug kind, CancellationToken token = default)
+    {
+        List<OutOfDatePart> parts = [];
+        if (!_workspace.Exists(project))
+            return parts;
+        var target = kind.IsDevelopment ? await _workspace.HeadAsync(project, token) : _environments.Info(project, kind).AppliedCommit;
+        if (target is null)
+            return parts;
+        foreach (var part in Enum.GetValues<HostedPart>())
+        {
+            if (Wanted(project, kind, part) is null)
+                continue;
+            var host = Find(project, kind, part);
+            // Starting on the commit already: nothing to do.
+            if (host is { Status: AppStatus.Starting } && host.Commit == target)
+                continue;
+            if (host is not { Status: AppStatus.Running or AppStatus.Starting, Commit: { } running })
+            {
+                parts.Add(new OutOfDatePart(part, host?.Commit, Running: false));
+                continue;
+            }
+            if (running != target && !(await _workspace.ChangedFilesAsync(project, running, target)).All(path => Unread(part, path)))
+                parts.Add(new OutOfDatePart(part, running, Running: true));
+        }
+        return parts;
     }
 
     /// <summary>

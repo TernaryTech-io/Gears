@@ -32,6 +32,8 @@ import { apiAddress, apiBase, interfaceSegment } from '../apiAddress'
 import { addToProjectDatabase, copyDiffers, draftModel, isDocumentProvider, projectCopyOf, projectDatabase, shapesList, updateCopy, relationKindLabel, sourceColumns, sourceIcon, sourceInterface, sourceLabel } from '../dataSources'
 import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type Draft } from '../modelDraft'
 import BuildLog from './BuildLog.vue'
+import SaveBuildGroup from './SaveBuildGroup.vue'
+import { projectSaved } from '../projectBuild'
 import DatasetEditor from './DatasetEditor.vue'
 import PropertyFormTab from './PropertyFormTab.vue'
 import PropertyConversionsTab from './PropertyConversionsTab.vue'
@@ -760,35 +762,19 @@ async function finished(run: BuildRun) {
   runDone.value = true
   if (run.status === 'Succeeded' || run.status === 'Warning') {
     await load()
+    await projectSaved(props.projectId)
     emit('saved')
   }
 }
 
-// ---- Building: the saves not built yet; risky changes are confirmed here, when the database changes ----
-const runKind = ref<'Save' | 'Build'>('Build')
-const buildConfirmOpen = ref(false)
-const buildChanges = ref<ModelChange[]>([])
-const buildAcknowledged = ref(false)
+// ---- The status: built, or saved and waiting for Build (the shared [ Save | Build | Discard ]) ----
+const runKind = ref<'Save'>('Save')
 const pendingSaves = computed(() => model.value?.build?.saves ?? 0)
 const builtCommit = computed(() => model.value?.build?.builtCommit ?? null)
-async function build(confirmed = false) {
-  error.value = ''
-  busy.value = true
-  try {
-    const result = await api.buildProject(props.projectId, confirmed)
-    buildConfirmOpen.value = false
-    runId.value = result.run.id
-    runKind.value = 'Build'
-    runDone.value = false
-    buildOpen.value = true
-  } catch (e) {
-    if (e instanceof ApiError && e.code === 'confirmation_required') {
-      buildChanges.value = (e.body?.changes ?? []) as ModelChange[]
-      buildAcknowledged.value = false
-      buildConfirmOpen.value = true
-    } else error.value = e instanceof ApiError ? e.message : 'The project could not be built.'
-  } finally {
-    busy.value = false
+async function built(run: BuildRun) {
+  if (run.status === 'Succeeded' || run.status === 'Warning') {
+    await load()
+    emit('saved')
   }
 }
 /** What the status says: unsaved, saved and not built, or built at a commit. */
@@ -925,15 +911,9 @@ const slideoverOpen = computed({
     <Teleport defer to="#project-actions">
       <template v-if="model?.canEdit">
         <span class="small text-secondary text-nowrap" aria-live="polite">{{ status }}</span>
-        <TButton v-if="runId && !runDone" color="neutral" loading :label="runKind === 'Save' ? 'Saving…' : 'Building…'" @click="buildOpen = true" />
+        <TButton v-if="runId && !runDone" color="neutral" loading label="Saving…" @click="buildOpen = true" />
         <!-- [ Save | Build | Discard ] (Project-Build-Plan): saving keeps the changes; building compiles them and updates the database. -->
-        <div class="btn-group" role="group" aria-label="Save, build or discard">
-          <TButton icon="device-floppy" :loading="busy && !buildOpen" :disabled="!dirty || !canEdit" label="Save" @click="review" />
-          <TButton color="neutral" icon="hammer" :disabled="dirty || busy || !canEdit" :label="pendingSaves ? `Build (${pendingSaves})` : 'Build'"
-            :title="dirty ? 'Save first: a build builds what\'s saved.' : pendingSaves ? 'Build the saved changes and update the Development database.' : 'Build the project as it is.'"
-            @click="build()" />
-          <TButton color="neutral" icon="arrow-back-up" :disabled="!dirty || busy || !canEdit" label="Discard" @click="discard" />
-        </div>
+        <SaveBuildGroup :project-id="projectId" :dirty="dirty" :busy="busy && !buildOpen" :can-edit="canEdit" @save="review" @discard="discard" @built="built" />
       </template>
     </Teleport>
 
@@ -1339,26 +1319,6 @@ const slideoverOpen = computed({
       <template #footer>
         <TButton color="neutral" variant="ghost" label="Cancel" @click="reviewOpen = false" />
         <TButton type="submit" form="review-form" :loading="busy" label="Save" />
-      </template>
-    </TModal>
-
-    <!-- Build: risky saved changes are confirmed before the database changes -->
-    <TModal v-model:open="buildConfirmOpen" title="Build: confirm the changes" size="lg">
-      <div class="vstack gap-3">
-        <p class="small mb-0">These saved changes affect existing data in the Development database when they're built.</p>
-        <ul class="list-unstyled vstack gap-2 mb-0 overflow-auto" style="max-height: 20rem">
-          <li v-for="(c, i) in buildChanges" :key="i" class="d-flex align-items-baseline gap-2">
-            <TBadge :color="riskColor[c.risk]" :label="c.risk" class="flex-shrink-0" />
-            <span><strong>{{ c.target }}</strong>: {{ c.description }}</span>
-          </li>
-        </ul>
-        <TAlert color="warning" class="mb-0">
-          <TCheckbox v-model="buildAcknowledged" label="I understand these changes affect existing data." class="mb-0" />
-        </TAlert>
-      </div>
-      <template #footer>
-        <TButton color="neutral" variant="ghost" label="Cancel" @click="buildConfirmOpen = false" />
-        <TButton icon="hammer" :loading="busy" :disabled="!buildAcknowledged" label="Build and migrate" @click="build(true)" />
       </template>
     </TModal>
 

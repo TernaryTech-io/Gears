@@ -472,7 +472,13 @@ export interface ProjectModel {
   build: BuildPreview
 }
 /** Development's built commit, and the model saves since that a build would build (risky ones need confirming). */
-export interface BuildPreview { builtCommit: string | null; saves: number; since: string | null; changes: ModelChange[]; needsConfirmation: boolean }
+export interface BuildPreview {
+  builtCommit: string | null; saves: number; since: string | null; changes: ModelChange[]; needsConfirmation: boolean
+  /** The running parts a build restarts: they read files changed since they started (GET /build only). */
+  parts?: { part: 'Api' | 'Worker'; commit: string | null; running: boolean }[]
+  /** Whether a build has anything to do. */
+  needed?: boolean
+}
 export interface ModelIssue { path: string; message: string }
 export interface ModelChange { risk: 'Safe' | 'Risky' | 'Destructive'; target: string; description: string }
 export interface SaveResult { issues: ModelIssue[]; changes: ModelChange[]; needsConfirmation: boolean }

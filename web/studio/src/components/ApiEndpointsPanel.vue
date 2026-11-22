@@ -12,6 +12,8 @@ import { computed, ref, watch } from 'vue'
 import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
 import { api, errorText, type ApiDocs, type ApiEndpoint, type ApiModelKind } from '../api'
 import { environmentName, session } from '../session'
+import SaveBuildGroup from './SaveBuildGroup.vue'
+import { projectSaved } from '../projectBuild'
 
 const props = defineProps<{ projectId: string; canEdit: boolean }>()
 const toast = useToast()
@@ -101,6 +103,7 @@ async function save() {
     loaded.value = state.endpoints
     rows.value = state.endpoints.map(e => ({ ...e }))
     toast.add({ title: 'Saved the API\'s endpoints.', color: 'success' })
+    void projectSaved(props.projectId)
   } catch (e) {
     error.value = errorText(e, 'The API\'s endpoints couldn\'t be saved.')
   } finally {
@@ -187,10 +190,8 @@ const columns: TableColumn<ApiEndpoint>[] = [
           {{ included.toLocaleString() }} of {{ inSource.length.toLocaleString() }} {{ inSource.length === 1 ? 'model' : 'models' }} in the API
         </span>
         <span class="ms-auto" />
-        <template v-if="canEdit && dirty.length">
-          <TButton variant="ghost" color="neutral" label="Discard" :disabled="saving" @click="discard" />
-          <TButton icon="device-floppy" :label="`Save ${dirty.length} ${dirty.length === 1 ? 'change' : 'changes'}`" :loading="saving" @click="save" />
-        </template>
+        <SaveBuildGroup v-if="canEdit" :project-id="projectId" :dirty="dirty.length > 0" :busy="saving"
+          :save-label="dirty.length ? `Save ${dirty.length} ${dirty.length === 1 ? 'change' : 'changes'}` : 'Save'" @save="save" @discard="discard" />
       </div>
       <div class="table-responsive">
         <TTable :rows="shown" :columns="columns" row-key="model" :loading="loading" class="mb-0"

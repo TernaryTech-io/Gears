@@ -148,7 +148,7 @@ public sealed class ApiDocsService
         => _db.Find<GearsApiSpec>(q => q.ToList()).FirstOrDefault(s => s.ProjectId == project.Id && s.Environment == environment.Value);
 
     /// <summary>An environment moved to a commit: its documentation is built, after the run that moved it.</summary>
-    private void OnApplied(GearsProject project, EnvironmentSlug environment)
+    private void OnApplied(GearsProject project, EnvironmentSlug environment, bool released)
         => _ = Task.Run(async () =>
         {
             try
