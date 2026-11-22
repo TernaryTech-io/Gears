@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <!--
+    The worker host: it runs the pipelines in .gears/pipelines with the node types in this
+    project (Nodes/*.cs and the rest are yours) and in the packages it references. Gears owns
+    GearsWorker.cs, GearsWork.cs and GearsWork.Data.cs.
+  -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\GearsApp.Models\GearsApp.Models.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Ternary.Gears.Core" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The pipelines the host runs are the ones it was built with. -->
+    <None Include="..\..\.gears\pipelines\*.json" Link="pipelines\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

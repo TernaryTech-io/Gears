@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The App Builder's Theme Designer: the Application's look (accent color, logo, font, corner
 // radius, theme base) and layout (navigation on the left or top and how it behaves, density,
-// boxed or fluid), beside a live preview of an application in that theme, light or dark, at a
+// default, fluid or boxed), beside a live preview of an application in that theme, light or dark, at a
 // laptop's width scaled to fit (or larger, in a window). Only the Application takes the theme; the
 // Studio keeps its own. Changes are a draft until saved: the theme and logo are committed to
 // Development with the project's files (.gears/theme.json, .gears/assets/logo.*), and promoted.
@@ -256,7 +256,7 @@ const rows = [
           <TFormField label="Density" description="The padding inside cards, tables, buttons and fields, and the gaps between them.">
             <TDensityPicker v-model="theme.density" :disabled="!canEdit" />
           </TFormField>
-          <TFormField label="Container" description="Boxed keeps the page in a centered box on wide screens; fluid uses the full width.">
+          <TFormField label="Container" description="How wide the page content runs. Default caps it and centers it, with the navigation at the edge; fluid uses the full width; boxed puts the whole page, navigation too, in a centered box.">
             <TContainerPicker v-model="theme.container" :disabled="!canEdit" />
           </TFormField>
         </template>

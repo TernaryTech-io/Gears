@@ -1,0 +1,168 @@
+using System.Text.Json;
+using Ternary.Gears.Hosting;
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Pipelines;
+using Ternary.Gears.Records;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Automation;
+
+/// <summary>A pipeline in a list: its name, what it's for and its size.</summary>
+public sealed record PipelineSummary(string Name, string? Description, int Nodes, int Connections, IReadOnlyList<string> Workers);
+
+/// <summary>The pipelines at a commit, and the files there that aren't pipelines.</summary>
+public sealed record PipelineSet(string? Commit, IReadOnlyList<PipelineSummary> Pipelines, IReadOnlyList<UnreadablePipeline> Unreadable);
+
+/// <summary>A pipeline at a commit, with its checks against the node types the canvas offers.</summary>
+public sealed record PipelineState(string? Commit, PipelineDefinition Pipeline, IReadOnlyList<PipelineIssue> Issues);
+
+/// <summary>
+/// The pipelines in <c>.gears/pipelines/{name}.json</c>, which the canvas edits. Like pages and
+/// the API Builder's settings, a save commits to Development without a build (Development stays
+/// applied), and other environments get it when promoted; their pipelines are read at their
+/// commits.
+/// </summary>
+/// <remarks>
+/// A save is checked against the node types the Worker was last built with (the catalog). One
+/// that's broken as a file (a duplicate node, a connection to nowhere, a name that can't be a
+/// file) is refused; one whose node types the catalog doesn't have yet is saved and its issues
+/// returned, since the catalog may be older than the code. Promotion refuses a pipeline that
+/// can't run.
+/// </remarks>
+public sealed class PipelineService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses, NodeCatalogs catalogs)
+{
+    /// <summary>The pipelines in an environment: at the head of Development, or at another's commit.</summary>
+    public async Task<PipelineSet> ListAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token = default)
+    {
+        var (commit, files) = await FilesAsync(project, environment, token);
+        var (pipelines, unreadable) = Parse(files);
+        return new PipelineSet(commit, [.. pipelines.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Select(p => new PipelineSummary(
+            p.Name, p.Description, p.Nodes.Count, p.Connections.Count,
+            [.. p.Nodes.Select(n => n.Worker).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)]))], unreadable);
+    }
+
+    /// <summary>One pipeline in an environment, with its checks.</summary>
+    /// <exception cref="GearsException">There's no such pipeline there.</exception>
+    public async Task<PipelineState> GetAsync(GearsProject project, EnvironmentSlug environment, string name, CancellationToken token = default)
+    {
+        var (commit, files) = await FilesAsync(project, environment, token);
+        var pipeline = Parse(files).Pipelines.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+            ?? throw new GearsException(GearsError.NotFound, $"There's no pipeline {name}{(environment.IsDevelopment ? "" : $" in {environments.Info(project, environment).Name}")}.");
+        return new PipelineState(commit, pipeline, Check(project, environment, commit, pipeline));
+    }
+
+    /// <summary>
+    /// Saves a pipeline and commits it to Development: a new one when <paramref name="originalName"/>
+    /// is null, otherwise that one (renamed when the names differ).
+    /// </summary>
+    /// <exception cref="GearsException">It's broken as a file, its name is taken, or the original doesn't exist.</exception>
+    public async Task<PipelineState> SaveAsync(GearsProject project, GearsUser user, PipelineDefinition pipeline, string? originalName, CancellationToken token = default)
+    {
+        pipeline.Name = pipeline.Name?.Trim() ?? string.Empty;
+        var issues = PipelineChecks.Check(pipeline, NodeCatalogs.Lookup(catalogs.Latest(project)));
+        var broken = issues.Where(i => i.Severity == IssueSeverity.Error && IsStructural(i)).ToList();
+        if (broken.Count > 0)
+            throw new GearsException(GearsError.Validation, string.Join(" ", broken.Select(i => i.Message)));
+        var commit = await ChangeAsync(project, user, root =>
+        {
+            var existing = originalName is null ? null : FileOf(root, originalName)
+                ?? throw new GearsException(GearsError.NotFound, $"There's no pipeline {originalName}.");
+            var renamed = existing is not null && !string.Equals(Path.GetFileNameWithoutExtension(existing), pipeline.Name, StringComparison.Ordinal);
+            if ((existing is null || renamed) && FileOf(root, pipeline.Name) is { } other && other != existing)
+                throw new GearsException(GearsError.Conflict, $"There's already a pipeline {pipeline.Name}.");
+            if (existing is not null)
+                File.Delete(existing);
+            var folder = Folder(root);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, $"{pipeline.Name}.json"), pipeline.ToJson().ReplaceLineEndings("\n") + "\n");
+            return renamed ? $"Rename the pipeline {Path.GetFileNameWithoutExtension(existing)} to {pipeline.Name}"
+                : existing is null ? $"Add the pipeline {pipeline.Name}" : $"Save the pipeline {pipeline.Name}";
+        }, token);
+        return new PipelineState(commit, pipeline, issues);
+    }
+
+    /// <summary>Deletes a pipeline (from Development; environments keep theirs until promoted).</summary>
+    /// <exception cref="GearsException">There's no such pipeline.</exception>
+    public Task<string> DeleteAsync(GearsProject project, GearsUser user, string name, CancellationToken token = default)
+        => ChangeAsync(project, user, root =>
+        {
+            var file = FileOf(root, name) ?? throw new GearsException(GearsError.NotFound, $"There's no pipeline {name}.");
+            File.Delete(file);
+            return $"Delete the pipeline {Path.GetFileNameWithoutExtension(file)}";
+        }, token);
+
+    /// <summary>
+    /// A pipeline's checks: against the catalog of its environment's commit when there is one,
+    /// otherwise (Development, after a save) the one last described.
+    /// </summary>
+    public IReadOnlyList<PipelineIssue> Check(GearsProject project, EnvironmentSlug environment, string? commit, PipelineDefinition pipeline)
+    {
+        var catalog = commit is null ? null : catalogs.Get(project, commit);
+        if (catalog is null && environment.IsDevelopment)
+            catalog = catalogs.Latest(project);
+        return PipelineChecks.Check(pipeline, NodeCatalogs.Lookup(catalog));
+    }
+
+    // Broken as a file, whatever the node types are.
+    private static bool IsStructural(PipelineIssue issue) => issue.Code is null;
+
+    private async Task<(string? Commit, IReadOnlyList<(string Path, string Text)> Files)> FilesAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
+    {
+        if (!workspace.Exists(project))
+            return (null, []);
+        if (!environment.IsDevelopment)
+        {
+            var commit = environments.Info(project, environment).AppliedCommit;
+            return commit is null ? (null, []) : (commit, await workspace.ReadFilesAtAsync(project, commit, WorkerProject.PipelinesFolder, token));
+        }
+        using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
+        {
+            var root = workspace.Root(project);
+            var folder = Folder(root);
+            IReadOnlyList<(string, string)> files = Directory.Exists(folder)
+                ? [.. Directory.EnumerateFiles(folder, "*.json").Select(f => (Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))]
+                : [];
+            return (await workspace.HeadAsync(project, token), files);
+        }
+    }
+
+    private static (List<PipelineDefinition> Pipelines, List<UnreadablePipeline> Unreadable) Parse(IEnumerable<(string Path, string Text)> files)
+    {
+        List<PipelineDefinition> pipelines = [];
+        List<UnreadablePipeline> unreadable = [];
+        foreach (var (path, text) in files.Where(f => f.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
+        {
+            try { pipelines.Add(PipelineDefinition.Parse(text)); }
+            catch (JsonException ex) { unreadable.Add(new UnreadablePipeline(Path.GetFileName(path), ex.Message)); }
+        }
+        return (pipelines, unreadable);
+    }
+
+    private async Task<string> ChangeAsync(GearsProject project, GearsUser user, Func<string, string> change, CancellationToken token)
+    {
+        licenses.EnsureWritable();
+        if (!workspace.Exists(project))
+            throw new GearsException(GearsError.Conflict, "The project has no repository yet. Save its model first.");
+        using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
+        {
+            var before = await workspace.HeadAsync(project, token);
+            var message = change(workspace.Root(project));
+            var commit = await workspace.CommitAsync(project, user, message, null, token);
+            // A pipeline needs no build or database change, so Development stays applied if it was.
+            if (commit != before && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == before)
+                environments.MarkApplied(project, EnvironmentSlug.Development, commit);
+            return commit;
+        }
+    }
+
+    private static string Folder(string root) => Path.Combine(root, WorkerProject.PipelinesFolder.Replace('/', Path.DirectorySeparatorChar));
+
+    // A pipeline's file, by name in any case.
+    private static string? FileOf(string root, string name)
+    {
+        var folder = Folder(root);
+        return Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*.json").FirstOrDefault(f => string.Equals(Path.GetFileNameWithoutExtension(f), name, StringComparison.OrdinalIgnoreCase))
+            : null;
+    }
+}

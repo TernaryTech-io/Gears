@@ -27,7 +27,7 @@ public class PageBuilderTests
         var catalog = await Ok<JsonElement>(await owner.GetAsync("/api/page-builder/components"));
         Assert.Equal(12, catalog.GetProperty("columns").GetInt32());
         var types = catalog.GetProperty("types").EnumerateArray().ToDictionary(t => t.GetProperty("type").GetString()!);
-        Assert.Equal(["page", "sidePanel", "modalPanel", "toast", "splitPanel", "container", "module", "listView", "gridView", "form", "collapsibleContainer", "steppedContainer", "tabbedContainer", "fileInput",
+        Assert.Equal(["page", "sidePanel", "modalPanel", "toast", "splitPanel", "columns", "container", "module", "listView", "gridView", "form", "collapsibleContainer", "steppedContainer", "tabbedContainer", "fileInput",
             "textInput", "textArea", "codeEditor", "richTextEditor", "select", "multiSelect", "checkbox", "checkboxGroup", "checkboxTree", "listBox", "radioGroup",
             "segmentedControl", "switch", "switchGroup", "dateInput", "dateRange", "timeInput", "dateTimeInput", "datePicker", "numberInput", "slider", "rating", "tags", "text", "textBlock", "table", "advancedTable", "editableTable", "barChart", "stackedBarChart", "lineChart", "mixedChart", "pieChart", "scatterChart", "bubbleChart",
             "sparkline", "funnelChart", "heatMap", "treemapChart", "sunburstChart", "sankeyChart", "waterfallChart", "customChart",

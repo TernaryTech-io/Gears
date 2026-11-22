@@ -15,19 +15,21 @@ const shown = computed(() => props.list.filter(c => !runtime.hidden(c)))
 
 <template>
   <div :class="['rt-stack', { row }]" :style="stackStyle">
-    <div v-for="component in shown" :key="component.id" :class="['rt-stack-item', { flush: runtime.prop(component, 'margin') === 'none' }]"
-      :style="{ width: stackWidth(component.layout?.w), '--rows': `${(component.layout?.h ?? 5) * runtime.catalog.rowHeight}px` }">
+    <div v-for="component in shown" :key="component.id" :class="['rt-stack-item', { flush: runtime.prop(component, 'margin') === 'none' }]" :data-component-id="component.id"
+      :style="{ width: stackWidth(component.layout?.w), '--rows': `calc(${component.layout?.h ?? 5} * var(--page-row))` }">
       <PageItem :component="component" />
     </div>
   </div>
 </template>
 
 <style scoped>
-.rt-stack { display: flex; min-height: 100%; }
-.rt-stack-item { flex: 0 1 auto; min-width: 0; padding: 4px; }
+/* Its components carry the gutter around them, so it reaches past its edges by as much (as the grid does). */
+.rt-stack { display: flex; min-height: 100%; margin: calc(-1 * var(--page-gutter)); }
+.rt-stack-item { flex: 0 1 auto; min-width: 0; padding: var(--page-gutter); }
 .rt-stack-item.flush { padding: 0; }
-@media (max-width: 767.98px) {
+/* On a phone a row becomes a column, and every component takes the whole width. */
+@container page (max-width: 767.98px) {
   .rt-stack.row { flex-direction: column !important; }
-  .rt-stack.row > .rt-stack-item { width: 100% !important; }
+  .rt-stack > .rt-stack-item { width: 100% !important; }
 }
 </style>

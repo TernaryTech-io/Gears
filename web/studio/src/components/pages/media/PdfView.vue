@@ -57,7 +57,7 @@ defineExpose({
 @container (max-width: 440px) { .page-pdf :deep(.t-pdf-zoom) { display: none; } }
 @container (max-width: 340px) { .page-pdf :deep(button[aria-label^="Zoom"]) { display: none; } }
 .page-pdf-empty {
-  height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.5rem; color: var(--tblr-secondary); font-size: 0.875rem;
+  height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--t-space-2); color: var(--tblr-secondary); font-size: 0.875rem;
   border: 1px dashed var(--tblr-border-color); border-radius: var(--tblr-border-radius); background: var(--tblr-bg-surface-secondary);
 }
 .page-pdf-empty :deep(.ti) { font-size: 2rem; }

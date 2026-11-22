@@ -64,6 +64,14 @@ export type TextFormat = 'Plain' | 'Markdown' | 'Code' | 'Json'
 export interface PropertyModel {
   /** For a file data source's model: the column it reads, by position (`[DbColumn(n)]`), so renaming it keeps the column. */
   column?: number | null
+  /** For a database's model: its place in the table's primary key, from 0; null when it isn't part of it. */
+  key?: number | null
+  /** For a key property: who makes a new record's value. */
+  generated?: 'Database' | 'None' | null
+  /** For a database's model: the column's type as the database has it (`nvarchar(100)`). */
+  storeType?: string | null
+  /** A database's column Check again didn't find: kept for what uses it, not read or written. */
+  missing?: boolean
   name: string
   originalName: string | null
   type: PropertyType
@@ -75,6 +83,8 @@ export interface PropertyModel {
   file?: boolean
   /** How forms show and check it (.gears/model-forms.json); null for the defaults. */
   form?: PropertyForm | null
+  /** The Converters that turn incoming values into its type, tried in turn (.gears/converters.json); null for none. */
+  conversions?: PropertyConversion[] | null
   /** Short text's least length ([MinLength]). */
   minLength?: number | null
   /** What short text must look like: an email address, a phone number, a URL, or `pattern`. */
@@ -110,6 +120,8 @@ export type TextCheck = 'Email' | 'Phone' | 'Url' | 'Pattern'
 export interface PropertyForm {
   accept?: string | null; maxSize?: number | null; input?: string | null; placeholder?: string | null; help?: string | null
   mask?: string | null; decimals?: number | null; hidden?: boolean
+  /** Shown but not changed on forms: a database's column the app reads but leaves to the other application. */
+  readOnly?: boolean
 }
 /** A File property's value: the File Storage file it names. */
 export interface FileValue { id: string; name: string; size: number; type: string }
@@ -120,14 +132,22 @@ export interface ModelParseResult { models: RecordModel[]; warnings: string[]; e
   /** Datasets found (a DBML Enum), which the models' dataset fields point to. */
   datasets?: DatasetModel[] | null }
 export type InverseKind = 'ToMany' | 'ToOne' | 'SingleSided'
+/** How a relation holds its target: records it points to, or (a document database's) embedded models saved inside the record. */
+export type RelationKind = 'HasOne' | 'HasMany' | 'EmbedsOne' | 'EmbedsMany'
 export interface RelationModel {
   name: string
   originalName: string | null
-  kind: 'HasOne' | 'HasMany'
+  kind: RelationKind
   target: string
   inverseProperty: string | null
   inverseRelation: InverseKind | null
   storeAsCollection: boolean
+  /** For a database's model: the property holding the target's key, as the table's foreign key has it. */
+  foreignKey?: string | null
+  /** A database's foreign key Check again didn't find: kept, not read. */
+  missing?: boolean
+  /** For an embedded relation: the document's field it's saved in (ship_to). */
+  storedName?: string | null
   /** Where it's listed among the model's properties and relations; null lists it last. */
   position: number | null
 }
@@ -142,6 +162,18 @@ export interface RecordModel {
   source?: string | null
   /** For a workbook data source's model: the sheet it reads. */
   sheet?: string | null
+  /** For a database's model: its table's schema; null for the default (SQLite and MySQL have none). */
+  schema?: string | null
+  /** For a database's model: it reads a view. */
+  view?: boolean
+  /** A database's table Check again didn't find: kept for what uses it, not read. */
+  missing?: boolean
+  /** A document database's (MongoDB, LiteDB): part of another model's documents, saved inside them, with no collection or key of its own. */
+  embedded?: boolean
+  /** A shape (Automation): a structure only, such as a pipeline's target. It has a class but no table, migrations, routes or forms. */
+  shape?: boolean
+  /** An External Data Source's model: the Project Database model it was added as (with its own class and table), which pipelines store its records in. */
+  projectModel?: string | null
   properties: PropertyModel[]
   relations: RelationModel[]
 }
@@ -171,8 +203,26 @@ export interface ModelDocument {
   /** External data sources: a CSV file has one model among `models` (its `source`), a workbook one per sheet. */
   dataSources: DataSourceModel[]
 }
-export type DataSourceKind = 'Csv' | 'Xlsx'
-/** An external data source: a file the app reads as data, kept with the schema (`.gears/datasources.json`). */
+export type DataSourceKind = 'Csv' | 'Xlsx' | 'Database'
+/** The providers a Database Data Source can use: SQL databases, and the document databases MongoDB and LiteDB. */
+export type DatabaseProvider = 'MsSql' | 'PgSql' | 'MySql' | 'SqlLite' | 'MongoDb' | 'LiteDb'
+/** A Database Data Source's connection: each environment's connection string is in its Vault, under `secret`. */
+export interface DatabaseConnection {
+  provider: DatabaseProvider
+  /** A Read-Only Data Source: no creates, updates or deletes, anywhere. */
+  readOnly: boolean
+  /** The Vault secret with the connection string: one name, each environment's own value. */
+  secret: string
+}
+/** A table or view of a database, for picking which become models. */
+export interface SchemaTable { schema: string | null; name: string; view: boolean; columns: number; keyed: boolean; comment: string | null }
+/** A model already read from a database, which new models' foreign keys can point to. */
+export interface SchemaModel { schema: string | null; table: string; model: string }
+/** Check again: a database's models as its live schema has them now, and how they changed. */
+export interface SchemaCheckResult { models: RecordModel[]; changes: ModelChange[]; warnings: string[] }
+/** What a connection test found. */
+export interface ConnectionTest { serverVersion: string | null; database: string | null; milliseconds: number }
+/** An external data source: a file the app reads as data, or a database it connects to, kept with the schema (`.gears/datasources.json`). */
 export interface DataSourceModel {
   name: string
   /** Its name when read; null when new. */
@@ -187,6 +237,8 @@ export interface DataSourceModel {
   xlsx?: XlsxSettings | null
   /** A workbook's sheets when it was made, with their columns: each model reads one (its `sheet`). */
   sheets?: DataSourceSheet[]
+  /** How a database is reached; set for `Database`. */
+  database?: DatabaseConnection | null
 }
 /** How a workbook is read, as the Spreadsheet provider reads it. */
 export interface XlsxSettings {
@@ -257,7 +309,7 @@ export interface VaultListing { available: boolean; message: string | null; secr
 // The component types (ComponentCatalog on the server) and pages as saved in .gears/pages/.
 export type ComponentPlacement = 'Content' | 'Frame' | 'Page'
 export type SlotLayout = 'Grid' | 'Stack'
-export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons' | 'Steps' | 'Rules' | 'Options' | 'TreeOptions' | 'Tags' | 'Date' | 'Dates' | 'Time' | 'DateTime' | 'Html' | 'Css' | 'Fields' | 'FormField' | 'ModuleInputs'
+export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons' | 'Steps' | 'ColumnSpans' | 'Rules' | 'Options' | 'TreeOptions' | 'Tags' | 'Date' | 'Dates' | 'Time' | 'DateTime' | 'Html' | 'Css' | 'Fields' | 'FormField' | 'ModuleInputs'
   | 'Data' | 'Columns' | 'Chart' | 'Json' | 'Image' | 'Pdf' | 'Total' | 'Images' | 'Gallery' | 'ButtonItems' | 'MenuItems' | 'Link'
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 /** A choice; with an icon (a Tabler icon), the inspector shows the icon with the label as its tooltip. */
@@ -277,9 +329,15 @@ export interface MethodParameter { name: string; label: string; kind: PropertyKi
 export interface MethodDefinition { name: string; label: string; description: string; parameters: MethodParameter[] }
 /** A container's slot; `layoutProperty` (display) sets grid or stack, and `listProperty` (steps) makes one slot per item, by its id. */
 export interface SlotDefinition { name: string; label: string; layout: SlotLayout; layoutProperty: string | null; listProperty: string | null }
+/**
+ * How a component's height is decided (ComponentCatalog.cs): Hug, as tall as its content, at least
+ * its place; Fixed, its place's height; Container, grows with what it holds unless its Height is
+ * Fixed, when it scrolls inside its place.
+ */
+export type ComponentSizing = 'Hug' | 'Fixed' | 'Container'
 export interface ComponentType {
   type: string; label: string; icon: string; group: string; description: string; placement: ComponentPlacement
-  namePrefix: string; width: number; height: number
+  namePrefix: string; width: number; height: number; sizing: ComponentSizing
   properties: PropertyDefinition[]; events: EventDefinition[]; methods: MethodDefinition[]; slots: SlotDefinition[]
   /** The values others can read of it (expressions: ticketsTable.selectedRow). */
   state: StateDefinition[]
@@ -381,7 +439,8 @@ export const hasFileStatus = (file: StoredFile, flag: 'Attached' | 'Orphaned' | 
 
 /** An environment's file for a data source, in its Project Database file store; `id` is the file's there. */
 export interface DataSourceFile { source: string; fileName: string; size: number; uploadedAt: string; id: string }
-export interface DataSourceLoadProperty { name: string; type: PropertyType; column: number; required: boolean }
+/** A property as a load read it; `converters`: the Converters its values went through, in the order tried (none: read plainly). */
+export interface DataSourceLoadProperty { name: string; type: PropertyType; column: number; required: boolean; converters?: string[] | null }
 export interface DataSourceLoadProblem { line: number; column: number; property: string; value: string; message: string }
 /** A builder's own load of one of a data source's models (a workbook's sheet) into memory on the Gears server. */
 export interface DataSourceLoad {
@@ -408,8 +467,72 @@ export interface EnvironmentInfo {
 }
 export type AppStatus = 'Stopped' | 'Starting' | 'Running' | 'Failed'
 /** An environment's app; `address` is the proxy's base path (`/apps/{project}/{environment}/`). */
-export interface AppInfo { kind: EnvironmentSlug; status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean; address: string }
+/** An environment's app: its status, and its address (/apps/{environment}/{stub}/). */
+export interface AppInfo { kind: EnvironmentSlug; status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean; address: string; stub: string }
+/** The app's name in its address, whether it's the default (the project's name in kebab case), and the default. */
+export interface AppStub { stub: string; isDefault: boolean; default: string }
+/** An environment's release: each time its database was brought to a commit, numbered from 1. The newest is its version. */
+export interface ReleaseInfo { number: number; commit: string; what: string; by: string; at: string }
 export interface AppLogLine { id: number; time: string; error: boolean; text: string }
+/** One of an environment's workers (a pool its pipelines' nodes name), and how it runs there. */
+export interface EnvironmentWorker { name: string; enabled: boolean; concurrency: number; batchSize: number; nodes: string[] }
+export type WorkerChange = Omit<EnvironmentWorker, 'nodes'>
+/** An environment's Worker: its process (like an app's), the pipelines at its commit and its workers. */
+export interface WorkerInfo {
+  kind: EnvironmentSlug; status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean
+  hasWorker: boolean; environmentCommit: string | null; pipelines: string[]; unreadable: string[]; workers: EnvironmentWorker[]
+}
+/** A lane of a pipeline, such as Extract & Analyze. */
+export interface PipelineStage { id: string; name: string }
+/** How often a node tries an item again when it throws, and the wait in between (doubling). */
+export interface RetryPolicy { attempts: number; delaySeconds: number; whenQuiet: boolean }
+/** A node type placed on a pipeline's canvas, with its settings. */
+export interface PipelineNode {
+  id: string; type: string; name?: string | null; stage?: string | null; worker: string
+  settings: Record<string, unknown>; retry: RetryPolicy; position?: { x: number; y: number } | null
+}
+/** A node's output connected to another node. */
+export interface PipelineConnection { from: string; output: string; to: string }
+/** A pipeline as it's saved in .gears/pipelines/{name}.json. */
+export interface PipelineDefinition {
+  name: string; description?: string | null; stages: PipelineStage[]; nodes: PipelineNode[]; connections: PipelineConnection[]
+}
+/** A problem with a pipeline and where it is (nodes[read], connections[2]); a `code` marks one that depends on the Worker's node types. */
+export interface PipelineIssue { severity: 'Error' | 'Warning'; path: string; message: string; code?: 'node-type' | 'output' | null }
+export interface PipelineSummary { name: string; description: string | null; nodes: number; connections: number; workers: string[] }
+export interface PipelineSet { commit: string | null; pipelines: PipelineSummary[]; unreadable: { file: string; error: string }[] }
+export interface PipelineState { commit: string | null; pipeline: PipelineDefinition; issues: PipelineIssue[] }
+/** A field of a node type's settings, for the inspector's form. */
+export interface NodeSettingField {
+  name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
+  /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
+  picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings' | null
+  of?: string | null
+  /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. */
+  kinds?: string | null
+  /** Its value when it isn't set: the settings class's initial value. */
+  default?: unknown
+  /** For a choice: the values it takes. */
+  options?: string[] | null
+}
+/** What a pipeline's settings can pick from: the project's models and shapes, its data sources, and Development's files. */
+export interface PipelineChoices {
+  models: RecordModel[]; dataSources: { name: string; kind: DataSourceKind }[]; files: string[]
+  /** The project's Converters: what each gives. */
+  converters: { name: string; output: PropertyType }[]
+}
+/** A node type in the Worker's build: what the canvas's palette shows. */
+export interface NodeTypeInfo {
+  key: string; name: string; category: string | null; description: string | null; gather: 'Item' | 'Batch' | 'Run'; changesShape: boolean
+  outputs: string[]; settings: NodeSettingField[]; assembly: string | null
+  /** The setting whose values are outputs too: an Extract node's output per model. */
+  outputsFrom?: string | null
+}
+/** The node types the project's Worker was built with (`described` false before its first build). */
+export interface NodeCatalogInfo {
+  commit: string | null; described: boolean; since: string | null; builtAt: string | null; nodeTypes: NodeTypeInfo[]
+  pipelines: { name: string; issues: PipelineIssue[] }[]; unreadable: { file: string; error: string }[]
+}
 export interface MigrationStep { category: string; operation: string; succeeded: boolean; changed: boolean; pending: string[] | null; script: string | null }
 export interface PromotionPlan {
   target: EnvironmentSlug
@@ -448,7 +571,8 @@ export interface QueryModel {
 }
 export interface QueryField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[] }
 export interface QuerySource { name: string; fields: QueryField[] }
-export interface QuerySchema { provider: Provider; dialect: string; language: string; canWrite: boolean; sources: QuerySource[] }
+/** canRaw: whether the caller may write queries by hand (a database's are read-only, for Builders). */
+export interface QuerySchema { provider: Provider; dialect: string; language: string; canWrite: boolean; canRaw?: boolean; sources: QuerySource[] }
 export interface Translation { dialect: string; text: string; language: string; warnings: string[]; columns: { name: string; type: FieldType }[] }
 export interface QueryResult {
   columns: { name: string; type: FieldType | null }[]
@@ -474,6 +598,59 @@ export interface AppMenuItem { name: string; children: AppMenuItem[] }
 export interface AppNavigation { menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]> }
 /** `logo`: whether there is one, fetched from `logoUrl`. */
 /** `frameDomains`: the sites a page's iframes may show (null: any). */
+/** What a model in the API Builder is: the Project Database's, a dataset, or an External Data Source's (read only). */
+export type ApiModelKind = 'Model' | 'Dataset' | 'External' | 'Database'
+/** A model as the API Builder lists it, with what service and user keys may do with it; `changed` when it isn't the default. */
+export interface ApiEndpoint { model: string; kind: ApiModelKind; source: string | null; include: boolean; create: boolean; read: boolean; update: boolean; delete: boolean; changed: boolean; writable?: boolean }
+export interface ApiEndpointSetting { model: string; include: boolean; create: boolean; read: boolean; update: boolean; delete: boolean }
+/** `documentation`: whether the API documentation is published, once an environment has this commit. */
+export interface ApiBuilderState { commit: string | null; endpoints: ApiEndpoint[]; documentation: boolean }
+/**
+ * An environment's API documentation: its OpenAPI document (`spec`, null while the environment has no
+ * commit), whether anyone with `address` (`/docs/{environment}/{stub}`) reads it, and when it last changed.
+ */
+export interface ApiDocs {
+  published: boolean; address: string; commit: string | null; release: string | null
+  builtAt: string | null; reason: 'applied' | 'requested' | null; hash: string | null; spec: Record<string, unknown> | null
+}
+
+// ---- Converters (Schema › Converters): turn an incoming value into a property's type ----
+/** A text Converter's casing (Ternary.Data's CasingOption). */
+export type ConverterCasing = 'PascalCase' | 'CamelCase' | 'UnderScoreCamelCase' | 'KebabCase' | 'SnakeCase' | 'MacroCase' | 'TrainCase'
+  | 'TitleCase' | 'LowerCase' | 'UpperCase'
+/** One preparing step: `find` removed (`with` null), or replaced with `with`. */
+export interface ConverterReplace { find: string; with: string | null }
+/** One of a property's Converters (by name), for values from `source` (an External Data Source) or, when null, any source. */
+export interface PropertyConversion { converter: string; source: string | null }
+/** A property's Converters, in the order they're tried. */
+export interface ConverterUse { model: string; property: string; converters: PropertyConversion[] }
+export interface ConverterDefinition {
+  name: string
+  /** On a save: its name when read (null when new), so a rename keeps the properties' uses. Never saved. */
+  originalName?: string | null
+  description: string | null
+  output: PropertyType
+  replace: ConverterReplace[]
+  trim: boolean
+  /** The incoming value's culture; null for Invariant. */
+  culture: string | null
+  numberStyles: string[]
+  dateStyles: string[]
+  dateFormats: string[]
+  datePattern: string | null
+  extract: string | null
+  casing: ConverterCasing | null
+}
+export interface ConvertersState { commit: string | null; converters: ConverterDefinition[]; uses: ConverterUse[] }
+export interface ConverterIssue { path: string; message: string }
+export interface ConverterOptions { cultures: { name: string; label: string }[]; numberStyles: string[]; dateStyles: string[] }
+/** What a Converter made of a sample value: its value as text (the same in every culture), or why it failed, and each step. */
+export interface ConverterTestResult { input: string | null; success: boolean; value: string | null; problem: string | null; steps: { step: string; value: string }[] }
+/** Who an Api Key acts for: a service (made by a Builder), or the user who made it. */
+export type ApiKeyKind = 'Service' | 'User'
+/** An Api Key as listed: never the key itself, only its first characters. */
+export interface ApiKey { id: string; kind: ApiKeyKind; name: string; prefix: string; createdAt: string; createdBy: string; lastUsed: string | null; mine: boolean }
+
 export interface AppBuilderSettings {
   commit: string | null; hasApplication: boolean; theme: AppTheme; navigation: AppNavigation; logo: boolean; frameDomains: string[] | null
   /** Whether Gears makes a form and a details module for each model. */
@@ -546,13 +723,18 @@ export interface ChartMapping {
 /** What a relation's key points to: a model or a dataset, and the property that names its records. */
 export interface PageDataRelation { target: string; display: string; dataset: boolean }
 export interface PageDataField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[]; relation?: PageDataRelation | null
+  /** A database's key that the database makes, which forms and tables don't edit. */
+  generated?: boolean
   /** A File property: its value is a FileValue, as JSON. */
   file?: boolean
+  /** A Files property: a list of File values. It isn't filtered or sorted on. */
+  multiple?: boolean
   /** Its Form tab: how an input for it starts. */
   form?: PropertyForm | null }
 export interface PageDataModel { name: string; fields: PageDataField[] }
 /** A data source: the Project Database (`name` null) or an External Data Source. */
-export interface PageDataSource { name: string | null; label: string; kind: 'Database' | 'Csv' | 'Xlsx'; models: PageDataModel[] }
+/** `writable`: a database on a read-write connection, whose records forms and Editable tables save through the app. */
+export interface PageDataSource { name: string | null; label: string; kind: 'Database' | 'Csv' | 'Xlsx'; models: PageDataModel[]; writable?: boolean }
 /** A shared saved query made in the Query Builder; `columns` empty for all the model's fields. */
 /** A card's total of its data's rows; `trend` the same total over recent periods by a date field (a sparkline's). */
 export interface CardTotal {
@@ -624,12 +806,30 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T
 }
 
+/** Each project's app stub, once read: the app's name in its address. */
+const appStubs = new Map<string, Promise<string>>()
+/** A project's app stub, read once (and again after it changes); the project's id, which Gears redirects, if it can't be read. */
+function appStubOf(projectId: string): Promise<string> {
+  let stub = appStubs.get(projectId)
+  if (!stub) {
+    stub = request<AppStub>('GET', `/projects/${projectId}/app-stub`).then(s => s.stub).catch(() => {
+      appStubs.delete(projectId)
+      return projectId
+    })
+    appStubs.set(projectId, stub)
+  }
+  return stub
+}
+
 /**
- * A call to an environment's app through the Gears proxy (/apps/{project}/{environment}/…). Its
+ * A call to an environment's app through the Gears proxy (/apps/{environment}/{stub}/…). Its
  * errors are Gears problems (no access, not running) or the app's own `{ detail }`.
  */
 async function appRequest<T>(projectId: string, environment: EnvironmentSlug, path: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch(`/apps/${projectId}/${environment.toLowerCase()}/${path}`, {
+  const stub = await appStubOf(projectId)
+  // Before stubs the address was /apps/{project}/{environment}/, which Gears still redirects.
+  const address = stub === projectId ? `/apps/${projectId}/${environment.toLowerCase()}/` : `/apps/${environment.toLowerCase()}/${stub}/`
+  const response = await fetch(`${address}${path}`, {
     method,
     credentials: 'same-origin',
     headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
@@ -687,6 +887,11 @@ export const appData = {
 /** A builder's load of a data source's file. */
 const loadPath = (id: string, kind: EnvironmentSlug, source: string) =>
   `/projects/${id}/environments/${kind}/data-source-loads/${encodeURIComponent(source)}`
+
+/** A query string's data source part, for the query endpoints. */
+function onSource(dataSource?: string) {
+  return dataSource ? `&dataSource=${encodeURIComponent(dataSource)}` : ''
+}
 
 export const api = {
   setupState: () => request<{ complete: boolean; mode: 'Platform' | 'Dev' }>('GET', '/setup'),
@@ -826,6 +1031,20 @@ export const api = {
     request<ModuleSet>('PUT', `/projects/${id}/modules/${encodeURIComponent(originalName ?? module.name)}`, { module, originalName: originalName ?? null }),
   deleteModule: (id: string, name: string) =>
     request<ModuleSet>('DELETE', `/projects/${id}/modules/${encodeURIComponent(name)}`),
+  /** Tries a Database Data Source's connection from Gears' server: `connectionString`, or the environment's value of `secret`. Builders. */
+  testConnection: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, connectionString: string | null, secret: string | null = null) =>
+    request<ConnectionTest>('POST', `/projects/${id}/environments/${kind}/data-sources/test-connection`, { provider, connectionString, secret }),
+  /** A database's tables and views, read live with the environment's connection string (Builders). */
+  schemaTables: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string) =>
+    request<SchemaTable[]>('POST', `/projects/${id}/environments/${kind}/data-sources/schema`, { provider, connectionString: null, secret }),
+  /** Models for a database's tables and views, named apart from `taken`; nothing is saved (Builders). */
+  schemaModels: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string,
+    tables: { schema: string | null; name: string }[], taken: string[], existing: SchemaModel[]) =>
+    request<ModelParseResult>('POST', `/projects/${id}/environments/${kind}/data-sources/schema/models`,
+      { provider, connectionString: null, secret, tables, taken, existing }),
+  /** Check again: a database's models (the draft's) compared with its live schema; nothing is saved (Builders). */
+  schemaCheck: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string, models: RecordModel[]) =>
+    request<SchemaCheckResult>('POST', `/projects/${id}/environments/${kind}/data-sources/schema/check`, { provider, connectionString: null, secret, models }),
   dataSourceFiles: (id: string, kind: EnvironmentSlug) =>
     request<DataSourceFile[]>('GET', `/projects/${id}/environments/${kind}/data-source-files`),
   /** Uploads a data source's file straight into an environment's file store; the file it replaces is deleted (kept until it's purged). `run` is always null now. */
@@ -851,20 +1070,83 @@ export const api = {
     request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/database/recreate`, { confirmed: true }),
   updateDevelopment: (id: string) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/development/update`),
   app: (id: string, kind: EnvironmentSlug) => request<AppInfo>('GET', `/projects/${id}/environments/${kind}/app`),
+  appStub: (id: string) => request<AppStub>('GET', `/projects/${id}/app-stub`),
+  /** Sets the app's name in its address (Owners); empty goes back to the default. */
+  setAppStub: async (id: string, stub: string) => {
+    const saved = await request<AppStub>('PUT', `/projects/${id}/app-stub`, { stub })
+    appStubs.set(id, Promise.resolve(saved.stub))
+    return saved
+  },
+  releases: (id: string, kind: EnvironmentSlug) => request<ReleaseInfo[]>('GET', `/projects/${id}/environments/${kind}/releases`),
   startApp: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/app/start`),
   stopApp: (id: string, kind: EnvironmentSlug) => request<AppInfo>('POST', `/projects/${id}/environments/${kind}/app/stop`),
   appLogs: (id: string, kind: EnvironmentSlug, after: number) =>
     request<{ lines: AppLogLine[] }>('GET', `/projects/${id}/environments/${kind}/app/logs?after=${after}`),
 
-  querySchema: (id: string, environment: EnvironmentSlug) => request<QuerySchema>('GET', `/projects/${id}/query/schema?environment=${environment}`),
-  translateQuery: (id: string, environment: EnvironmentSlug, query: QueryModel) =>
-    request<Translation>('POST', `/projects/${id}/query/translate?environment=${environment}`, query),
-  runQuery: (id: string, environment: EnvironmentSlug, query: QueryModel) =>
-    request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run?environment=${environment}`, query),
-  rawQuery: (id: string, environment: EnvironmentSlug, text: string, allowWrites: boolean) =>
-    request<QueryResult>('POST', `/projects/${id}/query/raw`, { text, allowWrites, environment }),
+  /** Whether the project has a Worker (which runs its pipelines). */
+  projectWorker: (id: string) => request<{ hasWorker: boolean; commit: string | null }>('GET', `/projects/${id}/worker`),
+  /** Adds the Worker to the project (Builders), committed to Development. */
+  addWorker: (id: string) => request<{ hasWorker: boolean; commit: string | null }>('POST', `/projects/${id}/worker`),
+  /** An environment's Worker: its process, the pipelines at its commit, and its workers' settings there. */
+  worker: (id: string, kind: EnvironmentSlug) => request<WorkerInfo>('GET', `/projects/${id}/environments/${kind}/worker`),
+  startWorker: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/worker/start`),
+  stopWorker: (id: string, kind: EnvironmentSlug) => request<WorkerInfo>('POST', `/projects/${id}/environments/${kind}/worker/stop`),
+  workerLogs: (id: string, kind: EnvironmentSlug, after: number) =>
+    request<{ lines: AppLogLine[] }>('GET', `/projects/${id}/environments/${kind}/worker/logs?after=${after}`),
+  /** Saves workers' settings in an environment; they apply when its Worker next starts. */
+  saveWorkerSettings: (id: string, kind: EnvironmentSlug, workers: WorkerChange[]) =>
+    request<WorkerInfo>('PUT', `/projects/${id}/environments/${kind}/worker/settings`, { workers }),
+  /** The node types the Worker was built with: the canvas's palette. */
+  nodes: (id: string, kind?: EnvironmentSlug) => request<NodeCatalogInfo>('GET', `/projects/${id}/nodes` + (kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : '')),
+  /** Builds the Worker at the head of Development and reads its node types again (Builders). */
+  refreshNodes: (id: string) => request<{ run: BuildRun }>('POST', `/projects/${id}/nodes/refresh`),
+  /** The pipelines in .gears/pipelines, at the head of Development or another environment's commit. */
+  pipelines: (id: string, kind?: EnvironmentSlug) => request<PipelineSet>('GET', `/projects/${id}/pipelines` + (kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : '')),
+  pipeline: (id: string, name: string, kind?: EnvironmentSlug) =>
+    request<PipelineState>('GET', `/projects/${id}/pipelines/${encodeURIComponent(name)}` + (kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : '')),
+  /** The checks of a pipeline being drawn, without saving it. */
+  checkPipeline: (id: string, pipeline: PipelineDefinition) => request<PipelineIssue[]>('POST', `/projects/${id}/pipelines/check`, { pipeline }),
+  /** Adds a pipeline (Builders): a commit to Development. */
+  createPipeline: (id: string, pipeline: PipelineDefinition) => request<PipelineState>('POST', `/projects/${id}/pipelines`, { pipeline }),
+  /** Saves a pipeline, renaming it when its name changed (Builders): a commit to Development. */
+  savePipeline: (id: string, name: string, pipeline: PipelineDefinition) =>
+    request<PipelineState>('PUT', `/projects/${id}/pipelines/${encodeURIComponent(name)}`, { pipeline }),
+  deletePipeline: (id: string, name: string) => request<{ commit: string }>('DELETE', `/projects/${id}/pipelines/${encodeURIComponent(name)}`),
+
+  // With a Database Data Source's name, these read that database live instead of the Project Database.
+  querySchema: (id: string, environment: EnvironmentSlug, dataSource?: string) =>
+    request<QuerySchema>('GET', `/projects/${id}/query/schema?environment=${environment}${onSource(dataSource)}`),
+  translateQuery: (id: string, environment: EnvironmentSlug, query: QueryModel, dataSource?: string) =>
+    request<Translation>('POST', `/projects/${id}/query/translate?environment=${environment}${onSource(dataSource)}`, query),
+  runQuery: (id: string, environment: EnvironmentSlug, query: QueryModel, dataSource?: string) =>
+    request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run?environment=${environment}${onSource(dataSource)}`, query),
+  rawQuery: (id: string, environment: EnvironmentSlug, text: string, allowWrites: boolean, dataSource?: string) =>
+    request<QueryResult>('POST', `/projects/${id}/query/raw`, { text, allowWrites, environment, dataSource: dataSource ?? null }),
 
   appBuilder: (id: string) => request<AppBuilderSettings>('GET', `/projects/${id}/app-builder`),
+  /** The API Builder: every model, with what service and user keys may do with it. */
+  apiBuilder: (id: string) => request<ApiBuilderState>('GET', `/projects/${id}/api-builder`),
+  /** Saves these models' API settings; the others keep theirs. */
+  saveApiEndpoints: (id: string, endpoints: ApiEndpointSetting[]) => request<ApiBuilderState>('PUT', `/projects/${id}/api-builder/endpoints`, { endpoints }),
+  /** Publishes the API documentation, or stops publishing it (Builders): a commit to `.gears/api.json`. */
+  setApiDocumentation: (id: string, enabled: boolean) => request<ApiBuilderState>('PUT', `/projects/${id}/api-builder/documentation`, { enabled }),
+  /** An environment's API documentation, published or not (members). */
+  apiDocs: (id: string, environment: string) => request<ApiDocs>('GET', `/projects/${id}/environments/${environment}/api-docs`),
+  /** The project's Converters, in order. */
+  converters: (id: string) => request<ConvertersState>('GET', `/projects/${id}/converters`),
+  /** Saves the Converters, in order (those left out are removed); 400 `invalid_converters` with `issues` when some have problems. */
+  saveConverters: (id: string, converters: ConverterDefinition[]) => request<ConvertersState>('PUT', `/projects/${id}/converters`, { converters }),
+  /** What a Converter can be set up with: cultures, number styles and date styles. */
+  converterOptions: () => request<ConverterOptions>('GET', '/converters/options'),
+  /** Runs a Converter as it's being edited on sample values; nothing is saved. 400 `invalid_converters` when its settings have problems. */
+  testConverter: (id: string, converter: ConverterDefinition, values: string[]) =>
+    request<ConverterTestResult[]>('POST', `/projects/${id}/converters/test`, { converter, values }),
+  /** An environment's Api Keys the caller may see. */
+  apiKeys: (id: string, kind: EnvironmentSlug) => request<ApiKey[]>('GET', `/projects/${id}/environments/${kind}/api-keys`),
+  /** Makes a key; `key` is shown this once. */
+  createApiKey: (id: string, kind: EnvironmentSlug, keyKind: ApiKeyKind, name: string) =>
+    request<{ record: ApiKey; key: string }>('POST', `/projects/${id}/environments/${kind}/api-keys`, { kind: keyKind, name }),
+  revokeApiKey: (id: string, kind: EnvironmentSlug, keyId: string) => request<void>('DELETE', `/projects/${id}/environments/${kind}/api-keys/${keyId}`),
   setApplication: (id: string, hasApplication: boolean) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/application`, { hasApplication }),
   setScripts: (id: string, on: boolean, seconds: number) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/scripts`, { on, seconds }),
   setMakeForms: (id: string, on: boolean) => request<AppBuilderSettings>('PUT', `/projects/${id}/app-builder/make-forms`, { on }),

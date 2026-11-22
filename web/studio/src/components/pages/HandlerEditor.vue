@@ -12,7 +12,8 @@ import { hasExpression } from './expressions'
 import HandlerList from './HandlerList.vue'
 import PropertyField from './PropertyField.vue'
 // The code editor's own entry; Monaco loads the first time an editor is shown.
-import { TCodeEditor } from '@ternarytech-io/gears-ui/code-editor'
+import CodeField from './CodeField.vue'
+import { scriptCompletionsFor } from './scriptReference'
 import type { CodeCompletion } from '@ternarytech-io/gears-ui'
 
 const props = defineProps<{
@@ -152,22 +153,11 @@ const urlProblem = computed(() => {
 
 // ---- Show notification ----
 // ---- Run script: its code (with hints for gears and the page's names), and the variable its result goes in. ----
-const scriptApi = [
-  { label: 'gears.get', insertText: "gears.get('')", detail: 'A value, as an expression reads it: await gears.get(\'ordersTable.selectedRow\')' },
-  { label: 'gears.call', insertText: "gears.call('', '', {})", detail: 'Calls a component\'s method: await gears.call(\'ordersTable\', \'refresh\')' },
-  { label: 'gears.set', insertText: "gears.set('', )", detail: 'Sets a variable: await gears.set(\'total\', 42)' },
-  { label: 'gears.refresh', insertText: "gears.refresh('')", detail: 'Loads a data item again; true when it did' },
-  { label: 'gears.read', insertText: "gears.read('')", detail: 'A data item\'s rows (at most 1,000): await gears.read(\'orders\', { take: 100 })' },
-  { label: 'gears.notify', insertText: "gears.notify('')", detail: 'Shows a notification: gears.notify(title, message, \'success\')' },
-  { label: 'gears.goTo', insertText: "gears.goTo('')", detail: 'Goes to a page of the app: gears.goTo(\'Ticket\', { ticket: 42 })' },
-  { label: 'console.log', insertText: 'console.log()', detail: 'To the browser\'s console' }
-]
 const scriptCompletions = computed<CodeCompletion[]>(() => [
-  ...scriptApi.map(a => ({ ...a, kind: 'function' as const })),
+  ...scriptCompletionsFor('handler'),
   ...[...builder.all()].map(l => ({ label: l.component.name, kind: 'field' as const, detail: builder.types.get(l.component.type)?.label ?? l.component.type })),
   ...(props.items ?? []).map(i => ({ label: i.name, kind: 'table' as const, detail: 'Data item' })),
   ...(builder.page.value.variables ?? []).map(v => ({ label: v.name, kind: 'value' as const, detail: v.input ? 'Input' : 'Variable' })),
-  { label: 'item', kind: 'value', detail: 'In a List or Grid view: the row' }, { label: 'index', kind: 'value', detail: 'In a List or Grid view: the row\'s place' }
 ])
 const resultItems = computed(() => (builder.page.value.variables ?? []).filter(v => !v.input).map(v => ({ label: v.name, value: v.name })))
 
@@ -324,8 +314,9 @@ const isConfirm = computed(() => h.value.action === 'confirm')
     <template v-if="h.action === 'runScript'">
       <TFormField label="Script" required class="mb-0"
         description="JavaScript, run in a sandbox (the body of an async function): await gears.get, call, set, refresh, read, notify and goTo; return a value for Then.">
-        <TCodeEditor :model-value="text(params.script)" language="javascript" :completions="scriptCompletions" :line-numbers="false" label="Script"
-          :read-only="disabled" class="script-editor" @update:model-value="(v: string) => setParam('script', v, true)" />
+        <CodeField :model-value="text(params.script)" language="javascript" :completions="scriptCompletions" label="Script"
+          :title="`${component?.name ?? 'The page'}: ${h.event || 'handler'} script`" height="14rem" reference="scripts"
+          :read-only="disabled" @update:model-value="(v: string) => setParam('script', v, true)" />
       </TFormField>
       <TFormField label="Result in" class="mb-0" description="A variable its return value goes in, before Then runs.">
         <TSelect :model-value="text(params.result) || null" :items="resultItems" size="sm" placeholder="None" :disabled="disabled"
@@ -390,7 +381,6 @@ const isConfirm = computed(() => h.value.action === 'confirm')
 </template>
 
 <style scoped>
-.script-editor { height: 14rem; }
 .handler-editor { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem; border-top: 1px solid var(--tblr-border-color); background: var(--tblr-bg-surface-secondary); }
 .handler-after { display: flex; flex-direction: column; gap: 0.375rem; padding-left: 0.5rem; border-left: 2px solid var(--tblr-border-color); }
 .handler-after-title { font-size: 0.75rem; font-weight: 600; }

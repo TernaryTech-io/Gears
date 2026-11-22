@@ -20,6 +20,12 @@ public sealed record EnvironmentInfo(EnvironmentSlug Slug, string Name, string? 
     bool Configured, bool IsDefault, string? ConnectionString, string? AppliedCommit, DateTime? AppliedAt,
     int ResultLimit = EnvironmentService.DefaultResultLimit);
 
+/// <summary>Who released a commit to an environment, and what did (<c>Promote to Staging</c>), for its release.</summary>
+public sealed record ReleaseNote(GearsUser By, string What);
+
+/// <summary>An environment's release: its number, commit, what released it, who and when.</summary>
+public sealed record ReleaseInfo(int Number, string Commit, string What, string By, DateTime At);
+
 /// <summary>
 /// A project's environments (up to <see cref="MaxEnvironments"/>), in promote order: Development
 /// first, then each one promoted from the one before it. Their databases' connection strings
@@ -33,6 +39,12 @@ public sealed class EnvironmentService(
 {
     /// <summary>How many environments a project can have.</summary>
     public const int MaxEnvironments = 5;
+
+    /// <summary>
+    /// Names an environment can't have, since its address would be one of Gears' own:
+    /// <c>/docs/…</c> (API documentation), <c>/apps/…</c> (apps) and <c>/api/…</c> (Gears' API).
+    /// </summary>
+    public static readonly IReadOnlySet<string> ReservedNames = new HashSet<string>(["docs", "apps", "api"], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The result limit until an Owner changes it.</summary>
     public const int DefaultResultLimit = 2000;
@@ -87,6 +99,8 @@ public sealed class EnvironmentService(
         name = name.Trim();
         if (name.Length is 0 or > 40)
             throw new GearsException(GearsError.Validation, "Name the environment, in at most 40 characters.");
+        if (ReservedNames.Contains(EnvironmentSlug.FromName(name)))
+            throw new GearsException(GearsError.Validation, $"An environment can't be named {name}: its address would be one of Gears' own (/docs, /apps, /api).");
         lock (_gate)
         {
             var records = Records(project);
@@ -167,15 +181,35 @@ public sealed class EnvironmentService(
     /// </summary>
     public event Action<GearsProject, EnvironmentSlug>? Applied;
 
-    /// <summary>Records that <paramref name="commit"/> was applied.</summary>
-    public void MarkApplied(GearsProject project, EnvironmentSlug slug, string commit)
+    /// <summary>
+    /// Records that <paramref name="commit"/> was applied: with <paramref name="release"/>, as the
+    /// environment's next release (its database was brought to it), otherwise as a change that
+    /// needed none (a page saved on Development).
+    /// </summary>
+    public void MarkApplied(GearsProject project, EnvironmentSlug slug, string commit, ReleaseNote? release = null)
     {
         var record = Get(project, slug);
         record.AppliedCommit = commit;
         record.AppliedAt = DateTime.UtcNow;
         db.Update(record);
+        if (release is not null)
+        {
+            var last = ReleaseRecords(project, slug).Select(r => r.Number).DefaultIfEmpty(0).Max();
+            db.Insert(new GearsRelease
+            {
+                ProjectId = project.Id, Environment = slug.Value, Number = last + 1, Commit = commit, What = release.What,
+                UserId = release.By.Id, UserName = release.By.Name, At = record.AppliedAt.Value
+            });
+        }
         Applied?.Invoke(project, slug);
     }
+
+    /// <summary>An environment's releases, newest first: its version is the first.</summary>
+    public IReadOnlyList<ReleaseInfo> Releases(GearsProject project, EnvironmentSlug slug)
+        => [.. ReleaseRecords(project, slug).OrderByDescending(r => r.Number).Select(r => new ReleaseInfo(r.Number, r.Commit, r.What, r.UserName, r.At))];
+
+    private List<GearsRelease> ReleaseRecords(GearsProject project, EnvironmentSlug slug)
+        => [.. db.Find<GearsRelease>(q => q.ToList()).Where(r => r.ProjectId == project.Id && r.Environment == slug.Value)];
 
     /// <summary>Removes a deleted project's environments, and their vault keys.</summary>
     public void DeleteAll(GearsProject project)
@@ -189,6 +223,9 @@ public sealed class EnvironmentService(
         var settings = db.Find<GearsEnvironmentSettings>(q => q.ToList()).Where(s => s.ProjectId == project.Id).ToList();
         if (settings.Count > 0)
             db.Delete<GearsEnvironmentSettings>(settings);
+        var releases = db.Find<GearsRelease>(q => q.ToList()).Where(r => r.ProjectId == project.Id).ToList();
+        if (releases.Count > 0)
+            db.Delete<GearsRelease>(releases);
         var vaultKeys = db.Find<Vault.GearsVaultKey>(q => q.ToList()).Where(k => k.ProjectId == project.Id).ToList();
         if (vaultKeys.Count > 0)
             db.Delete<Vault.GearsVaultKey>(vaultKeys);

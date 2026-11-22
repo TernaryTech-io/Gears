@@ -48,7 +48,9 @@ public class RelationShapesTests
             [
                 Relation("Author", "HasOne", "Customer"),
                 Relation("Mentions", "HasMany", "Course")
-            ]));
+            ]),
+            // A model named like a framework type: the app's Gears files import only ModelLibrary, so it builds.
+            Model("Task", [Text("Title")], [Relation("Owner", "HasOne", "Customer")]));
 
         var preview = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/model/preview", document, Json));
         Assert.Equal(0, preview.GetProperty("issues").GetArrayLength());
@@ -58,7 +60,7 @@ public class RelationShapesTests
         var relations = model.GetProperty("document").GetProperty("models").EnumerateArray()
             .SelectMany(m => m.GetProperty("relations").EnumerateArray().Select(r => $"{m.GetProperty("name").GetString()}.{r.GetProperty("name").GetString()}"))
             .Order().ToList();
-        Assert.Equal(["Course.Students", "Customer.Orders", "Note.Author", "Note.Mentions", "Order.Customer", "Order.Lines", "OrderLine.Order", "Student.Courses"], relations);
+        Assert.Equal(["Course.Students", "Customer.Orders", "Note.Author", "Note.Mentions", "Order.Customer", "Order.Lines", "OrderLine.Order", "Student.Courses", "Task.Owner"], relations);
     }
 
     [Fact]

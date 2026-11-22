@@ -1,19 +1,28 @@
 using System.Net;
 using Ternary.Data;
+using Ternary.Data.Query;
+using Ternary.Gears.ApiBuilder;
 using Ternary.Gears.Hosting;
 using Ternary.Gears.Projects;
 using Ternary.Gears.Records;
 using Ternary.Gears.Server.Auth;
+using Ternary.Gears.Users;
 using Yarp.ReverseProxy.Forwarder;
 
 namespace Ternary.Gears.Server.Endpoints;
 
-/// <summary>An environment's app, with where to reach it.</summary>
-public sealed record AppDto(EnvironmentSlug Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message, bool Wanted, string Address)
+/// <summary>An environment's app, with where to reach it: <c>/apps/{environment}/{stub}/</c>.</summary>
+public sealed record AppDto(EnvironmentSlug Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message, bool Wanted, string Address, string Stub)
 {
-    public static AppDto From(string projectId, AppInfo info, bool wanted)
-        => new(info.Kind, info.Status, info.Commit, info.Started, info.Message, wanted, $"/apps/{projectId}/{info.Kind.ToString().ToLowerInvariant()}/");
+    public static AppDto From(string stub, AppInfo info, bool wanted)
+        => new(info.Kind, info.Status, info.Commit, info.Started, info.Message, wanted, $"/apps/{info.Kind.ToString().ToLowerInvariant()}/{stub}/", stub);
 }
+
+/// <summary>The app's name in its address, whether it's the default, and the default.</summary>
+public sealed record AppStubDto(string Stub, bool IsDefault, string Default);
+
+/// <summary>A new name for the app's address; empty for the default.</summary>
+public sealed record AppStubRequest(string? Stub);
 
 /// <summary>An app's output after a line.</summary>
 public sealed record AppLogDto(IReadOnlyList<AppLogLine> Lines);
@@ -32,7 +41,7 @@ internal static class HostingEndpoints
         {
             var project = Access(projects, context, id, ProjectRole.Viewer).Project;
             var environment = Kind(kind);
-            return Results.Ok(AppDto.From(id, hosts.Info(project, environment), hosts.IsWanted(project, environment)));
+            return Results.Ok(AppDto.From(projects.AppStub(project), hosts.Info(project, environment), hosts.IsWanted(project, environment)));
         });
 
         app.MapPost("/start", async (string id, string kind, ProjectService projects, AppHostManager hosts, HttpContext context) =>
@@ -47,7 +56,22 @@ internal static class HostingEndpoints
             var project = Access(projects, context, id, ProjectRole.Builder).Project;
             var environment = Kind(kind);
             await hosts.StopAsync(project, environment);
-            return Results.Ok(AppDto.From(id, hosts.Info(project, environment), false));
+            return Results.Ok(AppDto.From(projects.AppStub(project), hosts.Info(project, environment), false));
+        });
+
+        // The app's name in its address (/apps/{environment}/{stub}/): anyone on the project reads it, Owners set it.
+        var stub = api.MapGroup("/projects/{id}/app-stub").RequireAuthorization();
+        stub.MapGet("", (string id, ProjectService projects, HttpContext context) =>
+        {
+            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
+            return Results.Ok(new AppStubDto(projects.AppStub(project), projects.HasDefaultStub(project), ProjectService.DefaultStub(project)));
+        });
+        stub.MapPut("", (string id, AppStubRequest request, ProjectService projects, HttpContext context) =>
+        {
+            var key = Key.TryParse(id, out var parsed) ? parsed : throw new GearsException(GearsError.NotFound, "No such project.");
+            projects.SetAppStub(context.CurrentUser(), key, request.Stub);
+            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
+            return Results.Ok(new AppStubDto(projects.AppStub(project), projects.HasDefaultStub(project), ProjectService.DefaultStub(project)));
         });
 
         app.MapGet("/logs", (string id, string kind, long? after, ProjectService projects, AppHostManager hosts, HttpContext context) =>
@@ -66,9 +90,12 @@ internal static class HostingEndpoints
 }
 
 /// <summary>
-/// <c>/apps/{project}/{environment}/…</c>: forwards to the environment's app (D5), as the
-/// signed-in user (cookie or access token). Reading (GET, HEAD, OPTIONS, and finding records with
-/// <c>POST api/{category}/{model}/query</c>) needs Viewer; anything else Editor. The app's builder routes (<c>api/{category}/builder</c>: create and drop the
+/// <c>/apps/{environment}/{stub}/…</c>: forwards to the environment's app (D5), as the Studio's
+/// signed-in user (the app's own pages) or an Api Key for the environment (a service, or a user);
+/// CLI tokens are refused. Reading (GET, HEAD, OPTIONS, and finding records with
+/// <c>POST api/{category}/{model}/query</c>) needs Viewer; anything else Editor. Api Keys reach only
+/// the app's API, and only the models and operations the API Builder offers (<see cref="ApiAccess"/>).
+/// The app's builder routes (<c>api/{category}/builder</c>: create and drop the
 /// database, tables and migrations) aren't forwarded: Gears manages the database.
 /// </summary>
 internal static class AppProxy
@@ -86,30 +113,181 @@ internal static class AppProxy
 
     public static WebApplication MapAppProxy(this WebApplication app)
     {
-        app.Map("/apps/{id}/{kind}/{**path}", async (string id, string kind, string? path, HttpContext context,
-            ProjectService projects, AppHostManager hosts, IHttpForwarder forwarder) =>
+        // Authenticated here rather than by the endpoint: an Api Key reaches only this route, so it
+        // isn't one of Gears' sign-in schemes (it can't call the rest of Gears' API).
+        // The address is /apps/{environment}/{stub}/…. One from before stubs, /apps/{project id}/{environment}/…,
+        // keeps working: a browser is sent to the new one (308: the method and body are kept); a caller
+        // signing in with a header (an Api Key) is answered there, since clients drop the header on a redirect.
+        app.Map("/apps/{first}/{second}/{**path}", async (string first, string second, string? path, HttpContext context,
+            ProjectService projects, AppHostManager hosts, ApiKeyService keys, UserService users, ApiAccess access, IHttpForwarder forwarder) =>
         {
-            var user = context.CurrentUser();
-            var segments = (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
-            var read = Reads.Contains(context.Request.Method, StringComparer.OrdinalIgnoreCase) || IsQuery(context.Request.Method, segments);
-            var access = projects.Get(user, Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."),
-                read ? ProjectRole.Viewer : ProjectRole.Editor);
-            var environment = HostingEndpoints.Kind(kind);
+            Key projectId;
+            EnvironmentSlug environment;
+            if (System.Text.RegularExpressions.Regex.IsMatch(first, "^[0-9a-fA-F]{24}$") && Key.TryParse(first, out var oldId))
+            {
+                var moved = projects.Find(oldId);
+                environment = HostingEndpoints.Kind(second);
+                if (!context.Request.Headers.ContainsKey("Authorization"))
+                {
+                    context.Response.Redirect($"/apps/{environment.Value}/{projects.AppStub(moved)}/{path}{context.Request.QueryString}", permanent: true, preserveMethod: true);
+                    return;
+                }
+                projectId = moved.Id;
+            }
+            else
+            {
+                environment = HostingEndpoints.Kind(first);
+                projectId = (projects.FindByStub(second) ?? throw new GearsException(GearsError.NotFound, $"No app is named {second}.")).Id;
+            }
+            await ForwardAsync(context, projectId, environment, (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries),
+                projects, hosts, keys, users, access, forwarder);
+        }).AllowAnonymous();
 
-            if (segments.Length >= 3 && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase) && segments[2].Equals("builder", StringComparison.OrdinalIgnoreCase))
-                throw new GearsException(GearsError.Forbidden, "Gears manages the database, so the app's builder routes aren't available.");
-
-            var target = hosts.Target(access.Project, environment)
-                ?? throw new GearsException(GearsError.Unavailable, $"The {environment} app isn't running. A Builder can start it on the Environments page.");
-
-            context.Request.Path = "/" + string.Join('/', segments);
-            context.Request.PathBase = default;
-            var error = await forwarder.SendAsync(context, target.Address.ToString(), Client, ForwarderRequestConfig.Empty,
-                new Transformer(target, user, access.Role));
-            if (error != ForwarderError.None && !context.Response.HasStarted)
-                throw new GearsException(GearsError.Unavailable, $"The {environment} app didn't answer.");
-        }).RequireAuthorization();
+        // The short address for Api Keys: /{environment}/api/{interface}/{model}. The key belongs to
+        // one project (and one environment), so it names the app; the interface names the data
+        // source in it: the project's own (named after the project), a category's, or an External
+        // Data Source's. Only Api Keys: the Studio's sign-in reaches the apps by their /apps/ address.
+        // (Gears' own /api/… and /apps/… are matched first: a fixed first segment wins.)
+        app.Map("/{environment:regex(^[a-z][a-z0-9-]{{0,39}}$)}/api/{**path}", async (string environment, string? path, HttpContext context,
+            ProjectService projects, AppHostManager hosts, ApiKeyService keys, UserService users, ApiAccess access, IHttpForwarder forwarder) =>
+        {
+            var header = context.Request.Headers.Authorization.ToString();
+            if (!header.StartsWith("Bearer " + ApiKeyService.Prefix, StringComparison.Ordinal))
+                throw new GearsException(GearsError.Unauthorized,
+                    $"Send an Api Key as Authorization: Bearer {ApiKeyService.Prefix}…. A Builder makes them in the API Builder, under Api Keys.");
+            var key = keys.Validate(header["Bearer ".Length..].Trim())
+                ?? throw new GearsException(GearsError.Unauthorized, "The Api Key is invalid or was revoked.");
+            await ForwardAsync(context, key.ProjectId, HostingEndpoints.Kind(environment), ["api", .. (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries)],
+                projects, hosts, keys, users, access, forwarder);
+        }).AllowAnonymous();
         return app;
+    }
+
+    /// <summary>
+    /// Sends a call on to the environment's app, by whoever's calling (<see cref="Caller"/>): its
+    /// path's <paramref name="segments"/> from <c>api</c> on (or the app's own pages'). Keys reach
+    /// only the API, and only what the API Builder offers; an External Data Source's models are
+    /// answered here.
+    /// </summary>
+    private static async Task ForwardAsync(HttpContext context, Key projectId, EnvironmentSlug environment, string[] segments,
+        ProjectService projects, AppHostManager hosts, ApiKeyService keys, UserService users, ApiAccess access, IHttpForwarder forwarder)
+    {
+        var read = Reads.Contains(context.Request.Method, StringComparer.OrdinalIgnoreCase) || IsQuery(context.Request.Method, segments);
+        var caller = Caller(context, projectId, environment, read, projects, keys, users);
+
+        if (segments.Length >= 3 && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase) && segments[2].Equals("builder", StringComparison.OrdinalIgnoreCase))
+            throw new GearsException(GearsError.Forbidden, "Gears manages the database, so the app's builder routes aren't available.");
+
+        // Keys reach only the API, and only what the API Builder offers; the app's own pages reach everything.
+        // A file's models aren't in the app: Gears answers them, read only (and a database's, on a commit before their code).
+        var call = ApiCall.Of(context.Request.Method, segments);
+        if (caller.ByKey && call is null)
+            throw new GearsException(GearsError.NotFound, "Api Keys reach the app's API: /{environment}/api/{interface}/{model}.");
+        if (call is not null && await access.CheckAsync(caller.Project, environment, segments[1], call, caller.ByKey, context.RequestAborted) is { } external)
+        {
+            await ExternalAsync(context, access, caller.Project, environment, external, segments);
+            return;
+        }
+
+        var target = hosts.Target(caller.Project, environment)
+            ?? throw new GearsException(GearsError.Unavailable, $"The {environment} app isn't running. A Builder can start it on the Environments page.");
+
+        context.Request.Path = "/" + string.Join('/', segments);
+        context.Request.PathBase = default;
+        var error = await forwarder.SendAsync(context, target.Address.ToString(), Client, ForwarderRequestConfig.Empty,
+            new Transformer(target, caller.Who, caller.Role));
+        if (error != ForwarderError.None && !context.Response.HasStarted)
+            throw new GearsException(GearsError.Unavailable, $"The {environment} app didn't answer.");
+    }
+
+    /// <summary>Who's calling the app: the project, who the app is told it is, their role (or <c>Service</c>), and whether by an Api Key.</summary>
+    private sealed record AppCaller(GearsProject Project, string Who, string Role, bool ByKey = false);
+
+    /// <summary>
+    /// The caller, by tier (Gears-Plan.md, "API Builder"):
+    /// <list type="bullet">
+    /// <item>an Api Key (<c>Bearer gak_…</c>) for this project and environment: a service key acts as
+    /// the service; a user key as its maker, within their current role;</item>
+    /// <item>a CLI token (<c>Bearer gears_…</c>) is refused: it signs in to Gears, not to apps;</item>
+    /// <item>otherwise the Studio's sign-in: the app's own pages, within the user's role.</item>
+    /// </list>
+    /// Reading needs Viewer and anything else Editor; a service key may do both.
+    /// </summary>
+    private static AppCaller Caller(HttpContext context, Key projectId, EnvironmentSlug environment, bool read,
+        ProjectService projects, ApiKeyService keys, UserService users)
+    {
+        var minimum = read ? ProjectRole.Viewer : ProjectRole.Editor;
+        var header = context.Request.Headers.Authorization.ToString();
+        if (header.StartsWith("Bearer " + ApiKeyService.Prefix, StringComparison.Ordinal))
+        {
+            var key = keys.Validate(header["Bearer ".Length..].Trim())
+                ?? throw new GearsException(GearsError.Unauthorized, "The Api Key is invalid or was revoked.");
+            if (key.ProjectId != projectId)
+                throw new GearsException(GearsError.NotFound, "No such project.");
+            if (key.Environment != environment.Value)
+                throw new GearsException(GearsError.Forbidden, $"This key is for the {key.Environment} environment's app.");
+            if (key.Kind == ApiKeyKind.Service)
+                return new AppCaller(projects.Find(projectId), $"service:{key.Id}", "Service", true);
+            GearsUser maker;
+            try
+            {
+                maker = users.Get(key.CreatedBy);
+            }
+            catch (GearsException)
+            {
+                throw new GearsException(GearsError.Unauthorized, "The Api Key's user no longer exists.");
+            }
+            if (maker.Disabled)
+                throw new GearsException(GearsError.Unauthorized, "The Api Key's user is disabled.");
+            var access = projects.Get(maker, projectId, minimum);
+            return new AppCaller(access.Project, maker.Id.ToString(), access.Role.ToString(), true);
+        }
+        if (header.StartsWith("Bearer " + AccessTokenService.TokenPrefix, StringComparison.Ordinal))
+            throw new GearsException(GearsError.Forbidden, "CLI access tokens don't reach apps. Make an Api Key for this environment (Api Builder, Api Keys).");
+        var user = context.CurrentUser();
+        var signedIn = projects.Get(user, projectId, minimum);
+        return new AppCaller(signedIn.Project, user.Id.ToString(), signedIn.Role.ToString());
+    }
+
+    /// <summary>A query on an external model, as the app's <c>POST …/query</c> takes it.</summary>
+    private sealed record ExternalQuery(FilterGroup? Filter, List<QuerySort>? Sort, int Skip = 0, int Take = 100);
+
+    /// <summary>
+    /// Answers a read of an External Data Source's model, a file's from the environment's load of it
+    /// and a database's live: <c>GET {model}</c> (<c>?skip=&amp;take=</c>) lists rows, and
+    /// <c>POST {model}/query</c> filters and sorts them (<c>{ items, total }</c>), like the app's API.
+    /// There's no fetch by key: a file's rows have none, and a database's come with its generated code.
+    /// </summary>
+    private static async Task ExternalAsync(HttpContext context, ApiAccess access, GearsProject project, EnvironmentSlug environment, ApiEndpoint model, string[] segments)
+    {
+        var json = context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
+        var token = context.RequestAborted;
+        context.Response.Headers.XContentTypeOptions = "nosniff";
+        if (segments.Length == 3 && !HttpMethods.IsPost(context.Request.Method))
+        {
+            if (context.Request.Query.ContainsKey("id"))
+                throw new GearsException(GearsError.Validation, $"{model.Model}'s rows aren't fetched by key here. Find them with POST …/{segments[2]}/query.");
+            var skip = int.TryParse(context.Request.Query["skip"], out var s) ? s : 0;
+            var take = int.TryParse(context.Request.Query["take"], out var t) ? t : 100;
+            var page = await access.QueryExternalAsync(project, environment, model, null, null, skip, take, token);
+            await context.Response.WriteAsJsonAsync(page.Items, json, token);
+            return;
+        }
+        if (segments.Length == 4 && HttpMethods.IsPost(context.Request.Method))
+        {
+            ExternalQuery query;
+            try
+            {
+                query = await context.Request.ReadFromJsonAsync<ExternalQuery>(json, token) ?? new ExternalQuery(null, null);
+            }
+            catch (System.Text.Json.JsonException e)
+            {
+                throw new GearsException(GearsError.Validation, $"The query isn't valid: {e.Message}", e);
+            }
+            await context.Response.WriteAsJsonAsync(await access.QueryExternalAsync(project, environment, model, query.Filter, query.Sort, query.Skip, query.Take, token), json, token);
+            return;
+        }
+        throw new GearsException(GearsError.NotFound, $"{model.Model}'s rows aren't fetched by key here. Find them with POST …/{segments[2]}/query.");
     }
 
     /// <summary>Ternary.Data.Api's query route, which only reads: <c>POST api/{category}/{model}/query</c>.</summary>
@@ -121,7 +299,7 @@ internal static class AppProxy
     /// Swaps the caller's credentials for the app's host key and who's asking; keeps the app from
     /// setting cookies or serving active content on the Studio's origin.
     /// </summary>
-    private sealed class Transformer(AppTarget target, GearsUser user, ProjectRole role) : HttpTransformer
+    private sealed class Transformer(AppTarget target, string who, string role) : HttpTransformer
     {
         private static readonly string[] Removed = ["Cookie", "Authorization", AppHostManager.KeyHeader, "X-Gears-User", "X-Gears-Role"];
 
@@ -131,8 +309,8 @@ internal static class AppProxy
             foreach (var header in Removed)
                 proxyRequest.Headers.Remove(header);
             proxyRequest.Headers.TryAddWithoutValidation(AppHostManager.KeyHeader, target.Key);
-            proxyRequest.Headers.TryAddWithoutValidation("X-Gears-User", user.Id.ToString());
-            proxyRequest.Headers.TryAddWithoutValidation("X-Gears-Role", role.ToString());
+            proxyRequest.Headers.TryAddWithoutValidation("X-Gears-User", who);
+            proxyRequest.Headers.TryAddWithoutValidation("X-Gears-Role", role);
         }
 
         public override async ValueTask<bool> TransformResponseAsync(HttpContext httpContext, HttpResponseMessage? proxyResponse, CancellationToken cancellationToken)

@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <RootNamespace>Ternary.Gears</RootNamespace>
-    <Description>The Gears domain: the Gears database records and data sources for every supported provider, licensing, setup, users, projects and members. No ASP.NET or CLI dependencies.</Description>
+    <Description>The Gears domain: the Gears database records and data sources for every supported provider, licensing, setup, users, projects and members; and the automation engine (pipelines, their standard nodes, expressions, Converters), which a project's background Worker references as a package. No ASP.NET or CLI dependencies.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -10,11 +10,14 @@
     <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="Microsoft.Extensions.Identity.Core" />
     <PackageReference Include="Microsoft.Extensions.Options" />
+    <PackageReference Include="Microsoft.OpenApi" />
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
     <!-- Microsoft.Data.SqlClient (MsSql) brings these at 7.x; mixed IdentityModel versions fail at runtime. -->
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
     <PackageReference Include="YamlDotNet" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
 
   <ItemGroup>
@@ -40,6 +43,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Ternary.Gears.Core.Tests" />
     <InternalsVisibleTo Include="Ternary.Gears.Server.Tests" />
+    <InternalsVisibleTo Include="Ternary.Gears.Pipelines.Tests" />
   </ItemGroup>
 
 </Project>

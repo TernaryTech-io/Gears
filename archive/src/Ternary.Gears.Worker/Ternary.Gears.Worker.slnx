@@ -1,5 +1,0 @@
-<Solution>
-  <Project Path="../../Ternary.DataConversions/src/Ternary.DataConversions.csproj" />
-  <Project Path="../../Ternary.Extensions.Logging/Ternary.Extensions.Logging.csproj" />
-  <Project Path="Ternary.Gears.csproj" />
-</Solution>

@@ -1,12 +1,14 @@
 // What the model builder offers a property as: a kind (Text, Number, …, Has many), and for each
 // kind the choices under it. Kinds are a view of the model document: Number is Int, Long, Double or
-// Decimal; Long Text is unlimited text with a format; Array is a list of values; Has one and Has
-// many are relations; Dataset is a relation to a dataset (one value, or several).
+// Decimal; Long Text is unlimited text with a format; Array is a list of values; File is one File
+// Storage file and Files a list of them (an array of File values); Has one and Has many are
+// relations; Dataset is a relation to a dataset (one value, or several). Embeds one and Embeds a
+// list are a document database's embedded models, read from its documents (not made here).
 import type { AdvancedSelectItem, SelectItem } from '@ternarytech-io/gears-ui'
 import type { PropertyModel, PropertyType, TextFormat } from './api'
 
-export type ValueKind = 'Text' | 'Number' | 'Date' | 'Boolean' | 'Identifier' | 'Array' | 'LongText' | 'File'
-export type PropertyKind = ValueKind | 'HasOne' | 'HasMany' | 'Dataset'
+export type ValueKind = 'Text' | 'Number' | 'Date' | 'Boolean' | 'Identifier' | 'Array' | 'LongText' | 'File' | 'Files'
+export type PropertyKind = ValueKind | 'HasOne' | 'HasMany' | 'Dataset' | 'EmbedsOne' | 'EmbedsMany'
 
 export const kindItems: AdvancedSelectItem<PropertyKind>[] = [
   { label: 'Text', value: 'Text', icon: 'letter-case', group: 'Values' },
@@ -17,9 +19,12 @@ export const kindItems: AdvancedSelectItem<PropertyKind>[] = [
   { label: 'Array', value: 'Array', icon: 'brackets', group: 'Values' },
   { label: 'Long Text', value: 'LongText', icon: 'code', group: 'Values' },
   { label: 'File', value: 'File', icon: 'file-upload', group: 'Values', description: 'Kept in File Storage' },
+  { label: 'Files', value: 'Files', icon: 'files', group: 'Values', description: 'Several, kept in File Storage' },
   { label: 'Has one', value: 'HasOne', icon: 'link', group: 'Relations' },
   { label: 'Has many', value: 'HasMany', icon: 'list-tree', group: 'Relations' },
-  { label: 'Dataset', value: 'Dataset', icon: 'list-details', group: 'Relations', description: 'Picks from a dataset' }
+  { label: 'Dataset', value: 'Dataset', icon: 'list-details', group: 'Relations', description: 'Picks from a dataset' },
+  { label: 'Embeds one', value: 'EmbedsOne', icon: 'box-model-2', group: 'Embedded', description: 'Saved inside the document' },
+  { label: 'Embeds a list', value: 'EmbedsMany', icon: 'stack-2', group: 'Embedded', description: 'Saved inside the document' }
 ]
 
 export const numberTypes: { label: string; value: PropertyType }[] = [
@@ -59,8 +64,8 @@ export const isNumber = (type: PropertyType) => numbers.includes(type)
 export const isDate = (type: PropertyType) => dates.includes(type)
 
 export function kindOf(p: PropertyModel): ValueKind {
+  if (p.file) return p.array ? 'Files' : 'File'
   if (p.array) return 'Array'
-  if (p.file) return 'File'
   if (p.type === 'String') return p.textFormat ? 'LongText' : 'Text'
   if (isNumber(p.type)) return 'Number'
   if (isDate(p.type)) return 'Date'
@@ -87,9 +92,10 @@ export function applyKind(p: PropertyModel, kind: ValueKind) {
     case 'Boolean': p.type = 'Bool'; break
     case 'Identifier': p.type = 'Guid'; break
     case 'File': p.type = 'String'; p.file = true; break
-    case 'Array':
+    case 'Array': case 'Files':
       // A list starts empty and is never missing; it has no default and isn't indexed.
       p.array = true
+      p.file = kind === 'Files'
       p.type = 'String'
       p.nullable = false
       p.required = false

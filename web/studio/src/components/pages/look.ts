@@ -52,6 +52,9 @@ export function containerLook(prop: PropReader) {
 }
 
 const flex: Record<string, string> = { start: 'flex-start', center: 'center', end: 'flex-end', 'space-between': 'space-between' }
+/** The Gap choices (Small, Medium, Large) as the density's steps; a size typed in stays as it is. */
+const gaps: Record<string, string> = { '8px': 'var(--t-space-2)', '16px': 'var(--t-space-4)', '24px': 'var(--t-space-6)' }
+export const gapOf = (value: unknown) => (typeof value === 'string' ? gaps[value] ?? value : gaps['8px']!)
 /** A container's stack: its direction, how its components are spread along it and lined up across it, the gap, and wrapping. */
 export function stackLook(prop: PropReader) {
   const row = prop('direction') === 'row'
@@ -61,7 +64,7 @@ export function stackLook(prop: PropReader) {
       flexDirection: row ? 'row' : 'column',
       justifyContent: flex[String(prop('distribute') ?? 'start')] ?? 'flex-start',
       alignItems: flex[String(prop('align') ?? 'start')] ?? 'flex-start',
-      gap: typeof prop('gap') === 'string' ? String(prop('gap')) : '8px',
+      gap: gapOf(prop('gap')),
       flexWrap: prop('wrap') === true ? 'wrap' : 'nowrap'
     } as Record<string, string>
   }

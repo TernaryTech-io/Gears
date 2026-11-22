@@ -1,7 +1,8 @@
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
-using GearsApp.Models;
+// Only ModelLibrary from the models: importing their namespace would let a model's name (Task, say) clash with a framework type.
+using ModelLibrary = GearsApp.Models.ModelLibrary;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -50,7 +51,8 @@ internal static class GearsDb
         foreach (var config in services.GetServices<DataSourceConfiguration>())
         {
             var category = config.DataSourceType.RecordInterfaceType();
-            if (category is null || category.Assembly != ModelLibrary.Assembly || config.BuilderType is null)
+            // A Database Data Source is another application's database: never created, migrated or dropped.
+            if (category is null || category.Assembly != ModelLibrary.Assembly || config.BuilderType is null || ModelLibrary.IsDatabase(category))
                 continue;
             var builder = (IDataSourceBuilder)services.GetRequiredService(config.BuilderType);
             var name = ModelLibrary.CategoryName(category);

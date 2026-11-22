@@ -21,7 +21,7 @@ function click(event: MouseEvent) {
 </script>
 
 <template>
-  <div :class="['page-link', `align-${look.align}`]">
+  <div :class="['page-link-view', `align-${look.align}`]">
     <TButton v-if="look.button" :label="look.text" :icon="look.iconEnd ? undefined : look.icon" :trailing-icon="look.iconEnd ? look.icon : undefined"
       :color="look.buttonColor.color" :style="look.buttonColor.style" :variant="look.variant" :disabled="look.disabled" :href="href ?? '#'"
       v-bind="attrs" :tabindex="preview ? -1 : undefined" @click="click" />

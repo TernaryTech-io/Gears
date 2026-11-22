@@ -4,10 +4,14 @@
 // .gears/model-forms.json). The forms Gears makes from the model follow them; an input bound to the
 // field in a builder's own form starts with them, and its own settings win.
 import { computed } from 'vue'
-import type { PropertyForm, PropertyModel, TextCheck } from '../api'
+import type { DatabaseConnection, PropertyForm, PropertyModel, TextCheck } from '../api'
 import { kindOf } from '../propertyKinds'
 
-const props = defineProps<{ property: PropertyModel; canEdit: boolean; issue: (path: string) => string | undefined; path: string }>()
+const props = defineProps<{
+  property: PropertyModel; canEdit: boolean; issue: (path: string) => string | undefined; path: string
+  /** For a Database Data Source's property: its connection, for whether forms can change it. */
+  database?: DatabaseConnection | null
+}>()
 const p = computed(() => props.property)
 const kind = computed(() => kindOf(p.value))
 const whole = computed(() => p.value.type === 'Int' || p.value.type === 'Long')
@@ -87,7 +91,7 @@ const decimalsShown = computed(() => kind.value === 'Number' && !(whole.value &&
         </div>
         <div v-if="p.type === 'DateTime'" class="col-12 small text-secondary">In UTC, as date and time values are kept.</div>
       </div>
-      <div v-else-if="kind === 'File'" class="small text-secondary">Its accepted files and largest size are on Properties.</div>
+      <div v-else-if="kind === 'File' || kind === 'Files'" class="small text-secondary">Its accepted files and largest size are on Properties.</div>
       <div v-else class="small text-secondary">Nothing more to check for {{ kind === 'Boolean' ? 'yes/no' : kind === 'LongText' ? 'long text' : 'an identifier' }}.</div>
 
       <!-- How forms show it. -->
@@ -114,6 +118,17 @@ const decimalsShown = computed(() => kind.value === 'Number' && !(whole.value &&
         <TInput type="number" min="0" max="10" :model-value="p.form?.decimals ?? null" placeholder="Default" :disabled="!canEdit"
           @update:model-value="v => setForm('decimals', v == null || v === '' ? null : Number(v))" />
       </TFormField>
+      <template v-if="database">
+        <TAlert v-if="database.readOnly" color="info" icon="lock" class="mb-0" title="Read-only on forms"
+          description="The connection is read-only, so forms show its values and never change them." />
+        <TAlert v-else-if="p.key != null && p.generated === 'Database'" color="info" icon="lock" class="mb-0" title="Read-only on forms"
+          description="The database makes this key when a record is added." />
+        <TFormField v-else label="On forms" description="Whether forms can change it. A column the other application keeps up to date is best read-only.">
+          <TSelect :model-value="p.form?.readOnly ? 'read' : 'write'" :disabled="!canEdit" aria-label="On forms"
+            :items="[{ label: 'Read and write', value: 'write' }, { label: 'Read-only', value: 'read' }]"
+            @update:model-value="v => setForm('readOnly', v === 'read')" />
+        </TFormField>
+      </template>
       <TCheckbox :model-value="p.form?.hidden === true" label="Leave it off Gears' forms" :disabled="!canEdit" class="mb-0"
         @update:model-value="v => setForm('hidden', v === true)" />
     </template>

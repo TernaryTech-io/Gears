@@ -1,7 +1,13 @@
 <script setup lang="ts">
-// The inspector: the selected component's properties (or the page's, when nothing is selected),
-// grouped as the component types group them (Content, Interaction, Appearance, Spacing), with its
-// name, its place on the grid, its event handlers, and the methods other components' handlers can call.
+// The inspector: the selected component (or the page, or the module, when nothing is selected),
+// under its name, in tabs:
+// - Properties: its properties as the component types group them (Content, Interaction,
+//   Appearance, Spacing), its place on the grid or its size in a stack, and a module's settings;
+// - Events, when it has any: its event handlers, and the methods other handlers can call;
+// - Data, when it has any: the properties choosing its data (a data item, a form's field), its
+//   own data items, and a page's variables and address values (a module's inputs).
+// A page's icon (its icon in the app's menu) is under its name. The tab chosen stays while the
+// selection changes, and shows Properties for a selection without it.
 import { computed, ref, watch } from 'vue'
 import type { PageComponent, PropertyDefinition } from '../../api'
 import { PAGE, useBuilder } from './builder'
@@ -24,7 +30,7 @@ import FieldsField from './FieldsField.vue'
 import FormFieldField from './FormFieldField.vue'
 import ModuleInputsField from './ModuleInputsField.vue'
 import { api, errorText } from '../../api'
-import { fieldsFor, usePageData, visibleItems } from './pageData'
+import { fieldsFor, savesTo, usePageData, visibleItems } from './pageData'
 
 const props = defineProps<{ pageNameProblem: (name: string) => string | null }>()
 const emit = defineEmits<{ renamePage: [name: string]; deletePage: []; error: [message: string] }>()
@@ -67,7 +73,7 @@ const formItem = computed(() => {
   const binding = c.props?.data
   const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
   const item = name ? (visibleItems(builder.page.value).get(c.id) ?? []).find(i => i.name === name) : null
-  return item && !item.query && !item.source ? item : null
+  return item && savesTo(pageData?.schema.value ?? null, item) ? item : null
 })
 const formModelName = computed(() => formItem.value?.model ?? '')
 const formFields = computed(() => (formItem.value ? fieldsFor(pageData?.schema.value ?? null, formItem.value) : []))
@@ -118,8 +124,29 @@ function detach() {
   const problem = builder.detachModule(c.id)
   if (problem) emit('error', problem)
 }
+// ---- Tabs ----
+type InspectorTab = 'properties' | 'events' | 'data'
+/** A property choosing the component's data (a data item, a form's field): it's under Data. */
+const isDataProperty = (d: PropertyDefinition) => d.kind === 'Data' || d.kind === 'FormField'
+const dataProperties = computed(() => (component.value ? type.value.properties.filter(p => isDataProperty(p) && applies(p)) : []))
+const hasEvents = computed(() => (type.value.events.length > 0 || type.value.methods.length > 0) && !(moduleMode.value && !component.value))
+const hasData = computed(() => !component.value || builder.holdsData(component.value) || dataProperties.value.length > 0)
+const tab = ref<InspectorTab>('properties')
+const tabs = computed(() => [
+  { label: 'Properties', value: 'properties' },
+  ...(hasEvents.value ? [{ label: 'Events', value: 'events' }] : []),
+  ...(hasData.value ? [{ label: 'Data', value: 'data' }] : [])
+])
+/** The tab shown: the one chosen, while the selection has it; otherwise Properties. */
+const shownTab = computed<InspectorTab>(() => (tabs.value.some(t => t.value === tab.value) ? tab.value : 'properties'))
+/** A page's Icon, shown under its name rather than with its other properties. */
+const pageIcon = computed(() => (!component.value && !moduleMode.value ? type.value.properties.find(p => p.key === 'icon') ?? null : null))
+
 const sections = computed(() => builder.catalog.sections
-  .map(section => ({ section, properties: type.value.properties.filter(p => p.section === section && applies(p)) }))
+  .map(section => ({
+    section,
+    properties: type.value.properties.filter(p => p.section === section && applies(p) && !(component.value && isDataProperty(p)) && !(pageIcon.value && p.key === 'icon'))
+  }))
   .filter(s => s.properties.length))
 
 // The name, applied when it's valid (on Enter or leaving the field).
@@ -196,11 +223,31 @@ const where = computed(() => {
         <TInput v-model="name" size="sm" :disabled="disabled" :invalid="!!nameProblem" :class="{ 'font-monospace': !!component }"
           @keydown.enter="applyName" @blur="applyName" />
       </TFormField>
+      <PropertyField v-if="pageIcon" :key="`${builder.page.value.name}.icon`" :definition="pageIcon" :value="builder.prop(null, 'icon')" :component="null"
+        :disabled="disabled" class="mt-2" @change="v => builder.setProp(null, 'icon', v)" />
     </div>
+    <TTabs v-if="tabs.length > 1" :model-value="shownTab" :items="tabs" variant="tabs" size="sm" class="inspector-tabs"
+      @update:model-value="v => tab = v as InspectorTab" />
 
     <div class="inspector-body">
+      <template v-if="shownTab === 'data'">
+      <section v-if="dataProperties.length" class="inspector-section">
+        <h4 class="inspector-section-title">Its data</h4>
+        <div class="vstack gap-2">
+          <template v-for="definition in dataProperties" :key="`${builder.selected.value ?? PAGE}.${definition.key}`">
+            <DataField v-if="definition.kind === 'Data'" :definition="definition" :component="component!"
+              :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
+            <FormFieldField v-else :definition="definition" :component="component!" :value="builder.prop(component, definition.key)" :disabled="disabled" />
+          </template>
+          <div v-if="component?.type === 'form'" class="vstack gap-1">
+            <TButton size="sm" variant="outline" color="neutral" icon="wand" label="Generate fields" :disabled="disabled || !formFields.length"
+              class="align-self-start" @click="generate" />
+            <div class="small text-secondary">{{ formFields.length ? `An input for each field of ${formModelName} that no input edits yet.` : 'Choose its data (a model of the Project Database) first.' }}</div>
+          </div>
+        </div>
+      </section>
       <section v-if="!component || builder.holdsData(component)" class="inspector-section">
-        <h4 class="inspector-section-title">Data</h4>
+        <h4 class="inspector-section-title">Data items</h4>
         <DataItemsSection :key="component?.id ?? 'page'" :disabled="disabled" :owner="component" />
       </section>
       <section v-if="!component" class="inspector-section">
@@ -211,6 +258,30 @@ const where = computed(() => {
         <h4 class="inspector-section-title">Inputs</h4>
         <VariablesSection inputs :disabled="disabled" />
       </section>
+      <section v-if="!component && !moduleMode" class="inspector-section">
+        <h4 class="inspector-section-title">Address values</h4>
+        <ParamsSection :disabled="disabled" />
+      </section>
+      </template>
+      <template v-else-if="shownTab === 'events'">
+      <section v-if="(type.events.length || type.methods.length) && !(moduleMode && !component)" class="inspector-section">
+        <h4 class="inspector-section-title">Event handlers</h4>
+        <template v-if="type.events.length">
+          <p class="small text-secondary mb-2">They run in order when {{ component ? 'it' : 'the page' }} reports
+            <code v-for="(event, i) in type.events" :key="event.name" :title="event.description">{{ event.name }}{{ i < type.events.length - 1 ? ', ' : '' }}</code>.</p>
+          <HandlerList :key="component?.id ?? 'page'" :handlers="handlers" :type="type" :component="component" :items="builder.itemsFor(owner)" :level="0"
+            :disabled="disabled" @change="(next, coalesce) => builder.setHandlers(owner, next, coalesce)" />
+        </template>
+        <p v-else class="small text-secondary mb-0">A {{ type.label.toLowerCase() }} reports no events.</p>
+        <template v-if="type.methods.length">
+          <p class="small text-secondary mb-1 mt-2">Other components' handlers can call:</p>
+          <div class="d-flex flex-wrap gap-1">
+            <TBadge v-for="method in type.methods" :key="method.name" color="neutral" :label="`${method.name}()`" :title="method.description" />
+          </div>
+        </template>
+      </section>
+      </template>
+      <template v-else>
       <section v-if="!component && moduleMode" class="inspector-section">
         <h4 class="inspector-section-title">Module</h4>
         <div class="vstack gap-2">
@@ -240,10 +311,6 @@ const where = computed(() => {
           <div class="small text-secondary">The columns and rows a Module component takes when it's placed.</div>
         </div>
       </section>
-      <section v-if="!component && !moduleMode" class="inspector-section">
-        <h4 class="inspector-section-title">Address values</h4>
-        <ParamsSection :disabled="disabled" />
-      </section>
       <section v-for="{ section, properties } in (moduleMode && !component ? [] : sections)" :key="section" class="inspector-section">
         <h4 class="inspector-section-title">{{ section }}</h4>
         <div class="vstack gap-2">
@@ -254,7 +321,7 @@ const where = computed(() => {
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <ChartField v-else-if="definition.kind === 'Chart' && component" :definition="definition" :component="component"
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
-            <MediaSourceField v-else-if="(definition.kind === 'Image' || definition.kind === 'Pdf') && component" :definition="definition"
+            <MediaSourceField v-else-if="(definition.kind === 'Image' || definition.kind === 'Pdf') && component" :definition="definition" :component="component"
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <ImagesField v-else-if="definition.kind === 'Images' && component" :definition="definition"
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
@@ -278,11 +345,6 @@ const where = computed(() => {
             <PropertyField v-else :definition="definition" :value="builder.prop(component, definition.key)" :component="component" :disabled="disabled"
               :horizontal="horizontal(definition.key)" @change="v => builder.setProp(component?.id ?? null, definition.key, v)" />
           </template>
-          <div v-if="section === 'Content' && component?.type === 'form'" class="vstack gap-1">
-            <TButton size="sm" variant="outline" color="neutral" icon="wand" label="Generate fields" :disabled="disabled || !formFields.length"
-              @click="generate" />
-            <div class="small text-secondary">{{ formFields.length ? `An input for each field of ${formModelName} that no input edits yet.` : 'Choose its data (a model of the Project Database) first.' }}</div>
-          </div>
           <div v-if="section === 'Interaction' && sameOriginRisk" class="alert alert-warning small mb-0 py-2" role="alert">
             Scripts with same origin let a page from the app's own address leave the sandbox: it could act as the person using the app.
             Turn Same origin off unless you trust that page.
@@ -294,7 +356,7 @@ const where = computed(() => {
               <label for="place-row">Row<TInputNumber id="place-row" :model-value="component!.layout!.y + 1" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('y', v == null ? v : v - 1)" /></label>
               <label for="place-height">Height<TInputNumber id="place-height" :model-value="component!.layout!.h" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('h', v)" /></label>
             </div>
-            <div class="small text-secondary">Columns of 12, rows of {{ builder.catalog.rowHeight }} px.</div>
+            <div class="small text-secondary">Columns of 12; rows of {{ builder.catalog.rowHeight }} px at comfortable density, smaller or larger with the theme's density, and taller where the content needs it.</div>
           </template>
         </div>
       </section>
@@ -305,7 +367,7 @@ const where = computed(() => {
           <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout?.w ?? 12" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setSize('w', v)" /></label>
           <label for="place-height">Height<TInputNumber id="place-height" :model-value="component!.layout?.h ?? builder.types.get(component!.type)?.height ?? 5" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setSize('h', v)" /></label>
         </div>
-        <div class="small text-secondary">In a stack: columns of 12 wide, rows of {{ builder.catalog.rowHeight }} px high.</div>
+        <div class="small text-secondary">In a stack: columns of 12 wide, rows high (rows of {{ builder.catalog.rowHeight }} px at comfortable density).</div>
       </section>
 
       <section v-if="onGrid && !sections.some(s => s.section === 'Spacing')" class="inspector-section">
@@ -318,22 +380,7 @@ const where = computed(() => {
         </div>
       </section>
 
-      <section v-if="(type.events.length || type.methods.length) && !(moduleMode && !component)" class="inspector-section">
-        <h4 class="inspector-section-title">Event handlers</h4>
-        <template v-if="type.events.length">
-          <p class="small text-secondary mb-2">They run in order when {{ component ? 'it' : 'the page' }} reports
-            <code v-for="(event, i) in type.events" :key="event.name" :title="event.description">{{ event.name }}{{ i < type.events.length - 1 ? ', ' : '' }}</code>.</p>
-          <HandlerList :key="component?.id ?? 'page'" :handlers="handlers" :type="type" :component="component" :items="builder.itemsFor(owner)" :level="0"
-            :disabled="disabled" @change="(next, coalesce) => builder.setHandlers(owner, next, coalesce)" />
-        </template>
-        <p v-else class="small text-secondary mb-0">A {{ type.label.toLowerCase() }} reports no events.</p>
-        <template v-if="type.methods.length">
-          <p class="small text-secondary mb-1 mt-2">Other components' handlers can call:</p>
-          <div class="d-flex flex-wrap gap-1">
-            <TBadge v-for="method in type.methods" :key="method.name" color="neutral" :label="`${method.name}()`" :title="method.description" />
-          </div>
-        </template>
-      </section>
+      </template>
     </div>
   </div>
 </template>
@@ -342,6 +389,7 @@ const where = computed(() => {
 .inspector { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .inspector-head { padding: 0.75rem; border-bottom: 1px solid var(--tblr-border-color); }
 .inspector-icon { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: var(--tblr-border-radius); background: var(--tblr-bg-surface-secondary); color: var(--tblr-secondary); flex-shrink: 0; }
+.inspector-tabs :deep(.nav) { padding-inline: 0.75rem; flex-wrap: nowrap; }
 .inspector-body { flex: 1; min-height: 0; overflow-y: auto; }
 .inspector-section { padding: 0.75rem; border-bottom: 1px solid var(--tblr-border-color); }
 .inspector-section-title { display: flex; align-items: center; font-size: 0.8125rem; font-weight: 600; margin-bottom: 0.625rem; }

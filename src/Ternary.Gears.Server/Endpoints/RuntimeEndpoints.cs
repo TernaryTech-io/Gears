@@ -1,6 +1,7 @@
 using Ternary.Data;
 using Ternary.Data.Code;
 using Ternary.Data.Conversion.Extensions;
+using Ternary.Gears.ApiBuilder;
 using Ternary.Gears.Hosting;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Pages;
@@ -69,7 +70,7 @@ internal static class RuntimeEndpoints
                     model = ModelMapper.Read(workspace.ReadSpec(access.Project), head);
                 }
                 var datasets = await workspace.ReadDatasetsAtAsync(access.Project, head, token);
-                return Results.Ok(new RuntimeDto(environment, head, access.Role, app, Models(model, datasets),
+                return Results.Ok(new RuntimeDto(environment, head, access.Role, app, [.. Models(model, datasets), .. await DatabaseModelsAsync(workspace, access.Project, head, token)],
                     AppBuilderDto.From(await builder.GetAsync(access.Project, token)), (await pages.ListAsync(access.Project, token)).Pages,
                     environments.ResultLimit(access.Project, environment), (await modules.ListAsync(access.Project, token)).Modules));
             }
@@ -78,7 +79,7 @@ internal static class RuntimeEndpoints
                 return Results.Ok(new RuntimeDto(environment, null, access.Role, app, []));
             var spec = ModelMapper.Read(await workspace.ReadSpecAtAsync(access.Project, commit, token), commit);
             var applied = await workspace.ReadDatasetsAtAsync(access.Project, commit, token);
-            return Results.Ok(new RuntimeDto(environment, commit, access.Role, app, Models(spec, applied),
+            return Results.Ok(new RuntimeDto(environment, commit, access.Role, app, [.. Models(spec, applied), .. await DatabaseModelsAsync(workspace, access.Project, commit, token)],
                 AppBuilderDto.From(await builder.GetAtAsync(access.Project, commit, token)), (await pages.AtCommitAsync(access.Project, commit, token)).Pages,
                 environments.ResultLimit(access.Project, environment), (await modules.AtCommitAsync(access.Project, commit, token)).Modules));
         });
@@ -91,10 +92,8 @@ internal static class RuntimeEndpoints
         var models = document.Models.ToDictionary(m => m.Name);
         var options = datasets.ToDictionary(d => d.Name);
         return [.. from model in document.Models
-                   let recordInterface = model.Interface ?? document.Interface ?? "I"
                    let dataset = options.GetValueOrDefault(model.Name)
-                   select new RuntimeModel(model.Name,
-                       $"api/{recordInterface[1..].ToKebabCase()}/{model.Name.ToKebabCase()}",
+                   select new RuntimeModel(model.Name, ApiRoutes.Of(document, model),
                        dataset is null ? PageDataService.DisplayOf(model) : model.Properties.Any(p => p.Name == Datasets.DisplayProperty) ? Datasets.DisplayProperty : Datasets.ValueProperty,
                        model.Properties,
                        [.. model.Relations.Select(r => new RuntimeRelation(r.Name, r.Kind, r.Target, r.InverseProperty, ModelMapper.ForeignKeyOf(r),
@@ -104,6 +103,29 @@ internal static class RuntimeEndpoints
                                : null))],
                        dataset is null ? null : new RuntimeDataset(dataset.Multiple, dataset.AllowNew, dataset.Sort),
                        [.. ModelMapper.ForeignKeysOf(document, model).DistinctBy(k => k.Name).Select(k => new RuntimeKey(k.Name, k.Target))])];
+    }
+
+    /// <summary>
+    /// A read-write Database Data Source's models, once <paramref name="commit"/> has their code
+    /// (Database Data Sources, step 6): forms and Editable tables save their records through the
+    /// app, at the route of their own interface (<c>api/crm-database/crm-contact</c>), by the key
+    /// as text the app writes as each record's <c>id</c>. What Check again marked missing isn't
+    /// in the code, so it isn't here.
+    /// </summary>
+    private static async Task<List<RuntimeModel>> DatabaseModelsAsync(ProjectWorkspace workspace, GearsProject project, string commit, CancellationToken token)
+    {
+        if (await workspace.ReadBytesAtAsync(project, commit, $"src/{project.RootNamespace}.Api/{DatabaseCode.RegistrationFile}", token) is null)
+            return [];
+        List<RuntimeModel> found = [];
+        foreach (var source in DatabaseCode.Databases(await workspace.ReadDataSourcesAtAsync(project, commit, token)).Where(s => s.Database!.ReadOnly == false))
+        {
+            // By its words, so an acronym stays one: ICRMDatabase is crm-database.
+            var category = ApiRoutes.Segment(ExternalDataSources.InterfaceName(source.Name));
+            foreach (var model in (source.Models ?? []).Where(m => !m.Missing && m.Name.Length > 0 && m.StoredName is not null))
+                found.Add(new RuntimeModel(model.Name, $"api/{category}/{ApiRoutes.ModelSegment(model.Name)}", PageDataService.DisplayOf(model),
+                    [.. model.Properties.Where(p => !p.Missing)], [], Keys: []));
+        }
+        return found;
     }
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)

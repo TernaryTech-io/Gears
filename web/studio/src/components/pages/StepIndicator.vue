@@ -23,7 +23,7 @@ const emit = defineEmits<{ select: [index: number] }>()
 </template>
 
 <style scoped>
-.step-indicator { display: flex; justify-content: center; margin: 0; padding: 0.75rem 1rem 0.5rem; list-style: none; }
+.step-indicator { display: flex; justify-content: center; margin: 0; padding: var(--t-space-3) var(--t-space-4) var(--t-space-2); list-style: none; }
 .step { position: relative; flex: 0 1 8rem; min-width: 0; display: flex; justify-content: center; }
 /* The line joining each step to the one before. */
 .step + .step::before {
@@ -31,7 +31,7 @@ const emit = defineEmits<{ select: [index: number] }>()
   background: var(--tblr-border-color);
 }
 .step.current::before, .step.done::before { background: var(--tblr-primary); }
-.step-button { display: flex; flex-direction: column; align-items: center; gap: 0.35rem; min-width: 0; padding: 0; border: 0; background: none; color: inherit; }
+.step-button { display: flex; flex-direction: column; align-items: center; gap: var(--t-space-1); min-width: 0; padding: 0; border: 0; background: none; color: inherit; }
 .step-button:disabled { cursor: default; }
 .step-mark {
   display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; font-size: 0.75rem; font-weight: 600;

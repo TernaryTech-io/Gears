@@ -208,11 +208,12 @@ public static class ModelMapper
     public static List<ModelIssue> Validate(ModelDocument document, DataSourceProvider provider)
     {
         // External data sources' models are checked on their own rules; the rest as the Project Database's.
-        if (document.DataSources.Count > 0 || document.Models.Any(m => m.Source is not null))
+        if (document.DataSources.Count > 0 || document.Models.Any(m => m.Source is not null || m.Shape))
         {
             var (own, positions) = ExternalDataSources.Without(document);
             var found = ExternalDataSources.Remap(Validate(own, provider), positions);
             ExternalDataSources.Validate(document, [.. own.Models.Select(m => m.Name), .. document.Datasets.Select(d => d.Name)], found);
+            Shapes.Validate(document, found);
             return found;
         }
         List<ModelIssue> issues = [];
@@ -342,7 +343,7 @@ public static class ModelMapper
         return $"models[{m}].relations[{document.Models[m].Relations.IndexOf(key.Relation)}]";
     }
 
-    private static void ValidateProperty(PropertyModel property, string path, string model, HashSet<string> members, List<ModelIssue> issues)
+    internal static void ValidateProperty(PropertyModel property, string path, string model, HashSet<string> members, List<ModelIssue> issues)
     {
         ValidateMemberName(property.Name, $"{path}.name", model, members, issues);
         if (property.Array)
@@ -356,20 +357,19 @@ public static class ModelMapper
                 issues.Add(new($"{path}.required", "An array is never empty or missing: it starts as an empty list."));
             if (property.TextFormat is not null)
                 issues.Add(new($"{path}.textFormat", "An array's items can't be long text."));
-            if (property.File)
-                issues.Add(new($"{path}.file", "An array's items can't be files yet."));
+            // Files: a list of File Storage files, each kept as a File property's value is.
+            if (property.File && property.Type != PropertyType.String)
+                issues.Add(new($"{path}.file", "Files are kept as text: their items' type is String."));
             if (property.Unique || property.Indexed)
                 issues.Add(new($"{path}.indexed", "An array can't be indexed."));
+            ValidateFileForm(property, path, issues);
             return;
         }
         if (property.TextFormat is not null && property.Type != PropertyType.String)
             issues.Add(new($"{path}.textFormat", "Only text can be long text."));
         if (property.File && (property.Type != PropertyType.String || property.TextFormat is not null))
             issues.Add(new($"{path}.file", "A file is kept as text: its type is String, and it isn't long text."));
-        if (property.Form?.MaxSize is <= 0 or > 100)
-            issues.Add(new($"{path}.form.maxSize", "A file's largest size is 1 to 100 MB (File Storage's limit)."));
-        if (property.Form?.Accept is { Length: > 500 })
-            issues.Add(new($"{path}.form.accept", "The accepted file types are at most 500 characters."));
+        ValidateFileForm(property, path, issues);
         if (property.TextFormat is not null && property.MaxLength is not null)
             issues.Add(new($"{path}.maxLength", "Long text has no max length."));
         if (property.MaxLength is { } max && (property.Type != PropertyType.String || max <= 0))
@@ -388,6 +388,15 @@ public static class ModelMapper
         if (property.Required && property.Nullable)
             issues.Add(new($"{path}.required", "A property can't be both required and nullable."));
         ValidateRules(property, path, issues);
+    }
+
+    /// <summary>A File or Files property's Form tab: the largest file, and the types it takes.</summary>
+    private static void ValidateFileForm(PropertyModel property, string path, List<ModelIssue> issues)
+    {
+        if (property.Form?.MaxSize is <= 0 or > 100)
+            issues.Add(new($"{path}.form.maxSize", "A file's largest size is 1 to 100 MB (File Storage's limit)."));
+        if (property.Form?.Accept is { Length: > 500 })
+            issues.Add(new($"{path}.form.accept", "The accepted file types are at most 500 characters."));
     }
 
     /// <summary>The Form tab's settings: its checks (DataAnnotations) and how forms show it.</summary>
@@ -591,7 +600,7 @@ public static class ModelMapper
         record.Properties.RemoveAll(p => managed.Contains(p) && !kept.Contains(p));
     }
 
-    private static void ApplyProperty(CodeProperty target, PropertyModel property, DataSourceProvider provider)
+    internal static void ApplyProperty(CodeProperty target, PropertyModel property, DataSourceProvider provider)
     {
         target.Description = Blank(property.Description);
         target.Attributes.RemoveAll(RelationAttribute);
@@ -881,19 +890,7 @@ public static class ModelMapper
         }
     }
 
-    internal static Type ClrType(PropertyType type) => type switch
-    {
-        PropertyType.Int => typeof(int),
-        PropertyType.Long => typeof(long),
-        PropertyType.Decimal => typeof(decimal),
-        PropertyType.Double => typeof(double),
-        PropertyType.Bool => typeof(bool),
-        PropertyType.DateTime => typeof(DateTime),
-        PropertyType.Date => typeof(DateOnly),
-        PropertyType.Time => typeof(TimeOnly),
-        PropertyType.Guid => typeof(Guid),
-        _ => typeof(string)
-    };
+    internal static Type ClrType(PropertyType type) => Pipelines.Data.SourceRows.ClrType(type);
 
     #endregion
 
@@ -959,7 +956,7 @@ public static class ModelMapper
 
     private static bool IsRecord(CodeClass c) => c.BaseClass?.Name == nameof(RecordBase);
 
-    private static bool IsIdentifier(string name)
+    internal static bool IsIdentifier(string name)
         => !string.IsNullOrEmpty(name) && char.IsAsciiLetter(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
     private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();

@@ -244,7 +244,9 @@ public sealed class QueryTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
+        var file = Path.Combine(_folder, "shop.db");
+        foreach (var connection in new[] { $"Data Source={file}", $"Data Source={file};Foreign Keys=True" })
+            Ternary.Gears.Data.SqlitePools.Release(connection);
         try { Directory.Delete(_folder, recursive: true); } catch (IOException) { }
     }
 }

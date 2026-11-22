@@ -31,8 +31,12 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
         builder.UseSetting("TernaryData:DataSources:Gears:Provider", "SqlLite");
         builder.UseSetting("TernaryData:DataSources:Gears:ConnectionString", $"Data Source={Path.Combine(_folder, "gears.db")}");
         builder.UseSetting("TernaryData:DataSources:Gears:Mode", "NewDatabase");
-        builder.UseSetting("Gears:Workspaces:PackageFeed", Path.Combine(GearsRoot, "artifacts", "packages"));
+        builder.UseSetting("Gears:Workspaces:PackageFeed", PackageFeed);
     }
+
+    /// <summary>The package feed generated projects build from: <c>GEARS_PACKAGE_FEED</c>, or <c>artifacts/packages</c>.</summary>
+    public static string PackageFeed => Environment.GetEnvironmentVariable("GEARS_PACKAGE_FEED") is { Length: > 0 } feed
+        ? feed : Path.Combine(GearsRoot, "artifacts", "packages");
 
     /// <summary>The Ternary.Gears folder (artifacts/packages), found above the test output.</summary>
     public static string GearsRoot { get; } = FindGearsRoot();
@@ -136,7 +140,14 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        SqliteConnection.ClearAllPools();
+        // This app's files only: the Gears database, and environments' as Gears names them.
+        // ClearAllPools would close the connections of tests running beside this one.
+        if (Directory.Exists(_folder))
+            foreach (var file in Directory.EnumerateFiles(_folder, "*.db", SearchOption.AllDirectories))
+            {
+                Ternary.Gears.Data.SqlitePools.Release($"Data Source={file}");
+                Ternary.Gears.Data.SqlitePools.Release($"Data Source={file.Replace('\\', '/')};Foreign Keys=True");
+            }
         try { Directory.Delete(_folder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 }

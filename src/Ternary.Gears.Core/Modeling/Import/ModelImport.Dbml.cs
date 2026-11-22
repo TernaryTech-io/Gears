@@ -178,8 +178,7 @@ public static partial class ModelImport
         property.Nullable = !column.NotNull && !property.Array;
         property.Unique = column.Unique && !property.Array && property.TextFormat is null;
         property.Description = column.Note;
-        if (column.Label(name) is { } label)
-            property.Label = label;
+        property.Label = Label(column.Name, name);
         if (column.Default is { } value && !property.Array && !value.Equals("null", StringComparison.OrdinalIgnoreCase))
         {
             if (column.DefaultIsExpression)
@@ -273,8 +272,4 @@ public static partial class ModelImport
         var words = Regex.Replace(value.Replace('_', ' ').Replace('-', ' ').Trim(), @"(?<=[a-z])(?=[A-Z])", " ");
         return words.Length == 0 ? value : char.ToUpperInvariant(words[0]) + words[1..].ToLowerInvariant();
     }
-
-    /// <summary>A column's label: its name when the property's differs (first_name → First name).</summary>
-    private static string? Label(this DbmlColumn column, string property)
-        => column.Name == property ? null : column.Name.Length <= 200 ? column.Name : column.Name[..200];
 }

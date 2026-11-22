@@ -95,7 +95,7 @@ public sealed class GearsHost : IDisposable
         Services.Dispose();
         if (_file is null)
             return;
-        SqliteConnection.ClearAllPools();
+        Ternary.Gears.Data.SqlitePools.Release($"Data Source={_file}");
         foreach (var file in Directory.GetFiles(Path.GetDirectoryName(_file)!, Path.GetFileName(_file) + "*"))
             File.Delete(file);
     }

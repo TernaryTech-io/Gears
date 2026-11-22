@@ -6,6 +6,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Ternary.Gears.Core.Tests/Ternary.Gears.Core.Tests.csproj" />
+    <Project Path="tests/Ternary.Gears.Pipelines.Tests/Ternary.Gears.Pipelines.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Server.Tests/Ternary.Gears.Server.Tests.csproj" />
   </Folder>
   <Folder Name="/Ternary.Code/">

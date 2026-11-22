@@ -8,6 +8,9 @@ public class AppBuilderRulesTests
     public void Theme_takes_Tablers_choices_and_custom_colors()
     {
         Assert.Empty(AppBuilderRules.Validate(new AppTheme { Accent = "green", Font = "serif", Base = "stone", Radius = "1.5", Density = "compact", Nav = "top", Container = "boxed" }));
+        // Every container width: default (content capped, navigation at the edge), fluid and boxed.
+        Assert.All(new[] { "default", "fluid", "boxed" }, c => Assert.Empty(AppBuilderRules.Validate(new AppTheme { Container = c })));
+        Assert.NotEmpty(AppBuilderRules.Validate(new AppTheme { Container = "wide" }));
         Assert.Empty(AppBuilderRules.Validate(new AppTheme { Accent = "#e8590c" }));
         Assert.Empty(AppBuilderRules.Validate(new AppTheme()));
 

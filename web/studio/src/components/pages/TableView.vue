@@ -182,8 +182,10 @@ const editable = computed(() => new Map([...editFields(runtimeModel.value, field
 /** Why this table's rows can't be changed now; null when they can (or it isn't an Editable table). */
 const readOnlyReason = computed(() => {
   if (!editing.value || props.preview || !isBound(binding.value)) return null
-  if (binding.value.query || binding.value.source) return 'Saved queries and External Data Sources are read-only.'
+  if (binding.value.query) return 'Saved queries are read-only.'
   if (props.readOnly) return props.readOnly
+  // A read-write database's models are in the runtime's list; files' and read-only connections' aren't.
+  if (binding.value.source && !runtimeModel.value) return "External Data Sources' files and read-only databases are read-only."
   return runtimeModel.value ? null : `${binding.value.model} isn't in this environment's app yet.`
 })
 const canEdit = computed(() => editing.value && !props.preview && isBound(binding.value) && !readOnlyReason.value)
@@ -424,9 +426,10 @@ const summary = computed(() => {
 })
 
 const look = computed(() => ({
-  '--page-table-row': ({ small: '32px', medium: '40px', large: '48px' } as Record<string, string>)[String(props.prop('rowHeight') ?? 'medium')] ?? '40px'
+  // The density's row heights: Row height picks the step, the theme's density its size.
+  '--page-table-row': ({ small: 'var(--t-row-height-sm)', large: 'var(--t-row-height-lg)' } as Record<string, string>)[String(props.prop('rowHeight') ?? 'medium')] ?? 'var(--t-row-height)'
 }))
-const grows = computed(() => !props.preview && props.prop('height') === 'auto')
+const grows = computed(() => props.prop('height') === 'auto')
 
 // Placeholder rows while it isn't bound.
 const placeholderColumns = [{ key: 'a', label: 'Name' }, { key: 'b', label: 'Status' }, { key: 'c', label: 'Updated' }]
@@ -494,9 +497,9 @@ defineExpose({
           <span>{{ preview ? 'Choose its data in Content › Data.' : 'This table has no data yet.' }}</span>
         </div>
       </template>
-      <TAlert v-else-if="error && !result" color="error" :title="error" class="m-2" />
-      <TAlert v-if="error && result" color="error" :title="error" class="m-2" />
-      <TAlert v-if="changes.saveError.value" color="error" :title="changes.saveError.value" class="m-2" />
+      <TAlert v-else-if="error && !result" color="error" :title="error" class="t-m-2" />
+      <TAlert v-if="error && result" color="error" :title="error" class="t-m-2" />
+      <TAlert v-if="changes.saveError.value" color="error" :title="changes.saveError.value" class="t-m-2" />
       <TTable v-if="result || !error" v-model:sort="sort" v-model:selected="multiple" :columns="tableColumns" :rows="tableRows" row-key="__key" manual-sort :sticky="!grows"
         hover :striped="prop('striped') === true" :clickable="!preview && selection !== 'multiple'" :selectable="selection === 'multiple'"
         :cell-clickable="canEdit ? cellClickable : undefined"
@@ -575,22 +578,23 @@ defineExpose({
 .page-table-body :deep(tbody tr:has(.page-table-chosen)) { --tblr-table-bg: var(--tblr-active-bg); background: var(--tblr-active-bg); box-shadow: inset 3px 0 0 var(--tblr-primary); }
 .page-table-body :deep(.page-table-chosen) { display: none; }
 .page-table-note {
-  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 0.5rem;
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: var(--t-space-2);
   color: var(--tblr-secondary); font-size: 0.875rem; background: color-mix(in srgb, var(--tblr-bg-surface) 40%, transparent);
 }
-.page-table-footer { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.5rem 0.25rem 0.75rem; border-top: 1px solid var(--tblr-border-color); }
+.page-table-footer { display: flex; align-items: center; gap: var(--t-space-2); padding: var(--t-space-1) var(--t-space-2) var(--t-space-1) var(--t-cell-padding-x); border-top: 1px solid var(--tblr-border-color); }
 .page-table-footer :deep(.pagination) { margin: 0; }
-.page-table-tools { display: flex; align-items: center; gap: 0.25rem; padding: 0.375rem 0.5rem; border-bottom: 1px solid var(--tblr-border-color); }
+.page-table-tools { display: flex; align-items: center; gap: var(--t-space-1); padding: var(--t-space-2); border-bottom: 1px solid var(--tblr-border-color); }
 .page-table-search { max-width: 18rem; flex: 1 1 12rem; }
 .page-table-chooser { top: 100%; right: 0; left: auto; max-height: 18rem; overflow-y: auto; min-width: 12rem; z-index: 20; }
-.page-table-chooser .dropdown-item { display: flex; align-items: center; gap: 0.5rem; padding-left: 2.25rem; cursor: pointer; }
-.page-table-heading { position: relative; display: flex; align-items: center; gap: 0.125rem; white-space: nowrap; }
+/* A column's name beside its check box, which Tabler places in the item's padding. */
+.page-table-chooser .dropdown-item { display: flex; align-items: center; gap: var(--t-space-2); padding-left: 2.25rem; /* size-ok: the check box's room */ cursor: pointer; }
+.page-table-heading { position: relative; display: flex; align-items: center; gap: calc(var(--t-space-1) / 2); white-space: nowrap; }
 .page-table-heading.end { justify-content: flex-end; }
 .page-table-heading :deep(.table-sort) { width: auto; }
 .page-table-filter-toggle { opacity: 0.6; }
 .page-table-heading:hover .page-table-filter-toggle, .page-table-filter-toggle[aria-expanded="true"], .page-table-filter-toggle.btn-ghost-primary { opacity: 1; }
 .page-table-filter {
-  position: absolute; top: calc(100% + 0.375rem); left: 0; z-index: 6; display: flex; align-items: center; gap: 0.25rem; width: 18rem; padding: 0.375rem;
+  position: absolute; top: calc(100% + var(--t-space-2)); left: 0; z-index: 6; display: flex; align-items: center; gap: var(--t-space-1); width: 18rem; padding: var(--t-space-2);
   background: var(--tblr-bg-surface); border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); box-shadow: var(--tblr-box-shadow-dropdown);
   text-transform: none; letter-spacing: normal; font-weight: normal;
 }
@@ -601,7 +605,7 @@ defineExpose({
 .page-table-filter > div { flex: 1 1 0; }
 .page-table-filter > :last-child { flex: none; }
 /* The Editable table's cells: editable ones show it on hover; changed, new, invalid and deleted ones are marked until saved. */
-.page-table-cell { margin: 0 -0.5rem; padding: 0 0.5rem; min-height: calc(var(--page-table-row) - 8px); display: flex; align-items: center; border-radius: 4px; }
+.page-table-cell { margin: 0 calc(-1 * var(--t-space-2)); padding: 0 var(--t-space-2); min-height: calc(var(--page-table-row) - 2 * var(--t-space-1)); display: flex; align-items: center; border-radius: 4px; }
 .page-table-cell.editable { cursor: text; }
 .page-table-cell.editable:hover { box-shadow: inset 0 0 0 1px var(--tblr-border-color-active, var(--tblr-border-color)); }
 .page-table-body :deep(td:has(> .page-table-cell.changed)), .page-table-body :deep(td:has(> .page-table-cell.added)) { background: var(--tblr-warning-lt); }

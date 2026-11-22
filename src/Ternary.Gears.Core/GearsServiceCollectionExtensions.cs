@@ -67,6 +67,11 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<ModelService>();
         services.TryAddSingleton<Views.ViewCleanup>();
         services.TryAddSingleton<Views.AppBuilderService>();
+        services.TryAddSingleton<ApiBuilder.ApiBuilderService>();
+        services.TryAddSingleton<ApiBuilder.ApiKeyService>();
+        services.TryAddSingleton<ApiDocs.ApiDocsService>();
+        services.TryAddSingleton<ApiBuilder.ApiAccess>();
+        services.TryAddSingleton<Converters.ConverterService>();
         services.TryAddSingleton<Pages.PageDataService>();
         services.TryAddSingleton<Pages.PageFileService>();
         services.TryAddSingleton<Pages.PageService>();
@@ -78,9 +83,13 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<DataSourceFiles>();
         services.TryAddSingleton<DataSourceLoads>();
         services.TryAddSingleton<DatabaseService>();
+        services.TryAddSingleton<Hosting.ProjectWorkers>();
+        services.TryAddSingleton<Hosting.NodeCatalogs>();
+        services.TryAddSingleton<Automation.PipelineService>();
         services.TryAddSingleton<Hosting.AppHostManager>();
         services.TryAddSingleton<QueryRunner>();
         services.TryAddSingleton<QueryService>();
+        services.TryAddSingleton<DatabaseReads>();
         services.TryAddSingleton<SavedQueryService>();
         return services;
     }

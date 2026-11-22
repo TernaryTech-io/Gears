@@ -7,7 +7,7 @@ import type { DataBinding, DataItem, JsonValue, PageComponent, PropertyDefinitio
 import { useBuilder } from './builder'
 import DataItemEditor from './DataItemEditor.vue'
 import FilterEditor from './FilterEditor.vue'
-import { bindingOf, fieldsFor, ownBindingOf, pageSizes, useDataScope, usePageData } from './pageData'
+import { bindingOf, fieldsFor, ownBindingOf, pageSizes, savesTo, useDataScope, usePageData } from './pageData'
 import { isChart } from './charts/chartData'
 
 const props = defineProps<{ definition: PropertyDefinition; component: PageComponent; value: JsonValue | undefined; disabled?: boolean }>()
@@ -21,7 +21,7 @@ const binding = computed(() => bindingOf(props.value, scope))
 const item = computed(() => binding.value.dataItem)
 /** A chart's rows are its groups: no pages or sort of its own (its Series set the order). */
 const chart = computed(() => isChart(props.component.type) || ['statCard', 'trendCard'].includes(props.component.type))
-// An Editable table and a Form save to a model of the Project Database; a form reads one record, so it has no pages, filter or sort.
+// An Editable table and a Form save to a model of the Project Database or a read-write database; a form reads one record, so it has no pages, filter or sort.
 const form = computed(() => props.component.type === 'form')
 const editsModel = computed(() => props.component.type === 'editableTable' || form.value)
 const schema = computed(() => data?.schema.value ?? null)
@@ -33,7 +33,7 @@ function set(change: Partial<DataBinding>) {
   emit('change', next)
 }
 
-const readOnly = (i: DataItem) => !!i.source || !!i.query
+const readOnly = (i: DataItem) => !savesTo(schema.value, i)
 function describe(i: DataItem) {
   if (i.query) return schema.value?.queries.find(q => q.id === i.query)?.name ?? 'A saved query'
   if (i.model) return i.source ? `${i.model} · ${i.source}` : i.model
@@ -71,7 +71,8 @@ const whereOf = (i: DataItem) => {
 }
 const readers = computed(() => (item.value ? builder.usersOf(item.value.id).length : 0))
 
-const fields = computed(() => fieldsFor(schema.value, binding.value))
+// What it can filter and sort on (not Files).
+const fields = computed(() => fieldsFor(schema.value, binding.value).filter(f => f.operators.length > 0))
 const fieldItems = computed(() => fields.value.map(f => ({ label: f.name, value: f.name, description: f.type })))
 const pageSizeItems = pageSizes.map(s => ({ label: s ? String(s) : 'No pages', value: s }))
 const missing = computed(() => !!own.value.item && !item.value)

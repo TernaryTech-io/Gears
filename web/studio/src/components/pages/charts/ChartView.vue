@@ -129,15 +129,15 @@ defineExpose({ refresh: load })
 
 <template>
   <div class="page-chart">
-    <TAlert v-if="error" color="error" :title="error" class="m-2" />
-    <TAlert v-else-if="drawError" color="error" :title="drawError" class="m-2" />
+    <TAlert v-if="error" color="error" :title="error" class="t-m-2" />
+    <TAlert v-else-if="drawError" color="error" :title="drawError" class="t-m-2" />
     <template v-else-if="shown && !empty">
       <EChartView :build="build" :custom="customOption" :label="component.name" :class="{ 'opacity-50': !!sample }" @point="clicked"
         @error="m => (drawError = m)" />
       <div v-if="sample && hint" class="page-chart-note"><TIcon name="chart-bar" /><span>{{ hint }}</span></div>
     </template>
     <div v-else-if="empty" class="page-chart-note">{{ String(prop('emptyText') ?? 'No data') }}</div>
-    <TSkeleton v-else-if="loading" :lines="3" class="m-2" />
+    <TSkeleton v-else-if="loading" :lines="3" class="t-m-2" />
     <div v-else class="page-chart-note"><TIcon name="chart-bar" /><span>{{ hint }}</span></div>
   </div>
 </template>
@@ -145,7 +145,7 @@ defineExpose({ refresh: load })
 <style scoped>
 .page-chart { position: relative; height: 100%; width: 100%; min-height: 0; }
 .page-chart-note {
-  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 0.5rem; text-align: center; padding: 0.5rem;
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: var(--t-space-2); text-align: center; padding: var(--t-space-2);
   color: var(--tblr-secondary); font-size: 0.875rem;
 }
 </style>

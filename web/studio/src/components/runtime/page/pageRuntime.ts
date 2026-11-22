@@ -27,9 +27,19 @@ import { fieldOf, toInput } from '../../pages/formFields'
 import { filesIn, letGo } from '../../../files'
 
 export type PageRuntime = ReturnType<typeof createPageRuntime>
-export const pageRuntimeKey: InjectionKey<PageRuntime> = Symbol('page-runtime')
+/**
+ * What the app's components read and call: in the app, the page runtime; on the Page Builder's
+ * canvas, its design host (pages/designHost.ts), which reads the builder's page as it opens, runs
+ * no handlers, and lets a container's steps and tabs choose what's being edited. One set of
+ * components draws both, so the canvas shows what the app will.
+ */
+export type PageHost = Pick<PageRuntime,
+  'page' | 'catalog' | 'data' | 'types' | 'definition' | 'prop' | 'hidden' | 'setHidden' | 'collapsed' | 'steps' | 'step' | 'value' | 'setValue'
+  | 'problem' | 'check' | 'registerFocus' | 'registerTable' | 'registerChart' | 'tableState' | 'valueOfName' | 'call' | 'fire' | 'readName'
+  | 'linkOf' | 'follow' | 'reloads' | 'htmlClick' | 'goToPath' | 'forms' | 'openForm' | 'registerModule' | 'refreshModel' | 'files'>
+export const pageRuntimeKey: InjectionKey<PageHost> = Symbol('page-runtime')
 
-export function usePageRuntime(): PageRuntime {
+export function usePageRuntime(): PageHost {
   const runtime = inject(pageRuntimeKey)
   if (!runtime) throw new Error('No page runtime here.')
   return runtime
@@ -134,7 +144,23 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     if (component && changed[component.id] && key in changed[component.id]!) return changed[component.id]![key]
     const saved = component ? component.props?.[key] : page.props?.[key]
     const raw = saved !== undefined && saved !== null ? saved : definition(component, key)?.default ?? undefined
-    return hasExpression(raw) && definition(component, key)?.bindable ? bound(component, key, raw) : raw
+    if (hasExpression(raw) && definition(component, key)?.bindable) return bound(component, key, raw)
+    return component ? sourceWorkedOut(component, key, raw) : raw
+  }
+  /**
+   * A picture's or a PDF's source whose URL is an expression ({{ item.url }}, in a List view's
+   * template): the URL it gives, where it's shown. One that isn't an http(s) address or a path on
+   * the app is reported, and nothing loads.
+   */
+  function sourceWorkedOut(component: PageComponent, key: string, raw: JsonValue | undefined): JsonValue | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.from !== 'url' || !hasExpression(raw.url)) return raw
+    const kind = definition(component, key)?.kind
+    if (kind !== 'Image' && kind !== 'Pdf') return raw
+    const what = `${component.name}'s ${definition(component, key)!.label}`
+    const url = display(evaluate(raw.url as string, component, what)).trim()
+    const fits = !url || /^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//'))
+    if (!fits) report(`${what}: ${url} isn't an http(s) address or a path on the app; nothing is shown.`)
+    return { ...raw, url: fits && url ? url : null }
   }
 
   // ---- Expressions ----
@@ -394,12 +420,15 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
   /** A form's inputs that edit a field. */
   const formInputs = (form: PageComponent) =>
     [...formOf].filter(([id, f]) => f.id === form.id && inputs.has(byId.get(id)?.type ?? '') && fieldOfInput(byId.get(id)!)).map(([id]) => byId.get(id)!)
-  /** A form's model (with what its fields take), from its data item; null when it reads no model of the Project Database. */
+  /**
+   * A form's model (with what its fields take), from its data item; null when it reads no model
+   * of the Project Database or of a read-write database (the runtime lists only those it saves).
+   */
   function formModel(form: PageComponent): { model: RuntimeModel; fields: Map<string, EditField> } | null {
     const binding = form.props?.data
     const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
     const item = name ? (visible.get(form.id) ?? page.data ?? []).find(i => i.name === name) : null
-    if (!item || item.query || item.source) return null
+    if (!item || item.query) return null
     const model = data.models?.find(m => m.name === item.model)
     return model ? { model, fields: editFields(model, {}) } : null
   }
@@ -473,7 +502,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       return true
     }
     if (!model) {
-      state.error = `${form.name} reads no model of the Project Database.`
+      state.error = `${form.name} reads no model of the Project Database or of a read-write database.`
       void fire(form, 'error')
       return false
     }
@@ -519,7 +548,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     }
     const model = formModel(form)
     if (!model) {
-      state.error = `${form.name} reads no model of the Project Database.`
+      state.error = `${form.name} reads no model of the Project Database or of a read-write database.`
       void fire(form, 'error')
       return false
     }

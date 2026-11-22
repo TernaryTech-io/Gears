@@ -215,6 +215,56 @@ public class GearsEnvironment : RecordBase, IGearsRecord
 }
 
 /// <summary>
+/// A release of an environment: each time its database is brought to a commit (a promotion; on
+/// Development, a model save or Update database; recreating it), numbered from 1 per environment.
+/// The Environments page shows the latest as the environment's version, and lists them.
+/// </summary>
+[DbTable("gears_releases")]
+public class GearsRelease : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>Its number in the environment: 1, 2, …</summary>
+    public int Number { get; set; }
+
+    /// <summary>The commit released.</summary>
+    public string Commit { get; set; } = string.Empty;
+
+    /// <summary>What released it, such as "Promote to Staging" or "Save model".</summary>
+    public string What { get; set; } = string.Empty;
+
+    /// <summary>Who released it.</summary>
+    public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>Their name then, for the list.</summary>
+    public string UserName { get; set; } = string.Empty;
+
+    /// <summary>When.</summary>
+    public DateTime At { get; set; }
+}
+
+/// <summary>
+/// A project's settings that came after <see cref="GearsProject"/> (the Gears database can add
+/// tables but not yet columns): one row per project that has changed one.
+/// </summary>
+[DbTable("gears_project_settings")]
+public class GearsProjectSettings : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>
+    /// The app's name in its address (<c>/apps/{environment}/{stub}/</c>); <see langword="null"/>
+    /// for the default, the project's name in kebab case.
+    /// </summary>
+    public string? AppStub { get; set; }
+}
+
+/// <summary>
 /// An environment's settings that came after <see cref="GearsEnvironment"/> (the Gears database
 /// can add tables but not yet columns): one row per environment that has changed one.
 /// </summary>
@@ -384,6 +434,90 @@ public class AccessToken : RecordBase, IGearsRecord
     public DateTime? LastUsed { get; set; }
 }
 
+/// <summary>Who an Api Key acts for (see Gears-Plan.md, "API Builder").</summary>
+public enum ApiKeyKind
+{
+    /// <summary>A service, such as an automation: made by a Builder, limited to the Api Endpoints.</summary>
+    Service,
+    /// <summary>The user who made it: limited to the Api Endpoints and their role on the project.</summary>
+    User
+}
+
+/// <summary>
+/// A key that calls an environment's app API from outside the Studio, through Gears' proxy. Only
+/// its hash is stored. It reaches only <c>/apps/…</c>, never the rest of Gears' API.
+/// </summary>
+[DbTable("gears_api_keys")]
+public class ApiKey : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug: the key only reaches that environment's app.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>Who it acts for.</summary>
+    public ApiKeyKind Kind { get; set; }
+
+    /// <summary>A label, such as the service it's for.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Who made it; for a user key, also who it acts as.</summary>
+    public Key CreatedBy { get; set; } = Key.NewKey();
+
+    /// <summary>The SHA-256 hash of the key, hex.</summary>
+    [DbIndex(Unique = true)]
+    public string KeyHash { get; set; } = string.Empty;
+
+    /// <summary>The first characters of the key, to recognize it in lists.</summary>
+    public string Prefix { get; set; } = string.Empty;
+
+    /// <summary>When it was last used (to within a few minutes).</summary>
+    public DateTime? LastUsed { get; set; }
+}
+
+/// <summary>
+/// An environment's API documentation: the OpenAPI document Gears built for what its Api Keys may
+/// do at its commit (see Api-Documentation-Plan.md). One per environment, rebuilt when the
+/// environment moves to another commit; one whose JSON hasn't changed isn't written again.
+/// </summary>
+[DbTable("gears_api_specs")]
+public class GearsApiSpec : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The commit it describes.</summary>
+    public string Commit { get; set; } = string.Empty;
+
+    /// <summary>The environment's release then (<c>v12</c>), the document's version.</summary>
+    public string Release { get; set; } = string.Empty;
+
+    /// <summary>Whether <c>.gears/api.json</c> at <see cref="Commit"/> publishes it: anyone with its address reads it.</summary>
+    public bool Published { get; set; }
+
+    /// <summary>The OpenAPI 3.1 document, as JSON.</summary>
+    public string Json { get; set; } = string.Empty;
+
+    /// <summary>The SHA-256 hash of <see cref="Json"/>, hex: its ETag.</summary>
+    public string Hash { get; set; } = string.Empty;
+
+    /// <summary>
+    /// What it was built from (the commit, the release, the names it shows and the builder's
+    /// revision), to know when it's out of date without building it again.
+    /// </summary>
+    public string Source { get; set; } = string.Empty;
+
+    /// <summary>When it was built.</summary>
+    public DateTime BuiltAt { get; set; }
+
+    /// <summary>Why: <c>applied</c> (a save, an update or a promotion) or <c>requested</c> (missing or out of date when read).</summary>
+    public string Reason { get; set; } = string.Empty;
+}
+
 /// <summary>Where a saved query came from in the query page.</summary>
 public enum SavedQueryMode
 {
@@ -456,4 +590,52 @@ public class GearsDataSourceFile : RecordBase, IGearsRecord
 
     /// <summary>When it was written into the Project Database; <see langword="null"/> while it waits.</summary>
     public DateTime? WrittenAt { get; set; }
+}
+
+/// <summary>
+/// How an environment runs one of its project's workers (a pool its pipelines' nodes name):
+/// whether it runs there, and how much it takes on at once. A worker with no record runs with the
+/// defaults. Kept by Gears, not in git: Production may run more than Development.
+/// </summary>
+[DbTable("gears_worker_settings")]
+public class GearsWorkerSetting : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The worker's name, as the pipelines' nodes give it.</summary>
+    public string Worker { get; set; } = string.Empty;
+
+    /// <summary>Whether it runs in this environment.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Items it runs at once.</summary>
+    public int Concurrency { get; set; } = 4;
+
+    /// <summary>Items it claims at once.</summary>
+    public int BatchSize { get; set; } = 2000;
+}
+
+/// <summary>
+/// What a project's Worker was built with at a commit: its node types and its pipelines' checks,
+/// as its <c>gears-work describe</c> printed them. Kept for each commit it was described at (a
+/// Worker start, a promotion, a refresh), so the canvas and promotion know what the code has.
+/// </summary>
+[DbTable("gears_node_catalogs")]
+public class GearsNodeCatalog : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The commit it was built from.</summary>
+    public string Commit { get; set; } = string.Empty;
+
+    /// <summary>The describe output (JSON).</summary>
+    public string Json { get; set; } = "{}";
+
+    /// <summary>When it was described (UTC).</summary>
+    public DateTime Described { get; set; }
 }

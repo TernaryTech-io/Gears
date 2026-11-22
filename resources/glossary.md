@@ -82,6 +82,10 @@ An external database connection to another database.
 
 A qualifier for external data sources indicating there should be no modification of data, which will exclude functionality for CRUD operations.
 
+### Embedded Model
+
+A model for part of a document database's documents (MongoDB, LiteDB), such as an order's address or its lines: saved inside the documents of the model that embeds it, not in a collection of its own, so it has no key and is read and written with that model's records. Gears reads one from each nested object it finds when it samples a collection.
+
 # File Storage
 
 Gears can store and retrieve files from it’s own file storage systems, external file storage systems, or APIs.
@@ -106,6 +110,10 @@ Future implementations will include external file storage through s3 compatible 
 
 A harness for storing and retrieving files through another applications API.
 
+## File Properties
+
+A model's property of the **File** kind holds one file kept in the environment's File Storage: its value is the file's id, name, size and type, as JSON. One of the **Files** kind holds several: a list of those values, kept on the record as an Array is. A form edits either with a File input (several files with **Several files** on), and a table shows the files' names, each linked to its download. Files aren't filtered or sorted on.
+
 # Studio Terms
 
 ## Schema
@@ -115,6 +123,10 @@ When referring to a database, or data model, the term schema will represent the 
 ### Model
 
 A model, or entity represents a collection of data in a single class. Specifically, one model will become a C# class. Models will be built inside of the **Model Builder**
+
+### Shape / Model
+
+A model that only describes a structure, with no table or migrations: what data must become, such as a target system's records or a file to export. It's built in the **Model Builder** like any model, pulled in from an external connection or a file, or designed. Pipelines map their data onto it (see Automation). Planned 2026-11-17.
 
 ### Base Interface
 
@@ -168,7 +180,11 @@ On a page, a component can follow the row selected in a table above it (master-d
 
 ### Canvas
 
-The centre of the Page Builder: the page's main area as a 12-column grid that components are placed on, moved and resized.
+The centre of the Page Builder: the page's main area, drawn with the app's own components. Components go one under another; **Columns** put them side by side. Its toolbar shows the page on a **desktop**, a **tablet** or a **phone** (each column's width for that device), and in a **density** to preview, without changing the theme.
+
+### Columns
+
+A component that puts others side by side: its columns, each holding components one under another. Each column has a width on a desktop, a tablet (the desktop's unless set) and a phone (the full width unless set): twelfths, **its content** (as wide as what's in it) or **the rest** (what's left of the row). Ready-made sets: halves, thirds, quarters, two thirds and one third, sidebar and content. Pages made before Columns were converted: components side by side became Columns.
 
 ### Inspector
 
@@ -180,11 +196,11 @@ A component that belongs to the page rather than sitting on the grid: the **Side
 
 - **Side Panel**: slides in from the right or left (Retool's drawer frame). Its components stack in one column.
 - **Modal Panel**: opens in the middle of the page over an overlay (Retool's modal frame). Its components stack in one column.
-- **Split Panel**: a fixed panel beside the main canvas, on the right or left, with its own grid and an optional resize handle (Retool's split pane frame).
+- **Split Panel**: a fixed panel beside the main canvas, on the right or left, its components one under another (and Columns), with an optional resize handle (Retool's split pane frame).
 
 ### Containers
 
-Components that hold other components. Each lays them out on its own 12-column **grid**, or in a **stack** (one after another, in a column or a row, with how they're spread and lined up, a gap, and wrapping).
+Components that hold other components. Each lays them out on its own 12-column **grid** (free placement, for dashboards; on a phone they go one under another), or in a **stack** (one after another, in a column or a row, with how they're spread and lined up, a gap, and wrapping). Their **Height** is **Fit content** (they grow with what's in them) or **Fixed** (what's in them scrolls).
 
 - **Container**: a card with an optional header (a title) and footer (buttons), and a border.
 - **Collapsible container**: a container whose header folds its body away and opens it again; Collapsed sets how it starts.
@@ -223,6 +239,42 @@ Builds modules out of components.
 A reusable collection of components, usually several, designed to be placed on many pages so the same thing isn't built over and over (for example, a customer summary: stat cards, a chart and a table). Changing a module changes it on every page it's on. It has its own data items and variables, and takes **inputs** from the page it's on (a customer's Id): variables the page sets on each **Module component** that places it. The names inside it are its own; the page reads them through the Module component (`customerSummary1.ordersTable`).
 
 (Earlier, "module" meant one table, form or detail view; those are now components.)
+
+# Automation
+
+Planned 2026-11-17 (`resources/Automation-Plan.md`); not built yet.
+
+## Pipeline
+
+A bulk, ETL-style automation: a trigger starts a long-running process over a large amount of data, queued and batched, run by the project's worker host. It usually follows five **stages**: Extract & Analyze, Organize, Transform & Map, Correction & Validation, and Import to Target.
+
+## Workflow
+
+An n8n-style automation: a trigger runs a few steps for one request or record, at once, on the Gears server. Not to be confused with a page's event handlers.
+
+### Node type / Node
+
+A **node type** is what a step can do: built in, written by a developer in C#, brought by a connector, or described by a **node template**. A **node** is a node type placed on a pipeline's or workflow's canvas, with its settings. (The Migrator's runner and step.)
+
+### Source record
+
+A pipeline's data as extracted, stored as a model in the Project Database and never changed afterwards.
+
+### State
+
+A pipeline work item's in-transit data, as JSON, passed from node to node. Only each node's changes are stored, so the item can go back to any point.
+
+### Gate
+
+A pipeline node where items wait for a person to review, correct or approve them.
+
+### Credential
+
+A named, typed entry in an environment's **Vault** for signing in to another system (an API key, a password, an OAuth 2 connection). A **service** credential belongs to the environment and is preferred; a **personal** credential is a person's own connected account, for when a system requires one.
+
+### Node template
+
+A JSON description of a REST service (its sign-in, operations, paging and limits) that a generic node runs, so a connector to a well-known system needs no code.
 
 ### Configuration export and import
 

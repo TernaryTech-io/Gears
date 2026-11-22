@@ -28,6 +28,11 @@ public sealed record SourceFile(string Path, string Content);
 /// <param name="Changes">The changes it found.</param>
 /// <param name="NothingToPush">There were no new commits.</param>
 public sealed record PushResponse(BuildRun? Run, List<ModelChange> Changes, bool NothingToPush);
+public sealed record NodeSetting(string Name, string Type, string Label, string? Description, bool Required);
+public sealed record NodeType(string Key, string Name, string? Category, string? Description, string Gather, bool ChangesShape, List<string> Outputs, List<NodeSetting> Settings, string? Assembly);
+public sealed record PipelineProblem(string Severity, string Path, string Message);
+public sealed record PipelineChecks(string Name, List<PipelineProblem> Issues);
+public sealed record NodeCatalog(string? Commit, bool Described, DateTime? Since, List<NodeType> NodeTypes, List<PipelineChecks> Pipelines, List<JsonElement> Unreadable);
 
 /// <summary>The Gears server API the CLI uses, authenticated with a personal access token.</summary>
 public sealed class GearsClient : IDisposable
@@ -82,6 +87,14 @@ public sealed class GearsClient : IDisposable
             return new PushResponse(null, [], true);
         return new PushResponse(body.GetProperty("run").Deserialize<BuildRun>(Json), body.GetProperty("changes").Deserialize<List<ModelChange>>(Json) ?? [], false);
     }
+
+    /// <summary>The node types an environment's commit was built with (the Worker's catalog).</summary>
+    public Task<NodeCatalog> NodesAsync(string project, string environment, CancellationToken token = default)
+        => Get<NodeCatalog>($"api/projects/{project}/nodes?environment={Uri.EscapeDataString(environment)}", token);
+
+    /// <summary>Has the server build the head of Development and list its Worker's node types.</summary>
+    public async Task<BuildRun> RefreshNodesAsync(string project, CancellationToken token = default)
+        => (await Send<JsonElement>(HttpMethod.Post, $"api/projects/{project}/nodes/refresh", null, token)).GetProperty("run").Deserialize<BuildRun>(Json)!;
 
     public async Task<BuildRun> UpdateDevelopmentAsync(string project, CancellationToken token = default)
         => (await Send<JsonElement>(HttpMethod.Post, $"api/projects/{project}/environments/development/update", null, token)).GetProperty("run").Deserialize<BuildRun>(Json)!;

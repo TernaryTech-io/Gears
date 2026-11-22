@@ -117,7 +117,7 @@ const paged = computed(() => fromData.value && binding.value.pageSize > 0 && tot
 
 // ---- Look ----
 const columns = computed(() => Math.min(6, Math.max(1, Number(props.prop('columns') ?? 3))))
-const gap = computed(() => ({ none: '0', small: '0.25rem', large: '1rem' } as Record<string, string>)[text('gap')] ?? '0.5rem')
+const gap = computed(() => ({ none: '0', small: 'var(--t-space-1)', large: 'var(--t-space-4)' } as Record<string, string>)[text('gap')] ?? 'var(--t-space-2)')
 const ratio = computed(() => ({ square: '1 / 1', '4:3': '4 / 3', '16:9': '16 / 9' } as Record<string, string>)[text('shape') || 'square'] ?? 'auto')
 const radius = computed(() => ({ none: '0', large: 'calc(var(--tblr-border-radius) * 3)' } as Record<string, string>)[text('radius')] ?? 'var(--tblr-border-radius)')
 const captions = computed(() => text('captions') || 'below')
@@ -152,7 +152,7 @@ defineExpose({
 
 <template>
   <div class="page-grid-view">
-    <TAlert v-if="error" color="error" :title="error" class="m-2" />
+    <TAlert v-if="error" color="error" :title="error" class="t-m-2" />
     <div v-else-if="!pictures.length && !loading" class="page-grid-empty">
       {{ fromData && !gallery.image ? (preview ? 'Choose its image field in Content › Fields.' : '') : String(prop('emptyText') ?? 'No pictures') }}
     </div>
@@ -169,7 +169,7 @@ defineExpose({
           <span v-if="captions === 'below' && p.caption" class="page-grid-caption">{{ p.caption }}</span>
         </li>
       </ul>
-      <div v-if="paged" class="d-flex justify-content-center pt-2">
+      <div v-if="paged" class="d-flex justify-content-center t-pt-2">
         <TPagination v-model:page="page" :total="total" :items-per-page="binding.pageSize" size="sm" />
       </div>
     </div>
@@ -182,7 +182,7 @@ defineExpose({
 .page-grid-scroll { height: 100%; overflow-y: auto; }
 .page-grid-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--grid-columns), minmax(0, 1fr)); gap: var(--grid-gap); }
 @media (max-width: 576px) { .page-grid-list { grid-template-columns: repeat(min(var(--grid-columns), 2), minmax(0, 1fr)); } }
-.page-grid-item { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.page-grid-item { display: flex; flex-direction: column; gap: var(--t-space-1); min-width: 0; }
 .page-grid-frame { position: relative; display: block; width: 100%; padding: 0; border: 0; overflow: hidden; background: var(--tblr-bg-surface-secondary); }
 button.page-grid-frame { cursor: pointer; }
 button.page-grid-frame:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: 2px; }
@@ -190,6 +190,6 @@ button.page-grid-frame:focus-visible { outline: 2px solid var(--tblr-primary); o
 button.page-grid-frame:hover img { transform: scale(1.03); }
 .page-grid-missing { position: absolute; inset: 0; display: grid; place-items: center; color: var(--tblr-secondary); font-size: 1.5rem; min-height: 4rem; }
 .page-grid-caption { font-size: 0.8125rem; color: var(--tblr-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.page-grid-caption.over { position: absolute; left: 0; right: 0; bottom: 0; padding: 1rem 0.5rem 0.375rem; color: #fff; background: linear-gradient(transparent, rgba(0, 0, 0, 0.65)); text-align: left; }
+.page-grid-caption.over { position: absolute; left: 0; right: 0; bottom: 0; padding: var(--t-space-4) var(--t-space-2) var(--t-space-2); color: #fff; background: linear-gradient(transparent, rgba(0, 0, 0, 0.65)); text-align: left; }
 .page-grid-empty { height: 100%; display: grid; place-items: center; color: var(--tblr-secondary); font-size: 0.875rem; }
 </style>

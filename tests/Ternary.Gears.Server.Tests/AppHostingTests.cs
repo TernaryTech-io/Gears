@@ -47,7 +47,7 @@ public class AppHostingTests
         await StartAsync(owner, id, "development");
         status = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/environments/development/app"));
         Assert.Equal("Running", status.GetProperty("status").GetString());
-        Assert.Equal($"/apps/{id}/development/", status.GetProperty("address").GetString());
+        Assert.Equal("/apps/development/online-shop/", status.GetProperty("address").GetString());
 
         // Editors write, Viewers read.
         var created = await editor.PostAsJsonAsync($"/apps/{id}/development/{Products}", new { name = "Lamp" }, Json);

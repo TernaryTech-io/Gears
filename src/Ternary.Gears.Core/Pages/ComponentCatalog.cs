@@ -3,6 +3,21 @@ using System.Text.Json.Serialization;
 
 namespace Ternary.Gears.Pages;
 
+/// <summary>
+/// How a component's height is decided (App-Design-Plan.md): its place on the grid is the least
+/// height of one that hugs its content or holds others, and the height of a fixed one.
+/// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ComponentSizing>))]
+public enum ComponentSizing
+{
+    /// <summary>As tall as its content (text, inputs, buttons, cards), at least its place.</summary>
+    Hug,
+    /// <summary>Its place's height (charts, pictures, a PDF, an iframe, editors): it has no height of its own.</summary>
+    Fixed,
+    /// <summary>Grows with what it holds (containers, forms, modules, lists, tables), unless its Height is Fixed, when it scrolls inside its place.</summary>
+    Container
+}
+
 /// <summary>Where a component goes: on a grid or in a stack, as a frame of the page, or the page itself.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<ComponentPlacement>))]
 public enum ComponentPlacement
@@ -49,6 +64,11 @@ public enum PropertyKind
     Buttons,
     /// <summary>A stepped container's steps: a list of <see cref="ContainerStep"/>, each with its own slot.</summary>
     Steps,
+    /// <summary>
+    /// A Columns component's columns: a list of <see cref="PageColumn"/>, each with its own slot (a
+    /// stack) and its width on a desktop, a tablet and a phone.
+    /// </summary>
+    ColumnSpans,
     /// <summary>An input's validation rules: a list of <see cref="ValidationRule"/>.</summary>
     Rules,
     /// <summary>A select's options: a list of <see cref="SelectOption"/>.</summary>
@@ -192,6 +212,9 @@ public sealed record ComponentType(string Type, string Label, string Icon, strin
 
     /// <summary>The values others can read of it (<see cref="ComponentCatalog.StateOf"/>).</summary>
     public IReadOnlyList<StateDefinition> State => ComponentCatalog.StateOf(this);
+
+    /// <summary>How its height is decided (<see cref="ComponentCatalog.SizingOf"/>).</summary>
+    public ComponentSizing Sizing => ComponentCatalog.SizingOf(Type);
 }
 
 /// <summary>
@@ -242,6 +265,9 @@ public static class ComponentCatalog
 
     /// <summary>A module placed on a page (<see cref="ModuleDocument"/>), by name, with its inputs' values.</summary>
     public const string Module = "module";
+
+    /// <summary>Columns side by side (<see cref="PageColumn"/>), each a stack of components: how a page lays components beside each other.</summary>
+    public const string ColumnsType = "columns";
 
     /// <summary>The Field setting every input has: in a form, the model's property it edits.</summary>
     private static readonly PropertyDefinition FormFieldProperty = new("field", "Field", "Content", PropertyKind.FormField)
@@ -322,6 +348,20 @@ public static class ComponentCatalog
     /// an input's value, a table's selected rows and page, a chart's point, a container's step, a
     /// data item's state; and whether it's hidden, for what can be.
     /// </summary>
+    /// <summary>The types that hold others or a list of rows, and grow with them (<see cref="ComponentSizing.Container"/>).</summary>
+    private static readonly HashSet<string> Holding =
+        ["container", "collapsibleContainer", "steppedContainer", "tabbedContainer", "form", Module, "listView", "gridView", "table", "advancedTable", "editableTable"];
+
+    /// <summary>The types with no height of their own: their place's (<see cref="ComponentSizing.Fixed"/>). Charts are too.</summary>
+    private static readonly HashSet<string> Placed =
+        ["image", "circularImage", "icon", "divider", "imageGrid", "pdfViewer", "iframe", "html", "textArea", "codeEditor", "richTextEditor", "listBox"];
+
+    /// <summary>How a type's height is decided: it holds others, it takes its place's, or it hugs its content.</summary>
+    public static ComponentSizing SizingOf(string type) =>
+        Holding.Contains(type) ? ComponentSizing.Container
+        : Placed.Contains(type) || type.EndsWith("Chart", StringComparison.Ordinal) || type is "sparkline" or "heatMap" ? ComponentSizing.Fixed
+        : ComponentSizing.Hug;
+
     public static IReadOnlyList<StateDefinition> StateOf(ComponentType type)
     {
         List<StateDefinition> state = [];
@@ -422,10 +462,23 @@ public static class ComponentCatalog
         Options = [new("normal", "Normal"), new("none", "None")]
     };
 
+    // A panel's: grow with its content (a modal down the page) instead of scrolling inside it.
     private static PropertyDefinition ExpandToFit() => new("expandToFit", "Expand content to fit", Appearance, PropertyKind.Boolean)
     {
         Default = false,
         Help = "Grow with the content instead of scrolling."
+    };
+
+    /// <summary>
+    /// The Height of a component that holds others or rows: Fit content (its place is a least
+    /// height, and it grows with what's in it, pushing what's below down) or Fixed (its place's
+    /// height; what's in it scrolls). Before page format 2, "Expand content to fit".
+    /// </summary>
+    private static PropertyDefinition Height() => new("height", "Height", Appearance, PropertyKind.Choice)
+    {
+        Default = "auto",
+        Options = [new("auto", "Fit content"), new("fixed", "Fixed")],
+        Help = "Fit content grows with what's in it, pushing what's below down; Fixed keeps its place's height, and what's in it scrolls."
     };
 
     private static PropertyDefinition Position() => new("position", "Position", Appearance, PropertyKind.Choice)
@@ -494,7 +547,7 @@ public static class ComponentCatalog
         new("showBorder", "Show border", Appearance, PropertyKind.Boolean) { Default = true },
         new("borderColor", "Border color", Appearance, PropertyKind.Color) { Default = "default", Options = Colors, ShowWhen = new("showBorder", ["true"]) },
         new("borderWidth", "Border thickness", Appearance, PropertyKind.Number) { Default = 1, Min = 1, Max = 8, Unit = "px", ShowWhen = new("showBorder", ["true"]) },
-        ExpandToFit(),
+        Height(),
         Hidden(false),
         new("display", "Display", Layout, PropertyKind.Choice)
         {
@@ -931,7 +984,7 @@ public static class ComponentCatalog
     /// <summary>An image or PDF before one is chosen.</summary>
     private static JsonObject NoSource() => new() { ["from"] = "page", ["name"] = null, ["url"] = null };
 
-    private const string SourceHelp = "With the page: uploaded here, deployed and promoted with the page. File Storage: each environment's own file by that name. Or a URL.";
+    private const string SourceHelp = "With the page: uploaded here, deployed and promoted with the page. File Storage: each environment's own file by that name. Or a URL, which can be an expression: {{ item.url }} in a List view's template.";
 
     /// <summary>What an Image and a Circular image share: the picture, its alternative text, and what a click does.</summary>
     private static PropertyDefinition[] PictureProperties(string label) =>
@@ -1012,12 +1065,7 @@ public static class ComponentCatalog
         .. advanced ? AdvancedTableTools() : [],
         .. editable ? EditableTableTools() : [],
         Hidden(false),
-        new("height", "Height", Spacing, PropertyKind.Choice)
-        {
-            Default = "fixed",
-            Options = [new("auto", "Auto"), new("fixed", "Fixed")],
-            Help = "Auto grows with its rows; Fixed keeps its place's height, and the rows scroll."
-        },
+        Height(),
         Margin()
     ];
 
@@ -1107,6 +1155,7 @@ public static class ComponentCatalog
     [
         new(PageType, "Page", "file", "", "The page itself: its title, address and width.", ComponentPlacement.Page, "page", 0, 0,
             [
+                new("icon", "Icon", Content, PropertyKind.Icon) { Default = "", Help = "Its icon in the app's menu. Empty for the default." },
                 new("title", "Title", Content, PropertyKind.Text) { MaxLength = 200, Bindable = true, Help = "Shown at the top of the page. Empty for none." },
                 new("browserTitle", "Browser title", Content, PropertyKind.Text) { MaxLength = 200, Bindable = true, Help = "The browser tab's title. Empty for the page's name." },
                 new("maxWidth", "Max width", Spacing, PropertyKind.Size)
@@ -1128,7 +1177,8 @@ public static class ComponentCatalog
             ],
             [new("load", "Load", "The page is opened."), new("paramsChange", "Address change", "The values in its address change while it's open.")],
             [],
-            [new("body", "Canvas", SlotLayout.Grid)]),
+            // A page is a stack: components one under another, Columns side by side (page format 3).
+            [new("body", "Canvas", SlotLayout.Stack)]),
 
         new("sidePanel", "Side panel", "layout-sidebar-right", "Frames",
             "Slides in from the right or left to show information or a form.", ComponentPlacement.Frame, "sidePanel", 0, 0,
@@ -1227,7 +1277,37 @@ public static class ComponentCatalog
             ],
             ShowAndHide("split panel"),
             ShowHideToggle("split panel"),
-            [new("body", "Body", SlotLayout.Grid)]),
+            [new("body", "Body", SlotLayout.Stack)]),
+
+        new(ColumnsType, "Columns", "layout-columns", "Containers",
+            "Columns side by side, each holding components one under another. Each column has its width on a desktop, a tablet and a phone (full width unless set).",
+            ComponentPlacement.Content, "columns", 12, 10,
+            [
+                new("columns", "Columns", Content, PropertyKind.ColumnSpans)
+                {
+                    Default = new JsonArray(
+                        new JsonObject { ["id"] = "column1", ["span"] = 6 },
+                        new JsonObject { ["id"] = "column2", ["span"] = 6 }),
+                    Help = "Each column's width in twelfths (or as wide as its content, or the rest), on a desktop, a tablet and a phone."
+                },
+                new("align", "Align", Layout, PropertyKind.Choice)
+                {
+                    Default = "start",
+                    Options = [new("start", "Top", Icon: "arrow-bar-to-up"), new("center", "Middle", Icon: "arrow-bar-both"), new("end", "Bottom", Icon: "arrow-bar-to-down"), new("stretch", "Stretch", Icon: "arrows-vertical")],
+                    Help = "How columns of different heights line up. Stretch makes them all as tall as the tallest."
+                },
+                new("gap", "Gap", Layout, PropertyKind.Choice)
+                {
+                    Default = "theme",
+                    Options = [new("theme", "Theme"), new("none", "None"), new("small", "Small"), new("medium", "Medium"), new("large", "Large")],
+                    Help = "The space between columns, and between rows of them when they wrap. Theme is the space between components above and below each other; all follow the density."
+                },
+                Hidden(false),
+                Margin()
+            ],
+            [],
+            [new("show", "Show", "Shows the columns.", []), new("hide", "Hide", "Hides the columns.", [])],
+            [new("column", "Column", SlotLayout.Stack, ListProperty: "columns")]),
 
         new("container", "Container", "box", "Containers", "A card around other components, laid out on its own grid or in a stack.", ComponentPlacement.Content, "container", 6, 30,
             [.. ContainerProperties("Container", header: true, footer: true)],
@@ -1243,6 +1323,8 @@ public static class ComponentCatalog
                 {
                     Default = new JsonObject(), Help = "Each input's value: fixed, or an expression ({{ ordersTable.selectedRow.CustomerId }}). Left empty, its default."
                 },
+                // Its place is a least height: a form that grows with its record makes it taller, not a scroll bar.
+                Height(),
                 Hidden(false),
                 Margin()
             ],
@@ -1380,7 +1462,7 @@ public static class ComponentCatalog
             [new("tab", "Tab", SlotLayout.Grid, LayoutProperty: "display", ListProperty: "tabs")]),
 
         new("fileInput", "File input", "file-upload", "Forms",
-            "A file, picked or dropped, kept in the environment's File Storage. Its value is the file's id, name, size and type, as JSON.",
+            "A file, picked or dropped, kept in the environment's File Storage. Its value is the file's id, name, size and type, as JSON; with Several files, a JSON list of them.",
             ComponentPlacement.Content, "fileInput", 6, 11,
             [
                 .. FieldProperties(labelPosition: true),
@@ -1393,6 +1475,7 @@ public static class ComponentCatalog
                     Help = "images, documents, or extensions such as .pdf, .docx. Empty for any file."
                 },
                 new("maxSize", "Largest file", Validation, PropertyKind.Number) { Min = 1, Max = 100, Unit = "MB", Help = "Up to 100 MB, File Storage's own limit. Empty for that." },
+                new("multiple", "Several files", Content, PropertyKind.Boolean) { Default = false, Help = "Takes a list of files, as a Files property keeps them." },
                 .. Editable(),
                 Required(),
                 Hidden(false),

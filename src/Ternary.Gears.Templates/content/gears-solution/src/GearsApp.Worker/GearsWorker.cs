@@ -1,0 +1,250 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+// Only ModelLibrary from the models: importing their namespace would let a model's name (Task, say) clash with a framework type.
+using ModelLibrary = GearsApp.Models.ModelLibrary;
+using Ternary.Data;
+using Ternary.Data.GearsProvider;
+using Ternary.Gears.Pipelines;
+using Ternary.Gears.Pipelines.Data;
+
+namespace GearsApp.Worker;
+
+/// <summary>
+/// The worker host: the project's models, the work queue and the pipelines it was built with
+/// (<c>pipelines/*.json</c> beside it, from <c>.gears/pipelines</c>), run by workers. Without a
+/// command it runs as a service. The commands Gears runs, each printing one JSON object:
+/// <list type="bullet">
+/// <item><c>gears-work describe</c>: the node types and each pipeline's checks. Needs no database.</item>
+/// <item><c>gears-work start &lt;pipeline&gt; [--node id] [--values json] [--source Type:Id]</c>: starts a run with one item.</item>
+/// <item><c>gears-work status &lt;run&gt;</c>: a run's status and its counts by node and field.</item>
+/// <item><c>gears-work drain</c>: runs every worker until there's nothing to do.</item>
+/// </list>
+/// </summary>
+/// <remarks>
+/// Configuration: <c>Gears:Workers</c> names the workers this instance runs (comma separated;
+/// all the pipelines use, by default), and <c>Gears:WorkerSettings:{name}</c> sets one's
+/// <see cref="WorkerSettings"/>. Gears owns this file: it's brought up to the current template
+/// when the model is saved.
+/// </remarks>
+public static class GearsWorker
+{
+    public const string Command = "gears-work";
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    };
+
+    public static async Task<int> RunAsync(string[] args, Action<IServiceCollection>? configure = null)
+    {
+        var command = args.Length > 1 && args[0] == Command ? args[1] : null;
+        var pipelines = LoadPipelines(out var unreadable);
+        var types = NodeTypeRegistry.FromAssemblies([.. NodeAssemblies()]);
+        if (command == "describe")
+            return Write(Describe(types, pipelines, unreadable));
+
+        // The command's own arguments aren't configuration.
+        var builder = Host.CreateApplicationBuilder(command is null ? args : []);
+        // The workers poll the work tables: EF's commands would fill the log.
+        builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
+        foreach (var category in ModelLibrary.Categories)
+            builder.Services.UseGearsProviderDataSource(category, ModelLibrary.Settings(builder.Configuration, category));
+        // The Database Data Sources, on their own connections (GearsWorkDatabases.cs, written by Gears).
+        GearsWorkDatabases.Register(builder.Services, builder.Configuration);
+        builder.Services.AddGearsWork(builder.Configuration);
+        // What the built-in node types read: the definitions beside the build, and the models by name.
+        var definitions = GearsDefinitions.LoadBesideApp();
+        builder.Services.AddSingleton(definitions);
+        builder.Services.AddSingleton(sp => GearsModels.Of(sp, [.. ModelLibrary.Categories, .. ModelLibrary.Databases], definitions));
+        // The environment's File Storage: the Project Database's file store, beside the models' category.
+        if (ModelLibrary.Categories.FirstOrDefault() is { } filesCategory)
+        {
+            var filesProvider = ModelLibrary.Settings(builder.Configuration, filesCategory).Provider;
+            builder.Services.AddSingleton<IGearsFiles>(sp => new FileStoreFiles(sp, filesCategory, filesProvider));
+        }
+        configure?.Invoke(builder.Services);
+        var usable = pipelines.Where(p => !PipelineChecks.Check(p, types).Any(i => i.Severity == IssueSeverity.Error)).ToList();
+        builder.Services.AddSingleton(sp => new PipelineRuntime(sp.GetRequiredService<IWorkStore>(), types, usable, sp, sp.GetRequiredService<ILoggerFactory>()));
+        var workers = Workers(builder.Configuration, usable);
+        if (command is null)
+            foreach (var settings in workers)
+                builder.Services.AddSingleton<IHostedService>(sp => new WorkerService(sp.GetRequiredService<PipelineRuntime>(), settings));
+
+        using var host = builder.Build();
+        host.Services.GetRequiredService<WorkTables>().EnsureCreated();
+        var runtime = host.Services.GetRequiredService<PipelineRuntime>();
+        switch (command)
+        {
+            case null:
+                foreach (var pipeline in pipelines.Except(usable))
+                    host.Services.GetRequiredService<ILogger<PipelineRuntime>>().LogError("The pipeline {Pipeline} has errors, so it doesn't run; gears-work describe lists them.", pipeline.Name);
+                await host.RunAsync();
+                return 0;
+            case "start":
+                return Write(await StartAsync(runtime, args));
+            case "status":
+                return Write(await StatusAsync(runtime.Store, args));
+            case "drain":
+                return Write(await DrainAsync(runtime, workers));
+            default:
+                return Write(new JsonObject { ["error"] = $"There's no gears-work command {command}: use describe, start, status or drain." }, 2);
+        }
+    }
+
+    /// <summary>The pipelines beside the host, and any it couldn't read.</summary>
+    private static List<PipelineDefinition> LoadPipelines(out List<(string File, string Error)> unreadable)
+    {
+        unreadable = [];
+        var folder = Path.Combine(AppContext.BaseDirectory, "pipelines");
+        var pipelines = new List<PipelineDefinition>();
+        if (!Directory.Exists(folder))
+            return pipelines;
+        foreach (var file in Directory.EnumerateFiles(folder, "*.json").Order())
+        {
+            try { pipelines.Add(PipelineDefinition.Parse(File.ReadAllText(file))); }
+            catch (JsonException ex) { unreadable.Add((Path.GetFileName(file), ex.Message)); }
+        }
+        return pipelines;
+    }
+
+    /// <summary>This project, the engine (Ternary.Gears.Core) and the packages beside it that use it: where node types are.</summary>
+    private static IEnumerable<Assembly> NodeAssemblies()
+    {
+        var self = Assembly.GetEntryAssembly() ?? typeof(GearsWorker).Assembly;
+        yield return self;
+        // The standard nodes (Data Source, Conversion, Map…) are the engine's own (Ternary.Gears.Core).
+        yield return typeof(PipelineRuntime).Assembly;
+        var runtime = typeof(PipelineRuntime).Assembly.GetName().Name;
+        foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll"))
+        {
+            Assembly assembly;
+            try
+            {
+                var name = AssemblyName.GetAssemblyName(file);
+                if (name.Name == self.GetName().Name || name.Name == runtime)
+                    continue;
+                assembly = Assembly.Load(name);
+                if (!assembly.GetReferencedAssemblies().Any(r => r.Name == runtime))
+                    continue;
+            }
+            catch (Exception e) when (e is BadImageFormatException or FileLoadException or FileNotFoundException)
+            {
+                continue;
+            }
+            yield return assembly;
+        }
+    }
+
+    /// <summary>The workers this instance runs: <c>Gears:Workers</c>, or every worker the pipelines name.</summary>
+    private static List<WorkerSettings> Workers(IConfiguration configuration, IReadOnlyList<PipelineDefinition> pipelines)
+    {
+        var names = configuration["Gears:Workers"] is { Length: > 0 } list
+            ? list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : pipelines.SelectMany(p => p.Nodes).Select(n => n.Worker).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return [.. names.Select(name =>
+        {
+            var settings = new WorkerSettings { Name = name };
+            configuration.GetSection($"Gears:WorkerSettings:{name}").Bind(settings);
+            settings.Name = name;
+            return settings;
+        })];
+    }
+
+    private static JsonObject Describe(NodeTypeRegistry types, List<PipelineDefinition> pipelines, List<(string File, string Error)> unreadable)
+    {
+        var result = new JsonObject
+        {
+            ["nodeTypes"] = new JsonArray([.. types.Types.OrderBy(t => t.Key).Select(t => (JsonNode)new JsonObject
+            {
+                ["key"] = t.Key,
+                ["name"] = t.Name,
+                ["category"] = t.Category,
+                ["description"] = t.Description,
+                ["gather"] = t.Gather.ToString(),
+                ["changesShape"] = t.ChangesShape,
+                ["outputs"] = new JsonArray([.. t.Outputs.Select(o => (JsonNode)o)]),
+                ["settings"] = JsonSerializer.SerializeToNode(t.Settings, Json),
+                ["assembly"] = t.Type.Assembly.GetName().Name,
+                ["outputsFrom"] = t.OutputsFrom
+            })]),
+            ["pipelines"] = new JsonArray([.. pipelines.Select(p => (JsonNode)new JsonObject
+            {
+                ["name"] = p.Name,
+                ["issues"] = JsonSerializer.SerializeToNode(PipelineChecks.Check(p, types), Json)
+            })]),
+            ["unreadable"] = new JsonArray([.. unreadable.Select(u => (JsonNode)new JsonObject { ["file"] = u.File, ["error"] = u.Error })])
+        };
+        return result;
+    }
+
+    private static async Task<JsonObject> StartAsync(PipelineRuntime runtime, string[] args)
+    {
+        if (args.Length < 3)
+            return new JsonObject { ["error"] = "Name the pipeline: gears-work start <pipeline>." };
+        var values = Option(args, "--values") is { } json ? JsonNode.Parse(json) as JsonObject ?? [] : [];
+        SourceRef? source = Option(args, "--source") is { } text && text.Split(':', 2) is [var type, var id] ? new SourceRef(type, id) : null;
+        try
+        {
+            var run = await runtime.StartAsync(args[2], [new WorkSeed(WorkState.Of(values), source, Option(args, "--node"))], Option(args, "--by") ?? "gears-work");
+            return new JsonObject { ["runId"] = run.Id.ToString(), ["pipeline"] = run.Pipeline };
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or ArgumentException)
+        {
+            // No such pipeline (or one with errors, which doesn't run), or no such entry node.
+            return new JsonObject { ["error"] = ex.Message };
+        }
+    }
+
+    private static async Task<JsonObject> StatusAsync(IWorkStore store, string[] args)
+    {
+        if (args.Length < 3 || !Guid.TryParse(args[2], out var runId))
+            return new JsonObject { ["error"] = "Give the run's id: gears-work status <run>." };
+        var run = await store.GetRunAsync(runId);
+        if (run is null)
+            return new JsonObject { ["error"] = $"There's no run {runId}." };
+        return new JsonObject
+        {
+            ["runId"] = run.Id.ToString(),
+            ["pipeline"] = run.Pipeline,
+            ["status"] = run.Status.ToString(),
+            ["started"] = run.Started,
+            ["nodes"] = JsonSerializer.SerializeToNode(await store.GetNodeCountsAsync(runId), Json),
+            ["fields"] = JsonSerializer.SerializeToNode(await store.GetFieldCountsAsync(runId), Json)
+        };
+    }
+
+    private static async Task<JsonObject> DrainAsync(PipelineRuntime runtime, List<WorkerSettings> workers)
+    {
+        var instances = workers.Select(w => runtime.Worker(w)).ToList();
+        var items = 0;
+        while (true)
+        {
+            var done = 0;
+            foreach (var worker in instances)
+                done += await worker.RunOnceAsync();
+            if (done == 0)
+                break;
+            items += done;
+        }
+        return new JsonObject { ["items"] = items };
+    }
+
+    private static string? Option(string[] args, string name)
+    {
+        var index = Array.IndexOf(args, name);
+        return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
+    }
+
+    private static int Write(JsonObject result, int exitCode = 0)
+    {
+        Console.Out.WriteLine(result.ToJsonString());
+        return result.ContainsKey("error") ? Math.Max(exitCode, 1) : exitCode;
+    }
+
+    /// <summary>One worker, as a service of the host.</summary>
+    private sealed class WorkerService(PipelineRuntime runtime, WorkerSettings settings) : BackgroundService
+    {
+        protected override Task ExecuteAsync(CancellationToken stoppingToken) => runtime.Worker(settings).RunAsync(stoppingToken);
+    }
+}

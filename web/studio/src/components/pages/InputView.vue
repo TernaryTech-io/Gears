@@ -76,7 +76,7 @@ const toolbars: Record<string, string> = {
 const toolbar = computed(() => toolbars[text('toolbar')] ?? toolbars.full!)
 const editorHeight = computed(() => {
   const rows = props.component.layout?.h ?? 36
-  const around = (props.prop('margin') === 'none' ? 0 : 8) + (showLabel.value ? 26 : 0) + (text('helpText') || props.error ? 22 : 0)
+  const around = (props.prop('margin') === 'none' ? 0 : props.rowHeight) + (showLabel.value ? 26 : 0) + (text('helpText') || props.error ? 22 : 0)
   return Math.max(120, rows * props.rowHeight - around)
 })
 // Each block (paragraph, heading, list item, row) on its own line.
@@ -186,7 +186,7 @@ const language = computed(() => languageOf(text('language') || 'auto', textValue
   <TFormField :class="['page-input', { left, fills }]" :label="showLabel ? label : undefined" :required="required" :error="error ?? undefined"
     :description="text('helpText') || undefined">
     <FileInputControl v-if="type === 'fileInput'" v-model="textValue" :placeholder="text('placeholder') || undefined" :accept="text('accept') || null"
-      :max-size="typeof prop('maxSize') === 'number' ? prop('maxSize') as number : null" :disabled="disabled" :read-only="prop('readOnly') === true"
+      :max-size="typeof prop('maxSize') === 'number' ? prop('maxSize') as number : null" :multiple="prop('multiple') === true" :disabled="disabled" :read-only="prop('readOnly') === true"
       :preview="preview" :invalid="!!error" :label="label" :upload="files ? (f: File) => files!.upload(f, component) : undefined" :href="files?.href" />
     <template v-else-if="type === 'textInput'">
       <TInput v-if="preview || !text('mask')" v-model="textValue" :icon="text('icon') || undefined" :placeholder="text('placeholder') || (preview ? text('mask') : '') || undefined"
@@ -258,7 +258,7 @@ const language = computed(() => languageOf(text('language') || 'auto', textValue
       role="radiogroup" :aria-label="label">
       <button v-for="o in allOptions" :key="o.value" type="button" role="radio" :aria-checked="o.value === segment" :class="['nav-link', { active: o.value === segment }]"
         :title="iconOnly ? o.label : undefined" :aria-label="iconOnly && o.icon ? o.label : undefined" :disabled="disabled" @click="model = o.value">
-        <TIcon v-if="o.icon" :name="o.icon" :class="{ 'me-1': !iconOnly }" />
+        <TIcon v-if="o.icon" :name="o.icon" :class="{ 't-me-1': !iconOnly }" />
         <span v-if="!iconOnly || !o.icon">{{ o.label || o.value }}</span>
       </button>
     </nav>
@@ -288,31 +288,31 @@ const language = computed(() => languageOf(text('language') || 'auto', textValue
 </template>
 
 <style scoped>
-.page-input :deep(.form-label) { margin-bottom: 0.25rem; }
+.page-input :deep(.form-label) { margin-bottom: var(--t-space-1); }
 /* A label to the left takes a third of the width; the help or error sits under the input. */
-.page-input.left { display: grid; grid-template-columns: minmax(4rem, 33%) minmax(0, 1fr); column-gap: 0.75rem; align-items: center; }
+.page-input.left { display: grid; grid-template-columns: minmax(4rem, 33%) minmax(0, 1fr); column-gap: var(--t-space-3); align-items: center; }
 .page-input.left :deep(.form-label) { margin: 0; }
 .page-input.left > :deep(:not(.form-label)) { grid-column: 2; }
 /* Text areas and code editors take the height left under the label. */
 .page-input.fills { display: flex; flex-direction: column; height: 100%; }
 .page-input.fills.left { display: grid; grid-template-rows: minmax(0, 1fr) auto; align-items: stretch; }
-.page-input.fills.left :deep(.form-label) { grid-row: 1 / span 2; align-self: start; padding-top: 0.5rem; }
+.page-input.fills.left :deep(.form-label) { grid-row: 1 / span 2; align-self: start; padding-top: var(--t-control-padding-y); }
 .page-input :deep(.page-input-fill) { flex: 1 1 auto; min-height: 4rem; }
 .page-input.fills :deep(textarea.page-input-fill) { resize: none; height: 100%; }
 .page-code-preview {
-  position: relative; overflow: hidden; padding: 0.5rem 0.75rem; font-size: 0.8125rem;
+  position: relative; overflow: hidden; padding: var(--t-control-padding-y) var(--t-control-padding-x); font-size: 0.8125rem;
   border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); background: var(--tblr-bg-surface-secondary);
 }
 .page-code-preview pre { background: none; padding: 0; color: var(--tblr-body-color); white-space: pre; }
 .page-rich-preview { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); background: var(--tblr-bg-forms, var(--tblr-bg-surface)); }
-.page-rich-toolbar { display: flex; gap: 0.75rem; padding: 0.4rem 0.75rem; border-bottom: 1px solid var(--tblr-border-color); color: var(--tblr-secondary); }
-.page-rich-text { flex: 1; min-height: 0; overflow: hidden; padding: 0.5rem 0.75rem; white-space: pre-wrap; font-size: 0.875rem; }
+.page-rich-toolbar { display: flex; gap: var(--t-space-3); padding: var(--t-space-2) var(--t-control-padding-x); border-bottom: 1px solid var(--tblr-border-color); color: var(--tblr-secondary); }
+.page-rich-text { flex: 1; min-height: 0; overflow: hidden; padding: var(--t-control-padding-y) var(--t-control-padding-x); white-space: pre-wrap; font-size: 0.875rem; }
 /* Room above a slider for the values over its handles. */
-.page-slider { margin-top: 0.5rem; }
-.page-slider.tooltips { margin-top: 2.25rem; }
+.page-slider { margin-top: var(--t-space-2); }
+.page-slider.tooltips { margin-top: 2.25rem; } /* size-ok: room for the handle's tooltip, which is text */
 /* Groups of checkboxes or switches: one under another, or side by side. */
-.page-choices { display: flex; flex-direction: column; gap: 0.35rem; }
-.page-choices.horizontal { flex-direction: row; flex-wrap: wrap; column-gap: 1.25rem; }
+.page-choices { display: flex; flex-direction: column; gap: var(--t-space-1); }
+.page-choices.horizontal { flex-direction: row; flex-wrap: wrap; column-gap: var(--t-space-5); }
 .page-segmented.full { display: flex; width: 100%; }
 .page-segmented.full .nav-link { flex: 1 1 0; justify-content: center; }
 .page-code-language { position: absolute; top: 0.35rem; right: 0.5rem; font-size: 0.6875rem; color: var(--tblr-secondary); }

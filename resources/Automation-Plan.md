@@ -1,0 +1,1467 @@
+# Automation: a plan (draft, 2026-11-17)
+
+Two kinds of automation, built in the Studio on a canvas and run by a .NET worker host that
+Gears generates with the app:
+
+- **Pipelines** (bulk, ETL style): a trigger starts a long-running, multi-step process over a
+  large amount of data. Work is queued and batched. It can pause for a person to review between
+  phases, and every record's state is kept at each step, so a step can be rolled back or run
+  again after a correction. This is the work engine of the earlier Migrator framework, rebuilt
+  for Gears.
+- **Workflows** (n8n style): a trigger runs a few steps for one request or one record, at once.
+  There's no queue or batching. Each run keeps a trace of what every step received and returned.
+  Workflows run on the Gears server, not in the worker host.
+
+Both log what they do and keep an audit history. This draft replaces Phase 8 of
+[Gears-Plan.md](Gears-Plan.md#phase-8-work-engine-and-linear-workflows), and the "visual workflow
+builder" item under v2. Decisions D11 and D11a there are revised below. The decisions settled
+so far are under [Decisions](#decisions); everything else is a recommendation until the review.
+
+## What there is today
+
+- **The archived work engine** (`archive/src/Ternary.Gears.Core`, about 1,400 lines; the
+  `Ternary.Gears.Worker` beside it is a shell). It's the start of a rewrite of the Migrator
+  framework:
+  - `WorkerBase` is a `BackgroundService`. It reads its steps from configuration
+    (`GearsConfiguration.WorkSteps`, filtered by the worker's class name), polls every
+    `WorkerIntervalMinutes`, claims up to `DefaultBatchSize` items per step, and runs them
+    `MaxLevelConcurrency` at a time.
+  - `WorkItem` holds `RecordType` and `RecordId`, not a relation, so the engine doesn't need to
+    know the models. A `WorkBatch` groups the items claimed together, with a correlation id.
+  - `WorkStep` names a runner (activated by name) and its worker, with `OnSuccessSteps`,
+    `OnFailureSteps`, `BreakOnSuccess`/`BreakOnFailure` and `Delay`.
+  - `WorkRunner.RunAsync(service, record, context)` returns `Success`, `Skip`, `Cancel`, `Error`
+    or `Faulted`. `AddCustomNextSteps<TRunner, TWorker>(record)` queues next steps from code.
+  - `ExecutionLog`, `LogRecord` and `ReviewItem` (`PendingApproval`, `PendingReview`,
+    `PendingCorrection`, `Hold`, `Resolved`) are the logs.
+  - `MigrationStatus` names the phases of a migration: Mapping, Transform, Validation, Import,
+    Correction, Verify, each with Ready, InProgress and Review. A commented-out `ISourceMap`
+    records a source record's migration status.
+  - **Bugs to leave behind.** Carry the ideas over, not the code:
+    - `WithOnSuccessStep` adds to the failure list, and `WithOnFailureStep` to the success list.
+    - The runner's `WorkResult` is ignored, so an item's status never follows it.
+    - `ResolveWorkItemAsync` fetches by the work item's `Id`, not its `RecordId`.
+    - A claim reads the items and then marks them Processing, with nothing in between to stop
+      another worker reading the same items.
+    - `ServiceBase` never stores its configuration.
+- **Gears today:**
+  - **Models** from the Model Builder, generated as C# in the app's Models library.
+  - **External Data Sources:** CSV and XLSX files, live databases (SQL providers, MongoDB,
+    LiteDB), and an API stub.
+  - **Converters:** a property's conversions, tried in turn and tied to data sources. They're
+    generated as C# for the app (`GearsConversions.g.cs`).
+  - **Vault:** secrets per environment, encrypted, read in the app through `IGearsVault`.
+  - **The app template** (`gears-solution`): Models and Api projects. Gears builds the app and
+    runs it as a child process per environment (`AppHostManager`), behind its proxy.
+  - **Studio stubs:** Event Triggers (Schema Builder), Web Hooks (API Builder), and a page
+    builder that can run scripts in a sandbox.
+  - **The `{{ }}` expressions** of the Page Builder, in TypeScript only.
+- **On the canvas library:** xyflow's own packages are React Flow and Svelte Flow. For Vue, the
+  library is **Vue Flow** (`@vue-flow/core`, MIT). It's a separate project, modelled on React
+  Flow, with the same ideas: custom nodes as components, handles, edges, a minimap and controls.
+  The plan assumes Vue Flow.
+
+## One engine or two
+
+**Decided: one definition format and one set of nodes, with two ways of running them.**
+
+They differ in how they run, not in what a step is. A "Map Customer to Contact" step or a
+"Read from SharePoint" connector should work in both. So they share:
+- the canvas and its node catalog;
+- node types (runners), their settings forms, connectors, Converters and expressions;
+- logging, audit and permissions.
+
+They differ here:
+
+| | Pipeline | Workflow |
+|---|---|---|
+| Started by | manual, schedule, a page's selected rows, a file arriving, a record change | a webhook, a page button, a record change, a schedule |
+| Unit of work | a **work item**: its source record (by type and id, stored in a model table) and its **state**, JSON passed from node to node | a **payload**: JSON passed from step to step in memory |
+| Runs on | the worker host, one or more instances | the Gears server |
+| Where state lives | the queue tables in the environment's database | the run, in memory, with a trace saved at the end in the Gears database |
+| Runs | batched, polled by workers, many at once, for hours or days | at once, one at a time, in seconds |
+| A step fails | the item follows the failure branch, or waits to be corrected | the run stops, or follows its error branch |
+| Review | gates between phases; items wait for approval | none (a "wait for approval" step later, maybe) |
+| History | each item's state after each node, and the links between source and target records | each step's input and output, for a while |
+| Replay | rerun items from a node with the state they had there, roll a node back | rerun the whole run with the same input |
+
+## How a pipeline handles data
+
+The approach the pipelines are built around (from the user, 2026-11-17).
+
+**The 80/20 rule.** About 80% of the bulk data should go through without help, and about 20%
+will need something; sometimes the share that goes through is higher. A pipeline is built to
+move the 80% quickly and to find, hold and fix the rest. Every stage shows how many records
+passed, and why the others didn't.
+
+**The stages.** A pipeline usually follows five:
+1. **Extract & Analyze**
+2. **Organize:** splitting, combining, classifying
+3. **Transform & Map**
+4. **Correction & Validation**
+5. **Import to Target**
+
+On the canvas these are lanes that nodes sit in, with an optional Gate between any two. A new
+pipeline starts with the five lanes, empty, and a Builder can rename, remove or add lanes. They
+replace the Migrator's `MigrationStatus` phases (Mapping, Transform, Validation, Import,
+Correction, Verify).
+
+**The source record: the data as it is.**
+- Extract brings the data into the Project Database as a model (a class), even when it's
+  stored elsewhere. The pipeline then works from a quick local copy that doesn't depend on the
+  source staying up.
+- The extracted data stays static. Only the conversions needed to store it accurately (types,
+  and usually dates) are applied on the way in. Nothing in the pipeline changes it afterwards.
+- These **source models** are ordinary project models, perhaps in their own Category, so the
+  Query Builder, pages and the API can see them. A connector can bring its own.
+- **Analyze** profiles what was extracted, per property:
+  - empty and null counts;
+  - distinct values and the most common ones;
+  - the formats seen (dates especially);
+  - values that failed to convert;
+  - lengths and ranges compared with the target.
+
+  It's the first measure of the 80/20.
+
+**The target model: the data as it must end up.** It's known up front, and it informs every
+stage after Extract & Analyze. It can be:
+- a Project Database model;
+- an External Data Source's model (a target system's schema, read live);
+- a **shape:** a model in the Model Builder that only describes the final structure, with no
+  table or migrations.
+
+Decided 2026-11-17: **shapes are models in the Model Builder.**
+- When the target is an external connection, the Builder pulls its structure in as a model, as
+  the Model Builder already does from CSV files and databases, or designs a new shape.
+- A shape can also be a file's: the pipeline may extract to CSV or another format instead of
+  sending the data to a system.
+- Gears helps build a shape wherever it can: from the target system's schema, from a sample
+  file, or from an API's response. The fallback is the Builder confirming and correcting it in
+  the Model Builder.
+
+**States: the data in transit.**
+- A work item points to its source record and carries a **state**: the in-transit data as
+  JSON, passed from node to node.
+- After each node, the item's state is stored and linked to that node in the run. A model or
+  class per state isn't needed.
+- **Only changes are stored** (decided 2026-11-17), to keep the size manageable:
+  - the first state is the source record itself, which is already stored;
+  - each node stores a patch: what it changed from the state before (JSON Merge Patch, or
+    JSON Patch where a list changed in place);
+  - a node that changes the shape, such as Map, stores the whole new state, and so does every
+    tenth node, so rebuilding a state never replays a long chain;
+  - going back to a point is rebuilding the state there: the nearest whole state, plus the
+    patches after it.
+- A state has a declared shape: the source model's before the data is mapped, and the target
+  model's after. In between it may be a shape of its own, such as the result of a split.
+  - Built-in nodes work on the JSON.
+  - A C# node type receives it typed, as the model's class or the shape's generated class.
+- **A state carries field results** (decided 2026-11-17: inside the state, not as rows of their
+  own like the Migrator's `KeywordTypeMap`, which was limited and clunky) beside its values: for each target field, its source,
+  its value, a status (OK, Ignored, Needs review) and a message. A record goes through when none
+  needs review. Reviews and Analyze count them, so the 80/20 is visible per field.
+
+**Organize.**
+- **Split:** one source record becomes several items. A document becomes its pages; a customer
+  row becomes a person and an address.
+- **Combine:** several become one, such as rows that share an account number.
+- **Classify:** sets a category on the state for later nodes to branch on.
+- Items keep their parents, so every state can be traced back to its source records.
+
+**Mapping in code and in the Studio.**
+- **In code:** the Migrator uses attributes to assign converters, to split and combine
+  properties and classes, and to map. Its connectors have mapping attributes that can also
+  assign conversions. That's the code-first way, and it's worth keeping.
+- **In the Studio:** the same mappings are JSON in `.gears/`.
+- **Decided 2026-11-17: the JSON mapping comes first.** The mapping is JSON in `.gears/`,
+  built in the Studio, and the code is generated from it. The current attributes (`Db*`,
+  `[Key]`, Converters' `[JsonConverter]`) are a good base. New attributes come later, only for
+  what those don't cover, such as splitting and combining in code.
+
+## What the Migrator shows
+
+Read 2026-11-17 from `examples/FirstCitizens.Migrator`: Core, the BmoServices implementation,
+and the OnBase connector. It's close to its final version. The customer may use and change
+BmoServices; the framework and connector code isn't theirs. These are the patterns the plan
+has to keep, and what each one changes.
+
+**How work actually flowed.**
+- **Most routing was in code, not configuration.** The `WorkSteps` chains in `appsettings.json`
+  are nearly all empty (`OnSuccessSteps: []`). Runners queued the next step themselves, with
+  `WorkItem.Create<MapDocumentTypeAttributes, OnBaseMapWorker>(set)` or
+  `AddCustomNextSteps<TransformKeywordData, OnBaseTransformWorker>(entity)`. So the canvas has to
+  be where routing lives, and a node's outputs must be cheap to declare. Otherwise developers
+  will route in code again, and the canvas won't show the real path.
+- **A work item was often a whole file.** `BmoTsvFileIntake` gets one item for a TSV file,
+  parses thousands of rows and saves them itself. `BmoZipFileIntake` works on a folder of
+  extracted files. Extract nodes must make the source records and their work items in bulk,
+  set-based, rather than one runner looping inside one item.
+- **Some steps need the whole set.** `BmoDuplicateCheck` groups every row by `SourceId` to build
+  migration sets. That only works once extraction is finished. So Combine and Deduplicate need
+  a **barrier**: they wait until every item of the run (or of a stage) has reached them.
+- **An item carried on as another record.** `item.Success(nextEntity)` sets `NextEntityId`, and
+  the next step works on the migration set instead of the row. Split, Combine and Map do this.
+- **Retrying was self-queueing.** On failure most runners re-queue themselves delayed
+  (`AddCustomNextSteps<Self, SameWorker>(entity, delay: true)`). Delayed items run again when the
+  worker has no other work. That's the engine's retry with backoff, plus "retry when the queue
+  is quiet", and it should be a node setting rather than code.
+- **Triggers were folder polling and queries.**
+  - Workers' `OnBeforeExecute` read the intake folder, stored each file's bytes in the
+    database, and moved the file to `.completed`.
+  - `JobToQueue` queued the records a SQL query returned.
+
+  These become the File arrived trigger and a Query trigger.
+- **The workers matched your stages.** The `WorkerType` enum is Extract, Analyze, Organize,
+  Transform, Map, Validate, Import and Custom, so the five lanes fit how the work was really
+  split.
+
+**How data was mapped and checked.**
+- **Status was kept per field, not just per record.** The OnBase connector makes a map row for
+  every source property and target keyword pair (`KeywordTypeMap`). Each row has its source
+  value, transformed value, status (Pending, Review needed, Ignore, Validated) and message. A
+  record is ready when all its rows are Validated or Ignored. That's the 80/20 at field level,
+  and it's what reviewers looked at. So a state carries **field results**, and Reviews show
+  them.
+- **One property mapped to several targets, and several to one.** `CustomerOrAccountNumber` goes
+  to five keyword types; `DocumentEffectiveDate` and `AddedOn` both map to DocDate, in order
+  (the first with a value wins). Mappings also used:
+  - templates (`"Plan Number: {0}"` into one keyword);
+  - fixed values (`AcquisitionCode => "BM"`);
+  - a converter per mapping (`OnBaseKeywordType<ConvertedLoanProvider>`).
+- **The target's rules came from the target system.** The connector loads OnBase's document
+  types, keyword types (data type, maximum length, mask) and which keywords each document type
+  requires. A keyword not on the record's document type is ignored; a required one that's
+  missing is a review. So a shape's rules can depend on a classification (required *for this
+  document type*), and a connector supplies them.
+- **Settings were policies.** `IgnoreRequiredKeywords`, `TrimValuesToMaxLength` and
+  `DocumentsMustHaveKeywords` decide whether a problem stops the record or is only logged. They
+  belong on nodes, as choices per pipeline.
+- **Reference data drove classification.** A seed CSV (category, document type, document name,
+  OnBase document type) was loaded into crosswalk tables first, and intake classified every row
+  by looking it up. Crosswalks are inputs a Builder maintains: models or Datasets, loaded by a
+  pipeline of their own, and used by Look up and Classify.
+- **Combine picked a primary.** A migration set groups rows by `SourceId`. The first is the
+  primary record; the rest are kept as data only (`DataOnly`).
+- **Flags on the source record tracked progress** (`Extracted`, `PathVerified`, `SizeVerified`).
+  In Gears the source record stays static, so these belong in the state.
+
+**Files, output and verification.**
+- **Files were central.** Intake files were stored in the database, zips extracted, each file
+  matched to its row by a GUID file name, and checked by path and size. A size mismatch or
+  duplicate file raised a review item. So the open question about files is answered: a source
+  record has a file property (File Storage), and pipelines need file nodes (unzip, match,
+  verify size or hash, move).
+- **The output was a file in the target's format.** Validated records became a tagged DIP index
+  file in OnBase's format, written per batch, then imported by OnBase. A connector supplies
+  output formats like this, and Write file uses them.
+- **Import was followed by verification** (`VerifyDocumentImport`), and lineage (`SourceMap`, by
+  `SourceId`) kept readiness flags per source: has a document type, a path, keywords. Import to
+  Target gets a Verify node, and lineage carries readiness.
+
+**Running it.**
+- **Services were installed as Windows services** across machines and registered in the
+  database (`RegisteredService`: name, machine, core version, status). Gears needs the same: each
+  worker host registers itself and reports a heartbeat, for the Workers page.
+- **Test groups** (`ITest`, run from the CLI) tried converters and transforms on samples. In
+  the Studio, a node's inspector should be able to try the node on a few real records.
+
+**Not carried over** (issues noticed while reading):
+- `WithOnSuccessStep` and `WithOnFailureStep` are swapped here too.
+- `BmoDuplicateCheck` queues a work item for the set once per member, so a set of three is
+  mapped three times.
+- `BmoDateTimeTypeConverter` reads seconds from the hours group.
+- `BmoZipFileIntake` adds file sizes from parallel threads without a lock.
+- Exceptions used as control flow for "needs review": a review is an outcome, not an error.
+
+## Concepts (for the glossary)
+
+- **Node type:** what a step can do. Built-in ones ship with Gears; a developer writes others as
+  C# classes, and a connector brings its own. This is the old `WorkRunner`.
+- **Node:** a node type placed on a canvas, with its settings and connections. This is the old
+  `WorkStep`.
+- **Output:** a node's named exits, drawn as handles: Success and Failure by default, plus any
+  the node type declares (`Matched`/`Unmatched`, `Document`/`Folder`). These replace
+  `AddCustomNextSteps`: code sends a record to a declared output instead of naming a runner, so
+  the canvas can still draw every path.
+- **Worker:** a pool that runs some of a pipeline's nodes, with its own concurrency, batch size
+  and polling interval. A node is assigned to a worker. A worker host runs one or more workers.
+- **Run:** one start of a pipeline or a workflow. It owns its work items, batches, logs and
+  reviews. The Migrator had no run; Gears needs one, so a run can be watched, approved, rerun or
+  rolled back as a whole.
+- **Gate:** a pipeline node where items wait for a person to approve them.
+- **Stage:** a lane of a pipeline (Extract & Analyze, Organize, Transform & Map, Correction &
+  Validation, Import to Target).
+- **Source record / source model:** the data as extracted, stored as a model and never changed.
+- **Target model:** what the data must become. It's a project model, an External Data Source's
+  model, or a shape.
+- **Shape:** a model that only describes a structure, with no table.
+- **State:** a work item's in-transit data as JSON, stored after each node.
+- **Lineage:** the link from source records to the records imported from them. This is the old
+  `ISourceMap`.
+
+### On combining WorkStep and WorkRunner
+
+**Recommended: combine them for the person writing code, and keep them apart in the model.**
+A developer writes one class: its settings, its outputs and its `RunAsync`. That class is the
+node type. A node is an instance of it on the canvas, with values for those settings. That
+split is what lets one node type appear twice in a pipeline with different settings, and it's
+the split every canvas tool has.
+
+```csharp
+[NodeType("Split PDF", Category = "Documents", Description = "One record per page.")]
+[Outputs("Page", "Skipped")]
+public sealed class SplitPdf : RecordNode<ScannedDocument, SplitPdf.Settings>
+{
+    public sealed class Settings
+    {
+        [Display(Name = "Minimum pages")] public int MinimumPages { get; set; } = 2;
+        [VaultSecret] public string? OcrApiKey { get; set; }   // the name of a Vault secret
+    }
+
+    public override async Task<NodeResult> RunAsync(ScannedDocument doc, NodeContext context)
+    {
+        if (doc.PageCount < Settings.MinimumPages) return Output("Skipped");
+        foreach (var page in await Pages(doc, context))
+            context.Emit(page, "Page");                         // a new work item per page, each with its own state
+        return Success();
+    }
+}
+```
+
+## Where things live
+
+**Decided: definitions in git, run state in the environment's database.** This revises
+D11a, which kept numbered versions in the Gears database. Since D11a, pages, modules and
+`.gears/api.json` all moved to the repository and are promoted with the commit, so automations
+should too:
+
+- **`.gears/pipelines/{name}.json` and `.gears/workflows/{name}.json`:** nodes, settings,
+  connections and worker assignments. They're saved from the Studio (or written by hand) and
+  promoted with the commit, as pages are. Promote refuses a definition that uses a node type the
+  commit doesn't have.
+- **`.gears/workers.json`:** the workers and what they're for.
+- **Per environment, not in git:**
+  - each worker's concurrency, batch size, number of instances and whether it runs;
+  - whether triggers are on. A schedule shouldn't fire in Development because it fires in
+    Production.
+- **The environment's database** holds the queue and history, in Gears-owned tables beside
+  `gears_vault`:
+
+  | Table | Holds |
+  |---|---|
+  | `gears_run` | the pipeline or workflow, the commit, who or what started it, status, counts |
+  | `gears_work_item` | run, node, source record type and id, current state, status, attempt, lease (owner, until), parent items |
+  | `gears_work_batch` | the items a worker claimed together, timings |
+  | `gears_state` | item, node, shape, whole or patch, the JSON (compressed), a hash |
+  | `gears_profile` | run, source model, property, Analyze's counts and samples |
+  | `gears_lineage` | run, source type and id, target type and id |
+  | `gears_review` | item or batch, gate, status, reviewer, note |
+  | `gears_run_log` | log lines with level, node, item and correlation id |
+
+- **The Gears database** holds workflows' runs and traces (`WorkflowRun`, `WorkflowTrace`: each
+  step's input, output, time and error), by project and environment, since the server runs them.
+- **Appsettings** keep only what the host needs to start: the database, the vault key, and
+  which workers this instance runs. The Migrator configured steps in `appsettings.json`; here the
+  Studio does, and the host reads the definitions it was built with.
+
+## The worker host
+
+- **A third project in the template:** `GearsApp.Worker`, optional, like the Application
+  (Gears-Features: "Domain and API always; Worker and Application optional"). It references the
+  Models library and `Ternary.Gears.Core` (the engine, which replaced D20's
+  `Ternary.Gears.Runtime` on 2026-11-19), and any connector packages.
+- **Revised 2026-11-19:** Gears generates and builds the Worker in the background; a Builder
+  doesn't edit it. A developer's node types live in a node project of their own and are pushed
+  with the CLI (see [Revised 2026-11-19](#revised-2026-11-19-the-engine-in-core-and-node-projects)).
+- **It runs pipelines only.** Its workers are hosted services. Workflows run on the Gears server
+  (see [Workflows on the server](#workflows-on-the-server)).
+- **Gears starts it per environment** with `AppHostManager`, as it starts the API, with the same
+  logs page. A Builder can also deploy it elsewhere and run several instances, each told which
+  workers to run (`Gears:Workers=Extract,Load`). This is how the Migrator's services split the
+  work.
+- **Node types are found on build.** The server inspects the built Worker assembly and its
+  connector packages for node types, and records each one's name, category, settings (from the
+  settings class, as for model forms) and outputs. That's the canvas's palette. `gears runners
+  list` becomes `gears nodes list`.
+- **It reads the Vault, the Converters and the data sources** the API reads: the same generated
+  code, the same `IGearsVault`.
+
+## Workflows on the server
+
+Decided 2026-11-17: the Gears server runs workflows itself. A workflow starts at once, without
+a host to start or wake, and web hooks already arrive at the server.
+- **The executor** lives in Gears Core, beside the Converters engine, and shares the node
+  definitions, expression evaluator and trace format with the runtime.
+- **Data:** a workflow reads and writes the environment's models through the environment's
+  connection, as the Query Builder and page data do. It reads the environment's Vault and
+  External Data Sources the same way. Converters apply with the Gears Core engine.
+- **Limits:** each run has a time limit and a cap on steps, set per project (like
+  `scriptSeconds`), so one workflow can't hold the server. Runs share a bounded queue per
+  project; when it's full, a trigger gets 429.
+- **Which node types a workflow can use:**
+  - the built-in nodes;
+  - Script (Jint, sandboxed);
+  - connectors that ship with Gears.
+- **A developer's own C# node types don't run on the server,** because the server doesn't load
+  a project's code. To use one, a workflow hands off to the worker host. A "Run in worker" node
+  queues the payload as a work item, and the workflow ends or waits for the result. Which of
+  those it does is open (see below).
+
+## The engine (in `Ternary.Gears.Core`)
+
+The Migrator's model, with the refinements that ROADMAP Phase 4 listed:
+- **Claims with leases.** A worker claims a batch with a lease. It uses `FOR UPDATE SKIP LOCKED`
+  on PostgreSQL and MySQL, `READPAST` on SQL Server, and a version check elsewhere. It renews
+  the lease while working. An expired lease means the worker died, and the items go back to the
+  queue. Two workers never hold the same item.
+- **Retries with backoff** per node: how many attempts, and how long between them. Then the item
+  follows Failure.
+- **Statuses follow the node's result.** Success, Failure or a named output queues the next nodes
+  along that connection. When no connection leaves an output, the item ends there.
+- **Delayed items** (the old `Delay`): an item waits until a time, or until the queue is empty.
+- **Per item or per set.** Most nodes run once per item. A node can instead take a batch at
+  once (bulk Extract, bulk Import), or wait at a **barrier** until every item of the run or
+  stage has arrived (Combine, Deduplicate, Analyze).
+- **Hand-off.** A node can finish an item as another record (a combined set, a mapped target),
+  as `Success(nextEntity)` did, and emit new items to any of its outputs.
+- **Worker hosts register themselves:** machine, version, workers, last heartbeat. That's the
+  Workers page, as `RegisteredService` was.
+- **Cancel** a run, a node or an item. Running items finish their current node.
+- **Idempotent writes.** Lineage tells a write node whether the target record exists already, so
+  rerunning an item updates rather than duplicates.
+- **Metrics** per node: queued, running, done, failed, waiting for review, items a minute.
+- **States** are stored after every node as patches, compressed. A node that changes nothing
+  stores nothing. A node can be set not to keep them, and they're deleted after a retention
+  period set per pipeline.
+- **Runners from DI,** not by name lookup.
+- **Providers:** the queue works on every provider the project database can use. PostgreSQL and
+  SQL Server get tested at 100k items and more.
+
+## Built-in nodes
+
+| Group | Nodes |
+|---|---|
+| Triggers | Manual, Schedule, Page action (selected rows), Record changed, File arrived, Query (the records a query returns), Web hook |
+| Read | Query a model (the Query Builder's filters), External Data Source (file, database, API), Read file |
+| Extract & Analyze | Extract (into a source model, with type conversions, in bulk), Analyze (profile), Unzip, Match files, Verify file (size or hash), Move file |
+| Organize | Split, Combine (by a key, with a primary), Classify (by a crosswalk or a rule), Filter, Deduplicate |
+| Transform & Map | **Map** (to the target, with Converters), Set values, Look up |
+| Correction & Validation | Validate (against the target model's rules), Correct (a Gate with a form for the failing values) |
+| Import | Import to a model (create, update or upsert, by lineage or a key), Write to an External Data Source, Write file (CSV, JSON, or a connector's format), Verify (the target has it) |
+| Flow | Branch (if or switch), Merge, Wait, **Gate** (review), Run another pipeline |
+| Code | Script (JavaScript, sandboxed), and the developer's own node types |
+| Out | HTTP request, Notify, Email, Respond (a workflow's reply to its web hook) |
+
+**The Map node** is the conversion node:
+- It reads a state shaped like the source (or a shape from Organize) and gives a state shaped
+  like the target model. Nothing is written until Import.
+- It shows the target's properties in a grid. Each is filled from:
+  - a source property (matched by name to start with);
+  - several source properties in order, the first with a value winning;
+  - a template (`Plan Number: {0}`);
+  - a fixed value or an expression.
+
+  One source property can fill several targets.
+- A target field that doesn't apply to the record (a keyword not on its document type) is
+  Ignored, not failed. Policies such as "trim to the maximum length" or "a missing required
+  value only warns" are set on the node.
+- Each property uses its Converters for that data source, so a property's conversions are set
+  once, on the model, and used everywhere. A mapping may name a different Converter for itself.
+- It writes a field result for every target field.
+- A property that converts to nothing is reported on the item, which can stop at a Gate for
+  correction.
+- It's generated as C# with the Converters (as `GearsConversions.g.cs` is), so a million rows
+  don't run through an interpreter.
+- Import records the lineage.
+
+**Expressions and scripts** on the server:
+- Node settings take the same `{{ }}` expressions as pages, so the language needs a C#
+  evaluator, tested against the TypeScript one with shared cases.
+- Script nodes run JavaScript in Jint (pure .NET) with time and memory limits, and an API like
+  the pages' `gears` object (`get`, `set`, `log`, `emit`).
+- Heavy work belongs in C# node types.
+
+## Connectors
+
+A connector is a NuGet package that the Worker project references. It's how FileNet,
+SharePoint and OnBase work moves over. It holds:
+- **Node types**, such as "Read SharePoint list" or "Export OnBase documents", which appear in the
+  palette under the connector's name.
+- **Models and a data source**, if it keeps its own tables. Its record interface gets its own
+  database context, as `gears_vault` does, so it doesn't mix with the project's models. This
+  replaces adding the connector's `DbContext` into the implementation's.
+- **Connection settings**, declared as a class and filled in the Studio. Secrets are Vault
+  names, never values.
+- **An External Data Source kind**, optionally, so its data can also be read by the Query
+  Builder and pages.
+
+Connectors are found on build, as node types are (an assembly attribute,
+`[assembly: GearsConnector]`). A `gears-connector` template and `gears new connector` start one.
+The built-in sources (CSV, XLSX, the database providers, REST) are connectors themselves, which
+proves the design.
+
+## Authentication
+
+Automations authenticate in both directions. External connections that use REST APIs aren't
+built yet, so this is designed here for them as well.
+
+**Gears calling other systems (credentials).**
+- **A credential** is a named, typed entry in the environment's Vault. It can hold several
+  secrets, and each environment holds its own values.
+- **Nodes and External Data Sources pick a credential by name.** A definition in git never
+  holds a value.
+- **Kinds:**
+
+  | Kind | What it holds | Notes |
+  |---|---|---|
+  | API key | the key; where it goes (a header or the query) and under what name | |
+  | Basic | user name and password | |
+  | Bearer token | a fixed token | |
+  | OAuth 2 client credentials | client id and secret, token URL, scopes | the token is fetched and cached until it expires |
+  | OAuth 2 authorization code | client id and secret, the authorize and token URLs, scopes | a person connects an account in the Studio |
+  | Custom | settings declared by a connector's class | for systems with their own scheme, such as FileNet or OnBase |
+
+- **The authorization code flow** needs a redirect address on the Gears server
+  (`/oauth/callback`). The Studio's "Connect" button opens the system's sign-in page, and the
+  token and refresh token that come back are stored in the Vault.
+- **Service and personal credentials** (decided 2026-11-17). Both are allowed; service ones are
+  preferred and recommended:
+  - **A service credential** belongs to the environment: a system account, an app registration
+    or an API key. Automations should use these, so they don't depend on one person.
+  - **A personal credential** is a person's own connected account, for systems that only allow
+    that, or for data only that person may see. It belongs to that person and that environment,
+    and others can use it but not see it.
+  - When a Builder picks a personal credential, the Studio says why a service one is better.
+    The run's audit shows whose account was used.
+  - When its owner leaves the project, or their connection expires, the nodes using it are
+    flagged, and the pipeline's checks warn before a run.
+- **Tokens are refreshed in one place,** so the server (workflows) and the worker host
+  (pipelines) don't both refresh one token and invalidate each other's.
+- **Every use is logged** against the run, without the value.
+
+**Other systems calling Gears (triggers).**
+- A web hook trigger has its own address per environment, and one of these checks:
+  - **a secret in the address or a header**, compared in constant time;
+  - **a signature** (HMAC of the body with a shared secret), the scheme GitHub- and Stripe-style
+    senders use, with the header and algorithm set per trigger;
+  - **an Api Key** (an API Builder service key).
+- A request that fails its check gets 401, and is logged without its body.
+- *Later:* allowed IP ranges, and replay protection by timestamp.
+
+## Node templates
+
+Connectors to well-known systems shouldn't each need C#. As n8n does with its declarative
+nodes, a **node template** describes a REST service as JSON:
+- the base address, and the credential kind it takes;
+- **resources and operations** (Contact: Get, Create, Update, Search). For each:
+  - its method and path;
+  - its parameters, which become fields in the node's inspector;
+  - how the state becomes the request body;
+  - how the response becomes the state.
+- **pagination** (page number, offset, cursor or link header) and **rate limits** (requests a
+  second, and honoring `Retry-After`).
+
+A generic HTTP node type runs any template, so:
+- **a templated connector runs in both places.** It runs on the server in workflows and in the
+  worker host in pipelines, because no project code is involved. That's the gap a developer's
+  C# node type leaves in workflows (see [Workflows on the server](#workflows-on-the-server)).
+- **the API External Data Source kind (now a stub) is built on it.** A data source is a
+  template's read operations, so the Query Builder and pages read the same service.
+- **an operation's response can become a shape** in the Model Builder.
+
+Where templates come from:
+- Gears ships a library of templates for well-known systems.
+- A project can add its own, in `.gears/connectors/{name}.json`.
+- A `gears-node` template and `gears new node` start one.
+- A system that needs code (FileNet, OnBase) is still a C# connector package.
+
+## The Studio
+
+- **A menu group, Automation:** Pipelines, Workflows, Workers, Runs and Reviews. Event Triggers
+  moves here from the Schema Builder.
+- **The canvas** (Vue Flow, in the Studio rather than Gears UI to start with):
+  - a palette of node types by group and connector, with a search;
+  - nodes drawn with their outputs as handles;
+  - an inspector built from the node type's settings, with the Monaco editor for expressions
+    and scripts;
+  - automatic layout (elkjs), and checks as you build: an unconnected output, a missing setting,
+    a node type the build no longer has;
+  - read-only in environments other than Development, showing that environment's counts on
+    each node.
+- **A run** draws on the same canvas: counts per node, live, with errors and waiting items
+  marked. Opening a node lists its items.
+- **An item** shows its source record, its path through the nodes, its state at each one with
+  what changed, its logs and its lineage. From there: retry, send to a node, or roll back to
+  before a node.
+- **Analyze's profile** of each source model, with the values that need attention.
+- **Reviews:** items waiting at a Gate, with the reason, a sample, and the values to correct.
+  Approve or reject one item, a selection or the whole gate, or send items to the correction
+  branch. Who did what is recorded.
+- **Workflows' runs:** the list of runs, and one run's trace, as in n8n: each step's input and
+  output.
+
+## Audit, rollback and rerun
+
+- **Audit:** who started, cancelled, approved, retried or rolled back what, and when, against the
+  run. The same events go to the environment's History.
+- **Rerun from a node:** for a run, a node, or chosen items. The items go back to that node with
+  the state they had there. Nodes after it run again.
+- **Roll back a node:** the items return to the state they had before it. The source records
+  never change, so there's nothing to restore in them.
+- **Roll back an import:** records it made in Gears-owned targets (by lineage) are deleted, and
+  records it updated get their earlier values back.
+  - An external target can't be rolled back by Gears (decided 2026-11-17). A write node to one
+    may declare an undo node, run on rollback. It's off unless set.
+- **Retention:** states and workflow traces are deleted after the time each pipeline or
+  workflow keeps them. Run summaries and the audit stay.
+
+## Phases
+
+Each phase has steps with a review after each, as before. Pipelines come first, because they
+carry the Migrator work. Workflows reuse almost everything by Phase A7.
+
+### A1: Engine
+
+`Ternary.Gears.Runtime` with the tables, claims and leases, runs, node results and outputs,
+retries, states with field results, lineage, per-set nodes and barriers, hand-off, worker
+host registration, and the node type SDK (`RecordNode<TRecord, TSettings>`, typed states). No
+Studio.
+
+The test is the BMO shape rebuilt as code node types: a TSV extracted into three source models,
+combined into sets by `SourceId`, field-mapped to a document with keywords, with required
+fields per document type, and written as a file. It uses generated data, not the client's.
+
+**Exit:** a pipeline defined in a test, with code node types, processes 100k records on PostgreSQL
+and on SQL Server. Two hosts never claim the same item, and a killed host's items are resumed.
+
+**Where the work tables come from.** A generated app references only its own provider
+(`Ternary.Data.PgSql`, by the template's `GearsProvider` placeholder), and Ternary.Data finds a
+record interface's data sources only in that interface's assembly. So the Runtime can't carry a
+data source per provider, as Gears Core does. Instead:
+- the Runtime defines the engine against a storage interface, `IWorkStore`;
+- a Gears-owned file in the Worker project (`GearsWork.cs`, as `GearsVault.cs` is in the API)
+  declares the work records' interface and binds them to the app's provider;
+- the claim is the same on every relational provider: a conditional update (see step 2). It
+  was going to be a query per provider (`SKIP LOCKED`, `READPAST`); those can still come as an
+  optimization if step 4's numbers ask for one.
+
+**Steps** (a review after each):
+1. **The model and SDK, in memory.**
+   - Pipeline definitions (JSON) and their checks.
+   - The node type SDK: `[NodeType]`, `[Outputs]`, `Node<TSettings>`,
+     `RecordNode<TRecord, TSettings>`, results and outputs, and discovery.
+   - States as JSON, with field results, stored as merge patches with whole states where needed.
+   - `IWorkStore`, with an in-memory store.
+   - The worker loop: claims with leases, retries with backoff, routing by output, emitting new
+     items.
+   - Unit tests.
+
+   *Built 2026-11-17, awaiting review:* `src/Ternary.Gears.Runtime` (namespace
+   `Ternary.Gears.Pipelines`) and `tests/Ternary.Gears.Runtime.Tests` (15 tests). Since
+   2026-11-19 these are `src/Ternary.Gears.Core/Pipelines` and `tests/Ternary.Gears.Pipelines.Tests`.
+   - Each hop to another node is a new work item whose parent is the one before, so an item's
+     path is its chain of parents.
+   - Each item stores what its node changed, as a merge patch over the state it was given.
+   - Retries apply to exceptions only: an explicit Failure is a decision, and isn't retried.
+   - A value set to null is the same as a missing one, because merge patches use null to remove.
+2. **The database store.** Work records on Ternary.Data, `GearsWork.cs` for the template, and the
+   claim per provider. Tested on SQLite, PostgreSQL and SQL Server, with two workers racing.
+
+   *Built 2026-11-17, awaiting review:* `DatabaseWorkStore` and the record bases
+   (`WorkRunRecord`, `WorkItemRecord`, `WorkStateRecord`); 15 store tests on each of the three
+   providers (30 tests in all, with step 1's).
+   - **A claim is a conditional update,** the same SQL shape on every relational provider. The
+     oldest queued items are read, then set Running for this owner only where they're still
+     Queued. Each row goes to one worker, and a worker reads back only what it got. Racing
+     workers each claim fewer; none claims twice.
+   - **A completion** updates the item only while its owner still holds it, and adds the new
+     items and states in the same transaction.
+   - **The tables:** `gears_work_run`, `gears_work_item` and `gears_work_state`. Records refer to
+     each other by Guid, never by navigation. `WorkTables.EnsureCreated()` adds any that are
+     missing.
+   - **Relational providers only for now:** MongoDB and LiteDB get a clear error. Their store
+     comes later.
+   - **`GearsWork.cs` goes into the template in A2,** with the Worker project. The tests declare
+     the same records and data sources themselves.
+3. **The rest of the engine.**
+   - Per-set nodes and barriers, and hand-off to another record.
+   - Lineage, delayed items, cancel, and running counts per node and field.
+   - Worker host registration.
+
+   *Built 2026-11-17, awaiting review:* 58 tests, run on memory, SQLite, PostgreSQL and SQL
+   Server.
+   - **Sets:** `SetNode<TSettings>` takes several items at once. With `Gather = Batch` it gets
+     each claimed batch (a bulk import). With `Gather = Run` it's a barrier: it waits until no
+     item of the run is queued, running or delayed at any node before it, then takes all the
+     run's items there. It sets each item's result, and `Emit(state, from)` makes a combined
+     item. Items that reach a barrier later (from a review) run as a set of their own.
+   - **Hand-off and lineage:** `HandOff(target)` carries an item on as another record, and
+     `RecordImport(target)` records where it was written. Combine, hand-off and import links
+     are kept in `gears_work_lineage`. `PreviousImportsAsync()` finds where a source record
+     went in earlier runs, so a rerun can update rather than duplicate.
+   - **Waits:** `Wait(after)` returns an item to the queue on the same try. With a time it
+     waits that long; without one it's Delayed until its node has nothing else queued, as the
+     Migrator's delayed items were. `Retry.WhenQuiet` makes retries wait the same way.
+   - **Cancel:** a run, a node or an item. What's queued or delayed is cancelled; what's
+     running finishes its node, and its next items are cancelled. A run with nothing left to
+     do is marked Completed.
+   - **Counts:** by node and status from the items themselves, and by node, field and status
+     in `gears_work_count`. Each worker keeps its own count rows, so workers never write the
+     same one, and a run's total is their sum.
+   - **Saving in groups:** workers save finished items `SaveEvery` (100) at a time, in one
+     transaction with what they made and their counts. An item whose lease was lost is left
+     out, counts included.
+   - **Worker registration:** each cycle heartbeats to `gears_work_host` (owner, worker,
+     machine, process, version, last seen).
+4. **The exit test.** The BMO-shaped pipeline at 100k records on PostgreSQL and SQL Server, with
+   a host killed mid-run.
+
+   *Built 2026-11-17, awaiting review; the exit test passes.* `BmoScaleTests` (61 tests in all).
+   - **The test:** generated TSV files of commercial loans, retail loans and retail deposits
+     (about 20% of documents scanned twice; 1% unknown forms, 3% missing accounts, 2%
+     missing loan numbers, 2% bad dates).
+     - The data is extracted, then combined into sets by `SourceId` (a barrier; the primary is
+       the earliest row).
+     - Each set is mapped to a DIP document with keywords required by document type, with
+       field results, then written as tagged DIP files.
+     - Two workers run it, while a third host claims 200 items at Map and dies.
+     - It checks every count, field count, lineage link and written document, and that each
+       document was mapped and written once.
+     - `GEARS_PIPELINE_ROWS` sets the size: 3,000 by default, so every test run includes it.
+   - **100,000 rows** (83,292 documents, 5,591 for review), on this machine:
+
+     | | PostgreSQL (container) | SQL Server (LocalDB) |
+     |---|---|---|
+     | End to end | 266 s (375 rows/s) | 638 s (157 rows/s) |
+     | Extract (200k rows written) | 45 s | 59 s |
+     | Combine (the 100k set; 266k rows written) | 87 s | 124 s |
+     | Map and Write (83k documents) | 118 s | 424 s |
+
+   - **What the runs changed:**
+     - **Reading states** is batched for a claimed batch, a level of parents at a time.
+     - **Saving:** items that finished alike (a set) are updated 500 at a time. The rest are
+       read and saved together, their row versions guarding them, falling back to one
+       update each.
+     - **Large inserts** go in chunks.
+     - **A set's emissions** are looked up by item: the first version compared every item with
+       every emission, which took 17 minutes at 100k.
+     - **A barrier claims under a per-run lock**, so two workers never split a set.
+     - **Failed saves are retried** (deadlocks, timeouts) up to three times.
+     - **Stopping:** a driver's own "cancelled" error isn't logged as a failure.
+   - **What a Worker project's `GearsWork.cs` must set** on the work data source:
+     `MaxBatchSize = 1000` (Ternary.Data's default is 42: four times slower) and
+     `ExecutionTimeout = 300`.
+   - **SQL Server needs care:** its readers wait for writers' locks, which PostgreSQL's don't.
+     - Claims and waiting-run lookups use `READPAST`.
+     - `WorkTables.EnsureCreated()` turns off lock escalation on the work tables, so a large
+       save doesn't lock a whole table.
+     - Counts still wait, since a barrier mustn't miss an item.
+     - Even so, at 100k a few work cycles were deadlock victims. They're retried on the next
+       poll and lose nothing, but they slow the Map stage.
+     - **Next for SQL Server:** a one-statement claim, `UPDATE TOP (n) … WITH (READPAST,
+       UPDLOCK, ROWLOCK) OUTPUT inserted.*`. It's also worth trying `READ_COMMITTED_SNAPSHOT`
+       on the project database.
+   - **Not needed:** `SKIP LOCKED` on PostgreSQL. Claims never showed up in the timings.
+   - **Where the time goes:** inserts through EF, at about 3,500–5,000 rows a second. A
+     provider's bulk copy (PostgreSQL `COPY`, `SqlBulkCopy`) is the next step if a migration
+     needs more.
+   - **Nodes run at least once.** If a worker loses an item (its host died, or its lease ran
+     out while blocked), the item is run again. So node types that write outside Gears must
+     be idempotent, as Import is through lineage.
+
+### A2: Worker host and discovery
+
+- The `GearsApp.Worker` template, and the Worker as an optional part of a project.
+- Gears builds and runs it per environment, with its logs.
+- Node types found on build, and `gears nodes list`.
+- Per-environment worker settings on the Environment pages.
+
+**Exit:** a developer pushes two node types, and a pipeline written as JSON in `.gears/pipelines`
+runs them in Development.
+
+**How Gears reaches the worker host.** As the API host has `gears-db` commands that Gears runs
+(`dotnet run -- gears-db create`), the Worker has `gears-work` commands:
+- `describe`: the node types it was built with, and its pipelines' checks;
+- `start`: starts a run;
+- `status`: a run's counts;
+- `drain`: runs until there's nothing to do (for the CLI and tests).
+
+Gears, the CLI and tests all use them. So the server needs no copy of the work tables yet;
+the Studio's Runs pages (A5) will read them directly.
+
+**Steps** (a review after each):
+1. **The Worker in the template.**
+   - `src/GearsApp.Worker`, added to a project only when it wants one. Its files:
+     - `Program.cs`, the developer's;
+     - `GearsWorker.cs`: the host and the `gears-work` commands;
+     - `GearsWork.cs`: the work records and their registration, with `MaxBatchSize` 1000 and
+       `ExecutionTimeout` 300;
+     - `GearsWork.Data.cs`: the data source for the project's provider, written by Gears as
+       `GearsVault.Data.cs` is.
+   - The Worker reads `.gears/pipelines/*.json`, copied into its build output, and registers
+     the project's models so node types can use them.
+   - `Ternary.Gears.Runtime` goes into the local package feed (`pack-local.ps1`) at the
+     Ternary.Data version.
+   - **Test:** a generated project with two node types and a pipeline builds; `describe` lists
+     them; `start`, `drain` and `status` run it to Completed.
+
+   *Built 2026-11-17, awaiting review:* the template's `src/GearsApp.Worker`,
+   `WorkerProject` (`Add`, `Refresh`), `ProviderDataFile` (the vault's data file now uses it,
+   byte for byte as before) and `WorkerProjectTests`.
+   - **New projects:** made without the Worker. `RefreshInfrastructure` refreshes a Worker's
+     Gears-owned files when there is one.
+   - **Packages:** `UpdatePackages` moves `Ternary.Gears.Runtime` with Ternary.Data, and
+     `pack-local.ps1` packs it.
+   - **Node types** are found in the Worker's own assembly, and in any DLL beside it that
+     references the runtime: connector packages.
+   - **Pipelines with errors don't run:** the host logs them, and `describe` lists their issues.
+2. **Gears hosts it.**
+   - Adding a Worker to a project (a Settings switch). `RefreshInfrastructure` keeps its
+     Gears-owned files current.
+   - Gears builds and runs it per environment beside the API, with its logs, start and stop,
+     and the vault key and connection strings.
+   - Per-environment worker settings: which workers run, their concurrency and batch size.
+
+   *Built 2026-11-17, awaiting review:* `ProjectWorkers`, the `HostedPart` in `AppHostManager`,
+   `WorkerEndpoints`, the Studio's `WorkerCard` and the Settings row, and `WorkerHostingTests`.
+   - **Adding a Worker:** Settings › Options › **Add a Worker** (Builders). It commits the Worker
+     project to Development, which has it at once (no database change). There's no removing it
+     yet.
+   - **One manager for both:** `AppHostManager` runs both parts per environment, keyed by part.
+     They share the build, copies, logs, start and stop, restarts on a new commit, resuming
+     with Gears, and the vault key and connection strings. Pausing for a database recreate
+     stops both.
+     - The Worker has no port or host key. It's ready when its host logs "Application
+       started".
+     - Its copies are in `hosts/{project}/{environment}-worker`, and whether it's wanted is
+       kept in `worker.json`.
+   - **Workers' settings per environment** (`gears_worker_settings`): on or off, items at once
+     (1–256) and claimed at once (1–100,000). The workers are the ones the pipelines at the
+     environment's commit name, and settings apply when the Worker next starts.
+   - **The Environment page's Worker card:** status, start, restart and stop, the pipelines,
+     the workers' settings table, and the Worker's output.
+   - **Quieter logs:** the Worker logs EF at Warning and above, since its polling would fill
+     the output.
+3. **Discovery and the exit.**
+   - The node catalog read on build (`describe`), kept by commit.
+   - An API for it, and `gears nodes list`.
+   - Pipelines in `.gears/pipelines` checked on save and promote: promote refuses an unknown
+     node type.
+   - Starting a run and reading its status through the server.
+   - **Exit test:** through the server, a project with two pushed node types and a pipeline in
+     `.gears/pipelines` runs to Completed in Development.
+
+   *Built 2026-11-17, awaiting review; the A2 exit test passes* (`PipelineRunTests`).
+   - **The catalog** (`gears_node_catalogs`, `NodeCatalogs`): a commit's node types and
+     pipelines' checks, as its Worker's `gears-work describe` printed them. It's described when
+     Gears builds the Worker: starting it, promoting it, or on a refresh (`POST
+     /projects/{id}/nodes/refresh`, which builds the head of Development).
+     `GET /projects/{id}/nodes?environment=` gives an environment's commit's catalog.
+   - **`gears nodes list [-e environment] [--refresh]`:** the node types (key, name, category,
+     outputs, what they take, settings, assembly), the pipelines, and their errors. It exits 1
+     when there are errors.
+   - **Promotion refuses** a commit with pipelines but no Worker, or with a pipeline that can't
+     run with its node types (an unknown type, a missing output, settings that don't fit). The
+     preview and the promotion both check, and the log names each problem.
+   - **Runs through the server:**
+     - `POST /environments/{kind}/runs` (Builders) starts a run: a pipeline, the values its
+       first item starts with, an entry node, and a source record.
+     - `GET .../runs/{id}` gives its status and counts by node and field.
+     - Both run the Worker's `start` and `status` commands with the running Worker's build and
+       configuration, so a run needs the Worker running.
+   - **Workers poll every 5 seconds by default** (it was a minute), so a new run starts within
+     seconds.
+   - **The exit test** clones with the CLI and pushes two node types and a pipeline (`gears
+     push`), then:
+     - lists them (`gears nodes list --refresh`);
+     - runs the pipeline to Completed, with its counts and field counts;
+     - pushes a pipeline using a node type the code doesn't have, and sees promotion to
+       Testing refuse it.
+
+### A3: The canvas
+
+- The Automation group.
+- Pipelines on Vue Flow: the palette, inspector, checks and layout.
+- Saving to `.gears/pipelines`, promoting, and the read-only view in other environments.
+
+**Exit:** a Builder draws, saves and promotes the A2 pipeline without touching JSON.
+
+**Steps** (a review after each):
+1. **Pipelines on the server.** List, read, save (renaming when the name changes) and delete
+   the pipelines in `.gears/pipelines`, each a commit to Development (no build, as pages). Read
+   at another environment's commit. Checked against the node catalog; an unsaved check for the
+   canvas.
+
+   *Built 2026-11-17, awaiting review:* `PipelineService`, `PipelineEndpoints`
+   (`/projects/{id}/pipelines`, `…/{name}`, `…/check`) and `PipelineEndpointTests`.
+   - **What refuses a save:** a pipeline that's broken as a file. That means a name that
+     can't be a file (letters, digits, `-` and `_`, up to 64), no nodes, a duplicate or bad
+     node id, a node with no type, a connection to a node that isn't there, a name already
+     taken, or retry settings out of range.
+   - **What's reported but saved:** node types the catalog doesn't have, and outputs they
+     lack. These issues carry a code (`node-type`, `output`). The catalog may be older than
+     the code, and promotion refuses a pipeline that can't run.
+   - **The catalog without a build:** on Development, `GET /nodes` falls back to the last
+     described catalog (`builtAt` names its commit), since saving a pipeline moves
+     Development past the last build.
+   - **In the Runtime:** `PipelineChecks` checks against a lookup of node types (the
+     catalog's) as well as loaded types. `PipelineChecks.IsName` is the name rule.
+   - **A flaky scale test, fixed:** the BMO scale test could wait half an hour when the live
+     workers took every Map item before the dying host could. Map now has its own worker,
+     started after the dying host has its items, and the waits scale with the row count.
+2. **The canvas.**
+   - The Automation menu group: Pipelines; Workflows, Runs and Reviews as stubs for now.
+   - The pipelines list.
+   - The canvas on Vue Flow:
+     - lanes for the stages;
+     - a palette from the catalog;
+     - nodes with their outputs as handles, and drawing connections;
+     - an inspector from the node type's settings, plus the node's worker, stage and retry;
+     - save, rename and delete;
+     - read-only in other environments.
+
+   *Built 2026-11-17, awaiting review:* `PipelinesPanel.vue` and `components/pipelines/`
+   (`PipelineCanvas`, `PipelineNodeCard`, `PipelineInspector`), on `@vue-flow/core` 1.48.2 with
+   its background and controls.
+   - **Layout:** the stages are lanes of a fixed width. A node sits where it was put
+     (`NodeDefinition.Position`, saved only once it's moved or dropped; the engine ignores it),
+     otherwise next in its lane. Dragging a node into another lane changes its stage.
+   - **Editing:** drag a node type from the palette, or click it to add it to the selected
+     node's lane. Connect an output's handle to a node; Delete removes the selected node or
+     connection. Renaming a node's id moves its connections with it.
+   - **The palette** comes from the catalog. Before the Worker is built, a node is added by its
+     type's key, and its settings are edited as JSON.
+   - **The inspector** shows the catalog's settings as a form (text, number, switch, date,
+     JSON), plus the node's stage, worker and retries. With nothing selected it shows the
+     pipeline's name, description and stages (add, rename, reorder, and remove when empty).
+   - **Problems:** issues from the last read or save mark their nodes and connections. A
+     refused save runs the check to show why.
+   - **Read-only** in other environments and for non-Builders. Narrow screens stack the
+     canvas over the inspector.
+   - **Known:** on phones the top bar crowds when a builder puts Save in it. The Model Builder
+     and Navigation Builder do the same; it isn't new.
+3. **Building it well, and the exit.** Automatic layout, the checks shown as you build,
+   keyboard and dark mode, and the exit test: draw the A2 pipeline, save it, run it, promote
+   it.
+
+   *Built 2026-11-17, awaiting review; the A3 exit passes.*
+   - **Layout:** `arrange` in `components/pipelines/layout.ts`.
+     - Nodes go lane by lane, in the order items reach them, each level with the nodes that
+       feed it where there's room.
+     - Nodes without a position (such as a pipeline pushed from code) are laid out this way.
+     - **Tidy up** lays every node out again.
+     - Positions keep to the canvas's 8-pixel grid, so what's saved is what's drawn.
+   - **Checks while drawing:** on Development, the pipeline is checked half a second after it
+     changes. The problem count opens a list, and each problem selects and shows its node.
+   - **Keys:**
+     - Ctrl+S saves.
+     - Ctrl+Z undoes; Ctrl+Shift+Z or Ctrl+Y redoes. These work outside text fields, keep up to
+       100 snapshots, and reset when another pipeline opens.
+     - Arrow keys move the selected node (Shift for bigger steps).
+     - Escape lets go of the selected node; Delete removes it.
+   - **Stages:** a pipeline with no stages (one pushed from code) gets a **Use the five stages**
+     button.
+   - **Fixed along the way:**
+     - Starting a new pipeline while the list was still loading lost it.
+     - Clicking a node sometimes didn't select it. Vue Flow let go of it when the nodes were
+       drawn again, so selection now follows the click, and the pane or Escape lets go.
+   - **The exit** (a Playwright run against a server of its own):
+     1. The A2 node types are in the working tree, as a push would bring them.
+     2. A Builder draws `greetings` in the Studio: a new pipeline, two node types dropped into
+        Organize and Transform & Map, connected by Name, ids, the worker and the Greeting setting
+        set.
+     3. They tidy up, undo and redo it.
+     4. They add an unknown node type, see the problem appear, and delete it.
+     5. They save with Ctrl+S. The file matches A2's.
+     6. Through the API, the Worker is started and a run greets 3 names (Greeting Ok × 3).
+     7. They promote to Testing through the Promote dialog.
+     8. Testing shows the pipeline read-only.
+     - There were no console errors.
+
+### A4: Standard nodes
+
+Revised 2026-11-18 (the user): the stages get **standard nodes**, built into Gears, that give each
+one its baseline. They ship in the engine (`Ternary.Gears.Core` since 2026-11-19), so every Worker's palette has them
+beside the developer's own node types. The list isn't complete: more can come later in the plan.
+
+| Stage | Standard nodes |
+|---|---|
+| Extract | **Data Source** (a CSV or XLSX External Data Source), **External Database** (a Database Data Source), **External API** (a stub until A6's API sources) |
+| Organize | Split and Combine, once that functionality exists (later) |
+| Transform & Map | **Conversion** (a model's properties, with Converters assigned), **Map** (to the final shape or model, with Converters too) |
+| Correction & Validation | **Validate** (the target's rules) and **Rule** (an expression that passes, fails or holds an item) |
+| Import | **Import** (into a model, by lineage or a key) |
+| Any | **Code** (the body of `RunAsync`, written in the Studio) |
+
+**The Extract nodes:**
+- They tie into the External Data Sources already set up. A picker lists them. When there's none
+  (or none of the kind), the node links to External Data Sources to set one up.
+- **Models:** a source with several models (a workbook's sheets, a database's tables) lets the node
+  pick one or more of them.
+  - **Decided:** each picked model gets **an output of its own**. Its records flow down their
+    own connection to their own Conversion and Map nodes.
+  - The engine gains **outputs from settings**: a node type's outputs can come from what its
+    settings pick, as well as from `[Outputs]`.
+- **Per model on the data source** (the user's addition, clarified 2026-11-18): when an
+  External Data Source is built, each of its models has an option to **add it to the Project
+  Database as well**.
+  - Gears then creates a project model to match: the same properties and types, with its own class
+    and table. That's the source model Extract writes into (decision 19), made where the data source
+    is made.
+  - It's per model, not all or nothing.
+  - The pair stays linked: the project model knows which data source model it copies, so the Extract
+    node knows where each model's records go, and the Model Builder shows the link.
+- **What's read:** a file's rows come from the environment's File Storage (decision 18). A
+  database's rows come through its connection, with a filter.
+  - Each row is written to the model's project copy as a source record, when it has one, and each
+    becomes a work item.
+  - A model without a copy is passed on as it's read, with nothing stored.
+
+**Conversion and Map:**
+- **Conversion** lists the model's properties and assigns Converters to each.
+  - **Decided:** the assignments live **on the node**. They start from the property's own
+    Conversions tab for that data source, and can be changed for this pipeline only. The model
+    doesn't change.
+  - A value no Converter reads gets a field result that needs review.
+- **Map** maps to the final shape (or a model). Each target property is filled from:
+  - a source property, matched by name first;
+  - several source properties in order, the first with a value winning;
+  - a template;
+  - a fixed value;
+  - an expression.
+
+  Converters can be added on the way. It writes a field result for every target field.
+
+**The Code node:**
+- The Studio holds the body of `RunAsync` in a C# editor, starting from a template:
+  ```csharp
+  (NodeContext context) =>
+  {
+      // context.State.Get<string>("name"), context.State.Set(...), context.State.SetField(...)
+      return Success();        // or Failure("why"), Skipped(), Review("why")
+  }
+  ```
+- **Decided:** it's **generated into the Worker**. Saving the pipeline writes a `Node<>` class
+  per Code node into `Nodes/Generated`. Its constructor sets a
+  `Func<NodeContext, Task<NodeResult>>` from your code, and `RunAsync(context) => run(context)`
+  calls it. So the code has the node's `Success()` and the rest, the project's models, and DI.
+- The Worker's build compiles it, so a mistake is a compile error with its line, shown on the
+  node. An edit takes effect when the Worker is next built.
+
+**Exit:**
+1. A CSV file is extracted, by the Data Source node, into a source model.
+2. Its values are converted.
+3. They're mapped to a target shape or model.
+4. Rules are evaluated and the target validated, with the failures held for correction.
+5. The rest is imported.
+6. A Code node adds a value along the way.
+
+**Steps** (a review after each):
+1. **Groundwork.**
+   - **Shapes:** a model's Shape switch in the Model Builder. A shape gets its class but no
+     table or migrations.
+   - **The shared engine:** the Converters engine and the file readers (CSV first) move out of
+     Gears Core into a library the Worker also references.
+   - **What the Worker reads:** the Converters, the data sources and the models' structure
+     travel with its build, as the pipelines do.
+   - **The project's models in the Worker:** by name, to read, insert and update, through
+     their category's data source.
+   - **Settings that pick things:** node settings can be a model, a property, a data source, a
+     file or an expression, and the inspector shows a picker for each.
+
+   *Built 2026-11-18, awaiting review:*
+   - **Shapes:**
+     - `RecordModel.Shape`, and `Shapes` in Core (`.gears/shapes.json`).
+     - Classes are generated in the Models library's `Shapes/Generated`. That's a folder of their
+       own, because the database code writer clears `Data/Generated`.
+     - Shapes are kept out of the spec, migrations, renames and the stored-model views.
+     - Only the Model Builder's read includes them (`ReadAsync(shapes: true)`).
+     - In the Model Builder they're a **Shapes** entry in the data source switch, made with New
+       model or New from file. A shape has values only: no relations, keys, indexes or files.
+     - `Shape` isn't written when false, so `datasources.json` doesn't change.
+     - Tested by `ShapeTests`.
+   - **The shared engine:**
+     - These moved into `Ternary.Gears.Runtime`, keeping their namespaces: the model definitions
+       (`ModelDocument.cs`, `DataSourceOptions`), and the Converter types and `ConverterRunner`.
+     - `ConverterSettings`, which reads, writes and checks the file, stays in Core.
+     - `ConvertersJson.Parse` and `ConverterCulture` serve the Worker.
+     - **Changed:** the CSV reader moves in step 2 instead. The Studio's in-memory load isn't the
+       reader Extract needs; that one streams.
+   - **Definitions with the build:**
+     - A Gears-owned `Directory.Build.targets` in the Worker copies `converters.json`,
+       `datasources.json` and `shapes.json` into `gears/` beside it.
+     - `GearsDefinitions` reads them, including `ConvertersFor(model, property, source)`, which
+       uses the Conversions tab's order.
+   - **Models by name:** `GearsModels`.
+     - It covers records through their category's provider class (insert, update, fetch, find
+       by a property) and shapes, which have a class and no storage.
+     - It moves values between records and JSON. Both it and `GearsDefinitions` are registered by
+       `GearsWorker.cs`.
+   - **Pickers:**
+     - `[Picks(SettingPicks.Model | Shape | ModelOrShape | Property (Of =) | DataSource | File |
+       Expression)]`, carried in the catalog as `picks` and `of`.
+     - The inspector offers the project's models and shapes, a model's properties, the data
+       sources, and Development's files. A value that's gone stays listed, marked as not found.
+   - **Tests:**
+     - `GearsModelsTests` (Runtime, SQLite).
+     - `WorkerDefinitionsTests`: in a real Worker, a node type finds `Account` by name, inserts a
+       record whose balance went through its German Converter, finds it again, tells the shape
+       from a model, and the catalog shows the pickers.
+2. **The Extract nodes.**
+   - **Standard nodes in the palette:** the Runtime's own node types join the catalog, under
+     their stages.
+   - **Outputs from settings,** for an output per picked model.
+   - **Add to the Project Database:** per model, when building an External Data Source (the
+     wizard and the Model Builder). It creates a linked project model with its class and
+     table.
+   - **Data Source** (CSV and XLSX):
+     - It's read by a streaming reader in the Runtime, from File Storage, with the data source's
+       options, its models' columns and their Converters. The Studio's load moves onto the
+       same reader.
+     - Its rows go into source records.
+   - **External Database:** the picked tables and views through their connection, with a
+     filter.
+   - **External API:** a stub that says A6 brings it.
+   - **For a model without a copy:** the node's inspector offers the same Add to the Project
+     Database.
+   - **Links** to External Data Sources when there's nothing to pick.
+
+   **Split 2026-11-18** into 2a (files) and 2b (databases). The External Database node needs the
+   Worker to read the Vault: a database's connection string is a Vault secret, and the Worker
+   has no Vault yet.
+
+   *2a built 2026-11-18, awaiting review:*
+   - **Standard nodes:** they live in `Ternary.Gears.Runtime` (`Pipelines/Standard`). The Worker's
+     `NodeAssemblies` now includes the Runtime, so every palette has them.
+   - **Outputs from settings:**
+     - `[OutputsFrom(nameof(Settings.Models))]`, carried in the catalog as `outputsFrom`.
+     - `PipelineChecks` accepts a connection from one of the setting's values.
+     - The canvas draws a handle for each.
+   - **Pickers:**
+     - `SettingPicks.SourceModels` (`Of` = the data source setting) shows checkboxes, with each
+       model's Project Database copy or a link to add one.
+     - `[Picks(DataSource, Kinds = "Csv,Xlsx")]` filters the data sources. When there's none of the
+       kind, a Set one up link goes to External Data Sources.
+   - **Add to the Project Database:**
+     - `RecordModel.ProjectModel` on a data source's model, in `datasources.json`. It isn't written
+       when null, so existing files don't change.
+     - It's checked on save, and it follows a rename of the copy.
+     - **In the Studio:**
+       - The wizard: a switch for a CSV, and a checkbox per chosen sheet.
+       - The Model Builder: Add to the Project Database, open the copy, Update it, and Unlink.
+       - The copy is named `{Model}Record`. Until it's first saved it follows its data source
+         model, whose types are usually still being set.
+   - **The shared reader:**
+     - `SourceRows` in the Runtime: CSV and XLSX, streaming, typed by the model and its
+       Converters, with the same problems for the same values. The Runtime now references
+       Ternary.Data.Csv and Ternary.Data.Spreadsheet, which `pack-local` packs.
+     - The Studio's load (`DataSourceLoads`) reads through it now. `CsvPreview.Options`,
+       `XlsxPreview.Locate` and `ModelMapper.ClrType` call it.
+   - **File Storage in the Worker:** `IGearsFiles`, implemented by `FileStoreFiles` over the
+     project database's file store, and registered by `GearsWorker.cs`.
+   - **The Data Source node:**
+     - **Which file:** a start value `file`, else the File setting, else the data source's own
+       file in that environment.
+     - **Models:** each picked model's rows go out of the output named for it.
+     - **With a Project Database copy:** rows are stored there, 500 at a time (one by one if a
+       batch fails), and their items point to them.
+     - **A row with a value that won't read** isn't stored. It goes on with the value as it was
+       and a field result needing review, with its line.
+   - **External API:** a stub that fails with "comes with A6".
+   - **Tests:**
+     - `DataSourceNodeTests` (Runtime): a CSV with Converters into its copy, a bad row held, a
+       named file, a workbook with an output per sheet, and the output checks.
+     - `ExtractTests` (Server, a real Worker): the catalog, a CSV in Development's File Storage
+       read into `CustomerRecord`, one row needing review, and every row reaching the next node.
+
+   *2b built 2026-11-18, awaiting review:*
+   - **No Vault in the Worker after all:** Gears already gives the Worker each database's
+     connection string (and the Vault key) when it starts it, as it does the app.
+   - **The Worker's registration:** it registers the databases itself with `GearsWorkDatabases.cs`.
+     - Gears writes it (`DatabaseCode.WorkerRegistration`) beside the API's `GearsDatabases.cs`:
+       on a model save, when a Worker is added, and when an older Worker is refreshed.
+     - The template has an empty one.
+     - `GearsModels` includes the databases' models.
+   - **Querying:** `GearsModels.Query` reads a model through `LinqTranslator` with the Query
+     Builder's filters, a page at a time in key order.
+     - An external table's own `[Key]` columns give that order. Unmapped (`[DbIgnore]`) properties
+       aren't values.
+     - A helper's exceptions arrive unwrapped, so a filter that doesn't fit fails the node.
+   - **The External Database node:**
+     - Settings: Database (`Kinds = "Database"`), Tables (an output each), and Filters (one per
+       table).
+     - Rows go into the model's Project Database copy when it has one. Otherwise each item points
+       to the database's record.
+     - Without a connection string in that environment, it fails and names the Vault secret.
+   - **Shared with the Data Source node:** `SourceRecords` (store, then send).
+   - **The inspector:** a filter per picked table, with the Query Builder's own editor and fields.
+   - **Tests:**
+     - `ExternalDatabaseNodeTests` (Runtime): 2,500 rows over three pages, a filter, a copy, and a
+       filter that doesn't fit.
+     - `ExternalDatabaseTests` (Server, a real Worker): a SQLite CRM through the Vault, the ten
+       "west" accounts into `CrmAccountRecord`.
+   - **Fixed in the UI check:** the model checkboxes inside a form field shared the field's id, so
+     ticking one toggled the first. Each now has its own id. This also fixes a workbook's sheets on
+     the Data Source node.
+3. **Conversion and Map.**
+   - **Conversion:** a grid of the model's properties, with Converters assigned on the node.
+   - **Map:** a grid of the target's properties and what fills each, with Converters.
+   - **Field results** for every field.
+
+   *Built 2026-11-18, awaiting review:*
+   - **Conversion** (`ConversionNode`):
+     - `Conversions: [{ property, converters[] }]`, kept on the node.
+     - Its grid offers any Converter, since this is where text becomes a number or a date.
+     - **Use the model's** fills it from the properties' Conversions tabs.
+     - A text value is converted in place. One no Converter reads keeps its text and needs review.
+   - **Map** (`MapNode`, which changes the shape):
+     - **Settings:** From, To (a shape or model), Mappings, Trim long text, and Match by name (on
+       by default).
+     - **What fills a property:** source properties (the first with a value wins), a template
+       with `{Property}`, a fixed value, or "doesn't apply" (Ignored). Converters are filtered to
+       the target's type.
+     - **Typing:** values become the target's types, and required fields and max lengths are
+       checked.
+     - **The state:** every target field gets OK, Ignored or Needs review. The state becomes the
+       target's, with the earlier field results replaced.
+     - Expressions come in step 4.
+   - **Setting defaults:** `NodeSettingField.Default` carries a settings class's initial values,
+     so the inspector shows an unset switch or number as its default.
+   - **Tests:**
+     - `TransformNodeTests` (Runtime): conversion, sources in order, template, fixed value,
+       ignore, too long, trimmed, missing required.
+     - `ExtractTests` (Server, a real Worker) now runs Data Source → Map to a shape, and checks
+       Map's field counts.
+   - **Field counts** are recorded at the node that finishes an item, so they show the state's
+     results there. Map replaces Extract's.
+4. **Rules and validation.**
+   - **The expression language** in C#: the pages' `{{ }}` language, with cases shared with the
+     TypeScript. Map and Rule use it.
+   - **Rule:** passes, fails or holds an item.
+   - **Validate:** against the target's rules (required, lengths, patterns, ranges).
+   - **Held items:** these wait at the node (the engine's Review outcome). Correcting them is
+     A5.
+
+   *Built 2026-11-18, awaiting review:*
+   - **The expression language in C#:** `Ternary.Gears.Expressions.Expressions` in the Runtime.
+     - It's a port of the Studio's `expressions.ts`, with the same operators, members, functions
+       and messages.
+     - Unknown functions and wrong argument counts are found when reading, so `Check` finds them.
+     - `format` and `date` use the invariant culture on the server.
+   - **Shared cases:** `tests/Ternary.Gears.Pipelines.Tests/ExpressionCases.json`.
+     - 80 cases, run by `ExpressionTests` (C#) and by `npm run test:expressions` (the TypeScript,
+       through Node's type stripping).
+     - Both pass all of them.
+   - **Rule:**
+     - **Settings:** Holds when (an expression), Field, Message (can hold expressions), and
+       Otherwise.
+     - **Otherwise:** Review (held), Fail, Broken (an output), or Skip.
+     - **Names it reads:** the item's values, `fields` (each field's status) and `shape`.
+   - **Validate:**
+     - It checks against the target (or the item's shape) through the target's class:
+       DataAnnotations (required, lengths, patterns, ranges and the Form tab's checks) and the
+       values' types.
+     - Each failing field needs review. An item with any field needing review (Map's too) goes
+       the Otherwise way.
+     - A run completes with held items in it.
+   - **Map** fills a property from an expression too.
+   - **Choice settings:** `NodeSettingField.Options` lists an enum's values, and the inspector
+     shows a select.
+   - **Expression settings** show a reading error as they're typed, from the Studio's reader.
+   - **Tests:**
+     - `CorrectionNodeTests` (Runtime): held, Broken with messages, a rule that doesn't read, a
+       Map expression, choice options.
+     - `ExtractTests` (Server, a real Worker): Data Source → Map (trimming) → Validate holds Grace
+       and passes Ada and Alan.
+5. **Code, Import and the exit.**
+   - **The Code node:** the C# editor and template, the generated class, and compile errors
+     shown on the node.
+   - **Import:** create, update or upsert, by lineage or a key.
+   - The exit test.
+
+**Later** (after A5, or when the functionality exists):
+- Organize's Split, Combine, Classify, Filter and Deduplicate.
+- Analyze's profile.
+- Set values and Look up.
+- Branch and Merge.
+
+### Revised 2026-11-19: the engine in Core, and node projects
+
+The user's direction, after the "Build the Worker" step proved hard to follow (no node types
+showed until the Worker was built against a fed package):
+- **The engine is in `Ternary.Gears.Core`.** `Ternary.Gears.Runtime` is gone; its code moved
+  into Core with the same namespaces. The Worker references the `Ternary.Gears.Core` package,
+  which `pack-local.ps1` packs along with Ternary.Data.Code and Ternary.Code.Core.
+  `tests/Ternary.Gears.Runtime.Tests` is now `tests/Ternary.Gears.Pipelines.Tests`.
+  - *Done 2026-11-19:* existing Workers move off the old package by themselves
+    (`WorkerProject.Refresh` and `UpdatePackages`). The suites pass, and so do the
+    real-Worker tests against a freshly packed feed.
+- **Custom nodes live in a node project.** It comes from a template (`gears-node`, with one or
+  more node types), is built outside the Worker, and is pushed to the server with the CLI.
+- **The Worker is generated in the background.** Gears creates it, refreshes it and builds it
+  with the pushed node packages when a pipeline needs it. The Builder never handles it.
+- **Standard nodes don't need a Worker.** The server knows them because they're in Core. They
+  show in the palette at once and work in both Pipelines and Workflows.
+- **Stages are optional.** A new pipeline doesn't lay out Extract → … → Import by default. The
+  stages can be separate pipelines that call each other, so a pipeline can start another one.
+- **The nodes aren't complete yet.** That's taken up with Workflows (A7).
+
+**Steps:**
+1. The node project template (`gears-node`), and `gears nodes push` to send its package to the
+   server. The server keeps the packages per project and records their node types.
+2. The Worker in the background: no Build button. Gears generates it when it's missing, and
+   builds it with the pushed packages when one of them or the definitions change.
+3. The palette from Core's standard nodes and the pushed packages, with no build needed.
+4. Pipelines without default stages, and a "Run pipeline" node.
+5. The A4 step 5 Code node is generated into the background Worker, as before.
+
+### A5: Watching and correcting
+
+- Runs on the canvas, items and their states, Analyze's profiles, and Reviews.
+- Rerun and roll back, and the audit.
+- Triggers: Manual, Schedule and Page action (D11c's "run a workflow on the selected rows").
+
+**Exit:** 100k rows, a Gate where 2% are corrected and approved, a mistake in a Map fixed and that
+node rerun, and the run's history shows each person's part.
+
+### A6: Connectors and credentials
+
+- Credentials in the Vault, with every kind, including the OAuth 2 flows and token refresh.
+- Node templates, the generic HTTP node type, and the API External Data Source kind built on
+  them. A first template for a well-known system.
+- The connector package format, `[assembly: GearsConnector]`, its own models and context, and
+  settings with credentials.
+- The `gears-connector` and `gears-node` templates, with the built-in sources moved onto them.
+- The proof is generic, not ported (decided 2026-11-17): first a **CSV file connector**, then the
+  External Data Sources already built (the database connections, MongoDB and LiteDB) moved onto
+  the connector format. A Migrator connector such as OnBase comes after, once the format has
+  settled.
+
+**Exit:**
+- A connector package added to a project brings its nodes to the palette and its tables to the
+  environment's database, and a pipeline uses it.
+- A node template for a REST service, signed in with OAuth 2, extracts records in a pipeline,
+  and its data shows in the Query Builder.
+
+### A7: Workflows
+
+Next, revised 2026-11-19 (the user): Workflows come after the engine's move into Core, ahead
+of A4 step 5 and A5. The canvas work below applies to Pipelines too.
+
+- **The canvas:**
+  - **More room:** the left nav folds while a workflow or pipeline is open, as it does in the
+    App Builder.
+  - **Data on both sides:** the left and right edges preview the data going in and coming out.
+  - **The node list is in the right nav bar,** which folds itself away when not in use. No
+    second left nav.
+  - **Add:** a round (+) in the bottom-right corner, larger than the zoom buttons. It opens a
+    "What happens next?" list by kind: AI, Action in an app, Data transformation, Flow, Core,
+    Human review, and Add another trigger.
+  - **Groups:** draw a group around nodes, as a labelled divider. It's only for looks and
+    doesn't change how anything runs.
+  - **Zoom:** the canvas should feel infinite. Raise Vue Flow's zoom limits (`min-zoom`,
+    `max-zoom`) and don't bound the panning (`translate-extent`).
+- **Node configuration in a large modal,** as n8n's, in place of the side inspector:
+  - Input on the left, the node's Parameters and Settings tabs in the middle, Output on the right.
+  - **Execute step** runs the node on the input shown, and fills the output.
+- **Core nodes:** the list is the user's, still being compiled.
+- Workflows on the same canvas, run by the Gears server's executor, with its limits and queue.
+- Triggers: Web hook (the API Builder's stub becomes real, with its checks), Record changed
+  (Event Triggers), and File arrived.
+- Node templates on the server.
+- HTTP request, Notify, Email, Respond, Script (Jint).
+- Run in worker: hand off to a pipeline, or to a developer's node type in the worker host.
+- Traces, and rerun with the same input.
+
+**Exit:** a web hook from another system creates a record, calls an API and replies, in under a
+second, and the run's trace shows every step.
+
+### Later
+
+- A Workflow step that waits for a person, or for a time, measured in days.
+- Pipelines started by a workflow, and the other way around.
+- Moving the canvas into Gears UI, if pages ever need it.
+- States in File Storage instead of the database, for very large runs.
+
+## Decisions
+
+Decided 2026-11-17:
+1. **Names:** Pipelines (bulk, ETL style) and Workflows (single runs, n8n style).
+2. **One engine with two modes:** one definition format and one set of node types, run two ways.
+3. **Definitions in git,** in `.gears/pipelines` and `.gears/workflows`, promoted with the
+   commit. This replaces D11a's numbered versions in the Gears database, and matches pages and
+   `.gears/api.json`.
+4. **Workflows run on the Gears server.** Pipelines run in the worker host.
+
+5. **Pipelines use both a stored record and passed data.** The source record is stored as a
+   model and never changes. The in-transit data is a state, JSON passed from node to node, and
+   it's stored after each node against that point in the run. See
+   [How a pipeline handles data](#how-a-pipeline-handles-data).
+6. **Rollback reaches only Gears-owned data.** It returns items to an earlier state and removes
+   or restores what an import wrote to Gears-owned targets. An external target gets an optional
+   undo node.
+7. **Order:** pipelines first, then workflows.
+8. **Shapes are models in the Model Builder,** pulled in from an external connection or a file,
+   or designed. Gears helps build them where it can, and the Builder confirms and corrects them.
+9. **The JSON mapping comes first,** with new attributes later only for what the current ones
+   don't cover.
+10. **States store only changes,** with a whole state where the shape changes and every tenth
+    node.
+11. **Authentication both ways:** credentials in the Vault for calling other systems, and
+    checks on web hook triggers. **Node templates** describe REST connectors as JSON, as n8n's
+    declarative nodes do.
+12. **"Shape / Model"** is the glossary term for a model that only describes a structure.
+13. **Credentials can be service or personal.** Service credentials are preferred and
+    recommended; personal ones are allowed, because some systems need them.
+14. **The first connector is generic:** CSV files, then the External Data Sources already built.
+    Migrator connectors (OnBase) come later.
+15. **Field results live inside the state,** patched with it. The engine keeps running counts
+    per node and field, so Reviews and Analyze don't scan every state to count them.
+
+Decided 2026-11-18 (A4):
+16. **Shapes are a kind of model:** a model with the Shape switch, beside the others in the
+    Model Builder. It has a class and rules, and no table or migrations.
+17. **Map interprets its mapping with a shared engine.** The Converters engine and the file
+    readers move to a library that both Gears and the Worker use. Map reads the JSON mapping as
+    it runs, so a change needs no build. This replaces "generated as C#" in
+    [Built-in nodes](#built-in-nodes); generating can come later if it's ever needed.
+18. **Extract reads a CSV from the environment's File Storage,** with an External Data Source
+    (file kind) giving its format and model. Each environment imports its own file.
+19. **Gears creates the source model on request,** from the data source's model, in a Sources
+    category. It's then an ordinary model that can be edited.
+20. **Standard nodes per stage,** built into the Runtime (revised A4): Data Source, External
+    Database and External API (a stub) for Extract; Conversion and Map; Validate and Rule;
+    Import; and Code. Organize's Split and Combine come later.
+21. **An output per picked model** on an Extract node. When an External Data Source is built,
+    each of its models can also be **added to the Project Database**: a linked project model
+    with its own class and table, which Extract writes the source records into. This is how
+    decision 19's source model is made.
+22. **Conversion's Converters live on the node,** starting from the property's Conversions tab.
+23. **The Code node is generated into the Worker** as a `Node<>` class around your
+    `RunAsync` body, and compiled with its build.
+
+Decided 2026-11-19 (the user):
+24. **The engine moves into `Ternary.Gears.Core`,** and the Worker references Core's package.
+    This replaces D20's `Ternary.Gears.Runtime`.
+25. **Custom nodes are built in a node project** (from a template) and pushed with the CLI. The
+    Worker is something Gears generates in the background to run pipelines.
+26. **Standard nodes are available without a Worker,** to Pipelines and Workflows alike.
+27. **Stages aren't laid out by default.** Pipelines can call each other instead.
+28. **Workflows come next,** with the canvas changes in A7 for both builders: the folding left
+    nav, previews of the data on each side, the node list in an auto-folding right nav bar, a
+    large round (+), groups, unbounded zoom, and an n8n-style modal for a node's configuration.
+
+## Open questions
+
+- **A workflow's hand-off to the worker host:** does a "Run in worker" node end the workflow, or
+  wait for the result (with a limit), so a web hook can reply with it?
+- **A worker host for workflows only:** a project with workflows and no pipelines needs no worker
+  host, unless a workflow uses a developer's node type.
+- **Pushed node packages:** where the server keeps them (File Storage, or the project's git),
+  whether they're versioned per environment, and whether they're promoted with the commit.
+- **Core nodes:** the user's list, to come.
+
+- **Scale targets:** how many records the largest migration had, how many workers, and how long
+  it ran. These set the state storage and retention defaults.
+- **Who may do what:** the roles that may start, approve, roll back, and edit automations.
+- **Licensing:** whether automations, workers or connectors are limited by tier.

@@ -35,7 +35,7 @@ public static class XlsxPreview
 
     /// <summary>Where <paramref name="worksheet"/>'s data sits, read with <paramref name="settings"/>.</summary>
     public static WorkbookSheet Locate(IXLWorksheet worksheet, XlsxSettings settings)
-        => WorkbookSheet.Locate(worksheet, Math.Max(settings.HeaderRow, 1));
+        => Pipelines.Data.SourceRows.Locate(worksheet, settings);
 
     /// <summary>A sheet's column names: its headers, with a blank one named by its column's letter.</summary>
     public static List<string> Columns(WorkbookSheet sheet)

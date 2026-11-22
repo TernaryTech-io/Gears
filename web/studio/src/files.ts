@@ -88,16 +88,41 @@ function asFileValue(o: Record<string, unknown>): FileValue | null {
   return typeof o.id === 'string' && o.id ? { id: o.id, name: String(o.name ?? o.id), size: Number(o.size) || 0, type: String(o.type ?? '') } : null
 }
 
-/** The ids of the stored files a record's File fields hold (its fields matched by name, in any case). */
+/**
+ * A Files property's value as the files it names, however it comes: the app's list of File values
+ * (each JSON text), a query's JSON text of that list, a File input's JSON list of files, or a single
+ * File value. Anything that isn't a file is left out.
+ */
+export function fileValuesOf(value: unknown): FileValue[] {
+  let list: unknown = value
+  if (typeof value === 'string') {
+    const text = value.trim()
+    if (text.startsWith('{')) return fileValueOf(text) ? [fileValueOf(text)!] : []
+    if (!text.startsWith('[')) return []
+    try {
+      list = JSON.parse(text)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(list)) return fileValueOf(list) ? [fileValueOf(list)!] : []
+  return list.map(item => fileValueOf(item)).filter((f): f is FileValue => f !== null)
+}
+
+/** A Files property's value as the app keeps it: a list of File values, each JSON text. */
+export const filesToApp = (value: unknown) => fileValuesOf(value).map(f => JSON.stringify(f))
+
+/** The ids of the stored files a record's File and Files fields hold (its fields matched by name, in any case). */
 export function filesIn(record: Record<string, unknown> | null | undefined, model: RuntimeModel | null | undefined): Set<string> {
   const found = new Set<string>()
   if (!record || !model) return found
   const keys = Object.keys(record)
   for (const p of model.properties) {
-    if (!p.file || p.array) continue
+    if (!p.file) continue
     const key = keys.find(k => k.toLowerCase() === p.name.toLowerCase())
-    const file = key === undefined ? null : fileValueOf(record[key])
-    if (file) found.add(file.id)
+    if (key === undefined) continue
+    for (const file of p.array ? fileValuesOf(record[key]) : [fileValueOf(record[key])])
+      if (file) found.add(file.id)
   }
   return found
 }

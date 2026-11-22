@@ -27,6 +27,7 @@ export const sectionGroups: SectionGroup[] = [
     sections: [
       { id: 'model', label: 'Models', icon: 'triangle-square-circle', workspace: true },
       { id: 'datasets', label: 'Datasets', icon: 'list-details', workspace: true },
+      { id: 'data', label: 'Queries', icon: 'table', workspace: true },
       {
         id: 'triggers', label: 'Event Triggers', icon: 'bolt',
         description: 'Logic that runs when records change or queries run.',
@@ -38,19 +39,16 @@ export const sectionGroups: SectionGroup[] = [
           'Queries: On Before Execute and On After Execute'
         ]
       },
+      {
+        id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
+        description: 'Data from outside the Project Database: files now, other databases and APIs later. The model of each is built in Models.'
+      },
+      {
+        id: 'converters', label: 'Converters', icon: 'transform',
+        description: "Converters turn incoming values into a property's type, such as '1.234,50 €' into a decimal. Built here, then used on a property's Conversions tab. Saved with the project's files, so they're promoted like them."
+      },
       { id: 'code', label: 'Code', icon: 'code', workspace: true }
     ]
-  },
-  {
-    id: 'data', label: 'Query Builder', icon: 'table',
-    sections: [{ id: 'data', label: 'Query Builder', icon: 'table', workspace: true }]
-  },
-  {
-    id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
-    sections: [{
-      id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
-      description: 'Data from outside the Project Database: files now, other databases and APIs later. The model of each is built in Models.'
-    }]
   },
   {
     id: 'files', label: 'File Storage', icon: 'folders',
@@ -74,6 +72,61 @@ export const sectionGroups: SectionGroup[] = [
       {
         id: 'modules', label: 'Module Builder', icon: 'components', workspace: true,
         description: 'Reusable modules to place on pages.'
+      },
+      { id: 'app-docs', label: 'Documentation', icon: 'book', workspace: true }
+    ]
+  },
+  {
+    id: 'api', label: 'Api Builder', icon: 'api',
+    sections: [
+      {
+        id: 'api-endpoints', label: 'Api Endpoints', icon: 'route',
+        description: 'Which models the app\'s API offers to service and user keys, and what they may do with each. The app\'s own pages aren\'t limited by these. Saved with the project\'s files, so they\'re promoted like them.'
+      },
+      {
+        id: 'api-keys', label: 'Api Keys', icon: 'key',
+        description: 'Keys that call the app\'s API from outside the Studio, for the environment selected in the top bar. Each is shown once, when it\'s made.'
+      },
+      {
+        id: 'api-docs', label: 'Documentation', icon: 'file-description',
+        description: 'The API documentation of the environment selected in the top bar: what its Api Keys may do, to read, share or download as OpenAPI. Members read it here; once it\'s published, anyone with its address can.'
+      },
+      {
+        id: 'webhooks', label: 'Web Hooks', icon: 'webhook',
+        description: 'Calls to other services when records change.',
+        planned: [
+          'Call a URL when a model\'s records are created, updated or deleted',
+          'Signed requests, retries and a delivery log'
+        ]
+      }
+    ]
+  },
+  {
+    id: 'automation', label: 'Automation', icon: 'route-2',
+    sections: [
+      { id: 'pipelines', label: 'Pipelines', icon: 'route-2', workspace: true },
+      {
+        id: 'workflows', label: 'Workflows', icon: 'git-merge',
+        description: 'A trigger runs a few steps at once, for one item, on the Gears server.',
+        planned: [
+          'Triggers: a web hook (with a secret, HMAC or Api Key check), a schedule, a record change',
+          'The same node types and canvas as pipelines',
+          "Run in worker: hand an item to a pipeline's C# node types"
+        ]
+      },
+      {
+        id: 'runs', label: 'Runs', icon: 'player-play',
+        description: 'The runs of the environment selected in the top bar: their progress per node, and the states each item went through.',
+        planned: [
+          'Progress per node and field: Ok, Ignored, Needs Review',
+          "An item's states, node by node, and its lineage",
+          'Rerun from a node; roll back what Gears owns'
+        ]
+      },
+      {
+        id: 'reviews', label: 'Reviews', icon: 'checklist',
+        description: 'Items a gate or a node held for someone to look at.',
+        planned: ['Correct the values, then let the item go on', 'Approve or reject a gate between stages']
       }
     ]
   },

@@ -67,7 +67,7 @@ public class PromotionTests
             insert.CommandText = "INSERT INTO \"Product\" (\"Id\", \"Name\", \"Version\") VALUES (randomblob(12), 'Testing only', '1')";
             Assert.Equal(1, await insert.ExecuteNonQueryAsync());
         }
-        SqliteConnection.ClearAllPools();
+        Ternary.Gears.Data.SqlitePools.Release(testingConnection);
         var query = new { source = "Product", columns = Array.Empty<string>(), sort = Array.Empty<object>(), skip = 0, take = 10 };
         Assert.Equal(0, (await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/query/run", query, Json))).GetProperty("result").GetProperty("total").GetInt32());
         var inTesting = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/query/run?environment=Testing", query, Json));

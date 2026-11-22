@@ -36,10 +36,12 @@ public class PageRulesTests
             if (type.Events.Any(e => e.Source == "button"))
                 Assert.NotNull(type.Property("footerButtons"));
         }
-        // The frames hold components: the panels stack, the split panel has a grid.
+        // The page and the frames hold components one under another (page format 3); Columns put them side by side.
+        Assert.Equal(SlotLayout.Stack, ComponentCatalog.Find(ComponentCatalog.PageType)!.Slots.Single().Layout);
         Assert.Equal(SlotLayout.Stack, ComponentCatalog.Find("sidePanel")!.Slots.Single().Layout);
         Assert.Equal(SlotLayout.Stack, ComponentCatalog.Find("modalPanel")!.Slots.Single().Layout);
-        Assert.Equal(SlotLayout.Grid, ComponentCatalog.Find("splitPanel")!.Slots.Single().Layout);
+        Assert.Equal(SlotLayout.Stack, ComponentCatalog.Find("splitPanel")!.Slots.Single().Layout);
+        Assert.Equal("columns", ComponentCatalog.Find(ComponentCatalog.ColumnsType)!.Slots.Single().ListProperty);
         Assert.All(["sidePanel", "modalPanel", "splitPanel"], t => Assert.Equal(["show", "hide", "toggle"], ComponentCatalog.Find(t)!.Methods.Select(m => m.Name)));
         // Ready-made versions name real types, with properties those types have and values they take.
         foreach (var preset in ComponentCatalog.Presets)
@@ -64,7 +66,7 @@ public class PageRulesTests
         var back = PageRules.Parse(text, "Orders.json");
         Assert.Equal(text, PageRules.Serialize(back));
         Assert.Equal(["header", "save", "details", "panelText", "split", "splitText"], PageRules.All(back).Select(c => c.Component.Id));
-        Assert.Equal([SlotLayout.Grid, SlotLayout.Grid, null, SlotLayout.Stack, null, SlotLayout.Grid], PageRules.All(back).Select(c => c.Layout));
+        Assert.Equal([SlotLayout.Stack, SlotLayout.Stack, null, SlotLayout.Stack, null, SlotLayout.Stack], PageRules.All(back).Select(c => c.Layout));
     }
 
     [Fact]
@@ -113,9 +115,19 @@ public class PageRulesTests
     [Fact]
     public void Placement_names_and_layout_are_checked()
     {
-        Contains("overlaps header", Issues(p => p.Components[1].Layout = new GridLayout { X = 0, Y = 2, W = 4, H = 5 }));
-        Contains("outside it", Issues(p => p.Components[1].Layout!.X = 10));
-        Contains("place on canvas", Issues(p => p.Components[1].Layout = null));
+        // On a container's grid, each has a place, inside it, overlapping none.
+        PageComponent OnGrid(params GridLayout?[] places) => new()
+        {
+            Id = "box", Type = "container", Name = "box",
+            Slots = { ["body"] = [.. places.Select((at, i) => new PageComponent { Id = $"t{i}", Type = "text", Name = $"boxText{i}", Layout = at })] }
+        };
+        Assert.Empty(PageRules.Validate(With(p => p.Components.Add(OnGrid(new() { X = 0, Y = 0, W = 6, H = 5 }, new() { X = 6, Y = 0, W = 6, H = 5 })))));
+        Contains("overlaps boxText0", Issues(p => p.Components.Add(OnGrid(new() { X = 0, Y = 0, W = 6, H = 5 }, new() { X = 4, Y = 2, W = 4, H = 5 }))));
+        Contains("outside it", Issues(p => p.Components.Add(OnGrid(new GridLayout { X = 10, Y = 0, W = 4, H = 5 }))));
+        Contains("place on box's grid", Issues(p => p.Components.Add(OnGrid((GridLayout?)null))));
+        // On the page, a stack, only the width and height count.
+        Assert.Empty(PageRules.Validate(With(p => p.Components[1].Layout = new GridLayout { X = 10, Y = 99, W = 6, H = 5 })));
+        Contains("1 to 12 columns wide", Issues(p => p.Components[1].Layout = new GridLayout { W = 13, H = 5 }));
         Contains("1 to 12 columns wide", Issues(p => p.Frames[0].Slots["body"][0].Layout = new GridLayout { W = 13, H = 5 }));
         // In a stack only the width and height count, so where it was on a grid can stay.
         Assert.Empty(PageRules.Validate(With(p => p.Frames[0].Slots["body"][0].Layout = new GridLayout { X = 2, Y = 9, W = 6, H = 10 })));
@@ -1067,6 +1079,24 @@ public class PageRulesTests
         Contains("must start with https://", Issues(p => p.Components.Add(Image(Source("url", url: "//evil.example/a.png")))));
         Contains("comes from the page's files", Issues(p => p.Components.Add(Image(Source("disk", "a.png")))));
         Contains("has no setting path", Issues(p => p.Components.Add(Image(new JsonObject { ["from"] = "page", ["path"] = "a" }))));
+    }
+
+    [Fact]
+    public void A_pictures_url_can_be_an_expression_of_what_it_reads()
+    {
+        void Picture(PageDocument p, string url) => p.Components.Add(new PageComponent
+        {
+            Id = "avatar", Type = "circularImage", Name = "avatar", Layout = new() { X = 0, Y = 60, W = 2, H = 10 },
+            Props = { ["src"] = new JsonObject { ["from"] = "url", ["name"] = null, ["url"] = url } }
+        });
+        // Read from what the page has; an address that isn't one is still refused.
+        Assert.Empty(PageRules.Validate(With(p =>
+        {
+            p.Variables.Add(new PageVariable { Id = "v", Name = "photo", Type = "text", Default = "" });
+            Picture(p, "{{ photo }}");
+        })));
+        Contains("Image: there's no component, data item or variable named nothing", Issues(p => Picture(p, "{{ nothing.url }}")));
+        Contains("its URL must start with https://", Issues(p => Picture(p, "javascript:alert(1)")));
     }
 
     private static List<string> Issues(Action<PageDocument> change)

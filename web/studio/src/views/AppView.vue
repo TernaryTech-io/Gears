@@ -10,7 +10,7 @@ import { useRouter } from 'vue-router'
 import type { DropdownItem, NavItem } from '@ternarytech-io/gears-ui'
 import { api, errorText, type ComponentCatalog, type EnvironmentInfo, type EnvironmentSlug, type Project, type Runtime } from '../api'
 import { withDefaults as themeWithDefaults } from '../appTheme'
-import { arrange, menuPages, type MenuNode } from '../appNavigation'
+import { arrange, defaultPageIcon, menuPages, type MenuNode } from '../appNavigation'
 import BuiltPage from '../components/runtime/page/BuiltPage.vue'
 import { initials } from '../format'
 import { session } from '../session'
@@ -46,6 +46,7 @@ const current = computed(() => {
   return named ?? allPages.value.find(p => p.name === ordered.value[0]) ?? null
 })
 const titleOf = (name: string) => entries.value.find(p => p.name === name)?.title ?? null
+const iconOf = (name: string) => entries.value.find(p => p.name === name)?.icon ?? defaultPageIcon
 const isBuilder = computed(() => !!runtime.value && ['Builder', 'Developer', 'Owner'].includes(runtime.value.role))
 /** Why an Editable table can't change rows here: a Viewer only reads, and saving goes through the running app. */
 const readOnly = computed(() => !runtime.value ? null
@@ -57,7 +58,7 @@ function pageLink(name: string) {
   return { name: 'app', params: { id: props.id, environment: environment.value, page: name } }
 }
 function navItem(node: MenuNode): NavItem {
-  return { label: titleOf(node.name) || node.name, icon: 'layout-dashboard', to: pageLink(node.name), exact: true }
+  return { label: titleOf(node.name) || node.name, icon: iconOf(node.name), to: pageLink(node.name), exact: true }
 }
 // A page with sub-pages is a group: the page itself first, then its sub-pages.
 const nav = computed<NavItem[]>(() => menu.value.map(node => node.children.length

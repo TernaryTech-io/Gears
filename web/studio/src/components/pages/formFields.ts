@@ -3,6 +3,7 @@
 // input and back (the app's own conversions are tableEdits' toApp).
 import type { FieldType, JsonValue, PageDataField } from '../../api'
 import { normalTime, utcText } from './dateTimes'
+import { fileValuesOf } from '../../files'
 
 /** The input a field is edited with: a relation (or dataset) a select, yes/no a checkbox, a number a number input, dates their own. */
 export function inputFor(field: Pick<PageDataField, 'type' | 'relation' | 'file' | 'form'>): string | null {
@@ -45,6 +46,7 @@ export function startingProps(field: PageDataField, inputType: string, own: Reco
   if (inputType === 'fileInput') {
     set('accept', form?.accept)
     set('maxSize', form?.maxSize)
+    if (field.multiple) set('multiple', true)
   }
   return out
 }
@@ -68,6 +70,12 @@ export function fitsField(inputType: string, field: Pick<PageDataField, 'type' |
 export function toInput(inputType: string, type: FieldType | null, value: unknown): JsonValue {
   const empty = value === null || value === undefined
   switch (inputType) {
+    case 'fileInput': {
+      // A Files property comes as a list: the input keeps it as a JSON list of files.
+      if (!Array.isArray(value)) return empty ? '' : String(value)
+      const files = fileValuesOf(value)
+      return files.length ? JSON.stringify(files) : ''
+    }
     case 'checkbox': case 'switch': return value === true || value === 'true'
     case 'numberInput': case 'rating': case 'slider': return empty || value === '' || !Number.isFinite(Number(value)) ? null : Number(value)
     case 'dateInput': return empty ? '' : String(value).slice(0, 10)

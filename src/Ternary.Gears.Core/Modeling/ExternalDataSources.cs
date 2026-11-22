@@ -6,24 +6,6 @@ using Ternary.Data;
 namespace Ternary.Gears.Modeling;
 
 /// <summary>
-/// An external data source as <c>.gears/datasources.json</c> keeps it: its definition and its
-/// models (a CSV file's one, or a model per sheet of a workbook). The file itself isn't in git:
-/// each environment uploads its own into its Project Database.
-/// </summary>
-/// <param name="Name">Its name ("Customer List").</param>
-/// <param name="Description">What the data is.</param>
-/// <param name="Kind">What kind of file it is.</param>
-/// <param name="Csv">How a CSV file is read.</param>
-/// <param name="FileName">The file it was made from.</param>
-/// <param name="Model">A CSV file's model: properties reading columns by position.</param>
-/// <param name="Columns">A CSV file's columns when it was made.</param>
-/// <param name="Xlsx">How a workbook is read.</param>
-/// <param name="Sheets">A workbook's sheets when it was made, with their columns.</param>
-/// <param name="Models">A workbook's models, each reading its sheet's columns by position.</param>
-public sealed record DataSourceOptions(string Name, string? Description, DataSourceKind Kind, CsvSettings? Csv, string? FileName, RecordModel? Model,
-    IReadOnlyList<string>? Columns = null, XlsxSettings? Xlsx = null, IReadOnlyList<DataSourceSheet>? Sheets = null, IReadOnlyList<RecordModel>? Models = null);
-
-/// <summary>
 /// External data sources in a model document. Their models sit among the document's models (each
 /// marked with its <see cref="RecordModel.Source"/>), so the Model Builder edits them like any
 /// other; reading puts them there from <c>.gears/datasources.json</c> (<see cref="Split"/>), and
@@ -65,7 +47,8 @@ public static partial class ExternalDataSources
             {
                 Name = option.Name, OriginalName = option.Name, Description = option.Description, Kind = option.Kind,
                 Csv = option.Csv, FileName = option.FileName, Columns = [.. option.Columns ?? []], Xlsx = option.Xlsx,
-                Sheets = [.. (option.Sheets ?? []).Select(s => new DataSourceSheet { Name = s.Name, Columns = [.. s.Columns] })]
+                Sheets = [.. (option.Sheets ?? []).Select(s => new DataSourceSheet { Name = s.Name, Columns = [.. s.Columns] })],
+                Database = Copy(option.Database)
             });
             foreach (var stored in (option.Model is { } one ? [one] : option.Models ?? []))
             {
@@ -82,12 +65,13 @@ public static partial class ExternalDataSources
     }
 
     /// <summary>
-    /// <paramref name="document"/> with only the Project Database's models, and where each of those
+    /// <paramref name="document"/> with only the Project Database's models (no data sources' models or shapes), and where each of those
     /// was in the full list (for issue paths: see <see cref="Remap"/>).
     /// </summary>
     public static (ModelDocument Document, int[] Positions) Without(ModelDocument document)
     {
-        var kept = document.Models.Select((model, index) => (model, index)).Where(m => m.model.Source is null).ToList();
+        // Shapes aren't stored either: they're kept apart like the data sources' models.
+        var kept = document.Models.Select((model, index) => (model, index)).Where(m => m.model.Source is null && !m.model.Shape).ToList();
         var result = new ModelDocument
         {
             BaseCommit = document.BaseCommit, Interface = document.Interface, Datasets = document.Datasets,
@@ -115,8 +99,14 @@ public static partial class ExternalDataSources
                 model.Source = null;
                 model.OriginalName = null;
                 model.Interface = null;
-                model.StoredName = null;
-                model.Relations = [];
+                // Its Project Database copy, by its name after this save (it may have been renamed).
+                model.ProjectModel = ProjectModelOf(document, found)?.Name ?? found.ProjectModel;
+                if (source.Kind != DataSourceKind.Database)
+                {
+                    // A database's tables keep their own names and foreign keys; a file has neither.
+                    model.StoredName = null;
+                    model.Relations = [];
+                }
                 if (source.Kind != DataSourceKind.Xlsx)
                     model.Sheet = null;
                 foreach (var property in model.Properties)
@@ -124,6 +114,12 @@ public static partial class ExternalDataSources
                 return model;
             }).ToList();
             var options = new DataSourceOptions(source.Name.Trim(), Blank(source.Description), source.Kind, null, Blank(source.FileName), null);
+            if (source.Kind == DataSourceKind.Database)
+            {
+                var database = Copy(source.Database) ?? new DatabaseConnection();
+                database.Secret = database.Secret.Trim();
+                return options with { FileName = null, Database = database, Models = models };
+            }
             return source.Kind == DataSourceKind.Xlsx
                 ? options with
                 {
@@ -172,6 +168,8 @@ public static partial class ExternalDataSources
                 issues.Add(new ModelIssue($"{path}.xlsx.headerRow", $"{name}: the header row is 1 or more."));
             if (source.Kind == DataSourceKind.Csv && document.Models.Count(m => m.Source == source.Name) > 1)
                 issues.Add(new ModelIssue($"{path}.name", $"{name} holds one record type, so it has one model."));
+            if (source.Kind == DataSourceKind.Database)
+                ValidateConnection(source.Database, name, path, issues);
         }
 
         for (var m = 0; m < document.Models.Count; m++)
@@ -180,13 +178,18 @@ public static partial class ExternalDataSources
             if (model.Source is null)
                 continue;
             var path = $"models[{m}]";
-            if (!document.DataSources.Any(s => s.Name == model.Source))
+            var modelSource = document.DataSources.FirstOrDefault(s => s.Name == model.Source);
+            if (modelSource is null)
                 issues.Add(new ModelIssue($"{path}.name", $"{model.Name} reads {model.Source}, but there's no such data source."));
+            if (model.ProjectModel is { Length: > 0 } copy && ProjectModelOf(document, model) is null)
+                issues.Add(new ModelIssue($"{path}.projectModel", $"{model.Name} was added to the Project Database as {copy}, which isn't one of its models now."));
             if (!IdentifierRules.IsValidIdentifier(model.Name))
                 issues.Add(new ModelIssue($"{path}.name", $"{model.Name} isn't a valid name."));
             else if (otherNames.Contains(model.Name) || document.Models.Count(o => o.Name == model.Name) > 1)
                 issues.Add(new ModelIssue($"{path}.name", $"There's another model or dataset named {model.Name}."));
-            if (model.Relations.Count > 0)
+            // A database's models follow its schema, as detection reads it (Gears-Plan.md, Database Data Sources, step 3).
+            var file = modelSource?.Kind != DataSourceKind.Database;
+            if (file && model.Relations.Count > 0)
                 issues.Add(new ModelIssue($"{path}.relations[0].name", $"{model.Name} reads a file: it can't have relations."));
             if (document.DataSources.FirstOrDefault(s => s.Name == model.Source) is { Kind: DataSourceKind.Xlsx })
             {
@@ -208,6 +211,18 @@ public static partial class ExternalDataSources
                     issues.Add(new ModelIssue($"{at}.name", $"{property.Name} isn't a valid name."));
                 else if (property.Name == "Id" || !properties.Add(property.Name))
                     issues.Add(new ModelIssue($"{at}.name", $"{model.Name} has another property named {property.Name}."));
+                if (!file)
+                {
+                    // A document's field can hold a list of values; a table's column holds one.
+                    var documents = IsDocumentDatabase(modelSource!.Database?.Provider);
+                    if ((property.Array && !documents) || !ValueTypes.Contains(property.Type))
+                        issues.Add(new ModelIssue($"{at}.type", $"{property.Name}: a database's columns are single values (text, numbers, dates, yes/no)."));
+                    if (string.IsNullOrWhiteSpace(property.StoredName))
+                        issues.Add(new ModelIssue($"{at}.name", documents ? $"{property.Name}: say which field it reads." : $"{property.Name}: say which column it reads."));
+                    if (model.Embedded && property.Key is not null)
+                        issues.Add(new ModelIssue($"{at}.name", $"{property.Name}: {model.Name} is saved inside another model's documents, so it has no key."));
+                    continue;
+                }
                 if (property.Array || !ValueTypes.Contains(property.Type))
                     issues.Add(new ModelIssue($"{at}.type", $"{property.Name}: a file's columns are single values (text, numbers, dates, yes/no)."));
                 if (property.Column is not { } column || column < 0)
@@ -215,8 +230,69 @@ public static partial class ExternalDataSources
                 else if (!columns.Add(column))
                     issues.Add(new ModelIssue($"{at}.column", $"{property.Name}: another property reads column {column}."));
             }
+            if (!file)
+                ValidateTable(document, modelSource!, model, path, issues);
         }
     }
+
+    /// <summary>
+    /// A database's model, as its schema has it: a table, each column read once, a key in order
+    /// (none for a view or a table without one, which is read-only), and relations to the same
+    /// database's models through a property of the model.
+    /// </summary>
+    private static void ValidateTable(ModelDocument document, DataSourceModel source, RecordModel model, string path, List<ModelIssue> issues)
+    {
+        // Converters turn values written to it; a Read-Only Data Source isn't written.
+        if (source.Database is { ReadOnly: true })
+            for (var p = 0; p < model.Properties.Count; p++)
+                if (model.Properties[p].Conversions is { Count: > 0 })
+                    issues.Add(new ModelIssue($"{path}.properties[{p}].conversions",
+                        $"{model.Properties[p].Name}: {source.Name} is read-only, so nothing is written to it to convert. Remove its Converters, or make the connection read and write."));
+        var documents = IsDocumentDatabase(source.Database?.Provider);
+        if (model.Embedded)
+        {
+            if (!documents)
+                issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: only a document database (MongoDB, LiteDB) saves models inside others."));
+            else if (!document.Models.Any(o => o.Source == model.Source && o.Relations.Any(r => r.Embeds && r.Target == model.Name)))
+                issues.Add(new ModelIssue($"{path}.name", $"{model.Name} is saved inside another model's documents, but no model embeds it."));
+        }
+        else if (string.IsNullOrWhiteSpace(model.StoredName))
+            issues.Add(new ModelIssue($"{path}.name", documents ? $"{model.Name}: say which collection it reads." : $"{model.Name}: say which table or view it reads."));
+        else if (document.Models.Count(o => o.Source == model.Source && string.Equals(o.StoredName, model.StoredName, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(o.Schema ?? "", model.Schema ?? "", StringComparison.OrdinalIgnoreCase)) > 1)
+            issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: another model reads {model.StoredName}."));
+        var columns = model.Properties.Where(p => !string.IsNullOrWhiteSpace(p.StoredName)).GroupBy(p => p.StoredName!, StringComparer.OrdinalIgnoreCase);
+        foreach (var twice in columns.Where(g => g.Count() > 1))
+            issues.Add(new ModelIssue($"{path}.properties[{model.Properties.IndexOf(twice.Last())}].name", $"{model.Name}: more than one property reads the column {twice.Key}."));
+        var keys = model.Properties.Where(p => p.Key is not null).Select(p => p.Key!.Value).Order().ToList();
+        if (!keys.SequenceEqual(Enumerable.Range(0, keys.Count)))
+            issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: its key columns are numbered from 0, once each."));
+        for (var r = 0; r < model.Relations.Count; r++)
+        {
+            var relation = model.Relations[r];
+            var at = $"{path}.relations[{r}]";
+            var target = document.Models.FirstOrDefault(o => o.Name == relation.Target && o.Source == model.Source);
+            if (target is null)
+                issues.Add(new ModelIssue($"{at}.target", $"{relation.Name}: a database's model relates to models of the same database."));
+            else if (relation.Embeds != target.Embedded)
+                issues.Add(new ModelIssue($"{at}.kind", relation.Embeds
+                    ? $"{relation.Name}: {relation.Target} has documents of its own, so {model.Name} relates to it rather than embedding it."
+                    : $"{relation.Name}: {relation.Target} is saved inside documents, so {model.Name} embeds it."));
+            if (relation.Embeds && string.IsNullOrWhiteSpace(relation.StoredName))
+                issues.Add(new ModelIssue($"{at}.name", $"{relation.Name}: say which field it's saved in."));
+            if (relation.Kind == RelationKind.HasOne && !model.Properties.Any(p => p.Name == relation.ForeignKey))
+                issues.Add(new ModelIssue($"{at}.name", $"{relation.Name}: say which of {model.Name}'s properties holds {relation.Target}'s key."));
+        }
+    }
+
+    /// <summary>
+    /// The Project Database model a data source's model was added as (<see cref="RecordModel.ProjectModel"/>),
+    /// found by its name when read or now; null when there's none.
+    /// </summary>
+    public static RecordModel? ProjectModelOf(ModelDocument document, RecordModel model)
+        => model.ProjectModel is not { Length: > 0 } name ? null
+            : document.Models.FirstOrDefault(m => m.Source is null && !m.Shape && (m.OriginalName ?? m.Name) == name)
+              ?? document.Models.FirstOrDefault(m => m.Source is null && !m.Shape && m.Name == name);
 
     /// <summary>What saving changes about the data sources, for the review. None of it touches a database, so it's all safe.</summary>
     public static IEnumerable<ModelChange> CompareOptions(IReadOnlyList<DataSourceOptions> before, ModelDocument after)
@@ -227,13 +303,71 @@ public static partial class ExternalDataSources
             var original = after.DataSources.FirstOrDefault(s => s.Name == source.Name)?.OriginalName;
             var old = before.FirstOrDefault(b => b.Name == (original ?? source.Name));
             if (old is null)
-                yield return new ModelChange(ChangeRisk.Safe, source.Name, $"New {source.Kind} data source{Read(source)}.");
+                yield return new ModelChange(ChangeRisk.Safe, source.Name, source.Database is { } database
+                    ? $"New {(database.ReadOnly ? "read-only " : "")}{ProviderName(database.Provider)} database, connected with the Vault secret {database.Secret}{Read(source)}."
+                    : $"New {source.Kind} data source{Read(source)}.");
             else if (!Same([old with { Name = source.Name }], [source]))
                 yield return new ModelChange(ChangeRisk.Safe, source.Name, old.Name != source.Name ? $"Renamed from {old.Name}." : "Changed its settings or model.");
         }
         foreach (var old in before.Where(b => !after.DataSources.Any(s => (s.OriginalName ?? s.Name) == b.Name)))
-            yield return new ModelChange(ChangeRisk.Safe, old.Name, "Removed. Its files stay in each environment's Project Database.");
+            yield return new ModelChange(ChangeRisk.Safe, old.Name, old.Kind == DataSourceKind.Database
+                ? $"Removed. The database isn't touched, and its connection string stays in each environment's Vault ({old.Database?.Secret})."
+                : "Removed. Its files stay in each environment's Project Database.");
     }
+
+    /// <summary>The providers a Database Data Source can use: the SQL ones, and the document databases (<see cref="IsDocumentDatabase"/>).</summary>
+    public static readonly IReadOnlyList<DataSourceProvider> DatabaseProviders =
+        [DataSourceProvider.MsSql, DataSourceProvider.PgSql, DataSourceProvider.MySql, DataSourceProvider.SqlLite, DataSourceProvider.MongoDb, DataSourceProvider.LiteDb];
+
+    /// <summary>
+    /// A document database's store type for an ObjectId held as text (Ternary.Data's
+    /// <c>DbColumnAttribute.ObjectId</c>): the property is a String of 24 hex digits.
+    /// </summary>
+    public const string ObjectIdStoreType = "objectId";
+
+    /// <summary>
+    /// Whether a database keeps documents (MongoDB, LiteDB): collections rather than tables, read
+    /// by sampling, whose documents can embed others and hold lists of values.
+    /// </summary>
+    public static bool IsDocumentDatabase(DataSourceProvider? provider) => provider is DataSourceProvider.MongoDb or DataSourceProvider.LiteDb;
+
+    /// <summary>The providers as people know them, listed: "SQL Server, PostgreSQL, MySQL, SQLite, MongoDB and LiteDB".</summary>
+    public static string ProviderNames => string.Join(", ", DatabaseProviders.SkipLast(1).Select(ProviderName)) + " and " + ProviderName(DatabaseProviders[^1]);
+
+    /// <summary>
+    /// The Vault secret a new Database Data Source's connection string goes in, named like its
+    /// record interface: "Sales Database" (<c>ISalesDatabase</c>) → <c>SalesDatabase.ConnectionString</c>.
+    /// </summary>
+    public static string DefaultSecret(string name)
+        => InterfaceName(name) is { Length: > 1 } found ? $"{found[1..]}.ConnectionString" : "ConnectionString";
+
+    /// <summary>A provider as people know it.</summary>
+    public static string ProviderName(DataSourceProvider provider) => provider switch
+    {
+        DataSourceProvider.MsSql => "SQL Server",
+        DataSourceProvider.PgSql => "PostgreSQL",
+        DataSourceProvider.MySql => "MySQL",
+        DataSourceProvider.SqlLite => "SQLite",
+        DataSourceProvider.MongoDb => "MongoDB",
+        DataSourceProvider.LiteDb => "LiteDB",
+        _ => provider.ToString()
+    };
+
+    private static void ValidateConnection(DatabaseConnection? database, string name, string path, List<ModelIssue> issues)
+    {
+        if (database is null)
+        {
+            issues.Add(new ModelIssue($"{path}.database", $"{name}: say which database it connects to."));
+            return;
+        }
+        if (!DatabaseProviders.Contains(database.Provider))
+            issues.Add(new ModelIssue($"{path}.database.provider", $"{name}: Gears connects to {ProviderNames} databases, not {ProviderName(database.Provider)}."));
+        if (!Vault.ProjectVault.IsSecretName(database.Secret.Trim()))
+            issues.Add(new ModelIssue($"{path}.database.secret", $"{name}: the Vault secret's name starts with a letter and has only letters, digits, dots, dashes, underscores and colons, in at most 100 characters."));
+    }
+
+    private static DatabaseConnection? Copy(DatabaseConnection? database)
+        => database is null ? null : new DatabaseConnection { Provider = database.Provider, ReadOnly = database.ReadOnly, Secret = database.Secret };
 
     private static readonly char[] SheetNameCharacters = [':', '\\', '/', '?', '*', '[', ']'];
 

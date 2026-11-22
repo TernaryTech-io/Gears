@@ -24,11 +24,20 @@ const router = createRouter({
     { path: '/license', name: 'license', component: () => import('./views/LicenseView.vue') },
     { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },
     { path: '/tokens', redirect: '/account' },
+    // An environment's API documentation: open to anyone (it shows only what's published, or a
+    // member's view when signed in), so it neither asks for a sign-in nor sends anyone elsewhere.
+    { path: '/docs/:environment/:stub', name: 'docs', component: () => import('./views/DocsView.vue'), props: true, meta: { open: true, bare: true } },
+    // Only in `npm run dev`: every component on one page, with fixed data (the density tests' page).
+    ...(import.meta.env.DEV
+      ? [{ path: '/kitchen-sink', name: 'kitchen-sink', component: () => import('./kitchen-sink/KitchenSinkView.vue'), meta: { bare: true, harness: true } }]
+      : []),
     { path: '/:pathMatch(.*)*', redirect: '/projects' }
   ]
 })
 
 router.beforeEach(async to => {
+  // The kitchen sink needs no server, setup or sign-in; the API documentation is open to anyone.
+  if (to.meta.harness || to.meta.open) return true
   if (session.setupComplete !== true) {
     session.setupComplete = (await api.setupState().catch(() => ({ complete: true }))).complete
   }
@@ -50,7 +59,7 @@ hooks.onAuthError = error => {
     router.push({ name: 'setup' })
   } else if (error.code === 'password_change_required') {
     router.push({ name: 'change-password' })
-  } else if (error.code === 'unauthorized' && session.user && router.currentRoute.value.meta.public !== true) {
+  } else if (error.code === 'unauthorized' && session.user && router.currentRoute.value.meta.public !== true && router.currentRoute.value.meta.open !== true) {
     // Only an expired session redirects here; when nobody is signed in, the guard sends them to
     // sign in (redirecting from here too would restart the guard's own navigation, endlessly).
     session.user = null

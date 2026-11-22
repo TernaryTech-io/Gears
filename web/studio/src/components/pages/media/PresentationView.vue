@@ -26,7 +26,9 @@ const text = (key: string) => String(props.prop(key) ?? '')
 
 // ---- Images ----
 const source = computed(() => sourceOf(props.prop('src')))
-const src = computed(() => urlOf(source.value, props.projectId, props.environment))
+/** A URL from an expression ({{ item.url }}): worked out in the app; on the canvas it's a placeholder. */
+const fromExpression = computed(() => source.value.from === 'url' && (source.value.url ?? '').includes('{{'))
+const src = computed(() => (fromExpression.value ? null : urlOf(source.value, props.projectId, props.environment)))
 const failed = ref(false)
 watch(src, () => { failed.value = false })
 const decorative = computed(() => props.prop('decorative') === true)
@@ -46,6 +48,7 @@ function broke() {
   emit('error')
 }
 const missing = computed(() => {
+  if (fromExpression.value) return props.preview ? `From ${source.value.url}, in the app.` : ''
   if (!src.value) return props.preview ? `Choose ${type.value === 'circularImage' ? 'an image' : 'its image'} in Content.` : ''
   if (!failed.value) return ''
   return source.value.from === 'storage' ? `There's no image named ${describe(source.value)} in this environment's File Storage.`
@@ -120,13 +123,13 @@ const dividerColor = computed(() => {
 </template>
 
 <style scoped>
-.page-image { height: 100%; margin: 0; display: flex; flex-direction: column; gap: 0.375rem; }
+.page-image { height: 100%; margin: 0; display: flex; flex-direction: column; gap: var(--t-space-2); }
 .page-image-frame { flex: 1; min-height: 0; overflow: hidden; }
 .page-image-frame img { width: 100%; height: 100%; display: block; }
 .page-image.clickable img, .page-circle.clickable { cursor: pointer; }
 .page-image figcaption { font-size: 0.8125rem; color: var(--tblr-secondary); text-align: center; }
 .page-media-missing {
-  width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.375rem; padding: 0.5rem;
+  width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--t-space-2); padding: var(--t-space-2);
   text-align: center; font-size: 0.8125rem; color: var(--tblr-secondary); background: var(--tblr-bg-surface-secondary);
   border: 1px dashed var(--tblr-border-color); border-radius: inherit;
 }
@@ -136,7 +139,7 @@ const dividerColor = computed(() => {
 .page-circle.bordered { box-shadow: 0 0 0 2px var(--tblr-bg-surface), 0 0 0 4px var(--tblr-border-color); }
 .page-circle img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .page-circle-initials { font-weight: 600; font-size: 38cqmin; line-height: 1; }
-.page-circle-icon { font-size: 50cqmin; }
+.page-circle-icon { font-size: 50cqmin; width: 1em; height: 1em; line-height: 1; display: block; }
 .page-icon { height: 100%; display: flex; align-items: center; }
 .page-divider { height: 100%; display: flex; flex-direction: column; justify-content: center; }
 .page-divider.upright { flex-direction: row; justify-content: center; }

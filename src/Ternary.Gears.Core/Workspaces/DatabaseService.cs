@@ -79,7 +79,7 @@ public sealed class DatabaseService(
         var secrets = vault.Keep(project, slug);
         if (secrets.Count > 0)
             context.Log($"Keeping the {secrets.Count} secrets in the {info.Name} vault aside.");
-        var outcome = await RecreateAsync(project, slug, info, folder, commit, connection, kept, secrets, context);
+        var outcome = await RecreateAsync(project, user, slug, info, folder, commit, connection, kept, secrets, context);
         if (outcome.Status == BuildStatus.Succeeded || kept.Count == 0)
         {
             if (Directory.Exists(keptFolder))
@@ -90,7 +90,7 @@ public sealed class DatabaseService(
         return outcome;
     }
 
-    private async Task<BuildOutcome> RecreateAsync(GearsProject project, EnvironmentSlug slug, EnvironmentInfo info, string folder, string commit,
+    private async Task<BuildOutcome> RecreateAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, EnvironmentInfo info, string folder, string commit,
         string connection, IReadOnlyList<(Ternary.Data.FileRecord Record, string Path)> kept, IReadOnlyList<Vault.VaultSecret> secrets, BuildContext context)
     {
         context.Log($"Recreating the {info.Name} database.");
@@ -142,7 +142,7 @@ public sealed class DatabaseService(
             }
         }
         // Starts the app again when it was running.
-        environments.MarkApplied(project, slug, commit);
+        environments.MarkApplied(project, slug, commit, new ReleaseNote(user, $"Recreate the {info.Name} database"));
         context.Log($"  The {info.Name} database is empty, on {commit[..Math.Min(7, commit.Length)]}.");
         return new BuildOutcome(status, commit);
     }

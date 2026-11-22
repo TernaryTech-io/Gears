@@ -101,6 +101,8 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
     public async Task<PageSet> SaveAsync(GearsProject project, GearsUser user, PageDocument page, string? originalName, CancellationToken token = default)
     {
         page.Name = page.Name.Trim();
+        // One sent as it was read before an upgrade (a builder left open) is brought up to date.
+        PageRules.Upgrade(page);
         page.Version = PageRules.Version;
         if (PageRules.Validate(page) is { Count: > 0 } issues)
             throw new GearsException(GearsError.Validation, Describe(issues));

@@ -212,7 +212,7 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
         {
             // Pooled connections keep a SQLite file open, and the recreate deletes it.
             if (project.Provider == DataSourceProvider.SqlLite)
-                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                Data.SqlitePools.Release(environments.ConnectionString(project, slug));
         }
     }
 
@@ -283,6 +283,9 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
             throw new GearsException(GearsError.Validation, "A secret's name starts with a letter and has only letters, digits, dots, dashes, underscores and colons, in at most 100 characters.");
         return name;
     }
+
+    /// <summary>Whether <paramref name="name"/> can name a secret (see <see cref="CheckName"/>).</summary>
+    public static bool IsSecretName(string? name) => name is not null && NamePattern().IsMatch(name);
 
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9._:\-]{0,99}$")]
     private static partial Regex NamePattern();

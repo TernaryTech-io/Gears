@@ -8,15 +8,18 @@ import type { DataFilter, DataItem } from '../../api'
 import { useBuilder } from './builder'
 import FilterEditor from './FilterEditor.vue'
 import HandlerList from './HandlerList.vue'
-import { fieldsFor, usePageData } from './pageData'
+import { fieldsFor, savesTo, usePageData } from './pageData'
 // The code editor's own entry; Monaco loads the first time an editor is shown.
-import { TCodeEditor } from '@ternarytech-io/gears-ui/code-editor'
+import CodeField from './CodeField.vue'
+import { scriptCompletionsFor } from './scriptReference'
 
 const props = defineProps<{ item: DataItem; disabled?: boolean; /** Opened from an Editable table, which edits a model of the Project Database. */ editsModel?: boolean }>()
 const builder = useBuilder()
 const data = usePageData()
 const schema = computed(() => data?.schema.value ?? null)
 const maxFilters = 10
+// A transformer reads values and logs; it gets the rows it reshapes.
+const transformCompletions = scriptCompletionsFor('transformer')
 
 // The name, applied when it's valid (on Enter or leaving the field).
 const name = ref(props.item.name)
@@ -38,7 +41,7 @@ function reread(change: Partial<DataItem>) {
 
 const PROJECT = '@project'
 const sourceItems = computed(() => (schema.value?.sources ?? []).map(s => ({
-  label: s.label, value: s.name ?? PROJECT, description: s.kind === 'Database' ? undefined : s.kind === 'Csv' ? 'CSV file' : 'Excel workbook'
+  label: s.label, value: s.name ?? PROJECT, description: s.name == null ? undefined : s.kind === 'Database' ? (s.writable ? 'Database, read and written live' : 'Database, read live') : s.kind === 'Csv' ? 'CSV file' : 'Excel workbook'
 })))
 const source = computed(() => schema.value?.sources.find(s => s.name === (props.item.source ?? null)) ?? null)
 function chooseSource(value: string | null | undefined) {
@@ -58,9 +61,11 @@ const query = computed(() => schema.value?.queries.find(q => q.id === props.item
 const missingModel = computed(() => !!schema.value && !!props.item.model && !modelItems.value.some(m => m.value === props.item.model))
 const missingQuery = computed(() => !!schema.value && !!props.item.query && !query.value)
 /** An Editable table can't edit what this reads. */
-const readOnlyForTable = computed(() => props.editsModel && (!!props.item.source || queryMode.value))
+const readOnlyForTable = computed(() => props.editsModel && !savesTo(schema.value, props.item))
 
-const fields = computed(() => fieldsFor(schema.value, { source: props.item.source ?? null, model: props.item.query ? null : props.item.model, query: props.item.query || null }))
+// What it can filter and sort on (not Files).
+const fields = computed(() => fieldsFor(schema.value, { source: props.item.source ?? null, model: props.item.query ? null : props.item.model, query: props.item.query || null })
+  .filter(f => f.operators.length > 0))
 const fieldItems = computed(() => fields.value.map(f => ({ label: f.name, value: f.name, description: f.type })))
 
 // ---- Filters ----
@@ -91,7 +96,7 @@ function addSort() {
       <TSelect :model-value="item.source ?? PROJECT" :items="sourceItems" size="sm" :disabled="disabled" aria-label="Data source" @update:model-value="chooseSource" />
       <TTabs :model-value="queryMode ? 'query' : 'model'" :items="modeItems" variant="segmented" size="sm" :class="{ 'pe-none opacity-50': disabled }"
         @update:model-value="chooseMode" />
-      <div v-if="readOnlyForTable" class="small text-danger">An Editable table edits a model of the Project Database. This reads something read-only.</div>
+      <div v-if="readOnlyForTable" class="small text-danger">An Editable table edits a model of the Project Database or a read-write database. This reads something read-only.</div>
 
       <template v-if="!queryMode">
         <TSelect :model-value="item.model" :items="modelItems" size="sm" placeholder="Choose a model" :disabled="disabled" :invalid="missingModel" aria-label="Model"
@@ -103,7 +108,7 @@ function addSort() {
         <TSelect :model-value="item.query || null" :items="queryItems" size="sm" placeholder="Choose a saved query" :disabled="disabled" :invalid="missingQuery"
           aria-label="Saved query" @update:model-value="v => v && v !== item.query && reread({ query: v, model: null })" />
         <div v-if="missingQuery" class="small text-danger">That query is gone, or isn't shared any more.</div>
-        <div v-else-if="!queryItems.length" class="small text-secondary">No shared queries on {{ source?.label }}. Save one in the Query Builder and share it.</div>
+        <div v-else-if="!queryItems.length" class="small text-secondary">No shared queries on {{ source?.label }}. Save one in Queries and share it.</div>
         <div v-else-if="query" class="small text-secondary">Its filter and sort are the query's own{{ query.summarizes ? ', and its rows are its groups' : '' }}.</div>
       </template>
 
@@ -139,7 +144,8 @@ function addSort() {
         </div>
         <template v-if="item.transform != null">
           <div class="small text-secondary">JavaScript, in the sandbox: <code>rows</code> is what a component read (rows, a chart's groups, a card's totals); return the rows it gets. <code>await gears.get(…)</code> reads a value; <code>console.log</code> goes to the Console below the canvas.</div>
-          <TCodeEditor :model-value="item.transform ?? ''" language="javascript" :line-numbers="false" label="Transformer" :read-only="disabled" class="transform-editor"
+          <CodeField :model-value="item.transform ?? ''" language="javascript" :completions="transformCompletions" label="Transformer"
+            :title="`${item.name}: transformer`" reference="transformers" :read-only="disabled"
             @update:model-value="(v: string) => builder.setItem(item.id, { transform: v }, `${item.id}.transform`)" />
         </template>
         <TButton v-else size="sm" variant="outline" color="neutral" icon="code" label="Add a transformer" :disabled="disabled" class="align-self-start"
@@ -162,7 +168,6 @@ function addSort() {
 </template>
 
 <style scoped>
-.transform-editor { height: 10rem; }
 .sort-box { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.5rem; border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); }
 .data-item :deep(.nav-segmented) { display: flex; width: 100%; flex-wrap: nowrap; }
 .data-item :deep(.nav-segmented .nav-link) { flex: 1 1 0; justify-content: center; padding-inline: 0.25rem; white-space: nowrap; font-size: 0.625rem; }

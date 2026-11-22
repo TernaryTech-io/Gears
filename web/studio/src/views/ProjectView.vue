@@ -20,7 +20,13 @@ import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
 import NavigationBuilder from '../components/NavigationBuilder.vue'
 import PageBuilder from '../components/PageBuilder.vue'
+import PipelinesPanel from '../components/PipelinesPanel.vue'
 import PlannedSection from '../components/PlannedSection.vue'
+import ApiEndpointsPanel from '../components/ApiEndpointsPanel.vue'
+import ConvertersPanel from '../components/ConvertersPanel.vue'
+import ApiKeysPanel from '../components/ApiKeysPanel.vue'
+import ApiDocsPanel from '../components/ApiDocsPanel.vue'
+import AppDocsPanel from '../components/AppDocsPanel.vue'
 import QueryPanel from '../components/QueryPanel.vue'
 import StudioPage from '../components/StudioPage.vue'
 import ThemeDesigner from '../components/ThemeDesigner.vue'
@@ -80,6 +86,7 @@ async function load() {
     scripts.value = settings?.scripts ?? true
     scriptSeconds.value = settings?.scriptSeconds ?? 5
     domainsDraft.value = [...(settings?.frameDomains ?? [])]
+    hasWorker.value = (await api.projectWorker(props.id).catch(() => null))?.hasWorker ?? null
   } catch (e) {
     error.value = errorText(e, 'The project could not be loaded.')
   }
@@ -101,6 +108,11 @@ async function run(action: () => Promise<unknown>, success?: string) {
 }
 
 const save = () => run(() => api.updateProject(props.id, edit.value), 'Saved.')
+
+// Whether the project has a Worker, which runs its pipelines (null until known); Builders add one.
+const hasWorker = ref<boolean | null>(null)
+const addWorker = () => run(() => api.addWorker(props.id),
+  'Added the Worker. Start it from the Environment page; it runs the pipelines in .gears/pipelines.')
 
 // Whether pages' scripts run, and how long one may (Owners).
 const scripts = ref(true)
@@ -167,6 +179,18 @@ async function destroy() {
       <FilesPanel v-else-if="current.id === 'files'" :key="`files-${id}`" :project-id="id" :can-edit="isEditor" :can-purge="isBuilder" />
 
       <VaultPanel v-else-if="current.id === 'vault'" :key="`vault-${id}`" :project-id="id" :can-edit="isBuilder" />
+
+      <ConvertersPanel v-else-if="current.id === 'converters'" :key="`converters-${id}`" :project-id="id" :can-edit="isBuilder" />
+
+      <ApiEndpointsPanel v-else-if="current.id === 'api-endpoints'" :key="`api-${id}`" :project-id="id" :can-edit="isBuilder" />
+
+      <ApiKeysPanel v-else-if="current.id === 'api-keys'" :key="`api-keys-${id}`" :project-id="id" :can-build="isBuilder" :is-owner="isOwner" />
+
+      <ApiDocsPanel v-else-if="current.id === 'api-docs'" :key="`api-docs-${id}`" :project-id="id" />
+
+      <AppDocsPanel v-else-if="current.id === 'app-docs'" :key="`app-docs-${id}`" />
+
+      <PipelinesPanel v-else-if="current.id === 'pipelines'" :key="`pipelines-${id}`" :project-id="id" :can-edit="isBuilder" />
 
       <PlannedSection v-else-if="current.planned" :section="current" />
 
@@ -255,6 +279,18 @@ async function destroy() {
           <div v-if="frameDomains !== null" class="d-flex gap-2 align-items-start mt-2">
             <TInputTags v-model="domainsDraft" placeholder="example.com" :disabled="!isOwner" class="flex-fill" aria-label="Allowed sites" />
             <TButton v-if="isOwner" label="Save" :disabled="!domainsChanged" @click="saveDomains" />
+          </div>
+          <TSeparator class="my-3" />
+          <div class="d-flex align-items-start justify-content-between gap-3">
+            <div>
+              <div class="fw-medium">Worker <TBadge v-if="hasWorker" color="success" label="Added" class="ms-1" /></div>
+              <div class="small text-secondary">
+                A host Gears runs beside each environment's app, for the project's pipelines: bulk work such as conversions and migrations.
+                <template v-if="hasWorker">Start it, and set how its workers run, on the Environment page.</template>
+                <template v-else>Adding it adds a Worker project to the code (yours to add node types to), committed to Development.</template>
+              </div>
+            </div>
+            <TButton v-if="hasWorker === false && isBuilder" color="neutral" variant="outline" icon="plus" label="Add a Worker" @click="addWorker" />
           </div>
           <TSeparator class="my-3" />
           <div class="d-flex align-items-start justify-content-between gap-3">

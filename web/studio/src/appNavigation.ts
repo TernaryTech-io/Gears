@@ -7,12 +7,18 @@ import type { AppMenuItem, AppNavigation, PageDocument } from './api'
 export type MenuNode = AppMenuItem
 export type { AppNavigation }
 
-/** A page as the menu knows it: its name, its title (shown in the menu), and its place among the pages. */
-export interface MenuPage { name: string; title: string | null; order: number }
+/** A page as the menu knows it: its name, its title (shown in the menu), its icon (the Page Builder's), and its place among the pages. */
+export interface MenuPage { name: string; title: string | null; icon: string | null; order: number }
+
+/** The icon a page has in the menu when it sets none. */
+export const defaultPageIcon = 'layout-dashboard'
 
 /** The Page Builder's pages as the menu knows them, in their order. */
 export function menuPages(pages: PageDocument[]): MenuPage[] {
-  return pages.map((p, order) => ({ name: p.name, title: typeof p.props?.title === 'string' && p.props.title ? p.props.title : null, order }))
+  return pages.map((p, order) => ({
+    name: p.name, title: typeof p.props?.title === 'string' && p.props.title ? p.props.title : null,
+    icon: typeof p.props?.icon === 'string' && p.props.icon ? p.props.icon : null, order
+  }))
 }
 
 /**

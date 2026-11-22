@@ -2,24 +2,46 @@
 // The Page Builder's canvas: the page's 12-column grid at its max width, its split panels beside
 // it, and the side or modal panel that's selected (or holds the selection) open over it, as the
 // app will show them. Clicking an empty spot selects the page; the zoom scales it all but the
-// open panel.
-import { computed, ref } from 'vue'
+// open panel. Components are the app's own (runtime/page), drawn under a design host
+// (designHost.ts), with the builder's surfaces where they hold others (design.ts).
+import { computed, provide, ref } from 'vue'
 import type { PageComponent } from '../../api'
 import type { FullTheme } from '../../appTheme'
 import { PAGE, cssSize, useBuilder } from './builder'
 import { toastLook, toastPlace } from './look'
 import GridSurface from './GridSurface.vue'
 import StackSurface from './StackSurface.vue'
+import { createDesignHost } from './designHost'
+import { usePageData } from './pageData'
+import { pageRuntimeKey } from '../runtime/page/pageRuntime'
+import { designKey } from '../runtime/page/design'
 
 // Drawn in the Application's theme (its accent, font, corner radius and density), as the app shows it.
-defineProps<{ theme: FullTheme }>()
+const props = defineProps<{ theme: FullTheme }>()
 const builder = useBuilder()
 const page = builder.page
+const column = { flexDirection: 'column' }
+
+provide(pageRuntimeKey, createDesignHost(builder, usePageData()?.projectId ?? ''))
+provide(designKey, {
+  editable: true, Grid: GridSurface, Stack: StackSurface,
+  rows: (id, items) => {
+    if (items.length) builder.rowPreviews[id] = items
+    else delete builder.rowPreviews[id]
+  }
+})
 
 const sizeOf = (component: PageComponent | null, key: string) =>
   cssSize(builder.typeOf(component).properties.find(p => p.key === key), builder.prop(component, key))
 
 const maxWidth = computed(() => sizeOf(null, 'maxWidth') ?? '100%')
+// The device the page is shown on: its width decides the Columns' (a container query on the
+// sheet, as on the app's page). A desktop is at least 1200 px (the canvas scrolls, or zoom out),
+// unless the page is narrower; a tablet 834 px; a phone 390 px. The density can be previewed too.
+const sheetStyle = computed(() => builder.device.value === 'phone' ? { width: '390px', maxWidth: '390px' }
+  : builder.device.value === 'tablet' ? { width: '834px', maxWidth: '834px' }
+  : { maxWidth: maxWidth.value, minWidth: maxWidth.value === '100%' ? '1200px' : maxWidth.value })
+const canvasTheme = computed(() => ({ ...props.theme, density: builder.previewDensity.value ?? props.theme.density }))
 const pagePadding = computed(() => builder.prop(null, 'padding') !== 'none')
 const title = computed(() => String(builder.shown(null, 'title') ?? ''))
 
@@ -79,23 +101,23 @@ const buttonColor = (color: string) => ({ primary: 'primary', secondary: 'neutra
 </script>
 
 <template>
-  <TThemeScope :theme="theme" class="canvas-viewport" data-canvas @click="builder.select(null)">
+  <TThemeScope :theme="canvasTheme" class="canvas-viewport" data-canvas @click="builder.select(null)">
     <div class="canvas-scroll">
       <div class="canvas-zoom" :style="{ transform: `scale(${builder.zoom.value})`, width: `${100 / builder.zoom.value}%` }">
         <div class="canvas-row">
           <template v-for="side in ['left', 'right']" :key="side">
-            <section v-if="split(side)" :class="['split-panel', side, { selected: builder.selected.value === split(side)!.id, hidden: builder.shown(split(side), 'hidden') === true }]"
+            <section v-if="split(side)" :class="['split-panel card mb-0', side, { selected: builder.selected.value === split(side)!.id, hidden: builder.shown(split(side), 'hidden') === true }]"
               :style="{ width: sizeOf(split(side), 'width') ?? '50%', order: side === 'left' ? 0 : 2 }" :data-component-id="split(side)!.id"
               @click.stop="builder.select(split(side)!.id)">
               <span class="frame-name"><TIcon name="layout-columns" />{{ split(side)!.name }}</span>
               <div :class="['split-body', { 'no-padding': builder.prop(split(side), 'padding') === 'none' }]">
-                <GridSurface :owner="split(side)!.id" :list="split(side)!.slots?.body ?? []" :min-rows="20" grow />
+                <StackSurface :owner="split(side)!.id" :list="split(side)!.slots?.body ?? []" :stack-style="column" fill />
               </div>
             </section>
           </template>
-          <section class="page-sheet" :style="{ maxWidth, padding: pagePadding ? '1rem' : '0' }" @click.stop="builder.select(null)">
+          <section :class="['page-sheet', { flush: !pagePadding }]" :style="sheetStyle" @click.stop="builder.select(null)">
             <h2 v-if="title" class="page-title mb-3">{{ title }}</h2>
-            <GridSurface :owner="PAGE" :list="page.components ?? []" :min-rows="20" grow />
+            <StackSurface :owner="PAGE" :list="page.components ?? []" :stack-style="column" fill />
           </section>
         </div>
       </div>
@@ -120,9 +142,9 @@ const buttonColor = (color: string) => ({ primary: 'primary', secondary: 'neutra
         <div :class="['panel-body', { 'no-padding': builder.prop(panel, 'padding') === 'none' }]">
           <StackSurface :owner="panel.id" :list="panel.slots?.body ?? []" />
         </div>
-        <div v-if="builder.prop(panel, 'showFooter') !== false" class="card-footer d-flex justify-content-end gap-2">
+        <!-- As the app's: a footer only with buttons. -->
+        <div v-if="builder.prop(panel, 'showFooter') !== false && footerButtons.length" class="card-footer d-flex justify-content-end t-gap-2">
           <TButton v-for="button in footerButtons" :key="button.id" :label="button.label" :variant="button.variant as 'solid'" :color="buttonColor(button.color)" tabindex="-1" />
-          <span v-if="!footerButtons.length" class="small text-secondary me-auto">No footer buttons. Add them in the panel's properties.</span>
         </div>
         <span v-if="builder.prop(panel, 'showHeader') === false" class="frame-tag floating"><TIcon :name="panel.type === 'sidePanel' ? 'layout-sidebar-right' : 'app-window'" />{{ panel.name }}</span>
       </section>
@@ -148,19 +170,25 @@ const buttonColor = (color: string) => ({ primary: 'primary', secondary: 'neutra
 .canvas-viewport { position: relative; height: 100%; min-height: 0; overflow: hidden; background: var(--tblr-bg-surface-secondary); }
 .canvas-scroll { height: 100%; overflow: auto; padding: 1.25rem; }
 .canvas-zoom { transform-origin: top left; display: grid; min-height:100%; }
-.canvas-row { display: flex; align-items: stretch; gap: 0.75rem; min-height: calc(100vh - 12rem); }
+.canvas-row { display: flex; align-items: stretch; gap: var(--t-gap); min-height: calc(100vh - 12rem); }
 .page-sheet {
   order: 1; flex: 1 1 24rem; min-width: 18rem; margin: 0 auto; width: 100%; display: flex; flex-direction: column;
   background: var(--tblr-bg-surface); border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius-lg);
   box-shadow: var(--tblr-shadow-card);
+  /* The app's page padding: the density's, and Tabler's container gutter. */
+  padding: var(--tblr-page-padding-y) calc(var(--tblr-gutter-x, 1.5rem) / 2);
 }
+.page-sheet.flush { padding: 0; }
+/* The page's width decides its Columns' (as the app's page does), and its stack fills the sheet. */
+.page-sheet { container: page / inline-size; }
+.page-sheet > .stack-surface, .split-body > .stack-surface { flex: 1 1 auto; }
 .split-panel {
   position: relative; flex: 0 1 auto; min-width: 10rem; display: flex; flex-direction: column;
   background: var(--tblr-bg-surface); border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius-lg); cursor: default;
 }
 .split-panel.selected { outline: 2px solid var(--tblr-primary); }
 .split-panel.hidden { opacity: 0.6; }
-.split-body { padding: 1rem; flex: 1 1 auto; display: flex; flex-direction: column; }
+.split-body { padding: var(--tblr-card-spacer-y) var(--tblr-card-spacer-x); flex: 1 1 auto; display: flex; flex-direction: column; }
 .split-body.no-padding { padding: 0; }
 .frame-name {
   position: absolute; top: -0.6rem; left: 0.5rem; z-index: 5; display: inline-flex; align-items: center; gap: 0.25rem;
@@ -178,7 +206,7 @@ const buttonColor = (color: string) => ({ primary: 'primary', secondary: 'neutra
 .panel-layer.modalPanel .panel-frame { border-radius: var(--tblr-border-radius-lg); max-height: calc(100% - 2rem); }
 .panel-layer.sidePanel .panel-frame { height: 100%; }
 .panel-frame.selected { outline: 2px solid var(--tblr-primary); outline-offset: -2px; }
-.panel-body { flex: 1 1 auto; min-height: 8rem; overflow: auto; padding: 1rem; }
+.panel-body { flex: 1 1 auto; min-height: 8rem; overflow: auto; padding: var(--tblr-card-spacer-y) var(--tblr-card-spacer-x); }
 .panel-body.no-padding { padding: 0; }
 .frame-tag {
   display: inline-flex; align-items: center; gap: 0.25rem; padding: 0 0.4rem; border-radius: 3px; font-size: 0.6875rem; line-height: 1.15rem;

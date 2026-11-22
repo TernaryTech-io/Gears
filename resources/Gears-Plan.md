@@ -372,7 +372,8 @@ None of these folders is a git repository yet.
   - An optional JSON snapshot is committed on promote, for history and diffs.
 - **D11b. External databases support both import and live connections.** Import copies the schema
   (optionally with data) into the project's database. A live connection uses
-  `Mode = ExistingDatabase` and is **read-only**.
+  `Mode = ExistingDatabase`: Gears never changes its schema. It's read-only when the Builder marks
+  it so (revised 2026-11-13, see [Database Data Sources](#database-data-sources-planned-2026-11-13)).
 - **D11c. v1 has a minimal view builder.**
   - **View types:** table (columns, labels, order, default sort and filters, page size), form
     (fields, labels, sections, one or two columns, read-only fields; validation comes from the
@@ -4073,6 +4074,1118 @@ wording (views are gone).
     doesn't set yet. Linking files to records on save would let the server find orphans itself.
     That belongs with the next Ternary.Data change.
 
+#### API Builder (planned 2026-11-11)
+
+A new top-level menu group, Api Builder, right after App Builder and at the same level: what the
+environment's app API exposes, who can call it, and (later) web hooks. Unlike App Builder, it's
+shown whether or not the project has an Application.
+
+##### Decided
+
+- **Sections:**
+  - **Api Endpoints:** every model, from the Project Database and from External Data
+    Sources, with **Include in API**. Included models get Create, Read, Update and Delete toggles.
+  - **API Keys:** service keys, and the signed-in user's own keys.
+  - **Web Hooks:** a stub for now (`planned`, "Coming soon").
+- **Defaults:**
+  - Project Database models are included, with all four operations.
+  - External Data Source models are left out, and only offer Read (below).
+- **Settings:** `.gears/api.json` in git beside the pages, by model, so they're promoted with the
+  project and each environment follows its own commit. A model with no entry takes the default,
+  so new models are covered. A renamed model keeps its settings.
+- **Three tiers of access**, all enforced by Gears' app proxy (`/apps/{project}/{environment}/…`).
+  The app itself is only reachable through the proxy (its host key):
+  - **App:** the app's own pages, signed in with the Gears session cookie.
+    - Every model and operation, whatever the API Builder exposes.
+    - Still within the user's project role: Viewer reads, Editor writes.
+    - Not a key the browser holds: anything sent to the page can be copied from it. Behind the
+      proxy, the app's host key is the app-tier key, and nobody outside sees it.
+  - **Service key:** made by a Builder, for a service such as an automation or another system.
+    - Per environment.
+    - Limited to what the API Builder exposes.
+    - Acts as the named service: the app sees the key's name in `X-Gears-User`.
+  - **User key:** made by a user for their own scripts.
+    - Per environment.
+    - Limited to what's exposed and to the user's role, so a Viewer's key reads exposed models
+      only.
+    - Separate from the CLI's personal access tokens (`gears_…`). Those sign in to all of Gears,
+      the Studio's API included. An app key only reaches `/apps/…`, so a leaked key can't change
+      models or members. App keys get their own prefix, and CLI tokens stop reaching app APIs.
+- **Keys:** shown once when made, stored hashed, with a name, who made it, when it was last used,
+  and revoking.
+- **API calls by operation:**
+  - **Read:** fetching a record or a list, `POST …/query`, and related records.
+  - **Create:** `POST {record}`.
+  - **Update:** `PUT {record}` and `PUT {record}/{key}`.
+  - **Create and Update:** `POST {record}/upsert` needs both.
+  - **Delete:** `DELETE`.
+  - A model that isn't included answers 404 to keys, so they can't tell whether it exists.
+  - The app's builder routes stay refused, and its file routes keep File Storage's own rules.
+- **External Data Sources:**
+  - Read only. Writes to an uploaded file don't fit, since the next upload replaces them.
+  - When included, Gears serves list, fetch and query from the in-memory load pages already use
+    (`DataSourceLoads.QueryForPagesAsync`). It's fast, and doesn't touch the app.
+  - Whether they move into the generated app is the spike's question (step 5).
+
+##### Steps (each ends with a review pause)
+
+1. **The API Builder section:**
+   - the menu group with Api Endpoints, API Keys (a stub until step 2) and the Web Hooks stub;
+   - Api Endpoints lists the models of the Development working copy, Project Database then
+     External Data Sources, with Include in API and the operation toggles;
+   - saved to `.gears/api.json` and committed like the App Builder's files;
+   - `ApiSettings` with its defaults, and tests.
+
+   **Built 2026-11-11:**
+   - **Server:**
+     - `ApiBuilder/ApiSettings.cs`: the file, defaults, `Endpoints`, `Apply`, `Rename` and
+       `Describe`;
+     - `ApiBuilderService`: lists the Model Builder's document at Development's head, and commits
+       without a build ("API: Category: Delete off"), keeping Development applied;
+     - `GET /api/projects/{id}/api-builder` (Viewer) and `PUT …/api-builder/endpoints` (Builder);
+     - a model save carries renamed models' settings over;
+     - `.gears/api.json` is runtime-only, so saving it doesn't restart the app.
+   - **The file** keeps only models that differ from the defaults, and is removed when none do.
+     Datasets are listed too, as Project Database models. An external model given writes is
+     refused, and reads as read only even when the file was edited by hand.
+   - **Studio:**
+     - the Api Builder group after App Builder, always shown: Api Endpoints, Api Keys and Web
+       Hooks, the last two as "Coming soon";
+     - `ApiEndpointsPanel`: a row per model with its kind, Include in API, and Create, Read,
+       Update and Delete when included (external models: Read only). It has search, Save and
+       Discard, Default per row, and a note that the settings limit keys, not the app's pages.
+   - **Checked in Chrome** on the check server:
+     - the menu order, and the 14 models listed;
+     - Category's Delete turned off and saved, giving `.gears/api.json` and the commit "API:
+       Category: Delete off";
+     - Default, which removed the file again;
+     - a model left out hides its operations;
+     - both stubs. No console errors.
+   - **Not seen in Chrome:** an External Data Source's row (the check project has none). The
+     tests cover it.
+   - **Tests:** `ApiSettingsTests`, six of them. Core 172 and Server 29 pass.
+2. **Keys:**
+   - service keys (Builder) and user keys, per environment, in the Gears database, hashed, with
+     their own prefix;
+   - the API Keys page: make (shown once), list, last used, revoke;
+   - the proxy authenticates them, and CLI tokens no longer reach `/apps/…`.
+
+   **Built 2026-11-11:**
+   - **Storage:** `ApiKey` (`gears_api_keys`): project, environment, kind (Service or User), name,
+     maker, the key's SHA-256 hash, its first characters, and last used (to within 5 minutes).
+     The table is made on start, like the rest of the Gears database. A project's keys go with it.
+   - **`ApiKeyService`:**
+     - **Keys** start `gak_` (32 random bytes), apart from the CLI's `gears_`.
+     - **Making:** any member makes their own user key; Builders also make service keys.
+     - **Seeing:** each member sees their own, Builders also see service keys, and Owners see
+       everyone's.
+     - **Revoking:** a user revokes their own, Builders revoke service keys, and Owners revoke any.
+       Revoking deletes the key.
+   - **Endpoints:** `GET`, `POST` and `DELETE /api/projects/{id}/environments/{kind}/api-keys`.
+     The key itself is returned only by `POST`.
+   - **The proxy** (`AppProxy.Caller`) authenticates `/apps/…` itself, so an app key isn't one of
+     Gears' sign-in schemes and can't call the rest of Gears' API (401 there):
+     - `Bearer gak_…` must be for this project (otherwise 404) and environment (otherwise 403).
+       Revoked or unknown keys get 401.
+     - A **service key** is sent to the app as `X-Gears-User: service:{keyId}` and
+       `X-Gears-Role: Service`.
+     - A **user key** acts as its maker. Their current role applies each time: a Viewer's key reads
+       only, and a removed member's key stops working.
+     - `Bearer gears_…` (CLI tokens) gets 403: "Make an Api Key for this environment".
+     - Otherwise it's the Studio's sign-in, as before.
+   - **Studio:** `ApiKeysPanel` for the environment in the top bar:
+     - Your keys, Service keys (Builders), and Members' keys (Owners);
+     - make a key: it's shown once, with Copy and a `curl` example;
+     - name, first characters, maker, made, last used, Revoke.
+   - **Checked** on the check server with the app running:
+     - a user key and a service key made on the page read products (200);
+     - a CLI token got 403, and a key on `/api/projects` got 401;
+     - the keys were listed, then revoked, after which they got 401;
+     - no console errors. A watch that ran before its variable existed, so the list didn't load,
+       was found and fixed.
+   - **Not yet:** keys get the full app, within the user's role for user keys. The Api Endpoints
+     settings apply from step 3.
+   - **Tests:** `ApiKeysTests`, two of them. They cover making, seeing and revoking by role, and
+     the proxy by tier: the app isn't started, so a key let through gets 503. Core 172 and Server
+     31 pass.
+3. **The proxy enforces the settings by tier:**
+   - each request's route mapped to its model and operation;
+   - app (cookie) requests pass as before; service and user keys are checked against the
+     environment's `.gears/api.json` at its commit, and user keys against the role too;
+   - tests for each tier, operation and default, and a check with a service key on the check
+     server.
+
+   **Built 2026-11-11:**
+   - **`ApiCall.Of`** reads a call by Ternary.Data.Api's routes:
+     - **Read:** `GET`, `HEAD` and `OPTIONS`, and `POST {model}/query`.
+     - **Create:** `POST {model}`. **Update:** `PUT`. **Delete:** `DELETE`.
+     - **Create and Update:** `POST {model}/upsert`.
+     - **Relations:** `GET {model}/{key}/{relation}` and `POST {model}/related/{relation}` read;
+       `PUT {model}/{key}/{relation}` updates the model. Either way the relation's model must be
+       in the API and readable.
+     - `api/{category}/files…` keeps File Storage's rules. Anything else, outside `api/` or a
+       shape the API doesn't have, is refused to keys (404).
+   - **`ApiAccess`** checks key calls against `.gears/api.json` and the models at the
+     environment's applied commit, which is the one its app runs. It reads them once per commit.
+     Route names match as Ternary.Data.Api matches them (case, `-` and `_` aside).
+     - A model that's left out, or doesn't exist, is 404, so keys can't tell which models there
+       are.
+     - An operation that's off is 403 ("The API doesn't allow Delete on Product").
+   - **The proxy** checks service and user keys after their tier (a user key's role first). The
+     app's own pages aren't limited.
+   - **Checked** on the check server with the app running, using a service key:
+     - at the defaults, it queried Product and listed Category (200);
+     - with Product's Delete off and Category left out: the query still worked, delete got 403,
+       Category got 404, and a path outside the API got 404;
+     - the app's pages still listed Category;
+     - the app kept running: the settings are runtime-only. Back at the defaults, Category
+       answered again.
+   - **Tests:**
+     - `ApiCallTests` (Core): 20 route shapes;
+     - `ApiAccessTests` (Server, integration): defaults, an operation off, a model left out (also
+       through a relation), files, user keys, and the app's pages unaffected.
+     - Core 192 and Server 32 pass.
+4. **External models, read only:** included External Data Source models answer list, fetch and
+   query through Gears from the environment's load, under the same tiers.
+
+   **Built 2026-11-11:**
+   - **Routes:** an external model is reached under its data source's category, as its
+     interface names it: `api/customer-list/customer` for `ICustomerList`. Under another
+     category it isn't found.
+   - **Gears answers it** without forwarding to the app, so the app needn't run. It uses the
+     environment's shared page load (`DataSourceLoads.QueryForPagesAsync`), as of the commit:
+     - `GET {model}?skip=&take=` lists rows, as the app's API does;
+     - `POST {model}/query` takes the app's query (filter, sort, skip, take) and answers
+       `{ items, total }`;
+     - rows come back by property name in camelCase, at most 1000 per page.
+   - **No fetch by key:** a file's rows have no keys. `GET {model}/{key}` and `?id=` point to
+     `…/query` instead. This differs from the plan's "fetch".
+   - **Tiers:**
+     - **Keys:** reach an external model only when it's included; writes get 403.
+     - **The app's own pages:** always read it; writes get 403.
+   - **`ApiAccess`** now also lists the external models at the commit (`.gears/datasources.json`),
+     with the same settings defaults: left out, read only.
+   - **Tests:** `ApiAccessTests` now also covers a CSV source:
+     - left out by default, while the pages still read it;
+     - included: list and query, with a filter and sort, by a service key and a user key;
+     - refused: writes, fetch by key, an oversized page, and the wrong category.
+   - **Not checked** on the check server: its project has no External Data Source. The
+     integration test runs the real proxy against a real uploaded file.
+   - Core 192 and Server 32 pass. One full Server run had `DatasetTests` fail; it passed alone and
+     in the next full run. The failure's message wasn't captured.
+5. **A spike on file-based data sources:** load the same CSV and XLSX files (10k, 100k and 1M
+   rows) three ways:
+   - the current in-memory load (`DataSourceLoads`);
+   - Ternary.Data.Csv, whose `CsvDatabaseWrapper` keeps the rows in a StereoDB table, and
+     Ternary.Data.Spreadsheet as data sources;
+   - StereoDB's SQL over the loaded rows.
+
+   Compare load time, memory and query time. The numbers decide two things: whether external
+   sources move into the generated app's API (their classes generated, the file read from File
+   Storage), and whether the Query Builder gets SQL over files. File sources are mostly
+   temporary, kept for later automations to read, so the current load stays unless the numbers
+   say otherwise.
+
+   **Done 2026-11-11:**
+   - **StereoDB 0.7.0 has no SQL.** Its public API is transactions, get and set by key, and value
+     and range-scan indexes. SQL was measured with an in-memory **SQLite** table instead, copied
+     from Gears' load. SQLite is the flavor asked for, and Ternary.Data.SqlLite already ships it.
+   - **Setup:**
+     - The spike is a console app run on one machine, Release build. Each run is its own process.
+     - The file: 7 columns (3 text, a decimal, an int, a date, a bool), written as CSV and as XLSX
+       by `WorkbookDatabase` itself. At 1M rows that's 80 MB of CSV or 45 MB of XLSX.
+     - **The three ways:**
+       - **Gears' load:** `DataSourceLoads`' own reader and query, reached by reflection.
+       - **The providers' stores:** `CsvDatabaseWrapper` and `WorkbookDatabase`, which are what
+         the generated app's data sources would hold. They're queried with `LinqTranslator`.
+       - **SQLite:** Gears' load, then copied into SQLite.
+     - **Queries:** filter and sort, then text contains, then first page; median of 5.
+     - All three found the same rows every time.
+   - **Results, CSV:**
+
+     | Rows | Way | Load | Held (.NET) | Process | Filter+sort | Contains | Page |
+     |---|---|---|---|---|---|---|---|
+     | 100k | Gears' load | 0.6 s | 35 MB | 44 MB | 59 ms | 20 ms | 14 ms |
+     | 100k | Csv provider | 1.1 s | 51 MB | 119 MB | 32 ms | 43 ms | 3 ms |
+     | 100k | SQLite | 1.2 s | 0 | 50 MB | 18 ms | 21 ms | 0.4 ms |
+     | 1M | Gears' load | 3.3 s | 353 MB | 380 MB | 373 ms | 167 ms | 229 ms |
+     | 1M | Csv provider | 8.8 s | 505 MB | 1,057 MB | 244 ms | 190 ms | 8 ms |
+     | 1M | SQLite | 5.8 s | 0 | 457 MB | 144 ms | 127 ms | 4 ms |
+
+     At 10k rows every way loads in 0.1 to 0.2 s and queries in 0.2 to 6 ms.
+   - **Results, XLSX:**
+
+     | Rows | Way | Load | Held (.NET) | Process | Filter+sort | Contains | Page |
+     |---|---|---|---|---|---|---|---|
+     | 100k | Gears' load | 4.9 s | 41 MB | 129 MB | 43 ms | 23 ms | 15 ms |
+     | 100k | Spreadsheet provider | 5.3 s | 137 MB | 190 MB | 22 ms | 43 ms | 15 ms |
+     | 100k | SQLite | 5.3 s | 15 MB | 139 MB | 17 ms | 22 ms | 0.5 ms |
+     | 1M | Gears' load | 33 s | 280 MB | 943 MB | 233 ms | 123 ms | 171 ms |
+     | 1M | Spreadsheet provider | 36 s | 1,211 MB | 1,561 MB | 164 ms | 96 ms | 35 ms |
+     | 1M | SQLite | 41 s | 14 MB | 1,303 MB | 174 ms | 128 ms | 3 ms |
+
+     Opening the workbook with ClosedXML is most of an XLSX load, for every way: about 2 s at 10k
+     rows and 30 s at 1M. At 1M the process peaks at 1.3 to 1.6 GB.
+   - **What the numbers say:**
+     - **External sources stay out of the generated app.** The providers' stores take 2.6× as
+       long to load a CSV and hold up to 2.8× the memory. Their queries are only a little faster
+       (they work on typed objects). They'd also load inside every environment's app process,
+       adding to its start and memory. Gears' load stays, and step 4's API is the way to reach
+       file data.
+     - **SQL over files is feasible with SQLite, not StereoDB.** For a CSV it adds about 75% to
+       the load, holds about the same memory (natively), and gives the fastest queries. Paging is
+       about 50× faster at 1M rows, with no indexes yet.
+       - It should be loaded on demand: only when someone runs SQL on a file source, kept like
+         today's loads and dropped when the file changes.
+       - Its SQL would be SQLite's, with decimals as REAL.
+     - **XLSX is bounded by ClosedXML,** whatever is done after. A streaming reader (OpenXML SAX)
+       would help large workbooks. Excel tops out at 1,048,576 rows anyway.
+     - **Gears' load pages slowly without a filter** at 1M rows (229 ms for the first 100). The
+       in-memory query counts and copies every row before taking a page. A short cut for "no
+       filter, no sort" would fix it.
+   - **Not measured:** SQLite with indexes; a streaming XLSX reader; concurrent queries.
+   - The spike's source is in the session's scratchpad (`spike/Program.cs`), not the repo.
+
+##### Not yet
+
+- Web hooks themselves.
+- Per-key scopes narrower than the API Builder's settings.
+- Rate limits.
+- Separate app sign-in, which waits for SSO (Phase 9).
+
+#### Converters (planned 2026-11-12)
+
+A Converter turns an incoming value into a property's type: `"1.234,50 €"` into the decimal
+1234.50, `"12/31/2026 23:59:59.9999999"` into a DateTime, `"  ADA lovelace "` into
+`"Ada Lovelace"`. A Builder builds one under **Schema › Converters**, saves it, and then uses it
+on a property's **Conversions** tab, on any property whose type matches the Converter's output.
+
+The two paths:
+- **Simple:** built in the Studio from a series of options. This plan.
+- **Advanced:** a script that builds the conversion in code. A stub (`planned`) until it's built
+  downstream.
+
+##### Decided
+
+- **The name is Converters.** "Transformer" is already a page data item's script
+  (`DataItem.Transform`), which keeps its name. The Schema menu's stub is renamed.
+- **What they're for.** Mainly moving data from one place to another:
+  - migrating data into the Project Database, by hand now and by automation later;
+  - later, sending data to an external destination, such as an API.
+
+  The destination's model owns the conversion. Each destination model (the Project Database's,
+  or an external connection's) has its own properties, types and Converters, converting from
+  the source to it. So a property takes **several Converters**:
+  - Each one can be tied to a **data source**: "from Customer List, use EU Money".
+  - Data from several sources often needs different work for each.
+- **A chain, tried in turn (try/catch).**
+  - First the property's Converters tied to the value's source, in their order, then the untied
+    ones.
+  - The first that succeeds wins.
+  - If none does, the value is left empty and the row's problem is reported, as a failed
+    conversion is today ("Can't be read as …").
+- **Where they run in this plan:**
+  - Reading an External Data Source's file in Gears' load (`DataSourceLoads`), which converts
+    each column with a plain `DataTypeConversionProvider` today. Queries, pages, and the
+    API's external routes (API Builder step 4) all read that load, so they all get converted
+    values. A consumer calling through Gears expects the converted values; otherwise it would
+    read the source directly.
+  - The Converters section's Test panel.
+- **The engine is Gears Core's.**
+  - It builds on Ternary.Data.Conversion's pieces: `DataTypeConversionProvider` (culture,
+    `NumberStyles`, `DateTimeStyles`, exact formats), `DateTimeExpressionBuilder` with
+    `DateTimeRegExParser`, and `CasingExtensions`.
+  - Nothing in Ternary.Data changes now.
+  - When converters reach the generated app (migration through the app's API, below), Gears
+    generates C# for each. That generated C# has to give the same answers as Gears Core's
+    engine: one set of shared test cases checks both.
+  - Note for later: `ConversionProviderAttribute.FormatProvider` is an `IFormatProvider`, which
+    an attribute can't take as an argument. Generated code would need a culture name instead.
+- **Saved** in `.gears/converters.json` in git, beside the pages, so it's promoted with the
+  project. It holds:
+  - each Converter's definition;
+  - each property's uses, by model and property, in order, each with an optional data source.
+
+  A renamed model, property or Converter keeps its uses.
+
+##### A Converter
+
+- **Output:** Text, Number (Int, Long, Double or Decimal), Date (DateTime, Date Only or Time
+  Only), Boolean or Identifier. It can be used on properties of that type.
+- **Interpreting the input, in order:**
+  1. **Prepare the value:** characters typed in, each either removed or replaced with other
+     text, in order. Then trim, on by default.
+  2. **Culture:** the incoming value's culture (`de-DE`, `en-US`, …), or Invariant. It's used
+     for numbers, dates and Booleans.
+  3. **By output:**
+     - **Numbers:** the `NumberStyles` flags, as a multi-select (Allow thousands, Allow
+       currency symbol, Allow parentheses, …), with the named sets (Any, Currency, Float) as
+       starting points.
+     - **Dates:** the `DateTimeStyles` flags, as a multi-select. Then either:
+       - **exact formats** (`dd.MM.yyyy`) for `TryParseExact`;
+       - **a date pattern** for values .NET doesn't read well (too many fractional digits,
+         words around the date, and so on).
+
+         The pattern is a format, such as `yyyy-MM-dd HH:mm:ss.fffffffff`.
+         `DateTimeExpressionBuilder` turns it into a regex and `DateTimeRegExParser` matches it.
+         Gears Core then builds the value from the match's named groups (year, month, day, hour,
+         minute, second, fractional, designator). Nothing does that last part yet, so it's new.
+     - **Text:** an optional **extract** regex. The `value` group, the first group, or the whole
+       match is kept. Fuzzy matching comes later.
+- **Formatting the output:**
+  - **Numbers, dates, Booleans and Identifiers:** none. The value is stored as the property's
+    type.
+  - **Text:** casing, with Ternary.Data's `CasingOption`s: UPPER, lower and Title, and the code
+    casings (PascalCase, camelCase, snake_case and so on). Sentence case isn't one yet.
+  - **Later:** string formats (`"{0}, {1}"`), splitting words to rearrange them ("FirstName
+    LastName" into "LastName, FirstName"), and the name tools you plan to bring into the
+    Conversion library.
+- **Test panel:** sample values in, with each step's result and the final value or the reason
+  it failed. It runs on the server with the same engine as the loads.
+
+##### Steps (each ends with a review pause)
+
+1. **Converters section and storage:**
+   - `ConverterDocument` and its checks, `GET`/`PUT /api/projects/{id}/converters`, and
+     `.gears/converters.json`, committed like the API Builder's settings;
+   - Schema › Converters: the list, and the editor for output, input preparation, culture,
+     styles and formats, the date pattern, extract and casing;
+   - the Advanced stub.
+
+   **Built 2026-11-12.**
+   - **Core:** `Converters/ConverterSettings.cs` (`ConverterDefinition`, `ConvertersFile`) and
+     `ConverterService`. The server's routes are in `ConverterEndpoints.cs`:
+     - `GET` and `PUT /api/projects/{id}/converters`. A save replaces the whole list, in order.
+     - Problems answer 400 `invalid_converters` with `issues` by path
+       (`converters[1].culture`), and nothing is saved.
+     - `GET /api/converters/options` lists the cultures .NET knows (868 here) and the single
+       `NumberStyles` and `DateTimeStyles` flags.
+   - **Saving:** a save first drops the settings the output doesn't use (a decimal's casing,
+     say), then checks:
+     - names: unique, ignoring case;
+     - culture: one .NET knows;
+     - flags: each one real, and for the right output;
+     - date formats and the date pattern: the pattern must build through
+       `DateTimeExpressionBuilder`;
+     - the extract regex: it must compile.
+
+     Then it commits `.gears/converters.json` to Development with no build ("Converters: Added
+     EU Money"). With no Converters left, the file is removed.
+   - **Studio:** `ConvertersPanel.vue`.
+     - The list (name, output, a summary) and Advanced "Coming later" on the left, the editor on
+       the right.
+     - The editor has these parts:
+       - name and description;
+       - **Gives** (the output);
+       - **1. Prepare the value:** remove or replace characters, and trim;
+       - **2. Read it:** culture, number styles (with Integer, Number, Float, Currency and Any as
+         starting points), date styles, exact formats, the date pattern, and extract;
+       - **3. Format it:** casing.
+     - The server's issues show on their fields, and the Converter that has them is selected.
+     - Converters can be moved up and down, and deleted. Save and Discard work as on Api
+       Endpoints.
+   - **Checked on the check server:**
+     - the menu's order;
+     - a bad save, which answered 400 with the culture's issue;
+     - a good save, its commit message and the file;
+     - a duplicate name, shown on its field.
+
+     At phone width the panel stacks. The page is still 624px wide, but that's the frame's top
+     bar, as on every section.
+2. **The engine and the Test panel:**
+   - `ConverterRunner` in Gears Core, with the steps above and the date pattern built from the
+     match;
+   - unit tests for each step, cultures included;
+   - `POST …/converters/test`, used by the Test panel.
+
+   **Built 2026-11-12.**
+   - **`ConverterRunner`** (Gears Core): built once per Converter and safe to use from several
+     threads.
+     - `Run(value)` gives a `ConverterResult`: success, the typed value, the problem, and each
+       step with the value after it.
+     - **Typed values:** values that already have the output's type are taken as they are
+       (a workbook's numbers and dates; a whole number for Int and Long).
+     - **Text:** characters are removed or replaced (ordinal), then the value is trimmed. An empty
+       value succeeds as nothing; the property's own nullability decides later.
+     - **Numbers:** read with the culture and styles. With no styles chosen, .NET's own defaults
+       for the type are used: Integer for Int and Long, Number for Decimal, Float with thousands
+       for Double.
+     - **Dates:** exact formats first, then the date pattern. Only when neither is given are
+       values read the way the culture writes dates.
+     - **Zones:** a value with a zone (Assume universal or local, or written with an offset) is
+       kept in **UTC**. .NET would otherwise return it in the server's zone, e.g. Assume
+       universal alone gave `18:59-05:00` here. Without a zone, a value is kept as written.
+     - **Booleans:** true, yes, y, 1 and on, and false, no, n, 0 and off, in any case. GUIDs
+       with or without dashes and braces.
+     - **Text output:** extract keeps the `value` group, else the first group, else the whole
+       match. Then casing is applied with `CasingExtensions.ToCase`.
+     - Regexes time out after 1 second, reported as a problem. Values are shown the same in every
+       culture (`1234.5`, ISO dates).
+   - **The date pattern.** `DateTimeExpressionBuilder` builds the regex. Gears turns the match
+     into a date:
+     - the year (`yy` through the culture's calendar);
+     - the month, as a number or an English name;
+     - the day;
+     - the hour, with am or pm;
+     - minutes, seconds, and the fraction's first 7 digits as ticks.
+
+     Impossible dates fail with "isn't a real date". Matching is anywhere in the text ("Delivered
+     12/31/2026 11:59 pm sharp").
+
+     **Gaps found in the builder** (Ternary.Data, left as they are). Gears works around them:
+     - **`H` and `HH` are dropped**, so a pattern with them never matches. Gears turns them into
+       `h` and `hh`, which already read 0–29.
+     - **Runs of `f` (`ff`, `fffffff`) are dropped**, and a single `f` needs 8 or more digits
+       (`[0-9]{7}\w+`). Gears turns any run into `f` and widens the group to `[0-9]+`.
+     - **Unknown letters are dropped silently.** A save refuses any letter but y, M, d, h, H, m,
+       s, f and t, and a pattern with no year, month, day or hour.
+     - Also seen: `ddd` uses the group name `dddd`, and month names are English only.
+   - **More checks at save:**
+     - Hexadecimal or binary only for Int and Long, and only with white space.
+     - Date styles .NET refuses together.
+     - Exact formats .NET can't use.
+     - The culture is kept only for numbers and dates; Booleans don't use it.
+   - **The server:** `POST /api/projects/{id}/converters/test` takes the Converter as it's being
+     edited, saved or not, and up to 50 values of at most 1,000 characters each. Settings
+     problems answer 400 `invalid_converters`. Any project member can test.
+   - **The Test panel:** sample values, one per line.
+     - Re-tested 400 ms after typing stops, or after any setting changes.
+     - Each value shows its result, "nothing (empty)", or its problem. Opening it lists the steps.
+     - Settings problems show in place of the results.
+   - **Tests:** 17 runner tests.
+     - Cultures: de-DE, en-US, fr-FR, de-CH, and Invariant with parentheses.
+     - Number styles and defaults, and hexadecimal.
+     - Exact formats in order; dates read in the culture.
+     - The date pattern: nine fractional digits, words around it, am and pm, month names, `yy`,
+       an impossible date.
+     - Zones; extract and casing; Booleans and GUIDs; typed values; how values are shown; the
+       new save checks.
+
+     Checked on the check server: the endpoint, the panel, and a bad extract shown live.
+3. **The Conversions tab:**
+   - a property's ordered Converters, offering those whose output fits its type;
+   - each tied to a data source, or to any;
+   - reordering, and the chain's order explained (the source's first, then the rest);
+   - the tab's "Coming later" text goes.
+
+   **Built 2026-11-12.**
+   - **Kept on the property.** `PropertyModel.Conversions` (a list of `PropertyConversion`: a
+     Converter by name, and a data source or none for any). The model document carries them, as
+     it carries form settings, so a model or property rename keeps them and removing the property
+     drops them. A model save writes them to `.gears/converters.json`'s `uses` (by model and
+     property), keeping its Converters; the Converters' save keeps the uses.
+   - **Checked when the model is saved** (`ConverterUses.Validate`), on
+     `models[i].properties[j].conversions[k]`:
+     - the Converter exists, and its output is the property's type exactly;
+     - no Converter twice for the same source;
+     - lists and files take none; at most 20 per property.
+
+     A changed set of Converters is a safe change ("Its Converters changed."), so it saves like a
+     form setting change: through the model's save and build.
+   - **Data sources.** A renamed External Data Source is followed. Converters tied to a data source
+     that's gone are dropped, since they could never be used.
+   - **Converters' renames and removals** (Schema › Converters):
+     - Each Converter is sent with the name it was read with (`originalName`, never saved), so a
+       rename moves its uses. The commit says "Converters: Renamed EU Money to Euro Money".
+     - Removing a used Converter asks first, then drops its uses.
+     - Changing a used Converter's output is refused on Gives: "It's used by Category.Name
+       (String): remove it there first, or keep its output."
+     - The editor says which properties use the Converter.
+   - **The chain** (`ConverterUses.Chain`): a source's own Converters, then those for any source,
+     each in their order. Step 4 runs it.
+   - **Studio:** `PropertyConversionsTab.vue`, the Conversions tab, now shown only for properties.
+     - Each row: the Converter (only those whose output fits), the source ("Any source" or an
+       External Data Source), up, down, remove.
+     - "Add a Converter" picks one not used yet, for any source first. With none left it's
+       disabled and says why. With no fitting Converter, it links to Schema › Converters.
+     - "Tried in this order" lists the chain for each source, then the rest.
+     - A save's issue on a Converter opens the property's Conversions tab.
+   - **Tests:** 7 in `ConverterUsesTests`.
+   - **Checked on the check server:**
+     - a bad save (a wrong type, a missing Converter);
+     - a good save, and the uses in the file and back on the model;
+     - a refused output change, and a rename there and back;
+     - the tab at desktop and phone width.
+
+     There's no External Data Source in the check project, so tying a Converter to a source is
+     covered by the unit tests only.
+4. **Converting External Data Source reads:**
+   - `DataSourceLoads` runs each property's chain instead of the plain provider. The source is
+     the External Data Source being read, so its own uses come first.
+   - Failed values are empty and reported, as today.
+   - A load is redone when the Converters change.
+   - An integration test: a CSV with European numbers and odd dates, read through the API's
+     external routes.
+
+   **Built 2026-11-12.**
+   - **`DataSourceLoads`:**
+     - Each property's chain is built once per read: its Converters for the source being read,
+       then those for any source (`ConverterUses.Chain`).
+     - Converters that are gone, or don't give the property's type, are skipped.
+     - A property with no Converters is read as before, with the plain provider.
+     - A builder's load takes the draft's Converters (`PropertyModel.Conversions`) with the saved
+       definitions. Pages and the API's external routes take the uses and definitions at the
+       environment's commit.
+   - **Reading a value:**
+     - The Converters are tried in turn on the CSV text, or on a workbook's typed cell, which a
+       Converter takes as it is when it's already the output's type.
+     - The first that succeeds wins.
+     - An empty cell is empty, as before.
+     - A Converter that leaves the value empty makes it empty: a required property reports it.
+   - **Failed values** are left empty and listed like other problems:
+     - "EU Money couldn't read it: …" for one Converter;
+     - "None of its Converters could read it. ISO stamp: … Delivery stamp: …" for several.
+   - **Read again when the Converters change.** Pages' shared loads include, in what they were
+     read from, each property's chain and the definitions it uses. Saving a used Converter, or a
+     property's Converters, reads the file again on the next query. A builder's own load is read
+     again when they reload it, as with a changed model.
+   - **The load's properties** list the Converters each went through
+     (`DataSourceLoadProperty.Converters`). The Studio's load card shows "Read with Converters: …".
+   - **Callers:**
+     - `PageDataService` reads `.gears/converters.json` like the data sources (the working copy in
+       Development, else at the applied commit).
+     - `ApiAccess` reads it at the commit into its cached table.
+     - The load endpoint reads the working copy.
+   - **Test:** `ConverterLoadTests`, with one CSV:
+     - `1.234,50 €`, `-12,5` and `n/a`;
+     - "Delivered 31.12.2026 23:59 sharp", an ISO stamp, and "soon".
+
+     The test checks:
+     - read plainly, the values don't convert;
+     - a builder's load with the draft's Converters: the source's ISO stamp tried first, and the
+       problems' messages;
+     - the API's external route after saving them with the model;
+     - after a Converter changes, the same route reads the file again.
+
+     The data source, page data and API access integration tests still pass.
+
+##### Not yet
+
+- **Migrating into the Project Database.** It's the main use, but it comes with the import and
+  automation work. The Project Database properties' Converters are saved and testable from
+  step 3, and run once migration lands.
+- **Converters in the generated app,** as generated C#. That's needed when writes through the
+  app's API (`Ternary.Data.Api`) convert values.
+- **External destinations,** such as sending to an API through its own model.
+- String formats, name splitting and fuzzy matching.
+- The Advanced (script) path.
+
+#### Database Data Sources (planned 2026-11-13)
+
+A **Database Data Source** is an External Data Source that connects live to another database: one
+Gears doesn't own, such as a CRM's SQL Server or a warehouse's Postgres. Unlike a file, it's often
+a long-lived integration that supplements or complements the project's own data.
+
+##### Decided
+
+- **Connect live.** Copying an external database into the Project Database belongs to the
+  automations and data migration work, later.
+- **Read-only is the Builder's choice.** They mark the connection a **Read-Only Data Source** as
+  they add it (glossary), or leave it read-write, because data sometimes needs to move to an
+  external connection.
+  - **Read-only:** no create, update or delete anywhere: in the API, in forms, or in the
+    generated data source (`[ReadOnlyAccess]`).
+  - **Read-write:** writes go to the external database through its models.
+- **Gears never changes the external schema.** `DatabaseSettings.Mode = ExistingDatabase`: no
+  migrations and no drops, whether the connection is read-only or not.
+- **Typed models, built on Ternary.Data.** Gears reads the schema into models, and the
+  generated app gets their classes and a data source. These are the classes that automations and
+  worker services share later.
+  - **Where the code goes:** the app's Models library, which the API and the Worker already
+    reference. Each Database Data Source gets its own record interface and data source in
+    `Data/Generated/`, as each category does, with its own connection string.
+  - **Providers first:** the current ones (SQL Server, PostgreSQL, MySQL, SQLite, then MongoDB
+    and LiteDB). Ternary.Data's libraries are improved as needed.
+  - **Durable** (github.com/jchristn/Durable) is looked at again after them, for a provider EF
+    Core doesn't cover. It's beta, with breaking minor versions, and has no change tracking, which
+    Ternary.Data's providers rely on.
+- **The external schema is the truth.** The models follow the database, not the other way round.
+  - A model's properties are read-only in the Model Builder: their names in the database, types,
+    nullability and keys come from the schema. The property's name in C# and its label can still
+    change; its column name stays.
+  - **Form tab:** each property can be read-write or read-only on forms (always read-only when the
+    connection is read-only).
+  - **Conversions tab:** only on a read-write connection, for values written to it.
+  - **Check again:** reads the live schema, compares it with the models, and shows the
+    differences the way a model save does (added, changed, removed), for the Builder to accept.
+- **Detecting the schema, by provider:**
+
+  | Provider | How | What it gives |
+  |---|---|---|
+  | SQL Server, PostgreSQL, MySQL, SQLite | EF Core's design-time model factory (`IDatabaseModelFactory`, what `dotnet ef dbcontext scaffold` uses), called in code | tables and views, columns, store types, nullability, primary keys, foreign keys, indexes and unique constraints, defaults, comments |
+  | MongoDB | sampling documents per collection, read with the JSON importer's shape inference (`ModelImport.Tree`); the collection's `$jsonSchema` validator when it has one; `listIndexes` | inferred types, nested shapes as relations, indexes |
+  | LiteDB | sampling, as for MongoDB, with its collections and indexes | the same |
+  | none reachable | a script the Builder provides: DBML (built), later SQL `CREATE TABLE` per dialect | what it declares |
+
+  Each provider's options are checked when its step comes. Detection needs only a login that
+  reads the database's catalog.
+
+##### Ternary.Data changes
+
+Ternary.Data's records assume tables it made: `IRecord` has a `Key Id`, a `Version` and a
+`TimeStamp`, and `[Key]` is an empty marker. An existing table has its own key (an `int`
+identity, a `char(10)` code, a composite, or none for most views) and none of Gears' columns.
+
+- **A record base for tables Ternary.Data doesn't own** (name to settle, such as
+  `IExternalRecord`): no `Version` or `TimeStamp`, and the key with the column's real type.
+- **Options on `[Key]`:** the kind (Int, Long, Guid, String, ObjectId), how it's generated
+  (identity, sequence, the database's default, or none), and an order for composite keys. `Key`
+  stays the default for Gears' own databases. Keyless tables and views are read-only models.
+- **Names:** `DbTable` and `DbColumn` carry the schema's own names (and the schema, `dbo`,
+  `public`) so the C# names can be PascalCase.
+- **Read-only enforcement** on the data source for a Read-Only Data Source.
+- Ternary.Data is its own repository, and its Conversion library and Core pointer have your
+  work in progress: changes there are made beside it, not over it.
+
+##### Steps
+
+Each ends with a review before the next.
+
+1. **Ternary.Data groundwork:** the external record base, `[Key]` options, schema-qualified
+   names and read-only enforcement, in Ternary.Data.Core and the four SQL providers, with tests
+   on SQLite and on the providers the test setup can reach.
+
+   **Built 2026-11-13** (Ternary.Data.Core; the providers needed no change):
+   - **`ExternalRecord`:** the base for a table Ternary.Data doesn't own.
+     - Its key is its own columns, typed as stored and marked `[Key]`: `int`, `long`, `Guid`,
+       `string`, or several for a composite key (`[Key(Order = n)]`).
+     - `Id` isn't a column: it gets and sets those values as a `Key`, so every data source call
+       works with it.
+     - No `Version` or `TimeStamp` columns.
+     - With no `[Key]` property (a view) it has no key: it can be queried, but not fetched by
+       key or written.
+   - **`[Key]` options:** `Order`, and `Generated`:
+     - `Default`: EF's conventions (a single whole number is the database's, a single Guid is
+       made by EF);
+     - `Database`: an identity, sequence or default, read back after the insert;
+     - `None`: the application gives it.
+   - **`Key`** also holds a text key (`Key.Of("NZ")`) and a composite (`Key.Of(7, 2)`). Keys
+     holding an existing store's values now compare by value. Before, two such keys were never
+     equal, and an `int` one serialized as -1.
+   - **Writes:** an external record's insert adds it, an update updates it, and an upsert looks
+     it up by its key. A `Key`ed record's "has a key means it exists" doesn't fit keys the
+     application gives.
+   - **Relations:** `ForeignKey` on `DbHasOne`/`DbHasMany`, for foreign keys EF's conventions
+     wouldn't find (`cust` for a customer).
+   - **Schema-qualified names:** `DbTable(Schema = ...)` already did it.
+   - **Read-only:** `[ReadOnlyAccess]` was checked only by the provider. Now the data source's own
+     write calls refuse too, saving changes made to its tracked records throws, and disposing it
+     discards them.
+   - **Found on the way:** one provider kept only the last-registered settings. A Postgres
+     Project Database and a Postgres Database Data Source in one app would have shared one
+     connection. Each record interface now keeps its own settings; a file store uses the first
+     registered. The LiteDB, CSV and Spreadsheet factories still share one (step 7 for LiteDB).
+   - **Tests:**
+     - A shared suite, `ExternalRecordTestsBase`. Each SQL host makes the tables with its own
+       SQL, as an existing database would have them:
+       - an identity key, a text key and a Guid key;
+       - a composite key with an unconventional foreign key;
+       - a view.
+     - It passes on SQLite, SQL Server (LocalDB), PostgreSQL and MySQL (containers).
+     - Also tested: `Key`, the data source's read-only refusals, and two interfaces keeping their
+       own settings.
+     - Every Ternary.Data test project passes.
+     - Full-solution runs failed at random because the test hosts called the drivers'
+       process-wide `ClearAllPools()`. Fixed: each clears only its own pool, as SQLite's
+       `DeleteDatabase` now does (it closed every SQLite connection in the process).
+2. **Adding a connection:**
+   - `DataSourceKind.Database` in `.gears/datasources.json`: the provider, Read-Only, and the
+     name of the Vault secret holding each environment's connection string. Connection strings
+     are never in git.
+   - The External Data Sources page: "Add a database", a Test connection button, and the
+     read-only choice.
+
+   **Built 2026-11-13:**
+   - **In `.gears/datasources.json`:** `Kind: Database` with `database: { provider, readOnly,
+     secret }`. The connection string is only in each environment's Vault, under that secret.
+     - The default secret is named like the source's record interface:
+       `CrmDatabase.ConnectionString`.
+     - Read-only is on by default.
+     - SQL Server, PostgreSQL, MySQL and SQLite for now.
+     - A database's models keep their stored names and relations in the file. A file's models
+       still lose them.
+   - **Checks on save:** the provider is one Gears connects to, and the secret's name is one the
+     Vault takes. The review says "New read-only PostgreSQL database, connected with the Vault
+     secret …". A removal says the database isn't touched and the secret stays.
+   - **Test connection** (`POST …/environments/{kind}/data-sources/test-connection`, Builders):
+     - It tests the string typed, or the environment's value of the secret.
+     - It opens the connection, runs `SELECT 1`, and reports the server version and database.
+     - It gives up after 15 seconds.
+     - A SQLite file is opened read-only, so a missing one fails rather than being made.
+   - **The wizard:** External Database is no longer "coming soon". It has three steps:
+     - Kind and database.
+     - Connection: the connection string, Test connection, and read-only or read and write.
+     - Details: name, description and the Vault secret, with a warning when the secret already
+       exists.
+     - Finishing writes the connection string to the environment's Vault, then adds the data
+       source to the Models draft.
+   - **The list:**
+     - A database shows its provider, a Read-only badge, the secret and whether this environment's
+       Vault has a value.
+     - Test tries the saved connection.
+     - Connection sets this environment's connection string and changes read-only or read and
+       write, in the draft.
+   - **Not yet:**
+     - The Model Builder lists a database but can't add models to it: its tables come in step 3.
+     - The Query Builder leaves databases out until step 5.
+     - Loading a database like a file is refused.
+   - **Tests:**
+     - Core: options round trip, JSON without a connection string, validation, the review's
+       wording, the default secret, and the connection test on SQLite (missing file not made).
+     - Server, end to end (`DatabaseDataSourceTests`): the test typed and from the Vault,
+       Builders only, MongoDB refused, the save, the options file without the connection string,
+       and a bad secret name refused.
+3. **Detecting the schema (SQL providers):**
+   - Pick tables and views from the live database; Gears makes their models: keys, relations
+     from foreign keys, indexes, and Title Case labels (`ModelImport.Label`).
+   - Reviewed in the Model Builder like a file import, then saved with the data source.
+
+   **Built 2026-11-13:**
+   - **`DatabaseSchemaReader`** (Gears Core) reads the schema with EF Core's
+     `IDatabaseModelFactory`. It's built from each provider's own design-time services, so the
+     `Microsoft.EntityFrameworkCore.Design` package (and its Roslyn) isn't needed. Oracle's MySQL
+     provider keeps its services internal, so they're loaded by name.
+   - **What becomes a model:**
+     - A table or view, PascalCase and singular, keeping its table's name and schema. MySQL's
+       "schema" is the database itself, which each environment names its own way, so it's
+       dropped.
+     - A column becomes a property:
+       - its type comes from the provider's own type mapping, as scaffolding does;
+       - SQLite, which takes any declared type, falls back to its affinity rules
+         (`NUMERIC(10, 2)` is a decimal);
+       - it keeps its nullability, length, and precision and scale;
+       - text that's NOT NULL with no default is required;
+       - it keeps the column's name;
+       - its label is in Title Case, and its description is the column's comment.
+     - A column named `id` becomes `{Model}Id`, since every record has an `Id`.
+     - A column of a type models don't hold (binary, spatial) is left out with a warning. If it's
+       in the key, the model has no key.
+   - **New model fields** (kept in `.gears/datasources.json`):
+     - `RecordModel.Schema` and `View`;
+     - `PropertyModel.Key` (its place in the primary key), `Generated` (`Database` or `None`) and
+       `StoreType`;
+     - `RelationModel.ForeignKey`.
+   - **Keys:**
+     - an identity, a sequence or a default is `Database`;
+     - a text key or a composite key is `None`;
+     - other single keys keep EF's convention;
+     - a view or a table without a key has none, and a warning says it's read-only.
+   - **Indexes and relations:**
+     - Single-column indexes and unique constraints are kept.
+     - A single-column foreign key becomes a has-one (single-sided, with `ForeignKey`) to a model
+       read now or before (`existing`). A key to a table not read yet, or a composite key, gives a
+       warning instead.
+   - **Checks on save, for a database's models:**
+     - values only, each column read once;
+     - a table named, not read by two models;
+     - the key numbered from 0;
+     - relations to the same database's models, through a property of the model.
+   - **Endpoints** (Builders, using the connection string typed or the environment's Vault value):
+     `POST …/environments/{kind}/data-sources/schema` lists the tables and views, and
+     `…/schema/models` reads models for those picked. Nothing is saved.
+   - **The Studio:**
+     - A database's row gets **Tables**, which the wizard also opens after adding a database. It
+       lists the live tables and views, and those already read show their model.
+     - Picking some reads them into models in the Models draft and lists the warnings.
+     - The Model Builder says where a database's model and properties read from, and links to
+       Tables while there are none.
+   - **Tests:**
+     - On SQLite (`DatabaseSchemaTests`): the listing, types, keys, composite and text keys,
+       `id`, indexes, foreign keys (also to a model read before), a BLOB left out, a view, and
+       nothing made or changed.
+     - On SQL Server (LocalDB), PostgreSQL and MySQL (`DatabaseSchemaServerTests`, needing
+       `TERNARY_PGSQL`/`TERNARY_MYSQL`): a `crm` schema with an identity key, a Guid, a decimal, a
+       composite key, a foreign key and a view. All passed, PostgreSQL and MySQL in throwaway
+       containers.
+     - End to end, the server test now also lists the tables, reads two into models, and saves
+       them.
+   - **Not yet:**
+     - Properties are still editable in the Model Builder; step 4 makes the schema's parts
+       read-only and adds Check again.
+     - Relations on composite foreign keys.
+     - A has-many on the other side.
+4. **The Model Builder for database models:** read-only schema properties, the Form tab's
+   read-write or read-only setting, the Conversions tab on read-write connections only, and
+   Check again.
+
+   **Built 2026-11-13:**
+   - **Read-only schema parts.** For a database's models, these can't be changed:
+     - the kind and type;
+     - length, precision and scale;
+     - optional or required;
+     - unique and indexed;
+     - relation targets and the other side.
+
+     The default value isn't shown, and the Property and Relation buttons give way to **Check
+     again**. These stay editable: name, label, description, display format and long text's
+     format.
+   - **Each property shows its column**, with the database's type and its place in the key ("made
+     by the database"). A relation says which property holds the key. "Remove property" becomes
+     "Don't read it": the column stays in the database, and Check again adds it back.
+   - **Form tab:** an "On forms" setting, read and write or read-only (`PropertyForm.ReadOnly`).
+     - It's always read-only on a read-only connection.
+     - It's always read-only for a key the database makes.
+     - Gears' generated forms follow it once they're made for databases (steps 5 and 6).
+   - **Conversions tab:** only on a read-write connection. Saving refuses Converters on a
+     read-only one.
+   - **Check again** (`DatabaseSchemaReader.Check`, `POST …/data-sources/schema/check`,
+     Builders):
+     - It reads the live schema and compares the draft's models with it, by table and column
+       names.
+     - The schema's parts follow the database. The Builder's names, labels, descriptions, form
+       settings and Converters are kept.
+     - New columns and new single-column foreign keys are added.
+     - A table, column or foreign key that's gone is kept, marked missing (`Missing`), and is
+       Risky: nothing that uses it changes unseen, and it isn't read or written. The Builder
+       changes the pages and forms that use it, then removes it. If it comes back, Check again
+       clears the mark. If it's still gone, Check again gives a warning, not a change. (User's
+       decision, 2026-11-13.)
+     - A narrower or stricter column is Risky.
+     - The changes show as a save's review does. Accepting puts the updated models in the draft;
+       nothing is saved until the Builder saves in Models.
+   - **Tests:**
+     - Core: Check again on SQLite. It covers a renamed and relabelled property, a form setting
+       kept, a new column, a recreated table (narrower, optional, a column gone), a dropped table,
+       no changes when nothing changed, warnings for what's still missing, and a column coming
+       back. Also Converters refused on a read-only connection.
+     - Server: the check endpoint after the CRM adds a column, Builders only.
+5. **Reading live in Gears:** the Query Builder, pages and the API's external routes read the
+   database with `QueryRunner`, as they read the Project Database, under the schema's names
+   (`QuerySchema`), with the connection's string.
+
+   **Built 2026-11-13:**
+   - **`DatabaseReads`** (Gears Core) reads a Database Data Source live:
+     - with the environment's connection string from its Vault, under the source's secret;
+     - with the data source's settings as the environment has them (Development's saved ones,
+       or those at another environment's applied commit);
+     - every query read-only: builder queries are `SELECT`s, and queries written by hand run in
+       a read-only transaction and can't change data.
+   - **Schema names:** `QuerySchema.ForDatabase` makes a model's query source: its table, its
+     schema, and each property's column, typed as the model has it. It has no `Id`, since its keys
+     are its own columns. `QuerySource.Schema` (Ternary.Data.Query) qualifies the table:
+     `[crm].[customers]`, `"crm"."customers"`.
+   - **Missing:** what Check again marked missing isn't read. A missing table's model says why
+     when it's queried. A missing column isn't in the fields; a page that uses it gets the page
+     check's usual "isn't in" issue.
+   - **The Query Builder** lists databases beside files.
+     - A database is queried live, with no load. It uses its dialect and shows the SQL.
+     - Any member runs builder queries, and those can be saved and shared for pages.
+     - The editor is for Builders and only reads. A query written there isn't saved, since a saved
+       editor query keeps only its text.
+     - `?dataSource=` on `/query/schema`, `/translate` and `/run`, and `dataSource` on `/query/raw`.
+     - The Project Database's schema no longer lists External Data Sources' models.
+   - **Pages:** a data item on a database's model reads it live.
+     - A foreign key's column names the record it points to, read from the same database by the
+       target's key and display property.
+     - Forms and Editable tables still refuse a database: writes come in step 6.
+   - **The API's external routes** answer a database's models live: lists and `POST …/query`. Keys
+     reach them once the API Builder includes them. There's no fetch by key or write yet (step 6).
+   - **Tests:**
+     - Ternary.Data.Query: a schema qualifies the table on SQL Server, PostgreSQL and MySQL.
+     - Core, SQLite: reading by the table's and columns' names, and leaving out what's missing.
+     - Core, servers: a Guid filter on a `crm` table, live, on SQL Server (LocalDB), PostgreSQL
+       and MySQL (throwaway containers).
+     - Server, end to end:
+       - the Query Builder's schema, a run by an Editor, and raw queries (Builders, read-only);
+       - a page's data item with its contacts' account names;
+       - the page data schema's relation;
+       - the API's list and query, with writes refused.
+6. **Generated code and writes:** the models, record interface and data source in the app's
+   Models library. The API serves them, with create, update and delete on read-write connections
+   only. Converters run on writes.
+
+   Split in three, each with a review (user's decision, 2026-11-13):
+   - **6a:** the generated code, and the app's API reading and writing through it.
+   - **6b:** forms and Editable tables on a database's models.
+   - **6c:** Converters on writes, as generated C#.
+
+   Gears owns `ModelLibrary.cs` from 6a (user's decision): it keeps the databases' interfaces off
+   the Project Database, so `gears-db` never migrates or drops another application's database.
+
+   **6a built 2026-11-13:**
+   - **Ternary.Data.Code:**
+     - `HasExternalRecord` (an `ExternalRecord` class with `[DbTable]` and its schema);
+     - `AsKey` (`[DbKey(Order, Generated)]`), `ForeignKey` and `StoreType`;
+     - `HasDataSource(…, readOnly)`, which adds `[ReadOnlyAccess]`.
+   - **Ternary.Data.Core:** `[DbKey]`, `[Key]` under a name of its own. Generated records import
+     DataAnnotations (`[Required]`, `[Display]`), whose `KeyAttribute` made `[Key]` ambiguous.
+     Ternary.Code only qualifies names the spec itself has twice. `ExternalRecord`'s `Id`,
+     `Version` and `TimeStamp` aren't in its JSON: its key columns are.
+   - **Ternary.Data.Api:** an external record's key in routes is its own columns' values, typed
+     as they are: `GET …/crm-contact/10`, `…/crm-region/NZ`, `…/order-line/7,2` (a composite's in
+     key order). Locations and JSON write text and composite keys the same way. A view has no key
+     and answers 400 by key.
+   - **`DatabaseCode`** (Gears Core) generates each Database Data Source into the Models library's
+     `Data/Generated`, apart from the spec's models (`.gears/datasources.json` is their truth,
+     and nothing reads this code back):
+     - an interface, `[DatabaseDataSource("CRM Database")]`;
+     - an `ExternalRecord` per model, with the columns, the store types, the keys and the foreign
+       keys' relations;
+     - a data source and provider for the database's own provider, `[ReadOnlyAccess]` on a
+       read-only connection;
+     - what Check again marked missing is left out: a missing table's model, a missing column, and
+       a relation whose key or target is missing.
+   - **The app:**
+     - `ModelLibrary.cs`, now Gears-owned, leaves the databases out of `Categories`. Its
+       `Databases` lists them, and `DatabaseSettings` makes their settings: `ExistingDatabase`,
+       never deleted, no migrations.
+     - `GearsDatabases.cs` (the API, written by Gears) registers each database with its
+       provider's `Use…DataSource`, when `TernaryData:DataSources:{Name}:ConnectionString` is set.
+     - `GearsDb.cs` skips them too.
+     - A provider the project doesn't use gets its package, in a labelled `ItemGroup` and
+       `Directory.Packages.props`.
+   - **Hosting:** Gears starts the app with each database's connection string from the
+     environment's Vault. One without a value is logged, and the app starts without it.
+   - **The API:**
+     - On a commit with the code, the app answers a database's models: list, query, fetch by key,
+       and on a read-write connection create, update and delete.
+     - Gears refuses writes on a read-only connection.
+     - A commit from before the code is still read live by Gears.
+     - The API Builder has a `Database` kind: left out and read only by default. Writes can be
+       turned on for keys only on a read-write connection.
+   - **Saving** writes the code. A save without changes still runs when `GearsDatabases.cs` isn't
+     what the data sources make.
+   - **Tests:**
+     - Ternary.Data.Code: the generated text, and a CRM library compiled and run on an existing
+       SQLite file: an identity key read back, a composite key, the foreign key, an update, and the
+       read-only data source refusing an insert.
+     - Core (`DatabaseCodeTests`): the classes, keys, columns, relations and what's missing, the
+       registration, and the API Builder's writes only on a read-write connection.
+     - Server, end to end:
+       - the generated files;
+       - the hosted app reading the CRM by its own keys, refusing writes while read-only;
+       - after switching to read-write and the app restarting, a contact created (the
+         database's key comes back), updated, refused with a different key in the body, and
+         deleted;
+       - a text-keyed region created and fetched.
+
+   **6b built 2026-11-13:** forms and Editable tables save a read-write database's records.
+   - **Their `id`:** an external record's JSON has `id`, its key as text (`10`, `NZ`, `7,2`),
+     read only (`ExternalRecord.KeyText`, Ternary.Data.Core). A database model's page rows get the
+     same `Id` column, made from the key columns (it can't be filtered or sorted on). So forms
+     and tables find, fetch and update each row's record in the app as they do the Project
+     Database's.
+   - **The runtime** lists a read-write database's models once the commit has their code, at
+     their interface's route (`api/crm-database/crm-contact`; an acronym stays one word).
+     Relation keys aren't pickers there yet: a foreign key is edited as its value.
+   - **Page checks:** a form or Editable table on a read-only connection's model is refused
+     ("a database on a read-only connection"), as on a file or a saved query. A key the database
+     makes (marked so, or a single whole-number key, as EF's conventions have it) isn't edited by
+     a form input or a table column. A property marked missing isn't in the fields, so an input
+     on it gets the page check's "isn't in" issue.
+   - **The Page Builder** offers a read-write database's data items to forms and tables
+     (`savesTo`), lists its fields for a form's inputs (not a key the database makes), and
+     describes it as "Database, read and written live".
+   - **Tests (server, end to end):** a table page refused while read-only, then refused on the
+     generated key and saved on Email and AccountId; the rows' `Id`s; the runtime's route; a
+     table's save (the records read by their ids, then updated whole).
+
+   **6c built 2026-11-13:** Converters run on values written to a read-write database, as
+   generated C#.
+   - **`DatabaseConversions`** writes `GearsConversions.g.cs` beside the database's code:
+     - a `GearsConverter` per Converter its properties use: the same steps as Gears'
+       `ConverterRunner` (replace, trim, then read as the output with its culture and options;
+       the date pattern's regex is worked out by Gears and written in);
+     - `GearsValueJson<T>`, and a class per property (`CrmContactEmailJson`), which the property
+       names with `[JsonConverter(typeof(…))]`.
+   - **On a write** (the API, forms, tables), a text value is tried with the property's
+     Converters in order; the first that reads it gives the value. One none reads is refused (400,
+     each Converter's problem). A JSON number or yes/no is read as it is.
+   - **On a database, all of a property's Converters apply,** whichever data source each is tied
+     to: they're for values written to it. A read-only connection's properties get none.
+   - **Saving Converters** (Schema › Converters) writes the code again, in the same commit, so the
+     running app restarts on it.
+   - **Tests:**
+     - Core: the generated file compiled with Roslyn gives what `ConverterRunner` gives for
+       numbers in a culture, a date pattern, exact formats, extract and casing, yes/no and a
+       whole number; a property reads text through them, reads a number as it is, and refuses
+       what none reads; only a read-write database's properties get them.
+     - Server, end to end: Converters for the CRM's Email (lower case) and AccountId (`#1`), a
+       contact added with `"  DEE@New.Test "` and `"#1"`, and `"one"` refused naming Hash number.
+7. **MongoDB and LiteDB:** detecting by sampling, then the same steps 4 to 6.
+
+   **Decided 2026-11-14:** one step, with one review. A nested object or an array of objects is
+   an **Embedded Model** (glossary), saved inside the document; an array of values is an Array
+   property. A MongoDB ObjectId is held as text (a String with store type `objectId`), not a new
+   property type.
+
+   **Built 2026-11-14:**
+   - **Ternary.Data:** `ExternalRecord` on MongoDB and LiteDB (see its CLAUDE.md).
+     - The key property is `_id`. `[DbColumn(TypeName = "objectId")]` on a string stores an
+       ObjectId, and a key with it is made on insert. Text and whole-number keys are the
+       application's on MongoDB; LiteDB numbers a whole-number one.
+     - Embedded documents are `[DbOwnsOne]`/`[DbOwnsMany]` classes, with their fields'
+       `[DbColumn]` names.
+     - Updates keep the fields a model doesn't map. On MongoDB, a changed embedded document is
+       written whole, so its own unmapped fields are lost (EF's provider); LiteDB merges them too.
+     - Found on the way: EF's MongoDB provider ignores `ToTable`, so external records use
+       `ToCollection`. The LiteDB factory now gives each record interface its own settings (the
+       step 1 gap).
+     - Tests: a shared `ExternalDocumentTestsBase` (documents written below Ternary.Data, read
+       back, updated keeping unmapped fields), on LiteDB and on MongoDB (a container).
+   - **Adding a connection:** MongoDB and LiteDB are in the wizard. Test connection pings MongoDB
+     (its connection string must name the database) and opens a LiteDB file read-only.
+   - **Detecting the schema** (`DocumentSchemaReader`, behind `DatabaseSchemaReader`'s calls):
+     - A collection is sampled: MongoDB's `$sample` of 1,000 (sorted by `_id`, so reads are
+       stable); LiteDB's first 10,000 documents.
+     - Types come from the BSON values. Whole numbers widen to the largest met (Int, Long), and
+       to Double or Decimal with those. A field of mixed types is left out with a warning, and
+       writes keep it.
+     - Every field is optional unless MongoDB's `$jsonSchema` validator requires it: a sample
+       can't prove a field is always there, and a non-nullable property missing from a document
+       fails its read. The validator also gives lengths, and types for fields not sampled.
+     - Nested objects make Embedded Models (`{Model}{Field}`, `ShopOrderShipTo`; a list's is
+       singular, `ShopOrderLine`), to a depth of 4. Single-field indexes, nested ones too.
+     - A view (MongoDB) or a collection whose `_id` isn't one value is read-only.
+   - **The model document:** `RecordModel.Embedded`, `RelationKind.EmbedsOne`/`EmbedsMany`,
+     `RelationModel.StoredName` (the field). Checks: an embedded model is a document
+     database's and something embeds it; an embedding relation targets an embedded model; a
+     database's model can have Array properties only on a document database.
+   - **Check again:** the collection is sampled again and merged as tables are ("field" for
+     "column"), embedded models too; a new embedded field adds its models after the others. A
+     field the sample misses is looked for in the whole collection (`$exists`; LiteDB reads it
+     all) before it's called missing.
+   - **Reads:** the Query Builder and pages list collections, not embedded models. An ObjectId is
+     queried as a key; arrays aren't fields to filter or sort on. LiteDB files are opened shared
+     (and read-only for reads), so the application using the file isn't locked out.
+   - **Generated code:** an embedded model is a plain class; the record has `[DbOwnsOne]`/
+     `[DbOwnsMany]` with the field's `[DbColumn]`; an array is a plain `List<T>`; only an
+     ObjectId's store type is written. The API registers `UseMongoDbDataSource` or
+     `UseLiteDbDataSource`. Forms, Editable tables and Converters go through the same code as
+     on SQL databases (6b, 6c), on the collection's own fields; the tests cover the app's API,
+     not a form's or a Converter's write on a document.
+   - **The Studio:** the wizard's MongoDB and LiteDB; the Tables picker says collections and
+     fields; the Model Builder shows embedded models ("Embedded"), "Embeds one" and "Embeds a
+     list of", and accepts the models Check again adds.
+   - **Tests:**
+     - Core, on LiteDB and on MongoDB (`TERNARY_MONGODB`, skipped without it): sampling into
+       models (types, widening, mixed fields, embedded models, arrays, keys, indexes), the
+       generated code and the checks; Check again finding new fields, a new embedded part, and a
+       field gone from every document.
+     - Server, end to end on LiteDB and MongoDB: connection test, collections, models with
+       embedded ones, the save and its code, the Query Builder and page rows by ObjectId, the
+       app's API fetching, updating (keeping an unmapped field), adding and deleting documents,
+       and Check again.
+
+##### Open
+
+- The external record base's name, and whether a Database Data Source's models live in their own
+  category.
+- Whether a read-write connection's writes go through the Project Database's audit (who changed
+  what), since the external table has no `Version`.
+- Relation key pickers (and a has-one's choices) on a database's forms and tables: a foreign key
+  is edited as its value for now.
+- A running app keeps the connection string it started with: a new Vault value reaches it when it
+  restarts.
+- Saving a query written by hand on a database: it would need to keep its data source.
+- Document databases (step 7):
+  - An embedded model's fields aren't queryable or shown in pages and forms (only the
+    collection's own fields are); they're read and written with the record.
+  - Converters apply to the collection's own fields, not an embedded model's.
+  - On MongoDB, a changed embedded document is written whole, losing fields its model doesn't
+    have. Ternary.Data could write changed fields by path instead.
+  - A composite `_id` (a document) makes the model read-only.
+
 ### Phase 7: Importers and connectors
 
 All three live in Ternary.Data (D12, D13). The Studio and CLI call them.
@@ -4090,8 +5203,9 @@ All three live in Ternary.Data (D12, D13). The Studio and CLI call them.
     keys, indexes) and turn it into a spec with `Db*` attributes.
   - The project can **import** the schema (optionally with data) into its own database, or
     **connect** live as an `ExternalConnection` (D11b).
-  - A live connection uses `Mode = ExistingDatabase` and is always read-only:
-    `[ReadOnlyAccess]` on the generated data source, no migrations, no drops.
+  - A live connection uses `Mode = ExistingDatabase`: no migrations, no drops. It's read-only
+    (`[ReadOnlyAccess]` on the generated data source) when the Builder marks it so. See
+    [Database Data Sources](#database-data-sources-planned-2026-11-13).
   - Its models are a separate category, and views can show it like any other.
 - **API connector framework** (new `Ternary.Data.Http`, name TBD):
   - An `ApiDataSource<TRecord>` base that maps the CRUD subset onto REST calls.

@@ -10,7 +10,7 @@
 // Source select above "New model" picks whose models are listed: the Project Database's, or an
 // external data source's (a CSV file has one model, a workbook a model per sheet; values only: no
 // relations or datasets).
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createReusableTemplate, useLocalStorage } from '@vueuse/core'
 import type { PanelListItem, TabItem } from '@ternarytech-io/gears-ui'
@@ -22,16 +22,20 @@ import {
   type ProjectModel, type PropertyModel, type PropertyType, type RecordModel, type RelationModel, type TextFormat
 } from '../api'
 import { checkValue, typeLabel } from '../values'
-import { identifierProblem, toIdentifier, toKebabCase } from '../casing'
+import { identifierProblem, toIdentifier } from '../casing'
 import {
   applyKind, arrayTypes, dateTypes, defaultTextLength, fileAccepts, kindItems, kindOf, numberTypes, textFormats,
   type PropertyKind, type ValueKind
 } from '../propertyKinds'
-import { draftModel, kindLabels, projectDatabase, sourceColumns, sourceInterface } from '../dataSources'
+import { session } from '../session'
+import { apiAddress, apiBase, interfaceSegment } from '../apiAddress'
+import { addToProjectDatabase, copyDiffers, draftModel, isDocumentProvider, projectCopyOf, projectDatabase, shapesList, updateCopy, relationKindLabel, sourceColumns, sourceIcon, sourceInterface, sourceLabel } from '../dataSources'
 import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type Draft } from '../modelDraft'
 import BuildLog from './BuildLog.vue'
 import DatasetEditor from './DatasetEditor.vue'
 import PropertyFormTab from './PropertyFormTab.vue'
+import PropertyConversionsTab from './PropertyConversionsTab.vue'
+import SchemaCheckModal from './SchemaCheckModal.vue'
 import ModelImportDialog from './ModelImportDialog.vue'
 
 const props = withDefaults(defineProps<{ projectId: string; mode?: 'models' | 'datasets' }>(), { mode: 'models' })
@@ -68,8 +72,14 @@ const inspectorMode = useLocalStorage<'docked' | 'slideover'>('gears.model-inspe
 const dirty = computed(() => JSON.stringify(doc.value) !== saved.value)
 const canEdit = computed(() => model.value?.canEdit === true && !(runId.value && !runDone.value))
 const record = computed<RecordModel | undefined>(() => sel.value.m === null ? undefined : doc.value.models[sel.value.m])
-/** Where the API serves the models: api/{project}/{model}, from the base interface (IOnlineShop → online-shop). */
-const apiRoute = computed(() => doc.value.interface ? `api/${toKebabCase(doc.value.interface.slice(1))}` : 'api')
+/**
+ * Where the selected environment's API serves the selected model (or, with none, the data source's
+ * models) to an Api Key: /{environment}/api/{interface}/{model} (apiAddress.ts).
+ */
+const apiInterface = computed(() => (selectedSource.value ? sourceInterface(selectedSource.value.name) : doc.value.interface))
+const apiExample = computed(() => !apiInterface.value || isShapes.value ? null
+  : record.value ? apiAddress(session.environment, apiInterface.value, record.value.name)
+  : `${apiBase(session.environment)}/${interfaceSegment(apiInterface.value)}/{model}`)
 const property = computed<PropertyModel | undefined>(() => sel.value.member?.kind === 'property' ? record.value?.properties[sel.value.member.index] : undefined)
 const relation = computed<RelationModel | undefined>(() => sel.value.member?.kind === 'relation' ? record.value?.relations[sel.value.member.index] : undefined)
 /** The selected property or relation's line. */
@@ -79,34 +89,92 @@ const selectedRow = computed<Row | null>(() => {
 })
 const allModels = computed(() => doc.value.models.map(m => m.name).filter(Boolean))
 /** The Project Database's models: what relations can link to. */
-const projectModels = computed(() => doc.value.models.filter(m => !m.source).map(m => m.name).filter(Boolean))
+const projectModels = computed(() => doc.value.models.filter(m => !m.source && !m.shape).map(m => m.name).filter(Boolean))
 
 // ---- Data sources: whose models are listed ----
 const externalSources = computed(() => doc.value.dataSources ?? [])
 /** The selected data source's name; empty for the Project Database. */
 const source = computed<string>({
-  get: () => typeof route.query.source === 'string' && externalSources.value.some(s => s.name === route.query.source) ? route.query.source : '',
+  get: () => typeof route.query.source === 'string' && (route.query.source === shapesList || externalSources.value.some(s => s.name === route.query.source)) ? route.query.source : '',
   set: name => { router.replace({ query: { ...route.query, source: name || undefined, model: undefined } }) }
 })
 const selectedSource = computed(() => externalSources.value.find(s => s.name === source.value))
+/** Whether the list is the shapes: structures only, such as a pipeline's target, with no table. */
+const isShapes = computed(() => source.value === shapesList)
+/** The selected data source model's Project Database copy (Add to the Project Database), if it has one. */
+const copyOfRecord = computed(() => record.value?.source ? projectCopyOf(doc.value, record.value) : undefined)
+function addCopy() {
+  if (record.value) addToProjectDatabase(doc.value, record.value)
+}
+/** Shows the copy, among the Project Database's models. */
+async function openCopy() {
+  const name = copyOfRecord.value?.name
+  if (!name) return
+  pickSource(projectDatabase)
+  await nextTick()
+  select(doc.value.models.findIndex(m => m.name === name))
+}
+// A copy that's never been saved follows its data source model (whose types are often still being set).
+watch(() => JSON.stringify(doc.value.models.filter(m => m.source && m.projectModel).map(m => [m.name, m.properties])), () => {
+  for (const model of doc.value.models.filter(m => m.source && m.projectModel)) {
+    const copy = projectCopyOf(doc.value, model)
+    if (copy && !copy.originalName && copyDiffers(model, copy)) updateCopy(model, copy)
+  }
+})
+/** Whether a model is listed under the selected data source (the shapes under Shapes, and only there). */
+const listed = (m: RecordModel) => isShapes.value ? !!m.shape : !m.shape && (m.source ?? '') === source.value
+/**
+ * A database's models follow its schema (Database Data Sources): their columns' types, lengths,
+ * nullability, keys and indexes can't be changed here, only read again (Check again). Names,
+ * labels, descriptions and form settings are the Builder's.
+ */
+const schemaLocked = computed(() => selectedSource.value?.kind === 'Database')
+/** Whether the schema's parts of the selected model can be changed. */
+const schemaEdit = computed(() => canEdit.value && !schemaLocked.value)
+const checkOpen = ref(false)
+/**
+ * Check again's result: the source's models, in their order in the document, replaced, and any it
+ * adds after them (a document database's new embedded models).
+ */
+function acceptCheck(updated: RecordModel[]) {
+  const at = doc.value.models.map((m, i) => ({ m, i })).filter(({ m }) => m.source === source.value)
+  at.forEach(({ i }, k) => { if (updated[k]) doc.value.models[i] = updated[k] })
+  for (const extra of updated.slice(at.length)) doc.value.models.push({ ...extra, source: source.value })
+  select(sel.value.m)
+}
+/** Whether the selected source keeps documents (MongoDB, LiteDB): collections, whose documents embed models. */
+const documentSource = computed(() => isDocumentProvider(selectedSource.value?.database?.provider))
+/** Whether a relation is an embedded model's, saved inside the record's documents. */
+const embeds = (r: RelationModel) => r.kind === 'EmbedsOne' || r.kind === 'EmbedsMany'
+/** What a database's property reads: its column, the database's type, its place in the key. */
+function columnOf(p: PropertyModel) {
+  const key = p.key == null ? '' : ` · key${(record.value?.properties.filter(x => x.key != null).length ?? 0) > 1 ? ` ${p.key + 1}` : ''}${p.generated === 'Database' ? ', made by the database' : ''}`
+  return `${p.storedName ?? p.name}${p.storeType ? ` (${p.storeType})` : ''}${key}`
+}
 function pickSource(value: unknown) {
   source.value = value === projectDatabase ? '' : String(value ?? '')
 }
 const sourceItems = computed(() => [
   { value: projectDatabase, label: 'Project Database', description: model.value?.provider, icon: 'database' },
-  ...externalSources.value.map(s => ({ value: s.name, label: s.name, description: kindLabels[s.kind], icon: 'file-spreadsheet' }))
+  ...externalSources.value.map(s => ({ value: s.name, label: s.name, description: sourceLabel(s), icon: sourceIcon(s) })),
+  { value: shapesList, label: 'Shapes', description: 'Structures only: no table', icon: 'shape' }
 ])
 /** The models in the selected data source, with their positions in the document. */
-const sourceModels = computed(() => doc.value.models.map((m, index) => ({ m, index })).filter(({ m }) => (m.source ?? '') === source.value))
+const sourceModels = computed(() => doc.value.models.map((m, index) => ({ m, index })).filter(({ m }) => listed(m)))
 /** A workbook's sheets no model reads yet: "New model" drafts the first. */
 const freeSheets = computed(() => selectedSource.value?.kind === 'Xlsx'
   ? (selectedSource.value.sheets ?? []).filter(s => !sourceModels.value.some(({ m }) => m.sheet === s.name))
   : [])
 /** A CSV file holds one record type, so it has one model; a workbook has one per sheet. */
-const canAddModel = computed(() => canEdit.value && !(selectedSource.value && (selectedSource.value.kind === 'Xlsx'
-  ? !freeSheets.value.length
-  : sourceModels.value.length)))
+const canAddModel = computed(() => canEdit.value && !(selectedSource.value && (selectedSource.value.kind === 'Database'
+  ? true
+  : selectedSource.value.kind === 'Xlsx'
+    ? !freeSheets.value.length
+    : sourceModels.value.length)))
 const addModelTitle = computed(() => !selectedSource.value || canAddModel.value ? undefined
+  : selectedSource.value.kind === 'Database' ? (documentSource.value
+    ? 'A document database\'s models are its collections, and the parts their documents embed, read from the database itself.'
+    : 'A database\'s models are its tables and views, read from the database itself.')
   : selectedSource.value.kind === 'Xlsx' ? 'Every sheet of the workbook has a model.' : 'A CSV file has one model.')
 watch(source, () => {
   modelSearch.value = ''
@@ -156,7 +224,7 @@ async function load() {
     // Drafts from before datasets (or their values) or data sources have none.
     normalize(doc.value)
     if (sel.value.m !== null && sel.value.m >= doc.value.models.length) select(null)
-    if (sel.value.m !== null && (doc.value.models[sel.value.m].source ?? '') !== source.value) select(null)
+    if (sel.value.m !== null && !listed(doc.value.models[sel.value.m])) select(null)
     const linked = doc.value.models.findIndex(m => m.name === route.query.model)
     if (linked >= 0) select(linked)
     if (sel.value.m === null && sourceModels.value.length) select(sourceModels.value[0].index)
@@ -183,7 +251,8 @@ function isSelected(row: Row) {
 const visibleModels = computed(() => sourceModels.value
   .filter(({ m }) => m.name.toLowerCase().includes(modelSearch.value.trim().toLowerCase())))
 const modelItems = computed<PanelListItem<number>[]>(() => visibleModels.value.map(({ m, index }) => ({
-  value: index, label: m.name || 'Unnamed model', icon: 'table', trailing: String(m.properties.length + m.relations.length),
+  value: index, label: m.name || 'Unnamed model', icon: m.shape ? 'shape' : m.embedded ? 'box-model-2' : 'table', trailing: String(m.properties.length + m.relations.length),
+  description: m.embedded ? 'Embedded' : undefined,
   invalid: hasIssueUnder(`models[${index}]`)
 })))
 
@@ -244,6 +313,11 @@ function addModel() {
     select(doc.value.models.length - 1)
     return
   }
+  if (isShapes.value) {
+    doc.value.models.push({ name: uniqueName('NewShape', allModels.value), originalName: null, description: null, storedName: null, shape: true, properties: [], relations: [] })
+    select(doc.value.models.length - 1)
+    return
+  }
   doc.value.models.push({ name: uniqueName('NewModel', allModels.value), originalName: null, description: null, storedName: null,
     ...(source.value ? { source: source.value } : {}), properties: [], relations: [] })
   select(doc.value.models.length - 1)
@@ -252,6 +326,13 @@ function addModel() {
 const importOpen = ref(false)
 function addImported(models: RecordModel[], datasets: DatasetModel[]) {
   const first = doc.value.models.length
+  if (isShapes.value) {
+    // A shape from a sample file: its values, without relations (a shape isn't stored).
+    for (const m of models) doc.value.models.push({ ...m, name: uniqueName(m.name, allModels.value), shape: true, relations: [],
+      properties: m.properties.map(p => ({ ...p, indexed: false, unique: false, key: null })) })
+    select(first)
+    return
+  }
   // The dialog refuses names the project has, so these keep theirs (and the relations to them stay right).
   for (const d of datasets) doc.value.datasets.push(d)
   for (const m of models) doc.value.models.push({ ...m, name: uniqueName(m.name, allModels.value) })
@@ -398,6 +479,9 @@ function columnLabel(p: PropertyModel) {
 }
 function nameHelp(kind: 'model' | 'member', storedName: string | null, p?: PropertyModel) {
   if (p?.column !== undefined && p.column !== null) return `Reads ${columnLabel(p)}, by position: renaming it keeps the column.`
+  if (selectedSource.value?.kind === 'Database' && storedName)
+    return kind === 'model' ? `Reads ${record.value?.schema ? `${record.value.schema}.` : ''}${storedName}: renaming it keeps the ${record.value?.view ? 'view' : 'table'}.`
+      : `Reads the column ${storedName}${p?.storeType ? ` (${p.storeType})` : ''}: renaming it keeps the column.`
   return storedName ? `Stored as ${storedName} (kept from a rename).`
     : kind === 'model' ? 'Type it any way: "order line" becomes OrderLine.' : 'Filled in from the label: "first name" becomes FirstName. Change it to choose another.'
 }
@@ -624,6 +708,7 @@ function go(path: string) {
   if (!match) return
   const member: Member | null = match[2] ? { kind: match[2] === 'properties' ? 'property' : 'relation', index: Number(match[3]) } : null
   select(Number(match[1]), member)
+  if (member?.kind === 'property' && /\.conversions(\[|$)/.test(path)) inspectorTab.value = 'conversions'
 }
 
 // ---- Saving ----
@@ -699,19 +784,28 @@ function restoreStale() {
   restored.value = staleDraft.value.at
   staleDraft.value = null
 }
-// The Form tab is a property's (a relation is edited by its key's select).
+// The Form and Conversions tabs are a property's (a relation is edited by its key's select, and isn't converted).
+// Conversions turn values written to a source, so a read-only database has none.
 const inspectorTabs = computed<TabItem[]>(() => [
-  { label: 'Properties', value: 'properties' }, ...(property.value ? [{ label: 'Form', value: 'form' }] : []), { label: 'Conversions', value: 'conversions' }
+  { label: 'Properties', value: 'properties' },
+  ...(property.value ? [{ label: 'Form', value: 'form' }] : []),
+  ...(property.value && !(schemaLocked.value && selectedSource.value?.database?.readOnly) ? [{ label: 'Conversions', value: 'conversions' }] : [])
 ])
-watch(property, p => { if (!p && inspectorTab.value === 'form') inspectorTab.value = 'properties' })
+watch(inspectorTabs, tabs => { if (!tabs.some(t => t.value === inspectorTab.value)) inspectorTab.value = 'properties' })
+watch(property, p => { if (!p && inspectorTab.value !== 'properties') inspectorTab.value = 'properties' })
 
 // The inspector is the same whether it's docked or slides over the page.
 const [DefineInspector, Inspector] = createReusableTemplate()
 // A kind's main choice, on the line and in the inspector.
 const [DefineChoice, Choice] = createReusableTemplate<{ row: Row; size: 'sm' | 'md' }>()
 // The kinds a line can have: relations only where the database stores them; Dataset once there's one.
-const kinds = computed(() => (model.value?.references && !record.value?.source ? kindItems
-  : kindItems.filter(k => k.group === 'Values' && k.value !== 'Dataset' && !(record.value?.source && k.value === 'File')))
+// A database's lines follow its schema (the select is locked), so its relations and embedded models show as they are.
+const kinds = computed(() => (record.value?.shape
+  // A shape holds values: no relations, datasets or files (it isn't stored).
+  ? kindItems.filter(k => k.group === 'Values' && k.value !== 'Dataset' && k.value !== 'File' && k.value !== 'Files')
+  : model.value?.references && !record.value?.source ? kindItems.filter(k => k.group !== 'Embedded')
+  : kindItems.filter(k => (k.group === 'Values' || (schemaLocked.value && k.value !== 'Dataset' && (k.group === 'Relations' || documentSource.value)))
+    && k.value !== 'Dataset' && !(record.value?.source && (k.value === 'File' || k.value === 'Files'))))
   .map(k => k.value === 'Dataset' && !datasetNames.value.length ? { ...k, disabled: true, description: 'Make one under Datasets first' } : k))
 const inspecting = computed(() => !!sel.value.member && !!(property.value || relation.value))
 const slideoverOpen = computed({
@@ -742,19 +836,37 @@ const slideoverOpen = computed({
         </div>
         <TButton block size="sm" :disabled="!canAddModel" :color="sourceModels.length ? 'neutral' : 'primary'" icon="plus" label="New model"
           :title="addModelTitle" @click="addModel" />
-        <TButton v-if="!source" block size="sm" color="neutral" variant="outline" icon="file-import" label="New from file…" :disabled="!canEdit"
-          title="Models made from a CSV, XLSX, JSON, YAML or DBML file" @click="importOpen = true" />
+        <TButton v-if="!source || isShapes" block size="sm" color="neutral" variant="outline" icon="file-import" label="New from file…" :disabled="!canEdit"
+          :title="isShapes ? 'Shapes made from a sample CSV, XLSX, JSON or YAML file' : 'Models made from a CSV, XLSX, JSON, YAML or DBML file'" @click="importOpen = true" />
         <TInput v-if="sourceModels.length > 1" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
       </div>
     </template>
     <template v-if="mode === 'models'" #panel>
-      <p v-if="!sourceModels.length && selectedSource" class="p-3 small text-secondary mb-0">
+      <p v-if="!sourceModels.length && selectedSource?.kind === 'Database'" class="p-3 small text-secondary mb-0">
+        No models yet. Pick its tables and views in
+        <RouterLink :to="{ path: `/projects/${projectId}/sources`, query: { tables: selectedSource.name } }">External Data Sources</RouterLink>.
+      </p>
+      <p v-else-if="!sourceModels.length && selectedSource" class="p-3 small text-secondary mb-0">
         No model yet. {{ selectedSource.kind === 'Xlsx' ? 'Add a model for a sheet of the workbook.' : 'Add the one model this file holds.' }}
+      </p>
+      <p v-else-if="!sourceModels.length && isShapes" class="p-3 small text-secondary mb-0">
+        No shapes yet. A shape describes a structure without storing it, such as the records a pipeline sends to another system or writes to a file.
       </p>
       <p v-else-if="!sourceModels.length" class="p-3 small text-secondary mb-0">No models yet. A model is one kind of record, such as Product or Ticket.</p>
       <p v-else-if="!modelItems.length" class="p-3 small text-secondary mb-0">No models match.</p>
       <TPanelList v-else :model-value="sel.m ?? undefined" :items="modelItems" @update:model-value="m => m !== undefined && select(m)" />
-      <p v-if="selectedSource" class="px-3 pb-3 small text-secondary mb-0">
+      <p v-if="selectedSource?.kind === 'Database'" class="px-3 pb-3 small text-secondary mb-0">
+        <template v-if="documentSource">
+          Its models implement <code>{{ sourceInterface(selectedSource.name) }}</code> and read its collections live,
+          {{ selectedSource.database?.readOnly ? 'read-only' : 'read and written' }}; embedded models are saved inside their documents.
+          Each keeps its collection's and fields' names, so models and properties can be renamed freely.
+        </template>
+        <template v-else>
+          Its models implement <code>{{ sourceInterface(selectedSource.name) }}</code> and read its tables and views live,
+          {{ selectedSource.database?.readOnly ? 'read-only' : 'read and written' }}. Each keeps its table's and columns' names, so models and properties can be renamed freely.
+        </template>
+      </p>
+      <p v-else-if="selectedSource" class="px-3 pb-3 small text-secondary mb-0">
         <template v-if="selectedSource.kind === 'Xlsx'">
           Its models implement <code>{{ sourceInterface(selectedSource.name) }}</code> and each read a sheet of {{ selectedSource.fileName ?? 'its workbook' }}, read-only.
         </template>
@@ -763,8 +875,15 @@ const slideoverOpen = computed({
         </template>
         Each property reads its column by position, so properties can be renamed freely.
       </p>
+      <p v-else-if="isShapes" class="px-3 pb-3 small text-secondary mb-0">
+        A shape gets a class with its properties and their rules, and no table, migrations, pages or API routes. Pipelines map to it and validate against it.
+      </p>
       <p v-else-if="doc.interface" class="px-3 pb-3 small text-secondary mb-0">
-        Every model implements <code>{{ doc.interface }}</code>; the API serves them at <code>{{ apiRoute }}/{model}</code>.
+        Every model implements <code>{{ doc.interface }}</code>.
+      </p>
+      <p v-if="apiExample" class="px-3 pb-3 small text-secondary mb-0">
+        With an Api Key, the API serves {{ record ? record.name : 'them' }} at <code class="text-break">{{ apiExample }}</code>
+        <TCopyButton v-if="record" :text="apiExample" size="xs" variant="ghost" icon-only label="Copy the address" class="ms-1" />
       </p>
     </template>
 
@@ -804,22 +923,22 @@ const slideoverOpen = computed({
     <DefineChoice v-slot="{ row, size }">
       <template v-if="record">
         <TSelect v-if="row.kind === 'relation' && datasetOf(record.relations[row.index])" :model-value="record.relations[row.index].target" :items="datasetNames"
-          :size="size" :disabled="!canEdit" aria-label="Dataset"
+          :size="size" :disabled="!schemaEdit" aria-label="Dataset"
           @update:model-value="v => { const d = doc.datasets.find(x => x.name === v); if (d) setDataset(record!.relations[row.index], d) }" />
-        <TSelect v-else-if="row.kind === 'relation'" :model-value="record.relations[row.index].target" :items="projectModels" :size="size" :disabled="!canEdit" aria-label="Target model"
+        <TSelect v-else-if="row.kind === 'relation'" :model-value="record.relations[row.index].target" :items="projectModels" :size="size" :disabled="!schemaEdit" aria-label="Target model"
           :invalid="!!issue(`${modelPath}.relations[${row.index}].target`)" @update:model-value="setTarget(record!, record!.relations[row.index], String($event))" />
         <TInput v-else-if="kindOf(record.properties[row.index]) === 'Text'" type="number" min="1" :size="size" :model-value="record.properties[row.index].maxLength" placeholder="No limit"
-          :disabled="!canEdit" :invalid="!!issue(`${modelPath}.properties[${row.index}].maxLength`)" aria-label="Max length" class="option-length"
+          :disabled="!schemaEdit" :invalid="!!issue(`${modelPath}.properties[${row.index}].maxLength`)" aria-label="Max length" class="option-length"
           @update:model-value="v => record!.properties[row.index].maxLength = v == null ? null : Number(v)">
           <template #trailing><span class="small text-secondary">chars</span></template>
         </TInput>
         <TSelect v-else-if="kindOf(record.properties[row.index]) === 'Number'" :model-value="record.properties[row.index].type" :items="numberTypes" :size="size"
-          :disabled="!canEdit" aria-label="Number type" @update:model-value="setNumberType(record!.properties[row.index], $event as PropertyType)" />
+          :disabled="!schemaEdit" aria-label="Number type" @update:model-value="setNumberType(record!.properties[row.index], $event as PropertyType)" />
         <TSelect v-else-if="kindOf(record.properties[row.index]) === 'Date'" :model-value="record.properties[row.index].type" :items="dateTypes" :size="size"
-          :disabled="!canEdit" aria-label="Date type" @update:model-value="record!.properties[row.index].type = $event as PropertyType" />
+          :disabled="!schemaEdit" aria-label="Date type" @update:model-value="record!.properties[row.index].type = $event as PropertyType" />
         <TSelect v-else-if="kindOf(record.properties[row.index]) === 'Array'" :model-value="record.properties[row.index].type" :items="arrayTypes" :size="size"
-          :disabled="!canEdit" aria-label="Item type" @update:model-value="setNumberType(record!.properties[row.index], $event as PropertyType)" />
-        <TSelect v-else-if="kindOf(record.properties[row.index]) === 'File'" :model-value="acceptOf(record.properties[row.index])" :items="fileAccepts" :size="size"
+          :disabled="!schemaEdit" aria-label="Item type" @update:model-value="setNumberType(record!.properties[row.index], $event as PropertyType)" />
+        <TSelect v-else-if="record.properties[row.index].file" :model-value="acceptOf(record.properties[row.index])" :items="fileAccepts" :size="size"
           :disabled="!canEdit" aria-label="Accepted files" @update:model-value="setAccept(record!.properties[row.index], String($event ?? ''))" />
         <TSelect v-else-if="kindOf(record.properties[row.index]) === 'LongText'" :model-value="record.properties[row.index].textFormat" :items="textFormats" :size="size"
           :disabled="!canEdit" aria-label="Format" @update:model-value="record!.properties[row.index].textFormat = $event as TextFormat" />
@@ -835,7 +954,7 @@ const slideoverOpen = computed({
         <template v-if="selectedRow">
           <TFormField label="Kind">
             <TAdvancedSelect :model-value="rowKind(selectedRow)" :items="kinds"
-              :disabled="!canEdit" aria-label="Kind" @update:model-value="kind => kind && setRowKind(selectedRow!, kind as PropertyKind)" />
+              :disabled="!schemaEdit" aria-label="Kind" @update:model-value="kind => kind && setRowKind(selectedRow!, kind as PropertyKind)" />
           </TFormField>
           <TFormField v-if="choiceLabel(selectedRow)" :label="choiceLabel(selectedRow)"
             :description="property?.textFormat === 'Json' && jsonColumn ? `Stored in a ${jsonColumn} column.` : undefined">
@@ -843,16 +962,21 @@ const slideoverOpen = computed({
           </TFormField>
         </template>
         <template v-if="property">
+          <TAlert v-if="property.missing" color="warning" icon="alert-triangle" class="mb-0" title="The column isn't in the database any more"
+            description="It's kept, marked missing, and isn't read or written. Change the pages and forms that use it, then choose Don't read it, or Check again once it's back." />
+          <TFormField v-if="schemaLocked" label="Column" description="From the database, as Check again last read it. It changes there, not here.">
+            <div class="font-monospace small">{{ columnOf(property) }}</div>
+          </TFormField>
           <div v-if="hasAdvanced(property) && property.type === 'Decimal'" class="row g-2">
             <div class="col-6">
               <TFormField label="Precision" :error="issue(`${memberPath}.precision`)" description="Total digits">
-                <TInput type="number" min="1" max="38" :model-value="property.precision" placeholder="Default" :disabled="!canEdit"
+                <TInput type="number" min="1" max="38" :model-value="property.precision" placeholder="Default" :disabled="!schemaEdit"
                   @update:model-value="v => property!.precision = v == null ? null : Number(v)" />
               </TFormField>
             </div>
             <div class="col-6">
               <TFormField label="Scale" :error="issue(`${memberPath}.scale`)" description="Digits after the point">
-                <TInput type="number" min="0" :model-value="property.scale" placeholder="0" :disabled="!canEdit"
+                <TInput type="number" min="0" :model-value="property.scale" placeholder="0" :disabled="!schemaEdit"
                   @update:model-value="v => property!.scale = v == null ? null : Number(v)" />
               </TFormField>
             </div>
@@ -866,7 +990,7 @@ const slideoverOpen = computed({
             <TInput v-model="property.name" :disabled="!canEdit" class="font-monospace" @blur="renameProperty(property!, property!.name)" />
           </TFormField>
           <TFormField v-if="!property.array" label="Value">
-            <TSelect :model-value="presence(property)" :items="presenceItems" :disabled="!canEdit" @update:model-value="setPresence(property!, String($event))" />
+            <TSelect :model-value="presence(property)" :items="presenceItems" :disabled="!schemaEdit" @update:model-value="setPresence(property!, String($event))" />
           </TFormField>
           <template v-if="property.file">
             <TFormField v-if="acceptOf(property) === 'custom'" label="Extensions" description="Separated by commas, such as .pdf, .docx."
@@ -881,7 +1005,7 @@ const slideoverOpen = computed({
               </TInput>
             </TFormField>
           </template>
-          <TFormField v-if="!property.array && !property.file" label="Default value"
+          <TFormField v-if="!property.array && !property.file && !schemaLocked" label="Default value"
             :error="issue(`${memberPath}.default`) ?? (property.default && !checkValue(property, property.default, true).ok ? checkValue(property, property.default, true).message : undefined)"
             :description="property.default ? checkValue(property, property.default, true).message : 'Stored by the database when a new record has no value.'">
             <TInput :model-value="property.default ?? ''" :disabled="!canEdit" placeholder="None" @update:model-value="v => property!.default = text(String(v ?? ''))" />
@@ -893,18 +1017,26 @@ const slideoverOpen = computed({
             <TSelect :model-value="property.format ?? 'default'" :items="formatItems" :disabled="!canEdit"
               @update:model-value="property!.format = $event === 'default' ? null : String($event)" />
           </TFormField>
-          <div v-if="!property.array && !property.file" class="d-flex gap-4">
-            <TCheckbox v-model="property.unique" label="Unique" :disabled="!canEdit" class="mb-0" />
-            <TCheckbox v-model="property.indexed" label="Indexed" :disabled="!canEdit || property.unique" class="mb-0" />
+          <div v-if="!property.array && !property.file && !record?.shape" class="d-flex gap-4">
+            <TCheckbox v-model="property.unique" label="Unique" :disabled="!schemaEdit" class="mb-0" />
+            <TCheckbox v-model="property.indexed" label="Indexed" :disabled="!schemaEdit || property.unique" class="mb-0" />
           </div>
           <TAlert v-if="issue(`${memberPath}.array`) || issue(`${memberPath}.textFormat`) || issue(`${memberPath}.maxLength`) || issue(`${memberPath}.file`)" color="error" class="mb-0"
             :title="issue(`${memberPath}.array`) ?? issue(`${memberPath}.textFormat`) ?? issue(`${memberPath}.maxLength`) ?? issue(`${memberPath}.file`)" />
         </template>
         <template v-else-if="relation">
+          <TAlert v-if="relation.missing" color="warning" icon="alert-triangle" class="mb-0" title="The foreign key isn't in the database any more"
+            description="It's kept, marked missing, and isn't read. Change the pages that use it, then remove it, or Check again once it's back." />
           <TFormField label="Name" :error="issue(`${memberPath}.name`) ?? nameProblem(relation.name) ?? undefined" description='Type it any way: "first name" becomes FirstName.'>
             <TInput v-model="relation.name" :disabled="!canEdit" @focus="noteName(relation.name)" @blur="renameRelation(record!, relation!, relation!.name, nameBefore)" />
           </TFormField>
-          <p v-if="datasetOf(relation)" class="small text-secondary bg-surface-secondary rounded p-3 mb-0">
+          <p v-if="embeds(relation)" class="small text-secondary bg-surface-secondary rounded p-3 mb-0">
+            {{ relation.kind === 'EmbedsMany'
+              ? `Each ${record!.name}'s document holds a list of ${relation.target} in its field ${relation.storedName ?? relation.name}.`
+              : `Each ${record!.name}'s document holds one ${relation.target} in its field ${relation.storedName ?? relation.name}.` }}
+            It's read and written with the {{ record!.name }}, not on its own.
+          </p>
+          <p v-else-if="datasetOf(relation)" class="small text-secondary bg-surface-secondary rounded p-3 mb-0">
             {{ relation.kind === 'HasMany'
               ? `Multi-select: each ${record!.name} picks any number of ${relation.target} values (a join table).`
               : `Select one: each ${record!.name} picks one ${relation.target} value.` }}
@@ -913,9 +1045,12 @@ const slideoverOpen = computed({
           <template v-else>
           <TFormField label="Other side" :error="issue(`${memberPath}.inverseProperty`) ?? issue(`${memberPath}.inverseRelation`) ?? issue(`${memberPath}.kind`)"
             :description="`The relation on ${relation.target || 'the target'} that refers back here, if any.`">
-            <TSelect :model-value="otherSide" :items="otherSideItems" :disabled="!canEdit || !relation.target" @update:model-value="setOtherSide(String($event))" />
+            <TSelect :model-value="otherSide" :items="otherSideItems" :disabled="!schemaEdit || !relation.target" @update:model-value="setOtherSide(String($event))" />
           </TFormField>
-          <p class="small text-secondary bg-surface-secondary rounded p-3 mb-0">{{ shape }}</p>
+          <p v-if="schemaLocked && relation.foreignKey" class="small text-secondary bg-surface-secondary rounded p-3 mb-0">
+            Each {{ record!.name }} points to one {{ relation.target }} by {{ relation.foreignKey }}, as the database's foreign key has it.
+          </p>
+          <p v-else class="small text-secondary bg-surface-secondary rounded p-3 mb-0">{{ shape }}</p>
           </template>
           <TAlert v-if="relation.storeAsCollection" color="warning" title="Stored inline: records can't be stored that way." class="mb-0">
             <template #actions>
@@ -924,17 +1059,19 @@ const slideoverOpen = computed({
           </TAlert>
         </template>
         <div v-if="canEdit">
-          <TButton size="sm" color="error" variant="ghost" icon="trash" label="Remove property" @click="removeMember" />
+          <TButton size="sm" color="error" variant="ghost" icon="trash" :label="schemaLocked ? 'Don\'t read it' : 'Remove property'"
+            :title="schemaLocked ? 'The column stays in the database; the model leaves it out. Check again adds it back.' : undefined" @click="removeMember" />
         </div>
       </div>
 
       <!-- Form: what forms check, and how they show it. -->
-      <PropertyFormTab v-else-if="inspectorTab === 'form' && property" :property="property" :can-edit="canEdit" :issue="p => issue(p)" :path="memberPath" />
+      <PropertyFormTab v-else-if="inspectorTab === 'form' && property" :property="property" :can-edit="canEdit" :issue="p => issue(p)" :path="memberPath"
+        :database="schemaLocked ? selectedSource?.database ?? null : null" />
 
-      <!-- Conversions -->
-      <div v-else class="p-3">
-        <p class="small text-secondary mb-0">Coming later: how incoming data is transformed before it's stored, such as trimming text, parsing dates in a given format, or mapping codes to values.</p>
-      </div>
+      <!-- Conversions: the property's Converters, in the order they're tried. -->
+      <PropertyConversionsTab v-else-if="property" :project-id="projectId" :property="property" :sources="externalSources" :can-edit="canEdit"
+        :issue="p => issue(p)" :path="memberPath" />
+
     </DefineInspector>
 
     <section v-if="model && mode === 'datasets'" class="card mb-0 datasets-panel">
@@ -956,7 +1093,7 @@ const slideoverOpen = computed({
           <h3 class="mb-0">Models</h3>
           <div class="model-tiles">
             <button v-for="{ m, index: mi } in sourceModels" :key="mi" type="button" class="model-tile" @click="select(mi)">
-              <strong>{{ m.name }}</strong>
+              <strong>{{ m.name }} <TBadge v-if="m.missing" color="warning" label="Missing" /></strong>
               <span class="small text-secondary">{{ m.properties.length }} properties · {{ m.relations.length }} relations</span>
             </button>
           </div>
@@ -977,6 +1114,32 @@ const slideoverOpen = computed({
             </TFormField>
           </div>
 
+          <div v-if="record.source && !record.missing" class="project-copy small">
+            <template v-if="copyOfRecord">
+              <TIcon name="database" class="text-secondary" />
+              <span>
+                Also in the Project Database as <a href="#" @click.prevent="openCopy">{{ copyOfRecord.name }}</a>{{ copyOfRecord.originalName ? '' : ', with the next build' }}.
+                Pipelines store its records there.
+              </span>
+              <TButton v-if="canEdit && copyOfRecord.originalName && copyDiffers(record, copyOfRecord)" size="sm" variant="outline" color="neutral" icon="refresh"
+                label="Update it" title="Bring its properties to this model's: changed ones follow, missing ones are added" @click="updateCopy(record!, copyOfRecord!)" />
+              <TButton v-if="canEdit" size="sm" variant="ghost" color="neutral" label="Unlink" title="The copy stays, as an ordinary model" @click="record!.projectModel = null" />
+            </template>
+            <template v-else-if="record.projectModel">
+              <TIcon name="alert-triangle" class="text-warning" />
+              <span>Added to the Project Database as {{ record.projectModel }}, which isn't one of its models now.</span>
+              <TButton v-if="canEdit" size="sm" variant="ghost" color="neutral" label="Unlink" @click="record!.projectModel = null" />
+            </template>
+            <template v-else>
+              <span class="text-secondary">Only in {{ record.source }}: pipelines pass its records on without storing them.</span>
+              <TButton v-if="canEdit" size="sm" variant="outline" color="neutral" icon="database-plus" label="Add to the Project Database"
+                title="A copy of this model in the Project Database, with its own class and table" @click="addCopy" />
+            </template>
+          </div>
+
+          <TAlert v-if="record.missing" color="warning" icon="alert-triangle" class="mx-3 mb-0"
+            :title="`${record.storedName ?? record.name} isn't in the database any more`"
+            description="Check again kept the model, marked missing, so nothing that uses it changes unseen. Nothing reads it now. Change the pages and the API that use it, then remove the model, or Check again once the table is back." />
           <TSortable v-model="rows" item-key="key" handle :disabled="!canEdit" role="list">
             <template #item="{ item: row }">
               <div role="listitem" :class="['member', { selected: isSelected(row), invalid: rowInvalid(row) }]" @click="selectRow(row)">
@@ -991,6 +1154,7 @@ const slideoverOpen = computed({
                     <template v-else-if="row.kind === 'property'">
                       <div class="row-title d-flex align-items-center gap-1">
                         <strong class="text-truncate">{{ record.properties[row.index].label || record.properties[row.index].name || 'Unnamed' }}<span v-if="record.properties[row.index].required" class="ms-1 text-danger" title="Required">*</span></strong>
+                        <TBadge v-if="record.properties[row.index].missing" color="warning" label="Missing" title="The database no longer has this column" />
                         <TButton v-if="canEdit" size="xs" color="neutral" variant="ghost" icon="pencil" aria-label="Rename" class="rename" @click.stop="startRename(row)" />
                       </div>
                       <span class="text-truncate font-monospace small text-secondary">{{ record.properties[row.index].column != null ? columnLabel(record.properties[row.index]) : record.properties[row.index].name }} · {{ typeLabel(record.properties[row.index]) }} · {{ presenceLabel(record.properties[row.index]) }}<template v-if="record.properties[row.index].unique"> · unique</template></span>
@@ -998,10 +1162,11 @@ const slideoverOpen = computed({
                     <template v-else>
                       <div class="row-title d-flex align-items-center gap-1">
                         <strong class="text-truncate">{{ record.relations[row.index].name || 'Unnamed' }}</strong>
+                        <TBadge v-if="record.relations[row.index].missing" color="warning" label="Missing" title="The database no longer has this foreign key" />
                         <TButton v-if="canEdit" size="xs" color="neutral" variant="ghost" icon="pencil" aria-label="Rename" class="rename" @click.stop="startRename(row)" />
                       </div>
                       <span v-if="datasetOf(record.relations[row.index])" class="text-truncate font-monospace small text-secondary">{{ record.relations[row.index].name }} · {{ record.relations[row.index].target }} · {{ record.relations[row.index].kind === 'HasMany' ? 'several' : 'one' }}</span>
-                      <span v-else class="text-truncate font-monospace small text-secondary">{{ record.relations[row.index].kind === 'HasMany' ? 'Has many' : 'Has one' }} {{ record.relations[row.index].target }}<template v-if="record.relations[row.index].inverseProperty"> · ↔ {{ record.relations[row.index].target }}.{{ record.relations[row.index].inverseProperty }}</template></span>
+                      <span v-else class="text-truncate font-monospace small text-secondary">{{ relationKindLabel(record.relations[row.index].kind) }} {{ record.relations[row.index].target }}<template v-if="record.relations[row.index].inverseProperty"> · ↔ {{ record.relations[row.index].target }}.{{ record.relations[row.index].inverseProperty }}</template></span>
                     </template>
                   </div>
 
@@ -1014,7 +1179,7 @@ const slideoverOpen = computed({
                   <!-- The kind, and its main choice -->
                   <div class="member-kind" @click.stop="selectRow(row)">
                     <TAdvancedSelect :model-value="rowKind(row)" :items="kinds"
-                      size="sm" :disabled="!canEdit" :aria-label="`Kind of ${memberOf(row).name}`"
+                      size="sm" :disabled="!schemaEdit" :aria-label="`Kind of ${memberOf(row).name}`"
                       @update:model-value="kind => kind && setRowKind(row, kind as PropertyKind)" />
                   </div>
                   <div class="member-choice" @click.stop="selectRow(row)">
@@ -1029,7 +1194,7 @@ const slideoverOpen = computed({
                       <TFormField label="Precision" :error="issue(`${modelPath}.properties[${row.index}].precision`)"
                         :description="record.properties[row.index].type === 'Double' ? 'Decimal only' : 'Total digits'">
                         <TInput type="number" min="1" max="38" size="sm" :model-value="record.properties[row.index].precision" placeholder="Default"
-                          :disabled="!canEdit || record.properties[row.index].type !== 'Decimal'"
+                          :disabled="!schemaEdit || record.properties[row.index].type !== 'Decimal'"
                           @update:model-value="v => record!.properties[row.index].precision = v == null ? null : Number(v)" />
                       </TFormField>
                     </div>
@@ -1037,7 +1202,7 @@ const slideoverOpen = computed({
                       <TFormField label="Scale" :error="issue(`${modelPath}.properties[${row.index}].scale`)"
                         :description="record.properties[row.index].type === 'Double' ? 'Decimal only' : 'Digits after the point'">
                         <TInput type="number" min="0" size="sm" :model-value="record.properties[row.index].scale" placeholder="0"
-                          :disabled="!canEdit || record.properties[row.index].type !== 'Decimal'"
+                          :disabled="!schemaEdit || record.properties[row.index].type !== 'Decimal'"
                           @update:model-value="v => record!.properties[row.index].scale = v == null ? null : Number(v)" />
                       </TFormField>
                     </div>
@@ -1059,8 +1224,10 @@ const slideoverOpen = computed({
           <p v-if="!record.properties.length && !record.relations.length" class="p-4 small text-secondary mb-0">No properties yet.</p>
 
           <div v-if="canEdit" class="model-actions">
-            <TButton size="sm" color="neutral" icon="plus" label="Property" @click="addProperty" />
-            <TButton v-if="model.references && !record.source" size="sm" color="neutral" icon="link" :disabled="!projectModels.length" label="Relation" @click="addRelation" />
+            <TButton v-if="schemaLocked" size="sm" color="neutral" icon="refresh" label="Check again" title="Compare the models with the database's tables now"
+              :disabled="!selectedSource?.database" @click="checkOpen = true" />
+            <TButton v-else size="sm" color="neutral" icon="plus" label="Property" @click="addProperty" />
+            <TButton v-if="model.references && !record.source && !record.shape" size="sm" color="neutral" icon="link" :disabled="!projectModels.length" label="Relation" @click="addRelation" />
             <TButton size="sm" color="error" variant="ghost" icon="trash" class="ms-auto" label="Remove model" @click="removeModel" />
           </div>
         </div>
@@ -1111,6 +1278,8 @@ const slideoverOpen = computed({
 
     <ModelImportDialog v-model:open="importOpen" :project-id="projectId" :taken="[...allModels, ...doc.datasets.map(d => d.name)]" @add="addImported" />
 
+    <SchemaCheckModal v-if="schemaLocked" v-model:open="checkOpen" :project-id="projectId" :source="selectedSource ?? null"
+      :models="sourceModels.map(({ m }) => m)" @accept="acceptCheck" />
     <TModal v-model:open="reviewOpen" title="Review changes" size="lg">
       <form id="review-form" class="vstack gap-3" @submit.prevent="save">
         <p v-if="!changes.length" class="small text-secondary mb-0">No changes to existing models. Saving regenerates the code.</p>
@@ -1262,4 +1431,5 @@ const slideoverOpen = computed({
   background: var(--tblr-bg-surface);
   border-top: var(--tblr-border-width) solid var(--tblr-border-color);
 }
+.project-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 1rem 0.75rem; }
 </style>
