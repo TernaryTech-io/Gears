@@ -197,6 +197,9 @@ public sealed class WorkerHost
     public string Machine { get; set; } = string.Empty;
     public int ProcessId { get; set; }
 
+    /// <summary>The Worker process it runs in (<see cref="WorkerConfiguration.Id"/>), when it was started with one.</summary>
+    public string? WorkerId { get; set; }
+
     /// <summary>The runtime's version.</summary>
     public string? Version { get; set; }
 

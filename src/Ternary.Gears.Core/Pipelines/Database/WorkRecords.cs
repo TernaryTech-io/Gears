@@ -210,10 +210,40 @@ public abstract class WorkHostRecord : RecordBase
 
     public int ProcessId { get; set; }
 
+    /// <summary>The Worker it runs in (<see cref="WorkWorkerRecord"/>'s id), when it was started with one.</summary>
+    [MaxLength(100)]
+    public string? WorkerId { get; set; }
+
     /// <summary>The runtime's version (<c>Version</c> is the record's own, from RecordBase).</summary>
     [MaxLength(50)]
     public string? RuntimeVersion { get; set; }
 
     public DateTime Started { get; set; }
     public DateTime LastSeen { get; set; }
+}
+
+/// <summary>
+/// One of an environment's Workers (Project-Build-Plan step 5): a Worker process started with
+/// <c>--worker-id</c> reads its row by its id, and runs the pools it lists with their settings
+/// (<see cref="WorkerConfiguration"/>).
+/// </summary>
+public abstract class WorkWorkerRecord : RecordBase
+{
+    [MaxLength(100)]
+    [DbIndex(Unique = true)]
+    public string WorkerId { get; set; } = string.Empty;
+
+    /// <summary><see cref="WorkerRunBy"/>: whether Gears starts it.</summary>
+    [MaxLength(20)]
+    public string RunBy { get; set; } = nameof(WorkerRunBy.Gears);
+
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>The pools it runs, as a JSON array of names; empty for every pool.</summary>
+    public string Pools { get; set; } = "[]";
+
+    /// <summary>Its settings per pool, as a JSON object of <see cref="PoolSettings"/> by pool name.</summary>
+    public string Settings { get; set; } = "{}";
+
+    public DateTime Updated { get; set; }
 }

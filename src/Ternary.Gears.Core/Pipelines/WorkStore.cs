@@ -150,6 +150,15 @@ public interface IWorkStore
     Task HeartbeatAsync(WorkerHost host, CancellationToken cancellation = default);
 
     Task<IReadOnlyList<WorkerHost>> GetHostsAsync(CancellationToken cancellation = default);
+
+    /// <summary>The environment's Workers (Project-Build-Plan step 5), by id.</summary>
+    Task<IReadOnlyList<WorkerConfiguration>> GetWorkersAsync(CancellationToken cancellation = default);
+
+    /// <summary>Adds a Worker, or replaces the one with its id.</summary>
+    Task SaveWorkerAsync(WorkerConfiguration worker, DateTime now, CancellationToken cancellation = default);
+
+    /// <summary>Removes a Worker; false when there was none with that id.</summary>
+    Task<bool> DeleteWorkerAsync(string id, CancellationToken cancellation = default);
 }
 
 /// <summary>A worker asking for items.</summary>
@@ -677,6 +686,24 @@ public sealed class InMemoryWorkStore : IWorkStore
         lock (_lock) return Task.FromResult<IReadOnlyList<WorkerHost>>([.. _hosts.Values.Select(Copy)]);
     }
 
+    private readonly Dictionary<string, WorkerConfiguration> _workers = new(StringComparer.Ordinal);
+
+    public Task<IReadOnlyList<WorkerConfiguration>> GetWorkersAsync(CancellationToken cancellation = default)
+    {
+        lock (_lock) return Task.FromResult<IReadOnlyList<WorkerConfiguration>>([.. _workers.Values.OrderBy(w => w.Id, StringComparer.Ordinal)]);
+    }
+
+    public Task SaveWorkerAsync(WorkerConfiguration worker, DateTime now, CancellationToken cancellation = default)
+    {
+        lock (_lock) _workers[worker.Id] = worker;
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> DeleteWorkerAsync(string id, CancellationToken cancellation = default)
+    {
+        lock (_lock) return Task.FromResult(_workers.Remove(id));
+    }
+
     private static bool Holds(WorkItem item, string owner) => item.Status == WorkStatus.Running && item.LeaseOwner == owner;
 
     private void Add(IReadOnlyCollection<WorkItem> items, IReadOnlyCollection<StateEntry> states, IReadOnlyCollection<LineageEntry> lineage)
@@ -719,6 +746,6 @@ public sealed class InMemoryWorkStore : IWorkStore
 
     private static WorkerHost Copy(WorkerHost h) => new()
     {
-        Owner = h.Owner, Worker = h.Worker, Machine = h.Machine, ProcessId = h.ProcessId, Version = h.Version, Started = h.Started, LastSeen = h.LastSeen
+        Owner = h.Owner, Worker = h.Worker, WorkerId = h.WorkerId, Machine = h.Machine, ProcessId = h.ProcessId, Version = h.Version, Started = h.Started, LastSeen = h.LastSeen
     };
 }

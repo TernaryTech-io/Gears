@@ -70,6 +70,16 @@ Workers as each environment needs.
 12. **A node package with no node project** (the user, 2026-11-22), one pushed from elsewhere:
     - The move keeps it in `.gears/nodes`, which becomes a local package source in `nuget.config`.
     - The Worker references it as a package.
+13. **A Worker runs pools** (the user, 2026-11-22; the first open question): each Worker lists
+    the pools it runs (a node's `Worker` setting). One that lists none runs every pool.
+14. **Gears runs a Worker, or it runs elsewhere** (the user, 2026-11-22; the second open
+    question):
+    - **Run by Gears:** Gears starts and restarts it, as it does now.
+    - **Run elsewhere** (another machine, Azure): it's started there with its id and the
+      environment's database, reads its configuration there, and shows on the Environment page
+      once it reports in.
+15. **Settings per pool, per Worker** (the user, 2026-11-22): each Worker has its own on/off,
+    concurrency and batch size for each pool it runs, kept in the environment's database.
 
 The project, then:
 
@@ -89,15 +99,11 @@ The project, then:
 
 ## Open questions
 
-- **What a Worker runs:** whole pipelines, or worker pools (the node's Worker setting, kept so
-  one pipeline's slow node can run elsewhere), or both? A Worker given nothing would run
-  everything.
-- **Where Workers run:** Gears starts Development's Workers. For a Worker that runs elsewhere
-  (Azure), Gears gives its id and settings, and the Workers page shows it once it reports in
-  (heartbeats, as now). Is that enough, or should Gears deploy it?
-- **Feed age:** a build (or a refresh of Gears' files) checks that the package feed has the
-  `Ternary.Gears.Core` its template needs, and says so rather than failing on missing types (the
-  2026-11-21 failure).
+All answered:
+
+- **What a Worker runs:** its pools (decision 13).
+- **Where Workers run:** Gears runs some, others run elsewhere and report in (decision 14).
+- **Feed age:** the template contract check (step 4b).
 
 ## Steps (a review after each)
 
@@ -387,8 +393,73 @@ The project, then:
    - **Worker ids:** each Worker's id and configuration, in the environment's database.
    - **Starting one:** the Worker reads its configuration by its id.
    - **The Studio:** the Workers page lists them, with what each runs.
+
+   *Built 2026-11-22, awaiting review (decisions 13–15):*
+   - **In the environment's database:**
+     - **`gears_work_worker`:** a row per Worker with its id, who runs it (`Gears` or
+       `Elsewhere`), whether it's on, its pools (none for every pool) and its settings per pool.
+     - **The work store** reads, saves and deletes them (`IWorkStore`; `AddPipelineStore` takes an
+       eighth record type, so the template contract is 2).
+     - **The heartbeats** say which Worker each pool runs in (`WorkerId`).
+   - **The Worker** (the template's `GearsWorker.cs`):
+     - **Started with `--worker-id {id}`:** it reads its row when it starts, and runs its pools
+       with its settings.
+     - **Without a row for its id,** it stops and says to add one.
+     - **Without an id,** it runs as before (every pool, or `Gears:Workers`).
+   - **The main Worker:**
+     - **Where an environment starts:** with `main`, run by Gears, every pool.
+     - **Its first settings** are the pools' settings the environment had in the Gears database.
+     - **Saved** into the environment's database when it first starts or when any Worker is saved.
+     - **The Environment page's pool settings,** and the existing `/worker` start, stop and logs,
+       are `main`'s.
+   - **Gears runs each of its Workers as its own process:**
+     - **Each has** its own hosts folder and its own wanted file (`worker.json` for main,
+       `worker-{id}.json` for others).
+     - **Each takes part in** builds' stop and restore, restarts on a new commit, and restarts
+       when Gears restarts.
+     - **Its start log** lists its pools.
+     - **Gears refuses** to start one that runs elsewhere.
+     - **Gears' run commands** (start a run, add an item) use any running Worker, the main one
+       first.
+   - **The API:**
+     - `PUT` and `DELETE /environments/{kind}/workers/{id}`;
+     - `POST .../start` and `.../stop`, and `GET .../logs`;
+     - **The Worker view** lists every Worker with its status (Gears') or its reports (machine,
+       process, pools, last seen).
+     - **Refused:** removing `main`, removing a running Worker, and saying one Gears runs runs
+       elsewhere.
+   - **The Studio's Workers card** (Environment page):
+     - the pools with their nodes, and each Worker with who runs it, its status ("Reporting"
+       for one elsewhere seen in the last two minutes), its pools and its reports;
+     - start, restart, stop and output for Gears' Workers;
+     - how to start one that runs elsewhere (from `artifacts/worker`, with `--worker-id` and
+       the database's settings);
+     - add, edit (its pools, and on/off, at once and claimed at once for each) and remove.
+   - **Tests:** `SeveralWorkersTests` (Server, Integration):
+     - main and heavy split a pipeline's two pools, and a run goes through both, each reporting
+       its own pool;
+     - west, run elsewhere, isn't started by Gears; started from the build with its id, it
+       reports in;
+     - the rules on removing, and on settings and ids.
 6. **The exit test:**
    - a model saved twice, then built once;
    - a pipeline change rebuilds only the Worker;
    - two Workers in one environment split the pipelines;
    - the project built by `gears build` from a clone, with a node project.
+
+   *Built 2026-11-22: `BuildPlanExitTests` (Server, Integration, about 3 minutes) passes.* With
+   the app and the main Worker running:
+   - **Two model saves, built once** (confirmed: a new required property): the log says it built
+     2 saves and stopped the app and the Worker, and both run the built commit afterwards.
+   - **A pipeline saved:**
+     - **Build waits only for the Worker,** which restarts on the head.
+     - **The app isn't restarted:** its start time is the same. It reads none of the changed
+       files, so it only moves on to the commit.
+   - **main runs the default pool and heavy the heavy one;** a run completes, and each reports
+     only its own pool.
+   - **From a clone:**
+     - it has `build/build-script.ps1`;
+     - `gears nodes new` writes a node project, pushed with `gears push`, and `gears pull` brings
+       the Worker's reference to it;
+     - `gears build --publish` publishes the API, and the Worker with the node project's
+       assembly.

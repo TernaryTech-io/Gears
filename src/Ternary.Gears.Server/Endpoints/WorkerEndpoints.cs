@@ -15,17 +15,53 @@ namespace Ternary.Gears.Server.Endpoints;
 /// </summary>
 public sealed record ProjectWorkerDto(bool HasWorker, string Folder, IReadOnlyList<string> NodeProjects, IReadOnlyList<string> Packages);
 
-/// <summary>An environment's Worker: its process, the pipelines at its commit, and its workers' settings there.</summary>
+/// <summary>
+/// An environment's Worker: the main one's process, the pipelines at its commit, the pools they
+/// name (with the main Worker's settings), and every Worker (Project-Build-Plan step 5).
+/// </summary>
 public sealed record WorkerDto(EnvironmentSlug Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message, bool Wanted,
-    bool HasWorker, string? EnvironmentCommit, IReadOnlyList<string> Pipelines, IReadOnlyList<string> Unreadable, IReadOnlyList<EnvironmentWorker> Workers)
+    bool HasWorker, string? EnvironmentCommit, IReadOnlyList<string> Pipelines, IReadOnlyList<string> Unreadable, IReadOnlyList<EnvironmentWorker> Workers,
+    IReadOnlyList<WorkerInstanceDto> Instances, bool Saved)
 {
-    public static WorkerDto From(AppInfo info, bool wanted, EnvironmentWorkers workers)
-        => new(info.Kind, info.Status, info.Commit, info.Started, info.Message, wanted,
-            workers.HasWorker, workers.Commit, workers.Pipelines, workers.Unreadable, workers.Workers);
+    public static WorkerDto From(GearsProject project, EnvironmentSlug kind, AppHostManager hosts, EnvironmentWorkers workers)
+    {
+        var info = hosts.Info(project, kind, HostedPart.Worker);
+        return new(info.Kind, info.Status, info.Commit, info.Started, info.Message, hosts.IsWanted(project, kind, HostedPart.Worker),
+            workers.HasWorker, workers.Commit, workers.Pipelines, workers.Unreadable, workers.Workers,
+            [.. workers.Configured.Select(w => WorkerInstanceDto.From(project, kind, hosts, w, workers.Hosts))], workers.Saved);
+    }
 }
 
-/// <summary>Workers' settings to save in an environment.</summary>
+/// <summary>
+/// One of an environment's Workers: what it runs and how, its process when Gears runs it, and
+/// what reported in under its id (each pool's heartbeat, by machine and process).
+/// </summary>
+public sealed record WorkerInstanceDto(string Id, WorkerRunBy RunBy, bool Enabled, IReadOnlyList<string> Pools, IReadOnlyDictionary<string, PoolSettings> Settings,
+    AppStatus Status, string? Commit, DateTime? Started, string? Message, bool Wanted, IReadOnlyList<WorkerReportDto> Reports)
+{
+    public static WorkerInstanceDto From(GearsProject project, EnvironmentSlug kind, AppHostManager hosts, WorkerConfiguration worker, IReadOnlyList<WorkerHost> heartbeats)
+    {
+        var gears = worker.RunBy == WorkerRunBy.Gears;
+        var info = gears ? hosts.Info(project, kind, HostedPart.Worker, worker.Id) : new AppInfo(kind, AppStatus.Stopped, null, null, null);
+        var reports = heartbeats.Where(h => h.WorkerId == worker.Id || (h.WorkerId is null && worker.Id == WorkerConfiguration.MainId))
+            .GroupBy(h => (h.Machine, h.ProcessId))
+            .Select(g => new WorkerReportDto(g.Key.Machine, g.Key.ProcessId, [.. g.Select(h => h.Worker).Distinct().Order()], g.Max(h => h.LastSeen), g.Min(h => h.Started)))
+            .OrderByDescending(r => r.LastSeen)
+            .Take(10)
+            .ToList();
+        return new(worker.Id, worker.RunBy, worker.Enabled, worker.Pools, worker.Settings, info.Status, info.Commit, info.Started, info.Message,
+            gears && hosts.IsWanted(project, kind, HostedPart.Worker, worker.Id), reports);
+    }
+}
+
+/// <summary>A Worker process that reported in: where, which pools, and when last.</summary>
+public sealed record WorkerReportDto(string Machine, int ProcessId, IReadOnlyList<string> Pools, DateTime LastSeen, DateTime Started);
+
+/// <summary>Workers' settings to save in an environment: the main Worker's, per pool.</summary>
 public sealed record WorkerSettingsRequest(IReadOnlyList<EnvironmentWorkerChange> Workers);
+
+/// <summary>One of an environment's Workers to add or change: who runs it, whether it runs, its pools (none for every pool), and its settings per pool.</summary>
+public sealed record WorkerRequest(WorkerRunBy RunBy, bool Enabled, IReadOnlyList<string>? Pools, IReadOnlyDictionary<string, PoolSettings>? Settings);
 
 /// <summary>
 /// The node types at an environment's commit (Development's head), with no build: Gears' own and
@@ -59,14 +95,12 @@ internal static partial class WorkerEndpoints
             return Results.Ok(new ProjectWorkerDto(workers.HasWorker(access.Project), $"src/{access.Project.RootNamespace}.Worker", nodeProjects, packages));
         });
         var worker = api.MapGroup("/projects/{id}/environments/{kind}/worker").RequireAuthorization();
+        async Task<WorkerDto> State(GearsProject project, EnvironmentSlug environment, AppHostManager hosts, ProjectWorkers workers, CancellationToken token)
+            => WorkerDto.From(project, environment, hosts, await workers.GetAsync(project, environment, token));
         worker.MapGet("", async (string id, string kind, ProjectService projects, AppHostManager hosts, ProjectWorkers workers, HttpContext context, CancellationToken token) =>
-        {
-            var access = Access(projects, context, id, ProjectRole.Viewer);
-            var environment = HostingEndpoints.Kind(kind);
-            return Results.Ok(WorkerDto.From(hosts.Info(access.Project, environment, HostedPart.Worker), hosts.IsWanted(access.Project, environment, HostedPart.Worker),
-                await workers.GetAsync(access.Project, environment, token)));
-        });
+            Results.Ok(await State(Access(projects, context, id, ProjectRole.Viewer).Project, HostingEndpoints.Kind(kind), hosts, workers, token)));
 
+        // The main Worker (what the Environment page started before Workers had ids).
         worker.MapPost("/start", async (string id, string kind, ProjectService projects, AppHostManager hosts, HttpContext context) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
@@ -79,22 +113,71 @@ internal static partial class WorkerEndpoints
             var access = Access(projects, context, id, ProjectRole.Builder);
             var environment = HostingEndpoints.Kind(kind);
             await hosts.StopAsync(access.Project, environment, HostedPart.Worker);
-            return Results.Ok(WorkerDto.From(hosts.Info(access.Project, environment, HostedPart.Worker), false, await workers.GetAsync(access.Project, environment, token)));
+            return Results.Ok(await State(access.Project, environment, hosts, workers, token));
         });
 
         worker.MapGet("/logs", (string id, string kind, long? after, ProjectService projects, AppHostManager hosts, HttpContext context) =>
             Results.Ok(new AppLogDto(hosts.Logs(Access(projects, context, id, ProjectRole.Builder).Project, HostingEndpoints.Kind(kind), after ?? 0, HostedPart.Worker))));
 
+        // The pools' settings on the main Worker.
         worker.MapPut("/settings", async (string id, string kind, WorkerSettingsRequest request, ProjectService projects, AppHostManager hosts, ProjectWorkers workers,
             HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
             var environment = HostingEndpoints.Kind(kind);
-            workers.Save(access.Project, environment, request.Workers ?? []);
-            return Results.Ok(WorkerDto.From(hosts.Info(access.Project, environment, HostedPart.Worker), hosts.IsWanted(access.Project, environment, HostedPart.Worker),
-                await workers.GetAsync(access.Project, environment, token)));
+            await workers.SaveAsync(access.Project, environment, request.Workers ?? [], token);
+            return Results.Ok(await State(access.Project, environment, hosts, workers, token));
         });
 
+        // An environment's Workers, by id (Project-Build-Plan step 5): kept in its database.
+        var instances = api.MapGroup("/projects/{id}/environments/{kind}/workers/{workerId}").RequireAuthorization();
+        instances.MapPut("", async (string id, string kind, string workerId, WorkerRequest request, ProjectService projects, AppHostManager hosts, ProjectWorkers workers,
+            HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var environment = HostingEndpoints.Kind(kind);
+            if (request.RunBy != WorkerRunBy.Gears && hosts.IsWanted(access.Project, environment, HostedPart.Worker, workerId))
+                throw new GearsException(GearsError.Conflict, $"Gears runs the Worker {workerId}. Stop it first, then say it runs elsewhere.");
+            await workers.SaveWorkerAsync(access.Project, environment, new WorkerConfiguration(workerId, request.RunBy, request.Enabled,
+                [.. (request.Pools ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).Distinct(StringComparer.OrdinalIgnoreCase)],
+                new Dictionary<string, PoolSettings>(request.Settings ?? new Dictionary<string, PoolSettings>(), StringComparer.OrdinalIgnoreCase)), token);
+            return Results.Ok(await State(access.Project, environment, hosts, workers, token));
+        });
+        instances.MapDelete("", async (string id, string kind, string workerId, ProjectService projects, AppHostManager hosts, ProjectWorkers workers,
+            HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var environment = HostingEndpoints.Kind(kind);
+            if (workerId == WorkerConfiguration.MainId)
+                throw new GearsException(GearsError.Validation, "The main Worker stays: turn it off, or say it runs elsewhere, instead.");
+            if (hosts.IsWanted(access.Project, environment, HostedPart.Worker, workerId) || hosts.Info(access.Project, environment, HostedPart.Worker, workerId).Status is AppStatus.Running or AppStatus.Starting)
+                throw new GearsException(GearsError.Conflict, $"Gears runs the Worker {workerId}. Stop it first.");
+            if (!await workers.DeleteWorkerAsync(access.Project, environment, workerId, token))
+                throw new GearsException(GearsError.NotFound, $"There's no Worker '{workerId}'.");
+            return Results.Ok(await State(access.Project, environment, hosts, workers, token));
+        });
+        instances.MapPost("/start", async (string id, string kind, string workerId, ProjectService projects, AppHostManager hosts, ProjectWorkers workers, HttpContext context,
+            CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var environment = HostingEndpoints.Kind(kind);
+            var configured = await workers.WorkerAsync(access.Project, environment, workerId, token)
+                ?? throw new GearsException(GearsError.NotFound, $"There's no Worker '{workerId}'.");
+            if (configured.RunBy != WorkerRunBy.Gears)
+                throw new GearsException(GearsError.Conflict, $"The Worker {workerId} runs elsewhere: start it there, with --worker-id {workerId}.");
+            var run = await hosts.StartAsync(access.Project, context.CurrentUser(), environment, part: HostedPart.Worker, workerId: workerId);
+            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
+        });
+        instances.MapPost("/stop", async (string id, string kind, string workerId, ProjectService projects, AppHostManager hosts, ProjectWorkers workers, HttpContext context,
+            CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var environment = HostingEndpoints.Kind(kind);
+            await hosts.StopAsync(access.Project, environment, HostedPart.Worker, workerId);
+            return Results.Ok(await State(access.Project, environment, hosts, workers, token));
+        });
+        instances.MapGet("/logs", (string id, string kind, string workerId, long? after, ProjectService projects, AppHostManager hosts, HttpContext context) =>
+            Results.Ok(new AppLogDto(hosts.Logs(Access(projects, context, id, ProjectRole.Builder).Project, HostingEndpoints.Kind(kind), after ?? 0, HostedPart.Worker, workerId))));
         // The node types: an environment's commit's (Development's by default), as its Worker was built.
         var nodes = api.MapGroup("/projects/{id}/nodes").RequireAuthorization();
         nodes.MapGet("", async (string id, string? environment, ProjectService projects, NodeCatalogs catalogs, EnvironmentService environments, HttpContext context,

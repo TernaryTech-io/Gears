@@ -23,7 +23,7 @@ namespace Ternary.Gears.Pipelines;
 /// document providers come later.
 /// </para>
 /// </remarks>
-public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THost, TProfile>(IDataSourceProvider provider) : IWorkStore
+public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THost, TProfile, TWorker>(IDataSourceProvider provider) : IWorkStore
     where TRun : WorkRunRecord, new()
     where TItem : WorkItemRecord, new()
     where TState : WorkStateRecord, new()
@@ -31,6 +31,7 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
     where TCount : WorkCountRecord, new()
     where THost : WorkHostRecord, new()
     where TProfile : WorkProfileRecord, new()
+    where TWorker : WorkWorkerRecord, new()
 {
     // Large id lists go in slices, so no provider meets its parameter limit.
     private const int Slice = 500;
@@ -640,7 +641,7 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
             return;
         db.Add(new THost
         {
-            Owner = host.Owner, Worker = host.Worker, Machine = host.Machine, ProcessId = host.ProcessId,
+            Owner = host.Owner, Worker = host.Worker, WorkerId = host.WorkerId, Machine = host.Machine, ProcessId = host.ProcessId,
             RuntimeVersion = host.Version, Started = host.Started, LastSeen = host.LastSeen
         });
         await db.SaveChangesAsync(cancellation);
@@ -651,9 +652,37 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
         await using var db = Open();
         return [.. (await db.Set<THost>().AsNoTracking().ToListAsync(cancellation)).Select(h => new WorkerHost
         {
-            Owner = h.Owner, Worker = h.Worker, Machine = h.Machine, ProcessId = h.ProcessId, Version = h.RuntimeVersion,
+            Owner = h.Owner, Worker = h.Worker, WorkerId = h.WorkerId, Machine = h.Machine, ProcessId = h.ProcessId, Version = h.RuntimeVersion,
             Started = Utc(h.Started), LastSeen = Utc(h.LastSeen)
         })];
+    }
+
+    public async Task<IReadOnlyList<WorkerConfiguration>> GetWorkersAsync(CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        return [.. (await db.Set<TWorker>().AsNoTracking().ToListAsync(cancellation)).OrderBy(w => w.WorkerId, StringComparer.Ordinal)
+            .Select(w => WorkerConfiguration.FromColumns(w.WorkerId, w.RunBy, w.Enabled, w.Pools, w.Settings))];
+    }
+
+    public async Task SaveWorkerAsync(WorkerConfiguration worker, DateTime now, CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        var id = worker.Id;
+        var record = await db.Set<TWorker>().FirstOrDefaultAsync(w => w.WorkerId == id, cancellation);
+        if (record is null)
+            db.Add(record = new TWorker { WorkerId = id });
+        record.RunBy = worker.RunBy.ToString();
+        record.Enabled = worker.Enabled;
+        record.Pools = worker.PoolsJson();
+        record.Settings = worker.SettingsJson();
+        record.Updated = now;
+        await db.SaveChangesAsync(cancellation);
+    }
+
+    public async Task<bool> DeleteWorkerAsync(string id, CancellationToken cancellation = default)
+    {
+        await using var db = Open();
+        return await db.Set<TWorker>().Where(w => w.WorkerId == id).ExecuteDeleteAsync(cancellation) > 0;
     }
 
     /// <summary>
@@ -741,7 +770,7 @@ public static class WorkStoreRegistration
     /// already registered, by <c>UsePgSqlDataSource</c> or another), and
     /// <see cref="WorkTables"/> to make their tables.
     /// </summary>
-    public static IServiceCollection AddPipelineStore<TRun, TItem, TState, TLineage, TCount, THost, TProfile>(this IServiceCollection services,
+    public static IServiceCollection AddPipelineStore<TRun, TItem, TState, TLineage, TCount, THost, TProfile, TWorker>(this IServiceCollection services,
         Type recordInterface, DataSourceProvider provider)
         where TRun : WorkRunRecord, new()
         where TItem : WorkItemRecord, new()
@@ -750,9 +779,10 @@ public static class WorkStoreRegistration
         where TCount : WorkCountRecord, new()
         where THost : WorkHostRecord, new()
         where TProfile : WorkProfileRecord, new()
+        where TWorker : WorkWorkerRecord, new()
     {
         var config = ITernaryData.GetDynamicConfiguraton(recordInterface, provider);
-        services.AddSingleton<IWorkStore>(sp => new DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THost, TProfile>(
+        services.AddSingleton<IWorkStore>(sp => new DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THost, TProfile, TWorker>(
             (IDataSourceProvider)sp.GetRequiredService(config.ServiceType)));
         if (config.BuilderType is { } builderType)
             services.AddTransient(sp => new WorkTables((IDataSourceBuilder)sp.GetRequiredService(builderType),

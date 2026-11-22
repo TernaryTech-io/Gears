@@ -43,6 +43,10 @@ public class GearsWorkHost : WorkHostRecord, IGearsWorkRecord;
 [DbTable("gears_work_profile")]
 public class GearsWorkProfile : WorkProfileRecord, IGearsWorkRecord;
 
+/// <summary>One of the environment's Workers: a Worker started with --worker-id reads it.</summary>
+[DbTable("gears_work_worker")]
+public class GearsWorkWorker : WorkWorkerRecord, IGearsWorkRecord;
+
 /// <summary>Registers the work queue on the project database.</summary>
 public static class GearsWork
 {
@@ -59,7 +63,7 @@ public static class GearsWork
         settings.MaxBatchSize = Math.Max(settings.MaxBatchSize, 1000);
         settings.ExecutionTimeout = Math.Max(settings.ExecutionTimeout, 300);
         services.UseGearsProviderDataSource(typeof(IGearsWorkRecord), settings);
-        return services.AddPipelineStore<GearsWorkRun, GearsWorkItem, GearsWorkState, GearsWorkLineage, GearsWorkCount, GearsWorkHost, GearsWorkProfile>(
+        return services.AddPipelineStore<GearsWorkRun, GearsWorkItem, GearsWorkState, GearsWorkLineage, GearsWorkCount, GearsWorkHost, GearsWorkProfile, GearsWorkWorker>(
             typeof(IGearsWorkRecord), DataSourceProvider.GearsProvider);
     }
 }

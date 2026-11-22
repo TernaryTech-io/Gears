@@ -19,6 +19,9 @@ public sealed class WorkerSettings
 
     public string Name { get; set; } = DefaultName;
 
+    /// <summary>The Worker process it runs in (<see cref="WorkerConfiguration.Id"/>), when it was started with one; its heartbeat says so.</summary>
+    public string? WorkerId { get; set; }
+
     /// <summary>Items run at once.</summary>
     public int Concurrency { get; set; } = 4;
 
@@ -423,7 +426,7 @@ public sealed class PipelineWorker
         var now = _runtime.Now;
         await store.HeartbeatAsync(new WorkerHost
         {
-            Owner = Owner, Worker = Settings.Name, Machine = Environment.MachineName, ProcessId = Environment.ProcessId,
+            Owner = Owner, Worker = Settings.Name, WorkerId = Settings.WorkerId, Machine = Environment.MachineName, ProcessId = Environment.ProcessId,
             Version = typeof(PipelineRuntime).Assembly.GetName().Version?.ToString(), Started = _started, LastSeen = now
         }, cancellation);
         await store.ReleaseExpiredAsync(now, cancellation);

@@ -508,10 +508,23 @@ export interface AppLogLine { id: number; time: string; error: boolean; text: st
 /** One of an environment's workers (a pool its pipelines' nodes name), and how it runs there. */
 export interface EnvironmentWorker { name: string; enabled: boolean; concurrency: number; batchSize: number; nodes: string[] }
 export type WorkerChange = Omit<EnvironmentWorker, 'nodes'>
+/** How a Worker runs one pool. */
+export interface PoolSettings { enabled: boolean; concurrency: number; batchSize: number }
+export type WorkerRunBy = 'Gears' | 'Elsewhere'
+/** A Worker process that reported in. */
+export interface WorkerReport { machine: string; processId: number; pools: string[]; lastSeen: string; started: string }
+/** One of an environment's Workers: what it runs, its process when Gears runs it, and what reported in under its id. */
+export interface WorkerInstance {
+  id: string; runBy: WorkerRunBy; enabled: boolean; pools: string[]; settings: Record<string, PoolSettings>
+  status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean; reports: WorkerReport[]
+}
+export interface WorkerRequest { runBy: WorkerRunBy; enabled: boolean; pools: string[]; settings: Record<string, PoolSettings> }
 /** An environment's Worker: its process (like an app's), the pipelines at its commit and its workers. */
 export interface WorkerInfo {
   kind: EnvironmentSlug; status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean
   hasWorker: boolean; environmentCommit: string | null; pipelines: string[]; unreadable: string[]; workers: EnvironmentWorker[]
+  /** The environment's Workers (Project-Build-Plan step 5); saved false while it has only the main one it starts with. */
+  instances: WorkerInstance[]; saved: boolean
 }
 /** A lane of a pipeline, such as Extract & Analyze. */
 export interface PipelineStage { id: string; name: string }
@@ -1243,7 +1256,6 @@ export const api = {
 
   /** Whether the project can run a Worker (Gears makes it), and whether one is still in its code. */
   projectWorker: (id: string) => request<ProjectWorkerInfo>('GET', `/projects/${id}/worker`),
-  /** Moves the node types of the Worker in the code into a node project (Builders): a run, committed to Development. */
   /** An environment's Worker: its process, the pipelines at its commit, and its workers' settings there. */
   worker: (id: string, kind: EnvironmentSlug) => request<WorkerInfo>('GET', `/projects/${id}/environments/${kind}/worker`),
   startWorker: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/worker/start`),
@@ -1253,6 +1265,17 @@ export const api = {
   /** Saves workers' settings in an environment; they apply when its Worker next starts. */
   saveWorkerSettings: (id: string, kind: EnvironmentSlug, workers: WorkerChange[]) =>
     request<WorkerInfo>('PUT', `/projects/${id}/environments/${kind}/worker/settings`, { workers }),
+  /** Adds or changes one of an environment's Workers. */
+  saveWorker: (id: string, kind: EnvironmentSlug, workerId: string, worker: WorkerRequest) =>
+    request<WorkerInfo>('PUT', `/projects/${id}/environments/${kind}/workers/${encodeURIComponent(workerId)}`, worker),
+  deleteWorker: (id: string, kind: EnvironmentSlug, workerId: string) =>
+    request<WorkerInfo>('DELETE', `/projects/${id}/environments/${kind}/workers/${encodeURIComponent(workerId)}`),
+  startWorkerInstance: (id: string, kind: EnvironmentSlug, workerId: string) =>
+    request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/workers/${encodeURIComponent(workerId)}/start`),
+  stopWorkerInstance: (id: string, kind: EnvironmentSlug, workerId: string) =>
+    request<WorkerInfo>('POST', `/projects/${id}/environments/${kind}/workers/${encodeURIComponent(workerId)}/stop`),
+  workerInstanceLogs: (id: string, kind: EnvironmentSlug, workerId: string, after: number) =>
+    request<{ lines: AppLogLine[] }>('GET', `/projects/${id}/environments/${kind}/workers/${encodeURIComponent(workerId)}/logs?after=${after}`),
   /** The node types the Worker was built with: the canvas's palette. */
   nodes: (id: string, kind?: EnvironmentSlug) => request<NodeCatalogInfo>('GET', `/projects/${id}/nodes` + (kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : '')),
   /** Builds the Worker at the head of Development and reads its node types again (Builders). */

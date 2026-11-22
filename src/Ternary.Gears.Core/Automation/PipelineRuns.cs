@@ -621,6 +621,48 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
                || message.Contains("Invalid object name", StringComparison.OrdinalIgnoreCase)
                || message.Contains("doesn't exist", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// The environment's Workers (Project-Build-Plan step 5) and the heartbeats of what runs, from
+    /// its database; nothing while it has no database or work tables yet.
+    /// </summary>
+    public async Task<(IReadOnlyList<WorkerConfiguration> Workers, IReadOnlyList<WorkerHost> Hosts)> WorkersAsync(GearsProject project, EnvironmentSlug environment,
+        CancellationToken token = default)
+    {
+        if (environments.ConnectionString(project, environment) is null || (!environment.IsDevelopment && environments.Info(project, environment).AppliedCommit is null))
+            return ([], []);
+        try
+        {
+            var store = await StoreAsync(project, environment, token);
+            return (await store.GetWorkersAsync(token), await store.GetHostsAsync(token));
+        }
+        catch (Exception e) when (NoWorkTables(e))
+        {
+            return ([], []);
+        }
+    }
+
+    /// <summary>Adds or replaces one of the environment's Workers in its database, making the work tables when they're missing.</summary>
+    /// <exception cref="GearsException">The environment has no database or build yet.</exception>
+    public async Task SaveWorkerAsync(GearsProject project, EnvironmentSlug environment, WorkerConfiguration worker, CancellationToken token = default)
+    {
+        var opened = await OpenAsync(project, environment, token);
+        opened.Services.GetService<WorkTables>()?.EnsureCreated();
+        await opened.Store.SaveWorkerAsync(worker, DateTime.UtcNow, token);
+    }
+
+    /// <summary>Removes one of the environment's Workers from its database; false when there was none.</summary>
+    public async Task<bool> DeleteWorkerAsync(GearsProject project, EnvironmentSlug environment, string id, CancellationToken token = default)
+    {
+        try
+        {
+            return await (await StoreAsync(project, environment, token)).DeleteWorkerAsync(id, token);
+        }
+        catch (Exception e) when (NoWorkTables(e))
+        {
+            return false;
+        }
+    }
+
     /// <summary>The environment's work store, on its database, with the work classes as its build has them.</summary>
     private async Task<IWorkStore> StoreAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
         => (await OpenAsync(project, environment, token)).Store;

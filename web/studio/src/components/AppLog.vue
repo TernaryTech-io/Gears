@@ -5,7 +5,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { LogLine } from '@ternarytech-io/gears-ui'
 import { api, type AppLogLine, type EnvironmentSlug } from '../api'
 
-const props = defineProps<{ projectId: string; kind: EnvironmentSlug; part?: 'app' | 'worker' }>()
+const props = defineProps<{ projectId: string; kind: EnvironmentSlug; part?: 'app' | 'worker'; workerId?: string }>()
 
 const lines = ref<AppLogLine[]>([])
 const follow = ref(true)
@@ -17,7 +17,9 @@ let clearedAt = 0
 async function poll() {
   try {
     const after = lines.value.at(-1)?.id ?? clearedAt
-    const { lines: fresh } = await (props.part === 'worker' ? api.workerLogs : api.appLogs)(props.projectId, props.kind, after)
+    const { lines: fresh } = props.part === 'worker' && props.workerId
+      ? await api.workerInstanceLogs(props.projectId, props.kind, props.workerId, after)
+      : await (props.part === 'worker' ? api.workerLogs : api.appLogs)(props.projectId, props.kind, after)
     if (fresh.length) lines.value = [...lines.value, ...fresh].slice(-2000)
   } catch {
     // Keep polling through brief errors.

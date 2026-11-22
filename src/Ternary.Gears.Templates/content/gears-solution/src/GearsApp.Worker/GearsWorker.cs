@@ -24,10 +24,11 @@ namespace GearsApp.Worker;
 /// </list>
 /// </summary>
 /// <remarks>
-/// Configuration: <c>Gears:Workers</c> names the workers this instance runs (comma separated;
-/// all the pipelines use, by default), and <c>Gears:WorkerSettings:{name}</c> sets one's
-/// <see cref="WorkerSettings"/>. Gears owns this file: it's brought up to the current template
-/// when the model is saved.
+/// Which pools it runs: started with <c>--worker-id {id}</c> (Project-Build-Plan step 5), the
+/// ones that Worker lists in the environment's database, with its settings for each. Otherwise
+/// <c>Gears:Workers</c> names them (comma separated; every pool the pipelines use, by default),
+/// and <c>Gears:WorkerSettings:{name}</c> sets one's <see cref="WorkerSettings"/>. Gears owns
+/// this file: it's brought up to the current template when the project's files are refreshed.
 /// </remarks>
 public static class GearsWorker
 {
@@ -76,9 +77,12 @@ public static class GearsWorker
         // The Add to pipeline node adds to this host's own pipelines.
         builder.Services.AddSingleton<IGearsPipelines>(sp => new RuntimePipelines(sp.GetRequiredService<PipelineRuntime>()));
         var workers = Workers(builder.Configuration, usable);
+        // Started with --worker-id (Project-Build-Plan step 5): the pools and settings are that
+        // Worker's, read from the environment's database once the host is up.
+        var workerId = builder.Configuration["worker-id"] ?? builder.Configuration["Gears:WorkerId"];
         if (command is null)
-            foreach (var settings in workers)
-                builder.Services.AddSingleton<IHostedService>(sp => new WorkerService(sp.GetRequiredService<PipelineRuntime>(), settings));
+            builder.Services.AddSingleton<IHostedService>(sp => new WorkerGroup(sp.GetRequiredService<PipelineRuntime>(), workerId, workers,
+                [.. usable.SelectMany(p => p.Nodes).Select(n => n.Worker)], sp.GetRequiredService<ILogger<PipelineRuntime>>()));
 
         using var host = builder.Build();
         host.Services.GetRequiredService<WorkTables>().EnsureCreated();
@@ -294,9 +298,26 @@ public static class GearsWorker
         return result.ContainsKey("error") ? Math.Max(exitCode, 1) : exitCode;
     }
 
-    /// <summary>One worker, as a service of the host.</summary>
-    private sealed class WorkerService(PipelineRuntime runtime, WorkerSettings settings) : BackgroundService
+    /// <summary>
+    /// The host's workers, as one service: with a Worker id, the pools that Worker runs, with its
+    /// settings, from the environment's database (it stops the host when there's no such Worker);
+    /// otherwise the ones the configuration names.
+    /// </summary>
+    private sealed class WorkerGroup(PipelineRuntime runtime, string? workerId, IReadOnlyList<WorkerSettings> configured, IReadOnlyList<string> pools,
+        ILogger logger) : BackgroundService
     {
-        protected override Task ExecuteAsync(CancellationToken stoppingToken) => runtime.Worker(settings).RunAsync(stoppingToken);
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            var workers = configured;
+            if (workerId is not null)
+            {
+                var worker = (await runtime.Store.GetWorkersAsync(stoppingToken)).FirstOrDefault(w => w.Id == workerId)
+                    ?? throw new InvalidOperationException($"There's no Worker '{workerId}' in this environment's database. Add it on the Environment page's Workers, then start this one again.");
+                workers = worker.Resolve(pools);
+                logger.LogInformation("Worker {Worker} runs {Pools}.", workerId,
+                    workers.Count == 0 ? "nothing (it's off, or runs no pool the pipelines name)" : string.Join(", ", workers.Select(w => $"{w.Name} ({w.Concurrency} at once)")));
+            }
+            await Task.WhenAll(workers.Select(settings => runtime.Worker(settings).RunAsync(stoppingToken)));
+        }
     }
 }

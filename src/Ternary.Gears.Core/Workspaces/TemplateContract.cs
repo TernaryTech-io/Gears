@@ -22,8 +22,9 @@ public static class TemplateContract
     /// <summary>
     /// The contract, as the assembly attribute holds it. 1: the work store with profiles
     /// (<c>AddPipelineStore</c>'s seven type arguments) and node services (<c>IGearsNodeServices</c>).
+    /// 2: the Workers' table (<c>AddPipelineStore</c>'s eighth, Project-Build-Plan step 5).
     /// </summary>
-    public const string Value = "1";
+    public const string Value = "2";
 
     /// <summary><see cref="Value"/> as a number.</summary>
     public static int Current => int.Parse(Value, System.Globalization.CultureInfo.InvariantCulture);

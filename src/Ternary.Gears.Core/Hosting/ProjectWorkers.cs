@@ -18,21 +18,30 @@ public sealed record EnvironmentWorker(string Name, bool Enabled, int Concurrenc
 /// <summary>A change to a worker's settings.</summary>
 public sealed record EnvironmentWorkerChange(string Name, bool Enabled, int Concurrency, int BatchSize);
 
-/// <summary>An environment's workers: the pipelines at its commit, and the workers they name.</summary>
-/// <param name="HasWorker">Whether the project can run a Worker: it has a repository, so Gears generates one.</param>
+/// <summary>An environment's workers: the pipelines at its commit, the pools they name, and its Workers.</summary>
+/// <param name="HasWorker">Whether the project can run a Worker: it has a repository, so it has one.</param>
 /// <param name="Commit">The environment's commit, which the pipelines were read at.</param>
 /// <param name="Pipelines">The pipelines' names.</param>
 /// <param name="Unreadable">Pipeline files that aren't valid JSON, with why.</param>
-/// <param name="Workers">The workers, with their settings in this environment.</param>
+/// <param name="Workers">The pools the pipelines name, with the main Worker's settings for each.</param>
+/// <param name="Configured">
+/// The environment's Workers (Project-Build-Plan step 5), from its database; until one is saved,
+/// the main Worker it starts with (<see cref="Saved"/> false).
+/// </param>
+/// <param name="Saved">Whether <paramref name="Configured"/> is what the environment's database has.</param>
+/// <param name="Hosts">The heartbeats of the pools that run (or ran), by process.</param>
 public sealed record EnvironmentWorkers(bool HasWorker, string? Commit, IReadOnlyList<string> Pipelines,
-    IReadOnlyList<string> Unreadable, IReadOnlyList<EnvironmentWorker> Workers);
+    IReadOnlyList<string> Unreadable, IReadOnlyList<EnvironmentWorker> Workers, IReadOnlyList<WorkerConfiguration> Configured, bool Saved,
+    IReadOnlyList<WorkerHost> Hosts);
 
 /// <summary>
 /// A project's Worker: <c>src/{Namespace}.Worker</c> in its repository (Project-Build-Plan step
-/// 4a), and its workers' settings per environment (<see cref="GearsWorkerSetting"/>).
-/// <see cref="AppHostManager"/> runs it.
+/// 4a), and each environment's Workers (step 5): processes of it, each with an id, the pools it
+/// runs and its settings for each, kept in the environment's database, so one run elsewhere reads
+/// them there. <see cref="AppHostManager"/> runs the ones Gears runs.
 /// </summary>
-public sealed class ProjectWorkers(ProjectWorkspace workspace, EnvironmentService environments, LicenseService licenses, IDataSourceProvider<IGearsRecord, Key> db)
+public sealed class ProjectWorkers(ProjectWorkspace workspace, EnvironmentService environments, LicenseService licenses, IDataSourceProvider<IGearsRecord, Key> db,
+    Automation.PipelineRuns runs)
 {
     /// <summary>Whether the project can have a Worker: any project with a repository has one.</summary>
     public bool HasWorker(GearsProject project) => workspace.Exists(project);
@@ -50,72 +59,97 @@ public sealed class ProjectWorkers(ProjectWorkspace workspace, EnvironmentServic
             [.. WorkerProject.KeptPackages(root, project.RootNamespace).Packages.Select(p => $"{p.Id} {p.Version}")]);
     }
 
-    /// <summary>The environment's workers, from the pipelines at its commit, with their settings there.</summary>
+    /// <summary>The environment's pools (from the pipelines at its commit) and Workers.</summary>
     public async Task<EnvironmentWorkers> GetAsync(GearsProject project, EnvironmentSlug kind, CancellationToken token = default)
     {
         var commit = environments.Info(project, kind).AppliedCommit;
         var (pipelines, unreadable) = commit is null ? ([], []) : await PipelinesAtAsync(project, commit, token);
-        var saved = Saved(project, kind);
-        var workers = pipelines
+        var (configured, hosts) = await runs.WorkersAsync(project, kind, token);
+        var saved = configured.Count > 0;
+        if (!saved)
+            configured = [StartingWorker(project, kind)];
+        var main = configured.FirstOrDefault(w => w.Id == WorkerConfiguration.MainId);
+        var pools = pipelines
             .SelectMany(p => p.Nodes.Select(n => (Worker: n.Worker, Node: WorkItem.NodeKeyOf(p.Name, n.Id))))
             .GroupBy(n => n.Worker, StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
             .Select(g =>
             {
-                var setting = saved.GetValueOrDefault(g.Key);
-                return new EnvironmentWorker(g.Key, setting?.Enabled ?? true, setting?.Concurrency ?? 4, setting?.BatchSize ?? 2000, [.. g.Select(n => n.Node)]);
+                var settings = main?.For(g.Key) ?? new PoolSettings();
+                return new EnvironmentWorker(g.Key, settings.Enabled, settings.Concurrency, settings.BatchSize, [.. g.Select(n => n.Node)]);
             })
             .ToList();
-        return new EnvironmentWorkers(HasWorker(project), commit, [.. pipelines.Select(p => p.Name)], unreadable, workers);
+        return new EnvironmentWorkers(HasWorker(project), commit, [.. pipelines.Select(p => p.Name)], unreadable, pools, configured, saved, hosts);
     }
 
-    /// <summary>Saves workers' settings in the environment. They apply when its Worker next starts.</summary>
-    /// <exception cref="GearsException">A setting is out of range.</exception>
-    public void Save(GearsProject project, EnvironmentSlug kind, IReadOnlyList<EnvironmentWorkerChange> changes)
+    /// <summary>
+    /// Saves pools' settings on the environment's main Worker (as the Environment page sets them).
+    /// They apply when it next starts.
+    /// </summary>
+    /// <exception cref="GearsException">A setting is out of range, or the environment has no database or build yet.</exception>
+    public async Task SaveAsync(GearsProject project, EnvironmentSlug kind, IReadOnlyList<EnvironmentWorkerChange> changes, CancellationToken token = default)
     {
-        licenses.EnsureWritable();
+        var main = await WorkerAsync(project, kind, WorkerConfiguration.MainId, token) ?? StartingWorker(project, kind);
+        var settings = new Dictionary<string, PoolSettings>(main.Settings, StringComparer.OrdinalIgnoreCase);
         foreach (var change in changes)
         {
             if (string.IsNullOrWhiteSpace(change.Name))
                 throw new GearsException(GearsError.Validation, "A worker has no name.");
-            if (change.Concurrency is < 1 or > 256)
-                throw new GearsException(GearsError.Validation, $"{change.Name} runs 1 to 256 items at once.");
-            if (change.BatchSize is < 1 or > 100_000)
-                throw new GearsException(GearsError.Validation, $"{change.Name} claims 1 to 100,000 items at once.");
+            settings[change.Name] = new PoolSettings(change.Enabled, change.Concurrency, change.BatchSize);
         }
-        var saved = Saved(project, kind);
-        foreach (var change in changes)
-        {
-            var existing = saved.GetValueOrDefault(change.Name);
-            var setting = existing ?? new GearsWorkerSetting { ProjectId = project.Id, Environment = kind.Value, Worker = change.Name };
-            setting.Enabled = change.Enabled;
-            setting.Concurrency = change.Concurrency;
-            setting.BatchSize = change.BatchSize;
-            if (existing is null) db.Insert(setting);
-            else db.Update(setting);
-        }
+        await SaveWorkerAsync(project, kind, main with { Settings = settings }, token);
+    }
+
+    /// <summary>Adds one of the environment's Workers, or replaces the one with its id. A Worker Gears runs applies when it next starts.</summary>
+    /// <exception cref="GearsException">It has problems (<see cref="WorkerConfiguration.Problems"/>), or the environment has no database or build yet.</exception>
+    public async Task SaveWorkerAsync(GearsProject project, EnvironmentSlug kind, WorkerConfiguration worker, CancellationToken token = default)
+    {
+        licenses.EnsureWritable();
+        if (worker.Problems().FirstOrDefault() is { } problem)
+            throw new GearsException(GearsError.Validation, problem);
+        // The main Worker is saved with the others, so the environment's set is all in its database.
+        var (saved, _) = await runs.WorkersAsync(project, kind, token);
+        if (saved.Count == 0 && worker.Id != WorkerConfiguration.MainId)
+            await runs.SaveWorkerAsync(project, kind, StartingWorker(project, kind), token);
+        await runs.SaveWorkerAsync(project, kind, worker, token);
+    }
+
+    /// <summary>Removes one of the environment's Workers (stop it first, when Gears runs it); false when there was none.</summary>
+    public async Task<bool> DeleteWorkerAsync(GearsProject project, EnvironmentSlug kind, string id, CancellationToken token = default)
+    {
+        licenses.EnsureWritable();
+        return await runs.DeleteWorkerAsync(project, kind, id, token);
+    }
+
+    /// <summary>One of the environment's Workers, from its database; the main one until any is saved.</summary>
+    public async Task<WorkerConfiguration?> WorkerAsync(GearsProject project, EnvironmentSlug kind, string id, CancellationToken token = default)
+    {
+        var (saved, _) = await runs.WorkersAsync(project, kind, token);
+        return saved.Count == 0 ? id == WorkerConfiguration.MainId ? StartingWorker(project, kind) : null : saved.FirstOrDefault(w => w.Id == id);
     }
 
     /// <summary>
-    /// The Worker's configuration in the environment, as the process's environment variables:
-    /// the workers that run (<c>Gears:Workers</c>) and each one's settings. With none enabled, a
-    /// worker that doesn't exist, so the host runs nothing.
+    /// Makes sure the Worker <paramref name="id"/> is in the environment's database before its
+    /// process starts (it reads itself there): the main one is saved the first time, from the
+    /// pools' settings the environment had before Workers.
     /// </summary>
-    public static IReadOnlyDictionary<string, string> Configuration(EnvironmentWorkers workers)
+    /// <exception cref="GearsException">There's no Worker with that id.</exception>
+    public async Task<WorkerConfiguration> EnsureAsync(GearsProject project, EnvironmentSlug kind, string id, CancellationToken token = default)
     {
-        var enabled = workers.Workers.Where(w => w.Enabled).ToList();
-        var result = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["Gears__Workers"] = enabled.Count == 0 ? "(none)" : string.Join(',', enabled.Select(w => w.Name))
-        };
-        foreach (var worker in enabled)
-        {
-            result[$"Gears__WorkerSettings__{worker.Name}__Concurrency"] = worker.Concurrency.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            result[$"Gears__WorkerSettings__{worker.Name}__BatchSize"] = worker.BatchSize.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        }
-        return result;
+        var (saved, _) = await runs.WorkersAsync(project, kind, token);
+        if (saved.FirstOrDefault(w => w.Id == id) is { } found)
+            return found;
+        if (saved.Count > 0 || id != WorkerConfiguration.MainId)
+            throw new GearsException(GearsError.NotFound, $"There's no Worker '{id}' in {environments.Info(project, kind).Name}.");
+        var main = StartingWorker(project, kind);
+        await runs.SaveWorkerAsync(project, kind, main, token);
+        return main;
     }
 
+    // The main Worker an environment starts with: every pool, with the settings it had before Workers.
+    private WorkerConfiguration StartingWorker(GearsProject project, EnvironmentSlug kind)
+        => WorkerConfiguration.Main(Saved(project, kind).ToDictionary(s => s.Key, s => new PoolSettings(s.Value.Enabled, s.Value.Concurrency, s.Value.BatchSize),
+            StringComparer.OrdinalIgnoreCase));
     /// <summary>The pipelines in <c>.gears/pipelines</c> at a commit, and the files that couldn't be read.</summary>
     public async Task<(IReadOnlyList<PipelineDefinition> Pipelines, IReadOnlyList<string> Unreadable)> PipelinesAtAsync(GearsProject project, string commit,
         CancellationToken token = default)

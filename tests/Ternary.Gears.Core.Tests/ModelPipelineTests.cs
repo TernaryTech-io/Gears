@@ -19,7 +19,7 @@ public class ModelPipelineTests
     [Fact]
     public async Task SaveRenameAndDrop_KeepDataAndNeedConfirmation()
     {
-        Assert.SkipUnless(Directory.Exists(Path.Combine(GearsHost.GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
+        Assert.SkipUnless(Directory.Exists(GearsHost.PackageFeed), "Run build/pack-local.ps1 first.");
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
         var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.SqlLite);
@@ -76,7 +76,7 @@ public class ModelPipelineTests
     [Fact]
     public async Task SingleSidedHasMany_KeyIsTheRelationsForeignKey()
     {
-        Assert.SkipUnless(Directory.Exists(Path.Combine(GearsHost.GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
+        Assert.SkipUnless(Directory.Exists(GearsHost.PackageFeed), "Run build/pack-local.ps1 first.");
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
         var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.SqlLite);

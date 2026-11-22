@@ -7,6 +7,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ternary.Data;
+using Ternary.Gears.Pipelines;
 using Ternary.Gears.Records;
 using Ternary.Gears.Workspaces;
 
@@ -26,8 +27,11 @@ public enum AppStatus
 }
 
 /// <summary>The processes Gears runs for an environment.</summary>
-/// <summary>A part wanted running that a build would restart: what it runs now (its commit), and whether it's running.</summary>
-public sealed record OutOfDatePart(HostedPart Part, string? Commit, bool Running);
+/// <summary>
+/// A part wanted running that a build would restart: what it runs now (its commit), and whether
+/// it's running. A Worker's <paramref name="WorkerId"/> says which (Project-Build-Plan step 5).
+/// </summary>
+public sealed record OutOfDatePart(HostedPart Part, string? Commit, bool Running, string WorkerId = "");
 
 public enum HostedPart
 {
@@ -70,7 +74,8 @@ public sealed class AppHostManager : IDisposable
     private const int LogCapacity = 2000;
     private static readonly HttpClient Probe = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
 
-    private readonly ConcurrentDictionary<(Key Project, EnvironmentSlug Kind, HostedPart Part), AppHost> _hosts = new();
+    // By part and id: the app's is empty; each of an environment's Workers has its own (step 5).
+    private readonly ConcurrentDictionary<(Key Project, EnvironmentSlug Kind, HostedPart Part, string Id), AppHost> _hosts = new();
     private readonly ProjectWorkers _workers;
     private readonly NodeCatalogs _catalogs;
     private readonly ProjectWorkspace _workspace;
@@ -98,20 +103,21 @@ public sealed class AppHostManager : IDisposable
         _environments.Applied += OnApplied;
     }
 
-    /// <summary>The app's (or the Worker's) status.</summary>
-    public AppInfo Info(GearsProject project, EnvironmentSlug kind, HostedPart part = HostedPart.Api)
-        => Find(project, kind, part)?.Info(kind) ?? new AppInfo(kind, AppStatus.Stopped, null, null, null);
+    /// <summary>The app's (or a Worker's, the main one by default) status.</summary>
+    public AppInfo Info(GearsProject project, EnvironmentSlug kind, HostedPart part = HostedPart.Api, string? workerId = null)
+        => Find(project, kind, part, workerId)?.Info(kind) ?? new AppInfo(kind, AppStatus.Stopped, null, null, null);
 
-    /// <summary>The app's (or the Worker's) output after line <paramref name="after"/> (the last <c>2000</c> lines are kept).</summary>
-    public IReadOnlyList<AppLogLine> Logs(GearsProject project, EnvironmentSlug kind, long after = 0, HostedPart part = HostedPart.Api)
-        => Find(project, kind, part)?.Lines(after) ?? [];
+    /// <summary>The app's (or a Worker's) output after line <paramref name="after"/> (the last <c>2000</c> lines are kept).</summary>
+    public IReadOnlyList<AppLogLine> Logs(GearsProject project, EnvironmentSlug kind, long after = 0, HostedPart part = HostedPart.Api, string? workerId = null)
+        => Find(project, kind, part, workerId)?.Lines(after) ?? [];
 
     /// <summary>Where to send the app's requests, or <see langword="null"/> when it isn't running.</summary>
     public AppTarget? Target(GearsProject project, EnvironmentSlug kind)
         => Find(project, kind) is { Status: AppStatus.Running, Address: { } address } host ? new AppTarget(address, host.Key) : null;
 
     /// <summary>Whether the app (or the Worker) is wanted: started and not stopped since.</summary>
-    public bool IsWanted(GearsProject project, EnvironmentSlug kind, HostedPart part = HostedPart.Api) => Wanted(project, kind, part) is not null;
+    public bool IsWanted(GearsProject project, EnvironmentSlug kind, HostedPart part = HostedPart.Api, string? workerId = null)
+        => Wanted(project, kind, part, IdOf(part, workerId)) is not null;
 
     /// <summary>
     /// Starts (or restarts) the environment's app on its commit, as a build run.
@@ -121,9 +127,12 @@ public sealed class AppHostManager : IDisposable
     /// <param name="kind">The environment.</param>
     /// <param name="wait">How long to wait for a running build; by default, refuse when one is running.</param>
     /// <exception cref="GearsException">Nothing is deployed, the database isn't configured, or a build is running.</exception>
-    /// <param name="part">The app (by default) or the Worker.</param>
-    public async Task<BuildRun> StartAsync(GearsProject project, GearsUser user, EnvironmentSlug kind, TimeSpan? wait = null, HostedPart part = HostedPart.Api)
+    /// <param name="part">The app (by default) or a Worker.</param>
+    /// <param name="workerId">Which Worker (the main one by default): one Gears runs (Project-Build-Plan step 5).</param>
+    public async Task<BuildRun> StartAsync(GearsProject project, GearsUser user, EnvironmentSlug kind, TimeSpan? wait = null, HostedPart part = HostedPart.Api,
+        string? workerId = null)
     {
+        var id = IdOf(part, workerId);
         if (part == HostedPart.Worker && !_workers.HasWorker(project))
             throw new GearsException(GearsError.Conflict, "The project has no repository yet. Save its model first.");
         var info = _environments.Info(project, kind);
@@ -136,8 +145,8 @@ public sealed class AppHostManager : IDisposable
         var projectLock = await _queue.LockAsync(project, wait);
         try
         {
-            return _queue.Start(project, user, $"Start the {Name(project, kind)} {What(part)}", projectLock,
-                context => RunAsync(project, user, kind, info.AppliedCommit, context, part));
+            return _queue.Start(project, user, $"Start the {Name(project, kind)} {What(part, id)}", projectLock,
+                context => RunAsync(project, user, kind, info.AppliedCommit, context, part, id));
         }
         catch
         {
@@ -148,11 +157,12 @@ public sealed class AppHostManager : IDisposable
 
     /// <summary>Stops the app; it stays stopped (also across Gears restarts) until it's started again.</summary>
     /// <exception cref="GearsException">A build is running for the project.</exception>
-    public async Task StopAsync(GearsProject project, EnvironmentSlug kind, HostedPart part = HostedPart.Api)
+    public async Task StopAsync(GearsProject project, EnvironmentSlug kind, HostedPart part = HostedPart.Api, string? workerId = null)
     {
         using var _ = await _queue.LockAsync(project);
-        Forget(project, kind, part);
-        Find(project, kind, part)?.Kill("Stopped.");
+        var id = IdOf(part, workerId);
+        Forget(project, kind, part, id);
+        Find(project, kind, part, id)?.Kill("Stopped.");
     }
 
     /// <summary>
@@ -161,9 +171,9 @@ public sealed class AppHostManager : IDisposable
     /// </summary>
     public void Pause(GearsProject project, EnvironmentSlug kind, string reason)
     {
-        // The Worker writes to the database too.
-        foreach (var part in Enum.GetValues<HostedPart>())
-            Find(project, kind, part)?.Kill(reason);
+        // The Workers write to the database too.
+        foreach (var (part, id) in Instances(project, kind))
+            Find(project, kind, part, id)?.Kill(reason);
     }
 
     /// <summary>Stops a deleted project's apps and removes their files.</summary>
@@ -195,17 +205,17 @@ public sealed class AppHostManager : IDisposable
         var users = _db.Find<GearsUser>(q => q.ToList()).ToDictionary(u => u.Id.ToString());
         foreach (var project in projects)
             foreach (var kind in _environments.List(project).Select(e => e.Slug))
-                foreach (var part in Enum.GetValues<HostedPart>())
+                foreach (var (part, id) in Instances(project, kind))
                 {
-                    if (token.IsCancellationRequested || Wanted(project, kind, part) is not { } userId || !users.TryGetValue(userId, out var user))
+                    if (token.IsCancellationRequested || Wanted(project, kind, part, id) is not { } userId || !users.TryGetValue(userId, out var user))
                         continue;
                     try
                     {
-                        await StartAsync(project, user, kind, TimeSpan.FromMinutes(10), part);
+                        await StartAsync(project, user, kind, TimeSpan.FromMinutes(10), part, id);
                     }
                     catch (GearsException ex)
                     {
-                        _logger.LogWarning("The {Environment} {Part} of {Project} wasn't started again: {Reason}", kind, What(part), project.Slug, ex.Message);
+                        _logger.LogWarning("The {Environment} {Part} of {Project} wasn't started again: {Reason}", kind, What(part, id), project.Slug, ex.Message);
                     }
                 }
     }
@@ -224,17 +234,17 @@ public sealed class AppHostManager : IDisposable
     /// them on the new commit, and <see cref="RestoreAsync"/> starts their previous version again
     /// when there's none. Returns the parts it stopped.
     /// </summary>
-    public IReadOnlyList<HostedPart> StopForBuild(GearsProject project, EnvironmentSlug kind, Action<string> log)
+    public IReadOnlyList<(HostedPart Part, string Id)> StopForBuild(GearsProject project, EnvironmentSlug kind, Action<string> log)
     {
-        List<HostedPart> stopped = [];
-        foreach (var part in Enum.GetValues<HostedPart>())
+        List<(HostedPart, string)> stopped = [];
+        foreach (var (part, id) in Instances(project, kind))
         {
-            if (Find(project, kind, part) is not { Status: AppStatus.Running } host || Wanted(project, kind, part) is null)
+            if (Find(project, kind, part, id) is not { Status: AppStatus.Running } host || Wanted(project, kind, part, id) is null)
                 continue;
             host.Held = true;
             host.Kill("Stopped for a build.");
-            log($"Stopped the {Name(project, kind)} {What(part)} ({Short(host.Commit)}) for the build.");
-            stopped.Add(part);
+            log($"Stopped the {Name(project, kind)} {What(part, id)} ({Short(host.Commit)}) for the build.");
+            stopped.Add((part, id));
         }
         return stopped;
     }
@@ -244,32 +254,32 @@ public sealed class AppHostManager : IDisposable
     /// didn't bring a new one (it failed, or the database wasn't updated): the copy each ran, as it
     /// was, without building. From inside the run that holds the project's lock.
     /// </summary>
-    public async Task RestoreAsync(GearsProject project, EnvironmentSlug kind, IReadOnlyList<HostedPart> parts, BuildContext context, string why)
+    public async Task RestoreAsync(GearsProject project, EnvironmentSlug kind, IReadOnlyList<(HostedPart Part, string Id)> parts, BuildContext context, string why)
     {
-        foreach (var part in parts)
+        foreach (var (part, id) in parts)
         {
-            if (Find(project, kind, part) is not { Held: true } host || host.Status is AppStatus.Running or AppStatus.Starting)
+            if (Find(project, kind, part, id) is not { Held: true } host || host.Status is AppStatus.Running or AppStatus.Starting)
                 continue;
             host.Held = false;
-            await StartPreviousAsync(project, kind, part, host, host.LastGood, context, why);
+            await StartPreviousAsync(project, kind, part, id, host, host.LastGood, context, why);
         }
     }
 
     // The copy that ran last, started again as it was; false when there's none to start.
-    private async Task<bool> StartPreviousAsync(GearsProject project, EnvironmentSlug kind, HostedPart part, AppHost host, (string Dll, string Commit)? previous,
+    private async Task<bool> StartPreviousAsync(GearsProject project, EnvironmentSlug kind, HostedPart part, string id, AppHost host, (string Dll, string Commit)? previous,
         BuildContext context, string why)
     {
         if (previous is not { } last || !File.Exists(last.Dll))
         {
-            context.Log($"The {Name(project, kind)} {What(part)} stays stopped: there's no previous version to start again.");
+            context.Log($"The {Name(project, kind)} {What(part, id)} stays stopped: there's no previous version to start again.");
             return false;
         }
-        context.Log($"Starting the previous version of the {Name(project, kind)} {What(part)} ({Short(last.Commit)}) again.");
+        context.Log($"Starting the previous version of the {Name(project, kind)} {What(part, id)} ({Short(last.Commit)}) again.");
         host.Begin(last.Commit);
         host.Commit = last.Commit;
         try
         {
-            if (await LaunchAsync(project, kind, part, host, last.Dll, last.Commit, context, user: null) is { } problem)
+            if (await LaunchAsync(project, kind, part, id, host, last.Dll, last.Commit, context, user: null) is { } problem)
             {
                 host.Fail(context, $"The previous version didn't start either: {problem}");
                 return false;
@@ -281,28 +291,28 @@ public sealed class AppHostManager : IDisposable
             return false;
         }
         host.Note($"Running the previous version ({Short(last.Commit)}): {why}");
-        context.Log($"  The {Name(project, kind)} {What(part)} runs its previous version.");
+        context.Log($"  The {Name(project, kind)} {What(part, id)} runs its previous version.");
         return true;
     }
 
     private async Task<BuildOutcome> RunAsync(GearsProject project, GearsUser user, EnvironmentSlug kind, string applied, BuildContext context,
-        HostedPart part)
+        HostedPart part, string id)
     {
-        var host = _hosts.GetOrAdd((project.Id, kind, part), _ => new AppHost());
+        var host = _hosts.GetOrAdd((project.Id, kind, part, id), _ => new AppHost());
         // What ran, to start again if this one doesn't (Project-Build-Plan step 3): only when it was
         // running, or stopped for a build.
         var previous = host.Status == AppStatus.Running || host.Held ? host.LastGood : null;
         host.Held = false;
         host.Kill(null);
         host.Begin(applied);
-        var outcome = await BuildAndLaunchAsync(project, user, kind, applied, context, part, host);
+        var outcome = await BuildAndLaunchAsync(project, user, kind, applied, context, part, id, host);
         if (outcome.Status == BuildStatus.Failed && previous is not null && !context.Token.IsCancellationRequested)
-            await StartPreviousAsync(project, kind, part, host, previous, context, $"{Short(applied)} didn't start.");
+            await StartPreviousAsync(project, kind, part, id, host, previous, context, $"{Short(applied)} didn't start.");
         return outcome;
     }
 
     private async Task<BuildOutcome> BuildAndLaunchAsync(GearsProject project, GearsUser user, EnvironmentSlug kind, string applied, BuildContext context,
-        HostedPart part, AppHost host)
+        HostedPart part, string id, AppHost host)
     {
         try
         {
@@ -383,11 +393,11 @@ public sealed class AppHostManager : IDisposable
                     context.Log("  The pipelines above have errors, so the Worker doesn't run them.");
             }
 
-            var hosts = HostsFolder(project, kind, part);
+            var hosts = HostsFolder(project, kind, part, id);
             var copy = Path.Combine(hosts, $"{DateTime.UtcNow:yyyyMMddHHmmssfff}");
             CopyFolder(output.Directory!.FullName, copy);
 
-            if (await LaunchAsync(project, kind, part, host, Path.Combine(copy, dll), commit, context, user) is { } problem)
+            if (await LaunchAsync(project, kind, part, id, host, Path.Combine(copy, dll), commit, context, user) is { } problem)
                 return host.Fail(context, problem);
             foreach (var old in Directory.EnumerateDirectories(hosts).Where(d => !string.Equals(d, copy, StringComparison.OrdinalIgnoreCase)))
                 TryDelete(old);
@@ -401,8 +411,8 @@ public sealed class AppHostManager : IDisposable
         catch (Exception ex)
         {
             if (ex is not GearsException)
-                _logger.LogError(ex, "The {Environment} {Part} of {Project} couldn't start.", kind, What(part), project.Slug);
-            return host.Fail(context, ex is GearsException ? ex.Message : $"The {What(part)} couldn't start: {ex.Message}");
+                _logger.LogError(ex, "The {Environment} {Part} of {Project} couldn't start.", kind, What(part, id), project.Slug);
+            return host.Fail(context, ex is GearsException ? ex.Message : $"The {What(part, id)} couldn't start: {ex.Message}");
         }
     }
 
@@ -411,8 +421,8 @@ public sealed class AppHostManager : IDisposable
     /// Returns why it isn't running, or <see langword="null"/>. A <paramref name="user"/> is
     /// remembered as wanting it; a previous version started again is wanted already.
     /// </summary>
-    private async Task<string?> LaunchAsync(GearsProject project, EnvironmentSlug kind, HostedPart part, AppHost host, string dll, string commit, BuildContext context,
-        GearsUser? user)
+    private async Task<string?> LaunchAsync(GearsProject project, EnvironmentSlug kind, HostedPart part, string id, AppHost host, string dll, string commit,
+        BuildContext context, GearsUser? user)
     {
         var connection = _environments.ConnectionString(project, kind)
             ?? throw new GearsException(GearsError.Validation, $"The {Name(project, kind)} database isn't configured.");
@@ -423,34 +433,40 @@ public sealed class AppHostManager : IDisposable
         var folder = Path.GetDirectoryName(dll)!;
         var port = FreePort();
         var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-        context.Log($"Starting the {Name(project, kind)} {What(part)} on {Short(commit)}.");
+        context.Log($"Starting the {Name(project, kind)} {What(part, id)} on {Short(commit)}.");
         // Each Database Data Source's connection string, from the environment's Vault (GearsDatabases.cs).
         var databases = DatabaseConnections(project, kind, await _workspace.ReadDataSourcesAtAsync(project, commit, context.Token), context.Log);
         var start = StartInfo(project, kind, dll, folder, port, key, connection, databases);
         if (part == HostedPart.Worker)
         {
-            // It has no address: its workers, and how each runs here.
+            // It has no address. It reads what it runs by its id, in the environment's database
+            // (Project-Build-Plan step 5), so that's there before it starts.
             foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("ASPNETCORE_", StringComparison.Ordinal) || k == "Gears__HostKey").ToList())
                 start.Environment.Remove(name);
             start.Environment["DOTNET_ENVIRONMENT"] = kind.IsDevelopment ? "Development" : Name(project, kind).Replace(" ", "");
-            var workers = await _workers.GetAsync(project, kind, context.Token);
-            foreach (var (name, value) in ProjectWorkers.Configuration(workers))
-                start.Environment[name] = value;
-            context.Log(workers.Workers.Count == 0
-                ? "  Its pipelines name no workers yet, so it has nothing to run."
-                : $"  Workers: {string.Join(", ", workers.Workers.Select(w => w.Enabled ? $"{w.Name} ({w.Concurrency} at once)" : $"{w.Name} (off)"))}.");
+            start.ArgumentList.Add("--worker-id");
+            start.ArgumentList.Add(id);
+            var worker = await _workers.EnsureAsync(project, kind, id, context.Token);
+            if (worker.RunBy != Pipelines.WorkerRunBy.Gears)
+                return $"The Worker {id} runs elsewhere, so Gears doesn't start it. Start it where it runs, with --worker-id {id}.";
+            var pools = (await _workers.GetAsync(project, kind, context.Token)).Workers.Select(p => p.Name).ToList();
+            var runs = worker.Resolve(pools);
+            context.Log(!worker.Enabled ? "  It's off, so it runs nothing."
+                : pools.Count == 0 ? "  Its pipelines name no pools yet, so it has nothing to run."
+                : runs.Count == 0 ? $"  It runs none of the pools the pipelines name ({string.Join(", ", pools)})."
+                : $"  Pools: {string.Join(", ", runs.Select(w => $"{w.Name} ({w.Concurrency} at once)"))}.");
         }
         host.Copy = dll;
-        if (host.Launch(start, part == HostedPart.Api ? new Uri($"http://127.0.0.1:{port}/") : null, key, context.Log, HostsFolder(project, kind, part)) is { } jobProblem)
-            _logger.LogWarning("The {Environment} {Part} of {Project} isn't in Gears' job object, so it outlives Gears if Gears is killed: {Reason}", kind, What(part), project.Slug, jobProblem);
+        if (host.Launch(start, part == HostedPart.Api ? new Uri($"http://127.0.0.1:{port}/") : null, key, context.Log, HostsFolder(project, kind, part, id)) is { } jobProblem)
+            _logger.LogWarning("The {Environment} {Part} of {Project} isn't in Gears' job object, so it outlives Gears if Gears is killed: {Reason}", kind, What(part, id), project.Slug, jobProblem);
 
         if (await (part == HostedPart.Api ? WaitUntilReadyAsync(host, context) : WaitUntilStartedAsync(host, context)) is { } problem)
             return problem;
         host.Ready();
         host.LastGood = (dll, commit);
         if (user is not null)
-            Remember(project, kind, user, part);
-        context.Log($"  The {Name(project, kind)} {What(part)} is running.");
+            Remember(project, kind, user, part, id);
+        context.Log($"  The {Name(project, kind)} {What(part, id)} is running.");
         return null;
     }
 
@@ -566,16 +582,16 @@ public sealed class AppHostManager : IDisposable
     {
         if (kind.IsDevelopment && !released)
             return;
-        foreach (var part in Enum.GetValues<HostedPart>())
+        foreach (var (part, id) in Instances(project, kind))
         {
-            if (Wanted(project, kind, part) is not { } userId)
+            if (Wanted(project, kind, part, id) is not { } userId)
                 continue;
             _ = Task.Run(async () =>
             {
                 try
                 {
                     // Files the running one doesn't read: it keeps going past them.
-                    if (Find(project, kind, part) is { Status: AppStatus.Running, Commit: { } running } host
+                    if (Find(project, kind, part, id) is { Status: AppStatus.Running, Commit: { } running } host
                         && _environments.Info(project, kind).AppliedCommit is { } applied
                         && (await _workspace.ChangedFilesAsync(project, running, applied)).All(path => Unread(part, path)))
                     {
@@ -584,11 +600,11 @@ public sealed class AppHostManager : IDisposable
                     }
                     var user = _db.Find<GearsUser>(q => q.ToList()).FirstOrDefault(u => u.Id.ToString() == userId);
                     if (user is not null)
-                        await StartAsync(project, user, kind, TimeSpan.FromMinutes(10), part);
+                        await StartAsync(project, user, kind, TimeSpan.FromMinutes(10), part, id);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "The {Environment} {Part} of {Project} didn't restart on the new commit.", kind, What(part), project.Slug);
+                    _logger.LogWarning(ex, "The {Environment} {Part} of {Project} didn't restart on the new commit.", kind, What(part, id), project.Slug);
                 }
             });
         }
@@ -607,21 +623,21 @@ public sealed class AppHostManager : IDisposable
         var target = kind.IsDevelopment ? await _workspace.HeadAsync(project, token) : _environments.Info(project, kind).AppliedCommit;
         if (target is null)
             return parts;
-        foreach (var part in Enum.GetValues<HostedPart>())
+        foreach (var (part, id) in Instances(project, kind))
         {
-            if (Wanted(project, kind, part) is null)
+            if (Wanted(project, kind, part, id) is null)
                 continue;
-            var host = Find(project, kind, part);
+            var host = Find(project, kind, part, id);
             // Starting on the commit already: nothing to do.
             if (host is { Status: AppStatus.Starting } && host.Commit == target)
                 continue;
             if (host is not { Status: AppStatus.Running or AppStatus.Starting, Commit: { } running })
             {
-                parts.Add(new OutOfDatePart(part, host?.Commit, Running: false));
+                parts.Add(new OutOfDatePart(part, host?.Commit, Running: false, id));
                 continue;
             }
             if (running != target && !(await _workspace.ChangedFilesAsync(project, running, target)).All(path => Unread(part, path)))
-                parts.Add(new OutOfDatePart(part, running, Running: true));
+                parts.Add(new OutOfDatePart(part, running, Running: true, id));
         }
         return parts;
     }
@@ -634,7 +650,10 @@ public sealed class AppHostManager : IDisposable
     /// <exception cref="GearsException">The Worker isn't running, or the command failed (its error is the message).</exception>
     public async Task<JsonElement> WorkerCommandAsync(GearsProject project, EnvironmentSlug kind, IReadOnlyList<string> args, CancellationToken token = default)
     {
-        if (Find(project, kind, HostedPart.Worker) is not { Status: AppStatus.Running, Copy: { } dll, Commit: { } commit })
+        // Any of the environment's running Workers (the main one first): the command works on the database, not its pools.
+        if (Instances(project, kind).Where(i => i.Part == HostedPart.Worker).OrderBy(i => i.Id == WorkerConfiguration.MainId ? 0 : 1)
+                .Select(i => Find(project, kind, i.Part, i.Id)).FirstOrDefault(h => h is { Status: AppStatus.Running, Copy: not null, Commit: not null })
+            is not { Copy: { } dll, Commit: { } commit })
             throw new GearsException(GearsError.Conflict, $"The {Name(project, kind)} Worker isn't running. Start it on the Environment page first.");
         var connection = _environments.ConnectionString(project, kind)
             ?? throw new GearsException(GearsError.Validation, $"The {Name(project, kind)} database isn't configured.");
@@ -642,8 +661,6 @@ public sealed class AppHostManager : IDisposable
         var start = StartInfo(project, kind, dll, Path.GetDirectoryName(dll)!, 0, string.Empty, connection, databases);
         foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("ASPNETCORE_", StringComparison.Ordinal) || k == "Gears__HostKey").ToList())
             start.Environment.Remove(name);
-        foreach (var (name, value) in ProjectWorkers.Configuration(await _workers.GetAsync(project, kind, token)))
-            start.Environment[name] = value;
         start.ArgumentList.Add("gears-work");
         foreach (var arg in args)
             start.ArgumentList.Add(arg);
@@ -681,27 +698,57 @@ public sealed class AppHostManager : IDisposable
         }
     }
 
-    private static string What(HostedPart part) => part == HostedPart.Api ? "app" : "Worker";
+    private static string What(HostedPart part, string id = "")
+        => part == HostedPart.Api ? "app" : id is "" or WorkerConfiguration.MainId ? "Worker" : $"Worker {id}";
 
-    // The app's copies are under its environment's folder; the Worker's beside it.
-    private string HostsFolder(GearsProject project, EnvironmentSlug kind, HostedPart part)
-        => Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug, part == HostedPart.Api ? kind.Value : $"{kind.Value}-worker"));
+    // The id a part is kept by: none for the app, a Worker's (the main one by default).
+    private static string IdOf(HostedPart part, string? workerId) => part == HostedPart.Api ? "" : workerId ?? WorkerConfiguration.MainId;
 
-    private AppHost? Find(GearsProject project, EnvironmentSlug kind, HostedPart part = HostedPart.Api) => _hosts.GetValueOrDefault((project.Id, kind, part));
+    // The app's copies are under its environment's folder; each Worker's beside it.
+    private string HostsFolder(GearsProject project, EnvironmentSlug kind, HostedPart part, string id)
+        => Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug,
+            part == HostedPart.Api ? kind.Value : id == WorkerConfiguration.MainId ? $"{kind.Value}-worker" : $"{kind.Value}-worker-{id}"));
+
+    private AppHost? Find(GearsProject project, EnvironmentSlug kind, HostedPart part = HostedPart.Api, string? workerId = null)
+        => _hosts.GetValueOrDefault((project.Id, kind, part, IdOf(part, workerId)));
+
+    /// <summary>
+    /// What Gears runs or ran in an environment: the app, and each Worker that's wanted (started
+    /// and not stopped) or that it has a process for (Project-Build-Plan step 5).
+    /// </summary>
+    private IEnumerable<(HostedPart Part, string Id)> Instances(GearsProject project, EnvironmentSlug kind)
+    {
+        yield return (HostedPart.Api, "");
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        var folder = Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug, kind.Value));
+        if (Directory.Exists(folder))
+            foreach (var file in Directory.EnumerateFiles(folder, "worker*.json").Select(Path.GetFileNameWithoutExtension))
+                ids.Add(file == "worker" ? WorkerConfiguration.MainId : file!["worker-".Length..]);
+        foreach (var key in _hosts.Keys.Where(k => k.Project == project.Id && k.Kind == kind && k.Part == HostedPart.Worker))
+            ids.Add(key.Id);
+        foreach (var id in ids.Order(StringComparer.Ordinal))
+            yield return (HostedPart.Worker, id);
+    }
+
+    /// <summary>The ids of the environment's Workers Gears runs now or wants running.</summary>
+    public IReadOnlyList<string> WorkerIds(GearsProject project, EnvironmentSlug kind)
+        => [.. Instances(project, kind).Where(i => i.Part == HostedPart.Worker).Select(i => i.Id)];
 
     // Whether an app is wanted is kept next to its copies (app.json), so it survives restarts
     // without a Gears database change.
     // An environment's name, for messages and logs.
     private string Name(GearsProject project, EnvironmentSlug kind) => _environments.Info(project, kind).Name;
 
-    private string WantedFile(GearsProject project, EnvironmentSlug kind, HostedPart part)
-        => Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug, kind.Value, part == HostedPart.Api ? "app.json" : "worker.json"));
+    // The main Worker keeps worker.json (as the only one did); another, worker-{id}.json.
+    private string WantedFile(GearsProject project, EnvironmentSlug kind, HostedPart part, string id)
+        => Path.GetFullPath(Path.Combine(_options.HostsPath, project.Slug, kind.Value,
+            part == HostedPart.Api ? "app.json" : id == WorkerConfiguration.MainId ? "worker.json" : $"worker-{id}.json"));
 
-    private string? Wanted(GearsProject project, EnvironmentSlug kind, HostedPart part = HostedPart.Api)
+    private string? Wanted(GearsProject project, EnvironmentSlug kind, HostedPart part = HostedPart.Api, string id = "")
     {
         try
         {
-            var file = WantedFile(project, kind, part);
+            var file = WantedFile(project, kind, part, IdOf(part, id is "" ? null : id));
             return File.Exists(file) ? JsonSerializer.Deserialize<WantedApp>(File.ReadAllText(file))?.UserId : null;
         }
         catch (Exception e) when (e is IOException or JsonException)
@@ -710,16 +757,16 @@ public sealed class AppHostManager : IDisposable
         }
     }
 
-    private void Remember(GearsProject project, EnvironmentSlug kind, GearsUser user, HostedPart part)
+    private void Remember(GearsProject project, EnvironmentSlug kind, GearsUser user, HostedPart part, string id)
     {
-        var file = WantedFile(project, kind, part);
+        var file = WantedFile(project, kind, part, id);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllText(file, JsonSerializer.Serialize(new WantedApp(user.Id.ToString())));
     }
 
-    private void Forget(GearsProject project, EnvironmentSlug kind, HostedPart part)
+    private void Forget(GearsProject project, EnvironmentSlug kind, HostedPart part, string id)
     {
-        var file = WantedFile(project, kind, part);
+        var file = WantedFile(project, kind, part, id);
         if (File.Exists(file))
             File.Delete(file);
     }
