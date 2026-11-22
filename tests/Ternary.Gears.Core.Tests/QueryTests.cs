@@ -191,6 +191,104 @@ public sealed class QueryTests : IDisposable
         Assert.Equal("Green Tea", row[1]);
     }
 
+    private static readonly QuerySource Supplier = new("Supplier", "Supplier",
+    [
+        new QueryField("Id", "_id", QueryFieldType.Key, Nullable: false),
+        new QueryField("Name", "Name", QueryFieldType.Text, Nullable: false),
+        new QueryField("Country", "Country", QueryFieldType.Text)
+    ]);
+
+    private static QuerySource SuppliedProduct(string idName) => Product(idName) with
+    {
+        Fields = [.. Product(idName).Fields, new QueryField("SupplierId", "SupplierId", QueryFieldType.Key)]
+    };
+
+    /// <summary>Products and their suppliers (the mug has none), joined by the key each product holds.</summary>
+    private static QueryModel ProductsBySupplier(JoinKind kind) => new()
+    {
+        Source = "Product",
+        Joins = [new QueryJoin { Name = "Supplier", Source = "Supplier", Kind = kind, On = [new JoinMatch("SupplierId", "Id")] }],
+        Columns = ["Name", "Supplier.Name"],
+        Sort = [new QuerySort("Name")]
+    };
+
+    [Fact]
+    public async Task LiteDb_joins_in_memory()
+    {
+        var connection = $"Filename={Path.Combine(_folder, "joins.litedb")}";
+        using (var db = new LiteDatabase(connection))
+        {
+            var leaf = ObjectId.NewObjectId();
+            var bean = ObjectId.NewObjectId();
+            db.GetCollection("Supplier").Insert([
+                new BsonDocument { ["_id"] = leaf, ["Name"] = "Leaf & Co", ["Country"] = "NZ" },
+                new BsonDocument { ["_id"] = bean, ["Name"] = "Bean Ltd", ["Country"] = "BR" }]);
+            db.GetCollection("Product").Insert([
+                new BsonDocument { ["_id"] = ObjectId.NewObjectId(), ["Name"] = "Green Tea", ["Price"] = 12.50m, ["SupplierId"] = leaf },
+                new BsonDocument { ["_id"] = ObjectId.NewObjectId(), ["Name"] = "Iced Tea", ["Price"] = 9.00m, ["SupplierId"] = leaf },
+                new BsonDocument { ["_id"] = ObjectId.NewObjectId(), ["Name"] = "Coffee", ["Price"] = 4.25m, ["SupplierId"] = bean },
+                new BsonDocument { ["_id"] = ObjectId.NewObjectId(), ["Name"] = "Mug", ["Price"] = 15.00m }]);
+        }
+        QuerySource[] sources = [SuppliedProduct("_id"), Supplier];
+
+        var left = await _runner.RunAsync(DataSourceProvider.LiteDb, connection, QueryTranslator.Translate(ProductsBySupplier(JoinKind.Left), sources, QueryDialect.LiteDb));
+        Assert.Equal(["Name", "Supplier.Name"], left.Columns.Select(c => c.Name));
+        Assert.Equal([["Coffee", "Bean Ltd"], ["Green Tea", "Leaf & Co"], ["Iced Tea", "Leaf & Co"], ["Mug", null]], left.Rows);
+        Assert.Equal(4, left.Total);
+
+        // Filtered on the joined side, then grouped and totalled.
+        var query = ProductsBySupplier(JoinKind.Inner);
+        query.Filter = new FilterGroup { Children = [new FilterCondition { Field = "Supplier.Country", Operator = FilterOperator.Equals, Value = "nz" }] };
+        query.GroupBy = [new QueryGroup("Supplier.Name")];
+        query.Aggregates = [new QueryAggregate(AggregateFunction.Sum, "Price")];
+        query.Sort = [];
+        var totals = await _runner.RunAsync(DataSourceProvider.LiteDb, connection, QueryTranslator.Translate(query, sources, QueryDialect.LiteDb));
+        Assert.Equal(["Leaf & Co", 21.50m], Assert.Single(totals.Rows));
+    }
+
+    [Fact]
+    public async Task MongoDb_joins_with_lookups()
+    {
+        // As SummaryQueryTests: a connection string with {db} where the database goes, else skipped.
+        var template = Environment.GetEnvironmentVariable("GEARS_TEST_MONGODB");
+        Assert.SkipWhen(template is null, "Set GEARS_TEST_MONGODB to run against MongoDB.");
+        var name = $"gears_joins_{Guid.NewGuid():N}"[..30];
+        var connection = template!.Replace("{db}", name);
+        var client = new MongoDB.Driver.MongoClient(MongoDB.Driver.MongoUrl.Create(connection));
+        var database = client.GetDatabase(name);
+        try
+        {
+            var leaf = MongoDB.Bson.ObjectId.GenerateNewId();
+            var bean = MongoDB.Bson.ObjectId.GenerateNewId();
+            await database.GetCollection<MongoDB.Bson.BsonDocument>("Supplier").InsertManyAsync([
+                new() { ["_id"] = leaf, ["Name"] = "Leaf & Co", ["Country"] = "NZ" },
+                new() { ["_id"] = bean, ["Name"] = "Bean Ltd", ["Country"] = "BR" }]);
+            await database.GetCollection<MongoDB.Bson.BsonDocument>("Product").InsertManyAsync([
+                new() { ["Name"] = "Green Tea", ["Price"] = new MongoDB.Bson.Decimal128(12.50m), ["SupplierId"] = leaf },
+                new() { ["Name"] = "Iced Tea", ["Price"] = new MongoDB.Bson.Decimal128(9.00m), ["SupplierId"] = leaf },
+                new() { ["Name"] = "Coffee", ["Price"] = new MongoDB.Bson.Decimal128(4.25m), ["SupplierId"] = bean },
+                new() { ["Name"] = "Mug", ["Price"] = new MongoDB.Bson.Decimal128(15.00m), ["SupplierId"] = MongoDB.Bson.BsonNull.Value }]);
+            QuerySource[] sources = [SuppliedProduct("_id"), Supplier];
+
+            var left = await _runner.RunAsync(DataSourceProvider.MongoDb, connection, QueryTranslator.Translate(ProductsBySupplier(JoinKind.Left), sources, QueryDialect.MongoDb));
+            Assert.Equal(["Name", "Supplier.Name"], left.Columns.Select(c => c.Name));
+            Assert.Equal([["Coffee", "Bean Ltd"], ["Green Tea", "Leaf & Co"], ["Iced Tea", "Leaf & Co"], ["Mug", null]], left.Rows);
+            Assert.Equal(4, left.Total);
+
+            var query = ProductsBySupplier(JoinKind.Inner);
+            query.Filter = new FilterGroup { Children = [new FilterCondition { Field = "Supplier.Country", Operator = FilterOperator.Equals, Value = "NZ" }] };
+            query.GroupBy = [new QueryGroup("Supplier.Name")];
+            query.Aggregates = [new QueryAggregate(AggregateFunction.Sum, "Price")];
+            query.Sort = [];
+            var totals = await _runner.RunAsync(DataSourceProvider.MongoDb, connection, QueryTranslator.Translate(query, sources, QueryDialect.MongoDb));
+            Assert.Equal(["Leaf & Co", 21.50m], Assert.Single(totals.Rows));
+        }
+        finally
+        {
+            await client.DropDatabaseAsync(name);
+        }
+    }
+
     [Fact]
     public async Task LiteDb_raw_queries_read_unless_writes_are_allowed()
     {

@@ -55,6 +55,7 @@ public sealed partial class QueryRunner
         {
             DataSourceProvider.MongoDb when query.MongoAggregate is not null => await RunMongoAggregateAsync(connectionString, query, token),
             DataSourceProvider.MongoDb => await RunMongoAsync(connectionString, query, token),
+            DataSourceProvider.LiteDb when query.Joined is not null => JoinLiteDb(connectionString, query),
             DataSourceProvider.LiteDb when query.Summary is not null => SummarizeLiteDb(connectionString, query),
             DataSourceProvider.LiteDb => RunLiteDb(connectionString, query),
             _ => await RunSqlAsync(provider, connectionString, query.Command!.Select, query.Command.Count, query.Command.Parameters, query.Columns, write: false, token)
@@ -437,6 +438,39 @@ public sealed partial class QueryRunner
         var columns = query.Columns.Select(f => new QueryColumn(f.Name, f.Type)).ToList();
         var shown = rows.Take(MaxRows).Select(r => r.Select((v, i) => Display(v, columns[i].Type)).ToArray()).ToList();
         return new QueryResult(columns, shown, total, null, rows.Count > MaxRows, watch.ElapsedMilliseconds);
+    }
+
+    /// <summary>The most records a joined LiteDB query reads from each collection to join them in memory.</summary>
+    public const int MaxJoinedRecords = 50_000;
+
+    /// <summary>
+    /// A joined query on LiteDB, which can't join: each collection it names is read whole (at most
+    /// <see cref="MaxJoinedRecords"/> records), and joined, filtered, sorted and paged (or grouped
+    /// and totalled) here (<see cref="MemoryQuery"/>).
+    /// </summary>
+    /// <exception cref="GearsException">A collection has more records than that.</exception>
+    private static QueryResult JoinLiteDb(string connectionString, TranslatedQuery query)
+    {
+        var watch = Stopwatch.StartNew();
+        var spec = query.Joined!;
+        using var db = OpenLiteDb(connectionString, readOnly: true);
+        var records = new Dictionary<string, List<Func<string, object?>>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var read in spec.Reads)
+        {
+            List<Func<string, object?>> found = [];
+            foreach (var document in db.GetCollection(read.Collection).FindAll())
+            {
+                if (found.Count == MaxJoinedRecords)
+                    throw new GearsException(GearsError.Validation,
+                        $"{read.Source} has more than {MaxJoinedRecords:N0} records, too many to join in memory: LiteDB can't join, so Gears reads each collection to. Query it without the join.");
+                found.Add(name => document.TryGetValue(name, out var value) ? FromLiteBson(value) : null);
+            }
+            records[read.Source] = found;
+        }
+        var result = MemoryQuery.Run(spec.Query, spec.Sources, name => records.GetValueOrDefault(name) ?? []);
+        var columns = result.Columns.Select(f => new QueryColumn(f.Name, f.Type)).ToList();
+        var rows = result.Rows.Take(MaxRows).Select(r => r.Select((v, i) => Display(v, columns[i].Type)).ToArray()).ToList();
+        return new QueryResult(columns, rows, result.Total, null, result.Rows.Count > MaxRows, watch.ElapsedMilliseconds);
     }
 
     private static QueryResult RunLiteDbRaw(string connectionString, string text, bool allowWrites)

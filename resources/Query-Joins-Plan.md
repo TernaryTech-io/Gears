@@ -167,14 +167,29 @@ From a model, the Join tab offers each relationship in both directions:
    - Joins aren't offered on files queried in memory, nor on MongoDB and LiteDB (step 4).
 4. **MongoDB and LiteDB:** the aggregation for MongoDB, the in-memory joins for LiteDB with their
    row limit.
+   - **Built (2026-11-22):** MongoDB as an `aggregate` (`$lookup` and `$unwind` per join, the
+     filter first when it names only the main model's fields, columns aliased `c0`…). LiteDB
+     through `TranslatedQuery.Joined`: Gears' runner reads each collection whole, at most
+     `QueryRunner.MaxJoinedRecords` (50,000, the open question's guess) each, and
+     `MemoryQuery` joins, filters, sorts, pages and totals. Numbers match by value (7 = 7.0); an
+     empty value never matches, as in SQL. The Studio offers joins on both.
+   - **MongoDB projects have no relationships** (Gears doesn't allow them there), so their joins
+     match fields; a MongoDB Database Data Source joins along its foreign keys.
+   - **On LiteDB,** a has one joins by the key property Gears generates (`CustomerId`, which pages
+     set); a single-sided has many by `OrderId` on the lines, which LiteDB doesn't keep in step
+     with the order's list by itself.
+   - Tests: `JoinTests` (Ternary.Data.Query: the MongoDB pipeline, the LiteDB reads, joins in
+     memory), `QueryTests` (Gears Core: LiteDB on a real file, and MongoDB when
+     `GEARS_TEST_MONGODB` is set) and `QueryJoinTests.LiteDb_joins_along_a_relationship_in_memory`
+     (a LiteDB project).
 5. **Pages:** joined saved queries in tables and charts, joined columns read-only. The exit test:
    a project with Orders, Customers and an unrelated price list, queried through a relationship
    and a manual join on each provider, and shown on a page.
 
 ## Open questions
 
-- **The LiteDB row limit:** the runner's `MaxRows` for the result, but how many rows may be read to
-  join? A first guess: 50,000 per source.
+- **The LiteDB row limit:** 50,000 records read per collection (built in step 4); a collection with
+  more says so. Raise it if real projects need it.
 - **Column names on pages:** `Customer.Name` as the column's key, and "Customer Name" as its
   default heading?
 - **Later:** joins across two data sources (in memory), and suggesting a relationship when the

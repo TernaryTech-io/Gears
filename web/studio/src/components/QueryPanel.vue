@@ -135,8 +135,8 @@ const allFields = computed<QueryField[]>(() => {
 })
 const fieldNames = computed(() => allFields.value.map(f => f.name))
 const fieldItems = computed(() => allFields.value.map(f => ({ label: f.name, value: f.name, group: f.group })))
-/** Joins run in the databases' own queries: not on a file in memory, and not on MongoDB or LiteDB yet. */
-const canJoin = computed(() => !inMemory.value && !['MongoDb', 'LiteDb'].includes(schema.value?.dialect ?? ''))
+/** Joins run on databases (LiteDB's in memory on the Gears server), not on a file queried in memory. */
+const canJoin = computed(() => !inMemory.value)
 // A summarizing query returns its groups and totals, and sorts by them.
 const summarizes = computed(() => groupBy.value.length > 0 || aggregates.value.length > 0)
 
@@ -614,7 +614,7 @@ function addSort() {
                   @rename="renameJoin" @remove="removeJoin" />
                 <p v-else-if="!source" class="small text-secondary mb-0">Choose a model first.</p>
                 <p v-else class="small text-secondary mb-0">
-                  {{ inMemory ? `Queries on ${dataSource} run in memory, on one model: they don't join.` : `Queries on ${dialect} don't join other models yet.` }}
+                  Queries on {{ dataSource }} run in memory, on one model: they don't join.
                 </p>
               </template>
               <template v-else-if="stepTab === 'groups' || stepTab === 'totals'">

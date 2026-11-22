@@ -9,7 +9,7 @@ namespace Ternary.Gears.Server.Tests;
 /// Joins in the Query Builder on a real project (Query-Joins-Plan, step 2): tables EF made through
 /// Gears' build, joined along a has one, its other side, a single-sided has many, a dataset, a
 /// multi-select dataset's join table, and a manual match. On SQLite, and on PostgreSQL when
-/// <c>GEARS_TEST_PGSQL</c> holds a connection string to a server it may create databases on.
+/// <c>GEARS_TEST_PGSQL</c> holds a connection string with a <c>{db}</c> placeholder (as the Core tests').
 /// Real builds and migrations; needs the package feed. About a minute each.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -22,9 +22,65 @@ public class QueryJoinTests
     [Fact]
     public Task PostgreSql_joins_along_relationships_and_matched_fields()
     {
-        var server = Environment.GetEnvironmentVariable("GEARS_TEST_PGSQL");
-        Assert.SkipWhen(string.IsNullOrEmpty(server), "Set GEARS_TEST_PGSQL to a PostgreSQL connection string (without a database) to run this.");
-        return JoinsAsync("PgSql", $"{server!.TrimEnd(';')};Database=gears_joins_{Guid.NewGuid():N}");
+        // As the Core tests: a connection string with {db} where the database goes.
+        var template = Environment.GetEnvironmentVariable("GEARS_TEST_PGSQL");
+        Assert.SkipWhen(template is null, "Set GEARS_TEST_PGSQL to run against PostgreSQL.");
+        return JoinsAsync("PgSql", template!.Replace("{db}", $"gears_joins_{Guid.NewGuid():N}"[..30]));
+    }
+
+    /// <summary>LiteDB can't join: Gears reads both collections and joins them in memory, along the relationship.</summary>
+    [Fact]
+    public async Task LiteDb_joins_along_a_relationship_in_memory()
+    {
+        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Core.*.nupkg").Any(),
+            "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
+        using var app = new GearsApp(Edition.Enterprise);
+        var owner = await app.ActivateAsync();
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Lite Joins", provider = "LiteDb" }, Json))).GetProperty("id").GetString()!;
+        await SaveModelAsync(owner, id, new
+        {
+            models = new object[]
+            {
+                new { name = "Customer", relations = Array.Empty<object>(), properties = new object[] { new { name = "Name", type = "String", nullable = false, required = true, maxLength = 100 } } },
+                new
+                {
+                    name = "Order",
+                    properties = new object[] { new { name = "Number", type = "String", nullable = false, required = true, maxLength = 20 } },
+                    relations = new object[] { new { name = "Customer", kind = "HasOne", target = "Customer" } }
+                }
+            }
+        });
+        foreach (var insert in new[]
+        {
+            "INSERT INTO Customer VALUES {_id: {$oid: '010000000000000000000000'}, Name: 'Ada'}, {_id: {$oid: '020000000000000000000000'}, Name: 'Bo'}",
+            "INSERT INTO Order VALUES {_id: {$oid: '0b0000000000000000000000'}, Number: 'A-1', CustomerId: {$oid: '010000000000000000000000'}}, " +
+                "{_id: {$oid: '0c0000000000000000000000'}, Number: 'A-2', CustomerId: {$oid: '010000000000000000000000'}}, " +
+                "{_id: {$oid: '0d0000000000000000000000'}, Number: 'X-1'}"
+        })
+            await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/query/raw", new { text = insert, allowWrites = true }, Json));
+
+        var run = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/query/run", new
+        {
+            source = "Order",
+            joins = new[] { new { name = "Customer", relation = "Customer", kind = "Left" } },
+            columns = new[] { "Number", "Customer.Name" },
+            sort = new[] { new { field = "Number", descending = false } }
+        }, Json));
+        Assert.Contains("in memory", run.GetProperty("query").GetProperty("warnings")[0].GetString());
+        Assert.Equal(["A-1|Ada", "A-2|Ada", "X-1|"], run.GetProperty("result").GetProperty("rows").EnumerateArray()
+            .Select(r => string.Join("|", r.EnumerateArray().Select(v => v.ValueKind == JsonValueKind.Null ? "" : v.ToString()))));
+
+        // From the other side: each customer's orders, counted.
+        var counted = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/query/run", new
+        {
+            source = "Customer",
+            joins = new[] { new { name = "Orders", relation = "Order.Customer", kind = "Left" } },
+            groupBy = new[] { new { field = "Name" } },
+            aggregates = new[] { new { function = "Count", field = "Orders.Id" } },
+            sort = new[] { new { field = "Name", descending = false } }
+        }, Json));
+        Assert.Equal(["Ada|2", "Bo|0"], counted.GetProperty("result").GetProperty("rows").EnumerateArray()
+            .Select(r => string.Join("|", r.EnumerateArray().Select(v => v.ToString()))));
     }
 
     private static async Task JoinsAsync(string provider, string? connectionString)
