@@ -83,7 +83,7 @@ function setBetween(c: FilterCondition, index: number, value: string) {
     <template v-for="(child, index) in group.children" :key="index">
       <FilterGroupEditor v-if="child.kind === 'group'" :group="child" :fields="fields" :depth="depth + 1" @remove="removeAt(index)" />
       <div v-else class="condition">
-        <TSelect :model-value="child.field" :items="fields.map(f => f.name)" size="sm" aria-label="Field"
+        <TSelect :model-value="child.field" :items="fields.map(f => ({ label: f.name, value: f.name, group: f.group }))" size="sm" aria-label="Field"
           @update:model-value="setField(child, String($event))" />
         <TSelect :model-value="child.operator" :items="operators(child)" size="sm" aria-label="Comparison"
           @update:model-value="setOperator(child, $event as FilterOperator)" />

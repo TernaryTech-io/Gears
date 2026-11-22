@@ -22,17 +22,19 @@ const functionItems: SelectItem<AggregateFunction>[] = [
 const bucketItems: SelectItem<DateBucket | null>[] = [
   { label: 'Value', value: null }, { label: 'Year', value: 'Year' }, { label: 'Month', value: 'Month' }, { label: 'Day', value: 'Day' }
 ]
-const groupItems = computed(() => props.fields.filter(f => f.type !== 'Key' || f.name !== 'Id').map(f => f.name))
+// Listed under their model or join, when the query joins.
+const groupItems = computed<SelectItem<string>[]>(() => props.fields.filter(f => f.type !== 'Key' || f.name !== 'Id')
+  .map(f => ({ label: f.name, value: f.name, group: f.group })))
 
 /** The fields a function can total: any for a count (or none, for the rows), numbers for sums and averages. */
 function fieldItems(fn: AggregateFunction): SelectItem<string | null>[] {
   const allowed = fn === 'Count' ? props.fields : props.fields.filter(f => (fn === 'Sum' || fn === 'Average' ? numeric : ordered).includes(f.type))
-  return [...(fn === 'Count' ? [{ label: 'Rows', value: null }] : []), ...allowed.map(f => ({ label: f.name, value: f.name }))]
+  return [...(fn === 'Count' ? [{ label: 'Rows', value: null }] : []), ...allowed.map(f => ({ label: f.name, value: f.name, group: f.group }))]
 }
 
 function addGroup() {
   const used = new Set(groupBy.value.map(g => g.field))
-  const next = groupItems.value.find(f => !used.has(f))
+  const next = groupItems.value.map(i => i.value).find(f => !used.has(f))
   if (next) groupBy.value.push({ field: next, bucket: isDate(next) ? 'Month' : null })
 }
 function setGroupField(group: QueryGroup, field: string) {

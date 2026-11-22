@@ -150,6 +150,21 @@ From a model, the Join tab offers each relationship in both directions:
      PostgreSQL when `GEARS_TEST_PGSQL` is set).
 3. **The Studio's Join tab** and the grouped field pickers; joined queries saved and run. A browser
    check.
+   - **Built (2026-11-22):** `JoinEditor.vue` on the Join tab. **Add join** lists the main
+     model's relationships and each join's (one or many per row), then **Match fields…**. A new
+     join keeps rows without a match, so adding one never hides rows; it can be switched to only
+     matching rows.
+   - **A relationship join** says what it matches (`Order.CustomerId = Customer.Id`, or "through
+     OrderTag"), and notes when its rows multiply. It keeps its matched fields with it, for when
+     the relationship is renamed.
+   - **A matched join:** the model (datasets included), what it's joined to (the main model or an
+     earlier join), and pairs of fields, the joined side offering only fields of a fitting type.
+     Pairs still to choose are left out of the query and the saved definition.
+   - **Names** are committed when the field is left or Enter is pressed; renaming carries through
+     to the columns, conditions, groups, totals, sorts and joins made from it. **Removing** a join
+     removes the joins made from it and what names their fields, asking first when anything does.
+   - **The other steps** list joined fields under their join (and the main model's under its name).
+   - Joins aren't offered on files queried in memory, nor on MongoDB and LiteDB (step 4).
 4. **MongoDB and LiteDB:** the aggregation for MongoDB, the in-memory joins for LiteDB with their
    row limit.
 5. **Pages:** joined saved queries in tables and charts, joined columns read-only. The exit test:

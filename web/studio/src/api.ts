@@ -716,8 +716,26 @@ export type AggregateFunction = 'Count' | 'Sum' | 'Average' | 'Minimum' | 'Maxim
 export interface QueryGroup { field: string; bucket?: DateBucket | null }
 /** A total; `field` null counts rows, `name` null gets "Count" or "Sum of Total". */
 export interface QueryAggregate { function: AggregateFunction; field?: string | null; name?: string | null }
+/** Which rows a join keeps: only those with a match, or every row (its fields empty without one). */
+export type JoinKind = 'Inner' | 'Left'
+/** A pair of fields a join matches: one of what it's joined to, then one of the joined model. */
+export interface JoinMatch { from: string; to: string }
+/**
+ * Another model joined to the rows. Its fields are named `{name}.{field}` everywhere a field is
+ * named. `relation`: the relationship it follows (Gears works out `on` from it); otherwise `on`
+ * matches the fields. `from`: an earlier join's name, or empty for the main model.
+ */
+export interface QueryJoin { name: string; source: string; from?: string | null; kind: JoinKind; relation?: string | null; on: JoinMatch[] }
+/** A many-to-many's join table. */
+export interface QueryLink { table: string; schema?: string | null; from: JoinMatch; to: JoinMatch }
+/**
+ * A relationship a model's queries can join along: its own name, or `{Model}.{Relation}` for the
+ * other side of one another model holds; `many` when a row can match several.
+ */
+export interface QueryRelation { name: string; target: string; many: boolean; on: JoinMatch[]; link?: QueryLink | null }
 export interface QueryModel {
   source: string
+  joins?: QueryJoin[]
   columns: string[]
   /** With groups or aggregates the query summarizes: a row per group, its columns the groups then the totals. */
   groupBy?: QueryGroup[]
@@ -727,10 +745,16 @@ export interface QueryModel {
   skip: number
   take: number | null
 }
-export interface QueryField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[] }
-export interface QuerySource { name: string; fields: QueryField[] }
-/** canRaw: whether the caller may write queries by hand (a database's are read-only, for Builders). */
-export interface QuerySchema { provider: Provider; dialect: string; language: string; canWrite: boolean; canRaw?: boolean; sources: QuerySource[] }
+/** `group`: the Studio's own, for listing a query's fields under their model or join. */
+export interface QueryField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[]; group?: string }
+export interface QuerySource { name: string; fields: QueryField[]; relations?: QueryRelation[] }
+/**
+ * canRaw: whether the caller may write queries by hand (a database's are read-only, for Builders).
+ * datasets: the Project Database's datasets, which queries join (a dataset property's values) but don't query on their own.
+ */
+export interface QuerySchema {
+  provider: Provider; dialect: string; language: string; canWrite: boolean; canRaw?: boolean; sources: QuerySource[]; datasets?: QuerySource[]
+}
 export interface Translation { dialect: string; text: string; language: string; warnings: string[]; columns: { name: string; type: FieldType }[] }
 export interface QueryResult {
   columns: { name: string; type: FieldType | null }[]
