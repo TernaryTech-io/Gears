@@ -12,6 +12,8 @@ import { api, errorText, type AppBuilderSettings, type Project } from '../api'
 import { defaultTheme, withDefaults, type FullTheme } from '../appTheme'
 import { initials } from '../format'
 import SaveBuildGroup from './SaveBuildGroup.vue'
+import DraftNotice from './DraftNotice.vue'
+import { draftKey, useEditorDraft } from '../editorDraft'
 import { projectSaved } from '../projectBuild'
 
 const props = defineProps<{ project: Project }>()
@@ -27,6 +29,11 @@ const busy = ref(false)
 const error = ref('')
 const canEdit = computed(() => ['Builder', 'Developer', 'Owner'].includes(props.project.role))
 const dirty = computed(() => loaded.value && (JSON.stringify(theme.value) !== saved.value || logo.value !== savedLogo.value))
+// The theme's unsaved changes kept in this browser while you move around (editorDraft.ts); a
+// logo chosen but not saved is a file, which the browser's storage doesn't keep.
+const draft = useEditorDraft<FullTheme>(() => canEdit.value && loaded.value ? draftKey(props.project.id, 'theme') : null,
+  () => theme.value, () => loaded.value ? saved.value : null, () => loaded.value && JSON.stringify(theme.value) !== saved.value,
+  value => { theme.value = withDefaults(value) })
 
 function apply(settings: AppBuilderSettings) {
   theme.value = withDefaults(settings.theme)
@@ -43,6 +50,7 @@ onMounted(async () => {
   } finally {
     loaded.value = true
   }
+  draft.check()
 })
 
 async function save() {
@@ -55,6 +63,7 @@ async function save() {
     if (JSON.stringify(theme.value) !== saved.value)
       settings = await api.saveTheme(props.project.id, theme.value)
     if (settings) apply(settings)
+    draft.clear()
     toast.add({ title: 'Theme saved.', description: 'Committed to Development.', color: 'success', icon: 'check' })
     void projectSaved(props.project.id)
   } catch (e) {
@@ -64,6 +73,7 @@ async function save() {
   }
 }
 function discard() {
+  draft.clear()
   theme.value = JSON.parse(saved.value)
   logo.value = savedLogo.value
 }
@@ -224,6 +234,7 @@ const rows = [
       <TTabs v-model="settingsTab" :items="settingsTabs" class="px-3 pt-2" />
       <div class="card-body settings-body vstack gap-4">
         <TAlert v-if="error" color="error" :title="error" class="mb-0" />
+        <DraftNotice :draft="draft" what="the theme" @discard="discard" />
 
         <template v-if="settingsTab === 'look'">
           <TFormField label="Accent color" description="Buttons, links, the selected page and other highlights.">

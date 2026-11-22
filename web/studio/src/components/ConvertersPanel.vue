@@ -15,6 +15,8 @@ import {
   type ConverterCasing, type ConverterDefinition, type ConverterIssue, type ConverterOptions, type ConverterTestResult, type ConverterUse, type PropertyType
 } from '../api'
 import SaveBuildGroup from './SaveBuildGroup.vue'
+import DraftNotice from './DraftNotice.vue'
+import { draftKey, useEditorDraft } from '../editorDraft'
 import { projectSaved } from '../projectBuild'
 
 const props = defineProps<{ projectId: string; canEdit: boolean }>()
@@ -49,6 +51,8 @@ async function load() {
     rows.value = copy(state.converters)
     selected.value = rows.value.length ? 0 : null
     issues.value = []
+    ready.value = true
+    draft.check()
   } catch (e) {
     error.value = errorText(e, 'The Converters couldn\'t be read.')
   } finally {
@@ -58,6 +62,14 @@ async function load() {
 watch(() => props.projectId, load, { immediate: true })
 
 const dirty = computed(() => JSON.stringify(rows.value) !== JSON.stringify(copy(loaded.value)))
+// Unsaved changes kept in this browser while you move around (editorDraft.ts), once the saved ones are read.
+const ready = ref(false)
+const draft = useEditorDraft<ConverterDefinition[]>(() => props.canEdit && ready.value ? draftKey(props.projectId, 'converters') : null,
+  () => rows.value, () => ready.value ? JSON.stringify(copy(loaded.value)) : null, () => dirty.value,
+  value => {
+    rows.value = value
+    if (selected.value !== null && selected.value >= rows.value.length) selected.value = rows.value.length ? 0 : null
+  })
 const converter = computed(() => (selected.value === null ? null : rows.value[selected.value] ?? null))
 const path = computed(() => `converters[${selected.value}]`)
 /** What's wrong with a setting of the selected Converter (the server's, after a save). */
@@ -74,6 +86,7 @@ async function save() {
     rows.value = copy(state.converters)
     if (selected.value !== null && selected.value >= rows.value.length) selected.value = rows.value.length ? rows.value.length - 1 : null
     issues.value = []
+    draft.clear()
     toast.add({ title: 'Saved the Converters.', color: 'success' })
     void projectSaved(props.projectId)
   } catch (e) {
@@ -88,6 +101,7 @@ async function save() {
   }
 }
 function discard() {
+  draft.clear()
   rows.value = copy(loaded.value)
   issues.value = []
   error.value = ''
@@ -237,6 +251,7 @@ function summary(c: ConverterDefinition) {
 <template>
   <div class="vstack gap-3">
     <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0" @close="error = ''" />
+    <DraftNotice :draft="draft" what="the Converters" @discard="discard" />
 
     <TCard flush class="mb-0">
       <div class="d-flex flex-wrap align-items-center gap-2 p-3 border-bottom">

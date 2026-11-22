@@ -26,6 +26,8 @@ import { evaluateText } from './expressions'
 import { ApiError, type DataItem, type PageDataResult } from '../../api'
 import OutlineTab from './OutlineTab.vue'
 import SaveBuildGroup from '../SaveBuildGroup.vue'
+import DraftNotice from '../DraftNotice.vue'
+import { draftKey, useEditorDraft, type StoredDraft } from '../../editorDraft'
 import { projectSaved } from '../../projectBuild'
 
 const props = defineProps<{ project: Project; catalog: ComponentCatalog; kind?: 'page' | 'module' }>()
@@ -99,6 +101,21 @@ const saved = ref('')
 const dirty = computed(() => open.value && JSON.stringify(builder.page.value) !== saved.value)
 const pageIssues = computed(() => issues.value.filter(i => i.page === original.value))
 
+// Unsaved changes kept in this browser while you move around (editorDraft.ts): per page or module,
+// and one for a new one that hasn't been saved.
+const NewDraft = '(new)'
+const keyOf = (name: string | null) => draftKey(props.project.id, moduleMode.value ? 'module' : 'page', name ?? NewDraft)
+const draft = useEditorDraft<PageDocument>(() => canEdit.value && open.value ? keyOf(original.value) : null,
+  () => builder.page.value, () => open.value ? saved.value : null, () => dirty.value, value => builder.load(value))
+function newDraft(): StoredDraft<PageDocument> | null {
+  try {
+    const text = localStorage.getItem(keyOf(null))
+    return text ? JSON.parse(text) : null
+  } catch {
+    return null
+  }
+}
+
 const tab = ref('components')
 const tabs = [
   { label: 'Components', value: 'components' },
@@ -134,13 +151,9 @@ async function load() {
   }
 }
 
-function confirmDiscard() {
-  return !dirty.value || confirm(`Discard the unsaved changes to this ${noun.value}?`)
-}
-
-/** Opens a saved page by name (any case), or the first one. */
-function openPage(name: string | null, ask = true) {
-  if (ask && !confirmDiscard()) return false
+/** Opens a saved page by name (any case), or the first one. The open one's changes stay in this browser. */
+function openPage(name: string | null) {
+  draft.flush()
   const page = (name && pages.value.find(p => p.name.toLowerCase() === name.toLowerCase())) || (name === null ? pages.value[0] : undefined)
   if (!page) {
     open.value = false
@@ -152,6 +165,7 @@ function openPage(name: string | null, ask = true) {
   saved.value = JSON.stringify(builder.page.value)
   original.value = page.name
   open.value = true
+  draft.check()
   if (route.query.page !== page.name) router.replace({ query: { ...route.query, page: page.name, new: undefined } })
   return true
 }
@@ -167,7 +181,9 @@ function pageNameProblem(name: string): string | null {
 }
 
 function newPage() {
-  if (!canEdit.value || !confirmDiscard()) return
+  // An open page's changes stay in this browser; only a new one's would be replaced.
+  if (!canEdit.value || (original.value === null && dirty.value && !confirm(`Discard the new ${noun.value}?`))) return
+  draft.flush()
   const base = moduleMode.value ? 'New module' : 'New page'
   let name = base
   for (let n = 2; nameTaken(name, null); n++) name = `${base} ${n}`
@@ -197,6 +213,8 @@ async function save() {
       pages.value = set.pages
       issues.value = set.issues
     }
+    // Saved: its draft goes (a new one's too), before it takes its name.
+    draft.clear()
     original.value = page.name
     saved.value = JSON.stringify(page)
     toast.add({ title: `Saved ${page.name} to Development.`, color: 'success', icon: 'check' })
@@ -211,13 +229,17 @@ async function save() {
 
 function discard() {
   if (!dirty.value || !confirm(`Discard the unsaved changes to this ${noun.value}?`)) return
-  if (original.value) openPage(original.value, false)
-  else openPage(null, false)
+  draft.clear()
+  if (original.value) openPage(original.value)
+  else openPage(null)
 }
 
 async function deletePage() {
   if (!original.value) {
-    if (confirm(`Discard this new ${noun.value}?`)) openPage(null, false)
+    if (confirm(`Discard this new ${noun.value}?`)) {
+      draft.clear()
+      openPage(null)
+    }
     return
   }
   if (!confirm(moduleMode.value ? `Delete the module ${original.value}? This can't be undone here.`
@@ -235,7 +257,7 @@ async function deletePage() {
       issues.value = set.issues
     }
     toast.add({ title: `Deleted ${original.value}.`, color: 'success', icon: 'check' })
-    openPage(null, false)
+    openPage(null)
   } catch (e) {
     error.value = errorText(e, `The ${noun.value} could not be deleted.`)
   } finally {
@@ -285,7 +307,8 @@ function key(event: KeyboardEvent) {
     builder.select(builder.locate(builder.selected.value)?.owner?.id ?? null)
   }
 }
-const unload = (event: BeforeUnloadEvent) => { if (dirty.value) event.preventDefault() }
+// Leaving the Studio (a reload, a closed tab): the last changes are kept with the rest.
+const unload = () => draft.flush()
 
 onMounted(async () => {
   window.addEventListener('keydown', key)
@@ -293,14 +316,26 @@ onMounted(async () => {
   await load()
   // ?new=page starts a new page (the Navigation Builder's New page); ?page= opens one.
   if (route.query.new === 'page' && canEdit.value) newPage()
-  else openPage(typeof route.query.page === 'string' ? route.query.page : null, false)
+  else if (!route.query.page && canEdit.value && newDraft()) openNew(newDraft()!)
+  else openPage(typeof route.query.page === 'string' ? route.query.page : null)
 })
+
+// The new page (or module) kept in this browser, open again.
+function openNew(kept: StoredDraft<PageDocument>) {
+  builder.load(kept.value)
+  saved.value = ''
+  original.value = null
+  open.value = true
+  tab.value = 'components'
+  draft.restored.value = kept.at
+}
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', key)
   window.removeEventListener('beforeunload', unload)
   dragging.cancel()
 })
-onBeforeRouteLeave(to => to.path === route.path || confirmDiscard())
+// Leaving for another part of the Studio keeps the changes (editorDraft.ts), so nothing asks.
+onBeforeRouteLeave(() => draft.flush())
 
 const zoom = toRef(builder.zoom)
 const devices = [
@@ -358,6 +393,7 @@ const previewDensity = computed({
     </div>
 
     <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0 rounded-0" @close="error = ''" />
+    <DraftNotice :draft="draft" :what="original ?? undefined" class="rounded-0" @discard="discard" />
     <TAlert v-if="pageIssues.length" color="warning" :title="`${original} has ${pageIssues.length === 1 ? 'a problem' : `${pageIssues.length} problems`}`"
       :description="pageIssues.map(i => (i.path ? `${i.path}: ` : '') + i.message).join(' ')" class="mb-0 rounded-0" />
 

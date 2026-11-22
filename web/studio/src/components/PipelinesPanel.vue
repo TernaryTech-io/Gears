@@ -36,6 +36,8 @@ import type { PipelineNodeData } from './pipelines/PipelineNodeCard.vue'
 import StepItems, { type ShownItem } from './pipelines/StepItems.vue'
 import SaveBuildGroup from './SaveBuildGroup.vue'
 import { projectSaved } from '../projectBuild'
+import DraftNotice from './DraftNotice.vue'
+import { draftKey, useEditorDraft, type StoredDraft } from '../editorDraft'
 
 const props = withDefaults(defineProps<{ projectId: string; canEdit: boolean; kind?: 'pipeline' | 'workflow' }>(), { kind: 'pipeline' })
 const toast = useToast()
@@ -91,6 +93,26 @@ const dirty = computed(() => !!pipeline.value && (savedName.value === null || JS
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
 const kind = () => isDevelopment.value ? undefined : session.environment
 
+// Unsaved changes kept in this browser while you move around (editorDraft.ts): per pipeline, and
+// one for a new pipeline that hasn't been saved. Drawn on Development only.
+const NewDraft = '(new)'
+const keyOf = (name: string | null) => draftKey(props.projectId, props.kind, name ?? NewDraft)
+const draft = useEditorDraft<PipelineDefinition>(
+  () => pipeline.value && !readOnly.value ? keyOf(savedName.value) : null,
+  () => pipeline.value!,
+  () => savedName.value === null ? '' : loaded.value ? JSON.stringify(loaded.value) : null,
+  () => dirty.value,
+  value => { pipeline.value = value })
+/** A new pipeline kept from before: opened again rather than the first saved one. */
+function newDraft(): StoredDraft<PipelineDefinition> | null {
+  try {
+    const text = localStorage.getItem(keyOf(null))
+    return text ? JSON.parse(text) : null
+  } catch {
+    return null
+  }
+}
+
 const items = computed<PanelListItem[]>(() => [
   ...(pipeline.value && savedName.value === null ? [{ value: '', label: pipeline.value.name || `New ${noun.value}`, icon: icon.value, trailing: 'new' }] : []),
   ...(set.value?.pipelines ?? []).map(p => ({
@@ -112,6 +134,9 @@ async function load() {
     const keep = chosen.value && pipelines.pipelines.some(p => p.name === chosen.value) ? chosen.value : pipelines.pipelines[0]?.name ?? null
     // A new pipeline started while they were read stays open.
     if (pipeline.value && savedName.value === null) return
+    // One kept in this browser from before is opened again.
+    const unsaved = !readOnly.value && !chosen.value ? newDraft() : null
+    if (unsaved) return openNew(unsaved.value, unsaved.at)
     if (keep) await open(keep, true)
     else close()
   } catch (e) {
@@ -134,7 +159,8 @@ function close() {
 async function open(name: string, force = false) {
   if (!name) return // the unsaved one, already open
   if (!force && name === chosen.value) return
-  if (!force && dirty.value && !confirm(`Discard the changes to ${pipeline.value?.name || `the new ${noun.value}`}?`)) return
+  // Its changes stay in this browser (editorDraft.ts): opening another keeps them for later.
+  draft.flush()
   try {
     const state = await files.value.get(props.projectId, name, kind())
     if (name !== chosen.value) forgetExecutions()
@@ -144,15 +170,30 @@ async function open(name: string, force = false) {
     savedName.value = state.pipeline.name
     issues.value = state.issues
     selected.value = null
+    draft.check()
   } catch (e) {
     error.value = errorText(e, `${name} couldn't be read.`)
   }
 }
 
+// The new pipeline kept in this browser, open again.
+function openNew(value: PipelineDefinition, at: string) {
+  forgetExecutions()
+  chosen.value = ''
+  loaded.value = null
+  pipeline.value = value
+  savedName.value = null
+  issues.value = []
+  selected.value = null
+  draft.restored.value = at
+}
+
 // A new pipeline is an open canvas: stages are for those that want them (the inspector adds them),
 // and a pipeline's stages can as well be pipelines of their own. A new workflow starts at a Manual trigger.
 function create() {
-  if (dirty.value && !confirm(`Discard the changes to ${pipeline.value?.name || `the new ${noun.value}`}?`)) return
+  // An open pipeline's changes stay in this browser; only a new one's would be replaced.
+  if (savedName.value === null && dirty.value && !confirm(`Discard the new ${noun.value} ${pipeline.value?.name ?? ''}?`)) return
+  draft.flush()
   let n = 1
   while (set.value?.pipelines.some(p => p.name.toLowerCase() === `${noun.value}-${n}`)) n++
   forgetExecutions()
@@ -177,6 +218,8 @@ async function save() {
     const state = savedName.value === null
       ? await files.value.create(props.projectId, pipeline.value)
       : await files.value.save(props.projectId, savedName.value, pipeline.value)
+    // Saved: its draft goes (a new one's too), before it takes its name.
+    draft.clear()
     set.value = await files.value.list(props.projectId)
     chosen.value = state.pipeline.name
     loaded.value = state.pipeline
@@ -198,6 +241,7 @@ async function save() {
 }
 
 function discard() {
+  draft.clear()
   if (savedName.value === null) {
     const first = set.value?.pipelines[0]?.name
     close()
@@ -758,6 +802,7 @@ const problemLabel = computed(() => [
     </template>
 
     <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0 flex-shrink-0" @close="error = ''" />
+    <DraftNotice :draft="draft" :what="pipeline?.name" class="flex-shrink-0" @discard="discard" />
     <TAlert v-if="!isDevelopment && set" color="info" class="mb-0 flex-shrink-0" icon="eye"
       :title="`The ${nouns} of ${environment}, at its commit.`"
       description="They're read-only here: draw them on Development, then promote them with the project's files." />

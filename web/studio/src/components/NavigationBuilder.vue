@@ -11,6 +11,8 @@ import TSortableTree from '@ternarytech-io/gears-ui/components/TSortableTree.vue
 import { api, errorText, type Project } from '../api'
 import { arrange, byPageOrder, defaultPageIcon, menuPages, type AppNavigation, type MenuNode, type MenuPage } from '../appNavigation'
 import SaveBuildGroup from './SaveBuildGroup.vue'
+import DraftNotice from './DraftNotice.vue'
+import { draftKey, useEditorDraft } from '../editorDraft'
 import { projectSaved } from '../projectBuild'
 
 const props = defineProps<{ project: Project }>()
@@ -28,6 +30,9 @@ const busy = ref(false)
 const selected = ref<string | null>(null)
 const canEdit = computed(() => ['Builder', 'Developer', 'Owner'].includes(props.project.role))
 const dirty = computed(() => loaded.value && JSON.stringify(nav.value) !== saved.value)
+// Unsaved changes kept in this browser while you move around (editorDraft.ts).
+const draft = useEditorDraft<AppNavigation>(() => canEdit.value && loaded.value ? draftKey(props.project.id, 'navigation') : null,
+  () => nav.value, () => loaded.value ? saved.value : null, () => dirty.value, value => { nav.value = value })
 
 /** Takes the saved menu, arranged for the pages there are now (new pages go last). */
 function apply(navigation: AppNavigation) {
@@ -52,6 +57,7 @@ async function load() {
   } finally {
     loaded.value = true
   }
+  draft.check()
 }
 onMounted(load)
 
@@ -60,6 +66,7 @@ async function save() {
   error.value = ''
   try {
     apply((await api.saveNavigation(props.project.id, nav.value)).navigation)
+    draft.clear()
     toast.add({ title: 'Menu saved.', description: 'Committed to Development.', color: 'success', icon: 'check' })
     void projectSaved(props.project.id)
   } catch (e) {
@@ -69,6 +76,7 @@ async function save() {
   }
 }
 function discard() {
+  draft.clear()
   nav.value = JSON.parse(saved.value)
 }
 
@@ -181,6 +189,7 @@ const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n
       </div>
       <div class="card-body menu-body">
         <TAlert v-if="error" color="error" :title="error" class="mb-3" />
+        <DraftNotice :draft="draft" what="the menu" class="mb-3" @discard="discard" />
         <TEmpty v-if="loaded && !pages.length" icon="sitemap" title="No pages yet"
           description="Pages make up the Application's menu. Make one in the Page Builder, or save a model to get a page for it.">
           <TButton icon="plus" label="New page" :disabled="!canEdit" @click="newPage" />

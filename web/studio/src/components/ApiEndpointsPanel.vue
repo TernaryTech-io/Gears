@@ -13,6 +13,8 @@ import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
 import { api, errorText, type ApiDocs, type ApiEndpoint, type ApiModelKind } from '../api'
 import { environmentName, session } from '../session'
 import SaveBuildGroup from './SaveBuildGroup.vue'
+import DraftNotice from './DraftNotice.vue'
+import { draftKey, useEditorDraft } from '../editorDraft'
 import { projectSaved } from '../projectBuild'
 
 const props = defineProps<{ projectId: string; canEdit: boolean }>()
@@ -32,6 +34,8 @@ async function load() {
     loaded.value = state.endpoints
     rows.value = state.endpoints.map(e => ({ ...e }))
     documentation.value = state.documentation
+    ready.value = true
+    draft.check()
   } catch (e) {
     error.value = errorText(e, 'The API\'s endpoints couldn\'t be read.')
   } finally {
@@ -89,6 +93,13 @@ function reset(row: ApiEndpoint) {
   row.update = !external
   row.delete = !external
 }
+// Unsaved changes kept in this browser while you move around (editorDraft.ts), once the saved ones are read.
+const ready = ref(false)
+const draft = useEditorDraft<ApiEndpoint[]>(() => props.canEdit && ready.value ? draftKey(props.projectId, 'api-endpoints') : null,
+  () => rows.value, () => ready.value ? JSON.stringify(loaded.value) : null, () => dirty.value.length > 0,
+  // A draft's rows for the models there are now: one since removed is dropped, a new one stays as saved.
+  value => { rows.value = loaded.value.map(l => ({ ...l, ...(value.find(v => v.model === l.model) ?? {}) })) })
+
 const isDefault = (row: ApiEndpoint) => externalKind(row)
   ? !row.include && row.read && !row.create && !row.update && !row.delete
   : row.include && operations.every(o => row[o.key])
@@ -102,6 +113,7 @@ async function save() {
     })))
     loaded.value = state.endpoints
     rows.value = state.endpoints.map(e => ({ ...e }))
+    draft.clear()
     toast.add({ title: 'Saved the API\'s endpoints.', color: 'success' })
     void projectSaved(props.projectId)
   } catch (e) {
@@ -110,7 +122,10 @@ async function save() {
     saving.value = false
   }
 }
-const discard = () => { rows.value = loaded.value.map(e => ({ ...e })) }
+const discard = () => {
+  draft.clear()
+  rows.value = loaded.value.map(e => ({ ...e }))
+}
 
 const search = ref('')
 // The data source shown: every one, the Project Database (its models and datasets), or an
@@ -159,6 +174,7 @@ const columns: TableColumn<ApiEndpoint>[] = [
 <template>
   <div class="vstack gap-3">
     <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0" @close="error = ''" />
+    <DraftNotice :draft="draft" what="the API's endpoints" @discard="discard" />
 
     <TAlert color="info" icon="info-circle" class="mb-0" title="These settings limit service and user keys."
       description="The app's own pages keep every model and operation, within each user's role. Keys are made in Api Keys." />
