@@ -140,6 +140,10 @@ Formerly a named group of models within a schema, each with its own interface. R
 
 The user interface for building models. In the Studio's menu it's **Models**, under **Schema Builder** (renamed 2026-11-11).
 
+### Join (query)
+
+Another model brought into a Query Builder query, on its Join tab. A join either follows a **relationship** the schema has (Order › Customer; from the other side, Customer › its orders; a dataset; a many-to-many through its join table) or **matches fields** that are equal (Invoice.CustomerNumber = Account.Number). It keeps **only matching rows**, or **keeps rows without a match**. Its fields are named by the join (`Customer.Name`). A join to the "many" side gives a row per match. A Database Data Source's models join within their own database (Query-Joins-Plan).
+
 ## Application
 
 see: Terms Glossary

@@ -131,6 +131,23 @@ From a model, the Join tab offers each relationship in both directions:
    directions, many-to-many through the join table, datasets); `QueryService` resolves a join's
    `Relation` into its match and passes every source to the translator; Database Data Sources join
    within their database. Integration tests on SQLite and PostgreSQL.
+   - **Built (2026-11-22):** `QueryRelations` (`Of` for the Project Database, `OfDatabase` for a
+     Database Data Source, `Expand` before translating) and `QuerySchema.Datasets`. The schema
+     route gives each source its `relations` and lists the `datasets` to join.
+   - **Relation names:** a relation's own name (`Customer`, `Lines`); its other side, when the
+     target doesn't list it, `{Model}.{Relation}` (`Order.Customer` from Customer).
+   - **Join tables come from the EF model snapshot** (`JoinTables`), not from naming rules: EF
+     named Order.Tags' column `Order1Id`, since the Tag dataset has an `Order` property. A
+     many-to-many saved but not built has no table there yet, so it isn't offered. A model
+     joined to itself through a many-to-many isn't offered (its two columns can't be told apart).
+   - **A many-to-many is two joins:** a hidden one to the join table (`{Join}~`), then the
+     target. Without chosen columns, the join table's are left out.
+   - **A join whose relation is gone** keeps the fields it was saved with, if it has them;
+     otherwise it says to choose what it joins again.
+   - **Not joined:** one-to-ones (EF picks the key's side), lists stored with the record, and
+     embedded models.
+   - Tests: `QueryRelationsTests` (Core) and `QueryJoinTests` (Server, Integration: SQLite, and
+     PostgreSQL when `GEARS_TEST_PGSQL` is set).
 3. **The Studio's Join tab** and the grouped field pickers; joined queries saved and run. A browser
    check.
 4. **MongoDB and LiteDB:** the aggregation for MongoDB, the in-memory joins for LiteDB with their

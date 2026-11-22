@@ -33,6 +33,9 @@ internal static class QueryEndpoints
     /// the environment's connection (<see cref="DatabaseReads"/>): any member may run builder
     /// queries on its models; queries written by hand need a Builder and only read.
     /// </remarks>
+    private static IEnumerable<object> Fields(QuerySource source)
+        => source.Fields.Select(f => new { f.Name, f.Type, f.Nullable, operators = QueryValues.OperatorsFor(f.Type) });
+
     public static RouteGroupBuilder MapQueryEndpoints(this RouteGroupBuilder api)
     {
         var project = api.MapGroup("/projects/{id}").RequireAuthorization();
@@ -56,8 +59,10 @@ internal static class QueryEndpoints
                     sources = DatabaseReads.Schema(source).Select(s => new
                     {
                         s.Name,
-                        fields = s.Fields.Select(f => new { f.Name, f.Type, f.Nullable, operators = QueryValues.OperatorsFor(f.Type) })
-                    })
+                        fields = Fields(s),
+                        relations = QueryRelations.OfDatabase(source.Models ?? [], s.Name)
+                    }),
+                    datasets = Array.Empty<object>()
                 });
             }
             var dialect = QuerySchema.DialectOf(access.Project.Provider);
@@ -72,7 +77,14 @@ internal static class QueryEndpoints
                 sources = sources.Select(s => new
                 {
                     s.Source.Name,
-                    fields = s.Source.Fields.Select(f => new { f.Name, f.Type, f.Nullable, operators = QueryValues.OperatorsFor(f.Type) })
+                    fields = Fields(s.Source),
+                    relations = s.Relations
+                }),
+                // Joined by a dataset property's relation, not queried on their own.
+                datasets = (await queries.DatasetsAsync(access.Project, environment ?? EnvironmentSlug.Development, token)).Select(d => new
+                {
+                    d.Name,
+                    fields = Fields(d)
                 })
             });
         });

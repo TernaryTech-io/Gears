@@ -747,6 +747,25 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         return CodeSpecJson.Deserialize(json).GetValueOrThrow();
     }
 
+    /// <summary>
+    /// The EF Core model snapshot of the project's migrations (<c>…ModelSnapshot.cs</c>): in the
+    /// working copy, or at <paramref name="commit"/>. <see langword="null"/> when there's none (no
+    /// build yet, or a provider without migrations).
+    /// </summary>
+    public async Task<string?> ReadModelSnapshotAsync(GearsProject project, string? commit = null, CancellationToken token = default)
+    {
+        var migrations = Path.Combine(ModelsFolder(project), "Migrations");
+        if (commit is null)
+            return Directory.Exists(migrations) && Directory.EnumerateFiles(migrations, "*ModelSnapshot.cs", SearchOption.AllDirectories).FirstOrDefault() is { } file
+                ? await File.ReadAllTextAsync(file, token)
+                : null;
+        var folder = Path.GetRelativePath(Root(project), migrations).Replace('\\', '/');
+        var path = (await GitAsync(project, ["ls-tree", "-r", "--name-only", commit, "--", folder], null, token)).Output
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault(p => p.EndsWith("ModelSnapshot.cs", StringComparison.Ordinal));
+        return path is null ? null : (await GitAsync(project, ["show", $"{commit}:{path}"], null, token)).Output;
+    }
+
     /// <summary>The files under <paramref name="folder"/> (relative to the repository) at <paramref name="commit"/>, by path; empty when there's none.</summary>
     /// <summary>Whether <paramref name="commit"/> has node projects (a project file under <c>nodes/</c>), without reading them.</summary>
     public async Task<bool> HasNodeProjectsAtAsync(GearsProject project, string commit, CancellationToken token = default)

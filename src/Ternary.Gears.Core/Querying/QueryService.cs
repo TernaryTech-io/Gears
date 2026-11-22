@@ -19,31 +19,51 @@ public sealed class QueryService(ModelService models, ProjectWorkspace workspace
     /// model at another environment's applied commit.
     /// </summary>
     public async Task<IReadOnlyList<QuerySourceInfo>> SchemaAsync(GearsProject project, EnvironmentSlug? environment = null, CancellationToken token = default)
+        => await DocumentAsync(project, environment, token) is var (document, provider, joinTables) ? QuerySchema.Build(document, provider, joinTables) : [];
+
+    /// <summary>The datasets of <paramref name="environment"/>'s model as query sources, which queries join.</summary>
+    public async Task<IReadOnlyList<QuerySource>> DatasetsAsync(GearsProject project, EnvironmentSlug? environment = null, CancellationToken token = default)
+        => await DocumentAsync(project, environment, token) is var (document, provider, _) ? QuerySchema.Datasets(document, provider) : [];
+
+    /// <summary>
+    /// Development's last saved model, or the model at another environment's applied commit, with
+    /// the join tables its database has (from the model snapshot: Development's last build, or the
+    /// commit's); <see langword="null"/> before its first deploy.
+    /// </summary>
+    private async Task<(ModelDocument Document, DataSourceProvider Provider, IReadOnlyList<JoinTable> JoinTables)?> DocumentAsync(GearsProject project,
+        EnvironmentSlug? environment, CancellationToken token)
     {
         var slug = environment ?? EnvironmentSlug.Development;
         if (slug.IsDevelopment)
         {
             var model = await models.ReadAsync(project, token);
-            return QuerySchema.Build(model.Document, model.Provider);
+            return (model.Document, model.Provider, JoinTables.Parse(await workspace.ReadModelSnapshotAsync(project, null, token)));
         }
         var commit = environments.Info(project, slug).AppliedCommit;
         if (commit is null)
-            return [];
+            return null;
         var spec = await workspace.ReadSpecAtAsync(project, commit, token);
-        return QuerySchema.Build(ModelMapper.Read(spec, commit), project.Provider);
+        return (ModelMapper.Read(spec, commit), project.Provider, JoinTables.Parse(await workspace.ReadModelSnapshotAsync(project, commit, token)));
     }
 
-    /// <summary>Translates a builder query into the provider's language.</summary>
+    /// <summary>
+    /// Translates a builder query into the provider's language: its relationship joins worked out
+    /// (<see cref="QueryRelations.Expand"/>), joining the models and datasets.
+    /// </summary>
     /// <exception cref="GearsException">The query doesn't fit the model.</exception>
     public async Task<TranslatedQuery> TranslateAsync(GearsProject project, QueryModel query, EnvironmentSlug? environment = null, CancellationToken token = default)
     {
-        var source = (await SchemaAsync(project, environment, token)).FirstOrDefault(s => string.Equals(s.Source.Name, query.Source, StringComparison.OrdinalIgnoreCase))
-            ?? throw new GearsException(GearsError.Validation, string.IsNullOrEmpty(query.Source) ? "Choose a model to query." : $"There's no model {query.Source}.");
+        var (document, provider, joinTables) = await DocumentAsync(project, environment, token) ?? (new ModelDocument(), project.Provider, []);
+        var schema = QuerySchema.Build(document, provider, joinTables);
+        if (!schema.Any(s => string.Equals(s.Source.Name, query.Source, StringComparison.OrdinalIgnoreCase)))
+            throw new GearsException(GearsError.Validation, string.IsNullOrEmpty(query.Source) ? "Choose a model to query." : $"There's no model {query.Source}.");
         // Never more rows than the runner returns.
         query.Take = Math.Min(query.Take ?? QueryRunner.MaxRows, QueryRunner.MaxRows);
         try
         {
-            return QueryTranslator.Translate(query, source.Source, QuerySchema.DialectOf(project.Provider));
+            var (expanded, sources) = QueryRelations.Expand(query, [.. schema.Select(s => s.Source), .. QuerySchema.Datasets(document, provider)],
+                model => QueryRelations.Of(document, model, joinTables));
+            return QueryTranslator.Translate(expanded, sources, QuerySchema.DialectOf(project.Provider));
         }
         catch (QueryException e)
         {
