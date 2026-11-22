@@ -1,4 +1,4 @@
-# Joins in the Query Builder: a plan (draft, 2026-11-22)
+# Joins in the Query Builder: a plan (2026-11-22; steps 1–5 built)
 
 The Query Builder reads one model. This plan adds joins: first along the relationships the schema
 already has, then by matching fields where no relationship exists, so a query can read
@@ -110,8 +110,8 @@ From a model, the Join tab offers each relationship in both directions:
 
 ### Pages and the API
 
-- **Saved queries with joins** feed tables and charts like any other. Joined columns are
-  read-only: an editable table still edits the main model's rows (by its `Id`).
+- **Saved queries with joins** feed tables and charts like any other. Like every saved query,
+  they're read-only on pages: an Editable table or a form needs a model, not a saved query.
 - **Data items made from a model** (not a saved query) don't join; a page that needs joined data
   uses a saved query.
 - **The API Builder's model calls** don't change.
@@ -185,6 +185,20 @@ From a model, the Join tab offers each relationship in both directions:
 5. **Pages:** joined saved queries in tables and charts, joined columns read-only. The exit test:
    a project with Orders, Customers and an unrelated price list, queried through a relationship
    and a manual join on each provider, and shown on a page.
+   - **Built (2026-11-22):** the Page Builder's schema gives a joined saved query its `fields`
+     (its translation's columns, the joined ones named by their join), so tables, charts, cards
+     and the page check know them; the Studio's `fieldsFor` takes them. Saved queries were
+     already read-only on pages (Editable tables and forms refuse them), so nothing changed there.
+   - **The page check now checks a saved query's table columns** against its fields when they're
+     known (a joined query's own, or its model's); before, a saved query's columns weren't checked.
+   - **The exit test** (`QueryJoinsExitTests`): orders, customers (along the relationship) and a
+     price list (matched by the customer's tier, a left join), in a shared saved query; the page
+     saves with the joined columns and refuses one that isn't there; a table reads the rows, a
+     chart the totals per customer. On SQLite, LiteDB and PostgreSQL (`GEARS_TEST_PGSQL`).
+   - **Not on a MongoDB project:** a project whose own database is MongoDB doesn't build (its
+     database step calls relational migrations: "Relational-specific methods can only be used
+     when the context is using a relational database provider"), before and apart from joins.
+     MongoDB's joins run on a real server in `QueryTests.MongoDb_joins_with_lookups`.
 
 ## Open questions
 

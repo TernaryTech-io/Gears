@@ -340,12 +340,16 @@ export function savesTo(schema: PageDataSchema | null, item: Pick<BoundData, 'so
   return !!schema?.sources.find(s => s.name === item.source)?.writable
 }
 
-/** The fields a binding (or a data item) offers: its model's, or its query's columns (all its model's when it names none). */
+/**
+ * The fields a binding (or a data item) offers: its model's, or its query's columns (all its
+ * model's when it names none); a joined query's are its own, the joined ones named by their join.
+ */
 export function fieldsFor(schema: PageDataSchema | null, binding: Pick<BoundData, 'source' | 'model' | 'query'>): PageDataField[] {
   if (!schema) return []
   if (binding.query) {
     const query = schema.queries.find(q => q.id === binding.query)
     if (!query) return []
+    if (query.fields) return query.fields
     const fields = schema.sources.find(s => s.name === query.source)?.models.find(m => m.name === query.model)?.fields ?? []
     return query.columns.length ? query.columns.flatMap(c => fields.filter(f => f.name === c)) : fields
   }

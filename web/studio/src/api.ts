@@ -931,7 +931,8 @@ export interface GridImage { src: MediaSource; alt?: string | null; caption?: st
 export interface GalleryFields { image?: string | null; from: 'url' | 'storage' | 'page'; caption?: string | null; alt?: string | null }
 /** A file kept with the pages: an image or PDF a Builder placed on them (see PageFileService.cs). */
 export interface PageFile { name: string; size: number; contentType: string; updated: string }
-export interface PageDataQuery { id: string; name: string; source: string | null; model: string; columns: string[]; summarizes: boolean }
+/** `fields`: a joined query's fields (the joined ones named by their join, Customer.Name); null for one that doesn't join. */
+export interface PageDataQuery { id: string; name: string; source: string | null; model: string; columns: string[]; summarizes: boolean; fields?: PageDataField[] | null }
 /** The records a relation's key can point to, by name (an Editable table's editor); `more` when there were more than given. */
 export interface PageDataChoices { choices: { key: string; name: string | null }[]; more: boolean }
 export interface PageDataSchema { sources: PageDataSource[]; queries: PageDataQuery[] }

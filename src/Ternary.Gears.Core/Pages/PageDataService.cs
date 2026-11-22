@@ -125,7 +125,13 @@ public sealed record PageDataSource(string? Name, string Label, string Kind, IRe
 /// <param name="Model">The model it reads.</param>
 /// <param name="Columns">The fields it shows; empty for all of them.</param>
 /// <param name="Summarizes">Whether it groups or totals, so its rows are groups.</param>
-public sealed record PageDataQuery(string Id, string Name, string? Source, string Model, IReadOnlyList<string> Columns, bool Summarizes);
+/// <param name="Fields">
+/// For a query that joins (and doesn't group): the fields its rows have, the joined ones named by
+/// their join (<c>Customer.Name</c>), since its model's alone don't name them. Empty when it
+/// can't be read any more; <see langword="null"/> for a query that doesn't join.
+/// </param>
+public sealed record PageDataQuery(string Id, string Name, string? Source, string Model, IReadOnlyList<string> Columns, bool Summarizes,
+    IReadOnlyList<PageDataField>? Fields = null);
 
 /// <summary>What the Page Builder's data components can be bound to, at the head of Development.</summary>
 public sealed record PageDataSchema(IReadOnlyList<PageDataSource> Sources, IReadOnlyList<PageDataQuery> Queries);
@@ -190,7 +196,36 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         sources.AddRange(document.DataSources.Select(s => new PageDataSource(s.Name, s.Name, s.Kind.ToString(),
             [.. document.Models.Where(m => m.Source == s.Name && m.Name.Length > 0 && !m.Missing && !m.Embedded).Select(m => ModelOf(m, document))],
             s is { Kind: DataSourceKind.Database, Database.ReadOnly: false })));
-        return new PageDataSchema(sources, [.. saved.ForPages(project).Select(Describe).OfType<PageDataQuery>()]);
+        List<PageDataQuery> described = [];
+        foreach (var query in saved.ForPages(project))
+            if (Describe(query) is { } description)
+                described.Add(Definition(query) is var (source, model) && model.Joins.Count > 0 && !description.Summarizes
+                    ? description with { Fields = await JoinedFieldsAsync(project, source, model, token) }
+                    : description);
+        return new PageDataSchema(sources, described);
+    }
+
+    /// <summary>
+    /// A joined query's fields: its result's columns as Development translates it (the joined
+    /// ones named by their join). None when it no longer translates (a join's model or relationship gone).
+    /// </summary>
+    private async Task<IReadOnlyList<PageDataField>> JoinedFieldsAsync(GearsProject project, string? source, QueryModel query, CancellationToken token)
+    {
+        try
+        {
+            TranslatedQuery translated;
+            if (source is null)
+                translated = await queries.TranslateAsync(project, query, EnvironmentSlug.Development, token);
+            else if ((await DataSourcesAsync(project, EnvironmentSlug.Development, token)).FirstOrDefault(s => s.Name == source) is { Kind: DataSourceKind.Database } options)
+                translated = DatabaseReads.Translate(options, query);
+            else
+                return [];
+            return [.. translated.Columns.Select(c => new PageDataField(c.Name, c.Type, c.Nullable, QueryValues.OperatorsFor(c.Type)))];
+        }
+        catch (GearsException)
+        {
+            return [];
+        }
     }
 
     /// <summary>
@@ -541,7 +576,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                     continue;
                 }
                 var model = schema.Sources.FirstOrDefault(s => s.Name == query.Source)?.Models.FirstOrDefault(m => m.Name == query.Model);
-                items[item] = (item, query.Summarizes ? null : model?.Fields, query, query.Summarizes ? $"{query.Name}'s columns" : query.Model);
+                items[item] = (item, query.Summarizes ? null : query.Fields ?? model?.Fields, query,
+                    query.Summarizes ? $"{query.Name}'s columns" : query.Fields is not null ? query.Name : query.Model);
                 continue;
             }
             var source = schema.Sources.FirstOrDefault(s => s.Name == (string.IsNullOrEmpty(item.Source) ? null : item.Source));
@@ -658,6 +694,12 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                         CheckTotal(fields, query.Model);
                     CheckChart(fields, query.Summarizes ? query.Columns : null, read.What);
                     CheckGallery(fields, query.Summarizes ? query.Columns : null, read.What);
+                    // Its columns name the query's fields, when they're known (its model's, or a joined query's own).
+                    if (fields is not null)
+                        foreach (var columns in type.Properties.Where(p => p.Kind == PropertyKind.Columns))
+                            if (component.Props.GetValueOrDefault(columns.Key) is JsonArray list)
+                                foreach (var name in list.Select(c => c?["field"]?.GetValue<string>()).OfType<string>().Where(n => fields.All(f => f.Name != n)))
+                                    issues.Add(new(page.Name, $"{component.Name}.{columns.Key}", $"{name} is no longer in {read.What}. Remove its column."));
                     continue;
                 }
                 fields = read.Fields!;
