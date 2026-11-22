@@ -119,6 +119,21 @@ const sourceItems = computed<SelectItem<string>[]>(() =>
 const fieldItems = computed(() => source.value?.fields.map(f => f.name) ?? [])
 // A summarizing query returns its groups and totals, and sorts by them.
 const summarizes = computed(() => groupBy.value.length > 0 || aggregates.value.length > 0)
+
+// The builder's steps, a tab each, with how many of each the query has.
+type StepTab = 'filter' | 'join' | 'groups' | 'totals' | 'sort'
+const stepTab = ref<StepTab>('filter')
+const conditions = (group: FilterGroup): number => group.children.reduce((n, c) => n + (c.kind === 'group' ? conditions(c) : 1), 0)
+const stepTabs = computed(() => {
+  const count = (n: number) => n || undefined
+  return [
+    { label: 'Filter', value: 'filter', badge: count(conditions(filter.value)) },
+    { label: 'Join', value: 'join' },
+    { label: 'Group By', value: 'groups', badge: count(groupBy.value.length) },
+    { label: 'Total', value: 'totals', badge: count(aggregates.value.length) },
+    { label: 'Sort', value: 'sort', badge: count(sort.value.length) }
+  ]
+})
 const outputNames = computed(() => [
   ...groupBy.value.map(g => g.field),
   ...aggregates.value.map(a => a.name || (a.field ? `${a.function} of ${a.field}` : 'Count'))
@@ -497,7 +512,7 @@ function addSort() {
       :page="page" :page-size="pageSize" @update:page="setPage" />
     <TSplitter v-else-if="schema?.sources.length" orientation="vertical" storage-key="gears-query" :default-size="45" :min-start="20" :min-end="15">
       <template #start>
-        <!-- Builder: the query's parts across the top, then the filter and the sort -->
+        <!-- Builder: the query's parts across the top, then its steps in tabs -->
         <TCard v-if="mode === 'builder'" flush class="flex-fill mb-0 d-flex flex-column" style="min-height: 0">
           <template #header>
             <div class="d-flex flex-wrap align-items-end gap-3 w-100">
@@ -516,35 +531,38 @@ function addSort() {
             </div>
           </template>
 
+          <!-- The query's steps, a tab each: Filter, Join (to come), Group By, Total, Sort -->
+          <div class="border-bottom px-3 pt-2">
+            <TTabs v-model="stepTab" :items="stepTabs" size="sm" />
+          </div>
           <div class="card-body query-body">
             <TAlert v-if="translateError" color="warning" :title="translateError" class="mb-3" />
             <TAlert v-for="w in translation?.warnings ?? []" :key="w" color="info" :description="w" class="mb-3" />
-            <div class="query-grid">
-              <div v-if="source" style="min-width: 0">
-                <div class="fw-medium small mb-2">Filter</div>
-                <FilterGroupEditor :group="filter" :fields="source.fields" />
-              </div>
-
-              <div class="d-flex flex-column gap-4" style="min-width: 0">
-              <div v-if="source">
-                <div class="fw-medium small mb-2">Summarize</div>
-                <SummaryEditor v-model:group-by="groupBy" v-model:aggregates="aggregates" :fields="source.fields" />
-              </div>
-
-              <div>
-                <div class="fw-medium small mb-2">Sort</div>
-                <div class="d-flex flex-column gap-1">
-                  <div v-for="(s, i) in sort" :key="i" class="d-flex align-items-center gap-1">
-                    <TSelect v-model="s.field" :items="sortItems" size="sm" class="flex-fill" aria-label="Sort field" />
-                    <TTooltip :text="s.descending ? 'Descending' : 'Ascending'">
-                      <TButton size="sm" color="neutral" variant="outline" :icon="s.descending ? 'sort-descending' : 'sort-ascending'"
-                        :aria-label="s.descending ? 'Descending' : 'Ascending'" @click="s.descending = !s.descending" />
-                    </TTooltip>
-                    <TButton size="sm" color="neutral" variant="ghost" icon="x" aria-label="Remove sort" @click="sort.splice(i, 1)" />
-                  </div>
-                  <div><TButton size="xs" color="neutral" variant="ghost" icon="plus" label="Sort by" @click="addSort" /></div>
+            <div class="query-step">
+              <template v-if="stepTab === 'filter'">
+                <FilterGroupEditor v-if="source" :group="filter" :fields="source.fields" />
+                <p v-else class="small text-secondary mb-0">Choose a model to filter its rows.</p>
+              </template>
+              <p v-else-if="stepTab === 'join'" class="small text-secondary mb-0">
+                Joins, to bring in the rows of a related model, are coming. For now a query reads one model.
+              </p>
+              <template v-else-if="stepTab === 'groups' || stepTab === 'totals'">
+                <SummaryEditor v-if="source" v-model:group-by="groupBy" v-model:aggregates="aggregates" :fields="source.fields" :part="stepTab" />
+                <p v-else class="small text-secondary mb-0">Choose a model first.</p>
+                <p class="small text-secondary mt-2 mb-0">
+                  {{ stepTab === 'groups' ? 'With groups, the query returns a row per group, with its totals.' : 'Totals are worked out over every row, or over each group\'s.' }}
+                </p>
+              </template>
+              <div v-else class="d-flex flex-column gap-1">
+                <div v-for="(s, i) in sort" :key="i" class="d-flex align-items-center gap-1">
+                  <TSelect v-model="s.field" :items="sortItems" size="sm" class="flex-fill" aria-label="Sort field" />
+                  <TTooltip :text="s.descending ? 'Descending' : 'Ascending'">
+                    <TButton size="sm" color="neutral" variant="outline" :icon="s.descending ? 'sort-descending' : 'sort-ascending'"
+                      :aria-label="s.descending ? 'Descending' : 'Ascending'" @click="s.descending = !s.descending" />
+                  </TTooltip>
+                  <TButton size="sm" color="neutral" variant="ghost" icon="x" aria-label="Remove sort" @click="sort.splice(i, 1)" />
                 </div>
-              </div>
+                <div><TButton size="xs" color="neutral" variant="ghost" icon="plus" label="Sort by" @click="addSort" /></div>
               </div>
             </div>
           </div>
@@ -600,9 +618,6 @@ function addSort() {
 
 <style scoped>
 .query-body { flex: 1 1 auto; min-height: 0; overflow: auto; container-type: inline-size; }
-/* The filter takes two columns and the sort one, side by side when there's room. */
-.query-grid { display: grid; gap: 1.25rem; }
-@container (min-width: 44rem) {
-  .query-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-}
+/* A step's settings: wide enough to read, not across the whole page. */
+.query-step { max-width: 52rem; }
 </style>
