@@ -66,9 +66,10 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             ["provider"] = project.Provider.ToString(),
             ["ternaryDataVersion"] = TernaryDataVersion(),
             ["packageFeed"] = Feed()
-        // A project starts without a Worker (WorkerProject.Add adds one).
+        // The Worker is written by WorkerProject.Ensure (with its targets and data source).
         }, path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
         Vault.VaultAppFiles.WriteData(Path.Combine(root, "src", $"{project.RootNamespace}.Api"), project.RootNamespace, project.Provider);
+        WorkerProject.Ensure(Options.TemplatesPath, root, project.RootNamespace, project.Provider, TernaryDataVersion(), []);
         var spec = CodeAssembly.Create(AssemblyName(project)).WithVersion(1, 0, 0).AsRecordLibrary();
         WriteSpec(project, spec);
 
@@ -88,8 +89,15 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     /// </summary>
     /// <param name="project">The project.</param>
     /// <param name="folder">The checkout to refresh: the repository by default, or an environment's (uncommitted there).</param>
-    public bool RefreshInfrastructure(GearsProject project, string? folder = null)
+    /// <param name="log">Hears what the repository's Worker move did (Project-Build-Plan decision 9).</param>
+    /// <remarks>
+    /// The repository's Worker is brought into the current layout (<see cref="WorkerProject.Ensure"/>).
+    /// A checkout's is refreshed only when its commit has that layout already; an older one gets the
+    /// Worker Gears generates.
+    /// </remarks>
+    public bool RefreshInfrastructure(GearsProject project, string? folder = null, Action<string>? log = null)
     {
+        var repository = folder is null || Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) == Path.GetFullPath(Root(project)).TrimEnd(Path.DirectorySeparatorChar);
         folder ??= Root(project);
         // Template paths, and where they land in this project.
         string[] owned = ["src/GearsApp.Api/GearsDb.cs", "src/GearsApp.Api/GearsHost.cs", $"src/GearsApp.Api/{Vault.VaultAppFiles.Source}",
@@ -105,23 +113,15 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             new Dictionary<string, string> { ["provider"] = project.Provider.ToString() },
             path => owned.Contains(path) || addAttributes && path == ".gitattributes");
         var vaultData = Vault.VaultAppFiles.WriteData(api, project.RootNamespace, project.Provider);
-        var worker = WorkerProject.Refresh(Options.TemplatesPath, folder, project.RootNamespace, project.Provider);
-        // Workers from before 2b have no registration of the databases yet.
-        worker |= WorkerProject.WriteDatabases(folder, project.RootNamespace, ReadDataSourcesIn(folder));
+        var worker = false;
+        if (repository)
+            worker = WorkerProject.Ensure(Options.TemplatesPath, folder, project.RootNamespace, project.Provider, TernaryDataVersion(), ReadDataSourcesIn(folder), log);
+        else if (WorkerProject.IsCurrent(folder, project.RootNamespace))
+        {
+            worker = WorkerProject.Refresh(Options.TemplatesPath, folder, project.RootNamespace, project.Provider);
+            worker |= WorkerProject.WriteDatabases(folder, project.RootNamespace, ReadDataSourcesIn(folder));
+        }
         return vaultData || worker || !owned.Select(f => Read(Local(f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
-    }
-
-    /// <summary>
-    /// Adds the project's Worker (<see cref="WorkerProject.Add"/>), with the runtime at the
-    /// Ternary.Data version new projects get. Returns whether it added one (false when the project
-    /// had one already).
-    /// </summary>
-    public bool AddWorker(GearsProject project)
-    {
-        if (!WorkerProject.Add(Options.TemplatesPath, Root(project), project.RootNamespace, project.Provider, TernaryDataVersion()))
-            return false;
-        WorkerProject.WriteDatabases(Root(project), project.RootNamespace, ReadDataSources(project));
-        return true;
     }
 
     /// <summary>
@@ -166,6 +166,17 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
                 File.WriteAllText(file, updated);
                 changed.Add($"Updated Ternary.Data to {version}.");
             }
+            // Node projects keep their own versions, but the engine moves with the project's.
+            foreach (var node in WorkerProject.NodeProjects(folder))
+            {
+                var path = Path.Combine(folder, node.Path.Replace('/', Path.DirectorySeparatorChar));
+                var project_ = File.ReadAllText(path);
+                var moved = NodeCorePackage().Replace(project_, m => $"{m.Groups[1].Value}{version}{m.Groups[2].Value}");
+                if (moved == project_)
+                    continue;
+                File.WriteAllText(path, moved);
+                changed.Add($"Updated {node.Path}'s Ternary.Gears.Core to {version}.");
+            }
         }
         return changed.Count == 0 ? null : string.Join(" ", changed);
     }
@@ -173,6 +184,10 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     // Ternary.Data's packages, and the engine the Worker uses (Ternary.Gears.Core), which shares their version.
     [System.Text.RegularExpressions.GeneratedRegex(@"(<PackageVersion\s+Include=""Ternary\.(?:Data\.[^""]+|Gears\.Core)""\s+Version="")[^""]*("")")]
     private static partial System.Text.RegularExpressions.Regex TernaryDataPackage();
+
+    // A node project's own reference to the engine.
+    [System.Text.RegularExpressions.GeneratedRegex(@"(<PackageReference\s+Include=""Ternary\.Gears\.Core""\s+Version="")[^""]*("")")]
+    private static partial System.Text.RegularExpressions.Regex NodeCorePackage();
 
     /// <summary>The <c>gears</c> source's value in a generated <c>nuget.config</c>.</summary>
     [System.Text.RegularExpressions.GeneratedRegex(@"(<add\s+key=""gears""\s+value="")[^""]*("")")]
@@ -489,6 +504,14 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         => DotnetAsync(folder, ["build", $"{project.RootNamespace}.slnx", "-nologo", "-v", "quiet", "-clp:NoSummary", "-nodeReuse:false", "-p:UseSharedCompilation=false"], null, log, token);
 
     /// <summary>
+    /// <c>dotnet build</c> of the API project alone (with the models it references), so the app
+    /// starts whatever state the Worker and the node projects are in (Project-Build-Plan decision 3).
+    /// </summary>
+    public Task<ProcessResult> BuildApiAsync(GearsProject project, string folder, Action<string>? log, CancellationToken token = default)
+        => DotnetAsync(folder, ["build", Path.Combine("src", $"{project.RootNamespace}.Api", $"{project.RootNamespace}.Api.csproj"), "-nologo", "-v", "quiet", "-clp:NoSummary",
+            "-nodeReuse:false", "-p:UseSharedCompilation=false"], null, log, token);
+
+    /// <summary>
     /// Checks <paramref name="commit"/> out in <paramref name="kind"/>'s deployment folder: a git
     /// worktree of the project's repository, detached at the commit. Build output is kept between
     /// checkouts, so rebuilds are incremental.
@@ -537,13 +560,22 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         => Path.GetFullPath(Path.Combine(Options.WorkersPath, project.Slug, kind.ToString().ToLowerInvariant()));
 
     /// <summary>
-    /// Writes <paramref name="kind"/>'s Worker for the checkout in <paramref name="source"/> (the
-    /// repository, for Development) and builds it. Returns the build, the folder, and the node
-    /// packages it has and couldn't use.
+    /// Builds <paramref name="kind"/>'s Worker for the checkout in <paramref name="source"/> (the
+    /// repository, for Development): the checkout's own <c>src/{Project}.Worker</c>, where it is,
+    /// when the checkout has the current layout (Project-Build-Plan step 4a); otherwise (a commit
+    /// from before) the Worker Gears generates for it outside. Returns the build, the folder whose
+    /// <c>src/{Project}.Worker</c> was built, and the node packages it has and couldn't use.
     /// </summary>
-    public async Task<(ProcessResult Build, string Folder, GeneratedWorkerPackages Packages)> BuildGeneratedWorkerAsync(GearsProject project, EnvironmentSlug kind,
+    public async Task<(ProcessResult Build, string Folder, GeneratedWorkerPackages Packages)> BuildWorkerAsync(GearsProject project, EnvironmentSlug kind,
         string source, Action<string>? log, CancellationToken token = default)
     {
+        if (WorkerProject.IsCurrent(source, project.RootNamespace))
+        {
+            var kept = WorkerProject.KeptPackages(source, project.RootNamespace);
+            var built = await DotnetAsync(source, ["build", GeneratedWorker.ProjectFile(source, project.RootNamespace), "-nologo", "-v", "quiet", "-clp:NoSummary",
+                "-nodeReuse:false", "-p:UseSharedCompilation=false"], null, log, token);
+            return (built, source, kept);
+        }
         var folder = GeneratedWorkerFolder(project, kind);
         var packages = GeneratedWorker.Write(Options.TemplatesPath, source, folder, project.RootNamespace, project.Provider, ReadDataSourcesIn(source), TernaryDataVersion());
         var build = await DotnetAsync(folder, ["build", GeneratedWorker.ProjectFile(folder, project.RootNamespace), "-nologo", "-v", "quiet", "-clp:NoSummary",
@@ -553,7 +585,7 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
 
     /// <summary>
     /// Runs <c>gears-work describe</c> in the generated Worker in <paramref name="folder"/>, which
-    /// must be built (<see cref="BuildGeneratedWorkerAsync"/>). It needs no database.
+    /// must be built (<see cref="BuildWorkerAsync"/>). It needs no database.
     /// </summary>
     public Task<ProcessResult> DescribeGeneratedWorkerAsync(GearsProject project, string folder, CancellationToken token = default)
         => DotnetAsync(folder, ["run", "--project", GeneratedWorker.ProjectFile(folder, project.RootNamespace), "--no-build", "--", "gears-work", "describe"],
@@ -680,6 +712,12 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     }
 
     /// <summary>The files under <paramref name="folder"/> (relative to the repository) at <paramref name="commit"/>, by path; empty when there's none.</summary>
+    /// <summary>Whether <paramref name="commit"/> has node projects (a project file under <c>nodes/</c>), without reading them.</summary>
+    public async Task<bool> HasNodeProjectsAtAsync(GearsProject project, string commit, CancellationToken token = default)
+        => (await GitAsync(project, ["ls-tree", "-r", "--name-only", commit, "--", WorkerProject.NodesFolder], null, token)).Output
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
+
     public async Task<IReadOnlyList<(string Path, string Text)>> ReadFilesAtAsync(GearsProject project, string commit, string folder, CancellationToken token = default)
     {
         var paths = (await GitAsync(project, ["ls-tree", "-r", "--name-only", commit, "--", folder], null, token)).Output

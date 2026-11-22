@@ -80,7 +80,7 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
 
     /// <summary>
     /// Describes the Worker Gears generated and built in <paramref name="folder"/>
-    /// (<see cref="ProjectWorkspace.BuildGeneratedWorkerAsync"/>) at <paramref name="commit"/>, and keeps it.
+    /// (<see cref="ProjectWorkspace.BuildWorkerAsync"/>) at <paramref name="commit"/>, and keeps it.
     /// </summary>
     /// <exception cref="GearsException">The Worker couldn't describe itself (its output is the message).</exception>
     public async Task<NodeCatalog> DescribeGeneratedAsync(GearsProject project, string folder, string commit, CancellationToken token = default)
@@ -183,12 +183,18 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
             Add((catalog?.NodeTypes ?? []).Where(t => t.Assembly is { } a && read is not null && read.AssemblyNames.Contains(a, StringComparer.OrdinalIgnoreCase))
                 .Select(t => t with { Package = read!.Id }));
         }
-        // A Worker in the repository's own (until it's moved): what the catalog has from no package.
+        // The repository's own (the node projects the Worker references, and the Worker's): what the
+        // catalog has from no package. (A Worker built before node types named their assembly lists them without one.)
+        Add((catalog?.NodeTypes ?? []).Where(t => t.Assembly is null || !packageAssemblies.Contains(t.Assembly)));
+        // Without a build, the types are all known when the commit has no node projects (every project
+        // has its Worker in the code now, with Gears' own types; Project-Build-Plan step 4a) and every
+        // package's are read. A Worker from before the move with node types of its own waits for a build.
         var worker = $"{project.RootNamespace}.Worker";
-        var inRepository = await workspace.ReadBytesAtAsync(project, commit, $"src/{worker}/{worker}.csproj", token) is not null;
-        // (A Worker built before node types named their assembly lists them without one.)
-        Add((catalog?.NodeTypes ?? []).Where(t => t.Assembly is null || !packageAssemblies.Contains(t.Assembly) && t.Assembly.Equals(worker, StringComparison.OrdinalIgnoreCase)));
-        var complete = catalog is not null || (!inRepository && packages.All(p => p.Read));
+        var ownWorker = await workspace.ReadBytesAtAsync(project, commit, $"src/{worker}/{WorkerProject.TargetsFile}", token) is not { } targets
+            ? await workspace.ReadBytesAtAsync(project, commit, $"src/{worker}/{worker}.csproj", token) is not null
+            : !System.Text.Encoding.UTF8.GetString(targets).Contains(WorkerProject.LayoutMarker, StringComparison.Ordinal);
+        var complete = catalog is not null
+            || (!ownWorker && !await workspace.HasNodeProjectsAtAsync(project, commit, token) && packages.All(p => p.Read));
         return new NodePalette(commit, types, packages, catalog, complete);
     }
 
@@ -249,7 +255,7 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
             {
                 var commit = await workspace.HeadAsync(project, context.Token);
                 context.Log("Building the Worker.");
-                var (build, folder, packages) = await workspace.BuildGeneratedWorkerAsync(project, EnvironmentSlug.Development, workspace.Root(project), context.Log, context.Token);
+                var (build, folder, packages) = await workspace.BuildWorkerAsync(project, EnvironmentSlug.Development, workspace.Root(project), context.Log, context.Token);
                 foreach (var problem in packages.Problems)
                     context.Log($"  {problem}");
                 if (!build.Succeeded)

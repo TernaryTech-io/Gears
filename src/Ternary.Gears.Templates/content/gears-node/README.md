@@ -10,13 +10,13 @@ Node types for a Gears project's pipelines.
 
 ## Send it to the server
 
+It lives in the project's `nodes/` folder, and the Worker (`src/{Project}.Worker`) references it.
+Commit it, then:
+
 ```
-gears nodes push
+gears push
 ```
 
-This packs the project and sends the package to the project named in `gears-node.json`. The
-server keeps it in the project's `.gears/nodes`, so each environment runs the package at its
-commit, and lists its node types. They show in the canvas's palette.
-
-Raise `<Version>` in `GearsNodes.csproj` when you change the package. Pushing the same version
-again replaces it.
+The server builds the Worker with it and lists its node types, which show in the canvas's
+palette. Each environment runs it as it was at its commit. `gears pull` brings back the Worker's
+reference to it, so `dotnet build` builds both here too.

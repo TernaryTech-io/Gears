@@ -52,7 +52,7 @@ public class PipelineEndpointTests
         Assert.Equal(System.Net.HttpStatusCode.Created, saved.StatusCode);
         var state = await saved.Content.ReadFromJsonAsync<JsonElement>(Json);
         var commit = state.GetProperty("commit").GetString();
-        // The project has neither node type (no node package, no Worker in its code): reported, and saved anyway.
+        // The project has neither node type (no node project or package): reported, and saved anyway.
         Assert.Equal(["nodes[split]", "nodes[greet]"], state.GetProperty("issues").EnumerateArray()
             .Where(i => i.GetProperty("code").GetString() == "node-type").Select(i => i.GetProperty("path").GetString()));
         var development = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development"));

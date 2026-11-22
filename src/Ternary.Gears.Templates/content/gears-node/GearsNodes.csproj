@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Node types for a Gears project's pipelines. `gears nodes push` packs this project and sends
-    the package to the server, which keeps it in the project's .gears/nodes and builds its Worker
-    with it. Raise the Version when you change the package; pushing the same version replaces it.
+    Node types for a Gears project's pipelines, in its nodes/ folder: the project's Worker
+    references this project and builds with it. It can also be packed, to share it with other
+    projects as a package.
   -->
   <PropertyGroup>
     <PackageId>GearsNodes</PackageId>

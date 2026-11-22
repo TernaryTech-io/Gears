@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Packs the libraries generated Gears projects depend on into a local NuGet feed: Ternary.Data's,
-  and Ternary.Gears.Core (the automation engine the Worker Gears generates runs pipelines with).
+  and Ternary.Gears.Core (the automation engine a project's Worker runs pipelines with).
 
 .DESCRIPTION
   Generated projects reference Ternary.Data as packages, and Ternary.Data isn't on nuget.org

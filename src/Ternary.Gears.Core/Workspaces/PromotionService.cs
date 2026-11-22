@@ -202,9 +202,10 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
     }
 
     /// <summary>
-    /// Whether the commit's pipelines can run in the target: the Worker Gears generates for the
-    /// checkout must build with its node packages, and the pipelines must pass their checks
-    /// against its node types (a node type a package no longer has, say). Logs why not. A
+    /// Whether the commit's pipelines can run in the target: the checkout's Worker must build with
+    /// its node projects (or, for a commit from before Project-Build-Plan step 4a, the Worker Gears
+    /// generates for it, with its node packages), and the pipelines must pass their checks against
+    /// its node types (a node type a node project no longer has, say). Logs why not. A
     /// commit with no pipelines needs no Worker.
     /// </summary>
     private async Task<bool> PipelinesRunAsync(GearsProject project, EnvironmentSlug target, string folder, string commit, BuildContext context)
@@ -216,7 +217,7 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
         Hosting.NodeCatalog catalog;
         try
         {
-            var (build, generated, packages) = await workspace.BuildGeneratedWorkerAsync(project, target, folder, context.Log, context.Token);
+            var (build, generated, packages) = await workspace.BuildWorkerAsync(project, target, folder, context.Log, context.Token);
             foreach (var problem in packages.Problems)
                 context.Log($"  {problem}");
             if (!build.Succeeded)

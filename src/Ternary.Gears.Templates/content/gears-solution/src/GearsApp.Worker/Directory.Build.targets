@@ -1,17 +1,23 @@
 <Project>
 
   <!--
-    Gears owns this file: it's brought up to the current template when the model is saved.
-    The project's definitions the built-in node types read travel with the Worker's build, as its
-    pipelines do: the Converters and their uses, the External Data Sources, and the shapes.
+    Gears owns this file: it's written again when the project's files are refreshed (a build, a
+    model save, starting the app). The project's definitions the built-in node types read travel
+    with the Worker's build, as its pipelines do: the Converters and their uses, the External Data
+    Sources, and the shapes. The node projects in nodes/ (and any packages kept in .gears/nodes)
+    are referenced here.
   -->
   <PropertyGroup>
+    <GearsWorkerLayout>2</GearsWorkerLayout>
     <GearsDefinitions>$(MSBuildThisFileDirectory)..\..\.gears\</GearsDefinitions>
   </PropertyGroup>
   <ItemGroup>
     <None Include="$(GearsDefinitions)converters.json" Condition="Exists('$(GearsDefinitions)converters.json')" Link="gears\converters.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(GearsDefinitions)datasources.json" Condition="Exists('$(GearsDefinitions)datasources.json')" Link="gears\datasources.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(GearsDefinitions)shapes.json" Condition="Exists('$(GearsDefinitions)shapes.json')" Link="gears\shapes.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Label="Node projects and packages">
+    <!-- GEARS_NODE_REFERENCES -->
   </ItemGroup>
 
 </Project>

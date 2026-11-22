@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Worker">
 
   <!--
-    The worker host: it runs the pipelines in .gears/pipelines with the node types in this
-    project (Nodes/*.cs and the rest are yours) and in the packages it references. Gears owns
-    GearsWorker.cs, GearsWork.cs and GearsWork.Data.cs.
+    The worker host: it runs the pipelines in .gears/pipelines with the node types of the node
+    projects in nodes/ (Directory.Build.targets references them). Gears owns this file and the
+    Worker's other files but Program.cs; write node types in a node project (gears nodes new).
   -->
 
   <ItemGroup>

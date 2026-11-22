@@ -316,7 +316,7 @@ public sealed class AppHostManager : IDisposable
                 folder = _workspace.Root(project);
                 // The Gears files are written against the packages, so they move together: a newer
                 // Ternary.Gears.Core in the feed with an older GearsWork.cs doesn't compile.
-                var refreshed = _workspace.RefreshInfrastructure(project);
+                var refreshed = _workspace.RefreshInfrastructure(project, log: context.Log);
                 if (refreshed)
                     context.Log("Updated the Gears files (GearsDb.cs, GearsHost.cs, the Worker's, the vault) to the current template.");
                 if (_workspace.UpdatePackages(project) is { } packages)
@@ -332,6 +332,9 @@ public sealed class AppHostManager : IDisposable
             {
                 context.Log($"Checking out {Short(applied)} for {Name(project, kind)}.");
                 folder = await _workspace.CheckoutAsync(project, kind, applied, context.Log, context.Token);
+                // Its Gears files, as they go with the packages (uncommitted, in the checkout only).
+                if (_workspace.RefreshInfrastructure(project, folder))
+                    context.Log("Updated the checkout's Gears files to the current template.");
                 if (_workspace.UpdatePackages(project, folder) is { } packages)
                     context.Log(packages);
                 commit = applied;
@@ -349,7 +352,7 @@ public sealed class AppHostManager : IDisposable
             if (part == HostedPart.Worker)
             {
                 context.Log("Building the Worker.");
-                var (build, generated, packages) = await _workspace.BuildGeneratedWorkerAsync(project, kind, folder, context.Log, context.Token);
+                var (build, generated, packages) = await _workspace.BuildWorkerAsync(project, kind, folder, context.Log, context.Token);
                 foreach (var unusable in packages.Problems)
                     context.Log($"  {unusable}");
                 if (!build.Succeeded)
@@ -360,7 +363,7 @@ public sealed class AppHostManager : IDisposable
             else
             {
                 context.Log("Building.");
-                if (!(await _workspace.BuildAsync(project, folder, context.Log, context.Token)).Succeeded)
+                if (!(await _workspace.BuildApiAsync(project, folder, context.Log, context.Token)).Succeeded)
                     return host.Fail(context, "The build failed.");
             }
             var dll = $"{project.RootNamespace}.{part}.dll";
@@ -543,7 +546,16 @@ public sealed class AppHostManager : IDisposable
     internal static bool Unread(HostedPart part, string path)
         => Views.AppBuilderRules.IsRuntimeOnly(path)
             || path.StartsWith(Automation.WorkflowService.WorkflowsFolder + "/", StringComparison.Ordinal)
-            || (part == HostedPart.Api && path.StartsWith(WorkerProject.PipelinesFolder + "/", StringComparison.Ordinal));
+            || (part == HostedPart.Api && (path.StartsWith(WorkerProject.PipelinesFolder + "/", StringComparison.Ordinal)
+                // The Worker's project and the node projects it references (Project-Build-Plan step 4a).
+                || path.StartsWith(WorkerProject.NodesFolder + "/", StringComparison.Ordinal)
+                || InProject(path, ".Worker")))
+            || (part == HostedPart.Worker && InProject(path, ".Api"));
+
+    // A file in src/{Project}{suffix}/.
+    private static bool InProject(string path, string suffix)
+        => path.StartsWith("src/", StringComparison.Ordinal) && path.IndexOf('/', 4) is var end and > 4
+            && path[4..end].EndsWith(suffix, StringComparison.Ordinal);
 
     /// <summary>
     /// A new commit reached the environment: a wanted app (or Worker) restarts on it, once the

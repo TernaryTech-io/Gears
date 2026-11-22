@@ -34,7 +34,6 @@ public sealed record PipelineProblem(string Severity, string Path, string Messag
 public sealed record PipelineChecks(string Name, List<PipelineProblem> Issues);
 public sealed record NodeCatalog(string? Commit, bool Described, DateTime? Since, List<NodeType> NodeTypes, List<PipelineChecks> Pipelines, List<JsonElement> Unreadable);
 public sealed record NodeTemplate(string Name, List<SourceFile> Files);
-public sealed record NodePackageInfo(string Id, string? Version, long Bytes, string? CoreVersion, List<string> NodeTypes, string? Problem);
 
 /// <summary>The Gears server API the CLI uses, authenticated with a personal access token.</summary>
 public sealed class GearsClient : IDisposable
@@ -101,23 +100,6 @@ public sealed class GearsClient : IDisposable
     /// <summary>A new node project's files (the server's gears-node template).</summary>
     public Task<NodeTemplate> NodeTemplateAsync(string project, string name, CancellationToken token = default)
         => Get<NodeTemplate>($"api/projects/{project}/nodes/template?name={Uri.EscapeDataString(name)}", token);
-
-    /// <summary>The node packages at the head of Development.</summary>
-    public Task<List<NodePackageInfo>> NodePackagesAsync(string project, CancellationToken token = default)
-        => Get<List<NodePackageInfo>>($"api/projects/{project}/nodes/packages", token);
-
-    /// <summary>Sends a node package; the server builds its Worker with it before keeping it.</summary>
-    public async Task<BuildRun> PushNodePackageAsync(string project, string file, CancellationToken token = default)
-    {
-        await using var stream = File.OpenRead(file);
-        using var content = new StreamContent(stream);
-        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-        return (await Send<JsonElement>(HttpMethod.Post, $"api/projects/{project}/nodes/packages", content, token)).GetProperty("run").Deserialize<BuildRun>(Json)!;
-    }
-
-    /// <summary>Removes a node package.</summary>
-    public async Task<BuildRun> RemoveNodePackageAsync(string project, string id, CancellationToken token = default)
-        => (await Send<JsonElement>(HttpMethod.Delete, $"api/projects/{project}/nodes/packages/{Uri.EscapeDataString(id)}", null, token)).GetProperty("run").Deserialize<BuildRun>(Json)!;
 
     public async Task<BuildRun> UpdateDevelopmentAsync(string project, CancellationToken token = default)
         => (await Send<JsonElement>(HttpMethod.Post, $"api/projects/{project}/environments/development/update", null, token)).GetProperty("run").Deserialize<BuildRun>(Json)!;

@@ -60,6 +60,17 @@ Workers as each environment needs.
    project-tracker has) and the node packages under `.gears/nodes` become the new Worker project
    and project references.
 
+10. **Gears does the build's steps itself** (the user, 2026-11-22): the Studio's Build restores,
+    builds and runs the node projects' tests without PowerShell on the server.
+    `build/build-script.ps1` does the same steps, and publishes, for `gears build`, CI and Azure.
+11. **Step 4 in two parts** (the user, 2026-11-22), with a review between them:
+    - **4a:** the Worker and node projects in the repository, built and run from there, and the
+      move for existing projects.
+    - **4b:** `build-script.ps1`, `gears build` and the feed-age check.
+12. **A node package with no node project** (the user, 2026-11-22), one pushed from elsewhere:
+    - The move keeps it in `.gears/nodes`, which becomes a local package source in `nuget.config`.
+    - The Worker references it as a package.
+
 The project, then:
 
 ```
@@ -223,12 +234,102 @@ The project, then:
      - fixed and built: the app runs the built commit, with no note.
    - **Browser check:** the failed build's log; the Overview's note; the good build; then the note
      gone, "On each Build", the dark theme, and no page errors.
-4. **The Worker and nodes in the repository.**
-   - **`src/{Project}.Worker`:** generated and refreshed from the template, with the feed's
-     age checked first.
-   - **Node projects:** project references.
-   - **`build/build-script.ps1`** and **`gears build`**.
-   - **The move for existing projects** (decision 9).
+4. **The Worker and nodes in the repository** (decision 11 splits it).
+   - **4a. The Worker and node projects:**
+     - **`src/{Project}.Worker` in every project:** new projects get it from the template, and
+       Gears keeps its files current (the API project's way).
+       - **Gears owns:** `GearsWorker.cs`, `GearsWork.cs`, `GearsWork.Data.cs`,
+         `GearsWorkDatabases.cs`, the Code nodes' classes (`CodeNodes/`, written when a pipeline
+         is saved, so a clone builds on its own), and `Directory.Build.targets`.
+       - **`Directory.Build.targets` holds:** the project's definitions, a project reference to
+         each node project in `nodes/`, and a package reference to each package kept in
+         `.gears/nodes` (decision 12).
+       - **`Program.cs` is the developer's:** written only when it's missing.
+     - **Built and run where it is:** the API and the Worker each build their own project, in the
+       repository on Development or in an environment's checkout.
+       - The Worker Gears generated outside the repository is kept only for checkouts of commits
+         from before the move.
+     - **Node projects:** keep their own versions. A package update moves their
+       `Ternary.Gears.Core` with the project's.
+       - **`gears nodes new`** in a clone makes `nodes/{Name}`; it's sent with `gears push`.
+       - **`gears nodes push`, `packages` and `remove` go,** and so does the Studio's "move the
+         Worker into a node package".
+     - **The move** (decision 9), when Gears next refreshes a project's files (a Build, a model
+       save, Update database, or starting the app on Development):
+       - **A Worker Gears generated:** the Worker is added from the template.
+       - **An old Worker in the repository** (project-tracker's): its Gears files are brought
+         up to date, and its other files stay.
+       - **Packages kept in `.gears/nodes`:** one whose node project is in `nodes/` is dropped
+         for a project reference; others stay as packages (decision 12).
+
+     *4a built 2026-11-22, awaiting review:*
+     - **`WorkerProject.Ensure`** (each refresh of the repository's files): adds the Worker when
+       there's none, brings an older one's Gears files up to date, and lists it and the node
+       projects in the solution.
+       - **The Worker's `Directory.Build.targets`:** written with the layout marker
+         (`GearsWorkerLayout` 2) and a reference to each node project (`nodes/*/*.csproj`, not
+         `*.Tests.csproj`) and each kept package (`VersionOverride`).
+       - **Packages:** one whose node project is in `nodes/` (same package id) is deleted. When
+         others stay, `.gears/nodes` is added to `nuget.config`'s sources.
+       - **Also written:** the Code nodes' classes.
+       - **Reported in the run's log.**
+     - **New projects** get the Worker when they're made.
+     - **A pipeline save** writes the Code nodes' classes in the same commit.
+     - **Builds:**
+       - **The app** builds its API project alone, so a broken node project doesn't stop it
+         (decision 3).
+       - **The Worker** builds its own project where it is, in the repository or a checkout.
+       - **A model build** still builds the solution, so everything.
+       - **A checkout of a commit from before the move** gets the generated Worker, as before.
+     - **What runs reads what:** the API doesn't read the Worker's files or `nodes/`, and the
+       Worker doesn't read the API's, so Build restarts only the part that changed.
+     - **An environment's checkout:** its Gears files are refreshed as the app or Worker starts
+       there (uncommitted), when its commit has the current layout.
+     - **Package updates** move each node project's `Ternary.Gears.Core` with the project's.
+     - **Gone:**
+       - `gears nodes push`, `gears nodes packages` and `gears nodes remove`;
+       - the server's `/nodes/packages` endpoints;
+       - the move of a Worker into a node package (`/worker/move` and its Studio button).
+     - **`gears nodes new`** runs in a clone and writes `nodes/{Name}`. The node template's README
+       says to send it with `gears push`.
+     - **The Studio:**
+       - **Settings › Worker** shows where the Worker is and what it builds with (node projects
+         and kept packages).
+       - **The palette's footer** points to node projects.
+       - **The palette** has every type the Worker's build listed that no package has.
+     - **Tests:**
+       - **`NodePackageTests` (Core, unit):**
+         - the move of a generated Worker's project (Worker added, node project referenced, its
+           package deleted, the other kept with a local source, Code nodes, solution, nothing
+           more the second time);
+         - an older Worker in the code (its own files and `Program.cs` stay).
+       - **Integration, rewritten:**
+         - `WorkerHostingTests`: a node project referenced once the Worker starts, its types
+           in the palette, the workers' settings;
+         - `PipelineRunTests`: `gears nodes new` in the clone, then `gears push` and
+           `gears pull`;
+         - `WorkerDefinitionsTests`.
+       - **The Server's `NodePackageTests`** (pushed packages) are deleted.
+     - **Fixed along the way:**
+       - **The problem:** every project now has its Worker in the code, so the palette counted
+         its node types as unknown until a Worker build, and a pipeline saved with a type that
+         doesn't exist wasn't flagged.
+       - **The fix:** they're known without a build when the commit has no node projects, every
+         kept package is read, and the Worker is in the current layout.
+       - **Not changed:** an older Worker with types of its own still waits for a build.
+     - **On a clone of project-tracker:** the move changed only the Worker's targets and project
+       file, and the solution builds.
+     - **Browser check:**
+       - Settings before and after a node project;
+       - the Worker starts with the node project's type;
+       - the pipeline's node;
+       - the dark theme, and no page errors.
+   - **4b. Building on its own:**
+     - **`build/build-script.ps1`:** restores, builds, runs the node projects' tests, and
+       publishes the API and the Worker (decision 10).
+     - **`gears build`:** runs it.
+     - **The feed-age check:** before Gears refreshes its files, it checks that the feed has the
+       `Ternary.Gears.Core` the template needs.
 5. **Several Workers per environment.**
    - **Worker ids:** each Worker's id and configuration, in the environment's database.
    - **Starting one:** the Worker reads its configuration by its id.

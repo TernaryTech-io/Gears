@@ -202,6 +202,96 @@ public class NodePackageTests
         }
     }
 
+    // Project-Build-Plan step 4a: the move (decision 9) of a project whose Worker Gears generated,
+    // with a node project and its package, a package from elsewhere (decision 12), and a Code node.
+    [Fact]
+    public void A_generated_workers_project_gets_the_worker_in_its_code_referencing_its_node_projects()
+    {
+        var root = Directory.CreateTempSubdirectory("gears-move-").FullName;
+        try
+        {
+            TemplateEngine.Instantiate(Path.Combine(Templates, "gears-solution"), root, "Shop",
+                new Dictionary<string, string> { ["provider"] = "SqlLite", ["ternaryDataVersion"] = "1.0.0-dev.7" },
+                path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
+            var nodes = Directory.CreateDirectory(Path.Combine(root, ".gears", "nodes")).FullName;
+            File.WriteAllBytes(Path.Combine(nodes, "Acme.Nodes.nupkg"), Nupkg());
+            File.WriteAllBytes(Path.Combine(nodes, "Other.Nodes.nupkg"), Nupkg("Other.Nodes", "2.0.1", files: [("lib/net10.0/Other.Nodes.dll", "assembly")]));
+            var acme = Directory.CreateDirectory(Path.Combine(root, "nodes", "Acme.Nodes")).FullName;
+            File.WriteAllText(Path.Combine(acme, "Acme.Nodes.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><PackageId>Acme.Nodes</PackageId></PropertyGroup></Project>");
+            File.WriteAllText(Path.Combine(acme, "Acme.Nodes.Tests.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+            Directory.CreateDirectory(Path.Combine(root, ".gears", "pipelines"));
+            File.WriteAllText(Path.Combine(root, ".gears", "pipelines", "orders.json"), new Pipelines.PipelineDefinition
+            {
+                Name = "orders",
+                Nodes = [new Pipelines.NodeDefinition { Id = "stamp", Type = "Code", Settings = new System.Text.Json.Nodes.JsonObject { ["code"] = "(NodeContext context) => Success()" } }]
+            }.ToJson());
+
+            List<string> log = [];
+            Assert.True(WorkerProject.Ensure(Templates, root, "Shop", DataSourceProvider.SqlLite, "1.0.0-dev.7", [], log.Add));
+            Assert.True(WorkerProject.IsCurrent(root, "Shop"));
+            Assert.Contains(log, l => l.Contains("Added the Worker to the repository"));
+            Assert.Contains(log, l => l.Contains("Acme.Nodes: its node project in nodes/ is referenced now"));
+            var worker = WorkerProject.Folder(root, "Shop");
+            Assert.True(File.Exists(Path.Combine(worker, "Program.cs")));
+            Assert.True(File.Exists(Path.Combine(worker, "CodeNodes", Pipelines.Standard.CodeNodes.FileName("orders", "stamp"))));
+
+            // The package whose node project is here went; the other stays, from a local source.
+            Assert.Equal(["Other.Nodes.nupkg"], Directory.GetFiles(nodes).Select(Path.GetFileName));
+            Assert.Contains("<add key=\"gears-nodes\" value=\".gears/nodes\" />", File.ReadAllText(Path.Combine(root, "nuget.config")));
+            Assert.Equal(["nodes/Acme.Nodes/Acme.Nodes.csproj"], WorkerProject.NodeProjects(root).Select(p => p.Path));
+            var targets = File.ReadAllText(Path.Combine(worker, WorkerProject.TargetsFile));
+            Assert.Contains(WorkerProject.LayoutMarker, targets);
+            Assert.Contains(@"<ProjectReference Include=""$(MSBuildThisFileDirectory)..\..\nodes\Acme.Nodes\Acme.Nodes.csproj"" />", targets);
+            Assert.Contains(@"<PackageReference Include=""Other.Nodes"" VersionOverride=""2.0.1"" />", targets);
+            Assert.DoesNotContain("Tests.csproj", targets);
+            Assert.DoesNotContain("GEARS_NODE_REFERENCES", targets);
+            var solution = File.ReadAllText(Path.Combine(root, "Shop.slnx"));
+            Assert.Contains("src/Shop.Worker/Shop.Worker.csproj", solution);
+            Assert.Contains("<Project Path=\"nodes/Acme.Nodes/Acme.Nodes.csproj\" />", solution);
+
+            // Again, nothing changes.
+            Assert.False(WorkerProject.Ensure(Templates, root, "Shop", DataSourceProvider.SqlLite, "1.0.0-dev.7", []));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // A Worker in the repository from before decision 30 (project-tracker's): its Gears files are
+    // brought up to date; the developer's files and Program.cs stay.
+    [Fact]
+    public void An_older_worker_in_the_code_is_brought_into_the_current_layout_and_keeps_its_own_files()
+    {
+        var root = Directory.CreateTempSubdirectory("gears-move-").FullName;
+        try
+        {
+            TemplateEngine.Instantiate(Path.Combine(Templates, "gears-solution"), root, "Shop",
+                new Dictionary<string, string> { ["provider"] = "SqlLite", ["ternaryDataVersion"] = "1.0.0-dev.7" },
+                path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
+            WorkerProject.Add(Templates, root, "Shop", DataSourceProvider.SqlLite, "1.0.0-dev.7");
+            var worker = WorkerProject.Folder(root, "Shop");
+            File.WriteAllText(Path.Combine(worker, WorkerProject.TargetsFile), "<Project />");
+            File.WriteAllText(Path.Combine(worker, "GearsWork.cs"), "// an older one");
+            File.WriteAllText(Path.Combine(worker, "Program.cs"), "// mine");
+            Directory.CreateDirectory(Path.Combine(worker, "Nodes"));
+            File.WriteAllText(Path.Combine(worker, "Nodes", "Mine.cs"), "// my node type");
+            Assert.False(WorkerProject.IsCurrent(root, "Shop"));
+
+            List<string> log = [];
+            Assert.True(WorkerProject.Ensure(Templates, root, "Shop", DataSourceProvider.SqlLite, "1.0.0-dev.7", [], log.Add));
+            Assert.True(WorkerProject.IsCurrent(root, "Shop"));
+            Assert.Contains(log, l => l.Contains("into the current layout"));
+            Assert.Contains("AddPipelineStore", File.ReadAllText(Path.Combine(worker, "GearsWork.cs")));
+            Assert.Equal("// mine", File.ReadAllText(Path.Combine(worker, "Program.cs")));
+            Assert.Equal("// my node type", File.ReadAllText(Path.Combine(worker, "Nodes", "Mine.cs")));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static string GearsRoot { get; } = FindUp(AppContext.BaseDirectory);
 
     private static string Templates => Path.Combine(GearsRoot, "src", "Ternary.Gears.Templates", "content");

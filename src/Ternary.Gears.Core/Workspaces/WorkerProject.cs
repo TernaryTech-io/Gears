@@ -4,10 +4,12 @@ using Ternary.Data;
 namespace Ternary.Gears.Workspaces;
 
 /// <summary>
-/// A project's Worker (<c>src/{Namespace}.Worker</c>): the host that runs its pipelines. A project
-/// has one only once it's added; new projects start without it. Gears owns its
-/// <c>GearsWorker.cs</c>, <c>GearsWork.cs</c> and <c>GearsWork.Data.cs</c>; the rest (its
-/// <c>Program.cs</c> and the node types) is the developer's.
+/// A project's Worker (<c>src/{Namespace}.Worker</c>): the host that runs its pipelines, in the
+/// repository (Project-Build-Plan decision 4). Gears owns its project file, <c>GearsWorker.cs</c>,
+/// <c>GearsWork.cs</c>, <c>GearsWork.Data.cs</c>, <c>GearsWorkDatabases.cs</c>, the Code nodes'
+/// classes (<c>CodeNodes/</c>) and <c>Directory.Build.targets</c>, which references the node
+/// projects in <c>nodes/</c> and the packages kept in <c>.gears/nodes</c>. <c>Program.cs</c> is
+/// the developer's: written only when it's missing.
 /// </summary>
 public static partial class WorkerProject
 {
@@ -15,7 +17,199 @@ public static partial class WorkerProject
     public const string TemplateFolder = "src/GearsApp.Worker/";
 
     /// <summary>Its files Gears keeps current, as template paths.</summary>
-    public static readonly IReadOnlyList<string> OwnedFiles = ["src/GearsApp.Worker/GearsWorker.cs", "src/GearsApp.Worker/GearsWork.cs", "src/GearsApp.Worker/Directory.Build.targets"];
+    public static readonly IReadOnlyList<string> OwnedFiles = ["src/GearsApp.Worker/GearsWorker.cs", "src/GearsApp.Worker/GearsWork.cs", "src/GearsApp.Worker/GearsApp.Worker.csproj"];
+
+    /// <summary>Its targets, which Gears writes with the node references (<see cref="Targets"/>).</summary>
+    public const string TargetsFile = "Directory.Build.targets";
+
+    /// <summary>What marks a Worker in the repository's current layout (its targets set it).</summary>
+    public const string LayoutMarker = "<GearsWorkerLayout>2</GearsWorkerLayout>";
+
+    /// <summary>The node projects' folder, from the repository's root.</summary>
+    public const string NodesFolder = "nodes";
+
+    /// <summary>
+    /// Whether the Worker in <paramref name="root"/> is in the current layout: Gears builds and runs
+    /// it where it is. A checkout of an older commit isn't, and gets the Worker Gears generates.
+    /// </summary>
+    public static bool IsCurrent(string root, string rootNamespace)
+    {
+        var targets = Path.Combine(Folder(root, rootNamespace), TargetsFile);
+        return Exists(root, rootNamespace) && File.Exists(targets) && File.ReadAllText(targets).Contains(LayoutMarker, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Brings the repository's Worker into the current layout and keeps it current (decision 9):
+    /// adds it when there's none (a Worker Gears generated), brings an older one's Gears files up to
+    /// date (its other files stay), writes the Code nodes' classes and the node references, and
+    /// drops the packages in <c>.gears/nodes</c> whose node project is in <c>nodes/</c>. Returns
+    /// whether anything changed; <paramref name="log"/> hears what moved.
+    /// </summary>
+    public static bool Ensure(string templatesPath, string root, string rootNamespace, DataSourceProvider provider, string ternaryDataVersion,
+        IReadOnlyList<Modeling.DataSourceOptions> sources, Action<string>? log = null)
+    {
+        var changed = false;
+        var moving = !IsCurrent(root, rootNamespace);
+        if (!Exists(root, rootNamespace))
+        {
+            Add(templatesPath, root, rootNamespace, provider, ternaryDataVersion);
+            log?.Invoke($"  Added the Worker to the repository (src/{rootNamespace}.Worker): Gears no longer generates it outside.");
+            changed = true;
+        }
+        else if (moving)
+            log?.Invoke($"  Brought the Worker in src/{rootNamespace}.Worker into the current layout; its own files stay.");
+        AddToSolution(root, rootNamespace);
+        AddPackages(root, ternaryDataVersion);
+        changed |= Refresh(templatesPath, root, rootNamespace, provider);
+        changed |= WriteDatabases(root, rootNamespace, sources);
+
+        // A package whose node project is here is built from it now.
+        var projects = NodeProjects(root);
+        changed |= AddNodesToSolution(root, rootNamespace, projects);
+        foreach (var file in PackageFiles(root))
+        {
+            if (Package(file, rootNamespace) is not { } package
+                || !projects.Any(p => p.PackageId.Equals(package.Id, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            File.Delete(file);
+            log?.Invoke($"  {package.Id}: its node project in {NodesFolder}/ is referenced now, so its package in {NodePackageFile.Folder} went.");
+            changed = true;
+        }
+        var kept = PackageFiles(root).Select(f => Package(f, rootNamespace)).OfType<NodePackage>().ToList();
+        if (kept.Count > 0 && AddPackageSource(root))
+        {
+            log?.Invoke($"  {NodePackageFile.Folder} is a package source in nuget.config, for the packages without a node project here: {string.Join(", ", kept.Select(p => p.Id))}.");
+            changed = true;
+        }
+        changed |= WriteText(Path.Combine(Folder(root, rootNamespace), TargetsFile), Targets(templatesPath, root, rootNamespace, provider, projects, kept));
+        changed |= WriteCodeNodes(root, Folder(root, rootNamespace), rootNamespace);
+        return changed;
+    }
+
+    /// <summary>A node project in <c>nodes/</c>: its project file (from the root, with <c>/</c>) and the package id it has.</summary>
+    public sealed record NodeProject(string Path, string PackageId);
+
+    /// <summary>
+    /// The node projects in <c>nodes/</c>: each folder's project files, but not its tests
+    /// (<c>*.Tests.csproj</c>), with their package id (<c>PackageId</c>, or the file's name).
+    /// </summary>
+    public static IReadOnlyList<NodeProject> NodeProjects(string root)
+    {
+        var nodes = Path.Combine(root, NodesFolder);
+        if (!Directory.Exists(nodes))
+            return [];
+        return [.. Directory.EnumerateDirectories(nodes).Order(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(d => Directory.EnumerateFiles(d, "*.csproj").Order(StringComparer.OrdinalIgnoreCase))
+            .Where(f => !f.EndsWith(".Tests.csproj", StringComparison.OrdinalIgnoreCase))
+            .Select(f => new NodeProject(Path.GetRelativePath(root, f).Replace('\\', '/'),
+                PackageIdElement().Match(File.ReadAllText(f)) is { Success: true } id ? id.Groups[1].Value.Trim() : Path.GetFileNameWithoutExtension(f)))];
+    }
+
+    /// <summary>The packages kept in <c>.gears/nodes</c> (decision 12), and the files there that aren't usable packages.</summary>
+    public static GeneratedWorkerPackages KeptPackages(string root, string rootNamespace)
+    {
+        List<NodePackage> packages = [];
+        List<string> problems = [];
+        foreach (var file in PackageFiles(root))
+        {
+            try { packages.Add(NodePackageFile.Read(File.ReadAllBytes(file), rootNamespace)); }
+            catch (GearsException ex) { problems.Add($"{Path.GetFileName(file)}: {ex.Message}"); }
+        }
+        return new GeneratedWorkerPackages(packages, problems);
+    }
+
+    private static IEnumerable<string> PackageFiles(string root)
+    {
+        var folder = Path.Combine(root, NodePackageFile.Folder.Replace('/', Path.DirectorySeparatorChar));
+        return Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.nupkg").Order(StringComparer.OrdinalIgnoreCase).ToList() : [];
+    }
+
+    private static NodePackage? Package(string file, string rootNamespace)
+    {
+        try { return NodePackageFile.Read(File.ReadAllBytes(file), rootNamespace); }
+        catch (GearsException) { return null; }
+    }
+
+    /// <summary>
+    /// The Worker's <c>Directory.Build.targets</c>: the template's (the project's definitions, and
+    /// the layout's marker) with a project reference to each node project and a package reference
+    /// to each kept package.
+    /// </summary>
+    private static string Targets(string templatesPath, string root, string rootNamespace, DataSourceProvider provider, IReadOnlyList<NodeProject> projects,
+        IReadOnlyList<NodePackage> packages)
+    {
+        var text = TemplateEngine.Render(Path.Combine(templatesPath, "gears-solution"), $"{TemplateFolder}{TargetsFile}", rootNamespace,
+            new Dictionary<string, string> { ["provider"] = provider.ToString() });
+        var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+        var items = string.Concat(projects.Select(p => $"    <ProjectReference Include=\"$(MSBuildThisFileDirectory)..\\..\\{Escape(p.Path.Replace('/', '\\'))}\" />{newline}"))
+            + string.Concat(packages.Select(p => $"    <PackageReference Include=\"{Escape(p.Id)}\" VersionOverride=\"{Escape(p.Version)}\" />{newline}"));
+        return text.Replace($"    <!-- GEARS_NODE_REFERENCES -->{newline}", items, StringComparison.Ordinal);
+    }
+
+    /// <summary>Adds <c>.gears/nodes</c> to <c>nuget.config</c>'s sources (decision 12). Returns whether it was added.</summary>
+    private static bool AddPackageSource(string root)
+    {
+        var file = Path.Combine(root, "nuget.config");
+        if (!File.Exists(file))
+            return false;
+        var text = File.ReadAllText(file);
+        if (text.Contains("key=\"gears-nodes\"", StringComparison.Ordinal))
+            return false;
+        var at = text.IndexOf("</packageSources>", StringComparison.Ordinal);
+        if (at < 0)
+            return false;
+        var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+        File.WriteAllText(file, text.Insert(at, $"  <add key=\"gears-nodes\" value=\"{NodePackageFile.Folder}\" />{newline}  "));
+        return true;
+    }
+
+    /// <summary>
+    /// Writes a class per Code node of the pipelines in <paramref name="source"/> into the Worker's
+    /// <c>CodeNodes</c> (decision 23), and deletes the ones for nodes that are gone. A pipeline that
+    /// isn't a readable file has none. Returns whether anything changed.
+    /// </summary>
+    public static bool WriteCodeNodes(string source, string worker, string rootNamespace)
+    {
+        var changed = false;
+        var folder = Path.Combine(worker, Pipelines.Standard.CodeNodes.Folder.Replace('/', Path.DirectorySeparatorChar));
+        HashSet<string> written = new(StringComparer.OrdinalIgnoreCase);
+        var pipelines = Path.Combine(source, PipelinesFolder.Replace('/', Path.DirectorySeparatorChar));
+        if (Directory.Exists(pipelines))
+            foreach (var file in Directory.EnumerateFiles(pipelines, "*.json"))
+            {
+                Pipelines.PipelineDefinition pipeline;
+                try { pipeline = Pipelines.PipelineDefinition.Parse(File.ReadAllText(file)); }
+                catch (System.Text.Json.JsonException) { continue; }
+                foreach (var (node, code) in Pipelines.Standard.CodeNodes.Of(pipeline))
+                {
+                    var name = Pipelines.Standard.CodeNodes.FileName(pipeline.Name, node.Id);
+                    changed |= WriteText(Path.Combine(folder, name), Pipelines.Standard.CodeNodes.Source(rootNamespace, pipeline.Name, node.Id, code));
+                    written.Add(name);
+                }
+            }
+        if (Directory.Exists(folder))
+            foreach (var stale in Directory.EnumerateFiles(folder, "*.cs").Where(f => !written.Contains(Path.GetFileName(f))))
+            {
+                File.Delete(stale);
+                changed = true;
+            }
+        return changed;
+    }
+
+    private static string Escape(string value)
+        => System.Security.SecurityElement.Escape(value.Replace("%", "%25").Replace("$", "%24").Replace("@", "%40").Replace(";", "%3B").Replace("'", "%27"))!;
+
+    private static bool WriteText(string path, string text)
+    {
+        if (File.Exists(path) && File.ReadAllText(path) == text)
+            return false;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+        return true;
+    }
+
+    [GeneratedRegex(@"<PackageId>([^<]+)</PackageId>")]
+    private static partial Regex PackageIdElement();
 
     /// <summary>The work tables' data source and provider, written for the project's provider.</summary>
     public const string DataFile = "GearsWork.Data.cs";
@@ -54,18 +248,26 @@ public static partial class WorkerProject
         return true;
     }
 
-    /// <summary>Brings the Worker's Gears-owned files up to the current template. Returns whether anything changed.</summary>
+    /// <summary>
+    /// Brings the Worker's Gears-owned files up to the current template (and writes a missing
+    /// <c>Program.cs</c>). Returns whether anything changed. The targets and the Code nodes are
+    /// <see cref="Ensure"/>'s, which a checkout in the current layout has committed.
+    /// </summary>
     public static bool Refresh(string templatesPath, string root, string rootNamespace, DataSourceProvider provider)
     {
         if (!Exists(root, rootNamespace))
             return false;
+        var template = Path.Combine(templatesPath, "gears-solution");
+        var parameters = new Dictionary<string, string> { ["provider"] = provider.ToString() };
         string Local(string path) => Path.Combine(root, path.Replace("GearsApp", rootNamespace).Replace('/', Path.DirectorySeparatorChar));
-        string? Read(string file) => File.Exists(file) ? File.ReadAllText(file) : null;
-        var before = OwnedFiles.Select(f => Read(Local(f))).ToList();
-        TemplateEngine.Instantiate(Path.Combine(templatesPath, "gears-solution"), root, rootNamespace,
-            new Dictionary<string, string> { ["provider"] = provider.ToString() }, path => OwnedFiles.Contains(path));
+        var changed = false;
+        foreach (var path in OwnedFiles)
+            changed |= WriteText(Local(path), TemplateEngine.Render(template, path, rootNamespace, parameters));
+        var program = Local($"{TemplateFolder}Program.cs");
+        if (!File.Exists(program))
+            changed |= WriteText(program, TemplateEngine.Render(template, $"{TemplateFolder}Program.cs", rootNamespace, parameters));
         var data = WriteData(root, rootNamespace, provider);
-        return MoveOffRuntime(root, rootNamespace) | data || !OwnedFiles.Select(f => Read(Local(f))).SequenceEqual(before);
+        return MoveOffRuntime(root, rootNamespace) | data || changed;
     }
 
     /// <summary>
@@ -121,23 +323,25 @@ public static partial class WorkerProject
     private static bool WriteData(string root, string rootNamespace, DataSourceProvider provider)
         => ProviderDataFile.Write(Path.Combine(Folder(root, rootNamespace), DataFile), DataClasses(rootNamespace, provider));
 
-    /// <summary>
-    /// Takes the Worker out of the repository: its folder and its line in the solution (decision
-    /// 30; Gears generates the Worker outside it). Its package versions stay, which is harmless.
-    /// </summary>
-    public static void Remove(string root, string rootNamespace)
+    /// <summary>Adds the node projects the solution doesn't list to its <c>/nodes/</c> folder, so an IDE shows them. Returns whether it changed.</summary>
+    private static bool AddNodesToSolution(string root, string rootNamespace, IReadOnlyList<NodeProject> projects)
     {
-        var folder = Folder(root, rootNamespace);
-        if (Directory.Exists(folder))
-            Directory.Delete(folder, recursive: true);
         var solution = Path.Combine(root, $"{rootNamespace}.slnx");
         if (!File.Exists(solution))
-            return;
-        var path = $"src/{rootNamespace}.Worker/{rootNamespace}.Worker.csproj";
-        var lines = File.ReadAllText(solution).Split('\n');
-        var kept = lines.Where(l => !l.Contains($"\"{path}\"", StringComparison.Ordinal)).ToArray();
-        if (kept.Length != lines.Length)
-            File.WriteAllText(solution, string.Join('\n', kept));
+            return false;
+        var text = File.ReadAllText(solution);
+        var missing = projects.Where(p => !text.Contains($"\"{p.Path}\"", StringComparison.Ordinal)).ToList();
+        if (missing.Count == 0)
+            return false;
+        var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+        var lines = string.Concat(missing.Select(p => $"    <Project Path=\"{Escape(p.Path)}\" />{newline}"));
+        const string folder = "<Folder Name=\"/nodes/\">";
+        var at = text.IndexOf(folder, StringComparison.Ordinal);
+        text = at >= 0
+            ? text.Insert(text.IndexOf('\n', at) + 1, lines)
+            : text.Replace("</Solution>", $"  {folder}{newline}{lines}  </Folder>{newline}</Solution>");
+        File.WriteAllText(solution, text);
+        return true;
     }
 
     private static void AddToSolution(string root, string rootNamespace)

@@ -68,7 +68,7 @@ public static partial class NodePackageFile
                 throw Invalid($"The package unpacks to more than {MaxUnpacked / 1024 / 1024} MB.");
             var nuspecs = zip.Entries.Where(e => !e.FullName.Contains('/') && e.FullName.EndsWith(".nuspec", StringComparison.OrdinalIgnoreCase)).ToList();
             if (nuspecs.Count != 1)
-                throw Invalid("That isn't a NuGet package: it has no .nuspec. Make it with dotnet pack (gears nodes push does).");
+                throw Invalid("That isn't a NuGet package: it has no .nuspec. Make it with dotnet pack.");
             XDocument nuspec;
             try
             {

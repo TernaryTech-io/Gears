@@ -69,7 +69,7 @@ public class ExternalDatabaseTests
         });
         await SaveModelAsync(owner, id, JsonDocument.Parse(document.ToJsonString()).RootElement);
 
-        // A pipeline reading the west accounts; the Worker Gears generates registers the database itself.
+        // A pipeline reading the west accounts; the project's Worker registers the database itself.
         var saved = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/pipelines", new
         {
             pipeline = new
@@ -95,7 +95,7 @@ public class ExternalDatabaseTests
         }, Json));
         await RunSucceedsAsync(owner, id, await Ok<JsonElement>(await owner.PostAsync($"/api/projects/{id}/nodes/refresh", null)));
         Assert.Contains("services.UseSqlLiteDataSource(typeof(ICRMDatabase), crmDatabase);",
-            await File.ReadAllTextAsync(Path.Combine(app.DataPath, "workers", "crm-mill", "development", "src", "CrmMill.Worker", "GearsWorkDatabases.cs")));
+            await File.ReadAllTextAsync(Path.Combine(app.DataPath, "repos", "crm-mill", "src", "CrmMill.Worker", "GearsWorkDatabases.cs")));
         var catalog = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/nodes"));
         Assert.Contains(catalog.GetProperty("nodeTypes").EnumerateArray(), t => t.GetProperty("key").GetString() == "ExternalDatabase");
         Assert.Empty((await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/pipelines/check", new

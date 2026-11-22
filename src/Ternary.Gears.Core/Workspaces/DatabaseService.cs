@@ -160,7 +160,7 @@ public sealed class DatabaseService(
         if (slug.IsDevelopment)
         {
             folder = workspace.Root(project);
-            var refreshed = workspace.RefreshInfrastructure(project);
+            var refreshed = workspace.RefreshInfrastructure(project, log: context.Log);
             if (workspace.UpdatePackages(project) is { } packages)
             {
                 context.Log(packages);

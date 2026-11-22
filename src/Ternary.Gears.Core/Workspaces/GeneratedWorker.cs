@@ -9,7 +9,7 @@ namespace Ternary.Gears.Workspaces;
 public sealed record GeneratedWorkerPackages(IReadOnlyList<NodePackage> Packages, IReadOnlyList<string> Problems);
 
 /// <summary>
-/// The Worker Gears generates outside the repository (decision 30): for an environment's
+/// The Worker Gears generated outside the repository (decision 30), now only for checkouts of commits from before the Worker came back into it (Project-Build-Plan step 4a): for an environment's
 /// checkout, a host with the engine (Ternary.Gears.Core), the project's models, its pipelines and
 /// definitions, and the node packages in <c>.gears/nodes</c>, whose assemblies it references
 /// directly (so a package pushed again at the same version is never an old copy from NuGet's
@@ -94,41 +94,13 @@ public static partial class GeneratedWorker
 
             """);
 
-        WriteCodeNodes(source, worker, rootNamespace);
+        WorkerProject.WriteCodeNodes(source, worker, rootNamespace);
 
         var packages = WritePackages(source, worker, rootNamespace);
         var versions = Versions(source);
         WriteIfChanged(ProjectFile(folder, rootNamespace), Project(source, rootNamespace, packages.Packages,
             versions.Core ?? fallbackVersion, versions.Hosting ?? "10.0.12"));
         return packages;
-    }
-
-    /// <summary>
-    /// A class per Code node of the checkout's pipelines, in <c>CodeNodes</c> (decision 23);
-    /// the ones for nodes that are gone are deleted. A pipeline that isn't a readable file has none.
-    /// </summary>
-    private static void WriteCodeNodes(string source, string worker, string rootNamespace)
-    {
-        var folder = Path.Combine(worker, Pipelines.Standard.CodeNodes.Folder.Replace('/', Path.DirectorySeparatorChar));
-        HashSet<string> written = new(StringComparer.OrdinalIgnoreCase);
-        var pipelines = Path.Combine(source, WorkerProject.PipelinesFolder.Replace('/', Path.DirectorySeparatorChar));
-        if (Directory.Exists(pipelines))
-            foreach (var file in Directory.EnumerateFiles(pipelines, "*.json"))
-            {
-                Pipelines.PipelineDefinition pipeline;
-                try { pipeline = Pipelines.PipelineDefinition.Parse(File.ReadAllText(file)); }
-                catch (System.Text.Json.JsonException) { continue; }
-                foreach (var (node, code) in Pipelines.Standard.CodeNodes.Of(pipeline))
-                {
-                    Directory.CreateDirectory(folder);
-                    var name = Pipelines.Standard.CodeNodes.FileName(pipeline.Name, node.Id);
-                    WriteIfChanged(Path.Combine(folder, name), Pipelines.Standard.CodeNodes.Source(rootNamespace, pipeline.Name, node.Id, code));
-                    written.Add(name);
-                }
-            }
-        if (Directory.Exists(folder))
-            foreach (var stale in Directory.EnumerateFiles(folder, "*.cs").Where(f => !written.Contains(Path.GetFileName(f))))
-                File.Delete(stale);
     }
 
     /// <summary>Takes each package's assemblies out into <c>nodes/{Id}</c>, again only when the package changed.</summary>

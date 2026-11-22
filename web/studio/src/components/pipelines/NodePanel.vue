@@ -3,7 +3,7 @@
 // Map & Transform, Rules & Routing, Core, Validations, Timers & Triggers, AI), then each kind's node
 // types by category. A search finds any node type. A node type is added by clicking it (beside
 // the selected node) or dragging it onto the canvas. Gears' own node types are always here; a
-// developer's come from the node packages, with no build once a push has listed them. It folds
+// developer's come from the node projects in nodes/ (and any packages kept), listed once the Worker is built with them. It folds
 // itself away (see the canvas's panel).
 import { computed, nextTick, ref, watch } from 'vue'
 import type { NodeCatalogInfo, NodeKind, NodeTypeInfo } from '../../api'
@@ -126,7 +126,7 @@ defineExpose({ reset })
       <div v-if="serverOnly" class="small text-secondary">Workflows run on the Gears server, with Gears' own node types.</div>
       <div v-else class="small text-secondary">
         <template v-if="packages.length">
-          <div class="mb-1">Your own node types, from node packages:</div>
+          <div class="mb-1">Packages kept in <code>.gears/nodes</code>:</div>
           <ul class="list-unstyled mb-1">
             <li v-for="p in packages" :key="p.id" class="d-flex align-items-baseline gap-1">
               <TIcon name="package" class="flex-shrink-0" />
@@ -136,8 +136,8 @@ defineExpose({ reset })
           </ul>
           <template v-if="unread">A package the Worker hasn't been built with yet: read them to list its node types.{{ ' ' }}</template>
         </template>
-        <template v-else-if="hasWorker === false">Your own node types come from node packages, once the project's model is saved.</template>
-        <template v-else>Your own node types come from node packages: <code>gears nodes new</code>, then <code>gears nodes push</code>.</template>
+        <template v-else-if="hasWorker === false">Your own node types come from node projects, once the project's model is saved.</template>
+        <template v-else>Your own node types come from node projects in <code>nodes/</code>: <code>gears nodes new</code> in a clone, then <code>gears push</code>. Once the Worker is built with them, they're listed here.{{ ' ' }}</template>
         <TButton v-if="hasWorker && (unread || catalog?.complete === false)" size="sm" variant="link" class="p-0 align-baseline" :loading="refreshing" label="Read them" @click="emit('refresh')" />
       </div>
       <div v-if="!serverOnly" class="d-flex gap-1">

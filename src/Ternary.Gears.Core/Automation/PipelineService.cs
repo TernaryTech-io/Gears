@@ -235,7 +235,11 @@ public abstract class AutomationFiles(string repositoryFolder, string noun, Proj
         using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
         {
             var before = await workspace.HeadAsync(project, token);
-            var message = change(workspace.Root(project));
+            var root = workspace.Root(project);
+            var message = change(root);
+            // The Worker's Code node classes go with the pipelines that have them, so a clone builds as it is.
+            if (Workspaces.WorkerProject.IsCurrent(root, project.RootNamespace))
+                Workspaces.WorkerProject.WriteCodeNodes(root, Workspaces.WorkerProject.Folder(root, project.RootNamespace), project.RootNamespace);
             var commit = await workspace.CommitAsync(project, user, message, null, token);
             // A pipeline or workflow needs no build or database change, so Development stays applied if it was.
             if (commit != before && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == before)

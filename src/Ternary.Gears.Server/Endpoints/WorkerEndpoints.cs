@@ -10,10 +10,10 @@ using Ternary.Gears.Server.Auth;
 namespace Ternary.Gears.Server.Endpoints;
 
 /// <summary>
-/// Whether a project can run a Worker (it has a repository, so Gears generates one), whether a
-/// Worker from before that is still in its repository, and where moving it puts its node types.
+/// Whether a project can run a Worker (it has a repository, so it has one in src/{Namespace}.Worker),
+/// and what that builds with: the node projects in nodes/ and the packages kept in .gears/nodes.
 /// </summary>
-public sealed record ProjectWorkerDto(bool HasWorker, bool InRepository, string MovesTo);
+public sealed record ProjectWorkerDto(bool HasWorker, string Folder, IReadOnlyList<string> NodeProjects, IReadOnlyList<string> Packages);
 
 /// <summary>An environment's Worker: its process, the pipelines at its commit, and its workers' settings there.</summary>
 public sealed record WorkerDto(EnvironmentSlug Kind, AppStatus Status, string? Commit, DateTime? Started, string? Message, bool Wanted,
@@ -43,8 +43,8 @@ public sealed record StartRunRequest(string Pipeline, System.Text.Json.Nodes.Jso
 internal static partial class WorkerEndpoints
 {
     /// <summary>
-    /// <c>/api/projects/{id}/worker</c>: whether the project can run a Worker (Gears generates it),
-    /// and whether one is still in its repository; Builders move that one's node types out.
+    /// <c>/api/projects/{id}/worker</c>: whether the project can run a Worker, and what its Worker
+    /// in the repository builds with.
     /// <c>/api/projects/{id}/environments/{kind}/worker</c>: the environment's Worker. Anyone on
     /// the project sees its status and workers; Builders start and stop it, read its output and
     /// set its workers' settings.
@@ -55,15 +55,9 @@ internal static partial class WorkerEndpoints
         project.MapGet("", (string id, ProjectService projects, ProjectWorkers workers, HttpContext context) =>
         {
             var access = Access(projects, context, id, ProjectRole.Viewer);
-            return Results.Ok(new ProjectWorkerDto(workers.HasWorker(access.Project), workers.InRepository(access.Project), ProjectWorkers.MovedFolder(access.Project.RootNamespace)));
+            var (nodeProjects, packages) = workers.BuildsWith(access.Project);
+            return Results.Ok(new ProjectWorkerDto(workers.HasWorker(access.Project), $"src/{access.Project.RootNamespace}.Worker", nodeProjects, packages));
         });
-        project.MapPost("/move", async (string id, ProjectService projects, ProjectWorkers workers, HttpContext context) =>
-        {
-            var access = Access(projects, context, id, ProjectRole.Builder);
-            var run = await workers.MoveAsync(access.Project, context.CurrentUser());
-            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
-        });
-
         var worker = api.MapGroup("/projects/{id}/environments/{kind}/worker").RequireAuthorization();
         worker.MapGet("", async (string id, string kind, ProjectService projects, AppHostManager hosts, ProjectWorkers workers, HttpContext context, CancellationToken token) =>
         {
@@ -122,22 +116,6 @@ internal static partial class WorkerEndpoints
             return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
         });
 
-        // Node packages (decision 29): kept in .gears/nodes, pushed with gears nodes push.
-        nodes.MapGet("/packages", async (string id, ProjectService projects, ProjectNodePackages packages, HttpContext context, CancellationToken token) =>
-            Results.Ok(await packages.ListAsync(Access(projects, context, id, ProjectRole.Viewer).Project, token)));
-        nodes.MapPost("/packages", async (string id, ProjectService projects, ProjectNodePackages packages, HttpContext context, CancellationToken token) =>
-        {
-            var access = Access(projects, context, id, ProjectRole.Builder);
-            var bytes = await ReadPackageAsync(context.Request, token);
-            var (run, package) = await packages.PushAsync(access.Project, context.CurrentUser(), bytes);
-            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false), package = new { package.Id, package.Version } });
-        });
-        nodes.MapDelete("/packages/{packageId}", async (string id, string packageId, ProjectService projects, ProjectNodePackages packages, HttpContext context) =>
-        {
-            var access = Access(projects, context, id, ProjectRole.Builder);
-            var run = await packages.RemoveAsync(access.Project, context.CurrentUser(), packageId);
-            return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
-        });
         // A new node project's files (the gears-node template), for gears nodes new.
         nodes.MapGet("/template", (string id, string? name, ProjectService projects, ProjectWorkspace workspace, HttpContext context) =>
         {
@@ -247,24 +225,6 @@ internal static partial class WorkerEndpoints
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
         => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum);
-
-    /// <summary>A pushed package's bytes, refused once it's larger than the server keeps.</summary>
-    private static async Task<byte[]> ReadPackageAsync(HttpRequest request, CancellationToken token)
-    {
-        var tooLarge = $"The package is larger than the {NodePackageFile.MaxBytes / 1024 / 1024} MB the server keeps.";
-        if (request.ContentLength > NodePackageFile.MaxBytes)
-            throw new GearsException(GearsError.Validation, tooLarge);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[81920];
-        int read;
-        while ((read = await request.Body.ReadAsync(chunk, token)) > 0)
-        {
-            if (buffer.Length + read > NodePackageFile.MaxBytes)
-                throw new GearsException(GearsError.Validation, tooLarge);
-            buffer.Write(chunk, 0, read);
-        }
-        return buffer.ToArray();
-    }
 
     [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")]
     private static partial System.Text.RegularExpressions.Regex NodeProjectName();

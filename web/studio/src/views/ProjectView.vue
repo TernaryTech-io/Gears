@@ -111,24 +111,8 @@ async function run(action: () => Promise<unknown>, success?: string) {
 
 const save = () => run(() => api.updateProject(props.id, edit.value), 'Saved.')
 
-// The Worker Gears generates (null until known), and one still in the repository, whose node types a Builder moves to a node project.
+// The Worker in the repository (null until known): what it builds with.
 const projectWorker = ref<ProjectWorkerInfo | null>(null)
-const moving = ref(false)
-const moveWorker = async () => {
-  moving.value = true
-  try {
-    await run(async () => {
-      let { run: moved } = await api.moveWorker(props.id)
-      while (moved.status === 'Queued' || moved.status === 'Running') {
-        await new Promise(resolve => setTimeout(resolve, 1500))
-        moved = await api.build(props.id, moved.id)
-      }
-      if (moved.status === 'Failed') throw new Error("The move didn't work, so nothing changed. Its log is in Environment › History.")
-    }, `Moved the Worker's node types into ${projectWorker.value?.movesTo}. Gears makes the Worker now.`)
-  } finally {
-    moving.value = false
-  }
-}
 
 // Whether pages' scripts run, and how long one may (Owners).
 const scripts = ref(true)
@@ -300,21 +284,23 @@ async function destroy() {
             <TButton v-if="isOwner" label="Save" :disabled="!domainsChanged" @click="saveDomains" />
           </div>
           <TSeparator class="my-3" />
-          <div class="d-flex align-items-start justify-content-between gap-3">
-            <div>
-              <div class="fw-medium">Worker <TBadge v-if="projectWorker?.inRepository" color="warning" label="In the code" class="ms-1" /></div>
-              <div class="small text-secondary">
-                A host Gears makes and runs beside each environment's app, for the project's pipelines: bulk work such as conversions and migrations.
-                Start it, and set how its workers run, on the Environment page. Your own node types come from node packages
-                (<code>gears nodes new</code>, then <code>gears nodes push</code>).
-                <template v-if="projectWorker?.inRepository">
-                  This project still has a Worker in its code. Moving it puts its node types in a node project at
-                  <code>{{ projectWorker.movesTo }}</code>, packs that, and takes the Worker out of the code, committed to Development.
-                </template>
+          <div>
+            <div class="fw-medium">Worker</div>
+            <div class="small text-secondary">
+              The host that runs the project's pipelines (bulk work such as conversions and migrations), beside each environment's app.
+              It's in the project's code<template v-if="projectWorker?.hasWorker"> at <code>{{ projectWorker.folder }}</code></template>, and Gears keeps its files current.
+              Start it, and set how its workers run, on the Environment page. Your own node types are node projects in <code>nodes/</code>
+              (<code>gears nodes new</code> in a clone, then <code>gears push</code>).
+            </div>
+            <div v-if="projectWorker?.nodeProjects.length || projectWorker?.packages.length" class="small mt-2 vstack gap-1">
+              <div v-for="p in projectWorker.nodeProjects" :key="p" class="d-flex align-items-center gap-2">
+                <TIcon name="folder-code" class="text-secondary" /><code>{{ p }}</code>
+              </div>
+              <div v-for="p in projectWorker.packages" :key="p" class="d-flex align-items-center gap-2">
+                <TIcon name="package" class="text-secondary" /><span>{{ p }}</span><span class="text-secondary">· a package in <code>.gears/nodes</code></span>
               </div>
             </div>
-            <TButton v-if="projectWorker?.inRepository && isBuilder" color="neutral" variant="outline" icon="arrow-move-right" label="Move to a node project"
-              class="flex-shrink-0 text-nowrap" :loading="moving" @click="moveWorker" />
+            <div v-else-if="projectWorker?.hasWorker" class="small text-secondary mt-2">No node projects yet: the Worker has Gears' own node types.</div>
           </div>
           <TSeparator class="my-3" />
           <div class="d-flex align-items-start justify-content-between gap-3">
