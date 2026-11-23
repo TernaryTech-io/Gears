@@ -333,6 +333,11 @@ function editTranslation() {
 watch(mode, value => {
   if (value === 'editor' && (!raw.value.trim() || raw.value === fromBuilder)) takeTranslation()
 })
+// A translation that arrives later (the builder changed just before switching, or Run brought it)
+// replaces the editor's text while that's still the builder's, untouched.
+watch(translation, value => {
+  if (value && mode.value === 'editor' && (!raw.value.trim() || raw.value === fromBuilder)) raw.value = fromBuilder = value.text
+})
 
 // ---- Saved queries ----
 const saved = ref<SavedQuery[]>([])
@@ -387,6 +392,8 @@ async function openQuery(id: string) {
     return
   }
   mode.value = 'builder'
+  // The editor shows this query's SQL, not what was in it before.
+  raw.value = fromBuilder = ''
   try {
     const definition = JSON.parse(q.definition) as Partial<QueryModel> & { dataSource?: string }
     opening = true
@@ -422,7 +429,8 @@ async function saveQuery(asNew = false, shared?: boolean) {
     definition: mode.value === 'editor' ? raw.value : JSON.stringify({
       ...(external.value ? { dataSource: dataSource.value } : {}),
       source: sourceName.value, joins: query.value?.joins ?? [], columns: columns.value, groupBy: groupBy.value, aggregates: aggregates.value,
-      filter: filter.value, sort: sort.value, take: pageSize.value
+      // Conditions still without their value are left out, as when it runs here: a page runs what's saved.
+      filter: completeFilter(filter.value), sort: sort.value.filter(s => s.field), take: pageSize.value
     })
   }
   try {

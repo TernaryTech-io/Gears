@@ -879,6 +879,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             if (model is null || string.IsNullOrEmpty(model.Source))
                 return null;
             var source = json?["dataSource"]?.GetValue<string>();
+            // Conditions saved without their value are left out, as the Query Builder runs it.
+            model.Filter = Complete(model.Filter);
             // The Query Builder leaves the Project Database out (or, in its own terms, "@project").
             return (string.IsNullOrEmpty(source) || source is ProjectDatabase or "@project" ? null : source, model);
         }
@@ -887,4 +889,36 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             return null;
         }
     }
+
+    /// <summary>
+    /// The filter without its unfinished conditions (no value yet; Between without both, In without
+    /// one) and without groups left empty by that: the Query Builder marks them and leaves them out.
+    /// </summary>
+    internal static FilterGroup? Complete(FilterGroup? group)
+    {
+        if (group is null)
+            return null;
+        var children = new List<FilterNode>();
+        foreach (var child in group.Children)
+        {
+            switch (child)
+            {
+                case FilterCondition condition when !NeedsValue(condition):
+                    children.Add(condition);
+                    break;
+                case FilterGroup inner when Complete(inner) is { Children.Count: > 0 } kept:
+                    children.Add(kept);
+                    break;
+            }
+        }
+        return new FilterGroup { Logic = group.Logic, Children = children };
+    }
+
+    private static bool NeedsValue(FilterCondition condition) => condition.Operator switch
+    {
+        FilterOperator.IsEmpty or FilterOperator.IsNotEmpty => false,
+        FilterOperator.Between => (condition.Values ?? []).Count(v => !string.IsNullOrWhiteSpace(v)) < 2,
+        FilterOperator.In or FilterOperator.NotIn => !(condition.Values ?? []).Any(v => !string.IsNullOrWhiteSpace(v)),
+        _ => string.IsNullOrWhiteSpace(condition.Value)
+    };
 }
