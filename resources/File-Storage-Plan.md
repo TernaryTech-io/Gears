@@ -721,6 +721,34 @@ Three steps, each with a review:
      - the Vault's Add credential, with the shape's form and Test;
      - the palette grouped by integration;
      - the inspector's Credential and Option pickers.
+   - *3b built and committed 2026-11-23:*
+     - **The Vault listing** gives each credential's shape key (`VaultSecretInfo.Shape`, read
+       from its decrypted JSON; never a value).
+     - **`CredentialModal.vue`:**
+       - the shape picker covers Gears' own shapes and each integration's;
+       - the shape's form has masked secrets ("Saved. Leave it empty to keep it"), choices,
+         numbers and switches;
+       - Save, or Save and test (only for a shape with a test);
+       - once saved it becomes Edit.
+     - **The Vault page:** Add credential, a shape badge on each credential, Test on the row for
+       a shape with a test, and Edit opening the shape's form.
+     - **The inspector:**
+       - the Credential picker lists Development's credentials of the setting's shapes;
+       - `OptionPicker.vue` reads an options source with the node's settings, keeping the value
+         it has.
+     - **The palette** shows a node's integration, as it shows its package.
+     - *Changed:* the palette marks each node's integration instead of grouping by it. A node
+       type's category already gives it a heading ("S3").
+     - **Checks:**
+       - the type check passes;
+       - a Playwright check on my own server (port 5185, a throwaway data folder) passed: an S3
+         credential added through its form, Save and test reporting the unreachable address,
+         the badge and Test on the row, Edit keeping the secret, and the S3 node's Credential
+         picker offering it;
+       - server `CredentialTests` checks the listing's shapes; `VaultTests` passes.
+     - **Not covered:** the Option picker isn't exercised. No shipped node has an option
+       setting yet; the S3 storage's bucket picker arrives with S3 (Connected storage in
+       Gears).
    - **3c, the exit test:** below.
 
    As first planned:

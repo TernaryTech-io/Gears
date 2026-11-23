@@ -300,7 +300,37 @@ export interface VaultSecret {
   hasValue: boolean
   updatedAt: string | null
   updatedBy: string | null
+  /** The key of its credential shape when it's a credential (its fields as one secret); null for a plain secret. */
+  shape?: string | null
 }
+
+/** A field of a credential shape, for its form. */
+export interface CredentialField {
+  name: string; label: string; type: 'text' | 'number' | 'boolean' | 'choice' | 'date' | 'json'
+  /** Hidden as it's typed, and never shown once saved. */
+  secret: boolean
+  required: boolean; help: string | null; options: string[] | null; default?: unknown
+}
+/** A credential shape: what a credential of it holds, and whether it has a Test. */
+export interface CredentialShape {
+  key: string; name: string; kind: 'ApiKey' | 'Basic' | 'Bearer' | 'Custom'; description: string | null
+  fields: CredentialField[]; integration: string | null; testable: boolean
+}
+/** A kind of storage an environment can connect. */
+export interface StorageKind { kind: string; name: string; description: string | null; credentials: string | null; settings: NodeSettingField[]; integration: string | null }
+/** An integration: an outside system's credentials, storages, options and nodes. `shipped` ones come with Gears. */
+export interface IntegrationInfo {
+  key: string; name: string; description: string | null; icon: string | null; docsUrl: string | null; version: string | null; assembly: string
+  credentials: CredentialShape[]; storages: StorageKind[]; options: string[]; nodeTypes: string[]; shipped: boolean
+}
+/** What an environment can use: Gears' own shapes and storages, and its integrations. */
+export interface EnvironmentIntegrations { shapes: CredentialShape[]; storages: StorageKind[]; integrations: IntegrationInfo[] }
+/** A credential as the Studio edits it: its fields, never its secrets' values (`secretsSet` says which have one). */
+export interface CredentialView { name: string; description: string | null; shape: string; values: Record<string, unknown>; secretsSet: string[] }
+/** Whether a credential signed in. */
+export interface CredentialTestResult { succeeded: boolean; message: string }
+/** A page of values an options source gives a picker. */
+export interface OptionsPage { items: { value: string; label: string; description: string | null }[]; cursor: string | null }
 
 /** An environment's vault. `available` is false before its database exists. */
 export interface VaultListing { available: boolean; message: string | null; secrets: VaultSecret[] }
@@ -563,10 +593,12 @@ export interface NodeSettingField {
   name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
   /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
   picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings'
-    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | 'pipeline' | 'code' | null
+    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | 'pipeline' | 'code' | 'credential' | 'option' | null
   of?: string | null
-  /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. */
+  /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. For a credential: the shapes' keys. */
   kinds?: string | null
+  /** For an option: the integration's options source (`s3.buckets`). */
+  source?: string | null
   /** Its value when it isn't set: the settings class's initial value. */
   default?: unknown
   /** For a choice: the values it takes. */
@@ -663,6 +695,8 @@ export interface PipelineChoices {
   models: RecordModel[]; dataSources: { name: string; kind: DataSourceKind }[]; files: string[]
   /** Development's Vault secrets, by name. */
   secrets?: string[]
+  /** Development's credentials, by name, with their shapes' keys. */
+  credentials?: { name: string; shape: string }[]
   /** The project's Converters: what each gives. */
   converters: { name: string; output: PropertyType }[]
   /** Development's pipelines, by name (Add to pipeline). */
@@ -682,6 +716,8 @@ export interface NodeTypeInfo {
   package?: string | null
   /** It runs only in the Worker (the Code node): not in workflows, nor with Execute step. */
   workerOnly?: boolean
+  /** The key of the integration it's part of. */
+  integration?: string | null
 }
 export type NodeKind = 'Ai' | 'App' | 'Transform' | 'Flow' | 'Core' | 'HumanReview' | 'Trigger'
 /** A node package at the commit: its node types, and whether a Worker has been built with it to list them. */
@@ -1205,6 +1241,21 @@ export const api = {
     request<{ name: string; value: string | null }>('GET', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/value`),
   deleteSecret: (id: string, kind: EnvironmentSlug, name: string) =>
     request<void>('DELETE', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}`),
+  /** What an environment can use: credential shapes, storage kinds and integrations. */
+  integrations: (id: string, kind: EnvironmentSlug) =>
+    request<EnvironmentIntegrations>('GET', `/projects/${id}/environments/${kind}/integrations`),
+  /** A credential's fields, without its secrets. Builders and up. */
+  credential: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<CredentialView>('GET', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential`),
+  /** Saves a credential as its shape says; a secret field left empty keeps its value. Builders and up. */
+  saveCredential: (id: string, kind: EnvironmentSlug, name: string, description: string | null, shape: string, fields: Record<string, unknown>) =>
+    request<CredentialView>('PUT', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential`, { description, shape, fields }),
+  /** Tests a credential against its outside system. Builders and up. */
+  testCredential: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<CredentialTestResult>('POST', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential/test`),
+  /** A page of an integration's options for a picker (the form's settings so far, what's typed). */
+  integrationOptions: (id: string, kind: EnvironmentSlug, source: string, settings: Record<string, unknown>, filter?: string, cursor?: string) =>
+    request<OptionsPage>('POST', `/projects/${id}/environments/${kind}/integrations/options/${encodeURIComponent(source)}`, { settings, filter: filter ?? null, cursor: cursor ?? null }),
   /** An environment's mail server. */
   mailServer: (id: string, kind: EnvironmentSlug) =>
     request<MailServerInfo>('GET', `/projects/${id}/environments/${kind}/mail`),

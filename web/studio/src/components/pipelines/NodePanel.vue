@@ -114,6 +114,7 @@ defineExpose({ reset })
             <span class="flex-fill" style="min-width: 0">
               <span class="d-block text-truncate">{{ t.name }}</span>
               <span v-if="t.description" class="d-block small text-secondary node-panel-description">{{ t.description }}</span>
+              <span v-if="t.integration" class="d-block small text-secondary text-truncate" :title="`Part of the ${t.integration} integration`"><TIcon name="plug-connected" class="me-1" />{{ t.integration }}</span>
               <span v-if="t.package" class="d-block small text-secondary text-truncate"><TIcon name="package" class="me-1" />{{ t.package }}</span>
             </span>
           </button>

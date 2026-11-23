@@ -77,5 +77,14 @@ public class CredentialTests
         await Problem(await owner.PostAsync($"{environment}/vault/Crm/credential/test", null), 400, "validation");
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{environment}/vault/Plain", new { value = "just a password" }, Json));
         await Problem(await owner.GetAsync($"{environment}/vault/Plain/credential"), 400, "validation");
+
+        // The vault's listing says which secrets are credentials, and of what shape (never a value), to anyone on the project.
+        var listing = await Ok<JsonElement>(await editor.GetAsync($"{environment}/vault"));
+        var shapes = listing.GetProperty("secrets").EnumerateArray().ToDictionary(s => s.GetProperty("name").GetString()!,
+            s => s.TryGetProperty("shape", out var shape) && shape.ValueKind == JsonValueKind.String ? shape.GetString() : null);
+        Assert.Equal("s3", shapes["Archive"]);
+        Assert.Equal("basic", shapes["Crm"]);
+        Assert.Null(shapes["Plain"]);
+        Assert.DoesNotContain("SK-secret", listing.GetRawText());
     }
 }

@@ -7,6 +7,7 @@
 import { computed, ref, watch } from 'vue'
 import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
 import { api, errorText, formatDate, type VaultSecret } from '../api'
+import CredentialModal from './CredentialModal.vue'
 import { environmentName, session } from '../session'
 
 const props = defineProps<{ projectId: string; canEdit: boolean }>()
@@ -17,6 +18,9 @@ const unavailable = ref('')
 const error = ref('')
 const loading = ref(false)
 const busy = ref<string | null>(null)
+// The credential shapes the environment knows, by key: their names, and whether they have a test.
+const shapeNames = ref<Record<string, { name: string; testable: boolean }>>({})
+const shapeOf = (secret: VaultSecret) => secret.shape ? shapeNames.value[secret.shape.toLowerCase()] ?? null : null
 // Values revealed on this page, by name; forgotten when the environment changes.
 const revealed = ref<Record<string, string | null>>({})
 
@@ -27,6 +31,12 @@ async function load() {
     const listing = await api.vault(props.projectId, session.environment)
     unavailable.value = listing.available ? '' : listing.message ?? ''
     secrets.value = listing.secrets
+    // Which credentials' shapes have a test, and what they're called.
+    if (listing.secrets.some(s => s.shape)) {
+      const known = await api.integrations(props.projectId, session.environment).catch(() => null)
+      shapeNames.value = Object.fromEntries([...(known?.shapes ?? []), ...(known?.integrations ?? []).flatMap(i => i.credentials)]
+        .map(s => [s.key.toLowerCase(), { name: s.name, testable: s.testable }]))
+    }
   } catch (e) {
     error.value = errorText(e, 'The vault couldn\'t be read.')
   } finally {
@@ -83,6 +93,12 @@ function add() {
   editorOpen.value = true
 }
 function edit(secret: VaultSecret) {
+  // A credential is edited as its shape's form.
+  if (secret.shape) {
+    credentialName.value = secret.name
+    credentialOpen.value = true
+    return
+  }
   editing.value = secret
   form.value = { name: secret.name, description: secret.description ?? '', value: '' }
   formError.value = ''
@@ -104,6 +120,33 @@ async function save() {
     formError.value = errorText(e, 'The secret couldn\'t be saved.')
   } finally {
     saving.value = false
+  }
+}
+
+// ---- Credentials: one secret of a shape's fields ----
+const credentialOpen = ref(false)
+const credentialName = ref<string | null>(null)
+function addCredential() {
+  credentialName.value = null
+  credentialOpen.value = true
+}
+async function credentialSaved(name: string) {
+  hide({ name } as VaultSecret)
+  await load()
+}
+async function test(secret: VaultSecret) {
+  busy.value = secret.name
+  error.value = ''
+  try {
+    const result = await api.testCredential(props.projectId, session.environment, secret.name)
+    toast.add({
+      title: result.succeeded ? `${secret.name} signed in.` : `${secret.name} didn't sign in.`, description: result.message,
+      color: result.succeeded ? 'success' : 'warning', icon: result.succeeded ? 'circle-check' : 'alert-triangle'
+    })
+  } catch (e) {
+    error.value = errorText(e, `${secret.name} couldn't be tested.`)
+  } finally {
+    busy.value = null
   }
 }
 
@@ -153,13 +196,16 @@ const example = `public class PaymentsController(IGearsVault vault) : Controller
           <span class="ms-auto small text-secondary align-self-center">
             {{ shown.length.toLocaleString() }} {{ shown.length === 1 ? 'secret' : 'secrets' }}
           </span>
+          <TButton v-if="canEdit" color="neutral" variant="soft" icon="id-badge-2" label="Add credential" @click="addCredential" />
           <TButton v-if="canEdit" icon="plus" label="Add secret" @click="add" />
         </div>
         <div class="table-responsive">
           <TTable :rows="shown" :columns="columns" row-key="name" :loading="loading" class="mb-0"
             :empty="search ? 'No secrets match.' : `${environmentName(session.environment)}'s vault is empty.`">
             <template #name-cell="{ row }">
-              <div class="fw-medium font-monospace text-break">{{ row.name }}</div>
+              <div class="text-break"><span class="fw-medium font-monospace">{{ row.name }}</span>
+                <TBadge v-if="row.shape" color="info" variant="soft" icon="id-badge-2" :label="shapeOf(row)?.name ?? row.shape" class="ms-1" title="A credential: its fields, as one secret" />
+              </div>
               <div v-if="row.description" class="small text-secondary">{{ row.description }}</div>
             </template>
             <template #value-cell="{ row }">
@@ -181,6 +227,8 @@ const example = `public class PaymentsController(IGearsVault vault) : Controller
             </template>
             <template #actions-cell="{ row }">
               <div v-if="canEdit" class="d-flex justify-content-end gap-1">
+                <TButton v-if="shapeOf(row)?.testable" size="sm" variant="ghost" color="neutral" icon="plug-connected" square :loading="busy === row.name"
+                  :aria-label="`Test ${row.name}`" title="Test: sign in with it" @click="test(row)" />
                 <TButton size="sm" variant="ghost" color="neutral" icon="pencil" square :aria-label="`Edit ${row.name}`" title="Edit" @click="edit(row)" />
                 <TButton size="sm" variant="ghost" color="error" icon="trash" square :disabled="busy === row.name"
                   :aria-label="`Delete ${row.name}`" title="Delete" @click="remove(row)" />
@@ -198,6 +246,8 @@ const example = `public class PaymentsController(IGearsVault vault) : Controller
         <pre class="small mb-0"><code>{{ example }}</code></pre>
       </TCard>
     </template>
+
+    <CredentialModal v-model:open="credentialOpen" :project-id="projectId" :name="credentialName" @saved="credentialSaved" />
 
     <TModal v-model:open="editorOpen" :title="editing ? `Edit ${editing.name}` : 'Add a secret'">
       <div class="vstack gap-3">

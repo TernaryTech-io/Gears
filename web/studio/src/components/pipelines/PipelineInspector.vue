@@ -12,6 +12,7 @@ import { ExpressionError, hasExpression, read as readExpression } from '../pages
 import ConversionGrid, { type PropertyConverters } from './ConversionGrid.vue'
 import MappingGrid, { type MapEntry } from './MappingGrid.vue'
 import NamedRows from './NamedRows.vue'
+import OptionPicker from './OptionPicker.vue'
 import CodeField from '../pages/CodeField.vue'
 import { STRIDE } from './layout'
 import { api, type FilterGroup, type NodeSettingField, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type PipelineNode, type QuerySource, type RecordModel } from '../../api'
@@ -206,6 +207,17 @@ function secretItems(f: NodeSettingField) {
     items.unshift({ label: current, value: current, description: "Not in Development's Vault", icon: 'alert-triangle' })
   return [{ label: 'None', value: '' }, ...items]
 }
+/** Development's credentials of the setting's shapes (`kinds`); the one it has stays listed (as missing) when Development has none by that name. */
+function credentialItems(f: NodeSettingField) {
+  const current = setting(f.name)
+  const shapes = (f.kinds ?? '').split(',').map(k => k.trim().toLowerCase()).filter(Boolean)
+  const items: { label: string; value: string; icon?: string; description?: string }[] = (props.choices?.credentials ?? [])
+    .filter(c => !shapes.length || shapes.includes(c.shape.toLowerCase()))
+    .map(c => ({ label: c.name, value: c.name, icon: 'id-badge-2' }))
+  if (typeof current === 'string' && current && !items.some(i => i.value === current))
+    items.unshift({ label: current, value: current, description: "Not a credential of this kind in Development's Vault", icon: 'alert-triangle' })
+  return [{ label: items.length ? 'Pick a credential' : 'No credential of this kind: add one in the Vault', value: '' }, ...items]
+}
 /** Development's pipelines (Add to pipeline); the value it has stays listed when it's gone. */
 function pipelineItems(f: NodeSettingField) {
   const current = setting(f.name)
@@ -372,6 +384,15 @@ function moveStage(index: number, by: number) {
           </TFormField>
           <TFormField v-else-if="f.picks === 'secret'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
             <TSelect :model-value="(setting(f.name) as string | undefined) ?? ''" :items="secretItems(f)" :disabled="readOnly" :aria-label="f.label"
+              @update:model-value="v => setSetting(f.name, v || undefined)" />
+          </TFormField>
+          <TFormField v-else-if="f.picks === 'credential'" :label="f.label" :description="f.description ?? 'A credential in the Vault: each environment has its own.'" :required="f.required">
+            <TSelect :model-value="(setting(f.name) as string | undefined) ?? ''" :items="credentialItems(f)" :disabled="readOnly" :aria-label="f.label"
+              @update:model-value="v => setSetting(f.name, v || undefined)" />
+          </TFormField>
+          <TFormField v-else-if="f.picks === 'option' && f.source" :label="f.label" :description="f.description ?? undefined" :required="f.required">
+            <OptionPicker :project-id="projectId" :source="f.source" :settings="(node?.settings ?? {}) as Record<string, unknown>"
+              :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly" :label="f.label"
               @update:model-value="v => setSetting(f.name, v || undefined)" />
           </TFormField>
           <TFormField v-else-if="f.picks === 'conversions'" :label="f.label" :description="f.description ?? undefined">

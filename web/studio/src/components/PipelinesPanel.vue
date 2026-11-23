@@ -67,6 +67,7 @@ async function loadChoices() {
     files: [...new Set(files.map(f => f.fileName))].sort(),
     converters: converters.map(c => ({ name: c.name, output: c.output })),
     secrets: (vault?.secrets ?? []).map(v => v.name).sort(),
+    credentials: (vault?.secrets ?? []).filter(v => v.shape).map(v => ({ name: v.name, shape: v.shape! })).sort((a, b) => a.name.localeCompare(b.name)),
     pipelines: (pipelines?.pipelines ?? []).map(p => p.name).sort()
   }
 }

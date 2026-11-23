@@ -22,7 +22,8 @@ namespace Ternary.Gears.Vault;
 /// <param name="HasValue">Whether it has a value; promotion adds names without one.</param>
 /// <param name="UpdatedAt">When it was last changed (UTC).</param>
 /// <param name="UpdatedBy">Who last changed it.</param>
-public sealed record VaultSecretInfo(string Name, string? Description, bool HasValue, DateTime? UpdatedAt, string? UpdatedBy);
+/// <param name="Shape">The key of its credential shape when it's a credential (one secret of its fields as JSON); null for a plain secret.</param>
+public sealed record VaultSecretInfo(string Name, string? Description, bool HasValue, DateTime? UpdatedAt, string? UpdatedBy, string? Shape = null);
 
 /// <summary>An environment's vault, for the Studio.</summary>
 /// <param name="Available">Whether it could be read; false before the environment's database exists.</param>
@@ -100,7 +101,8 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
             return new(false, e.Message, []);
         }
         var users = Users();
-        return new(true, null, [.. records.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).Select(r => Describe(r, users))]);
+        var key = keys.For(project, slug);
+        return new(true, null, [.. records.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase).Select(r => Describe(r, users, key))]);
     }
 
     /// <summary>
@@ -125,7 +127,7 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
             record.UpdatedAt = DateTime.UtcNow;
             record.UpdatedBy = user.Id;
             record = added ? source.Insert(record) : source.Update(record);
-            return Describe(record, Users());
+            return Describe(record, Users(), keys.For(project, slug));
         });
     }
 
@@ -293,9 +295,24 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
     private Dictionary<string, string> Users()
         => db.Find<GearsUser>(q => q.ToList()).ToDictionary(u => (string)u.Id, u => string.IsNullOrWhiteSpace(u.Name) ? u.Email : u.Name);
 
-    private static VaultSecretInfo Describe(VaultSecret r, IReadOnlyDictionary<string, string> users)
+    private static VaultSecretInfo Describe(VaultSecret r, IReadOnlyDictionary<string, string> users, byte[] key)
         => new(r.Name, r.Description, r.ProtectedValue is not null, Utc(r.UpdatedAt),
-            r.UpdatedBy is null ? null : users.TryGetValue(r.UpdatedBy, out var name) ? name : r.UpdatedBy);
+            r.UpdatedBy is null ? null : users.TryGetValue(r.UpdatedBy, out var name) ? name : r.UpdatedBy, ShapeOf(r, key));
+
+    /// <summary>A credential's shape key (never a value), read from its decrypted JSON; null for a plain secret, or one that can't be decrypted.</summary>
+    private static string? ShapeOf(VaultSecret r, byte[] key)
+    {
+        if (r.ProtectedValue is not { } stored)
+            return null;
+        try
+        {
+            return Integrations.CredentialJson.ShapeIn(VaultCipher.Decrypt(key, r.Name, stored));
+        }
+        catch (Exception e) when (e is CryptographicException or FormatException)
+        {
+            return null;
+        }
+    }
 
     private static DateTime? Utc(DateTime? value) => Files.ProjectFiles.Utc(value);
 
