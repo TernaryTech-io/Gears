@@ -749,7 +749,20 @@ Three steps, each with a review:
      - **Not covered:** the Option picker isn't exercised. No shipped node has an option
        setting yet; the S3 storage's bucket picker arrives with S3 (Connected storage in
        Gears).
-   - **3c, the exit test:** below.
+   - **3c, the exit test:** *built 2026-11-23, passing, awaiting review* (`IntegrationsExitTests`,
+     on RustFS, or `TERNARY_S3`). In one run:
+     - an S3 credential is saved through the API, tested on the server (it signs in), and its
+       buckets are offered to the picker;
+     - `gears nodes new --integration` makes the project's own integration, and a pipeline uses
+       the shipped S3 node; both are pushed;
+     - the Worker's catalog describes both integrations, and the environment lists them (S3
+       shipped, the project's own not);
+     - the pipeline runs in the Worker, which reads the credential from the vault and makes the
+       bucket;
+     - the project's own credential is saved as its shape and tested through the Worker
+       (`test-credential`), which reports its service unreachable.
+
+     **S2 is complete with 3c.**
 
    As first planned:
    - `gears nodes new --integration`;
