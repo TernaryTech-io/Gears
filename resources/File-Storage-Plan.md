@@ -1,0 +1,689 @@
+# File Storage: a plan (2026-11-23; all questions decided the same day)
+
+Today an environment's File Storage is one store, in its Project Database. This plan adds
+**connected storage**: shares and paths, S3-compatible buckets, and file services' APIs
+(SharePoint and OneDrive, Google Drive, Dropbox, Box). Each is either **managed** by the app or
+**connected** to storage that's managed elsewhere.
+
+Gears keeps a **file catalog** over all of them. The catalog holds:
+- the metadata read from each system;
+- the Builder's own metadata;
+- the files' links to project records.
+
+Most of the work is done by the Automation engine, as nodes and ready-made pipelines and
+workflows. The **File Explorer** is an app page for browsing all of it.
+
+## What there is today
+
+- **Ternary.Data's file store** (`Ternary.Data.Core/FileStorage`):
+  - `IFileStore` uploads, downloads, updates and deletes a `FileRecord`.
+  - The content is kept as chunk rows: `StorageItem` holds the length, chunk size and SHA-256,
+    and `DataChunk` holds the bytes. The chunks are 255 KiB by default.
+  - Every provider has its own file store: SQLite, SQL Server, PostgreSQL, MySQL, MongoDB and
+    LiteDB. (The remark on `EFCoreFileStore` that says otherwise is out of date.)
+  - `FileStoreExtensions` lists files, hides and restores them, and sets their tags.
+- **The records** (schema `storage`):
+  - `FileRecord` has a name, MIME type, size, `Metadata` and `Tags`. Metadata is a
+    string-to-string dictionary saved as one JSON column, so it can't be queried. Tags are a JSON
+    list.
+  - It also has `Status` (Attached, Orphaned, Deleted), who uploaded or deleted the file and when,
+    and `ParentFolderId`.
+  - `FolderRecord` exists, but nothing uses folders yet.
+- **Attached and Orphaned are never set.** The Database Storage page reads them, but no code
+  writes them. So today nothing records which record a file belongs to.
+- **Gears** (`ProjectFiles`, `FileEndpoints`):
+  - It serves the environment's store to the Studio: list, totals, tags, download, upload, delete,
+    restore, tags and purge.
+  - An upload is read whole into memory, and the limit is 100 MB (`ProjectFiles.MaxBytes`).
+  - `gears.`-prefixed metadata is the system's own, for example `gears.dataSource`.
+- **The app**:
+  - `DynamicController` (Ternary.Data.Api) has `files`, `files/{key}` and `files/{key}/info` under
+    each interface.
+  - File and Files properties keep `{ id, name, size, type }` JSON on the record. That value is a
+    copy, not a link the catalog knows about.
+- **Automation**:
+  - There's a **File arrived** trigger, and the Data Source node reads a file by name.
+  - The Automation plan's node list already names Unzip, Match files, Verify file, Move file and
+    Write file, but they aren't built.
+  - A5's Reviews and page actions with a role exist.
+  - **A6 isn't built:** there are no OAuth 2 credential kinds, no connector package format and no
+    node templates.
+- **The glossary** has File Storage sections:
+  - Database File Storage;
+  - owned "External File Storage" (S3, folders, UNC);
+  - Integrated External File Storage;
+  - API File Storage (a harness).
+
+## Decisions (the user, 2026-11-23)
+
+1. **The File Explorer is our own,** built from Gears UI, not SVAR's file manager. SVAR was
+   liked but not loved, and it would only have been worth it for the hours it saved (see
+   [The File Explorer](#the-file-explorer)).
+2. **File types, with a Category layer on top.** A file has one file type. A **Category** groups
+   file types, and access is granted to groups and roles by category (see
+   [Custom metadata](#custom-metadata)).
+3. **API storages use a shared service account** with Gears' own roles. Personal accounts are a
+   possible later feature.
+4. **Storages are drives.** Each storage is a top-level folder in the explorer. A file moved to
+   another storage lives there, in that storage's folder tree, and leaves nothing behind.
+5. **Reusable layers wherever possible.** File services are reached through **integrations**: a
+   .NET package with an authentication component (a credentials shape and functions), functions
+   (the service's calls) and nodes. Generic layers underneath make every integration predictable
+   to Gears. Integrations that don't ship with Gears can be added as NuGet packages. File storage
+   is one thing an integration can provide, and it helps shape the external connection structure
+   (see [Integrations](#integrations-the-external-connection-structure)). The model is n8n's node
+   starter (`.node-template-example/n8n-nodes-starter`), in .NET and arranged a little
+   differently.
+6. **Unclassified is the fallback file type** (question 14). File components in the App Builder
+   classify at upload: they either pre-assign a category and file type, or ask with a prompt or
+   form during the upload (see [Classifying at upload](#classifying-at-upload)).
+7. **User Groups are their own security layer** (question 15). Roles stay predefined, as they
+   are now. A group can be defined outside Gears (by SSO) and is used to give people roles or
+   permissions. Groups were planned on 2026-11-01 (Gears-Plan, Studio enhancements item 3, and
+   the "Security screens" milestone) but not built. Phase 9 (SSO) now also says groups come from
+   the identity provider.
+8. **A file type belongs to exactly one category** (question 16).
+9. **An integration is a node project** (question 17). It's the existing mechanism with more in
+   it: almost every integration adds nodes and automation anyway.
+10. **Unclassified files can be seen by everyone who may see their drive,** and only Editors and
+    up may classify them (question 18).
+11. **Ask at upload gives several files one answer** (question 19).
+12. **Folder rules are set per storage in `.gears/storage.json`** (question 20).
+13. **The rest as recommended** (questions 1, 4, 5, 7, 8, 11, 12 and 13):
+    - **1:** managed and connected as defined; a storage is writable unless it's marked read-only.
+    - **4:** permissions per storage first, with read and write separate; categories refine them.
+    - **5:** downloads always go through the app, so they're checked and audited. Presigned S3
+      links may come later, as an option per storage.
+    - **7:** scans run hourly by default, using change feeds where the system has them. Watch
+      folder comes later, not in S4.
+    - **8:** Records Management scope for S9 as listed. Native protection (S3 Object Lock,
+      SharePoint labels) comes later.
+    - **11:** the Studio's Database Storage page becomes the File Explorer for Builders, across
+      all storages.
+    - **12:** full-text search, versions in the explorer and thumbnails are out of scope for now.
+    - **13:** the glossary terms are added (done 2026-11-23): a rewritten File Storage section,
+      Records Management, Integration, and Members and Security (Role, User Group).
+
+## Does Ternary.Data need major changes?
+
+**Yes, one structural change, and the rest is additive.** The store mixes two things: the
+**catalog** (records about files) and the **content** (the bytes). Connected storage keeps the
+content somewhere else, so the two have to be split.
+
+### 1. A storage provider interface (new)
+
+`IStorageProvider` is the content side. Each kind of storage implements it:
+
+| Member | What it does |
+|---|---|
+| `Capabilities` | flags: Folders, Rename, ServerMove, ServerCopy, Versions, Changes (a delta feed), ProviderMetadata, DirectUrls (presigned), Multipart, NativeHold |
+| `ListAsync(folder, cursor)` | one page of `StorageEntry`s in a folder |
+| `GetAsync(path or id)` | one entry, or null |
+| `OpenReadAsync(entry, range?)` | a stream; a byte range for previews and resumed downloads |
+| `WriteAsync(folder, name, stream, length?, options)` | streamed; multipart where the provider has it |
+| `CreateFolderAsync`, `DeleteAsync`, `MoveAsync`, `CopyAsync` | inside one storage; moving between storages is a node's job |
+| `ChangesAsync(token)` | what changed since the token, and the next token (Graph delta, Drive changes, Dropbox cursor, Box events) |
+
+A **`StorageEntry`** holds:
+- the provider's id and the path;
+- name, folder or file, size and content type;
+- created and modified, and by whom;
+- ETag or version, and hash (kind and value);
+- `Properties`: the provider's own metadata, such as SharePoint columns, S3 object metadata and
+  tags, or file attributes.
+
+**Credentials stay outside Ternary.Data.** A provider gets its access from the integration's
+authentication component. Gears fills that from the Vault, and a developer's app can fill it
+its own way.
+
+### 2. Providers
+
+**Ternary.Data holds the interface and the two providers that need no external service.**
+Every other storage is a capability of an **integration** (decision 5).
+
+| Provider | Where | Library |
+|---|---|---|
+| Database (the chunk store, as today) | Ternary.Data Core | — |
+| Path: local folder or UNC share | Ternary.Data Core (no new dependencies) | `System.IO` |
+| S3-compatible: AWS, MinIO, Wasabi, R2, Backblaze | the S3 integration, shipped with Gears | AWSSDK.S3 (Apache 2.0), with a service URL and path-style addressing |
+| SharePoint and OneDrive | the Microsoft 365 integration | Microsoft.Graph (MIT) |
+| Google Drive | the Google Drive integration | Google.Apis.Drive.v3 (Apache 2.0) |
+| Dropbox | the Dropbox integration | Dropbox.Api (MIT) |
+| Box | the Box integration | Box .NET SDK (Apache 2.0) |
+
+An integration's functions may wrap the service's official SDK or make the REST calls
+themselves. The rest of Gears only sees the integration's layers.
+
+This takes the place of Phase 7's "file connector base that implements `IFileStore`" in the
+planned `Ternary.Data.Http`.
+
+### 3. The catalog (changes to the `storage` schema)
+
+- **`FileRecord`**, and `FolderRecord` likewise, gains these columns:
+  - `Storage`: the storage's name; empty means the Project Database;
+  - `ExternalId`, `Path`, `ETag`, `Hash`;
+  - `ExternalModifiedAt` and `LastSeenAt`;
+  - `FileType`: the name of the file's metadata model (see Custom metadata).
+
+  `StorageStatus` gains **Missing**: the file was in the catalog, but a scan didn't find it. It's
+  cleared when the file comes back, as Database Data Sources do with a table that's gone.
+- **The catalog's id is the file's identity.** It stays the same when the file is renamed, or
+  moved within or between storages. So links, metadata and history follow the file.
+- **`FileLink`** (new) ties a file to a record: file id, record type, record key, the property it
+  came from (or none), and who linked it and when.
+- **`FileEvent`** (new) is the audit trail: file id, action, when, who, and a detail. The actions
+  are uploaded, viewed, downloaded, changed, moved, linked, held, disposed, and so on.
+- **Records Management tables** come in their own phase: holds, retention assignments, disposal
+  certificates.
+- **Upgrading:** existing project databases gain the columns and tables through Ternary.Data's
+  usual storage-schema update, which `ProjectFiles.EnsureUpdated` already calls.
+
+### 4. Streaming end to end
+
+- `IFileStore` and the new catalog take and return streams, never `byte[]`.
+- The Gears and app endpoints stream the request body.
+- Large uploads use **upload sessions** in chunks, which can be resumed. Behind a session is S3
+  multipart, the Graph upload session or Drive resumable upload, or chunk rows in the Project
+  Database.
+- The 100 MB limit becomes a setting per storage.
+
+### 5. The rules are enforced in the catalog, not in nodes
+
+Holds, declared records, read-only storages and permissions are checked in Ternary.Data's
+catalog. So the app's API, pages, workflows, pipelines and a developer's own code all obey them.
+A node can't get around a hold.
+
+**What stays as it is:** `IFileStore`'s methods and `FileStoreExtensions` keep working. The
+Database provider is the current chunk store behind the new interface, so existing files and File
+properties don't move.
+
+## Integrations (the external connection structure)
+
+An **integration** packages everything Gears needs to work with one outside system. File
+storage is the first thing integrations provide, but the same structure carries data sources and
+plain automation nodes. It supersedes A6's "connector package" in the Automation plan. A6's
+remaining work, the OAuth 2 credential kinds and the Connect button, becomes the integration's
+authentication layer.
+
+### Its parts
+
+Laid out after n8n's starter (`credentials/`, `nodes/…/resources/…`, `shared/transport.ts`,
+`listSearch/`), in .NET:
+
+```
+nodes/Gears.Integrations.Dropbox/           (a node project; a NuGet package to share)
+  DropboxIntegration.cs                     [assembly: GearsIntegration] name, icon, docs, version
+  Authentication/
+    DropboxCredentials.cs                   the credentials shape: fields and their kinds
+    DropboxAuthentication.cs                the functions: sign in, apply, refresh, test
+  Functions/
+    DropboxClient.cs                        every call to the service, used by everything below
+  Capabilities/
+    DropboxStorage.cs                       IStorageProvider over DropboxClient
+  Nodes/
+    UploadFileNode.cs, GetFileNode.cs, ...  Node<TSettings> over DropboxClient
+  Options/
+    FolderOptions.cs                        pick lists for the inspector (n8n's listSearch)
+```
+
+- **The authentication component:**
+  - **The credentials shape** is a class whose properties are the fields: an app key, a secret, a
+    tenant, scopes. Attributes say which are secret, how they're shown, and which built-in kind
+    they extend. The kinds are API key, Basic, Bearer, OAuth 2 client credentials, OAuth 2
+    authorization code, and Custom. The values live in each environment's Vault.
+  - **The authentication functions** sign in, attach credentials to a request, refresh a token
+    (in one place, for the server and the Worker alike), and test the connection.
+- **Functions:** a client class holding every call the integration makes. Nodes, capabilities and
+  pick lists all call it, never the service directly. It's given an HTTP pipeline from the
+  generic layer, with retries, rate limits (`Retry-After`), paging helpers and logging per run.
+- **Capabilities:** the generic interfaces an integration implements, so Gears knows what to do
+  with it without code written for that system:
+  - `IStorageProvider`: a connected storage and a drive in the File Explorer;
+  - later, a data source: Query Builder reads, as Database Data Sources have now;
+  - later, change notifications: web hooks that start scans or triggers.
+- **Nodes:** ordinary node types (`Node<TSettings>`, `[NodeType]`), tagged with their
+  integration. They appear in the palette under the integration's name.
+- **Options:** dynamic pick lists for node and storage settings, such as choosing a site, a
+  library or a folder.
+
+### The generic layers underneath (`Ternary.Gears.Integrations`)
+
+- The descriptor and its discovery. This reuses the node catalog: the Worker and the server
+  describe what's installed.
+- The credential kinds, the OAuth 2 flows (`/oauth/callback`), the token store and refresh.
+- The HTTP pipeline: authentication, retries, rate limits, paging and logging.
+- The capability interfaces and what Gears does with each one:
+  - Storage: Settings › Storage, the explorer and the Scan node;
+  - Nodes: the palette;
+  - Options: the inspector.
+- A test kit, so an integration's author can run its nodes and capabilities against a fake or
+  a real account.
+
+### Where integrations come from
+
+**An integration is a node project (decision 9).** It's a node project that also declares
+`[assembly: GearsIntegration]` and its authentication component. It lives in the same places,
+built and discovered the same way:
+- **Shipped with Gears:** S3, then Microsoft 365, Google Drive, Dropbox and Box.
+- **A project's own:** a node project in the repo's `nodes/` folder. It's started with
+  `gears nodes new --integration` (the `gears-node` template with the integration's folders), and
+  the Worker and the app reference it by project reference.
+- **Shared:** a node package (`.nupkg`) in `.gears/nodes`, or from a feed.
+- **The app needs it as well as the Worker,** for its storage and data source capabilities. Today
+  only the Worker references node projects, so the app's project gains the same references.
+- **Declarative:** A6's JSON node templates can become a declarative integration later, run by
+  the same generic layers.
+
+**S3 proves the format first.** It needs only an access key, not OAuth, so the integration SDK
+is tested on a real storage before the OAuth work is needed for the file services.
+
+## Managed and connected storage
+
+| | Managed by the app | Connected (managed elsewhere) |
+|---|---|---|
+| Who writes | Gears and the app only | other systems and people too |
+| The catalog | authoritative: written as files are written | a mirror, updated by a scan |
+| Created by Gears | yes: the folder, bucket or library, in each environment | no: Gears points at what's there |
+| Deleting and purging | as today | only if it isn't read-only; read-only is the Builder's choice, as with Read-Only Data Sources |
+| Changes made outside | not expected | expected: a scan finds them and marks files Missing or Changed |
+| Use | File properties (large files to S3), app uploads, archives | existing shares, SharePoint libraries, departmental drives |
+
+## Where things live
+
+- **`.gears/storage.json`** (committed and promoted like the other config) lists each storage:
+  - its name, kind (Path, S3, SharePoint, OneDrive, Google Drive, Dropbox, Box), and managed or
+    connected;
+  - whether it's read-only, and its upload limit;
+  - the credential's name;
+  - the scan's schedule and filters (folders, patterns, skip hidden files and temp files);
+  - its **folder rules**: a folder (and optionally a name pattern) and the file type its files
+    get (decision 12).
+- **Each environment's location and credential** live in the Vault, as a Database Data Source's
+  connection string does. Location means the path, the bucket and prefix, or the site, library
+  and folder. So Testing can point at a test share and Production at the real one.
+- **A path must be reachable from the machine that uses it:** the server for workflows and
+  the Studio, and the Worker for pipelines. Adding a storage checks that from the server.
+- **The catalog** is in each environment's Project Database, in the `storage` schema, beside the
+  Database File Storage it already holds.
+
+## Collecting metadata (scans)
+
+When a connected storage is added, Gears creates an **Index pipeline** for it from a template.
+The Builder can change it like any other pipeline.
+
+1. **Trigger:** a schedule (hourly by default) and a manual run. Optionally, for paths, a
+   **Watch folder** trigger (a `FileSystemWatcher` in the Worker) for near-real-time changes.
+2. **Scan storage:** lists entries, incrementally where the provider has a change feed (Graph,
+   Drive, Dropbox, Box). Otherwise it walks the whole tree and compares size, modified time and
+   ETag; that's the case for Path and S3. It saves the cursor or token between runs.
+3. **Read properties** (optional, per file type):
+   - a hash, if the provider doesn't give one;
+   - EXIF for images;
+   - PDF document information;
+   - Office document properties;
+   - text extraction, later.
+4. **Record files:** adds or updates catalog records and marks the ones that weren't seen as
+   Missing. It raises **File arrived**, File changed and File missing events, so workflows can
+   react to files made outside Gears too.
+
+**Provider metadata** is saved as the system's own (`source.*`). It's read-only in Gears and
+refreshed by each scan. It's kept apart from the Builder's metadata, so a scan never overwrites
+what people entered.
+
+## Custom metadata
+
+Three layers:
+
+1. **Tags,** as today: free labels, in any storage.
+2. **Ad hoc key-value metadata** (today's `Metadata` dictionary): kept for developers and
+   nodes. It isn't shown as a form.
+3. **File types** (recommended as the main tool). A file type is a **model in the Model Builder
+   whose records describe files**: Contract with Counterparty, Signed on and Expires; or Invoice
+   with Vendor, Number and Amount. It's a new model kind beside Shape. Each of its records is
+   keyed by the file's catalog id.
+   - **The Builder already has every tool it needs:** properties and validation, datasets for
+     pick lists, Converters, forms (the Form tab), and the Query Builder. Joins are planned, so
+     "Contracts expiring this quarter" becomes a query.
+   - **A file has at most one file type.** A folder, a scan rule or a node can set it, and a
+     person can change it in the File Explorer.
+   - **Retention rules hang off file types** (see Records Management), as SharePoint content
+     types and records classes do.
+
+### Categories (decision 2)
+
+A **Category** sits above file types: for example, HR holds Employment Contract, Review and
+Timesheet. Access is granted by category:
+- **A category is given to groups and roles,** with what they may do: see, add, change metadata,
+  move, delete, and manage holds.
+- **A file's category comes from its file type,** and a file type is in exactly one category
+  (decision 8). Every file has a type: until it's classified, its type is **Unclassified**
+  (decision 6). Unclassified is a system file type with no fields, in a system **Unclassified**
+  category, and neither can be removed. Everyone who may see a drive sees its Unclassified
+  files, and only Editors and up may classify them (decision 10).
+- **Categories are where Records Management policy can live too:** a default retention rule, and
+  who may approve disposals.
+
+**User Groups (decision 7)** are groundwork that this plan needs but doesn't own:
+- **Roles** stay the predefined ones (Viewer, Editor, Builder…), held per environment.
+- **A User Group** is a named set of members per environment. It's either made in the Studio, or
+  comes from SSO: an identity provider's group claim, mapped to a Gears group in Phase 9.
+- **A group is given roles or permissions:** "Finance gets Editor", or "Finance may see and
+  add in the Finance category". A member's access is their own role, plus what their groups give
+  them.
+- **It's already planned and not built:** Gears-Plan's Studio enhancements item 3 and its
+  "Security screens" milestone. Those cover groups in the Studio, group access per model,
+  pages limited to groups, and saved queries for groups. Categories are one more thing a group is
+  given. Phase S6 builds the groups part of that milestone if nothing has by then.
+
+### Classifying at upload (decision 6)
+
+File components in the App Builder classify files as they arrive. That means the File and
+Files form inputs, the record's Files tab, an upload area on a page, and the File Explorer. A
+component's **Classify** setting is one of:
+- **Fixed:** a category and a file type are set by the Builder. Every upload gets them, and if the
+  file type has fields with defaults, those are filled in. For example, the Signed contract input
+  on a Deal form is always Contract, in the Legal category.
+- **Ask:** the upload opens a short step. The person picks the file type from a list the Builder
+  allows (limited to categories they may add to), and fills in that type's form, drawn by the
+  page form renderer. Required fields must be filled before the upload finishes. Several files
+  dropped at once share one answer (decision 11).
+- **None:** the file arrives Unclassified. It can be classified later in the File Explorer, or by
+  an Intake workflow.
+
+What arrives by other routes:
+- **Scans and API uploads** arrive Unclassified unless a rule or node sets the type. Those are a
+  storage's folder rule in `.gears/storage.json` (for example everything under `/Invoices` is
+  Invoice; decision 12), Set file type in
+  the Intake template, or the API's own `fileType` field.
+- **A file type's form can also run in workflows:** an Intake review shows the same form to the
+  reviewer.
+
+**The name:** the glossary lists **Category** as removed. It used to mean a group of models, and
+`ModelLibrary.Categories` still uses the word internally. If it comes back as File Category, the
+glossary entry should say so, so the two meanings aren't confused.
+
+## Links to project records
+
+- **`FileLink`** is the one place that says which records a file belongs to. One file can link to
+  several records, and one record to several files.
+- **File and Files properties write links** when a record is saved, and remove them when the
+  file is taken off. That finally sets **Attached** and **Orphaned**, which the Database Storage
+  page already shows.
+- **A link without a property**: "this drawing belongs to Project 1042" doesn't need a File
+  property on Project. It's made:
+  - in the File Explorer (Link to record…);
+  - by the **Link to record** node, for example matching `PRJ-1042_*.pdf` to Project.Number;
+  - or through the API.
+- **A record's files** become a page component: a Files tab on a record, showing both kinds of
+  link.
+- **The Query Builder** can read the catalog as a model (Files), with joins to file types and to
+  linked records, once the Query Joins plan's cross-model joins work on it.
+
+## Automation: nodes
+
+A new **Storage** category, with nodes that run in both pipelines and workflows:
+
+| Group | Nodes |
+|---|---|
+| Triggers | File arrived, File changed and File missing (from uploads and scans; filtered by storage, folder, pattern and file type), Watch folder (Path, Worker only) |
+| Read | Scan storage, List files (a folder or a query over the catalog), Read file, Read properties |
+| Organize | Set file type, Set metadata, Set tags, Link to record, Unlink, Match files (to records by a rule) |
+| Move | Copy file, Move file (between any two storages; verify by hash; keep the catalog id, links and metadata; the file then lives in the target storage's tree, with nothing left behind), Rename, Delete file, Zip and Unzip, Verify file |
+| Records Management | Apply retention, Place hold and Release hold, Declare record, Disposition review (an A5 Review), Dispose (delete or purge, and write a disposal certificate) |
+
+**Large files:** a node passes a **file reference** in the state, never the bytes. Copy and Move
+stream from provider to provider, and use a server-side copy when both ends are in the same
+storage.
+
+## Automation: ready-made templates
+
+Templates are pipeline and workflow definitions shipped with Gears. The Builder picks one, fills
+in its parameters, and gets an ordinary definition in `.gears/`. This "start from a template"
+step is new to the Studio, and small.
+
+1. **Index a storage:** made automatically when a connected storage is added.
+2. **Hot to cold tiering:** moves files of chosen types, untouched for N days, from one
+   storage to another (for example Database or SharePoint to S3 Glacier or Wasabi). Links stay
+   the same.
+3. **Backup and replicate:** copies new and changed files to a second storage every night,
+   verified by hash, with a report.
+4. **Intake and classify:** File arrived, then set the file type from the folder or name, Read
+   properties, Link to record by a match, and a review where nothing matched.
+5. **Retention and disposition:** finds the files due daily, sends them to a review, disposes of
+   the approved ones, and reports.
+6. **Orphan clean-up:** finds Orphaned files older than N days, sends them to a review, and
+   purges them.
+
+## Records Management and governance
+
+**Phase 1 scope:**
+- **Retention schedules:** a rule per file type, such as "keep 7 years after Signed on (or a
+  linked record's Closed on), then review" or "then dispose".
+- **Holds:** a legal hold on files, a folder, a file type or a query. A held file can't be
+  changed, moved or disposed of, by anyone or by any node.
+- **Declared records:** made immutable; only versions or annotations can be added.
+- **Disposition review** goes through A5 Reviews. Disposal writes a **certificate** (what, when,
+  under which rule, approved by whom), which is kept after the file is gone.
+- **Audit:** `FileEvent`, viewable per file and exportable.
+
+**Limits on connected storage:**
+- Gears can't stop a change made outside it. It finds the change on the next scan and flags it,
+  for example as "a held file changed outside Gears".
+- Where the system has its own protection, a later step uses it: S3 Object Lock, or SharePoint
+  retention labels. The `NativeHold` capability is for that.
+
+## The File Explorer
+
+### Our own, not SVAR's (decision 1)
+
+What we'd have built anyway, even with SVAR:
+- the info panel (its own is key-value only);
+- the uploader (it has no chunking);
+- the id translation (its ids are paths);
+- the drives (several roots aren't documented);
+- the theme and density mapping;
+- the icon mapping.
+
+What SVAR would really have given us is a tree, a file list, selection and keyboard handling,
+the clipboard, inline rename and a context menu. Gears UI already has most of the parts:
+
+| Need | Gears UI today | New |
+|---|---|---|
+| Panes | `TSplitter` (remembered sizes) | — |
+| Folder tree | `TSortableTree` / `TSortableTreeList` (drag to move) | loading children when a folder opens |
+| File list | `TDataGrid`, `TAdvancedTable`, `TPagination` | a grid (cards) view; virtual scrolling for large folders, if the grid lacks it |
+| Upload | `TDropzone`, `TFileUpload`, `TProgress` | upload sessions in chunks, with a queue |
+| Preview | `TLightbox`, `TPdfViewer`, the media views | — |
+| Tags, forms, tabs | `TInputTags`, the page form renderer, `TTabs`, `TSlideover` | — |
+| Menus | `TDropdown`, `TSelectMenu`, `TCommandPalette` | **`TContextMenu`** (right-click and keyboard) |
+| Path | — | **`TBreadcrumbs`** |
+
+So the explorer is mostly composition. The new pieces are `TContextMenu` and `TBreadcrumbs`,
+which are generally useful too. Behind them are a selection model (shift and ctrl, the
+keyboard), clipboard cut, copy and paste, inline rename, and drag between the tree and the list.
+It's all ours to theme in both modes and densities, with Tabler icons, and it sits on stable
+catalog ids.
+
+### What SVAR's Vue File Manager offered (read 2026-11-23, for the record)
+
+**For:**
+- **MIT license, with no paid edition** (`@svar-ui/vue-filemanager` 2.6.0, released
+  2026-06-04). It needs Vue 3.
+- It loads folders lazily.
+- It does create, rename, copy, cut and paste, move, delete, upload, download, search, and a
+  split view.
+- `menuOptions(mode, item)` builds the context menu for a file, a folder, the background or a
+  selection, and can extend the defaults.
+- `api.intercept` and `api.on` hook every action, so we can drive our own back end, not SVAR's
+  REST contract.
+- Willow and WillowDark themes, styled through `--wx-*` CSS variables.
+- Localization.
+
+**Against:**
+- **Very new:** about 17 stars and a couple of commits on main. The Vue port arrived in May 2026,
+  following the Svelte version.
+- **The info panel shows key-value pairs only** (`extraInfo`). It has no slot for our own
+  content, so linked records and a metadata form don't fit inside it.
+- **Ids are paths, and change** on rename, copy and move. Our catalog ids are stable, so the
+  adapter has to translate between them.
+- **One file per upload request, with no chunking.** Large files need our own uploader, which
+  intercepts the upload action.
+- **Several roots aren't documented.** Each storage would be a top-level folder.
+- **Not confirmed yet:** drag and drop, custom toolbar buttons, handling clicks on custom menu
+  items, and how it performs with very large folders.
+
+### The design
+
+- **`TFileExplorer` lives in Gears UI,** so the Studio and the app share it.
+
+- **An app page the Builder switches on** (and gives roles), not a page in the page designer.
+  The Studio's Database Storage page could use the same component (question 11).
+- **Each storage is a drive (decision 4):** a top-level folder, shown only to people who may
+  see it. The Project Database's own File Storage is the "App files" drive.
+- **Moving a file to another drive** moves it into that drive's tree, through the Move file
+  machinery. It keeps its id, links and metadata, and leaves nothing behind.
+- **The info panel's tabs:**
+  - **Details:** size, dates, who, storage and path, plus the provider's metadata;
+  - **Metadata:** the file type's form, drawn by the same renderer as page forms;
+  - **Tags;**
+  - **Linked records:** each one opens its record's page;
+  - **History:** the file's `FileEvent`s;
+  - **Retention:** its rule, its holds, and when it's due.
+- **The context menu:**
+  - Tags…, Set file type…, Link to record…;
+  - Run workflow… (page actions with a role);
+  - Place hold… (for a Records Manager role);
+  - plus the standard file actions, where the storage allows them.
+- **Its API** is a storage controller in Ternary.Data.Api, where the app's page data APIs already
+  live. It covers:
+  - folder listing, paged;
+  - info, and content with ranges;
+  - upload sessions;
+  - rename, move, copy and delete;
+  - tags, metadata, file types and links.
+
+  `TFileExplorer` takes a small data-provider interface, so the Studio (the Gears server's
+  endpoints) and the app (Ternary.Data.Api) can each plug in their own API.
+
+## Phases (each step with a review, as before)
+
+| Phase | What | Depends on |
+|---|---|---|
+| **S1: Ternary.Data groundwork** | `IStorageProvider` and `StorageEntry`; the catalog split with the Database provider behind it; streaming and upload sessions; the new catalog columns, `FileLink` and `FileEvent`; rules checked in the catalog; the Path provider | — |
+| **S2: Integration SDK, and S3** | `Ternary.Gears.Integrations` (the descriptor, discovery through the node catalog, the credentials shape with the non-OAuth kinds, the HTTP pipeline, capabilities, options, the test kit); `dotnet new gears-integration`; the **S3 integration** as the first (tested on a throwaway MinIO container) | S1 |
+| **S3: Connected storage in Gears** | `.gears/storage.json`, per-environment locations and credentials in the Vault, the Studio's Storage pages (add, test, managed creation), File properties that store to a chosen storage, streamed endpoints | S2 |
+| **S4: Scans** | Scan storage, Read properties and Record files nodes; File changed and File missing triggers; the Index template; Missing status (Watch folder later, decision 13) | S3 |
+| **S5: Metadata and links** | File types (the model kind, forms), `FileLink` written by File properties (Attached and Orphaned), Link to record and Match files, the record Files component, Files in the Query Builder | S3 |
+| **S6: Groups, Categories, classifying** | User Groups (the Gears-Plan "Security screens" milestone's groups part, if not built by then); Categories over file types, with Unclassified, and permissions by category enforced in the catalog; the Classify setting (Fixed, Ask, None) on file components; folder rules | S5 |
+| **S7: The File Explorer** | `TContextMenu`, `TBreadcrumbs`, a lazily loaded tree, `TFileExplorer` with its data-provider interface, the storage controller in Ternary.Data.Api, the info panel, the context menu actions, the app page switch, the Studio's use | S5 (S6 for permissions by category) |
+| **S8: Moving files, and templates** | Copy, Move, Rename, Delete, Zip and Verify nodes; "start from a template"; the tiering, backup, intake and orphan templates | S4 |
+| **S9: Records Management** | retention rules, holds, declared records, disposition reviews, certificates, the audit view, the retention template | S6, S8 |
+| **S10: OAuth and the API storages** | the integration SDK's OAuth 2 kinds, token refresh in one place, Connect in the Studio (A6's credentials); then the Microsoft 365 (SharePoint and OneDrive), Google Drive, Dropbox and Box integrations, with their change feeds | S2, S4 |
+
+**S10's OAuth work can move earlier** if the API storages matter sooner. It doesn't depend on
+anything after S2.
+
+### S1: Ternary.Data groundwork, in steps
+
+Three steps, each with a review. Tests follow the test tiers: unit tests on every change;
+SQLite and LiteDB on files; PostgreSQL, SQL Server, MySQL and MongoDB on throwaway containers
+(never the user's own), removed afterwards.
+
+1. **The storage provider, with the Database provider behind it.**
+   - `IStorageProvider`, `StorageEntry`, `StorageCapabilities`, and the paging cursor.
+   - `DatabaseStorageProvider`: today's chunk store (`EFCoreChunkedFileStorage`, and the LiteDB and
+     MongoDB stores) behind the interface. It lists folders through `FolderRecord`/`ParentFolderId`.
+   - **Streaming:** writing from a stream without copying it into memory first (today's
+     `StreamToByteArray` goes), and reads with a byte range.
+   - `IFileStore`'s methods and `FileStoreExtensions` stay, and are rebuilt on the provider.
+   - The out-of-date remark on `EFCoreFileStore` is fixed.
+   - **Tests:** every provider's file store passes the same provider contract suite, with large
+     files (a few hundred MB) checked for flat memory.
+2. **The catalog.**
+   - `FileRecord` and `FolderRecord` gain `Storage`, `ExternalId`, `Path`, `ETag`, `Hash`,
+     `ExternalModifiedAt`, `LastSeenAt` and `FileType`. `StorageStatus` gains `Missing`.
+   - New `FileLink` and `FileEvent` tables, in the `storage` schema.
+   - `IFileCatalog` over a storage provider:
+     - list a folder, paged;
+     - get, upload, download;
+     - rename and move, keeping the id (within a storage here; across storages in S8);
+     - delete, restore and purge;
+     - tags, metadata and file type;
+     - link, unlink and the links of a record;
+     - events.
+   - **The rules hook:** `IFileRules` checks each change before it's made. Here it does read-only
+     storages, and S6 and S9 add categories and holds. A refused change throws a typed exception
+     the APIs can turn into 403 or 409.
+   - **Upgrading:** existing project databases gain the columns and tables through the storage
+     schema update. Old records read with an empty `Storage`, meaning the Database.
+3. **Upload sessions and the Path provider.**
+   - **Upload sessions:** start (name, folder, length, hash if known), send a chunk at an offset,
+     ask what's been received (to resume), finish (the hash checked), cancel. Sessions that are
+     left unfinished expire.
+     - The Database provider keeps a session's chunks as chunk rows marked pending.
+     - The Path provider writes to a temporary file beside the target, then renames it.
+   - **`PathStorageProvider`:**
+     - list, get, read with ranges, write, folders, delete, move and copy;
+     - path safety: no escaping the root, through `..`, links or junctions;
+     - names that Windows or Linux refuse;
+     - case-insensitive file systems.
+   - **A change helper for walking providers:** it compares a listing with the catalog by size,
+     modified time and ETag. S4's Scan node uses it for Path and S3.
+   - **Tests:** the provider contract suite on Path (a temp folder; a UNC path when
+     `TERNARY_UNC` is set). Upload sessions on Database and Path: resuming after a dropped
+     chunk, a wrong hash, an expired session.
+
+## Open questions (my recommendation first)
+
+**All answered on 2026-11-23** (see Decisions 1–13). They're kept below for the record.
+
+1. **Managed and connected:** are the definitions above right? In particular, is a connected
+   storage writable unless the Builder marks it read-only, which is how Database Data Sources
+   work?
+2. **Custom metadata as File types,** that is, models in the Model Builder, with at most one per
+   file. Or do you want several metadata sets per file? Or a separate metadata designer?
+3. **Who sees what in API storages:**
+   - (a) a service credential, with Gears' own roles per storage and folder (recommended first);
+   - or (b) each person's own connected account, so they see what the system lets them see.
+   - (b) means personal credentials and no shared catalog view, so I'd leave it for later.
+4. **Permissions inside the app:** roles per storage, or also per folder? (I recommend per
+   storage first, with read and write separate.)
+5. **Downloads:** always through the app, so they're checked and audited (recommended), or
+   presigned S3 links for large files as an option per storage?
+6. **Moving keeps the catalog id,** so links and metadata follow the file. Should a move off a
+   connected storage leave a shortcut behind, or nothing?
+7. **Scans:** hourly by default, with change feeds where the system has them. Is Watch folder
+   (Worker only) worth having in S3, or later?
+8. **Records Management scope for S7:** retention by file type, holds, declared records,
+   disposition reviews and certificates. Should native protection (S3 Object Lock, SharePoint
+   labels) come later?
+9. **File services through their own SDKs** in `Ternary.Data.Storage.*` packages, instead of
+   Phase 7's generic REST file connector. Agreed?
+10. **SVAR:** adopt it behind `TFileExplorer` after a spike, with our own info panel? Or build
+    our own from the start?
+11. **The Studio:** should the Database Storage page become the File Explorer as well, for
+    Builders, across all storages?
+12. **Out of scope for now:** full-text search of file contents, versions in the explorer, and
+    preview generation (thumbnails). Agreed?
+13. **Glossary:** the proposed terms are Connected Storage (managed or connected), Drive, File
+    Catalog, File Type, File Category, File Link, Integration (and its parts), Scan, Hold,
+    Retention Rule and Disposition. They'd replace the "External File Storage" and "API File
+    Storage" entries. Should I add them once you've decided?
+14. **A file with no file type** has no category. Should it fall back to its drive's
+    permissions (recommended), or go to a default category per drive?
+15. **Groups and roles for categories:**
+    - What's a "group": a named set of the app's members, managed in the Studio per environment
+      (recommended)? Or groups from an identity provider later, with SSO in Phase 9?
+    - Are the "roles" the existing project roles, or new custom roles?
+16. **Can one file type be in several categories,** or exactly one? I recommend exactly one, so
+    a file's permissions have one answer.
+17. **Integrations and the existing node projects and packages:** should an integration be a
+    node project with more in it (one mechanism, one folder), or a kind of its own beside them?
+    I recommend one mechanism: a node project that also declares `[assembly: GearsIntegration]`.
+18. **Who may see Unclassified files:** by default, everyone who may see the drive, with only
+    Editors and up able to classify them (recommended)? Or no one but Builders until they're
+    classified?
+19. **Ask at upload, for several files:** one answer for the whole batch by default, with "one
+    at a time" as an option (recommended)? Or always one at a time?
+20. **Folder rules** (a folder's files get a file type): are they set per storage in
+    `.gears/storage.json` (recommended), or only through the Intake workflow?

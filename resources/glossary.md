@@ -88,27 +88,82 @@ A model for part of a document database's documents (MongoDB, LiteDB), such as a
 
 # File Storage
 
-Gears can store and retrieve files from it’s own file storage systems, external file storage systems, or APIs.
-
-## Project File Storage
+Gears stores and retrieves files in its own Database File Storage and in **Connected Storage**: shares and paths, S3-compatible buckets, and file services. One **File Catalog** tracks them all. Planned 2026-11-23 in `resources/File-Storage-Plan.md`, except Database File Storage, which is built. The terms below replace the earlier "External File Storage" and "API File Storage" entries.
 
 ### Database File Storage
 
-Each project database provider has a file storage component designed for smaller file storage and quick access. It can also store metadata about the file.
+Each project database provider has a file storage component, designed for smaller files and quick access. The files' content is kept in the environment's Project Database as chunks. It's the **App files** drive in the File Explorer.
 
-### External File Storage
+### Connected Storage
 
-Future implementations will include owned external file storage through s3 compatible APIs, direct folder & unc access.
+A storage outside the Project Database that the environment uses for files:
+- a **path**, meaning a local folder or a UNC share reachable from the server (and from the Worker, for pipelines);
+- an **S3-compatible** bucket;
+- a **file service** through its integration: SharePoint, OneDrive, Google Drive, Dropbox or Box.
 
-## Integrated File Storage
+It's listed in `.gears/storage.json`. Each environment's location and credential are in its Vault. A connected storage is one of two kinds:
+- **Managed:** the app owns it. Gears creates the folder, bucket or library, and only Gears and the app write to it, so the catalog is always current.
+- **Connected:** it's managed elsewhere, and other systems and people write to it too. The catalog mirrors it through **Scans**.
 
-### External File Storage
+Either kind is writable unless the Builder marks it **read-only**, as with a Read-Only Data Source.
 
-Future implementations will include external file storage through s3 compatible APIs, direct folder & unc access
+### Drive
 
-### API File Storage
+A storage as the File Explorer shows it: a top-level folder holding that storage's folder tree. A file moved to another drive lives in that drive's tree, and nothing is left behind.
 
-A harness for storing and retrieving files through another applications API.
+### File Catalog
+
+The records Gears keeps about every file in every storage, in the environment's Project Database (the `storage` schema). For each file it holds:
+- its name, size, type, path and hash;
+- the storage's own metadata;
+- its tags, file type, links and history.
+
+A file's **catalog id** is its identity: it stays the same when the file is renamed or moved, even to another drive, so its links and metadata follow it. Holds and permissions are enforced in the catalog, so every route (the app, the API, nodes, code) obeys them. A file a Scan no longer finds is marked **Missing**.
+
+### Scan
+
+A pipeline that reads a connected storage into the File Catalog. It lists what's new or changed (through the system's change feed where it has one), records it, and marks files that are gone as Missing. It also raises the File arrived, File changed and File missing triggers. An **Index** pipeline is made from a template when a connected storage is added, and it runs hourly by default.
+
+### File Type
+
+A model in the **Model Builder** whose records describe files, such as Contract (Counterparty, Signed on, Expires) or Invoice (Vendor, Number, Amount). Each record is keyed by the file's catalog id, and its form is the file's metadata form. A file has exactly one file type:
+- **Unclassified** until it's classified. Unclassified is a system file type with no fields.
+- Everyone who may see a drive sees its Unclassified files, and Editors and up may classify them.
+
+A file type is set in one of these ways:
+- by a file component's **Classify** setting: Fixed (pre-assigned), Ask (a form during the upload; several files share one answer) or None;
+- by a storage's **folder rule** in `.gears/storage.json`;
+- by a node;
+- by a person in the File Explorer.
+
+### File Category
+
+A group of file types, such as HR (Employment Contract, Review, Timesheet). A file type is in exactly one category, and a file's category comes from its type. Access to files is given by category to **User Groups** and roles: see, add, change metadata, move, delete and manage holds. A category can also hold a default retention rule. The system **Unclassified** category holds the Unclassified file type. Not to confuse with **Category (removed)**, the earlier group of models.
+
+### File Link
+
+A link from a file to a project record, such as a drawing to Project 1042. One file can link to several records, and one record to several files. File and Files properties write links as records are saved, which marks files **Attached**, or **Orphaned** when no link is left. A link can also be made without a property:
+- in the File Explorer;
+- by the Link to record and Match files nodes;
+- through the API.
+
+### File Explorer
+
+The app page for browsing every drive a person may see: a folder tree, a file list, and an info panel with Details, Metadata, Tags, Linked records, History and Retention. The Builder switches it on and gives it roles; it isn't a page in the Page Builder. It's `TFileExplorer` in Gears UI, which the Studio's file storage page uses too.
+
+## Records Management
+
+### Retention Rule
+
+How long a file type's files are kept and what happens next, such as "keep 7 years after Signed on (or a linked record's Closed on), then review" or "then dispose". It's set per file type, or as a category's default.
+
+### Hold
+
+A lock on files that stops them from being changed, moved or disposed of by anyone or any node, such as a legal hold. It's placed on files, a folder, a file type or a query. A **declared record** is locked the same way, permanently. On connected storage, Gears can't stop a change made outside it: the next Scan finds it and flags it.
+
+### Disposition
+
+The end of a file's retention: the files that are due go to a **disposition review** (an Automation Review), and the approved ones are disposed of, meaning deleted or purged. Each disposal writes a **disposal certificate** (what, when, under which rule, approved by whom), which is kept after the file is gone.
 
 ## File Properties
 
@@ -248,6 +303,16 @@ A reusable collection of components, usually several, designed to be placed on m
 
 The Application's footer: one strip under every page, built in the Page Builder (its **Footer** entry) and saved as `.gears/footer.json`. The Theme Designer turns it on and colors it (Layout tab); a page can turn it off (its **Show the footer** property). It holds components only, such as text, pictures, links and containers for them, with no data, variables or event handlers. It isn't a page, so it has no address, no place in the menu, and no access rules of its own.
 
+# Members and Security
+
+### Role
+
+What a member may do in an environment. The roles are predefined: Viewer, Editor, Builder and up. A member's role can differ between environments.
+
+### User Group
+
+A named set of members in an environment. It's made in the Studio, or comes from the identity provider's groups once SSO is built (Phase 9). A group is given roles or permissions: models, pages, saved queries and file categories. A member's access is their own role, plus what their groups give them. It's distinct from a role: roles are fixed by Gears, while groups are defined by the organization, possibly outside Gears. Planned 2026-11-01 (Gears-Plan, Studio enhancements item 3); not built.
+
 # Automation
 
 Planned 2026-11-17 (`resources/Automation-Plan.md`); not built yet.
@@ -292,6 +357,17 @@ A named, typed entry in an environment's **Vault** for signing in to another sys
 ### Node template
 
 A JSON description of a REST service (its sign-in, operations, paging and limits) that a generic node runs, so a connector to a well-known system needs no code.
+
+### Integration
+
+Everything Gears needs to work with one outside system, such as Dropbox or Microsoft 365, packaged as a **node project** that declares `[assembly: GearsIntegration]`. Its parts:
+- **Authentication:** a credentials shape (the fields, kept in the Vault) and the functions that sign in, attach, refresh and test.
+- **Functions:** the client holding every call to the system. Everything else calls it.
+- **Capabilities:** generic interfaces Gears knows how to use, such as storage, which makes it a connected storage and a drive.
+- **Nodes:** its node types, listed under its name in the palette.
+- **Options:** pick lists for settings, such as choosing a site or a folder.
+
+A generic layer underneath (`Ternary.Gears.Integrations`) gives every integration the same discovery, credential kinds, OAuth, and HTTP handling (retries, rate limits, paging). Gears ships some, such as S3. A project can add its own in `nodes/`, or a shared one as a node package. Planned 2026-11-23 (File-Storage-Plan decisions 5 and 9). It supersedes the Automation plan's connector package.
 
 ### Configuration export and import
 
