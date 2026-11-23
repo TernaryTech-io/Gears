@@ -2,10 +2,12 @@
   <Folder Name="/src/">
     <Project Path="src/Ternary.Gears.Cli/Ternary.Gears.Cli.csproj" />
     <Project Path="src/Ternary.Gears.Core/Ternary.Gears.Core.csproj" />
+    <Project Path="src/Ternary.Gears.Integrations.S3/Ternary.Gears.Integrations.S3.csproj" />
     <Project Path="src/Ternary.Gears.Server/Ternary.Gears.Server.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Ternary.Gears.Core.Tests/Ternary.Gears.Core.Tests.csproj" />
+    <Project Path="tests/Ternary.Gears.Integrations.S3.Tests/Ternary.Gears.Integrations.S3.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Pipelines.Tests/Ternary.Gears.Pipelines.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Server.Tests/Ternary.Gears.Server.Tests.csproj" />
   </Folder>

@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Testcontainers" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Ternary.Gears.Integrations.S3\Ternary.Gears.Integrations.S3.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- The storage contract every storage provider keeps, from Ternary.Data's shared test sources. -->
+  <ItemGroup>
+    <Compile Include="..\..\..\Ternary.Data\tests\Ternary.Data.Tests.Shared\Suites\StorageProviderTestsBase.cs" Link="Contract\StorageProviderTestsBase.cs" />
+    <Compile Include="..\..\..\Ternary.Data\tests\Ternary.Data.Tests.Shared\Infrastructure\ForwardOnlyStream.cs" Link="Contract\ForwardOnlyStream.cs" />
+  </ItemGroup>
+
+</Project>

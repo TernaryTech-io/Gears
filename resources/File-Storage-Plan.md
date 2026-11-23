@@ -635,7 +635,34 @@ Three steps, each with a review:
      and options in an assembly.
    - **The test kit:** an in-memory Vault and a fake HTTP handler.
    - **Tests:** a sample integration within the tests.
-2. **The S3 integration** (`Ternary.Gears.Integrations.S3`, shipped with Gears):
+2. **The S3 integration** (`Ternary.Gears.Integrations.S3`, shipped with Gears). *Built
+   2026-11-23, awaiting review* (Gears and Ternary.Data, uncommitted).
+   **What was built:**
+   - **In Ternary.Data:**
+     - `IStorageUploads.MinimumPartSize`, and `StartUploadAsync` now takes the whole length;
+     - `UploadSession.MinimumPartSize`, with the catalog refusing a small part early when it
+       knows the part's length;
+     - the contract sizes its parts by the minimum, and accepts a storage that ends an upload on
+       a wrong hash.
+   - **The S3 integration project:**
+     - `S3Credentials`, with a service address and path-style addressing for services that
+       aren't AWS;
+     - `S3Clients`, which only sends checksums a request requires, for compatibility;
+     - `S3StorageCapability` (bucket, prefix, make the bucket);
+     - `S3BucketOptions`, `S3CredentialTest`, and the `S3: Create bucket` node.
+   - **`S3StorageProvider`:**
+     - folders are prefixes, with `name/` marker objects;
+     - writes are one request, or 8 MB parts;
+     - moves and copies are S3's own (over 5 GB, in 512 MB parts);
+     - uploads in parts go to `.gears-uploads/{guid}` and are copied into place after the hash
+       and target checks.
+   - **Tests:** 75 pass on a throwaway container. Two seek tests skip, because S3 streams don't
+     seek. *Changed while building:* the tests run on **RustFS 1.0.6**
+     (`rustfs/rustfs:1.0.6`, Apache-2.0), not MinIO. MinIO's images are no longer published on
+     Docker Hub or quay.io. RustFS enforces signatures, as MinIO did, so a wrong secret is
+     refused. `TERNARY_S3` (`address|key|secret`) points the tests at another service.
+
+   **What the plan said:**
    - its credentials (access key and secret, region, endpoint, path-style addressing);
    - `S3StorageProvider` covering listing, get, ranged reads, writes, folders as prefixes,
      moves and copies done by S3 itself, deletes, and multipart uploads;
