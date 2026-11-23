@@ -671,7 +671,27 @@ SQLite and LiteDB on files; PostgreSQL, SQL Server, MySQL and MongoDB on throwaw
      the APIs can turn into 403 or 409.
    - **Upgrading:** existing project databases gain the columns and tables through the storage
      schema update. Old records read with an empty `Storage`, meaning the Database.
-3. **Upload sessions and the Path provider.**
+3. **Upload sessions and the Path provider.** *Built 2026-11-23, awaiting review* (Ternary.Data,
+   uncommitted).
+   **What was built:**
+   - **Uploads in parts:**
+     - `IStorageUploads` in the Database and Path providers (`Multipart`);
+     - catalog `UploadSession` records with sliding expiry, plus `ExpireUploadsAsync` for a job to
+       call;
+     - `StorageItem.Pending`;
+     - on EF stores, parts top up the last chunk;
+     - LiteDB keeps 1 MB part documents and moves them into its file storage on finish.
+   - **`PathStorageProvider`:** everything in the list below, including links and junctions
+     refused and case-only renames.
+   - **`StorageChanges`:** `WalkAsync`, and `Compare` against `KnownEntry`s (by ETag, else size
+     and time to the second).
+   - **The storage contract** gained folder and upload-in-parts sections.
+   - **Tests:**
+     - 64 Path tests in the SQLite project, including a junction, because symbolic links need a
+       privilege here. UNC runs when `TERNARY_UNC` is set; I didn't have a share to run it on.
+     - 7 catalog session tests on every provider, against the Database and a temp folder.
+     - The full suites pass on SQLite, LiteDB, PostgreSQL, MySQL, MongoDB and SQL Server
+       (net10.0, with SQLite, LiteDB and PostgreSQL also on net9.0).
    - **Upload sessions:** start (name, folder, length, hash if known), send a chunk at an offset,
      ask what's been received (to resume), finish (the hash checked), cancel. Sessions that are
      left unfinished expire.
