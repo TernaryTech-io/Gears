@@ -107,13 +107,12 @@ public static class GearsWorker
                 return Write(await StatusAsync(runtime.Store, args));
             case "drain":
                 return Write(await DrainAsync(runtime, workers));
-            // A project's own integrations, for the Studio: a credential's Test, a picker's options.
-            case IntegrationCommands.TestCredential:
-            case IntegrationCommands.Options:
-                var result = await IntegrationCommands.RunAsync(command, args, IntegrationRegistry.FromAssemblies([.. NodeAssemblies()]), host.Services);
+            // A project's own integrations, for the Studio: a credential's Test, a picker's options, a storage's Test and Create.
+            case string integration when IntegrationCommands.Handles(integration):
+                var result = await IntegrationCommands.RunAsync(integration, args, IntegrationRegistry.FromAssemblies([.. NodeAssemblies()]), host.Services);
                 return Write(result, result.ContainsKey("error") ? 1 : 0);
             default:
-                return Write(new JsonObject { ["error"] = $"There's no gears-work command {command}: use describe, start, add, status, drain, test-credential or options." }, 2);
+                return Write(new JsonObject { ["error"] = $"There's no gears-work command {command}: use describe, start, add, status, drain, test-credential, options, test-storage or create-storage." }, 2);
         }
     }
 

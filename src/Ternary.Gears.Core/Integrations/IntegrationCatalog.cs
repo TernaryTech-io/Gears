@@ -21,8 +21,9 @@ public sealed record CredentialShapeInfo(string Key, string Name, CredentialKind
 /// <param name="Credentials">The key of the credential shape it signs in with; null for none.</param>
 /// <param name="Settings">Its location's form.</param>
 /// <param name="Integration">The integration it's from; null for Gears' own.</param>
+/// <param name="Creatable">Whether Gears can make its locations (a managed storage's folder or bucket).</param>
 public sealed record StorageKindInfo(string Kind, string Name, string? Description, string? Credentials,
-    IReadOnlyList<NodeSettingField> Settings, string? Integration);
+    IReadOnlyList<NodeSettingField> Settings, string? Integration, bool Creatable = false);
 
 /// <summary>An integration, as a Worker describes it and the catalog keeps it.</summary>
 /// <param name="Key">Its key.</param>
@@ -66,7 +67,7 @@ public static class IntegrationCatalog
 
     /// <summary>A storage kind's record.</summary>
     public static StorageKindInfo Storage(StorageKindDescriptor kind)
-        => new(kind.Kind, kind.Name, kind.Description, kind.Credentials, kind.Settings, kind.Integration);
+        => new(kind.Kind, kind.Name, kind.Description, kind.Credentials, kind.Settings, kind.Integration, kind.Capability.CanCreate);
 }
 
 /// <summary>

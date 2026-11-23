@@ -112,6 +112,19 @@ public sealed class S3StorageCapability : StorageCapability<S3StorageSettings, S
     /// <inheritdoc/>
     public override IStorageProvider Create(S3StorageSettings settings, S3Credentials credentials, IServiceProvider services)
         => new S3StorageProvider(S3Clients.Create(credentials), settings.Bucket, settings.Prefix, settings.CreateBucket);
+
+    /// <inheritdoc/>
+    public override bool CanCreate => true;
+
+    /// <inheritdoc/>
+    public override async Task<bool> CreateLocationAsync(S3StorageSettings settings, S3Credentials credentials, IServiceProvider services, CancellationToken token = default)
+    {
+        using var client = S3Clients.Create(credentials);
+        if (await AmazonS3Util.DoesS3BucketExistV2Async(client, settings.Bucket))
+            return false;
+        await client.PutBucketAsync(new PutBucketRequest { BucketName = settings.Bucket }, token);
+        return true;
+    }
 }
 
 /// <summary>The buckets a credential can see, for the bucket picker.</summary>

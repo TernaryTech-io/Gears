@@ -32,6 +32,19 @@ public interface IStorageCapability
     /// <param name="credentials">The credentials, read into <see cref="CredentialsType"/>; null when it needs none.</param>
     /// <param name="services">The run's or the app's services (an HTTP client factory, logging).</param>
     IStorageProvider Create(object settings, object? credentials, IServiceProvider services);
+
+    /// <summary>Whether Gears can make a location of this kind (a managed storage's folder or bucket): <see cref="CreateLocationAsync"/>.</summary>
+    bool CanCreate => false;
+
+    /// <summary>Makes the location (the folder, the bucket) when it isn't there, for a storage the app manages.</summary>
+    /// <param name="settings">The location, read into <see cref="SettingsType"/>.</param>
+    /// <param name="credentials">The credentials, read into <see cref="CredentialsType"/>; null when it needs none.</param>
+    /// <param name="services">The run's or the Studio's services.</param>
+    /// <param name="token">A token to cancel it.</param>
+    /// <returns>Whether it was made: false when it was there already.</returns>
+    /// <exception cref="StorageNotSupportedException">The kind can't make its locations (<see cref="CanCreate"/> is false).</exception>
+    Task<bool> CreateLocationAsync(object settings, object? credentials, IServiceProvider services, CancellationToken token = default)
+        => throw new StorageNotSupportedException($"{Name} storages are made outside Gears.");
 }
 
 /// <summary>A storage capability whose location has <typeparamref name="TSettings"/> and that signs in with <typeparamref name="TCredentials"/>.</summary>
@@ -55,11 +68,22 @@ public abstract class StorageCapability<TSettings, TCredentials> : IStorageCapab
     public Type? CredentialsType => typeof(TCredentials);
 
     /// <inheritdoc/>
+    public virtual bool CanCreate => false;
+
+    /// <inheritdoc/>
     public IStorageProvider Create(object settings, object? credentials, IServiceProvider services)
         => Create((TSettings)settings, (TCredentials)(credentials ?? throw new ArgumentNullException(nameof(credentials))), services);
 
     /// <inheritdoc cref="IStorageCapability.Create"/>
     public abstract IStorageProvider Create(TSettings settings, TCredentials credentials, IServiceProvider services);
+
+    /// <inheritdoc/>
+    public Task<bool> CreateLocationAsync(object settings, object? credentials, IServiceProvider services, CancellationToken token = default)
+        => CreateLocationAsync((TSettings)settings, (TCredentials)(credentials ?? throw new ArgumentNullException(nameof(credentials))), services, token);
+
+    /// <inheritdoc cref="IStorageCapability.CreateLocationAsync"/>
+    public virtual Task<bool> CreateLocationAsync(TSettings settings, TCredentials credentials, IServiceProvider services, CancellationToken token = default)
+        => throw new StorageNotSupportedException($"{Name} storages are made outside Gears.");
 }
 
 /// <summary>A storage capability whose location has <typeparamref name="TSettings"/> and that needs no credentials.</summary>
@@ -81,10 +105,21 @@ public abstract class StorageCapability<TSettings> : IStorageCapability where TS
     public Type? CredentialsType => null;
 
     /// <inheritdoc/>
+    public virtual bool CanCreate => false;
+
+    /// <inheritdoc/>
     public IStorageProvider Create(object settings, object? credentials, IServiceProvider services) => Create((TSettings)settings, services);
 
     /// <inheritdoc cref="IStorageCapability.Create"/>
     public abstract IStorageProvider Create(TSettings settings, IServiceProvider services);
+
+    /// <inheritdoc/>
+    public Task<bool> CreateLocationAsync(object settings, object? credentials, IServiceProvider services, CancellationToken token = default)
+        => CreateLocationAsync((TSettings)settings, services, token);
+
+    /// <inheritdoc cref="IStorageCapability.CreateLocationAsync"/>
+    public virtual Task<bool> CreateLocationAsync(TSettings settings, IServiceProvider services, CancellationToken token = default)
+        => throw new StorageNotSupportedException($"{Name} storages are made outside Gears.");
 }
 
 /// <summary>A folder or share's location.</summary>
@@ -121,6 +156,20 @@ public sealed class PathStorageCapability : StorageCapability<PathStorageSetting
     /// <inheritdoc/>
     public override IStorageProvider Create(PathStorageSettings settings, IServiceProvider services)
         => new PathStorageProvider(settings.Root, new PathStorageOptions { CreateRoot = settings.CreateRoot, FollowLinks = settings.FollowLinks });
+
+    /// <inheritdoc/>
+    public override bool CanCreate => true;
+
+    /// <inheritdoc/>
+    public override Task<bool> CreateLocationAsync(PathStorageSettings settings, IServiceProvider services, CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(settings.Root) || !System.IO.Path.IsPathFullyQualified(settings.Root))
+            throw new GearsException(GearsError.Validation, $"The folder {settings.Root} isn't a full path: give a drive or a share.");
+        if (Directory.Exists(settings.Root))
+            return Task.FromResult(false);
+        Directory.CreateDirectory(settings.Root);
+        return Task.FromResult(true);
+    }
 }
 
 /// <summary>

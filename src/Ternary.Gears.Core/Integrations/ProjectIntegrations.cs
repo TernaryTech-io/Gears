@@ -40,6 +40,16 @@ public sealed class ProjectIntegrations(ProjectVault vault, NodeCatalogs catalog
 {
     private static readonly Lazy<IntegrationRegistry> Shipped = new(ShippedIntegrations.Registry);
 
+    /// <summary>The built-ins and the shipped integrations: what the server runs itself.</summary>
+    internal static IntegrationRegistry ServerRegistry => Shipped.Value;
+
+    /// <summary>Every storage kind the environment knows: Gears' own, then the integrations'.</summary>
+    public IReadOnlyList<StorageKindInfo> StorageKinds(GearsProject project, EnvironmentSlug slug)
+    {
+        var known = Known(project, slug);
+        return [.. known.Storages, .. known.Integrations.SelectMany(i => i.Storages)];
+    }
+
     /// <summary>What the environment can use: the catalog of its Worker's applied commit (Development's latest).</summary>
     public EnvironmentIntegrations Known(GearsProject project, EnvironmentSlug slug)
     {
@@ -155,7 +165,7 @@ public sealed class ProjectIntegrations(ProjectVault vault, NodeCatalogs catalog
     }
 
     /// <summary>The services shipped code runs with: the environment's Vault and credentials, logging, and the server's HTTP clients.</summary>
-    private ServiceProvider Services(GearsProject project, EnvironmentSlug slug)
+    internal ServiceProvider Services(GearsProject project, EnvironmentSlug slug)
     {
         var services = new ServiceCollection();
         var secrets = new VaultSecrets(vault, project, slug);

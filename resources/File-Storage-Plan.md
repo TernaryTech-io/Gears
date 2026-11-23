@@ -583,6 +583,166 @@ catalog ids.
 **S10's OAuth work can move earlier** if the API storages matter sooner. It doesn't depend on
 anything after S2.
 
+### S3: Connected storage in Gears, in steps (drafted 2026-11-23)
+
+What's there to build on:
+- **S2:**
+  - `IntegrationRegistry` makes an `IStorageProvider` from a storage kind, its settings and a
+    credential;
+  - `PathStorageCapability` is built in, and S3's capability is shipped;
+  - credentials are Vault secrets of a shape;
+  - the Studio has a Credential picker and an Option picker (the S3 bucket list).
+- **S1:** `FileCatalog` runs over any storage provider, with upload sessions, ranges and the rules
+  hook (`FileRules.ReadOnly`).
+- **Today's files:**
+  - **The Studio:** the Database Storage page and `ProjectFiles` take whole uploads of up to
+    100 MB as `byte[]`.
+  - **The app:** File properties upload through `DynamicController`'s `files` routes
+    (Ternary.Data.Api) to the provider's own file store, also whole.
+- **Database Data Sources** are the pattern for per-environment settings. `.gears/datasources.json`
+  names a Vault secret, and each environment's value for it is set in its own Vault.
+- **The app's API project** references Ternary.Data.Api and its own generated vault, but not
+  Ternary.Gears.Core. Node projects and the integration SDK need Core.
+
+Four steps, each with a review:
+1. **`.gears/storage.json` and storages on the server.**
+   - **`StorageDefinitions`** (Core) reads and writes `.gears/storage.json`. Each storage has:
+     - its name and kind (`Path`, `s3`, or an integration's storage kind);
+     - managed or connected, and read-only;
+     - its upload limit;
+     - its credential's name;
+     - `scan` and `rules`, kept as written. S4 uses the scan settings and S6 the rules.
+   - **Each environment's location:** one Vault secret per storage, `Storage.<name>`. It holds the
+     kind's settings as JSON with `"$storage"`, as a credential holds its fields with `"$shape"`.
+     For example, Path's root folder, or S3's bucket and prefix.
+   - **`ProjectStorages`** (server):
+     - lists the storages, with each environment's location set or not;
+     - saves a definition, and an environment's location, checked against the kind's settings;
+     - **Test** opens the provider and lists its top level on the server (a Path storage must
+       be reachable from the server);
+     - **Create**, for a managed storage, makes the folder or bucket.
+   - **The endpoints:** `…/storages`, plus `…/environments/{env}/storages/{name}`, `/location`,
+     `/test` and `/create`.
+   - **Promotion:** `storage.json` promotes with the rest of `.gears/`. A location is a Vault
+     secret: its name and description promote, and its value is set in each environment.
+   - **Tests:** Core unit tests for the file and validation; server tests for the endpoints on
+     Path, including a refused location and a read-only storage.
+
+   *Built 2026-11-23, awaiting review* (Gears, uncommitted):
+   - **The SDK:**
+     - `IStorageCapability.CanCreate` and `CreateLocationAsync`, as default members, so
+       existing kinds still compile. Path makes its folder (full paths only), and S3 makes its
+       bucket.
+     - `StorageKindInfo.Creatable`.
+     - `IntegrationRegistry.TestStorageAsync`, which lists the top 100 entries and reports a
+       failure as a message, and `CreateLocationAsync`.
+     - The Worker's `test-storage` and `create-storage` commands. The template's `GearsWorker.cs`
+       now passes any command `IntegrationCommands.Handles` to it, so later commands need no
+       template change.
+   - **`StorageDefinitions`** (`Files/`):
+     - `StorageDefinition` and `StorageFile`;
+     - `Problems`: the name is 1–50 letters, digits, dashes and underscores, starting with a
+       letter; the kind must be known; a kind that signs in needs a credential; a managed storage
+       can't be read-only; the upload limit is at least 1 MB;
+     - `Describe`, for commit messages;
+     - the location's Vault value (`Storage.{name}`, `"$storage"`), and `CheckLocation`, which
+       checks the kind's fields (unknown, required, type and choice) and fills in the defaults.
+   - **`ProjectStorages`** and `StorageEndpoints`, as listed above. A save commits to Development
+     without a build, and Development stays applied.
+   - *Changed while building:* a storage's **name and kind can't change** once it's added,
+     because its files will be recorded under its name. Removing a storage leaves its
+     locations in the Vaults.
+   - **Tests:**
+     - `StorageDefinitionsTests` (Core, 6 tests) covers the checks, the file, commit lines,
+       locations, and Path's Test and Create through the registry and the Worker's commands.
+     - Server `StorageTests` covers the endpoints on Path in a temp folder: add, refusals and
+       roles, the location, then Test, Create and Test again; connected and read-only; Testing
+       without it; and remove.
+     - Core passes (360), apart from the known `WorkspacePackagesTests` failure while
+       `GEARS_PACKAGE_FEED` is set. Server `CredentialTests` and `VaultTests` pass.
+   - **Not covered:** S3's Create runs only in S3 step 4, the exit test on RustFS. A project's
+     own kind through the Worker is covered by the commands' unit test, not end to end.
+2. **The Studio's Storage pages.**
+   - **A Storage section:**
+     - "App files" (today's Database Storage page) is the first drive;
+     - then each storage, with its kind, managed or connected, read-only, and whether this
+       environment's location is set.
+   - **Add a storage:**
+     - pick a kind from Gears' own and the integrations' storage kinds;
+     - the kind's location form (the bucket through the Option picker, which also gives that
+       picker its first real use);
+     - a credential of the kind's shapes;
+     - managed or connected, read-only, and the upload limit;
+     - Test, and Create for a managed storage.
+   - **A storage's page** shows its definition, and each environment's location with Test.
+     Files come in S7's explorer: until then it says so.
+   - **Checks:** the type check, and a Playwright check on my own server (a Path storage added
+     and tested, an S3 one shown with its bucket picker).
+
+   *Built 2026-11-23, awaiting review* (Gears, uncommitted):
+   - **The page:** File Storage › **Storages** (`StoragesPanel.vue`), first in its group, for
+     the environment in the top bar.
+     - "App files" comes first, linking to Files and Usage.
+     - Then each storage: managed or connected, read-only, its credential and upload limit, its
+       kind (with its integration, or a warning when the environment doesn't know it), and
+       whether its location is set here, with a warning that counts the ones that aren't.
+     - Test is on the row once the location is set.
+   - **`StorageModal.vue`:** the definition, in Development only (other environments say they
+     get storages by promotion).
+     - Pick the kind, then the name; neither can change once saved.
+     - Managed or connected, and read-only only when connected.
+     - The upload limit.
+     - A credential of the kind's shape from the vault, with **New**, which opens the
+       credential form.
+     - Adding a storage opens its location next.
+   - **`StorageLocationModal.vue`:** the kind's settings for this environment.
+     - Switches, choices and numbers.
+     - The **Option picker** for a bucket, reading with the storage's credential. It now takes
+       an environment; Development stays the default for node settings.
+     - Save, **Save and test**, and **Save and create** (only for a managed storage of a kind
+       that can make its locations).
+   - *Changed:* there's no separate page for each storage. The list is per environment, as the
+     Vault is, and the location form is opened from the row.
+3. **The app uses storages.**
+   - **The app's API project** references Ternary.Gears.Core and the shipped integrations, as the
+     Worker does. It also references the project's node projects that have integrations: the
+     part deferred from S2 step 3a.
+   - **A generated `GearsStorage.cs`** in the app:
+     - a `FileCatalog` on the Project Database, with the Database ("App files") and each storage
+       in `storage.json`;
+     - each storage opened from its location and credential in the app's vault, through
+       `IntegrationRegistry`;
+     - read-only storages refuse writes (`FileRules.ReadOnly`).
+   - **A File property's storage:** a `storage` setting on the Form tab (`model-forms.json`, beside
+     Accept and the largest size). Without one, it's App files. The largest size can then be the
+     storage's upload limit, not 100 MB.
+   - **Streamed routes in Ternary.Data.Api** for File properties:
+     - upload sessions (start, send a part, what's received, finish, cancel);
+     - downloads with ranges;
+     - info.
+     
+     Today's whole-file `files` routes stay, for older clients. *Ternary.Data.Api has the user's
+     work in progress, so I'll check its state before changing it.*
+   - **The Studio's App files** stream too: `ProjectFiles` stops taking `byte[]`.
+   - **Tests:**
+     - the generated file's unit tests;
+     - a Ternary.Data.Api test of the session routes;
+     - a server test that a File property set to a Path storage writes there.
+4. **The exit test.** A project with an S3 storage on RustFS:
+   - its location and credential set in Development through the API, then Test and Create;
+   - a File property set to that storage, uploaded in parts through the app's routes;
+   - the file read back with a range, found in the bucket, and recorded in the catalog;
+   - a read-only connected storage refusing a write.
+
+Decided for S3 (the user, 2026-11-23):
+1. **Each environment's location is one Vault secret per storage** (`Storage.<name>`, JSON with
+   `"$storage"`), not blocks in `storage.json`. So no path or bucket name is committed, and
+   Testing can differ without a commit.
+2. **The app references Ternary.Gears.Core,** as the Worker and node projects do. A slim package
+   wouldn't help any app that references a node project, since those need Core anyway.
+3. **A File property's storage is chosen on its Form tab** (`model-forms.json`), beside its other
+   file settings. Without one, it's App files.
+
 ### S2: the integration SDK and S3, in steps (drafted 2026-11-23)
 
 What's there to build on:

@@ -4,17 +4,21 @@ namespace Ternary.Gears.Integrations;
 
 /// <summary>
 /// The Worker's integration commands, for what only it can run (a project's own integration):
-/// <c>gears-work test-credential &lt;shape&gt; &lt;name&gt;</c> and
-/// <c>gears-work options &lt;source&gt; [--settings json] [--filter text] [--cursor c]</c>. Each
-/// returns its result as JSON (an <c>error</c> when it fails), as the other commands do.
+/// <list type="bullet">
+/// <item><c>gears-work test-credential &lt;shape&gt; &lt;name&gt;</c>;</item>
+/// <item><c>gears-work options &lt;source&gt; [--settings json] [--filter text] [--cursor c]</c>;</item>
+/// <item><c>gears-work test-storage &lt;kind&gt; --settings json [--credential name]</c>;</item>
+/// <item><c>gears-work create-storage &lt;kind&gt; --settings json [--credential name]</c>.</item>
+/// </list>
+/// Each returns its result as JSON (an <c>error</c> when it fails), as the other commands do.
 /// </summary>
 public static class IntegrationCommands
 {
     /// <summary>The command names.</summary>
-    public const string TestCredential = "test-credential", Options = "options";
+    public const string TestCredential = "test-credential", Options = "options", TestStorage = "test-storage", CreateStorage = "create-storage";
 
     /// <summary>Whether a command is one of these.</summary>
-    public static bool Handles(string? command) => command is TestCredential or Options;
+    public static bool Handles(string? command) => command is TestCredential or Options or TestStorage or CreateStorage;
 
     /// <summary>Runs one of the commands, with the Worker's services (its vault among them).</summary>
     /// <param name="command">The command.</param>
@@ -36,13 +40,23 @@ public static class IntegrationCommands
                 case Options:
                     if (args.Length < 3)
                         return Error("Name the options source: gears-work options <source>.");
-                    var settings = Option(args, "--settings") is { } json ? JsonNode.Parse(json) as JsonObject ?? [] : [];
+                    var settings = Settings(args);
                     var page = await registry.OptionsAsync(args[2], new OptionsRequest(settings, Option(args, "--filter"), Option(args, "--cursor")), services, token);
                     return new JsonObject
                     {
                         ["items"] = new JsonArray([.. page.Items.Select(i => (JsonNode)new JsonObject { ["value"] = i.Value, ["label"] = i.Label, ["description"] = i.Description })]),
                         ["cursor"] = page.Cursor
                     };
+                case TestStorage:
+                    if (args.Length < 3)
+                        return Error("Name the storage kind: gears-work test-storage <kind> --settings <json>.");
+                    var tested = await registry.TestStorageAsync(args[2], Settings(args), Option(args, "--credential"), services, token);
+                    return new JsonObject { ["succeeded"] = tested.Succeeded, ["message"] = tested.Message };
+                case CreateStorage:
+                    if (args.Length < 3)
+                        return Error("Name the storage kind: gears-work create-storage <kind> --settings <json>.");
+                    var made = await registry.CreateLocationAsync(args[2], Settings(args), Option(args, "--credential"), services, token);
+                    return new JsonObject { ["created"] = made };
                 default:
                     return Error($"There's no integration command {command}.");
             }
@@ -51,10 +65,16 @@ public static class IntegrationCommands
         {
             return Error(e.Message);
         }
+        catch (Ternary.Data.StorageNotSupportedException e)
+        {
+            return Error(e.Message);
+        }
     }
 
     /// <summary>A result that failed.</summary>
     public static JsonObject Error(string message) => new() { ["error"] = message };
+
+    private static JsonObject Settings(string[] args) => Option(args, "--settings") is { } json ? JsonNode.Parse(json) as JsonObject ?? [] : [];
 
     private static string? Option(string[] args, string name)
     {

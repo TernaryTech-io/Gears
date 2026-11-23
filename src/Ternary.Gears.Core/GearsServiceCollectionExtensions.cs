@@ -93,6 +93,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Automation.AutomationTriggers>();
         services.TryAddSingleton<Automation.NodeHost>();
         services.TryAddSingleton<Integrations.ProjectIntegrations>();
+        services.TryAddSingleton<Files.ProjectStorages>();
         // The HTTP request node's calls, from workflows and Execute step (its timeout is the node's own).
         services.AddHttpClient(Pipelines.Standard.HttpRequestNode.ClientName, client => client.Timeout = Timeout.InfiniteTimeSpan);
         services.TryAddSingleton<Automation.WorkflowService>();

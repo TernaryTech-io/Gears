@@ -105,17 +105,73 @@ public sealed class IntegrationRegistry
     /// <exception cref="GearsException">The kind isn't known, a required setting is missing, or the credential can't be read.</exception>
     public IStorageProvider CreateStorage(string kind, JsonObject settings, string? credential, IServiceProvider services)
     {
+        var (capability, location, credentials) = Open(kind, settings, credential, services);
+        return capability.Create(location, credentials, services);
+    }
+
+    /// <summary>
+    /// Tries a storage: opens it from its location and credential and lists the top of it, so a
+    /// wrong folder, bucket or key says so before anything uses it.
+    /// </summary>
+    /// <param name="kind">The storage kind.</param>
+    /// <param name="settings">The location, by its JSON names.</param>
+    /// <param name="credential">The credential's Vault name, for kinds that sign in.</param>
+    /// <param name="services">Services with <see cref="IIntegrationCredentials"/> (for kinds that sign in).</param>
+    /// <param name="token">A token to cancel it.</param>
+    public async Task<CredentialTestResult> TestStorageAsync(string kind, JsonObject settings, string? credential, IServiceProvider services,
+        CancellationToken token = default)
+    {
+        try
+        {
+            var storage = CreateStorage(kind, settings, credential, services);
+            try
+            {
+                var page = await storage.ListAsync(null, null, 100, token);
+                var count = page.Entries.Count;
+                return CredentialTestResult.Success(count == 0 ? "It's reachable, and empty."
+                    : $"It's reachable: {(page.Cursor is null ? "" : "at least ")}{count} item{(count == 1 ? "" : "s")} at the top.");
+            }
+            finally
+            {
+                (storage as IDisposable)?.Dispose();
+            }
+        }
+        catch (GearsException e)
+        {
+            return CredentialTestResult.Failure(e.Message);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return CredentialTestResult.Failure($"It couldn't be reached: {e.Message}");
+        }
+    }
+
+    /// <summary>Makes a storage's location (its folder, its bucket) when it isn't there: for a storage the app manages.</summary>
+    /// <returns>Whether it was made: false when it was there already.</returns>
+    /// <exception cref="GearsException">The kind isn't known or can't make its locations, or the settings or credential can't be read.</exception>
+    public async Task<bool> CreateLocationAsync(string kind, JsonObject settings, string? credential, IServiceProvider services, CancellationToken token = default)
+    {
+        var (capability, location, credentials) = Open(kind, settings, credential, services);
+        if (!capability.CanCreate)
+            throw new GearsException(GearsError.Validation, $"{capability.Name} storages are made outside Gears.");
+        return await capability.CreateLocationAsync(location, credentials, services, token);
+    }
+
+    private (IStorageCapability Capability, object Location, object? Credentials) Open(string kind, JsonObject settings, string? credential, IServiceProvider services)
+    {
         var descriptor = StorageKind(kind) ?? throw new GearsException(GearsError.NotFound, $"Gears has no storage kind {kind}: is its integration added to the project?");
         var capability = descriptor.Capability;
         var location = ReadSettings(capability.SettingsType, settings, $"The {descriptor.Name} storage");
         object? credentials = null;
         if (capability.CredentialsType is { } shape)
         {
+            if (string.IsNullOrWhiteSpace(credential))
+                throw new GearsException(GearsError.Validation, $"{descriptor.Name} storages sign in: name a credential.");
             var reader = services.GetService<IIntegrationCredentials>()
                 ?? throw new InvalidOperationException("Reading credentials needs IIntegrationCredentials in the services.");
-            credentials = reader.Get(credential ?? "", shape);
+            credentials = reader.Get(credential, shape);
         }
-        return capability.Create(location, credentials, services);
+        return (capability, location, credentials);
     }
 
     /// <summary>Whether the credential shape has a test (<see cref="ICredentialTest{TCredentials}"/>).</summary>
