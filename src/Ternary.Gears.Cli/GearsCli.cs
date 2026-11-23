@@ -341,7 +341,11 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
     /// <c>nodes/{name}</c> (Project-Build-Plan step 4a). It's sent with the clone's other commits
     /// (<c>gears push</c>); the server then references it from the Worker.
     /// </summary>
-    public async Task<int> NodesNewAsync(string directory, string name, CancellationToken cancel = default)
+    /// <param name="directory">A folder in the clone.</param>
+    /// <param name="name">The node project's name.</param>
+    /// <param name="integration">Make it an integration: its descriptor, a credentials shape, its functions and a node.</param>
+    /// <param name="cancel">A token to cancel the command.</param>
+    public async Task<int> NodesNewAsync(string directory, string name, bool integration = false, CancellationToken cancel = default)
     {
         var repo = await LocalRepository.FindAsync(directory, cancel)
             ?? throw new CliException("Run this inside a clone (gears clone): a node project lives in the project's nodes/ folder.");
@@ -352,7 +356,7 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
         if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
             throw new CliException($"nodes/{name} exists and isn't empty.");
         using var client = Client(server);
-        var template = await client.NodeTemplateAsync(project, name, cancel);
+        var template = await client.NodeTemplateAsync(project, name, integration, cancel);
         foreach (var file in template.Files)
         {
             var path = Path.GetFullPath(Path.Combine(folder, file.Path));
@@ -362,7 +366,9 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await File.WriteAllTextAsync(path, file.Content, cancel);
         }
-        console.MarkupLine($"[green]Created[/] the node project nodes/{Markup.Escape(name)}.");
+        console.MarkupLine($"[green]Created[/] the {(integration ? "integration" : "node project")} nodes/{Markup.Escape(name)}.");
+        if (integration)
+            console.MarkupLine("Its [bold]Integration/[/] folder has the integration's parts: the credentials shape and sign-in ([bold]Authentication/[/]), the service's calls ([bold]Functions/[/]) and a node ([bold]Nodes/[/]).");
         console.MarkupLine("Write node types in its [bold]Nodes/[/], commit, then run [bold]gears push[/]: the server builds the Worker with it, and [bold]gears pull[/] brings back its reference.");
         return 0;
     }

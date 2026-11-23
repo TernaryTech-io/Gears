@@ -52,6 +52,7 @@ public sealed class IntegrationRegistry
     private readonly Dictionary<string, CredentialShapeDescriptor> _shapes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, StorageKindDescriptor> _storages = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IIntegrationOptions> _options = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Func<object, IServiceProvider, CancellationToken, Task<CredentialTestResult>>> _tests = new(StringComparer.OrdinalIgnoreCase);
 
     private IntegrationRegistry()
     {
@@ -117,6 +118,24 @@ public sealed class IntegrationRegistry
         return capability.Create(location, credentials, services);
     }
 
+    /// <summary>Whether the credential shape has a test (<see cref="ICredentialTest{TCredentials}"/>).</summary>
+    public bool HasTest(string shape) => _tests.ContainsKey(shape);
+
+    /// <summary>Tests a credential from the Vault with its shape's test.</summary>
+    /// <param name="shape">The credential's shape.</param>
+    /// <param name="credential">The credential's Vault name.</param>
+    /// <param name="services">Services with <see cref="IIntegrationCredentials"/>.</param>
+    /// <param name="token">A token to cancel the test.</param>
+    /// <exception cref="GearsException">The shape has no test, or the credential can't be read.</exception>
+    public Task<CredentialTestResult> TestAsync(string shape, string credential, IServiceProvider services, CancellationToken token = default)
+    {
+        var descriptor = Shape(shape) ?? throw new GearsException(GearsError.NotFound, $"Gears has no credential shape {shape}.");
+        var test = _tests.GetValueOrDefault(shape) ?? throw new GearsException(GearsError.NotFound, $"{descriptor.Name} credentials have no test.");
+        var reader = services.GetService<IIntegrationCredentials>()
+            ?? throw new InvalidOperationException("Testing a credential needs IIntegrationCredentials in the services.");
+        return test(reader.Get(credential, descriptor.Type), services, token);
+    }
+
     /// <summary>One page of an options source's values.</summary>
     /// <exception cref="GearsException">There's no source with the key.</exception>
     public Task<OptionsPage> OptionsAsync(string source, OptionsRequest request, IServiceProvider services, CancellationToken token = default)
@@ -171,6 +190,9 @@ public sealed class IntegrationRegistry
                 AddStorage(capability, integration?.Key);
                 storages.Add(capability.Kind);
             }
+            if (type.GetConstructor(Type.EmptyTypes) is not null)
+                foreach (var tested in type.GetInterfaces().Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICredentialTest<>)))
+                    AddTest(type, tested);
             if (typeof(IIntegrationOptions).IsAssignableFrom(type) && type.GetConstructor(Type.EmptyTypes) is not null)
             {
                 var source = (IIntegrationOptions)Activator.CreateInstance(type)!;
@@ -204,6 +226,16 @@ public sealed class IntegrationRegistry
             })
             .ToList();
         _shapes[shape.Key] = new CredentialShapeDescriptor(shape.Key, shape.Name, shape.Kind, shape.Description, type, fields, integration);
+    }
+
+    private void AddTest(Type type, Type tested)
+    {
+        var shape = tested.GetGenericArguments()[0];
+        if (shape.GetCustomAttribute<CredentialShapeAttribute>() is not { } attribute)
+            return;
+        var instance = Activator.CreateInstance(type)!;
+        var method = tested.GetMethod(nameof(ICredentialTest<object>.TestAsync))!;
+        _tests[attribute.Key] = (credentials, services, token) => (Task<CredentialTestResult>)method.Invoke(instance, [credentials, services, token])!;
     }
 
     private void AddStorage(IStorageCapability capability, string? integration)

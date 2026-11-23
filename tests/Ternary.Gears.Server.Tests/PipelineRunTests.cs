@@ -50,7 +50,7 @@ public class PipelineRunTests
         Assert.Equal(0, await cli.CloneAsync("greeter-mill", root, null, cancel));
         const string ns = "GreeterMill";
         var nodeProject = Path.Combine(root, "nodes", $"{ns}.Nodes");
-        Assert.True(await cli.NodesNewAsync(root, $"{ns}.Nodes", cancel) == 0, output.ToString());
+        Assert.True(await cli.NodesNewAsync(root, $"{ns}.Nodes", cancel: cancel) == 0, output.ToString());
         var nodes = Path.Combine(nodeProject, "Nodes");
         File.Delete(Path.Combine(nodes, "GreetingNode.cs"));
         File.WriteAllText(Path.Combine(nodes, "Greetings.cs"), $$"""
@@ -124,7 +124,9 @@ public class PipelineRunTests
         var all = catalog.GetProperty("nodeTypes").EnumerateArray().ToList();
         // The standard nodes (the runtime's own) are in every Worker's catalog; the project's are the rest.
         Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Core");
-        var types = all.Where(t => t.GetProperty("assembly").GetString() != "Ternary.Gears.Core").ToList();
+        // So are the shipped integrations' (S3's), with their integration.
+        Assert.Contains(all, t => t.GetProperty("key").GetString() == "S3CreateBucket" && t.GetProperty("integration").GetString() == "s3");
+        var types = all.Where(t => t.GetProperty("assembly").GetString() is not ("Ternary.Gears.Core" or "Ternary.Gears.Integrations.S3")).ToList();
         Assert.Equal(["Greet", "SplitNames"], types.Select(t => t.GetProperty("key").GetString()));
         Assert.Equal("greeting", types[0].GetProperty("settings")[0].GetProperty("name").GetString());
         Assert.Equal(["Success", "Failure", "Name"], types[1].GetProperty("outputs").EnumerateArray().Select(o => o.GetString()));

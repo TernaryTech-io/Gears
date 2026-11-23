@@ -16,14 +16,15 @@ namespace Ternary.Gears.Hosting;
 /// <c>Package</c>: the node package it's from, in the palette.
 /// <c>WorkerOnly</c>: it runs only in the Worker (the Code node): not in workflows, nor with Execute step.
 /// </remarks>
+/// <c>Integration</c>: the key of the integration it's part of; null for none.
 public sealed record NodeTypeInfo(string Key, string Name, string? Category, string? Description, string Gather, bool ChangesShape,
     IReadOnlyList<string> Outputs, IReadOnlyList<NodeSettingField> Settings, string? Assembly, string? OutputsFrom = null,
-    string? Kind = null, bool Standard = false, string? Package = null, bool WorkerOnly = false)
+    string? Kind = null, bool Standard = false, string? Package = null, bool WorkerOnly = false, string? Integration = null)
 {
     /// <summary>What the catalog says of a node type found in code.</summary>
     public static NodeTypeInfo From(NodeTypeDescriptor t, bool standard = false)
         => new(t.Key, t.Name, t.Category, t.Description, t.Gather.ToString(), t.ChangesShape, t.Outputs, t.Settings,
-            t.Type.Assembly.GetName().Name, t.OutputsFrom, t.Kind.ToString(), standard, WorkerOnly: t.WorkerOnly);
+            t.Type.Assembly.GetName().Name, t.OutputsFrom, t.Kind.ToString(), standard, WorkerOnly: t.WorkerOnly, Integration: t.Integration);
 }
 
 /// <summary>A node package in the palette: its node types' keys, and whether a Worker has been built with it to list them.</summary>
@@ -43,9 +44,13 @@ public sealed record PipelineCheck(string Name, IReadOnlyList<PipelineIssue> Iss
 public sealed record UnreadablePipeline(string File, string Error);
 
 /// <summary>What a project's Worker was built with at a commit.</summary>
+/// <remarks><c>Integrations</c>: the integrations among its node packages and projects (empty from a Worker built before them).</remarks>
 public sealed record NodeCatalog(string Commit, DateTime Described, IReadOnlyList<NodeTypeInfo> NodeTypes,
     IReadOnlyList<PipelineCheck> Pipelines, IReadOnlyList<UnreadablePipeline> Unreadable)
 {
+    /// <summary>The integrations the Worker was built with.</summary>
+    public IReadOnlyList<Integrations.IntegrationInfo> Integrations { get; init; } = [];
+
     /// <summary>Whether a pipeline can't run: it has an error, or a file isn't a pipeline.</summary>
     public bool HasErrors => Unreadable.Count > 0 || Pipelines.Any(p => p.Issues.Any(i => i.Severity == IssueSeverity.Error));
 
@@ -68,8 +73,11 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
     /// Gears' own node types (Data Source, Conversion, Map, Rule, Validate…), from Ternary.Gears.Core:
     /// the server knows them without a Worker, so the palette has them before anything's built.
     /// </summary>
-    public static IReadOnlyList<NodeTypeInfo> Standard { get; } =
-        [.. NodeTypeRegistry.FromAssemblies(typeof(PipelineRuntime).Assembly).Types.OrderBy(t => t.Key).Select(t => NodeTypeInfo.From(t, true))];
+    /// <remarks>The shipped integrations' node types are standard too (<see cref="Integrations.ShippedIntegrations"/>).</remarks>
+    public static IReadOnlyList<NodeTypeInfo> Standard => StandardTypes.Value;
+
+    private static readonly Lazy<IReadOnlyList<NodeTypeInfo>> StandardTypes = new(() =>
+        [.. NodeTypeRegistry.FromAssemblies([.. Integrations.ShippedIntegrations.WithEngine]).Types.OrderBy(t => t.Key).Select(t => NodeTypeInfo.From(t, true))]);
 
     /// <summary>
     /// The node types a pipeline can use: the standard ones, then the Worker's own from its catalog
@@ -285,9 +293,16 @@ public sealed class NodeCatalogs(ProjectWorkspace workspace, BuildQueue queue, L
 
     private static NodeCatalog Parse(string commit, DateTime described, string json)
     {
-        var document = JsonSerializer.Deserialize<Described>(json, Json) ?? new Described([], [], []);
-        return new NodeCatalog(commit, described, document.NodeTypes ?? [], document.Pipelines ?? [], document.Unreadable ?? []);
+        var document = JsonSerializer.Deserialize<Described>(json, Json) ?? new Described([], [], [], []);
+        return new NodeCatalog(commit, described, document.NodeTypes ?? [], document.Pipelines ?? [], document.Unreadable ?? [])
+        {
+            Integrations = document.Integrations ?? []
+        };
     }
 
-    private sealed record Described(List<NodeTypeInfo>? NodeTypes, List<PipelineCheck>? Pipelines, List<UnreadablePipeline>? Unreadable);
+    /// <summary>Reads what a Worker described (<c>gears-work describe</c>'s JSON), for tests and tools.</summary>
+    public static NodeCatalog Read(string commit, string json) => Parse(commit, DateTime.UtcNow, json);
+
+    private sealed record Described(List<NodeTypeInfo>? NodeTypes, List<PipelineCheck>? Pipelines, List<UnreadablePipeline>? Unreadable,
+        List<Integrations.IntegrationInfo>? Integrations);
 }

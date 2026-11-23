@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using ModelLibrary = GearsApp.Models.ModelLibrary;
 using Ternary.Data;
 using Ternary.Data.GearsProvider;
+using Ternary.Gears.Integrations;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Pipelines.Standard;
@@ -21,6 +22,8 @@ namespace GearsApp.Worker;
 /// <item><c>gears-work add &lt;pipeline&gt; [--node id] [--values json] [--source Type:Id]</c>: adds an item to the pipeline's queue.</item>
 /// <item><c>gears-work status &lt;run&gt;</c>: a run's status and its counts by node and field.</item>
 /// <item><c>gears-work drain</c>: runs every worker until there's nothing to do.</item>
+/// <item><c>gears-work test-credential &lt;shape&gt; &lt;name&gt;</c>: tests a Vault credential with its integration's test.</item>
+/// <item><c>gears-work options &lt;source&gt; [--settings json] [--filter text] [--cursor c]</c>: a page of an integration's options, for a picker.</item>
 /// </list>
 /// </summary>
 /// <remarks>
@@ -56,6 +59,8 @@ public static class GearsWorker
         // The Database Data Sources, on their own connections (GearsWorkDatabases.cs, written by Gears).
         GearsWorkDatabases.Register(builder.Services, builder.Configuration);
         builder.Services.AddGearsWork(builder.Configuration);
+        // The environment's vault: secrets and credentials for node types (GearsVault.cs).
+        builder.Services.AddGearsVault(builder.Configuration);
         // What the built-in node types read: the definitions beside the build, and the models by name.
         var definitions = GearsDefinitions.LoadBesideApp();
         builder.Services.AddSingleton(definitions);
@@ -102,8 +107,13 @@ public static class GearsWorker
                 return Write(await StatusAsync(runtime.Store, args));
             case "drain":
                 return Write(await DrainAsync(runtime, workers));
+            // A project's own integrations, for the Studio: a credential's Test, a picker's options.
+            case IntegrationCommands.TestCredential:
+            case IntegrationCommands.Options:
+                var result = await IntegrationCommands.RunAsync(command, args, IntegrationRegistry.FromAssemblies([.. NodeAssemblies()]), host.Services);
+                return Write(result, result.ContainsKey("error") ? 1 : 0);
             default:
-                return Write(new JsonObject { ["error"] = $"There's no gears-work command {command}: use describe, start, add, status or drain." }, 2);
+                return Write(new JsonObject { ["error"] = $"There's no gears-work command {command}: use describe, start, add, status, drain, test-credential or options." }, 2);
         }
     }
 
@@ -189,8 +199,11 @@ public static class GearsWorker
                 ["settings"] = JsonSerializer.SerializeToNode(t.Settings, Json),
                 ["assembly"] = t.Type.Assembly.GetName().Name,
                 ["outputsFrom"] = t.OutputsFrom,
-                ["kind"] = t.Kind.ToString()
+                ["kind"] = t.Kind.ToString(),
+                ["integration"] = t.Integration
             })]),
+            // The integrations among the node projects and packages: their credentials, storages and options.
+            ["integrations"] = JsonSerializer.SerializeToNode(IntegrationCatalog.Describe(IntegrationRegistry.FromAssemblies([.. NodeAssemblies()])), Json),
             ["pipelines"] = new JsonArray([.. pipelines.Select(p => (JsonNode)new JsonObject
             {
                 ["name"] = p.Name,

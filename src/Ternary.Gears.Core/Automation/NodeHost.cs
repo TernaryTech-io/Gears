@@ -49,7 +49,8 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
     /// <summary>Gears' own node types: the ones the server runs.</summary>
     public static NodeTypeRegistry Standard => StandardTypes.Value;
 
-    private static readonly Lazy<NodeTypeRegistry> StandardTypes = new(() => NodeTypeRegistry.FromAssemblies(typeof(PipelineRuntime).Assembly));
+    // The engine's node types and the shipped integrations' (registered when the server starts).
+    private static readonly Lazy<NodeTypeRegistry> StandardTypes = new(() => NodeTypeRegistry.FromAssemblies([.. Integrations.ShippedIntegrations.WithEngine]));
 
     /// <summary>The services for Development (Execute step and runs from the Studio).</summary>
     public Task<NodeScope> CreateAsync(GearsProject project, bool dryRun, ILogger log, CancellationToken token = default)

@@ -83,6 +83,15 @@ namespace Ternary.Gears.Core.Tests.Sample
         }
     }
 
+    /// <summary>The sample's credential test: it signs in when the secret is "right".</summary>
+    public sealed class SampleCredentialTest : ICredentialTest<SampleCredentials>
+    {
+        public Task<CredentialTestResult> TestAsync(SampleCredentials credentials, IServiceProvider services, CancellationToken token)
+            => Task.FromResult(credentials.Secret == "right"
+                ? CredentialTestResult.Success($"Signed in as {credentials.Account}.")
+                : CredentialTestResult.Failure("The secret was refused."));
+    }
+
     public sealed class SampleListSettings
     {
         [Required, Picks(SettingPicks.Credential, Kinds = "sample")]
@@ -361,6 +370,95 @@ namespace Ternary.Gears.Core.Tests
             Assert.Equal("box", GearsIntegrationAttribute.KeyOf(" Box! "));
             Assert.Equal("google-drive", new GearsIntegrationAttribute("Google Drive").Key);
             Assert.Equal("gdrive", new GearsIntegrationAttribute("Google Drive") { Key = "gdrive" }.Key);
+        }
+
+        [Fact]
+        public async Task CredentialTests_AreFound_AndRunWithAVaultCredential()
+        {
+            var secrets = new MemorySecrets()
+                .SetCredential("good", new SampleCredentials { Account = "acme", Secret = "right" })
+                .SetCredential("bad", new SampleCredentials { Account = "acme", Secret = "wrong" })
+                .SetCredential("plain", new BasicCredentials { User = "u", Password = "p" });
+            using var services = IntegrationTestKit.Services(secrets);
+
+            Assert.True(Registry.HasTest("sample"));
+            Assert.False(Registry.HasTest("basic"));
+            Assert.Equal(new CredentialTestResult(true, "Signed in as acme."), await Registry.TestAsync("sample", "good", services, Token));
+            Assert.False((await Registry.TestAsync("sample", "bad", services, Token)).Succeeded);
+            await Assert.ThrowsAsync<GearsException>(() => Registry.TestAsync("basic", "plain", services, Token));
+            await Assert.ThrowsAsync<GearsException>(() => Registry.TestAsync("sample", "plain", services, Token));
+        }
+
+        [Fact]
+        public async Task TheWorkersCommands_TestCredentials_AndListOptions()
+        {
+            var http = new FakeHttpHandler().Answer(HttpStatusCode.OK, "[\"Invoices\",\"Archive\"]");
+            var secrets = new MemorySecrets().SetCredential("acme", new SampleCredentials { Account = "acme", Secret = "right" });
+            using var services = IntegrationTestKit.Services(secrets, s => s.AddSingleton(http));
+
+            var tested = await IntegrationCommands.RunAsync("test-credential", ["gears-work", "test-credential", "sample", "acme"], Registry, services, Token);
+            var options = await IntegrationCommands.RunAsync("options",
+                ["gears-work", "options", "sample-service.folders", "--settings", "{\"credential\":\"acme\"}", "--filter", "arch"], Registry, services, Token);
+            var missing = await IntegrationCommands.RunAsync("options", ["gears-work", "options", "nope"], Registry, services, Token);
+            var short_ = await IntegrationCommands.RunAsync("test-credential", ["gears-work", "test-credential"], Registry, services, Token);
+
+            Assert.True(tested["succeeded"]!.GetValue<bool>());
+            Assert.Equal("Signed in as acme.", tested["message"]!.GetValue<string>());
+            Assert.Equal(["Archive"], options["items"]!.AsArray().Select(i => i!["value"]!.GetValue<string>()));
+            Assert.Contains("no options source nope", missing["error"]!.GetValue<string>());
+            Assert.NotNull(short_["error"]);
+            Assert.True(IntegrationCommands.Handles("options"));
+            Assert.False(IntegrationCommands.Handles("drain"));
+        }
+
+        [Fact]
+        public void WhatAWorkerDescribes_TheCatalogReadsBack()
+        {
+            var json = new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
+            var types = NodeTypeRegistry.FromAssemblies(typeof(SampleCredentials).Assembly);
+            var described = new JsonObject
+            {
+                ["nodeTypes"] = new JsonArray([.. types.Types.Select(t => (JsonNode)new JsonObject
+                {
+                    ["key"] = t.Key, ["name"] = t.Name, ["gather"] = t.Gather.ToString(), ["changesShape"] = false,
+                    ["outputs"] = new JsonArray(), ["settings"] = JsonSerializer.SerializeToNode(t.Settings, json), ["integration"] = t.Integration
+                })]),
+                ["integrations"] = JsonSerializer.SerializeToNode(IntegrationCatalog.Describe(Registry), json)
+            };
+
+            var catalog = Ternary.Gears.Hosting.NodeCatalogs.Read("abc", described.ToJsonString());
+
+            Assert.Equal("sample-service", catalog.NodeTypes.Single(t => t.Key == "SampleListFolder").Integration);
+            var integration = Assert.Single(catalog.Integrations);
+            Assert.Equal("sample-service", integration.Key);
+            Assert.False(integration.Shipped);
+            var shape = Assert.Single(integration.Credentials);
+            Assert.True(shape.Testable);
+            Assert.True(shape.Fields.Single(f => f.Name == "secret").Secret);
+            Assert.Equal("Folder", Assert.Single(integration.Storages).Settings.Single(f => f.Name == "root").Label);
+            Assert.Equal(["sample-service.folders"], integration.Options);
+            Assert.Contains(IntegrationCatalog.BuiltInShapes, s => s.Key == "apiKey" && !s.Testable);
+            Assert.Contains(IntegrationCatalog.BuiltInStorages, s => s.Kind == "Path");
+        }
+
+        [Fact]
+        public void TheWorkersVault_DecryptsWithTheEnvironmentsKey()
+        {
+            var key = Ternary.Gears.Vault.VaultCipher.NewKey();
+            List<Ternary.Gears.Vault.StoredSecret> rows =
+            [
+                new("Stripe.ApiKey", Ternary.Gears.Vault.VaultCipher.Encrypt(key, "Stripe.ApiKey", "sk_live")),
+                new("Empty", null)
+            ];
+
+            var secrets = new Ternary.Gears.Vault.StoredSecrets(() => rows, Convert.ToBase64String(key));
+
+            Assert.Equal("sk_live", secrets.Reveal("stripe.apikey"));
+            Assert.Null(secrets.Reveal("Empty"));
+            Assert.Equal(GearsError.NotFound, Assert.Throws<GearsException>(() => secrets.Reveal("Nope")).Error);
+            Assert.Equal(GearsError.Conflict, Assert.Throws<GearsException>(() => new Ternary.Gears.Vault.StoredSecrets(() => rows, null).Reveal("Stripe.ApiKey")).Error);
+            var other = Convert.ToBase64String(Ternary.Gears.Vault.VaultCipher.NewKey());
+            Assert.Equal(GearsError.Conflict, Assert.Throws<GearsException>(() => new Ternary.Gears.Vault.StoredSecrets(() => rows, other).Reveal("Stripe.ApiKey")).Error);
         }
 
         private sealed class ListLogger : ILogger

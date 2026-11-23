@@ -34,6 +34,10 @@ public class WorkerProjectTests
             Assert.Contains("UseSqlLiteDataSource(typeof(IGearsWorkRecord)", work);
             Assert.Contains("DataSourceProvider.SqlLite", work);
             Assert.Contains("SqlLiteDataSource<GearsWorkDb, IGearsWorkRecord>", File.ReadAllText(Path.Combine(worker, WorkerProject.DataFile)));
+            // The Worker reads the environment's vault: its record and data source, beside it.
+            Assert.Contains("UseSqlLiteDataSource(typeof(IGearsVaultRecord)", File.ReadAllText(Path.Combine(worker, "GearsVault.cs")));
+            Assert.Contains("SqlLiteDataSource<GearsVaultDb, IGearsVaultRecord>", File.ReadAllText(Path.Combine(worker, WorkerProject.VaultDataFile)));
+            Assert.Contains("Ternary.Gears.Integrations.S3", File.ReadAllText(Path.Combine(worker, "Demo.Worker.csproj")));
             Assert.Contains("src/Demo.Worker/Demo.Worker.csproj", File.ReadAllText(Path.Combine(root, "Demo.slnx")));
 
             // Adding again changes nothing; a refresh brings back a Gears-owned file, and leaves Program.cs.
@@ -158,7 +162,13 @@ public class WorkerProjectTests
             var all = described.GetProperty("nodeTypes").EnumerateArray().ToList();
         // The standard nodes (the runtime's own) are in every Worker's catalog; the project's are the rest.
         Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Core");
-        var types = all.Where(t => t.GetProperty("assembly").GetString() != "Ternary.Gears.Core").ToList();
+        // So are the shipped integrations' (S3), tagged with their integration, and described with it.
+        var s3 = Assert.Single(all, t => t.GetProperty("key").GetString() == "S3CreateBucket");
+        Assert.Equal("s3", s3.GetProperty("integration").GetString());
+        var integration = Assert.Single(described.GetProperty("integrations").EnumerateArray());
+        Assert.Equal("s3", integration.GetProperty("key").GetString());
+        Assert.Equal("s3", integration.GetProperty("credentials")[0].GetProperty("key").GetString());
+        var types = all.Where(t => t.GetProperty("assembly").GetString() is not ("Ternary.Gears.Core" or "Ternary.Gears.Integrations.S3")).ToList();
             Assert.Equal(["Greet", "SplitNames"], types.Select(t => t.GetProperty("key").GetString()));
             var greet = types[0];
             Assert.Equal(("Greet", "Transform & Map", "Demo.Worker"), (greet.GetProperty("name").GetString(), greet.GetProperty("category").GetString(), greet.GetProperty("assembly").GetString()));

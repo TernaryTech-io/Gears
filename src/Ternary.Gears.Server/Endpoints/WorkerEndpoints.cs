@@ -199,13 +199,13 @@ internal static partial class WorkerEndpoints
             return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
         });
 
-        // A new node project's files (the gears-node template), for gears nodes new.
-        nodes.MapGet("/template", (string id, string? name, ProjectService projects, ProjectWorkspace workspace, HttpContext context) =>
+        // A new node project's files (the gears-node template), for gears nodes new; ?integration=true for an integration.
+        nodes.MapGet("/template", (string id, string? name, bool? integration, ProjectService projects, ProjectWorkspace workspace, HttpContext context) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
             if (string.IsNullOrWhiteSpace(name) || !NodeProjectName().IsMatch(name))
                 throw new GearsException(GearsError.Validation, "Name the node project like a C# namespace: Acme.Nodes, say.");
-            return Results.Ok(new { name, files = workspace.NodeProjectFiles(access.Project, name).Select(f => new { path = f.Path, content = f.Text }) });
+            return Results.Ok(new { name, files = workspace.NodeProjectFiles(access.Project, name, integration ?? false).Select(f => new { path = f.Path, content = f.Text }) });
         });
 
         // Runs: started through the environment's running Worker; read and cancelled in its database (decision 34).

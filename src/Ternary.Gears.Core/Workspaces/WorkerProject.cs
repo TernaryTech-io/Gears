@@ -17,7 +17,7 @@ public static partial class WorkerProject
     public const string TemplateFolder = "src/GearsApp.Worker/";
 
     /// <summary>Its files Gears keeps current, as template paths.</summary>
-    public static readonly IReadOnlyList<string> OwnedFiles = ["src/GearsApp.Worker/GearsWorker.cs", "src/GearsApp.Worker/GearsWork.cs", "src/GearsApp.Worker/GearsApp.Worker.csproj"];
+    public static readonly IReadOnlyList<string> OwnedFiles = ["src/GearsApp.Worker/GearsWorker.cs", "src/GearsApp.Worker/GearsWork.cs", "src/GearsApp.Worker/GearsVault.cs", "src/GearsApp.Worker/GearsApp.Worker.csproj"];
 
     /// <summary>Its targets, which Gears writes with the node references (<see cref="Targets"/>).</summary>
     public const string TargetsFile = "Directory.Build.targets";
@@ -232,6 +232,9 @@ public static partial class WorkerProject
     /// <summary>The work tables' data source and provider, written for the project's provider.</summary>
     public const string DataFile = "GearsWork.Data.cs";
 
+    /// <summary>The vault's data source and provider in the Worker (beside the template's <c>GearsVault.cs</c>).</summary>
+    public const string VaultDataFile = "GearsVault.Data.cs";
+
     /// <summary>Where the pipelines are kept, from the repository's root.</summary>
     public const string PipelinesFolder = ".gears/pipelines";
 
@@ -338,8 +341,16 @@ public static partial class WorkerProject
     public static string DataClasses(string rootNamespace, DataSourceProvider provider)
         => ProviderDataFile.Text($"{rootNamespace}.Worker", provider, "GearsWorkDb", "GearsWorkProvider", "IGearsWorkRecord", "work tables'", "GearsWork.cs");
 
+    /// <summary>The text of <see cref="VaultDataFile"/>.</summary>
+    public static string VaultDataClasses(string rootNamespace, DataSourceProvider provider)
+        => ProviderDataFile.Text($"{rootNamespace}.Worker", provider, "GearsVaultDb", "GearsVaultProvider", "IGearsVaultRecord", "vault's", "GearsVault.cs");
+
     private static bool WriteData(string root, string rootNamespace, DataSourceProvider provider)
-        => ProviderDataFile.Write(Path.Combine(Folder(root, rootNamespace), DataFile), DataClasses(rootNamespace, provider));
+    {
+        var work = ProviderDataFile.Write(Path.Combine(Folder(root, rootNamespace), DataFile), DataClasses(rootNamespace, provider));
+        var vault = ProviderDataFile.Write(Path.Combine(Folder(root, rootNamespace), VaultDataFile), VaultDataClasses(rootNamespace, provider));
+        return work | vault;
+    }
 
     /// <summary>Adds the node projects the solution doesn't list to its <c>/nodes/</c> folder, so an IDE shows them. Returns whether it changed.</summary>
     private static bool AddNodesToSolution(string root, string rootNamespace, IReadOnlyList<NodeProject> projects)
@@ -389,6 +400,8 @@ public static partial class WorkerProject
         List<string> lines = [];
         if (!text.Contains("\"Ternary.Gears.Core\"", StringComparison.Ordinal))
             lines.Add($"    <PackageVersion Include=\"Ternary.Gears.Core\" Version=\"{ternaryDataVersion}\" />");
+        if (!text.Contains($"\"{GeneratedWorker.ShippedIntegrationPackage}\"", StringComparison.Ordinal))
+            lines.Add($"    <PackageVersion Include=\"{GeneratedWorker.ShippedIntegrationPackage}\" Version=\"{ternaryDataVersion}\" />");
         if (!text.Contains("\"Microsoft.Extensions.Hosting\"", StringComparison.Ordinal))
             lines.Add("    <PackageVersion Include=\"Microsoft.Extensions.Hosting\" Version=\"10.0.12\" />");
         if (lines.Count == 0)

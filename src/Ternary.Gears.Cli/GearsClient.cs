@@ -98,8 +98,8 @@ public sealed class GearsClient : IDisposable
         => (await Send<JsonElement>(HttpMethod.Post, $"api/projects/{project}/nodes/refresh", null, token)).GetProperty("run").Deserialize<BuildRun>(Json)!;
 
     /// <summary>A new node project's files (the server's gears-node template).</summary>
-    public Task<NodeTemplate> NodeTemplateAsync(string project, string name, CancellationToken token = default)
-        => Get<NodeTemplate>($"api/projects/{project}/nodes/template?name={Uri.EscapeDataString(name)}", token);
+    public Task<NodeTemplate> NodeTemplateAsync(string project, string name, bool integration = false, CancellationToken token = default)
+        => Get<NodeTemplate>($"api/projects/{project}/nodes/template?name={Uri.EscapeDataString(name)}{(integration ? "&integration=true" : "")}", token);
 
     public async Task<BuildRun> UpdateDevelopmentAsync(string project, CancellationToken token = default)
         => (await Send<JsonElement>(HttpMethod.Post, $"api/projects/{project}/environments/development/update", null, token)).GetProperty("run").Deserialize<BuildRun>(Json)!;

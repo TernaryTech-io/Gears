@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <PackageReference Include="Ternary.Gears.Core" />
+    <!-- The integrations shipped with Gears (S3). -->
+    <PackageReference Include="Ternary.Gears.Integrations.S3" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 

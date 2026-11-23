@@ -31,6 +31,8 @@ public static class GearsServer
         var options = builder.Configuration.GetSection(GearsServerOptions.Section).Get<GearsServerOptions>() ?? new GearsServerOptions();
         services.Configure<GearsServerOptions>(builder.Configuration.GetSection(GearsServerOptions.Section));
 
+        // The integrations shipped with Gears, before anything reads the standard node types.
+        Ternary.Gears.Integrations.ShippedIntegrations.Add(typeof(Ternary.Gears.Integrations.S3.S3Integration).Assembly);
         services.AddGearsCore(builder.Configuration);
         services.AddSingleton<Workspaces.ISecretProtector, DataProtectionSecretProtector>();
         // Workspace folders default to the data folder.
@@ -108,6 +110,7 @@ public static class GearsServer
         api.MapDataSourceEndpoints();
         api.MapFileEndpoints();
         api.MapVaultEndpoints();
+        api.MapIntegrationEndpoints();
         api.MapMailEndpoints();
         api.MapLicenseEndpoints();
         api.MapFallback(() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No such API endpoint."));

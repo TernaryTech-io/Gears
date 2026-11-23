@@ -130,7 +130,7 @@ public class BuildPlanExitTests
         {
             Assert.Equal(0, await cli.CloneAsync("exit-mill", root, null, cancel));
             Assert.True(File.Exists(Path.Combine(root, "build", "build-script.ps1")));
-            Assert.True(await cli.NodesNewAsync(root, "ExitMill.Nodes", cancel) == 0, output.ToString());
+            Assert.True(await cli.NodesNewAsync(root, "ExitMill.Nodes", cancel: cancel) == 0, output.ToString());
             File.WriteAllText(Path.Combine(root, "nodes", "ExitMill.Nodes", "Nodes", "Stamp.cs"), """
                 using Ternary.Gears.Pipelines;
 

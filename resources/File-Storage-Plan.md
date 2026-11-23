@@ -668,7 +668,62 @@ Three steps, each with a review:
      moves and copies done by S3 itself, deletes, and multipart uploads;
    - its nodes: Create bucket, and Presign later (decision 13: downloads go through the app);
    - **Tests:** the storage contract on a throwaway MinIO container.
-3. **Gears hosts integrations:**
+3. **Gears hosts integrations.** *Split 2026-11-23 into 3a, 3b and 3c, each with a review.* Two
+   things set the split. The Worker gets the Vault key but has no way to read the Vault, which
+   the app reads through a data source generated into its own project. And a shipped integration
+   (S3) has to run on the server, for workflows and Test, and in the Worker, for pipelines, so it
+   becomes a package the Worker references too.
+   - **3a, the back end:**
+     - a Worker vault (`GearsVault.cs` in the Worker template), giving `IGearsSecrets` and
+       `IIntegrationCredentials`;
+     - integrations in `gears-work describe` and the node catalog (with `NodeTypeInfo.Integration`);
+     - the shipped integrations on the server (`NodeHost`) and as a package the Worker template
+       references;
+     - endpoints for credentials (the shapes known, save a credential's fields keeping blank
+       secrets, read it without its secrets, Test) and options;
+     - `gears nodes new --integration`.
+     - The app referencing node projects waits for S3 (Connected storage in Gears), the first
+       thing in the app to use one.
+   - *3a built and committed 2026-11-23* (full server suite: 80 passed, 3 skipped):
+     - **The Worker's vault:** `StoredSecrets` (Core) and the template's `GearsVault.cs`, with
+       `GearsVault.Data.cs` written by both Worker paths (`WorkerProject`, `GeneratedWorker`).
+       It registers `IGearsSecrets` and `IIntegrationCredentials`.
+     - **Describing integrations:** `IntegrationCatalog` (`IntegrationInfo`,
+       `CredentialShapeInfo` with `Testable`, `StorageKindInfo`) goes into `describe`. The
+       catalog keeps `NodeCatalog.Integrations`, and node types carry
+       `NodeTypeInfo.Integration`.
+     - **Shipping S3:** `ShippedIntegrations`, which the server fills at startup with S3, so
+       `NodeHost.Standard` and `NodeCatalogs.Standard` include its nodes. The Worker template
+       references the `Ternary.Gears.Integrations.S3` package at Core's version (`AddPackages`
+       adds the version), and `pack-local.ps1` packs it.
+     - **Credential tests:** the registry finds `ICredentialTest<T>` (`HasTest`, `TestAsync`).
+       The Worker's `test-credential` and `options` commands are `IntegrationCommands`.
+     - **The server's `ProjectIntegrations`:**
+       - `Known` lists the built-ins, the shipped integrations and the project's from its
+         catalog;
+       - `Save` validates against the shape, keeping blank secrets;
+       - `Read` returns the fields without the secrets;
+       - `TestAsync` and `OptionsAsync` run on the server for shipped shapes, and through the
+         Worker command for a project's own.
+     - **The endpoints:** `GET …/integrations`, `POST …/integrations/options/{source}`, and
+       `GET|PUT …/vault/{name}/credential` with `POST …/credential/test`.
+     - **`gears nodes new --integration`:** the template's `Integration/` folder holds
+       `GearsIntegration.cs`, `Authentication/ServiceCredentials.cs` (shape, sign-in, test),
+       `Functions/ServiceClient.cs` and `Nodes/GetResourceNode.cs`.
+     - **Tests:**
+       - the SDK tests now cover credential tests, the Worker's commands, the describe and
+         catalog round trip, and `StoredSecrets`;
+       - `WorkerProjectTests` checks the vault files and the S3 reference;
+       - `IntegrationTemplateTests` builds the integration template;
+       - server `CredentialTests` covers the endpoints;
+       - two tests now list the shipped S3 node beside the project's own.
+   - **3b, the Studio:**
+     - the Vault's Add credential, with the shape's form and Test;
+     - the palette grouped by integration;
+     - the inspector's Credential and Option pickers.
+   - **3c, the exit test:** below.
+
+   As first planned:
    - `gears nodes new --integration`;
    - the app's project references node projects as the Worker's does;
    - integrations are described in the node catalog, so the palette groups their nodes by

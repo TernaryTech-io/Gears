@@ -11,6 +11,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Ternary.Gears.Core\Ternary.Gears.Core.csproj" />
+    <!-- The integrations shipped with Gears: workflows on the server and the Studio's credential tests use them. -->
+    <ProjectReference Include="..\Ternary.Gears.Integrations.S3\Ternary.Gears.Integrations.S3.csproj" />
   </ItemGroup>
 
   <ItemGroup>
