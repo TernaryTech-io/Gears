@@ -118,7 +118,10 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
             return gearsModels;
         });
         services.AddSingleton<IGearsFiles>(new EnvironmentFiles(files, project, environment));
-        services.AddSingleton<IGearsSecrets>(new EnvironmentSecrets(vault, project, environment));
+        var secrets = new EnvironmentSecrets(vault, project, environment);
+        services.AddSingleton<IGearsSecrets>(secrets);
+        // Integrations read their credentials (one Vault secret each, as JSON) through it.
+        services.AddSingleton<Integrations.IIntegrationCredentials>(new Integrations.VaultCredentials(secrets));
         services.AddSingleton<IGearsMail>(new EnvironmentMail(mail, project, environment));
         services.AddSingleton(new NodeRunOptions { DryRun = dryRun });
         // The environment's pipelines, through its running Worker (Add to pipeline).

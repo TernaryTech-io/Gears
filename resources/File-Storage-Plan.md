@@ -583,6 +583,82 @@ catalog ids.
 **S10's OAuth work can move earlier** if the API storages matter sooner. It doesn't depend on
 anything after S2.
 
+### S2: the integration SDK and S3, in steps (drafted 2026-11-23)
+
+What's there to build on:
+- **Node types** are classes with `[NodeType]`, derived from `Node<TSettings>`. They're
+  discovered by attribute in assemblies (`NodeTypeRegistry`), and their constructors take
+  services from DI.
+- **A node project** (`gears-node`) references all of `Ternary.Gears.Core`.
+  `IGearsNodeServices` lets a package register services in the Worker.
+- **Nodes reach the Vault** only as `IGearsSecrets.Reveal(name)`: one encrypted value per name,
+  per environment. The app reads the same table.
+- **The node catalog** (`NodeCatalogs`) describes what a project's Worker has, at a commit.
+
+Three steps, each with a review:
+1. **The SDK's core** (`Ternary.Gears.Integrations`). *Built 2026-11-23, awaiting review*
+   (Gears, uncommitted), in `src/Ternary.Gears.Core/Integrations`:
+   - `GearsIntegrationAttribute`;
+   - credential shapes (`CredentialShapeAttribute`, `CredentialFieldAttribute`, the built-in API
+     key, Basic and Bearer shapes) and `CredentialJson` (`"$shape"`);
+   - `IIntegrationCredentials`/`VaultCredentials`, registered in `NodeHost` beside the secrets;
+   - `ICredentialAuthentication<T>`, `ICredentialTest<T>` and `BuiltInAuthentication`;
+   - `IntegrationHttp`: sign-in on each try, retries, a rate limit and safe logging;
+   - `IStorageCapability` with `StorageCapability<TSettings[, TCredentials]>`, and the built-in
+     `PathStorageCapability`;
+   - `IIntegrationOptions`;
+   - `IntegrationRegistry`, which finds and describes integrations and makes storages from a
+     location and a credential;
+   - the test kit (`MemorySecrets`, `FakeHttpHandler`, `IntegrationTestKit`);
+   - in `Nodes.cs`: `SettingPicks.Credential` and `Option`, `PicksAttribute.Source`, and
+     `NodeTypeDescriptor.Integration`.
+
+   **Tests:** 16 in `IntegrationSdkTests`, over a sample integration in the test project. Core's
+   350 and the pipelines' 218 tests still pass. The server tests weren't run: the user's server
+   was running from `Ternary.Gears.Server/bin`, and building over it fails.
+
+   **What the plan said:**
+   - **`[assembly: GearsIntegration]`:** name, icon, docs address and version.
+   - **The credentials shape:** a class whose properties are its fields, with `[CredentialField]`
+     (secret, label, help). Its kind is API key, Basic, Bearer or Custom; the OAuth 2 kinds come
+     in S10.
+   - **Authentication:** `IIntegrationAuthentication<TCredentials>` attaches credentials to a
+     request, and tests them.
+   - **Reading credentials:** `IIntegrationCredentials` reads a credential from the Vault into its
+     shape.
+   - **The HTTP pipeline:** authentication, retries (with `Retry-After`), a rate limit, and logging
+     per run, for integrations that make REST calls themselves.
+   - **Capabilities:** `IStorageCapability` makes an `IStorageProvider` from a storage's settings
+     and its credential.
+   - **Options:** `IIntegrationOptions` (pick lists) for settings.
+   - **Discovery:** `IntegrationRegistry` reads the descriptor and finds its nodes, capabilities
+     and options in an assembly.
+   - **The test kit:** an in-memory Vault and a fake HTTP handler.
+   - **Tests:** a sample integration within the tests.
+2. **The S3 integration** (`Ternary.Gears.Integrations.S3`, shipped with Gears):
+   - its credentials (access key and secret, region, endpoint, path-style addressing);
+   - `S3StorageProvider` covering listing, get, ranged reads, writes, folders as prefixes,
+     moves and copies done by S3 itself, deletes, and multipart uploads;
+   - its nodes: Create bucket, and Presign later (decision 13: downloads go through the app);
+   - **Tests:** the storage contract on a throwaway MinIO container.
+3. **Gears hosts integrations:**
+   - `gears nodes new --integration`;
+   - the app's project references node projects as the Worker's does;
+   - integrations are described in the node catalog, so the palette groups their nodes by
+     integration;
+   - **Settings › Credentials:** the shape's form, with Test.
+   - **Tests:** one exit test, a project with the S3 integration whose Worker lists a MinIO
+     bucket.
+
+Decided for S2 (the user, 2026-11-23):
+1. **The SDK is inside `Ternary.Gears.Core`,** namespace `Ternary.Gears.Integrations`, not a
+   package of its own. A node project already references Core.
+2. **A credential is one Vault secret** holding its fields as encrypted JSON, marked with its
+   shape (`"$shape"`). It's saved and rotated as a unit, and the Studio draws the shape's form.
+3. **A storage states its minimum part size** (`IStorageUploads.MinimumPartSize`: S3 5 MB, the
+   others none). The catalog's session reports it, and refuses a smaller part unless it's the
+   last.
+
 ### S1: Ternary.Data groundwork, in steps
 
 Three steps, each with a review. Tests follow the test tiers: unit tests on every change;
