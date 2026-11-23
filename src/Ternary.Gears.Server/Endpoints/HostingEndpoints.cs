@@ -139,6 +139,13 @@ internal static class AppProxy
                 environment = HostingEndpoints.Kind(first);
                 projectId = (projects.FindByStub(second) ?? throw new GearsException(GearsError.NotFound, $"No app is named {second}.")).Id;
             }
+            // The address itself, opened in a browser: the app has nothing there (its API is under api/…),
+            // so it's sent to the app's pages, which the Studio draws.
+            if (string.IsNullOrEmpty(path) && HttpMethods.IsGet(context.Request.Method) && !context.Request.Headers.ContainsKey("Authorization"))
+            {
+                context.Response.Redirect($"/projects/{projectId}/app/{environment.Value}");
+                return;
+            }
             await ForwardAsync(context, projectId, environment, (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries),
                 projects, hosts, keys, users, access, forwarder);
         }).AllowAnonymous();

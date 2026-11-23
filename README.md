@@ -74,7 +74,9 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   - Users reach it through the server at `/apps/{environment}/{stub}/…` (the stub names the app;
     the old `/apps/{project id}/{environment}/…` redirects), signed in as themselves. Reads (GET,
     HEAD, OPTIONS) need Viewer, anything else Editor. The app's builder routes
-    (`api/{interface}/builder`) are refused, since Gears manages the database.
+    (`api/{interface}/builder`) are refused, since Gears manages the database. The address
+    itself, opened in a browser, goes to the app's pages (`/projects/{id}/app/{environment}`):
+    the app answers only under `api/…`.
   - Api Keys use the short address `/{environment}/api/{interface}/{model}`: a key belongs to one
     project and one environment, so the address needn't name the project, and the interface names
     the data source in it (the project's own, named after the project, or an External Data
