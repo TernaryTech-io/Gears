@@ -629,7 +629,32 @@ SQLite and LiteDB on files; PostgreSQL, SQL Server, MySQL and MongoDB on throwaw
      - The 256 MB flat-memory test (Performance; under 96 MB above the baseline) passes on
        SQLite, LiteDB and PostgreSQL.
      - The full SQLite and LiteDB suites pass on net9.0 and net10.0.
-2. **The catalog.**
+2. **The catalog.** *Built 2026-11-23, awaiting review* (Ternary.Data, uncommitted).
+   **What was built:**
+   - **The records:**
+     - files and folders gain `Storage`, `ExternalId`, `Path` and `LastSeenAt`;
+     - files also gain `ETag`, `Hash` (`sha256:…`), `ExternalModifiedAt` and `FileType`;
+     - `StorageStatus.Missing`;
+     - the `FileLink` and `FileEvent` tables, which `UpdateTables` adds to an older store, as it
+       does the columns.
+   - **`FileCatalog`** covers the whole list below. Folder moves in a storage with folders read
+     their contents' new ids back from the storage. Rename, move and purge use the rules hook
+     (`IFileRules`, `FileRuleException` 403/409, `FileRules.ReadOnly`). Attached and Orphaned are
+     kept in step with the links.
+   - **Fixed along the way in Ternary.Data.LiteDb:**
+     - index names over 32 characters are shortened with a hash;
+     - the LINQ `Take` maps to LiteDB's `Limit` (natively it never worked);
+     - empty strings come back as null (`EmptyStringToNull`), so links are matched in memory.
+   - **Tests:**
+     - `FileCatalogTestsBase` runs on all six providers, against the Database and an in-memory
+       storage with folders (`MemoryStorageProvider`, ids as paths). That storage passes the
+       storage contract.
+     - 17 catalog tests pass on SQLite, SQL Server, PostgreSQL and MySQL. MongoDB and LiteDB skip
+       only the upgrade test, which drops relational columns.
+   - **What the plan said and what was built:**
+     - The `IFileCatalog` members are as listed.
+     - Moving between storages is S8's, as planned.
+     - Database folders allow duplicate names, as today's Database Storage does.
    - `FileRecord` and `FolderRecord` gain `Storage`, `ExternalId`, `Path`, `ETag`, `Hash`,
      `ExternalModifiedAt`, `LastSeenAt` and `FileType`. `StorageStatus` gains `Missing`.
    - New `FileLink` and `FileEvent` tables, in the `storage` schema.
