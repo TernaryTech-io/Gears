@@ -82,6 +82,8 @@ function generate() {
 }
 // ---- Modules ----
 const moduleMode = computed(() => builder.kind.value === 'module')
+// The footer: components only, so no events or data, and of the page's properties only its own.
+const footerMode = computed(() => builder.kind.value === 'footer')
 // A module Gears made from a model: what it was made from, its form, and the model's fields no input edits.
 const made = computed(() => {
   const g = builder.page.value.props?.generated
@@ -129,8 +131,8 @@ type InspectorTab = 'properties' | 'events' | 'data'
 /** A property choosing the component's data (a data item, a form's field): it's under Data. */
 const isDataProperty = (d: PropertyDefinition) => d.kind === 'Data' || d.kind === 'FormField'
 const dataProperties = computed(() => (component.value ? type.value.properties.filter(p => isDataProperty(p) && applies(p)) : []))
-const hasEvents = computed(() => (type.value.events.length > 0 || type.value.methods.length > 0) && !(moduleMode.value && !component.value))
-const hasData = computed(() => !component.value || builder.holdsData(component.value) || dataProperties.value.length > 0)
+const hasEvents = computed(() => !footerMode.value && (type.value.events.length > 0 || type.value.methods.length > 0) && !(moduleMode.value && !component.value))
+const hasData = computed(() => !footerMode.value && (!component.value || builder.holdsData(component.value) || dataProperties.value.length > 0))
 const tab = ref<InspectorTab>('properties')
 const tabs = computed(() => [
   { label: 'Properties', value: 'properties' },
@@ -140,12 +142,13 @@ const tabs = computed(() => [
 /** The tab shown: the one chosen, while the selection has it; otherwise Properties. */
 const shownTab = computed<InspectorTab>(() => (tabs.value.some(t => t.value === tab.value) ? tab.value : 'properties'))
 /** A page's Icon, shown under its name rather than with its other properties. */
-const pageIcon = computed(() => (!component.value && !moduleMode.value ? type.value.properties.find(p => p.key === 'icon') ?? null : null))
+const pageIcon = computed(() => (!component.value && !moduleMode.value && !footerMode.value ? type.value.properties.find(p => p.key === 'icon') ?? null : null))
 
 const sections = computed(() => builder.catalog.sections
   .map(section => ({
     section,
-    properties: type.value.properties.filter(p => p.section === section && applies(p) && !(component.value && isDataProperty(p)) && !(pageIcon.value && p.key === 'icon'))
+    properties: type.value.properties.filter(p => p.section === section && applies(p) && !(component.value && isDataProperty(p)) && !(pageIcon.value && p.key === 'icon')
+      && (component.value || !footerMode.value || builder.catalog.footer.props.includes(p.key)))
   }))
   .filter(s => s.properties.length))
 
@@ -193,9 +196,9 @@ const handlers = computed(() => (component.value ? component.value.events : buil
 
 const where = computed(() => {
   const at = location.value
-  if (!at) return builder.kind.value === 'module' ? 'The module itself' : 'The page itself'
+  if (!at) return builder.kind.value === 'module' ? 'The module itself' : builder.kind.value === 'footer' ? 'Under every page' : 'The page itself'
   if (at.layout === null) return 'A frame of the page'
-  if (!at.owner) return 'On the page\'s canvas'
+  if (!at.owner) return footerMode.value ? 'In the footer' : 'On the page\'s canvas'
   return `In ${at.owner.name}`
 })
 </script>
@@ -207,19 +210,23 @@ const where = computed(() => {
         <span class="inspector-icon"><TIcon :name="type.icon" /></span>
         <div class="min-w-0 flex-fill">
           <div class="fw-medium text-truncate">{{ component ? component.name : (builder.page.value.name || 'New page') }}</div>
-          <div class="small text-secondary text-truncate">{{ moduleMode && !component ? 'Module' : type.label }} · {{ where }}</div>
+          <div class="small text-secondary text-truncate">{{ moduleMode && !component ? 'Module' : footerMode && !component ? 'Footer' : type.label }} · {{ where }}</div>
         </div>
         <TDropdown v-if="builder.canEdit.value" align="end" :items="component
           ? [[{ label: 'Duplicate', icon: 'copy', onSelect: () => builder.duplicate(component!.id) }],
              ...(component.type === 'container' && moduleMode === false ? [[{ label: 'Save as module…', icon: 'packages', onSelect: saveAsModule }]] : []),
              ...(component.type === 'module' ? [[{ label: 'Detach (a copy on the page)', icon: 'unlink', onSelect: detach }]] : []),
              [{ label: 'Delete', icon: 'trash', color: 'error', onSelect: () => builder.remove(component!.id) }]]
-          : [[{ label: moduleMode ? 'Delete the module' : 'Delete the page', icon: 'trash', color: 'error', onSelect: () => emit('deletePage') }]]">
+          : [[{ label: moduleMode ? 'Delete the module' : footerMode ? 'Delete the footer' : 'Delete the page', icon: 'trash', color: 'error', onSelect: () => emit('deletePage') }]]">
           <TButton size="sm" variant="ghost" color="neutral" icon="dots" square aria-label="More" />
         </TDropdown>
       </div>
-      <TFormField :label="component ? 'Name' : moduleMode ? 'Module name' : 'Page name'" :error="nameProblem ?? undefined" class="mt-2 mb-0"
-        :description="component ? 'Event handlers name it by this.' : moduleMode ? 'Pages place it by this name; renaming it renames it there.' : 'Its place in the menu and its address in the app.'">
+      <p v-if="footerMode && !component" class="small text-secondary mt-2 mb-0">
+        Shown under every page while the theme has a footer (Theme Designer › Layout), unless a page turns it off.
+        It holds text, pictures, links and containers for them; a link can look like a button.
+      </p>
+      <TFormField v-else :label="component ? 'Name' : moduleMode ? 'Module name' : 'Page name'" :error="nameProblem ?? undefined" class="mt-2 mb-0"
+        :description="component ? (footerMode ? 'Its name in the footer.' : 'Event handlers name it by this.') : moduleMode ? 'Pages place it by this name; renaming it renames it there.' : 'Its place in the menu and its address in the app.'">
         <TInput v-model="name" size="sm" :disabled="disabled" :invalid="!!nameProblem" :class="{ 'font-monospace': !!component }"
           @keydown.enter="applyName" @blur="applyName" />
       </TFormField>

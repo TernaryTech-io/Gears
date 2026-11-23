@@ -15,7 +15,7 @@
     "test:density": "playwright test"
   },
   "dependencies": {
-    "@ternarytech-io/gears-ui": "github:TernaryTech-io/Gears.UI#5d50632",
+    "@ternarytech-io/gears-ui": "^0.11.0",
     "@vue-flow/background": "1.3.2",
     "@vue-flow/controls": "1.1.3",
     "@vue-flow/core": "1.48.2",

@@ -2,7 +2,8 @@
 // The app runtime (/projects/{id}/app/{environment}/{page}): the pages built in the Page Builder
 // (BuiltPage), at the environment's commit. It's the Application as the App Builder made it: the
 // theme (accent, font, base, radius, density, navigation and container), the logo, and the menu
-// (its order, sub-pages and hidden pages), all at the environment's commit. Its own frame, like an
+// (its order, sub-pages and hidden pages), and the footer under every page (while the theme has one,
+// unless the page turns it off), all at the environment's commit. Its own frame, like an
 // end-user app: the menu, the environment to switch to, and a way back to the Studio. The pages'
 // components need no data from the environment's app yet, so they show whether or not it's running.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -45,6 +46,8 @@ const current = computed(() => {
   const named = props.page ? allPages.value.find(p => p.name === props.page) : undefined
   return named ?? allPages.value.find(p => p.name === ordered.value[0]) ?? null
 })
+// The footer under the page: while the theme has one and one is built, unless the page turns it off.
+const footer = computed(() => theme.value.footer && runtime.value?.footer && current.value?.props?.footer !== false ? runtime.value.footer : null)
 const titleOf = (name: string) => entries.value.find(p => p.name === name)?.title ?? null
 const iconOf = (name: string) => entries.value.find(p => p.name === name)?.icon ?? defaultPageIcon
 const isBuilder = computed(() => !!runtime.value && ['Builder', 'Developer', 'Owner'].includes(runtime.value.role))
@@ -158,6 +161,12 @@ function switchEnvironment(slug: EnvironmentSlug) {
         </template>
         <TSkeleton v-else-if="!error" :lines="6" />
       </div>
+
+      <template v-if="footer && catalog && runtime" #footer>
+        <BuiltPage :key="`footer-${environment}-${runtime.commit}`" :page="footer" :catalog="catalog" :project-id="id" :environment="environment"
+          :result-limit="runtime.resultLimit ?? 2000" :models="runtime.models" :read-only="readOnly" :modules="[]"
+          :scripts="false" class="app-footer" />
+      </template>
     </TAppLayout>
   </TThemeScope>
 </template>
@@ -167,4 +176,6 @@ function switchEnvironment(slug: EnvironmentSlug) {
 .app-root > :deep(.t-app) { flex: 1; }
 /* The page's gaps follow the theme's density. */
 .app-gap { gap: var(--t-gap, 1rem); }
+/* The footer's padding is the footer strip's own; None doesn't reach past it as a page's does. */
+.app-footer.flush { margin: 0; }
 </style>

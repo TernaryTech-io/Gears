@@ -227,9 +227,13 @@ public sealed record ComponentPreset(string Id, string Type, string Label, strin
     IReadOnlyDictionary<string, JsonNode?> Props);
 
 /// <summary>The component types, the ready-made versions of some, the grid they're placed on, and the actions event handlers can take.</summary>
+/// <param name="Footer">What the Application's footer holds (<see cref="FooterRules"/>).</param>
 public sealed record ComponentCatalogDto(int Columns, int RowHeight, IReadOnlyList<string> Groups, IReadOnlyList<string> Sections,
     IReadOnlyList<ActionDefinition> Actions, IReadOnlyList<ComponentType> Types, IReadOnlyList<ComponentPreset> Presets, ComponentType DataItem,
-    IReadOnlyList<string> VariableTypes, IReadOnlyList<string> ParamTypes);
+    IReadOnlyList<string> VariableTypes, IReadOnlyList<string> ParamTypes, FooterCatalog Footer);
+
+/// <summary>What the Application's footer holds: these component types, and of the page's properties only these.</summary>
+public sealed record FooterCatalog(IReadOnlyList<string> Types, IReadOnlyList<string> Props);
 
 /// <summary>
 /// The Page Builder's component types, defined once for the builder, the inspector, the checks on
@@ -2465,5 +2469,6 @@ public static class ComponentCatalog
         []);
 
     /// <summary>The catalog as the Studio gets it.</summary>
-    public static ComponentCatalogDto Dto { get; } = new(Columns, RowHeight, Groups, Sections, ActionTypes, Types, Presets, DataItemType, VariableTypes, ParamTypes);
+    public static ComponentCatalogDto Dto { get; } = new(Columns, RowHeight, Groups, Sections, ActionTypes, Types, Presets, DataItemType, VariableTypes, ParamTypes,
+        new FooterCatalog([.. FooterRules.Types.Order(StringComparer.Ordinal)], [.. FooterRules.Props.Order(StringComparer.Ordinal)]));
 }

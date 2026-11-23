@@ -28300,5 +28300,25 @@
     "number",
     "boolean",
     "date"
-  ]
+  ],
+  "footer": {
+    "types": [
+      "circularImage",
+      "collapsibleContainer",
+      "columns",
+      "container",
+      "divider",
+      "html",
+      "icon",
+      "iframe",
+      "image",
+      "link",
+      "tabbedContainer",
+      "text",
+      "textBlock"
+    ],
+    "props": [
+      "padding"
+    ]
+  }
 }

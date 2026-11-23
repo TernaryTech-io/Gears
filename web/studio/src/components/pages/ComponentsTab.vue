@@ -13,6 +13,10 @@ const search = ref('')
 
 // Each group's types, then its ready-made versions (Email, URL), as tiles.
 interface Tile { key: string; type: ComponentType; preset?: ComponentPreset; label: string; icon: string; description: string }
+function allowed(t: ComponentType) {
+  if (builder.kind.value === 'footer') return builder.catalog.footer.types.includes(t.type)
+  return !(builder.kind.value === 'module' && (t.placement === 'Frame' || t.type === 'module'))
+}
 const groups = computed(() => {
   const term = search.value.trim().toLowerCase()
   const matches = (t: { label: string; description: string }) => !term || t.label.toLowerCase().includes(term) || t.description.toLowerCase().includes(term)
@@ -20,10 +24,10 @@ const groups = computed(() => {
     .map(group => ({
       group,
       tiles: [
-        // A module has no frames (and no modules inside it, yet).
-        ...builder.catalog.types.filter(t => t.group === group && t.placement !== 'Page' && matches(t) && !(builder.kind.value === 'module' && (t.placement === 'Frame' || t.type === 'module')))
+        // A module has no frames (and no modules inside it, yet); the footer holds only its types.
+        ...builder.catalog.types.filter(t => t.group === group && t.placement !== 'Page' && matches(t) && allowed(t))
           .map<Tile>(t => ({ key: t.type, type: t, label: t.label, icon: t.icon, description: t.description })),
-        ...(builder.catalog.presets ?? []).filter(p => p.group === group && builder.types.has(p.type) && matches(p))
+        ...(builder.catalog.presets ?? []).filter(p => p.group === group && builder.types.has(p.type) && allowed(builder.types.get(p.type)!) && matches(p))
           .map<Tile>(p => ({ key: p.id, type: builder.types.get(p.type)!, preset: p, label: p.label, icon: p.icon, description: p.description }))
       ]
     }))

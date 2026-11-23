@@ -388,6 +388,8 @@ export interface ComponentCatalog {
   variableTypes: string[]; paramTypes: string[]
   /** A data item's events and methods (it isn't placed, so it has no properties). */
   dataItem: ComponentType
+  /** What the Application's footer holds: these component types, and of the page's properties only these. */
+  footer: { types: string[]; props: string[] }
 }
 export interface GridLayout { x: number; y: number; w: number; h: number }
 export interface ComponentEventHandler {
@@ -429,6 +431,8 @@ export interface ValidationRule {
 }
 export interface PageIssue { page: string; path: string; message: string }
 export interface PageSet { commit: string | null; pages: PageDocument[]; issues: PageIssue[] }
+/** The Application's footer (.gears/footer.json), a page that holds components only; null until it's built. */
+export interface FooterState { commit: string | null; footer: PageDocument | null; issues: PageIssue[] }
 
 /** Files and bytes for one kind of file, or one month (`yyyy-MM`). */
 export interface FileTotal { label: string; files: number; bytes: number }
@@ -855,6 +859,8 @@ export interface RuntimeModel { name: string; route: string; display: string; pr
 export interface Runtime {
   environment: EnvironmentSlug; commit: string | null; role: ProjectRole; app: AppInfo; builder: AppBuilderSettings | null
   models: RuntimeModel[]; pages?: PageDocument[] | null; modules?: ModuleDocument[] | null
+  /** The footer at that commit (shown while the theme turns it on); null when none is built. */
+  footer?: PageDocument | null
   /** The most rows a page's component reads at once (a table without pages, a CSV download). */
   resultLimit?: number
 }
@@ -1225,6 +1231,9 @@ export const api = {
     request<PageSet>('PUT', `/projects/${id}/pages/${encodeURIComponent(originalName ?? page.name)}`, { page, originalName: originalName ?? null }),
   deletePage: (id: string, name: string) =>
     request<PageSet>('DELETE', `/projects/${id}/pages/${encodeURIComponent(name)}`),
+  footer: (id: string) => request<FooterState>('GET', `/projects/${id}/footer`),
+  saveFooter: (id: string, footer: PageDocument) => request<FooterState>('PUT', `/projects/${id}/footer`, { footer }),
+  deleteFooter: (id: string) => request<FooterState>('DELETE', `/projects/${id}/footer`),
   modules: (id: string, environment?: EnvironmentSlug) =>
     request<ModuleSet>('GET', `/projects/${id}/modules${environment ? `?environment=${environment}` : ''}`),
   // A new module without originalName; otherwise that one, renamed (with the pages placing it) when module.name differs.

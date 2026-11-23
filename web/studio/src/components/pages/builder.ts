@@ -833,7 +833,8 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
   /** Deletes a component and what's in it; event handlers that named them go too. */
   // ---- Modules ----
   /** What's being built: a page, or (the Module Builder) a module as a page. */
-  const kind = ref<'page' | 'module'>('page')
+  // What's built: a page, a module (modules.ts) or the Application's footer (components only).
+  const kind = ref<'page' | 'module' | 'footer'>('page')
   /** The project's modules, for the Modules tab, the Module component's choice and its preview. */
   const modules = ref<ModuleDocument[]>([])
   const moduleNamed = (name: unknown) => modules.value.find(m => m.name.toLowerCase() === String(name ?? '').toLowerCase()) ?? null

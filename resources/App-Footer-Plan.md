@@ -1,4 +1,4 @@
-# A footer, and a menu color, for Applications: a plan (2026-11-22)
+# A footer, and a menu color, for Applications: a plan (2026-11-22; steps 1–4 built)
 
 Two App Builder additions:
 - **An Application footer.** One footer for every page; a page can turn it off. It's built in the
@@ -74,8 +74,8 @@ Two App Builder additions:
      - The menu's colors are on the Look tab; the Footer switch and its colors are on the Layout
        tab. The preview shows a sample footer while the footer is on.
      - The app's menu takes the colors through `TAppLayout`.
-     - Until gears.ui 0.11.0 is on npm, the Studio's package.json pins
-       `github:TernaryTech-io/Gears.UI#5d50632`.
+     - The Studio pinned `github:TernaryTech-io/Gears.UI#5d50632` until gears.ui 0.11.0 was
+       published; it takes `^0.11.0` from npm since step 4.
 3. **The footer document:** saving and validating it (components only), page renames, and
    the endpoints.
    - **Built (2026-11-22):**
@@ -94,6 +94,22 @@ Two App Builder additions:
      - The page has a **Show the footer** property (`footer`, on by default).
 4. **The Page Builder and the app:** the Footer entry, Show the footer, and the footer in the app.
    Tests, and a browser check.
+   - **Built (2026-11-22):**
+     - The component catalog has `footer` (`FooterCatalog`: its types and page properties), so the
+       Studio needn't repeat `FooterRules`.
+     - The Page Builder's list has **Footer (under every page)** first while the theme turns it on.
+       In the address it's `?page=@footer` (no page can be named that). The builder works on it as
+       a third kind, `footer`:
+       - the Components tab offers only the footer's types, and there's no Modules tab;
+       - the inspector shows the footer's own properties (Padding) without a name, Events or Data;
+       - saving and deleting go to `/footer`;
+       - Open in app opens the app's first page.
+     - The app draws the footer in `TAppLayout`'s footer slot with `BuiltPage`, while the theme
+       has one and one is built, unless the page's Show the footer is off.
+     - Browser check (17 checks): the entry only while the theme has a footer; the footer's
+       components only; saving; Show the footer on a page; the footer under one page in its
+       colors at the window's bottom and not under a page that turns it off; and the Navigation
+       Builder without it.
 
 ## Decisions (2026-11-22)
 
