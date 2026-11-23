@@ -775,6 +775,9 @@ export interface QuerySort { field: string; descending: boolean }
 export interface AppTheme {
   accent?: string | null; font?: ThemeFont | null; base?: ThemeBase | null; radius?: ThemeRadius | null; density?: ThemeDensity | null
   nav?: ThemeNav | null; navFoldable?: boolean | null; navSticky?: boolean | null; navFloating?: boolean | null; container?: ThemeContainer | null
+  /** Colors as #rrggbb; empty or unset for the theme's own. */
+  navColor?: string | null; navText?: string | null
+  footer?: boolean | null; footerColor?: string | null; footerText?: string | null
 }
 export interface AppMenuItem { name: string; children: AppMenuItem[] }
 export interface AppNavigation { menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]> }

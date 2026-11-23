@@ -13,6 +13,16 @@ public class AppBuilderRulesTests
         Assert.NotEmpty(AppBuilderRules.Validate(new AppTheme { Container = "wide" }));
         Assert.Empty(AppBuilderRules.Validate(new AppTheme { Accent = "#e8590c" }));
         Assert.Empty(AppBuilderRules.Validate(new AppTheme()));
+        Assert.Empty(AppBuilderRules.Validate(new AppTheme { NavColor = "#1c3d6e", NavText = "#ffffff", Footer = true, FooterColor = "#0F2A4D", FooterText = "#e8eef7" }));
+        var colors = AppBuilderRules.Validate(new AppTheme { NavColor = "navy", NavText = "#fff", FooterColor = "#12345", FooterText = "rgb(0,0,0)" });
+        Assert.Equal(4, colors.Count);
+        Assert.Contains("The menu's background must be a color as #rrggbb.", colors);
+        Assert.Contains("The footer's text color must be a color as #rrggbb.", colors);
+        // The Theme Designer sends the theme's own as empty.
+        var normalized = AppBuilderRules.Normalize(new AppTheme { NavColor = "", NavText = " ", FooterColor = "#0F2A4D" });
+        Assert.Null(normalized.NavColor);
+        Assert.Null(normalized.NavText);
+        Assert.Equal("#0f2a4d", normalized.FooterColor);
 
         var issues = AppBuilderRules.Validate(new AppTheme { Accent = "chartreuse", Radius = "3", Nav = "right" });
         Assert.Equal(3, issues.Count);

@@ -111,7 +111,7 @@ public sealed class AppBuilderService(ProjectWorkspace workspace, BuildQueue que
     /// <exception cref="GearsException">A value isn't one the theme takes (<see cref="GearsError.Validation"/>).</exception>
     public Task<AppBuilderState> SaveThemeAsync(GearsProject project, GearsUser user, AppTheme theme, CancellationToken token = default)
     {
-        if (AppBuilderRules.Validate(theme) is { Count: > 0 } issues)
+        if (AppBuilderRules.Validate(AppBuilderRules.Normalize(theme)) is { Count: > 0 } issues)
             throw new GearsException(GearsError.Validation, string.Join(" ", issues));
         return ChangeAsync(project, user, root =>
         {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The App Builder's Theme Designer: the Application's look (accent color, logo, font, corner
-// radius, theme base) and layout (navigation on the left or top and how it behaves, density,
-// default, fluid or boxed), beside a live preview of an application in that theme, light or dark, at a
+// radius, theme base, the menu's colors) and layout (navigation on the left or top and how it
+// behaves, density, default, fluid or boxed, and the footer with its colors), beside a live preview of an application in that theme, light or dark, at a
 // laptop's width scaled to fit (or larger, in a window). Only the Application takes the theme; the
 // Studio keeps its own. Changes are a draft until saved: the theme and logo are committed to
 // Development with the project's files (.gears/theme.json, .gears/assets/logo.*), and promoted.
@@ -13,6 +13,7 @@ import { defaultTheme, withDefaults, type FullTheme } from '../appTheme'
 import { initials } from '../format'
 import SaveBuildGroup from './SaveBuildGroup.vue'
 import DraftNotice from './DraftNotice.vue'
+import ThemeColorField from './ThemeColorField.vue'
 import { draftKey, useEditorDraft } from '../editorDraft'
 import { projectSaved } from '../projectBuild'
 
@@ -208,6 +209,12 @@ const rows = [
               </div>
             </div>
           </div>
+          <template v-if="theme.footer" #footer>
+            <div class="d-flex justify-content-between align-items-center">
+              <span>© {{ project.name }}</span>
+              <span class="d-flex gap-3"><a href="#" @click.prevent>Privacy</a><a href="#" @click.prevent>Contact us</a></span>
+            </div>
+          </template>
         </TAppLayout>
       </TThemeScope>
     </TScaledFrame>
@@ -252,6 +259,12 @@ const rows = [
           <TFormField label="Theme base" description="The gray palette behind every surface.">
             <TThemeBasePicker v-model="theme.base" :disabled="!canEdit" />
           </TFormField>
+          <TFormField label="Menu colors" description="The navigation's background and text, in light and dark mode alike. Empty for the theme's own.">
+            <div class="vstack gap-2">
+              <ThemeColorField v-model="theme.navColor" label="Background" :disabled="!canEdit" class="mb-0" />
+              <ThemeColorField v-model="theme.navText" label="Text" :disabled="!canEdit" class="mb-0" />
+            </div>
+          </TFormField>
         </template>
 
         <template v-else>
@@ -272,6 +285,14 @@ const rows = [
           <TFormField label="Container" description="How wide the page content runs. Default caps it and centers it, with the navigation at the edge; fluid uses the full width; boxed puts the whole page, navigation too, in a centered box.">
             <TContainerPicker v-model="theme.container" :disabled="!canEdit" />
           </TFormField>
+          <div class="vstack gap-2">
+            <TSwitch v-model="theme.footer" :disabled="!canEdit" class="mb-0" label="Footer"
+              description="One footer under every page, built in the Page Builder. A page can turn it off." />
+            <div v-if="theme.footer" class="row g-2">
+              <ThemeColorField v-model="theme.footerColor" label="Background" :disabled="!canEdit" class="mb-0" />
+              <ThemeColorField v-model="theme.footerText" label="Text" :disabled="!canEdit" class="mb-0" />
+            </div>
+          </div>
         </template>
 
         <p class="small text-secondary mb-0">Saving commits the theme and logo to Development; other environments get them when promoted.</p>

@@ -62,6 +62,24 @@ public sealed class AppTheme
     /// <summary>Top navigation: whether it floats apart from the page's edges.</summary>
     public bool? NavFloating { get; set; }
 
+    /// <summary>The navigation's background, as <c>#rrggbb</c>; <see langword="null"/> for the theme's own. The same in light and dark mode.</summary>
+    public string? NavColor { get; set; }
+
+    /// <summary>The navigation's text color, as <c>#rrggbb</c>; <see langword="null"/> for the theme's own.</summary>
+    public string? NavText { get; set; }
+
+    /// <summary>
+    /// Whether the Application has a footer: one for every page (a page can turn it off), built in the
+    /// Page Builder (<c>.gears/footer.json</c>). Off unless turned on.
+    /// </summary>
+    public bool? Footer { get; set; }
+
+    /// <summary>The footer's background, as <c>#rrggbb</c>; <see langword="null"/> for the theme's own.</summary>
+    public string? FooterColor { get; set; }
+
+    /// <summary>The footer's text color, as <c>#rrggbb</c>; <see langword="null"/> for the theme's own.</summary>
+    public string? FooterText { get; set; }
+
     /// <summary>
     /// default (the content capped and centered, the navigation at the window's edge: Tabler's own
     /// layout, and what an app has until it's set), fluid (the full width) or boxed (the whole page in
@@ -184,6 +202,17 @@ public static class AppBuilderRules
         return issues;
     }
 
+    /// <summary>Makes empty colors unset (the theme's own), as the Theme Designer sends them.</summary>
+    public static AppTheme Normalize(AppTheme theme)
+    {
+        static string? Color(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
+        theme.NavColor = Color(theme.NavColor);
+        theme.NavText = Color(theme.NavText);
+        theme.FooterColor = Color(theme.FooterColor);
+        theme.FooterText = Color(theme.FooterText);
+        return theme;
+    }
+
     /// <summary>What's wrong with a theme; empty when it's valid.</summary>
     public static List<string> Validate(AppTheme theme)
     {
@@ -201,6 +230,10 @@ public static class AppBuilderRules
         Check(theme.Density, Densities, "The density");
         Check(theme.Nav, Navs, "The navigation");
         Check(theme.Container, Containers, "The container");
+        foreach (var (color, what) in new[] { (theme.NavColor, "The menu's background"), (theme.NavText, "The menu's text color"),
+            (theme.FooterColor, "The footer's background"), (theme.FooterText, "The footer's text color") })
+            if (color is not null && !IsHexColor(color))
+                issues.Add($"{what} must be a color as #rrggbb.");
         return issues;
     }
 

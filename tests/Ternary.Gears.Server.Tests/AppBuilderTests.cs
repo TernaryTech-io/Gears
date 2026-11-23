@@ -55,6 +55,13 @@ public class AppBuilderTests
         var themed = await Ok<JsonElement>(await owner.PutAsJsonAsync($"{builderPath}/theme",
             new { accent = "#e8590c", font = "serif", @base = "stone", radius = "2", density = "compact", nav = "top", navSticky = true, container = "boxed" }, Json));
         Assert.Equal(("#e8590c", "top"), (themed.GetProperty("theme").GetProperty("accent").GetString(), themed.GetProperty("theme").GetProperty("nav").GetString()));
+        // The menu's and the footer's colors: an empty one is the theme's own; a color must be #rrggbb.
+        await Problem(await owner.PutAsJsonAsync($"{builderPath}/theme", new { navColor = "navy" }, Json), 400, "validation");
+        var colored = (await Ok<JsonElement>(await owner.PutAsJsonAsync($"{builderPath}/theme",
+            new { accent = "#e8590c", font = "serif", @base = "stone", radius = "2", density = "compact", nav = "top", navSticky = true, container = "boxed", navColor = "#1C3D6E", navText = "", footer = true, footerColor = "#0f2a4d", footerText = "#e8eef7" }, Json))).GetProperty("theme");
+        Assert.Equal(("#1c3d6e", true, "#0f2a4d", "#e8eef7"), (colored.GetProperty("navColor").GetString(), colored.GetProperty("footer").GetBoolean(),
+            colored.GetProperty("footerColor").GetString(), colored.GetProperty("footerText").GetString()));
+        Assert.False(colored.TryGetProperty("navText", out var navText) && navText.ValueKind != JsonValueKind.Null);
         await Problem(await viewer.PutAsJsonAsync($"{builderPath}/theme", new { accent = "red" }, Json), 403, "forbidden");
 
         // The logo: refused when it isn't square; a square PNG is kept and served.
