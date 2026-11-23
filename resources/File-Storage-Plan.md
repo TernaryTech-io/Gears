@@ -589,16 +589,46 @@ Three steps, each with a review. Tests follow the test tiers: unit tests on ever
 SQLite and LiteDB on files; PostgreSQL, SQL Server, MySQL and MongoDB on throwaway containers
 (never the user's own), removed afterwards.
 
-1. **The storage provider, with the Database provider behind it.**
+1. **The storage provider, with the Database provider behind it.** *Built 2026-11-23, awaiting
+   review* (Ternary.Data, uncommitted; see the notes after this list).
    - `IStorageProvider`, `StorageEntry`, `StorageCapabilities`, and the paging cursor.
    - `DatabaseStorageProvider`: today's chunk store (`EFCoreChunkedFileStorage`, and the LiteDB and
-     MongoDB stores) behind the interface. It lists folders through `FolderRecord`/`ParentFolderId`.
+     MongoDB stores) behind the interface. *Changed while building:* it's a flat store of content
+     ids with no folders. A Database file's name and folder are the catalog's
+     (`FileRecord`/`FolderRecord`), so the provider listing them would be the catalog reading
+     itself.
    - **Streaming:** writing from a stream without copying it into memory first (today's
      `StreamToByteArray` goes), and reads with a byte range.
    - `IFileStore`'s methods and `FileStoreExtensions` stay, and are rebuilt on the provider.
    - The out-of-date remark on `EFCoreFileStore` is fixed.
    - **Tests:** every provider's file store passes the same provider contract suite, with large
      files (a few hundred MB) checked for flat memory.
+   **What step 1 built:**
+   - **Types:** `IStorageProvider`, `StorageEntry`, `StorageCapabilities`, `ByteRange`,
+     `StorageHash`, `StoragePage`, `StorageWriteOptions`, and the change-feed records. A missing
+     capability throws `StorageNotSupportedException`.
+   - **`IFileContentStore`**, exposed as `IFileStore.Content`, a default interface member that all
+     six providers' file stores override. It writes, finds, lists, opens and deletes content
+     without a `FileRecord`.
+   - **`ChunkReadStream`** reads `ChunksPerSave` chunks per query, checking each chunk's place and
+     length, and seeks within a range. `StorageStreams` provides the range, the SHA-256 check
+     (it throws as the last bytes are read) and a stream that owns its store.
+     `Sha256ReadStream` hashes content for LiteDB, which now keeps a `_sha256` in each file's
+     metadata.
+   - **Compatibility:** `IFileStore`'s methods are unchanged, and `Download` still buffers the
+     whole file. The unused abstract `FileStore` base is `[Obsolete]`, and its
+     `StreamToByteArray` is gone. The out-of-date remark on `EFCoreFileStore` and the "SQLite
+     file store" summaries on the other providers are fixed.
+   - **Tests:**
+     - `StorageProviderTestsBase` is the contract that Path will run too.
+     - `DatabaseStorageTestsBase` adds the Database checks: old uploads read through the
+       provider, tamper and missing-chunk detection, windows, 40 random ranges, and no catalog
+       writes.
+     - Results: 57 pass on SQLite, SQL Server (LocalDB), PostgreSQL, MySQL and MongoDB
+       (throwaway containers). LiteDB has 54, with 3 chunk-only tests skipped.
+     - The 256 MB flat-memory test (Performance; under 96 MB above the baseline) passes on
+       SQLite, LiteDB and PostgreSQL.
+     - The full SQLite and LiteDB suites pass on net9.0 and net10.0.
 2. **The catalog.**
    - `FileRecord` and `FolderRecord` gain `Storage`, `ExternalId`, `Path`, `ETag`, `Hash`,
      `ExternalModifiedAt`, `LastSeenAt` and `FileType`. `StorageStatus` gains `Missing`.
