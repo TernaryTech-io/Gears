@@ -37,9 +37,10 @@ public sealed record RuntimeDataset(bool Multiple, bool AllowNew, DatasetSort So
 /// <param name="Builder">The App Builder's settings at that commit: the theme, logo and menu.</param>
 /// <param name="Pages">The Page Builder's pages at that commit.</param>
 /// <param name="ResultLimit">The most rows a page's component reads at once (a table without pages, a CSV download).</param>
+/// <param name="Footer">The footer at that commit (shown while the theme turns it on); <see langword="null"/> when none is built.</param>
 public sealed record RuntimeDto(EnvironmentSlug Environment, string? Commit, ProjectRole Role, AppDto App,
     IReadOnlyList<RuntimeModel> Models, AppBuilderDto? Builder = null, IReadOnlyList<PageDocument>? Pages = null,
-    int ResultLimit = EnvironmentService.DefaultResultLimit, IReadOnlyList<ModuleDocument>? Modules = null);
+    int ResultLimit = EnvironmentService.DefaultResultLimit, IReadOnlyList<ModuleDocument>? Modules = null, PageDocument? Footer = null);
 
 internal static class RuntimeEndpoints
 {
@@ -72,7 +73,8 @@ internal static class RuntimeEndpoints
                 var datasets = await workspace.ReadDatasetsAtAsync(access.Project, head, token);
                 return Results.Ok(new RuntimeDto(environment, head, access.Role, app, [.. Models(model, datasets), .. await DatabaseModelsAsync(workspace, access.Project, head, token)],
                     AppBuilderDto.From(await builder.GetAsync(access.Project, token)), (await pages.ListAsync(access.Project, token)).Pages,
-                    environments.ResultLimit(access.Project, environment), (await modules.ListAsync(access.Project, token)).Modules));
+                    environments.ResultLimit(access.Project, environment), (await modules.ListAsync(access.Project, token)).Modules,
+                    (await pages.FooterAsync(access.Project, token)).Footer));
             }
 
             if (environments.Info(access.Project, environment).AppliedCommit is not { } commit)
@@ -81,7 +83,8 @@ internal static class RuntimeEndpoints
             var applied = await workspace.ReadDatasetsAtAsync(access.Project, commit, token);
             return Results.Ok(new RuntimeDto(environment, commit, access.Role, app, [.. Models(spec, applied), .. await DatabaseModelsAsync(workspace, access.Project, commit, token)],
                 AppBuilderDto.From(await builder.GetAtAsync(access.Project, commit, token)), (await pages.AtCommitAsync(access.Project, commit, token)).Pages,
-                environments.ResultLimit(access.Project, environment), (await modules.AtCommitAsync(access.Project, commit, token)).Modules));
+                environments.ResultLimit(access.Project, environment), (await modules.AtCommitAsync(access.Project, commit, token)).Modules,
+                (await pages.FooterAtAsync(access.Project, commit, token)).Footer));
         });
 
         return api;

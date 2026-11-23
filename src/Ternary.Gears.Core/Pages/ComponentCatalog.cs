@@ -1177,6 +1177,11 @@ public static class ComponentCatalog
                     Default = "bottom-end",
                     Options = NotificationPositions,
                     Help = "Where its notifications show: Show notification's, and its toasts'."
+                },
+                new("footer", "Show the footer", Appearance, PropertyKind.Boolean)
+                {
+                    Default = true,
+                    Help = "Whether the Application's footer shows under this page. Only while the theme has a footer (Theme Designer › Layout)."
                 }
             ],
             [new("load", "Load", "The page is opened."), new("paramsChange", "Address change", "The values in its address change while it's open.")],

@@ -41,7 +41,8 @@ Two App Builder additions:
     checked as `#rrggbb`.
   - New: `FooterRules` (or the footer in `PageService`), to read, save and validate
     `.gears/footer.json` with the page rules but without the page-only parts.
-  - Renaming or deleting a page updates the footer's links to it, like other pages' links.
+  - Its links are checked against the pages when it's saved, like a page's. A page renamed or
+    deleted later leaves them as they are, also like a page's (nothing renames links yet).
 - **Studio:**
   - Theme Designer and `appTheme.ts`.
   - The Page Builder's list and workspace (a third kind, beside page and module).
@@ -77,6 +78,20 @@ Two App Builder additions:
        `github:TernaryTech-io/Gears.UI#5d50632`.
 3. **The footer document:** saving and validating it (components only), page renames, and
    the endpoints.
+   - **Built (2026-11-22):**
+     - `FooterRules` validates the footer as a page, then refuses anything a footer doesn't
+       hold: a page's own properties (only `padding` is the footer's), data items, variables,
+       address values, frames, event handlers, and component types outside `FooterRules.Types`.
+       Those types are columns, containers (plain, collapsible, tabbed), text, text block,
+       image, circular image, icon, HTML, iframe, divider and link. A Link can be shown as a
+       button, so the footer needs no Button.
+     - `PageService.FooterAsync`, `FooterAtAsync`, `SaveFooterAsync` and `DeleteFooterAsync`.
+       Saving checks the footer's links against the pages, and its iframes against the
+       project's sites.
+     - Endpoints: `GET`, `PUT` and `DELETE` on `/api/projects/{id}/footer` (read by a Viewer,
+       saved by a Builder). The runtime has `footer` at the environment's commit, and it's
+       promoted with the pages.
+     - The page has a **Show the footer** property (`footer`, on by default).
 4. **The Page Builder and the app:** the Footer entry, Show the footer, and the footer in the app.
    Tests, and a browser check.
 

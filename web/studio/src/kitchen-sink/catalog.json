@@ -442,6 +442,23 @@
           "showWhen": null,
           "unit": null,
           "optionIcons": false
+        },
+        {
+          "key": "footer",
+          "label": "Show the footer",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": true,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Whether the Application\u0027s footer shows under this page. Only while the theme has a footer (Theme Designer \u203A Layout).",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
         }
       ],
       "events": [

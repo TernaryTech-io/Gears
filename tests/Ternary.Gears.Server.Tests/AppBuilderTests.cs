@@ -9,7 +9,7 @@ namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
 /// The App Builder's settings: an Owner turns the Application off and on; a Builder saves the
-/// theme, a logo (refused when it isn't square) and the menu; renaming and deleting pages update
+/// theme, a logo (refused when it isn't square) and the menu, and the footer; renaming and deleting pages update
 /// the menu; Viewers read but can't save; the runtime has the settings, and Testing gets them, logo
 /// included, when promoted. Real builds; needs the local package feed. A few minutes.
 /// </summary>
@@ -89,7 +89,11 @@ public class AppBuilderTests
         Assert.Empty(after.GetProperty("navigation").GetProperty("menu")[0].GetProperty("children").EnumerateArray());
         Assert.Empty(after.GetProperty("navigation").GetProperty("hidden").EnumerateArray());
 
-        // The runtime has the settings; Testing gets them, and the logo, when promoted.
+        // The footer, promoted with the rest.
+        after = (await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/footer",
+            new { footer = new { components = new[] { new { id = "c", type = "text", name = "copyright", props = new { value = "(c) Online Shop" } } } } }, Json)));
+
+        // The runtime has the settings; Testing gets them, the logo and the footer, when promoted.
         var runtime = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/environments/development/runtime"));
         Assert.Equal("serif", runtime.GetProperty("builder").GetProperty("theme").GetProperty("font").GetString());
         Assert.Equal(HttpStatusCode.NotFound, (await viewer.GetAsync($"{builderPath}/logo?environment=testing")).StatusCode);
@@ -99,6 +103,7 @@ public class AppBuilderTests
         var testing = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/environments/testing/runtime"));
         Assert.Equal("#e8590c", testing.GetProperty("builder").GetProperty("theme").GetProperty("accent").GetString());
         Assert.True(testing.GetProperty("builder").GetProperty("logo").GetBoolean());
+        Assert.Equal("copyright", testing.GetProperty("footer").GetProperty("components")[0].GetProperty("name").GetString());
         var testingLogo = await viewer.GetAsync($"{builderPath}/logo?environment=testing");
         Assert.Equal(await logo.ReadAsByteArrayAsync(), await testingLogo.Content.ReadAsByteArrayAsync());
     }

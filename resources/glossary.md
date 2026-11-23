@@ -244,6 +244,10 @@ A reusable collection of components, usually several, designed to be placed on m
 
 (Earlier, "module" meant one table, form or detail view; those are now components.)
 
+### Footer
+
+The Application's footer: one strip under every page, built in the Page Builder (its **Footer** entry) and saved as `.gears/footer.json`. The Theme Designer turns it on and colors it (Layout tab); a page can turn it off (its **Show the footer** property). It holds components only, such as text, pictures, links and containers for them, with no data, variables or event handlers. It isn't a page, so it has no address, no place in the menu, and no access rules of its own.
+
 # Automation
 
 Planned 2026-11-17 (`resources/Automation-Plan.md`); not built yet.

@@ -17,6 +17,9 @@ public sealed record PageDto(string Commit, PageDocument Page);
 /// <summary>Saves a page: a new one without <paramref name="OriginalName"/>, otherwise that one (renamed if <c>page.name</c> differs).</summary>
 public sealed record SavePageRequest(PageDocument? Page, string? OriginalName);
 
+/// <summary>Saving the footer: the footer, as a page.</summary>
+public sealed record SaveFooterRequest(PageDocument? Footer);
+
 public sealed record ModuleSetDto(string? Commit, IReadOnlyList<ModuleDocument> Modules, IReadOnlyList<PageIssue> Issues)
 {
     public static ModuleSetDto From(ModuleSet set) => new(set.Commit, set.Modules, set.Issues);
@@ -136,6 +139,20 @@ internal static class PageEndpoints
                 throw new GearsException(GearsError.Validation, "Send the page.");
             return Results.Ok(PageSetDto.From(await service.SaveAsync(access.Project, context.CurrentUser(), request.Page, request.OriginalName, token)));
         });
+
+        // The footer (FooterRules): read like a page (Viewer, at Development's head), saved and deleted by Builders.
+        var footer = api.MapGroup("/projects/{id}/footer").RequireAuthorization();
+        footer.MapGet("", async (string id, ProjectService projects, PageService service, HttpContext context, CancellationToken token) =>
+            Results.Ok(await service.FooterAsync(Access(projects, context, id, ProjectRole.Viewer).Project, token)));
+        footer.MapPut("", async (string id, SaveFooterRequest request, ProjectService projects, PageService service, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            if (request.Footer is null)
+                throw new GearsException(GearsError.Validation, "Send the footer.");
+            return Results.Ok(await service.SaveFooterAsync(access.Project, context.CurrentUser(), request.Footer, token));
+        });
+        footer.MapDelete("", async (string id, ProjectService projects, PageService service, HttpContext context, CancellationToken token) =>
+            Results.Ok(await service.DeleteFooterAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), token)));
 
         // Modules (the Module Builder): read like pages (Viewer, at Development's head or another
         // environment's commit), saved and deleted by Builders.
