@@ -103,6 +103,14 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
         return new EnvironmentCatalog(catalog, definitions, unavailable);
     }
 
+    /// <summary>
+    /// The environment's catalog records only, with no storage opened: for the outbox
+    /// (<see cref="Automation.FileEventOutbox"/>), which reads events and files but no content.
+    /// </summary>
+    /// <exception cref="GearsException">Its file store can't be read yet (no database).</exception>
+    public FileCatalog Records(GearsProject project, EnvironmentSlug slug)
+        => new(() => files.OpenStore(project, slug, write: false), [], FileRules.None, loggers.CreateLogger<FileCatalog>());
+
     /// <summary>Uploads a file in one request, streamed: to App files, or to a storage.</summary>
     /// <param name="project">The project.</param>
     /// <param name="user">Who uploads it.</param>

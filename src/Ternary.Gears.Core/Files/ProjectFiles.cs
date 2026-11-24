@@ -141,9 +141,10 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
     /// <param name="content">Its content.</param>
     /// <param name="tags">Its tags.</param>
     /// <param name="metadata">Gears' own metadata to give it (keys starting <c>gears.</c>).</param>
+    /// <param name="arrives">Whether it starts File arrived (through the catalog's outbox); an older file moved into the file store doesn't.</param>
     /// <exception cref="GearsException">The name or file isn't acceptable, or the file store couldn't be written.</exception>
     public StoredFileInfo Upload(GearsProject project, GearsUser user, EnvironmentSlug slug, string fileName, byte[] content,
-        IEnumerable<string>? tags = null, IReadOnlyDictionary<string, string>? metadata = null)
+        IEnumerable<string>? tags = null, IReadOnlyDictionary<string, string>? metadata = null, bool arrives = true)
     {
         licenses.EnsureWritable();
         fileName = Path.GetFileName((fileName ?? "").Trim());
@@ -153,6 +154,17 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
             throw new GearsException(GearsError.Validation, $"{fileName} is empty.");
         if (content.Length > MaxBytes)
             throw new GearsException(GearsError.Validation, $"{fileName} is larger than {MaxBytes / 1024 / 1024} MB.");
+        if (arrives)
+        {
+            // Through the catalog, so its Uploaded event waits in the outbox for File arrived.
+            using var upload = new MemoryStream(content, writable: false);
+            var catalog = new FileCatalog(() => OpenStore(project, slug, write: true), []);
+            var uploaded = catalog.UploadAsync(new FileUpload
+            {
+                FileName = fileName, Content = upload, Length = content.Length, Tags = tags, Metadata = metadata, By = user.Id
+            }).GetAwaiter().GetResult();
+            return Describe(uploaded, Users());
+        }
         return Write(project, slug, store =>
         {
             using var stream = new MemoryStream(content, writable: false);

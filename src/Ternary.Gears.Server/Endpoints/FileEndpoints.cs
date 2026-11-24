@@ -77,7 +77,7 @@ internal static partial class FileEndpoints
         });
 
         files.MapPost("", async (string id, string kind, string? fileName, string? tags, string? storage, ProjectService projects, EnvironmentCatalogs catalogs,
-            Ternary.Gears.Automation.AutomationEvents events, HttpContext context, CancellationToken token) =>
+            Ternary.Gears.Automation.FileEventOutbox outbox, HttpContext context, CancellationToken token) =>
         {
             var project = Project(projects, context, id, ProjectRole.Editor);
             var slug = Kind(kind);
@@ -85,7 +85,7 @@ internal static partial class FileEndpoints
                 limit.MaxRequestBodySize = await catalogs.RequestLimitAsync(project, slug, storage, token);
             var uploaded = await catalogs.UploadAsync(project, context.CurrentUser(), slug, storage, fileName ?? "", context.Request.Body,
                 context.Request.ContentLength, Tags(tags), token);
-            Arrived(events, project, slug, uploaded, context);
+            outbox.Nudge();
             return Results.Ok(uploaded);
         });
 
@@ -109,11 +109,11 @@ internal static partial class FileEndpoints
             Results.Ok(await catalogs.GetUploadAsync(Project(projects, context, id, ProjectRole.Editor), Kind(kind), session, token)));
 
         files.MapPost("/uploads/{session}/finish", async (string id, string kind, string session, ProjectService projects, EnvironmentCatalogs catalogs,
-            Ternary.Gears.Automation.AutomationEvents events, HttpContext context, CancellationToken token) =>
+            Ternary.Gears.Automation.FileEventOutbox outbox, HttpContext context, CancellationToken token) =>
         {
             var project = Project(projects, context, id, ProjectRole.Editor);
             var uploaded = await catalogs.FinishUploadAsync(project, Kind(kind), session, token);
-            Arrived(events, project, Kind(kind), uploaded, context);
+            outbox.Nudge();
             return Results.Ok(uploaded);
         });
 
@@ -148,10 +148,6 @@ internal static partial class FileEndpoints
 
     /// <summary>The largest part one request carries.</summary>
     public const long MaxPartBytes = 64L * 1024 * 1024;
-
-    /// <summary>File arrived: the workflows listening for it start, in the background.</summary>
-    private static void Arrived(Ternary.Gears.Automation.AutomationEvents events, GearsProject project, EnvironmentSlug slug, StoredFileInfo uploaded, HttpContext context)
-        => _ = events.FileArrivedAsync(project, slug, new(uploaded.Id, uploaded.FileName, uploaded.Size, uploaded.DataSource, context.CurrentUser().Email));
 
     private static string TypeOf(StoredFileInfo info) => string.IsNullOrWhiteSpace(info.MimeType) ? "application/octet-stream" : info.MimeType;
 

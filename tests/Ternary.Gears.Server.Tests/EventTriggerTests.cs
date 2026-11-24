@@ -103,6 +103,117 @@ public class EventTriggerTests
         Assert.Equal(AutomationEvents.MaxDepth, (await Runs("echo")).Count);
     }
 
+    /// <summary>
+    /// File-Storage-Plan S4 step 3: the catalog's outbox. Uploads (the Studio's and a data
+    /// source's) and a scan's findings in a connected storage start File arrived, File changed and
+    /// File missing, each once, filtered by storage and folder.
+    /// </summary>
+    [Fact]
+    public async Task Uploads_and_scans_start_file_arrived_changed_and_missing_once_through_the_outbox()
+    {
+        var share = Path.Combine(Path.GetTempPath(), $"gears-outbox-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(share);
+        try
+        {
+            using var app = new GearsApp(Edition.Enterprise);
+            var owner = await app.ActivateAsync();
+            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Ledger", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var development = $"/api/projects/{id}/environments/development";
+            await SaveModelAsync(owner, id, new
+            {
+                models = new object[] { new { name = "Note", properties = new object[] { new { name = "Text", type = "String", maxLength = 100 } } } },
+                dataSources = new[] { new { name = "Customer List", kind = "Csv", csv = new { separator = ";" }, fileName = "customers.csv" } }
+            });
+            await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/storages", new { name = "Share", kind = "Path" }, Json));
+            await Ok<JsonElement>(await owner.PutAsJsonAsync($"{development}/storages/Share/location", new { settings = new { root = share } }, Json));
+            async Task Save(string name, string type, object settings) => await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/workflows",
+                new { workflow = new { name, nodes = new object[] { new { id = "on", type, settings } }, connections = Array.Empty<object>() } }, Json));
+            async Task<List<JsonElement>> Runs(string workflow) =>
+                [.. (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/workflows/runs?workflow={workflow}"))).EnumerateArray()
+                    .Where(r => r.GetProperty("status").GetString() != "Running")];
+            async Task<JsonElement> File(string workflow, int index) => (await Ok<JsonElement>(await owner.GetAsync(
+                $"/api/projects/{id}/workflows/runs/{(await Runs(workflow)).OrderBy(r => r.GetProperty("started").GetDateTime()).ElementAt(index).GetProperty("id").GetString()}")))
+                .GetProperty("trace")[0].GetProperty("input")[0].GetProperty("state").GetProperty("values").GetProperty("file");
+            await Save("any-file", "FileArrivedTrigger", new { });
+            await Save("app-files", "FileArrivedTrigger", new { storage = "App files" });
+            await Save("inbox", "FileArrivedTrigger", new { storage = "Share", folder = "/Inbox" });
+            await Save("changed", "FileChangedTrigger", new { storage = "Share" });
+            await Save("missing", "FileMissingTrigger", new { name = "*.pdf" });
+
+            // Uploads through the server: the Studio's and a data source's.
+            await Ok<JsonElement>(await owner.PostAsync($"{development}/files?fileName=notes.txt", new ByteArrayContent("hi"u8.ToArray())));
+            await Ok<JsonElement>(await owner.PutAsync($"{development}/data-source-files/{Uri.EscapeDataString("Customer List")}?fileName=customers.csv",
+                new ByteArrayContent(Encoding.UTF8.GetBytes(Csv))));
+            await WaitForAsync(async () => (await Runs("app-files")).Count == 2);
+            var uploaded = await File("app-files", 1);
+            Assert.Equal(("customers.csv", "Customer List", "uploaded", "App files"), (uploaded.GetProperty("name").GetString(),
+                uploaded.GetProperty("dataSource").GetString(), uploaded.GetProperty("event").GetString(), uploaded.GetProperty("storage").GetString()));
+            Assert.Contains("@", uploaded.GetProperty("by").GetString());
+
+            // A scan in a workflow on the server: Scan storage, then Record files.
+            var index = new
+            {
+                name = "index",
+                nodes = new object[]
+                {
+                    new { id = "start", type = "ManualTrigger" },
+                    new { id = "scan", type = "ScanStorage", settings = (object)new { storage = "Share" } },
+                    new { id = "record", type = "RecordFiles" }
+                },
+                connections = new[] { new { from = "start", output = "Success", to = "scan" }, new { from = "scan", output = "Files", to = "record" } }
+            };
+            async Task Scan() => Assert.Equal("Completed", (await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/workflows/run",
+                new { workflow = index }, Json))).GetProperty("status").GetString());
+            System.IO.Directory.CreateDirectory(Path.Combine(share, "Inbox"));
+            var invoice = Path.Combine(share, "Inbox", "invoice.pdf");
+            System.IO.File.WriteAllBytes(invoice, [1, 2, 3]);
+            System.IO.File.WriteAllBytes(Path.Combine(share, "readme.txt"), [4]);
+            await Scan();
+            await WaitForAsync(async () => (await Runs("any-file")).Count == 4);
+            await WaitForAsync(async () => (await Runs("inbox")).Count == 1);
+            var found = await File("inbox", 0);
+            Assert.Equal(("invoice.pdf", "/Inbox/invoice.pdf", "found", "Share", "pipeline:index"), (found.GetProperty("name").GetString(),
+                found.GetProperty("path").GetString(), found.GetProperty("event").GetString(), found.GetProperty("storage").GetString(), found.GetProperty("by").GetString()));
+
+            System.IO.File.WriteAllBytes(invoice, [1, 2, 3, 4, 5]);
+            System.IO.File.SetLastWriteTimeUtc(invoice, DateTime.UtcNow.AddMinutes(5));
+            await Scan();
+            await WaitForAsync(async () => (await Runs("changed")).Count == 1);
+            Assert.Equal("modified", (await File("changed", 0)).GetProperty("event").GetString());
+            System.IO.File.Delete(invoice);
+            await Scan();
+            await WaitForAsync(async () => (await Runs("missing")).Count == 1);
+
+            // Each event started its workflows once; nothing that didn't match started.
+            await Task.Delay(2 * (int)FileEventOutbox.Every.TotalMilliseconds);
+            Assert.Equal((4, 2, 1, 1, 1), ((await Runs("any-file")).Count, (await Runs("app-files")).Count, (await Runs("inbox")).Count,
+                (await Runs("changed")).Count, (await Runs("missing")).Count));
+        }
+        finally
+        {
+            try { Directory.Delete(share, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public void File_triggers_take_the_files_their_settings_name()
+    {
+        FileEventInfo File(string? storage, string? path, string name = "march.pdf", string? source = null)
+            => new(FileEventKind.Arrived, "found", "1", name, 10, storage, path, source, null, DateTime.UtcNow);
+        Assert.True(AutomationEvents.Matches(new() { }, File(null, null)));
+        Assert.True(AutomationEvents.Matches(new() { Storage = "App files" }, File(null, null)));
+        Assert.False(AutomationEvents.Matches(new() { Storage = "App files" }, File("Share", "/march.pdf")));
+        Assert.True(AutomationEvents.Matches(new() { Storage = "share" }, File("Share", "/march.pdf")));
+        Assert.True(AutomationEvents.Matches(new() { Folder = "Invoices/" }, File("Share", "/Invoices/2026/march.pdf")));
+        Assert.False(AutomationEvents.Matches(new() { Folder = "/Invoices" }, File("Share", "/Invoices-old/march.pdf")));
+        Assert.False(AutomationEvents.Matches(new() { Folder = "/Invoices" }, File(null, null)));
+        Assert.False(AutomationEvents.Matches(new() { Name = "*.csv" }, File("Share", "/march.pdf")));
+        Assert.True(AutomationEvents.Matches(new() { DataSource = "customer list" }, File(null, null, "c.csv", "Customer List")));
+        Assert.Equal([FileEventKind.Arrived, FileEventKind.Arrived, FileEventKind.Arrived, FileEventKind.Changed, FileEventKind.Changed, FileEventKind.Missing],
+            new[] { "uploaded", "found", "returned", "replaced", "modified", "missing" }.Select(a => FileEventInfo.KindOf(a)!.Value));
+        Assert.Null(FileEventInfo.KindOf("renamed"));
+    }
+
     [Theory]
     [InlineData("*.csv", "orders.CSV", true)]
     [InlineData("orders-??.xlsx", "orders-07.xlsx", true)]

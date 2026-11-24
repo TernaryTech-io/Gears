@@ -191,3 +191,35 @@ internal sealed class ScheduleService(Automation.AutomationTriggers triggers, Se
         catch (OperationCanceledException) { }
     }
 }
+
+/// <summary>
+/// Raises the file events waiting in each environment's catalog (File-Storage-Plan S4 step 3):
+/// every <see cref="Automation.FileEventOutbox.Every"/>, and at once after an upload through the server.
+/// </summary>
+internal sealed class FileEventService(Automation.FileEventOutbox outbox, Setup.SetupService setup, IHostApplicationLifetime lifetime,
+    ILogger<FileEventService> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(Timeout.Infinite, lifetime.ApplicationStarted).ContinueWith(_ => { }, TaskScheduler.Default);
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                if (setup.IsComplete)
+                {
+                    try
+                    {
+                        await outbox.DrainAsync(stoppingToken);
+                    }
+                    catch (Exception e) when (e is not OperationCanceledException)
+                    {
+                        logger.LogError(e, "The file events couldn't be raised.");
+                    }
+                }
+                await outbox.WaitAsync(stoppingToken);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+}

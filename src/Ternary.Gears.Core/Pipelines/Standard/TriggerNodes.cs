@@ -154,8 +154,8 @@ public sealed class RespondNode(WorkflowReply? reply = null) : Node<RespondSetti
     }
 }
 
-/// <summary>The File arrived trigger's settings.</summary>
-public sealed class FileArrivedSettings
+/// <summary>The File arrived, File changed and File missing triggers' settings: which files they're for.</summary>
+public sealed class FileEventSettings
 {
     [Display(Name = "File name", Description = "Which files: a name, or a pattern with * and ? (*.csv). Any file when it's empty.")]
     public string? Name { get; set; }
@@ -163,16 +163,46 @@ public sealed class FileArrivedSettings
     [Picks(SettingPicks.DataSource)]
     [Display(Name = "Data source", Description = "Only the files uploaded for this External Data Source.")]
     public string? DataSource { get; set; }
+
+    [Picks(SettingPicks.Storage)]
+    [Display(Name = "Storage", Description = "Only the files in this storage (App files for the Project Database's own); any storage when it's empty.")]
+    public string? Storage { get; set; }
+
+    [Display(Name = "Folder", Description = "Only the files in this folder or the folders in it, from the storage's root (/Invoices).")]
+    public string? Folder { get; set; }
 }
 
 /// <summary>
-/// Timers &amp; Triggers: a file uploaded to the environment's File Storage (in the Studio, or as an
-/// External Data Source's file). The item it sends on holds <c>file</c>: its id, name, size, data
-/// source and who uploaded it.
+/// Timers &amp; Triggers: a file arrived in the environment's File Storage: uploaded (in the
+/// Studio, as an External Data Source's file, through the app's API), or found by a scan, or back
+/// after it was Missing. The item it sends on holds <c>file</c>: its id, name, size, storage,
+/// path, data source, what happened (<c>event</c>), and who did it.
 /// </summary>
 [NodeType("File arrived", Key = "FileArrivedTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
-    Description = "Starts a run when a file is uploaded to the environment's File Storage, by its name or data source.")]
-public sealed class FileArrivedTriggerNode : Node<FileArrivedSettings>
+    Description = "Starts a run when a file is uploaded, or a scan finds one, by its name, data source, storage or folder.")]
+public sealed class FileArrivedTriggerNode : Node<FileEventSettings>
+{
+    public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+}
+
+/// <summary>
+/// Timers &amp; Triggers: a file's content changed: replaced through Gears, or changed outside it
+/// (a scan found it). Renames, moves, tags and metadata don't start it. The item holds <c>file</c>, as File arrived's does.
+/// </summary>
+[NodeType("File changed", Key = "FileChangedTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
+    Description = "Starts a run when a file's content changes, through Gears or outside it, by its name, storage or folder.")]
+public sealed class FileChangedTriggerNode : Node<FileEventSettings>
+{
+    public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+}
+
+/// <summary>
+/// Timers &amp; Triggers: a scan found that a file is gone from its storage: it's Missing in the
+/// catalog. The item holds <c>file</c>, as File arrived's does.
+/// </summary>
+[NodeType("File missing", Key = "FileMissingTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
+    Description = "Starts a run when a scan finds a file gone from its storage, by its name, storage or folder.")]
+public sealed class FileMissingTriggerNode : Node<FileEventSettings>
 {
     public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
 }

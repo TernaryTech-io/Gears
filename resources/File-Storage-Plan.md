@@ -766,6 +766,61 @@ Five steps, each with a review:
    - **File arrived** gains Storage and Folder filters, beside its name and data source. **File
      changed** and **File missing** are new, with the same filters.
    - **Tests:** server tests for each trigger, by each route.
+
+   **Decided by the user, 2026-11-24 (all as recommended):**
+   - **A Pending flag** on the catalog's events: no cursor, and no clock to agree on.
+   - **Every upload goes through the outbox**, the Studio's and data sources' too. The server reads
+     at once after its own.
+   - **File changed is for content changes:** replaced, or modified outside Gears. Renames, moves,
+     tags and metadata don't start it.
+
+   *Built 2026-11-24* (Gears and Ternary.Data Core):
+   - **Ternary.Data:**
+     - `FileEvent.Pending` (indexed, nullable) is `true` for a file's uploaded, found, returned,
+       replaced, modified and missing events, written by the catalog's `Raise`. Folders' events
+       aren't pending. Older rows are null, so they're never raised.
+     - `IFileCatalog.PendingEventsAsync(max)` gives the oldest first, each with its file as it is
+       now (null once purged). `MarkRaisedAsync(ids)` clears them.
+   - **The outbox** (`Automation/FileEventOutbox.cs`):
+     - It drains every environment's catalog: Development, and every built one. It uses
+       `EnvironmentCatalogs.Records`, which opens no storage, and takes 100 events at a time.
+     - Each event goes to `AutomationEvents.FileEventAsync`, and then it's marked raised: at least
+       once.
+     - One drain runs at a time. The server's `FileEventService` drains every 5 seconds, and at
+       once when an upload `Nudge`s it.
+   - **Uploads:**
+     - The Studio's upload endpoints (in one request, or in parts) nudge the outbox, instead of
+       raising File arrived themselves.
+     - A data source's upload now goes through the catalog (`ProjectFiles.Upload` with `arrives`),
+       so it writes its event. Moving older files into the file store doesn't.
+     - The app's API and the Worker's scans are picked up at the next drain.
+   - **The triggers** (`TriggerNodes.cs`) share `FileEventSettings`:
+     - File name, Data source, Storage (App files for the Project Database's own), and Folder
+       (with the folders in it);
+     - **File arrived** (uploaded, found, returned), and the new **File changed** (replaced,
+       modified) and **File missing** (missing).
+     - Their item's `file` has id, name, size, storage, path, dataSource, `event` (the catalog's
+       action), `by` (a user's email, or `pipeline:{name}`), and at. `uploadedBy` is kept, the same
+       as `by`.
+   - **Tests:**
+     - **Ternary.Data:** `Outbox_HoldsAFilesArrivalsChangesAndMissing_UntilTheyreRaised`.
+     - **Server** (`EventTriggerTests`): an upload through the Studio and one for a data source
+       start File arrived with `storage = App files`. Then a scan workflow on the server, on a
+       temp Path storage, starts:
+       - File arrived, filtered to `/Inbox`, by `pipeline:index`;
+       - File changed, when the content changes;
+       - File missing (`*.pdf`), when it's deleted.
+
+       Each starts once; nothing that doesn't match starts. A unit test covers the matching and
+       the actions' kinds.
+     - Ternary.Data passes on SQLite and LiteDB; the event trigger tests pass (7).
+   - **Fixed after the first full run** (4 failed: a recreate couldn't delete a SQLite
+     database). The outbox's reads every 5 seconds kept the file open through SQLite's pooled
+     connections. Now:
+     - it skips a project whose lock is taken (`BuildQueue.IsBusy`: a build, a recreate, a commit);
+     - it lets go of a SQLite file after each drain (`SqlitePools.Release`).
+   - **Committed 2026-11-24** (Ternary.Data.Core 6ed2c30, Ternary.Data 7a4c63a, and Gears), after the full
+     server Integration suite passed (87 passed, 3 skipped, 28 minutes).
 4. **The Index pipeline and the Studio.**
    - **Adding a connected storage** writes `.gears/pipelines/index-<name>.json`:
      - Schedule (hourly) and Manual triggers;

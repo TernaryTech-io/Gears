@@ -103,7 +103,7 @@ public sealed class DataSourceFiles(ProjectFiles files, IOptions<WorkspaceOption
             {
                 var user = db.Find<GearsUser>(q => q.ToList()).FirstOrDefault(u => u.Id == record.UploadedBy) ?? new GearsUser { Id = record.UploadedBy };
                 files.Upload(project, user, slug, record.FileName, File.ReadAllBytes(path),
-                    metadata: new Dictionary<string, string> { [ProjectFiles.DataSourceMetadata] = record.Source });
+                    metadata: new Dictionary<string, string> { [ProjectFiles.DataSourceMetadata] = record.Source }, arrives: false);
             }
             db.Delete(record);
             if (Directory.Exists(folder))
