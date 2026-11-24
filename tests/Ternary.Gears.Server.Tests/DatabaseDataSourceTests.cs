@@ -153,7 +153,7 @@ public class DatabaseDataSourceTests
         Assert.Equal(["CrmAccount", "CrmContact", "CrmRegion"], crmSchema.GetProperty("sources").EnumerateArray().Select(s => s.GetProperty("name").GetString()));
         Assert.Equal(("Sqlite", false, true), (crmSchema.GetProperty("dialect").GetString(), crmSchema.GetProperty("canWrite").GetBoolean(), crmSchema.GetProperty("canRaw").GetBoolean()));
         var projectSchema = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/query/schema?environment=development"));
-        Assert.Equal(["Note"], projectSchema.GetProperty("sources").EnumerateArray().Select(s => s.GetProperty("name").GetString()));
+        Assert.Equal(["Note", "Files"], projectSchema.GetProperty("sources").EnumerateArray().Select(s => s.GetProperty("name").GetString()));
         // Any member runs builder queries, on the table's and columns' own names.
         var ran = await Ok<JsonElement>(await editor.PostAsJsonAsync($"/api/projects/{id}/query/run?{onCrm}", new
         {

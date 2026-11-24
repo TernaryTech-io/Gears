@@ -175,10 +175,10 @@ public class QueryJoinTests
         // The schema lists each model's relationships, and the datasets to join.
         var schema = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/query/schema"));
         var order = schema.GetProperty("sources").EnumerateArray().Single(s => s.GetProperty("name").GetString() == "Order");
-        Assert.Equal(["Customer", "Lines", "Priority", "Tags"], order.GetProperty("relations").EnumerateArray().Select(r => r.GetProperty("name").GetString()));
+        Assert.Equal(["Customer", "Lines", "Priority", "Tags", "Files"], order.GetProperty("relations").EnumerateArray().Select(r => r.GetProperty("name").GetString()));
         Assert.Equal("OrderTag", order.GetProperty("relations")[3].GetProperty("link").GetProperty("table").GetString());
         var customer = schema.GetProperty("sources").EnumerateArray().Single(s => s.GetProperty("name").GetString() == "Customer");
-        Assert.Equal(["Order.Customer"], customer.GetProperty("relations").EnumerateArray().Select(r => r.GetProperty("name").GetString()));
+        Assert.Equal(["Order.Customer", "Files"], customer.GetProperty("relations").EnumerateArray().Select(r => r.GetProperty("name").GetString()));
         Assert.Equal(["Priority", "Tag"], schema.GetProperty("datasets").EnumerateArray().Select(d => d.GetProperty("name").GetString()));
 
         async Task<List<string>> Rows(object query)

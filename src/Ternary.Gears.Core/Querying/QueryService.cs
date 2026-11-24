@@ -62,7 +62,8 @@ public sealed class QueryService(ModelService models, ProjectWorkspace workspace
         try
         {
             var (expanded, sources) = QueryRelations.Expand(query, [.. schema.Select(s => s.Source), .. QuerySchema.Datasets(document, provider)],
-                model => QueryRelations.Of(document, model, joinTables));
+                // The schema's relations: the models' own, and the catalog's (Files).
+                model => schema.FirstOrDefault(s => string.Equals(s.Source.Name, model, StringComparison.Ordinal))?.Relations ?? []);
             return QueryTranslator.Translate(expanded, sources, QuerySchema.DialectOf(project.Provider));
         }
         catch (QueryException e)
