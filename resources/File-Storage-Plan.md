@@ -583,6 +583,146 @@ catalog ids.
 **S10's OAuth work can move earlier** if the API storages matter sooner. It doesn't depend on
 anything after S2.
 
+### S4: Scans, in steps (drafted 2026-11-24)
+
+What's there to build on:
+- **S1:** `StorageChanges.WalkAsync` and `Compare` (against `KnownEntry`s). The catalog's
+  `ExternalId`, `Path`, `ETag`, `ExternalModifiedAt`, `LastSeenAt`, `StorageStatus.Missing`, and
+  the `FileEvent` table, written by every catalog change.
+- **S3:** `.gears/storage.json` with `scan` kept as written; each environment's location in the
+  Vault; `EnvironmentCatalogs` on the server and `GearsStorage` in the app.
+- **Automation:**
+  - pipelines run in the Worker, and workflows on the server;
+  - the Schedule trigger fires both from the server;
+  - `AutomationEvents` starts workflows from File arrived (Studio and data source uploads only)
+    and Record changed;
+  - the Worker never calls the server: the server reads the environment's database (runs,
+    heartbeats) and sends the Worker commands.
+
+**Decided by the user, 2026-11-24 (all as recommended):**
+- **The Index is a pipeline in the Worker.** It sends one item per changed file, so a first scan
+  can be resumed and each file retried. A Path storage must be reachable from the Worker's
+  machine.
+- **`FileEvent` rows are the outbox for File events.** The server reads them, and the Worker
+  still never calls the server.
+- **Read properties covers everything listed:**
+  - a hash;
+  - EXIF (MetadataExtractor, Apache-2.0);
+  - PDF information (PdfPig, Apache-2.0);
+  - Office core properties, read from the file's zip.
+- **The schedule lives in the Index pipeline's Schedule trigger,** and `storage.json` keeps only
+  the scan filters.
+
+Five steps, each with a review:
+1. **The scan in Ternary.Data.**
+   - **`IFileCatalog`** gains:
+     - `KnownAsync(storage)`: the catalog's entries for a storage, as `KnownEntry`s;
+     - `RecordAsync(storage, change)`, which applies one change:
+       - **Added** makes the record, with `ExternalId`, `Path`, size, ETag, times and
+         `LastSeenAt`, its folders, and the `found` event;
+       - **Changed** updates them, with the `changed outside` event;
+       - **Removed** marks it Missing, with the `missing` event;
+       - a Missing entry that's seen again comes back, with `returned`.
+   - **A scan's state per storage** (a `StorageScan` record): when it started and finished, its
+     counts, and a change feed's token (unused until S10).
+   - **Safety:** Removed is only worked out after a whole walk. A walk that fails part way marks
+     nothing Missing.
+   - **Reads of a Missing file** answer "missing" (410), not a storage error.
+   - **Tests:** the catalog contract on every provider, against a temp folder and the in-memory
+     storage.
+
+   *Built 2026-11-24, awaiting review* (Ternary.Data Core and Api, and Gears, uncommitted):
+   - **`ScanAsync`** walks the whole storage and compares it with the catalog.
+     - **It records the folders itself**, on one thread and in walk order, so a file's folder is
+       always there before the file. Pipeline items can then be recorded in any order.
+     - **It returns only the files' changes,** for `RecordAsync`.
+     - **Missing records are left out of the comparison,** so a file that comes back shows as
+       Added. `RecordAsync` matches it by storage and `ExternalId` and brings it back.
+     - **A scan of one folder** (`ScanOptions.Folder`, with or without subfolders) leaves the
+       rest of the storage alone.
+     - **The Database can't be scanned:** that's `StorageNotSupportedException`.
+   - **`RecordAsync`** is safe to repeat: a retried item adds no second event. Its events:
+     - `found` for a new file;
+     - `modified` for changed content;
+     - `missing` for a gone file;
+     - `returned` for a Missing file that's back.
+   - **`ScanOptions.Include`** filters only new and changed entries, and a folder it leaves out
+     leaves out its contents. A file the catalog has is marked Missing when it's gone, whatever the
+     filter says.
+   - **Source metadata:**
+     - it's `source.*` (`FileCatalog.SourcePrefix`): the storage's properties, such as Path's
+       `hidden`, plus `ScanDetails.Source`;
+     - each record replaces it, and people's own keys are kept;
+     - `ScanDetails` also carries a hash (used where the storage has none) and a MIME type.
+   - **`StorageScan`:** one row per storage, with its counts, `Error`, `LastFinishedAt`, and a
+     change feed's `Token`. `ScanStateAsync` reads it. A walk that fails part way keeps why and
+     marks nothing Missing.
+   - **Reading a Missing file** is still tried, in case it's back. If it's still gone, that's
+     `FileMissingException`, which is 410:
+     - in Ternary.Data.Api;
+     - in Gears, as the new `GearsError.Gone`.
+   - **Changed from the plan:** `LastSeenAt` moves only when a record changes. Touching every row
+     on every scan would be 100k writes an hour for a large share. `StorageScan.LastFinishedAt` is
+     "seen as of".
+   - **Tests:** seven scan tests in `FileCatalogTestsBase`, plus `StorageScan` in the upgrade
+     test:
+     - things found outside Gears, folders first;
+     - changes, Missing, and coming back;
+     - source metadata;
+     - filters;
+     - one folder;
+     - a walk that fails part way, through a storage that fails on one folder;
+     - the Database refused.
+
+     The suite passes on every provider (net10.0; SQLite on net9.0 too):
+
+     | Provider | Passed | Skipped |
+     |---|---|---|
+     | SQLite | 30 | 0 |
+     | PostgreSQL | 30 | 0 |
+     | MySQL | 30 | 0 |
+     | SQL Server | 30 | 0 |
+     | LiteDB | 29 | 1 (the relational upgrade test) |
+     | MongoDB | 29 | 1 (the relational upgrade test) |
+   - **Committed 2026-11-24** (Ternary.Data.Core b94991a, Ternary.Data.Api ca47768, Ternary.Data
+     f904950, and Gears), after the full server Integration suite passed (84 passed, 3 skipped,
+     28 minutes).
+2. **The nodes:** a Storage category.
+   - **Scan storage** (storage, folder, subfolders). It walks the storage, compares the walk with
+     the catalog, and sends on an item per change: `file` (storage, id, path, name, size, times,
+     ETag) and `change`. It honours the storage's `scan` filters: folders, name patterns, skip
+     hidden and temporary files.
+   - **Read properties** (which to read). It writes `source.*` metadata into the item, and the
+     catalog keeps it apart from the Builder's:
+     - a hash, when the storage has none;
+     - EXIF for images;
+     - PDF document information;
+     - Office document properties.
+   - **Record files:** applies each item's change to the catalog (step 1), with its `source.*`.
+   - They run in pipelines (the Worker) and workflows (the server).
+   - **Tests:** unit tests on each node, and a pipeline run on a temp folder.
+3. **File events:** File arrived, File changed and File missing.
+   - **The catalog's `FileEvent` rows are the outbox.** The server reads each running
+     environment's new events, and starts the workflows whose triggers match. So uploads, app
+     uploads and scans in the Worker all raise events the same way.
+   - **File arrived** gains Storage and Folder filters, beside its name and data source. **File
+     changed** and **File missing** are new, with the same filters.
+   - **Tests:** server tests for each trigger, by each route.
+4. **The Index pipeline and the Studio.**
+   - **Adding a connected storage** writes `.gears/pipelines/index-<name>.json`:
+     - Schedule (hourly) and Manual triggers;
+     - Scan storage, then Read properties, then Record files.
+     The Builder can change it like any pipeline. Removing the storage leaves it, and the Studio
+     says so.
+   - **The Storages page** shows each environment's last scan and its counts, and has **Scan
+     now**. The storage's form gains the scan filters.
+   - **The Database Storage page** shows Missing, and filters by it.
+5. **The exit test:** connected Path and S3 storages.
+   - Files are added, changed and removed outside Gears.
+   - The Index pipeline finds them: new records with `source.*`, changes, and Missing.
+   - A file that comes back is no longer Missing.
+   - A workflow on each of the three triggers starts once per event.
+
 ### S3: Connected storage in Gears, in steps (drafted 2026-11-23)
 
 What's there to build on:

@@ -323,6 +323,10 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
         {
             throw NoFile();
         }
+        catch (FileMissingException e)
+        {
+            throw new GearsException(GearsError.Gone, e.Message);
+        }
         catch (FileStorageException e)
         {
             throw new GearsException(GearsError.Validation, e.Message);
