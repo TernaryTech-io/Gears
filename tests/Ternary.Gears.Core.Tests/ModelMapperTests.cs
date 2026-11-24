@@ -73,6 +73,25 @@ public class ModelMapperTests
     }
 
     [Fact]
+    public void A_file_type_is_marked_on_its_class_reads_back_and_comes_off()
+    {
+        var document = Shop();
+        document.Models.Add(new RecordModel
+        {
+            Name = "Contract", FileType = true,
+            Properties = [new() { Name = "Counterparty", Type = PropertyType.String, MaxLength = 100 }, new() { Name = "SignedOn", Type = PropertyType.Date, Nullable = true }]
+        });
+        var spec = Merge(document);
+        var read = ModelMapper.Read(spec);
+        Assert.True(read.Models.Single(m => m.Name == "Contract").FileType);
+        Assert.False(read.Models.Single(m => m.Name == "Product").FileType);
+        Assert.True(CodeCompiler.Compile(spec).Success);
+
+        read.Models.Single(m => m.Name == "Contract").FileType = false;
+        Assert.False(ModelMapper.Read(Merge(read, spec)).Models.Single(m => m.Name == "Contract").FileType);
+    }
+
+    [Fact]
     public void GeneratedCode_Compiles()
     {
         _ = typeof(Ternary.Data.PgSql.PgSqlDataSourceFactory).Assembly;

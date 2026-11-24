@@ -258,7 +258,7 @@ public sealed class GearsModels
         {
             return Provider(model).Fetch(model.Type, id);
         }
-        catch (KeyNotFoundException)
+        catch (Exception e) when (e is KeyNotFoundException or RecordNotFoundException || e.InnerException is KeyNotFoundException or RecordNotFoundException)
         {
             return null;
         }

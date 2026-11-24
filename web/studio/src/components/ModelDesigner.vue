@@ -1148,6 +1148,9 @@ const slideoverOpen = computed({
               <TInput :model-value="record.description ?? ''" :disabled="!canEdit" placeholder="What this model holds"
                 @update:model-value="v => record!.description = text(String(v))" />
             </TFormField>
+            <TSwitch v-if="!record.source && !record.shape" :model-value="!!record.fileType" :disabled="!canEdit" label="File type"
+              :description="record.fileType ? 'Its records describe files: one per file, keyed by its file. Files are given this type, and their fields, on the Files page.' : 'Make it a file type, whose records describe files (a Contract with its Counterparty and Signed on).'"
+              @update:model-value="v => record!.fileType = v || undefined" />
           </div>
 
           <div v-if="record.source && !record.missing" class="project-copy small">

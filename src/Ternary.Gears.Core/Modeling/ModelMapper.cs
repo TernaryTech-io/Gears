@@ -67,7 +67,8 @@ public static class ModelMapper
             OriginalName = record.Name,
             Description = record.Description,
             Interface = recordInterface,
-            StoredName = Find(record.Attributes, "DbTable") is { } table ? Positional(table) : null
+            StoredName = Find(record.Attributes, "DbTable") is { } table ? Positional(table) : null,
+            FileType = Find(record.Attributes, "DbFileType") is not null
         };
         // Positions follow the class's member order; developers' members and relation keys don't count.
         var position = 0;
@@ -558,6 +559,12 @@ public static class ModelMapper
                 record.BaseInterfaces.Add(new CodeTypeRef(baseInterface.Name, baseInterface.Namespace));
             }
             record.Description = Blank(model.Description);
+            // A file type's class says so (File-Storage-Plan S5).
+            var fileType = Find(record.Attributes, "DbFileType");
+            if (model.FileType && fileType is null)
+                record.HasAttribute<DbFileTypeAttribute>();
+            else if (!model.FileType && fileType is not null)
+                record.Attributes.Remove(fileType);
             MergeProperties(record, model, provider);
             MergeRelations(record, model);
             Order(record, model, document);

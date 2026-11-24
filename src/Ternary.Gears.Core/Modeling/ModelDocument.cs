@@ -308,6 +308,14 @@ public sealed class RecordModel
     public bool Shape { get; set; }
 
     /// <summary>
+    /// A file type (File-Storage-Plan S5): its records describe files in the catalog, one per
+    /// file, each keyed by the file's id (<c>[DbFileType]</c> on the class). A file names its type
+    /// by the model's name; one with none is Unclassified.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FileType { get; set; }
+
+    /// <summary>
     /// For an External Data Source's model: the Project Database model it was added as (Add to the
     /// Project Database), with its own class and table. The Data Source node writes the records it
     /// reads there, as the source records. Null for none (and not written then).

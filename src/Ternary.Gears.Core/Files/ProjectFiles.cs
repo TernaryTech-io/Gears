@@ -37,6 +37,9 @@ public sealed record StoredFileInfo(string Id, string FileName, string MimeType,
 
     /// <summary>Where it is in its storage (<c>/Invoices/march.pdf</c>); null when its storage keeps no paths.</summary>
     public string? Path { get; init; }
+
+    /// <summary>Its file type (a file type model's name); null when it's Unclassified.</summary>
+    public string? FileType { get; init; }
 }
 
 /// <summary>Files and bytes for one kind of file, or one month.</summary>
@@ -406,7 +409,8 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
                 ? r.Metadata.Where(m => m.Key.StartsWith(FileCatalog.SourcePrefix, StringComparison.Ordinal))
                     .ToDictionary(m => m.Key[FileCatalog.SourcePrefix.Length..], m => m.Value)
                 : null,
-            Path = r.Path
+            Path = r.Path,
+            FileType = string.IsNullOrEmpty(r.FileType) ? null : r.FileType
         };
 
         string? Name(string? id) => id is null ? null : users.TryGetValue(id, out var name) ? name : id;

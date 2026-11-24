@@ -174,6 +174,8 @@ export interface RecordModel {
   embedded?: boolean
   /** A shape (Automation): a structure only, such as a pipeline's target. It has a class but no table, migrations, routes or forms. */
   shape?: boolean
+  /** A file type: its records describe files in File Storage, one per file, keyed by the file's id. A file with no type is Unclassified. */
+  fileType?: boolean
   /** An External Data Source's model: the Project Database model it was added as (with its own class and table), which pipelines store its records in. */
   projectModel?: string | null
   properties: PropertyModel[]
@@ -304,6 +306,8 @@ export interface StoredFile {
   source?: Record<string, string> | null
   /** Where it is in its storage (`/Invoices/march.pdf`); null when its storage keeps no paths. */
   path?: string | null
+  /** Its file type (a file type model's name); null when it's Unclassified. */
+  fileType?: string | null
 }
 
 /** A secret in an environment's vault, as the Studio lists it: never its value. */
@@ -353,6 +357,8 @@ export interface StorageDefinition {
 /** A storage in an environment: its kind as the environment knows it (null when it doesn't), and whether its location is set there. */
 export interface StorageView { storage: StorageDefinition; kind: StorageKind | null; locationSet: boolean }
 export interface StorageList { commit: string | null; storages: StorageView[]; kinds: StorageKind[] }
+/** A file's type: a file type model's name (or Unclassified), and its record's fields. */
+export interface FileClassification { fileId: string; type: string; values: Record<string, unknown> | null }
 /** A connected storage's last scan in an environment, and the pipeline that scans it (its Index pipeline). */
 export interface StorageScanView {
   storage: string; pipeline: string | null; startedAt: string | null; finishedAt: string | null; lastFinishedAt: string | null
@@ -1329,6 +1335,12 @@ export const api = {
   /** An environment's storages (`.gears/storage.json` at its commit), with the kinds it knows. */
   storages: (id: string, kind: EnvironmentSlug) =>
     request<StorageList>('GET', `/projects/${id}/environments/${kind}/storages`),
+  /** A file's type and its fields. */
+  fileType: (id: string, kind: EnvironmentSlug, fileId: string) =>
+    request<FileClassification>('GET', `/projects/${id}/environments/${kind}/files/${fileId}/type`),
+  /** Sets a file's type (a file type model, or Unclassified) and fills in its fields. Editors and up. */
+  setFileType: (id: string, kind: EnvironmentSlug, fileId: string, type: string | null, values: Record<string, unknown> | null) =>
+    request<FileClassification>('PUT', `/projects/${id}/environments/${kind}/files/${fileId}/type`, { type, values }),
   /** Each connected storage's last scan in an environment. */
   storageScans: (id: string, kind: EnvironmentSlug) =>
     request<StorageScanView[]>('GET', `/projects/${id}/environments/${kind}/storages/scans`),

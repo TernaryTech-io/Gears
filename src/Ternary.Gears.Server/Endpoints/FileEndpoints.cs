@@ -12,6 +12,9 @@ namespace Ternary.Gears.Server.Endpoints;
 /// <summary>A file's new tags.</summary>
 public sealed record FileTagsRequest(IReadOnlyList<string> Tags);
 
+/// <summary>A file's type to set (a file type model's name, or Unclassified) and its fields.</summary>
+public sealed record FileTypeRequest(string? Type, System.Text.Json.Nodes.JsonObject? Values);
+
 /// <summary>An upload in parts to start: the file's name and whole length, its storage (none for App files), its SHA-256 when known, and its tags.</summary>
 public sealed record UploadStartRequest(string FileName, long Length, string? Storage, string? Sha256, IReadOnlyList<string>? Tags);
 
@@ -131,6 +134,16 @@ internal static partial class FileEndpoints
         files.MapPost("/{file}/restore", async (string id, string kind, string file, ProjectService projects, EnvironmentCatalogs catalogs, HttpContext context,
             CancellationToken token) =>
             Results.Ok(await catalogs.RestoreAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, token)));
+
+        // Its file type and fields (File-Storage-Plan S5): anyone on the project reads them; Editors and up classify (decision 10).
+        files.MapGet("/{file}/type", async (string id, string kind, string file, ProjectService projects, FileTypes types, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(await types.GetAsync(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), file, token)));
+
+        files.MapPut("/{file}/type", async (string id, string kind, string file, FileTypeRequest request, ProjectService projects, FileTypes types,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await types.SetAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, request.Type,
+                request.Values, token)));
 
         files.MapPut("/{file}/tags", async (string id, string kind, string file, FileTagsRequest request, ProjectService projects, EnvironmentCatalogs catalogs,
             HttpContext context, CancellationToken token) =>

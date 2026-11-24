@@ -659,6 +659,48 @@ Six steps, each with a review:
      moves the file's type record.
    - **The server:** set a file's type and fill in its fields (the Studio's Files page, for
      now; the File Explorer comes in S7).
+
+   *Built 2026-11-24, awaiting review* (Gears, and Ternary.Data Core and LiteDb, uncommitted):
+   - **Ternary.Data:**
+     - **`[DbFileType]`** marks a record class as a file type.
+     - **Its records are keyed by their files' ids,** so a key doesn't mean the record exists.
+       EF's `Write` handles them as it does external records: an insert adds, an update updates,
+       and an upsert looks first. LiteDB keeps a new one's key.
+     - **Unclassified** is `DbFileTypeAttribute.Unclassified`: a file with no `FileType`.
+     - **Changed from the plan:** it isn't a model. "It can't be removed" holds because there's
+       nothing to remove.
+   - **The Model Builder:**
+     - `RecordModel.FileType` is read from and merged to the class's `[DbFileType]`; the code is
+       the model's truth.
+     - A **File type** switch for Project Database models.
+   - **`Files/FileTypes.cs`:**
+     - `GetAsync` gives a file's type and its record's fields.
+     - `SetAsync` writes or changes the record in the type's table, keyed by the file. It removes
+       the one in the file's old type, and names the type in the catalog
+       (`SetFileTypeAsync`). Unclassified takes the type off.
+     - It goes through the server's compiled models (`NodeHost` and `GearsModels`).
+     - Routes: `GET` and `PUT …/files/{id}/type`. Viewers read; Editors and up classify
+       (decision 10).
+     - The files list returns each file's `fileType`.
+   - **The Studio's Files page:**
+     - each row shows its type, and a **Type** button opens `FileTypeModal`;
+     - the modal picks Unclassified or a file type, and fills in its fields with an input per
+       property type (text, number, yes/no, date, date and time, time).
+   - **Found and fixed:** `GearsModels.Fetch` didn't return null for a missing record on EF
+     providers. They throw `RecordNotFoundException`, and it caught only `KeyNotFoundException`.
+   - **Tests:**
+     - **Ternary.Data:** `FileTypeRecords_AreInsertedUnderTheirFilesKeys_AndUpdated`, with a
+       test `Contract` file type: insert, update, upsert and delete under files' keys, passing on
+       all six providers.
+     - **Core:** `ModelMapperTests` (the marker round-trips, comes off, and compiles); 354
+       passed.
+     - **Server:** `FileTypeTests`:
+       - a Contract file type, set with its fields;
+       - the files list names it;
+       - its fields changed;
+       - refusals for no such type, a value that doesn't fit, a Viewer, and an unknown file;
+       - Unclassified again, then classified again with empty fields.
+     - Pipelines: 222 passed.
 3. **The Organize nodes:** Set file type (with field values), Set metadata, Set tags, Link to
    record, Unlink, and **Match files**, which links files to records by a rule
    (`PRJ-{Number}_*.pdf` to Project.Number).
