@@ -281,6 +281,8 @@ public static class Expressions
         new("sum", 1, 2, "sum(list, field?)", a => NumberOrNull(AsList(a[0]).Sum(row => ToNumber(Field(row, a.Length > 1 ? a[1] : null)) is var n && double.IsFinite(n) ? n : 0))),
         new("join", 1, 3, "join(list, separator?, field?)", a =>
             string.Join(a.Length > 1 && a[1] is string sep ? sep : ", ", AsList(a[0]).Select(row => Display(Field(row, a.Length > 2 ? a[2] : null))))),
+        new("includes", 2, 2, "includes(list, value)", a => AsList(a[0]).Any(item => item is string s && a[1] is string v
+            ? string.Equals(s, v, StringComparison.OrdinalIgnoreCase) : Equals(item, a[1]))),
         new("lower", 1, 1, "lower(text)", a => Display(a[0]).ToLowerInvariant()),
         new("upper", 1, 1, "upper(text)", a => Display(a[0]).ToUpperInvariant()),
         new("round", 1, 2, "round(number, decimals?)", a =>

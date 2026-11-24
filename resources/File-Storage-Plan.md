@@ -645,6 +645,28 @@ decided on 2026-11-01 but aren't built). The proxy sends the app `X-Gears-User` 
    - the proxy adds `X-Gears-Groups`: the caller's groups in that environment;
    - `GearsHost` makes them group claims, for the app's own code too;
    - the page runtime knows them, as `{{ user.groups }}`.
+
+   *Built and committed 2026-11-24* (Gears):
+   - **The proxy** (`HostingEndpoints`) sends `X-Gears-Groups`: the caller's groups in that
+     environment (`GroupService.GroupsOf`), each name URL-encoded (a name may hold any letter),
+     separated by commas. A user key has its maker's groups, a service key none. A caller's own
+     `X-Gears-Groups` is dropped, like `X-Gears-User` and `X-Gears-Role`.
+   - **The template's `GearsHost`** makes each a `groups` claim (`GearsHost.GroupClaim`), so the
+     app's code can ask `User.HasClaim(GearsHost.GroupClaim, "Finance")`. Projects get it when the
+     model is saved (Gears owns the file).
+   - **The page runtime:** the runtime endpoint returns the caller's `groups` for the environment,
+     and expressions read `{{ user.groups }}`.
+   - **Added:** the expression function `includes(list, value)` (text matched case aside), so a
+     page can ask `{{ includes(user.groups, 'Finance') }}`. It's in the Studio's reader, the
+     server's `Expressions` and the save-time checker, with shared cases.
+   - **Tests:** `GroupClaimsTests` (Integration), with a real app and a controller of its own that
+     reads its claims:
+     - two groups, one named `Équipe Nord`, arrive as claims;
+     - a caller in none has none, and a forged header is dropped;
+     - the runtime's groups per environment;
+     - out of a group, out of its claims at once.
+
+     Not covered by a test: an Api Key's groups (keys reach only the models' routes).
 3. **Pages limited to groups:** the Navigation Builder's access gets "these groups". The server
    doesn't serve such a page to anyone else, and leaves it out of their menu. Builders always see
    every page.

@@ -559,7 +559,7 @@ public class PageRulesTests
         Assert.Equal("an expression can't have = there (it isn't JavaScript).", Check("{{ chosen = 1 }}"));
         Assert.Equal("an expression can't have { there (it isn't JavaScript).", Check("{{ {a: 1} }}"));
         Assert.Equal("only Gears' functions can be called, by name: count(list).", Check("{{ window.alert(1) }}"));
-        Assert.Equal("there's no function eval. Expressions have format, date, count, sum, join, lower, upper, round.", Check("{{ eval('x') }}"));
+        Assert.Equal("there's no function eval. Expressions have format, date, count, sum, join, includes, lower, upper, round.", Check("{{ eval('x') }}"));
         Assert.Equal("there's no component, data item or variable named window.", Check("{{ window.location }}"));
         Assert.Equal("there's no component, data item or variable named constructor.", Check("{{ constructor }}"));
         Assert.Equal("an expression can't go on with orders there.", Check("{{ user orders }}"));
@@ -570,7 +570,7 @@ public class PageRulesTests
         // Names: each is there, with the values it has.
         Assert.Equal("ordersTable has no value selected. It has selectedRow, selectedRows, page, total, rows, hidden.", Check("{{ ordersTable.selected }}"));
         Assert.Equal("orders has no value count. It has loading, error, total.", Check("{{ orders.count }}"));
-        Assert.Equal("user has no value password. It has name, email.", Check("{{ user.password }}"));
+        Assert.Equal("user has no value password. It has name, email, groups.", Check("{{ user.password }}"));
         Assert.Equal("the page's address has no value id. It has ticket.", Check("{{ page.params.id }}"));
         Assert.Equal("local isn't available here: it's in box's data, which only the components inside box can read.", Check("{{ local.total }}"));
         Assert.Equal("count is a function: call it, as count(list).", Check("{{ count }}"));

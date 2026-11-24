@@ -74,8 +74,8 @@ export interface PageDataTarget {
   navigate?: (to: { page?: string; url?: string; values?: Record<string, string>; newTab?: boolean }) => void
   /** A page of the app's address, with values for its address (a Link's href). */
   href?: (to: { page: string; values?: Record<string, string> }) => string
-  /** Who's signed in, and whether the app is light or dark (for expressions' user and app). */
-  user?: () => { name: string; email: string } | null
+  /** Who's signed in (with their User Groups in the environment), and whether the app is light or dark (for expressions' user and app). */
+  user?: () => { name: string; email: string; groups?: string[] } | null
   theme?: () => 'light' | 'dark'
   /** The environment's modules, for the page's Module components. */
   modules?: ModuleDocument[]
@@ -201,7 +201,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     }
     if (name === 'user') {
       const user = data.user?.()
-      return { name: user?.name ?? null, email: user?.email ?? null }
+      return { name: user?.name ?? null, email: user?.email ?? null, groups: user?.groups ?? [] }
     }
     if (name === 'app') return { environment: data.environment, theme: data.theme?.() ?? 'light' }
     return stateOf(name, from)

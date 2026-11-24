@@ -38,6 +38,7 @@ public static class PageExpressions
         new("count", 1, 1, "count(list)", "How many there are in a list (or characters in text)."),
         new("sum", 1, 2, "sum(list, field?)", "The sum of a list's numbers, or of a field of its rows."),
         new("join", 1, 3, "join(list, separator?, field?)", "A list's values as text, separated by \", \" or the separator."),
+        new("includes", 2, 2, "includes(list, value)", "Whether a list holds the value (text matched case aside): includes(user.groups, 'Finance')."),
         new("lower", 1, 1, "lower(text)", "The text in lower case."),
         new("upper", 1, 1, "upper(text)", "The text in upper case."),
         new("round", 1, 2, "round(number, decimals?)", "The number rounded, to that many decimals.")
@@ -47,7 +48,7 @@ public static class PageExpressions
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> Globals = new Dictionary<string, IReadOnlyList<string>>
     {
         ["page"] = ["params"],
-        ["user"] = ["name", "email"],
+        ["user"] = ["name", "email", "groups"],
         ["app"] = ["environment", "theme"]
     };
 

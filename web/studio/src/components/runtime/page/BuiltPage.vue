@@ -22,13 +22,15 @@ const props = defineProps<{
   modules?: ModuleDocument[]
   /** Whether Run script handlers run, and how long one may (the project's Settings). */
   scripts?: boolean; scriptSeconds?: number
+  /** The signed-in user's User Groups in the environment, by name (`{{ user.groups }}`). */
+  groups?: string[]
 }>()
 const route = useRoute()
 const router = useRouter()
 const colorMode = useColorMode()
 const runtime = createPageRuntime(props.page, props.catalog, {
   // For expressions' user and app.
-  user: () => (session.user ? { name: session.user.name, email: session.user.email } : null),
+  user: () => (session.user ? { name: session.user.name, email: session.user.email, groups: props.groups ?? [] } : null),
   theme: () => colorMode.resolved.value,
   href: to => router.resolve({ name: 'app', params: { id: props.projectId, environment: props.environment, page: to.page }, query: to.values ?? {} }).href,
   projectId: props.projectId, environment: props.environment, resultLimit: props.resultLimit, models: props.models, readOnly: props.readOnly ?? null,

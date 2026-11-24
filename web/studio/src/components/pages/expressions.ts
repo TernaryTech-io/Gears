@@ -139,6 +139,10 @@ export const FUNCTIONS: ExpressionFunction[] = [
     name: 'join', least: 1, most: 3, signature: 'join(list, separator?, field?)', description: 'A list\'s values as text, separated by ", " or the separator.',
     run: (list, separator, name) => asList(list).map(row => display(field(row, name))).join(typeof separator === 'string' ? separator : ', ')
   },
+  {
+    name: 'includes', least: 2, most: 2, signature: 'includes(list, value)', description: 'Whether a list holds the value (text matched case aside): includes(user.groups, \'Finance\').',
+    run: (list, value) => asList(list).some(item => typeof item === 'string' && typeof value === 'string' ? item.toLowerCase() === value.toLowerCase() : item === value)
+  },
   { name: 'lower', least: 1, most: 1, signature: 'lower(text)', description: 'The text in lower case.', run: v => display(v).toLowerCase() },
   { name: 'upper', least: 1, most: 1, signature: 'upper(text)', description: 'The text in upper case.', run: v => display(v).toUpperCase() },
   {
@@ -154,7 +158,11 @@ const functions = new Map(FUNCTIONS.map(f => [f.name, f]))
 /** The names every expression can read, and their values. */
 export const GLOBALS: Record<string, { description: string; members: { name: string; description: string }[] }> = {
   page: { description: 'The page.', members: [{ name: 'params', description: 'The values its address carries (?ticket=42).' }] },
-  user: { description: 'Who\'s signed in.', members: [{ name: 'name', description: 'Their name.' }, { name: 'email', description: 'Their email address.' }] },
+  user: {
+    description: 'Who\'s signed in.',
+    members: [{ name: 'name', description: 'Their name.' }, { name: 'email', description: 'Their email address.' },
+      { name: 'groups', description: 'Their User Groups in this environment, by name: includes(user.groups, \'Finance\').' }]
+  },
   app: {
     description: 'The app.',
     members: [{ name: 'environment', description: 'development, staging or production.' }, { name: 'theme', description: 'light or dark.' }]

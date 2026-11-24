@@ -90,7 +90,8 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     `resources/Api-Documentation-Plan.md`.
   - The proxy adds a per-start host key, and `GearsHost.cs` (a hosting startup, so `Program.cs`
     needn't call it) refuses requests without it. It also signs in the user the proxy names
-    (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work. Responses can't set
+    (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work, with their User Groups in
+    that environment (`X-Gears-Groups`) as `groups` claims (`GearsHost.GroupClaim`). Responses can't set
     cookies or run scripts on the Studio's origin.
   - A started app stays wanted (`app.json` next to its copies): it restarts when its environment
     gets a new commit (a save, an update, a promotion), and starts again with Gears. Stop ends that.

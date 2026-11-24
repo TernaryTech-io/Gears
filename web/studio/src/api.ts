@@ -955,6 +955,8 @@ export interface Runtime {
   footer?: PageDocument | null
   /** The most rows a page's component reads at once (a table without pages, a CSV download). */
   resultLimit?: number
+  /** The caller's User Groups in the environment, by name (`{{ user.groups }}`). */
+  groups?: string[] | null
 }
 
 // Data components (see PageDataService.cs): what a table is bound to, and its rows.

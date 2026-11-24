@@ -202,7 +202,7 @@ internal static class AppProxy
         context.Request.Path = "/" + string.Join('/', segments);
         context.Request.PathBase = default;
         var error = await forwarder.SendAsync(context, target.Address.ToString(), Client, ForwarderRequestConfig.Empty,
-            new Transformer(target, caller.Who, caller.Role));
+            new Transformer(target, caller.Who, caller.Role, Groups(context, caller, environment)));
         if (error != ForwarderError.None && !context.Response.HasStarted)
             throw new GearsException(GearsError.Unavailable, $"The {environment} app didn't answer.");
         // Record changed: a write the app took starts the workflows listening for it, in the background.
@@ -217,8 +217,20 @@ internal static class AppProxy
         }
     }
 
-    /// <summary>Who's calling the app: the project, who the app is told it is, their role (or <c>Service</c>), and whether by an Api Key.</summary>
-    private sealed record AppCaller(GearsProject Project, string Who, string Role, bool ByKey = false);
+    /// <summary>
+    /// Who's calling the app: the project, who the app is told it is, their role (or <c>Service</c>),
+    /// whether by an Api Key, and the Gears user (none for a service key).
+    /// </summary>
+    private sealed record AppCaller(GearsProject Project, string Who, string Role, bool ByKey = false, Key? User = null);
+
+    /// <summary>
+    /// The caller's User Groups in the environment, as <c>X-Gears-Groups</c> carries them (File-Storage-Plan
+    /// S6a step 2): each name URL-encoded, as a name may hold any letter, separated by commas, which no
+    /// name holds. A service key is in none; a user key is in its maker's.
+    /// </summary>
+    private static string Groups(HttpContext context, AppCaller caller, EnvironmentSlug environment)
+        => caller.User is not { } user ? ""
+            : string.Join(',', context.RequestServices.GetRequiredService<GroupService>().GroupsOf(caller.Project.Id, environment, user).Select(Uri.EscapeDataString));
 
     /// <summary>
     /// The caller, by tier (Gears-Plan.md, "API Builder"):
@@ -257,13 +269,13 @@ internal static class AppProxy
             if (maker.Disabled)
                 throw new GearsException(GearsError.Unauthorized, "The Api Key's user is disabled.");
             var access = projects.Get(maker, projectId, minimum);
-            return new AppCaller(access.Project, maker.Id.ToString(), access.Role.ToString(), true);
+            return new AppCaller(access.Project, maker.Id.ToString(), access.Role.ToString(), true, maker.Id);
         }
         if (header.StartsWith("Bearer " + AccessTokenService.TokenPrefix, StringComparison.Ordinal))
             throw new GearsException(GearsError.Forbidden, "CLI access tokens don't reach apps. Make an Api Key for this environment (Api Builder, Api Keys).");
         var user = context.CurrentUser();
         var signedIn = projects.Get(user, projectId, minimum);
-        return new AppCaller(signedIn.Project, user.Id.ToString(), signedIn.Role.ToString());
+        return new AppCaller(signedIn.Project, user.Id.ToString(), signedIn.Role.ToString(), User: user.Id);
     }
 
     /// <summary>A query on an external model, as the app's <c>POST …/query</c> takes it.</summary>
@@ -313,12 +325,12 @@ internal static class AppProxy
             && segments[0].Equals("api", StringComparison.OrdinalIgnoreCase) && segments[3].Equals("query", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Swaps the caller's credentials for the app's host key and who's asking; keeps the app from
-    /// setting cookies or serving active content on the Studio's origin.
+    /// Swaps the caller's credentials for the app's host key and who's asking (their role and groups);
+    /// keeps the app from setting cookies or serving active content on the Studio's origin.
     /// </summary>
-    private sealed class Transformer(AppTarget target, string who, string role) : HttpTransformer
+    private sealed class Transformer(AppTarget target, string who, string role, string groups) : HttpTransformer
     {
-        private static readonly string[] Removed = ["Cookie", "Authorization", AppHostManager.KeyHeader, "X-Gears-User", "X-Gears-Role"];
+        private static readonly string[] Removed = ["Cookie", "Authorization", AppHostManager.KeyHeader, "X-Gears-User", "X-Gears-Role", "X-Gears-Groups"];
 
         public override async ValueTask TransformRequestAsync(HttpContext httpContext, HttpRequestMessage proxyRequest, string destinationPrefix, CancellationToken cancellationToken)
         {
@@ -328,6 +340,8 @@ internal static class AppProxy
             proxyRequest.Headers.TryAddWithoutValidation(AppHostManager.KeyHeader, target.Key);
             proxyRequest.Headers.TryAddWithoutValidation("X-Gears-User", who);
             proxyRequest.Headers.TryAddWithoutValidation("X-Gears-Role", role);
+            if (groups.Length > 0)
+                proxyRequest.Headers.TryAddWithoutValidation("X-Gears-Groups", groups);
         }
 
         public override async ValueTask<bool> TransformResponseAsync(HttpContext httpContext, HttpResponseMessage? proxyResponse, CancellationToken cancellationToken)

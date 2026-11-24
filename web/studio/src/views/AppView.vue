@@ -157,7 +157,7 @@ function switchEnvironment(slug: EnvironmentSlug) {
 
           <BuiltPage v-else :key="`${environment}-${current.name}-${runtime.commit}`" :page="current" :catalog="catalog" :project-id="id"
             :environment="environment" :result-limit="runtime.resultLimit ?? 2000" :models="runtime.models" :read-only="readOnly" :modules="runtime.modules ?? []"
-              :scripts="builder?.scripts !== false" :script-seconds="builder?.scriptSeconds ?? 5" />
+              :scripts="builder?.scripts !== false" :script-seconds="builder?.scriptSeconds ?? 5" :groups="runtime.groups ?? []" />
         </template>
         <TSkeleton v-else-if="!error" :lines="6" />
       </div>
@@ -165,7 +165,7 @@ function switchEnvironment(slug: EnvironmentSlug) {
       <template v-if="footer && catalog && runtime" #footer>
         <BuiltPage :key="`footer-${environment}-${runtime.commit}`" :page="footer" :catalog="catalog" :project-id="id" :environment="environment"
           :result-limit="runtime.resultLimit ?? 2000" :models="runtime.models" :read-only="readOnly" :modules="[]"
-          :scripts="false" class="app-footer" />
+          :scripts="false" :groups="runtime.groups ?? []" class="app-footer" />
       </template>
     </TAppLayout>
   </TThemeScope>

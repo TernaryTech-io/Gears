@@ -38,9 +38,11 @@ public sealed record RuntimeDataset(bool Multiple, bool AllowNew, DatasetSort So
 /// <param name="Pages">The Page Builder's pages at that commit.</param>
 /// <param name="ResultLimit">The most rows a page's component reads at once (a table without pages, a CSV download).</param>
 /// <param name="Footer">The footer at that commit (shown while the theme turns it on); <see langword="null"/> when none is built.</param>
+/// <param name="Groups">The caller's User Groups in the environment, by name (<c>{{ user.groups }}</c>).</param>
 public sealed record RuntimeDto(EnvironmentSlug Environment, string? Commit, ProjectRole Role, AppDto App,
     IReadOnlyList<RuntimeModel> Models, AppBuilderDto? Builder = null, IReadOnlyList<PageDocument>? Pages = null,
-    int ResultLimit = EnvironmentService.DefaultResultLimit, IReadOnlyList<ModuleDocument>? Modules = null, PageDocument? Footer = null);
+    int ResultLimit = EnvironmentService.DefaultResultLimit, IReadOnlyList<ModuleDocument>? Modules = null, PageDocument? Footer = null,
+    IReadOnlyList<string>? Groups = null);
 
 internal static class RuntimeEndpoints
 {
@@ -53,13 +55,14 @@ internal static class RuntimeEndpoints
         var project = api.MapGroup("/projects/{id}").RequireAuthorization();
 
         project.MapGet("/environments/{kind}/runtime", async (string id, string kind, ProjectService projects, AppBuilderService builder, PageService pages, ModuleService modules,
-            AppHostManager hosts, ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, HttpContext context, CancellationToken token) =>
+            AppHostManager hosts, ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, GroupService groups, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Viewer);
             var environment = HostingEndpoints.Kind(kind);
             var app = AppDto.From(id, hosts.Info(access.Project, environment), hosts.IsWanted(access.Project, environment));
+            var mine = groups.GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
             if (!workspace.Exists(access.Project))
-                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, []));
+                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, [], Groups: mine));
 
             if (environment == EnvironmentSlug.Development)
             {
@@ -74,17 +77,17 @@ internal static class RuntimeEndpoints
                 return Results.Ok(new RuntimeDto(environment, head, access.Role, app, [.. Models(model, datasets), .. await DatabaseModelsAsync(workspace, access.Project, head, token)],
                     AppBuilderDto.From(await builder.GetAsync(access.Project, token)), (await pages.ListAsync(access.Project, token)).Pages,
                     environments.ResultLimit(access.Project, environment), (await modules.ListAsync(access.Project, token)).Modules,
-                    (await pages.FooterAsync(access.Project, token)).Footer));
+                    (await pages.FooterAsync(access.Project, token)).Footer, mine));
             }
 
             if (environments.Info(access.Project, environment).AppliedCommit is not { } commit)
-                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, []));
+                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, [], Groups: mine));
             var spec = ModelMapper.Read(await workspace.ReadSpecAtAsync(access.Project, commit, token), commit);
             var applied = await workspace.ReadDatasetsAtAsync(access.Project, commit, token);
             return Results.Ok(new RuntimeDto(environment, commit, access.Role, app, [.. Models(spec, applied), .. await DatabaseModelsAsync(workspace, access.Project, commit, token)],
                 AppBuilderDto.From(await builder.GetAtAsync(access.Project, commit, token)), (await pages.AtCommitAsync(access.Project, commit, token)).Pages,
                 environments.ResultLimit(access.Project, environment), (await modules.AtCommitAsync(access.Project, commit, token)).Modules,
-                (await pages.FooterAtAsync(access.Project, commit, token)).Footer));
+                (await pages.FooterAtAsync(access.Project, commit, token)).Footer, mine));
         });
 
         return api;
