@@ -772,9 +772,81 @@ Six steps, each with a review:
 5. **Files in the Query Builder:** the catalog as a read-only **Files** model, with joins to
    file types (by id) and to linked records (through `FileLink`): "Contracts expiring this
    quarter".
+
+   **Decided by the user, 2026-11-24 (as recommended): map the catalog into the models.** The
+   catalog's tables are in the file store's data source, and the Query Builder joins only within
+   one data source. So the project's models' data source also maps the catalog's `FileRecord` and
+   `FileLink` tables: read-only, in the same database. The Query Builder's SQL joins then work as
+   they are. MongoDB and LiteDB join in memory, as they do now.
+
+   *Built 2026-11-24* (Gears and Ternary.Data Core):
+   - **No EF mapping was needed.** A query's sources only describe tables, and the query runs on
+     the Project Database's connection, where the catalog's tables are. So the catalog is mapped
+     as query sources (`QuerySchema`):
+     - **Files**: `FileRecord` in the `storage` schema on PostgreSQL and SQL Server, with Id,
+       FileName, MimeType, Size, FileType, Storage, Path, Hash, UploadedAt, UploadedBy and
+       DeletedAt. Read-only, as a query is.
+     - **A file type's File** (one): its record's file, on Id = Id.
+     - **Every model's Files** (many): through `FileLink`, as a many-to-many's join table, on the
+       record's id and the file's id.
+     - **Files' joins:** one for each file type, named for it.
+     - A name a model already uses is left to it, and datasets don't get Files (`Build`'s new
+       `catalog` switch).
+     - `QueryService` expands relationship joins from the schema it built, so the catalog's
+       joins expand like the models' own.
+   - **Changed from the decision:** `FileLink.RecordKey` is text, and a record's `Id` isn't
+     always stored as text. It's bytes on SQLite and an ObjectId on MongoDB, so SQL can't compare
+     the two. Ternary.Data's `FileLink` gains **`RecordId`**: the record's key as a `Key` when it
+     is one, stored as ids are, and set by `LinkAsync`. Queries join on it. Links made before it
+     aren't joined until they're made again.
+   - **Tests:**
+     - `FileQueryTests` (server, SQLite): the schema offers Files and its joins; Contract with its
+       File's name and type; each project's files, with one that has none kept; Files with its
+       Contract's fields, the data source's CSV among them.
+     - `QueryJoinTests` now expect Files among a model's relations.
+     - The catalog suite checks `RecordId` (set for a model's record, null for a key that isn't a
+       Key), and passes on all six providers.
+   - **Not yet tested:** Files queries on PostgreSQL, SQL Server, MySQL, MongoDB and LiteDB. The
+     exit test (step 6) runs one on PostgreSQL.
+   - **Committed 2026-11-24** (Ternary.Data.Core 845f0cf, Ternary.Data 7bbacf3, and Gears), after the full
+     server Integration suite passed with step 6 (94 passed, 4 skipped, 31 minutes).
 6. **The exit test:** a File property's files are Attached and Orphaned by every route; a
    Contract file type is set and filled in; Match files links scans to Projects; a page shows a
    Project's files; and a query finds expiring Contracts with their Projects.
+
+   *Built 2026-11-24* (Gears, and Ternary.Data LiteDb, Query and Core tests): `MetadataExitTests`, on SQLite, LiteDB and PostgreSQL (`GEARS_TEST_PGSQL`; run on
+   a throwaway container on 55434, removed after).
+   - **What it does:**
+     - projects are read from a CSV;
+     - a File property set by a workflow's Import makes its file Attached, and cleared, Orphaned;
+     - two Contracts are given their Counterparty and Expires;
+     - Match files (`PRJ-{Number}_*`) links three files to their projects;
+     - each project's files are what the Record files component reads;
+     - a query (ProjectRecord › Files › Contract, Expires before 2027) finds
+       `1042|Acme|PRJ-1042_lease.pdf`.
+   - **Its routes:** the File property is written through the server's models (a workflow). The
+     app's API and the Worker save through the same Ternary.Data path (step 1's tests, on every
+     provider).
+   - **Bugs found on LiteDB, both there before S5, and fixed in Ternary.Data:**
+     - **A streamed upload to App files failed** (500). LiteDB's file store read the request body
+       synchronously, which ASP.NET refuses. `LiteDbFileStore.WriteContentAsync` now spools
+       content that can't seek to a temporary file first. The catalog suite's
+       `Upload_ReadsARequestsBody_Asynchronously` (a body that refuses synchronous reads) passes
+       on all six providers.
+     - **A Date property was kept as a document,** because LiteDB has no `DateOnly`, so it
+       couldn't be filtered or sorted. The LiteDB mapper now keeps `DateOnly` as its midnight
+       (local, as LiteDB reads dates back) and `TimeOnly` as ticks. Documents already kept still
+       read. The in-memory query compares a date and time with a date by its date
+       (`QuerySummarizer.Compare`).
+   - **Also:** `DatabaseDataSourceTests` now expects Files among the Project Database's query
+     sources.
+   - **Tests:**
+     - `MetadataExitTests`: 3 passed.
+     - Ternary.Data: Query 74, LiteDB 149 (21 skipped), and the catalog suite on all six
+       providers.
+     - Gears' LiteDB query tests pass.
+   - **Committed 2026-11-24** (Ternary.Data.LiteDb e796b56, Ternary.Data 7bbacf3, and Gears), after the
+     full server Integration suite passed (94 passed, 4 skipped, 31 minutes). **S5 is complete.**
 
 ### S4: Scans, in steps (drafted 2026-11-24)
 
