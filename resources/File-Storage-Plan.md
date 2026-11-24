@@ -789,7 +789,56 @@ Four steps, each with a review:
      - **Not covered:** a page's File input uploading to its storage in the browser. The
        runtime passes the property's storage to `api.uploadFile`, which the Files page check
        exercised, but no page was driven.
-   - **3b, the app:**
+   - *3a committed 2026-11-23* (Gears 3fd66cb), after the full server Integration suite passed (51
+     passed, 3 skipped).
+   - *3b committed 2026-11-23* (Ternary.Data.Api 55bf35e, Ternary.Data 90c6497, and Gears), after
+     the full server Integration suite passed (52 passed, 3 skipped):
+     - **Ternary.Data.Api:**
+       - `DynamicController`'s `files` routes go through an `IFileCatalog`: the one the app
+         registers, or else `FileCatalog.For` the interface's provider, so apps without Gears
+         behave as before;
+       - uploads stream and take `?storage=`;
+       - downloads answer a `Range` header with 206;
+       - delete is delete then purge, the content going from its storage;
+       - the upload-session routes (`files/uploads…`, with `UploadStartRequest`);
+       - `FileRuleException` answers as its refusal (403/409), `StorageNotSupportedException`
+         as 501, and `FileStorageException` as 400;
+       - the README and CLAUDE.md are updated.
+     - **The app** (template, Gears owns both files):
+       - **`GearsStorage.cs`** registers `IFileCatalog` for each request (so a changed
+         location is used at once), with `IGearsSecrets` and `IIntegrationCredentials` over the
+         app's vault. It reads `gears/storage.json`, opens each storage from its
+         `Storage.{name}` location through `IntegrationRegistry`, applies `FileRules.ReadOnly`,
+         and logs any storage it leaves out. The Database side is `GearsVaultProvider`'s file
+         store: the same project database.
+       - **The API folder's `Directory.Build.targets`** (`ApiProject.WriteTargets`, written at
+         creation and on every refresh) references `Ternary.Gears.Core`, the S3 package and each
+         node project with `[assembly: GearsIntegration]`. Each integration's assembly is named in
+         the app's `AssemblyMetadata("GearsIntegration", …)`, which `GearsStorage` loads. It
+         copies `.gears/storage.json` into the build.
+       - *Found while building:* Core brings Roslyn 5.9 while EF Core Design asks for 5.0's
+         Workspaces (NU1107). The targets lift `Microsoft.CodeAnalysis.CSharp.Workspaces` to
+         5.9.0, as Ternary.Data itself does. Keep the two in step.
+     - **Gears prepares the file store before it starts an app** (`ProjectFiles.Prepare`, as
+       the vault does), since the app doesn't change tables. An older store gets the S1
+       catalog's tables (`FileEvent` was missing).
+     - **Tests:** server `AppStorageTests` runs a real app. Through its REST API (via the
+       proxy) it:
+       - uploads to a Path storage in one request and in parts;
+       - downloads whole and in a range, and reads the info;
+       - uses App files as before;
+       - is refused by a read-only storage (403) and an unknown one (400);
+       - and the Studio lists the app's upload with its storage.
+
+       Core passes, apart from the known feed-only failure.
+     - **Not done:**
+       - the API documentation (OpenAPI) doesn't list the upload-session routes or `storage`
+         yet;
+       - an API client uploading for a File property names the storage itself (the app's
+         routes don't know the property);
+       - a project's own storage kind in the app isn't exercised end to end; S3 step 4 uses
+         the shipped S3.
+   - **3b, as drafted:**
      - The API project references Ternary.Gears.Core, the shipped integrations, and the node
        projects that have integrations (deferred from S2 step 3a).
      - A generated `GearsStorage.cs` gives the app the same catalog.

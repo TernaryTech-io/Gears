@@ -81,6 +81,24 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
 
     private readonly ConcurrentDictionary<(DataSourceProvider, string), Lazy<Store>> _stores = new();
 
+    /// <summary>
+    /// Makes the environment's file store tables, or brings them up to date (the catalog's, from
+    /// File-Storage-Plan S1, on an older store), before its app starts: the app's files routes use
+    /// them, and the app doesn't change tables itself. Returns why it couldn't, or <see langword="null"/>.
+    /// </summary>
+    public string? Prepare(GearsProject project, EnvironmentSlug slug)
+    {
+        try
+        {
+            using var store = OpenStore(project, slug, write: true);
+            return null;
+        }
+        catch (GearsException e)
+        {
+            return e.Message;
+        }
+    }
+
     /// <summary>The environment's files, without their content.</summary>
     /// <param name="project">The project.</param>
     /// <param name="slug">The environment.</param>

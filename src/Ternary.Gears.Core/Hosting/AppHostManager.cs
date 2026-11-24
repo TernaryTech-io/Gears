@@ -83,14 +83,16 @@ public sealed class AppHostManager : IDisposable
     private readonly BuildQueue _queue;
     private readonly IDataSourceProvider<IGearsRecord, Key> _db;
     private readonly Vault.ProjectVault _vault;
+    private readonly Files.ProjectFiles _files;
     private readonly WorkspaceOptions _options;
     private readonly ILogger<AppHostManager> _logger;
 
     /// <summary>Creates the manager; it restarts wanted apps when their environment is updated.</summary>
     public AppHostManager(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue,
         IDataSourceProvider<IGearsRecord, Key> db, Vault.ProjectVault vault, ProjectWorkers workers, NodeCatalogs catalogs, IOptions<WorkspaceOptions> options,
-        ILogger<AppHostManager> logger)
+        ILogger<AppHostManager> logger, Files.ProjectFiles files)
     {
+        _files = files;
         _workers = workers;
         _catalogs = catalogs;
         _workspace = workspace;
@@ -429,6 +431,9 @@ public sealed class AppHostManager : IDisposable
         // The vault's table, so the app can read it (GearsVault.cs) even before anything is set.
         if (_vault.Prepare(project, kind) is { } vaultProblem)
             context.Log($"The vault isn't ready, so the app can't read its secrets: {vaultProblem}");
+        // The file store's tables, current, so the app's files routes (its catalog) can use them.
+        if (_files.Prepare(project, kind) is { } filesProblem)
+            context.Log($"The file store isn't ready, so the app's files may not work: {filesProblem}");
 
         var folder = Path.GetDirectoryName(dll)!;
         var port = FreePort();

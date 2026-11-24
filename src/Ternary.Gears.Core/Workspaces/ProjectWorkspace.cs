@@ -70,6 +70,7 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         // The Worker is written by WorkerProject.Ensure (with its targets and data source).
         }, path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
         Vault.VaultAppFiles.WriteData(Path.Combine(root, "src", $"{project.RootNamespace}.Api"), project.RootNamespace, project.Provider);
+        ApiProject.WriteTargets(Options.TemplatesPath, root, project.RootNamespace, project.Provider);
         WorkerProject.Ensure(Options.TemplatesPath, root, project.RootNamespace, project.Provider, TernaryDataVersion(), []);
         var spec = CodeAssembly.Create(AssemblyName(project)).WithVersion(1, 0, 0).AsRecordLibrary();
         WriteSpec(project, spec);
@@ -106,7 +107,9 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             // Since Database Data Sources (step 6): it keeps their interfaces off the project database.
             "src/GearsApp.Models/ModelLibrary.cs",
             // Since Project-Build-Plan step 4b: the project builds on its own (gears build, CI).
-            BuildScript];
+            BuildScript,
+            // Since File-Storage-Plan S3 step 3b: the app's files and storages.
+            $"src/GearsApp.Api/{ApiProject.StorageFile}"];
         string Local(string path) => Path.Combine(folder, path.Replace("GearsApp", project.RootNamespace).Replace('/', Path.DirectorySeparatorChar));
         var api = Path.Combine(folder, "src", $"{project.RootNamespace}.Api");
         var attributes = Path.Combine(folder, ".gitattributes");
@@ -117,6 +120,7 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             new Dictionary<string, string> { ["provider"] = project.Provider.ToString() },
             path => owned.Contains(path) || addAttributes && path == ".gitattributes");
         var vaultData = Vault.VaultAppFiles.WriteData(api, project.RootNamespace, project.Provider);
+        vaultData |= ApiProject.WriteTargets(Options.TemplatesPath, folder, project.RootNamespace, project.Provider);
         // What the build script publishes isn't committed (projects made before it).
         var ignore = Path.Combine(folder, ".gitignore");
         var ignored = false;
