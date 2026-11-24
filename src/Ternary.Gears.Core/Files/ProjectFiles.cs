@@ -30,7 +30,14 @@ namespace Ternary.Gears.Files;
 /// <param name="Storage">The storage its content is in (<c>.gears/storage.json</c>); null for App files, the Project Database's own.</param>
 public sealed record StoredFileInfo(string Id, string FileName, string MimeType, long Size, StorageStatus Status,
     DateTime? UploadedAt, string? UploadedBy, DateTime? DeletedAt, string? DeletedBy, IReadOnlyList<string> Tags,
-    string? DataSource, IReadOnlyDictionary<string, string> System, string? Storage = null);
+    string? DataSource, IReadOnlyDictionary<string, string> System, string? Storage = null)
+{
+    /// <summary>What a scan read from the file's storage and content (its <c>source.*</c> metadata, without the prefix): read-only in Gears.</summary>
+    public IReadOnlyDictionary<string, string>? Source { get; init; }
+
+    /// <summary>Where it is in its storage (<c>/Invoices/march.pdf</c>); null when its storage keeps no paths.</summary>
+    public string? Path { get; init; }
+}
 
 /// <summary>Files and bytes for one kind of file, or one month.</summary>
 public sealed record FileTotal(string Label, int Files, long Bytes);
@@ -393,7 +400,14 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
         return new(r.Id, r.FileName, r.MimeType, r.Size, r.Status, Utc(r.UploadedAt), Name(r.UploadedBy), Utc(r.DeletedAt), Name(r.DeletedBy), [.. r.Tags],
             r.Metadata.TryGetValue(DataSourceMetadata, out var source) ? source : null,
             r.Metadata.Where(m => m.Key.StartsWith(SystemPrefix, StringComparison.Ordinal)).ToDictionary(),
-            string.IsNullOrEmpty(r.Storage) ? null : r.Storage);
+            string.IsNullOrEmpty(r.Storage) ? null : r.Storage)
+        {
+            Source = r.Metadata.Any(m => m.Key.StartsWith(FileCatalog.SourcePrefix, StringComparison.Ordinal))
+                ? r.Metadata.Where(m => m.Key.StartsWith(FileCatalog.SourcePrefix, StringComparison.Ordinal))
+                    .ToDictionary(m => m.Key[FileCatalog.SourcePrefix.Length..], m => m.Value)
+                : null,
+            Path = r.Path
+        };
 
         string? Name(string? id) => id is null ? null : users.TryGetValue(id, out var name) ? name : id;
     }

@@ -875,6 +875,27 @@ Five steps, each with a review:
    - A file that comes back is no longer Missing.
    - A workflow on each of the three triggers starts once per event.
 
+   *Built 2026-11-24* (Gears): `ScanExitTests`, on SQLite.
+   - **The setup:** a connected, read-only Path storage on a temp folder, and a connected S3
+     storage on a RustFS bucket, each with its Index pipeline. Workflows on File arrived (one for
+     each storage, the bucket's filtered to `/reports`), File changed and File missing.
+   - **First scan:** PDFs and text files are put there outside Gears. The Worker is started
+     (built with both Index pipelines), and **Scan now** runs each pipeline to the end. They're
+     recorded with their paths and `source.pdf.title` and `source.pdf.author`. The Storages
+     page's scans count 2 new in each, and File arrived starts 2 and 1 runs.
+   - **Changes:** a file in each storage is changed, and one in each is removed. The next scans
+     record the new sizes and mark the removed ones Missing. File changed and File missing start
+     2 runs each.
+   - **Coming back:** the removed PDF is put back in the folder. After the next scan it's no
+     longer Missing, and it arrives again.
+   - **Once each:** after the outbox has had time, every workflow has started exactly once per
+     event (3, 1, 2, 2).
+   - **For it,** the files API now returns each file's `source` (its `source.*` metadata,
+     without the prefix) and `path`, read-only; a later File Explorer can show them.
+   - Passed in 1 minute 49 seconds.
+   - **Committed 2026-11-24** (Gears), after the full server Integration suite passed (88 passed, 3
+     skipped, 30 minutes). **S4 is complete.**
+
 ### S3: Connected storage in Gears, in steps (drafted 2026-11-23)
 
 What's there to build on:

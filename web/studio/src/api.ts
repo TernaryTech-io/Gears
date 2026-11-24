@@ -300,6 +300,10 @@ export interface StoredFile {
   dataSource: string | null
   /** Gears' own metadata (keys starting `gears.`), read-only. */
   system: Record<string, string>
+  /** What a scan read from its storage and content (`source.*`, without the prefix), read-only. */
+  source?: Record<string, string> | null
+  /** Where it is in its storage (`/Invoices/march.pdf`); null when its storage keeps no paths. */
+  path?: string | null
 }
 
 /** A secret in an environment's vault, as the Studio lists it: never its value. */

@@ -143,7 +143,7 @@ public class StorageExitTests
     }
 
     /// <summary><c>TERNARY_S3</c> (<c>address|access key|secret</c>), or a RustFS container (removed after the run); skips without either.</summary>
-    private static async Task<S3Credentials> S3ServiceAsync()
+    internal static async Task<S3Credentials> S3ServiceAsync()
     {
         if (Environment.GetEnvironmentVariable("TERNARY_S3") is { Length: > 0 } given)
         {
@@ -186,7 +186,7 @@ public class StorageExitTests
         }
     }
 
-    private static async Task RemoveBucketAsync(IAmazonS3 client, string bucket)
+    internal static async Task RemoveBucketAsync(IAmazonS3 client, string bucket)
     {
         try
         {
