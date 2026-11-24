@@ -1,4 +1,6 @@
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Net.Http.Headers;
 using Ternary.Data;
 using Ternary.Gears.Files;
 using Ternary.Gears.Projects;
@@ -10,14 +12,24 @@ namespace Ternary.Gears.Server.Endpoints;
 /// <summary>A file's new tags.</summary>
 public sealed record FileTagsRequest(IReadOnlyList<string> Tags);
 
-internal static class FileEndpoints
+/// <summary>An upload in parts to start: the file's name and whole length, its storage (none for App files), its SHA-256 when known, and its tags.</summary>
+public sealed record UploadStartRequest(string FileName, long Length, string? Storage, string? Sha256, IReadOnlyList<string>? Tags);
+
+internal static partial class FileEndpoints
 {
     /// <summary>
-    /// An environment's Project Database file store, at <c>/api/projects/{id}/environments/{kind}/files</c>:
-    /// the files (<c>?deleted=true</c> for deleted ones), <c>/totals</c> and <c>/tags</c>, and
-    /// <c>/{file}/content</c> to download (anyone on the project); upload (the request body, its
-    /// name in <c>?fileName=</c> and tags in <c>?tags=</c>), delete (hide), <c>/{file}/restore</c>
-    /// and <c>/{file}/tags</c> (Editors and up); <c>/{file}/purge</c> (Builders and up).
+    /// An environment's files, at <c>/api/projects/{id}/environments/{kind}/files</c>, through its
+    /// catalog (<see cref="EnvironmentCatalogs"/>): App files and the storages the server can open.
+    /// <list type="bullet">
+    /// <item>The files (<c>?deleted=true</c> for deleted ones), <c>/totals</c>, <c>/tags</c>, and
+    /// <c>/{file}/content</c> to download, with a <c>Range</c> header for part of it (anyone on the project).</item>
+    /// <item>Upload in one request (the body; <c>?fileName=</c>, <c>?tags=</c>, and <c>?storage=</c>
+    /// for a storage), delete (hide), <c>/{file}/restore</c> and <c>/{file}/tags</c> (Editors and up).</item>
+    /// <item>Uploads in parts, for large files: <c>POST /uploads</c> starts one, <c>PUT /uploads/{session}?offset=</c>
+    /// sends a part (the body), <c>GET /uploads/{session}</c> says what's arrived, <c>POST /uploads/{session}/finish</c>
+    /// records the file, <c>DELETE /uploads/{session}</c> cancels it (Editors and up).</item>
+    /// <item><c>/{file}/purge</c> (Builders and up).</item>
+    /// </list>
     /// </summary>
     public static RouteGroupBuilder MapFileEndpoints(this RouteGroupBuilder api)
     {
@@ -34,58 +46,133 @@ internal static class FileEndpoints
 
         // A file by its name, for a page that shows it: the newest one by that name. Images and PDFs
         // are shown in place (an SVG sandboxed); anything else is downloaded.
-        files.MapGet("/named/{name}", (string id, string kind, string name, ProjectService projects, ProjectFiles stored, HttpContext context) =>
+        files.MapGet("/named/{name}", async (string id, string kind, string name, ProjectService projects, EnvironmentCatalogs catalogs, HttpContext context,
+            CancellationToken token) =>
         {
-            var download = stored.DownloadByName(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), name)
+            var opened = await catalogs.OpenNamedAsync(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), name, token)
                 ?? throw new GearsException(GearsError.NotFound, $"There's no file named {name} in {kind}'s File Storage.");
-            download.Content.Position = 0;
-            var type = string.IsNullOrWhiteSpace(download.Info.MimeType) ? "application/octet-stream" : download.Info.MimeType;
+            var type = TypeOf(opened.Info);
             var shown = type.StartsWith("image/", StringComparison.Ordinal) || type == "application/pdf";
             PageEndpoints.SafeFile(context, type);
-            return shown ? Results.File(download.Content, type) : Results.File(download.Content, type, download.Info.FileName);
+            return shown ? Results.Stream(opened.Content, type) : Results.Stream(opened.Content, type, opened.Info.FileName);
         });
 
-        files.MapGet("/{file}/content", (string id, string kind, string file, ProjectService projects, ProjectFiles stored, HttpContext context) =>
+        files.MapGet("/{file}/content", async (string id, string kind, string file, ProjectService projects, EnvironmentCatalogs catalogs, HttpContext context,
+            CancellationToken token) =>
         {
-            var download = stored.Download(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), file);
-            download.Content.Position = 0;
-            return Results.File(download.Content, string.IsNullOrWhiteSpace(download.Info.MimeType) ? "application/octet-stream" : download.Info.MimeType,
-                download.Info.FileName);
+            var project = Project(projects, context, id, ProjectRole.Viewer);
+            var range = RangeOf(context.Request.Headers.Range.ToString());
+            var opened = await catalogs.OpenFileAsync(project, Kind(kind), file, range, token);
+            context.Response.Headers.AcceptRanges = "bytes";
+            if (opened.Range is not { } served)
+                return Results.Stream(opened.Content, TypeOf(opened.Info), opened.Info.FileName);
+            var end = served.Offset + served.Length!.Value - 1;
+            context.Response.StatusCode = StatusCodes.Status206PartialContent;
+            context.Response.Headers.ContentRange = $"bytes {served.Offset}-{end}/{opened.Info.Size}";
+            context.Response.ContentLength = served.Length;
+            context.Response.ContentType = TypeOf(opened.Info);
+            await using (opened.Content)
+                await opened.Content.CopyToAsync(context.Response.Body, token);
+            return Results.Empty;
         });
 
-        files.MapPost("", async (string id, string kind, string? fileName, string? tags, ProjectService projects, ProjectFiles stored,
+        files.MapPost("", async (string id, string kind, string? fileName, string? tags, string? storage, ProjectService projects, EnvironmentCatalogs catalogs,
             Ternary.Gears.Automation.AutomationEvents events, HttpContext context, CancellationToken token) =>
         {
             var project = Project(projects, context, id, ProjectRole.Editor);
+            var slug = Kind(kind);
             if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-                limit.MaxRequestBodySize = ProjectFiles.MaxBytes;
-            using var body = new MemoryStream();
-            await context.Request.Body.CopyToAsync(body, token);
-            var uploaded = stored.Upload(project, context.CurrentUser(), Kind(kind), fileName ?? "", body.ToArray(),
-                (tags ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
-            // File arrived: the workflows listening for it start, in the background.
-            _ = events.FileArrivedAsync(project, Kind(kind), new(uploaded.Id, uploaded.FileName, uploaded.Size, uploaded.DataSource, context.CurrentUser().Email));
+                limit.MaxRequestBodySize = await catalogs.RequestLimitAsync(project, slug, storage, token);
+            var uploaded = await catalogs.UploadAsync(project, context.CurrentUser(), slug, storage, fileName ?? "", context.Request.Body,
+                context.Request.ContentLength, Tags(tags), token);
+            Arrived(events, project, slug, uploaded, context);
             return Results.Ok(uploaded);
         });
 
-        files.MapDelete("/{file}", (string id, string kind, string file, ProjectService projects, ProjectFiles stored, HttpContext context) =>
-            Results.Ok(stored.Delete(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file)));
+        files.MapPost("/uploads", async (string id, string kind, UploadStartRequest request, ProjectService projects, EnvironmentCatalogs catalogs,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await catalogs.StartUploadAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), request.Storage,
+                request.FileName, request.Length, request.Sha256, request.Tags, token)));
 
-        files.MapPost("/{file}/restore", (string id, string kind, string file, ProjectService projects, ProjectFiles stored, HttpContext context) =>
-            Results.Ok(stored.Restore(Project(projects, context, id, ProjectRole.Editor), Kind(kind), file)));
-
-        files.MapPut("/{file}/tags", (string id, string kind, string file, FileTagsRequest request, ProjectService projects, ProjectFiles stored,
-            HttpContext context) =>
-            Results.Ok(stored.SetTags(Project(projects, context, id, ProjectRole.Editor), Kind(kind), file, request.Tags ?? [])));
-
-        files.MapPost("/{file}/purge", (string id, string kind, string file, ProjectService projects, ProjectFiles stored, HttpContext context) =>
+        files.MapPut("/uploads/{session}", async (string id, string kind, string session, long offset, ProjectService projects, EnvironmentCatalogs catalogs,
+            HttpContext context, CancellationToken token) =>
         {
-            stored.Purge(Project(projects, context, id, ProjectRole.Builder), Kind(kind), file);
+            var project = Project(projects, context, id, ProjectRole.Editor);
+            // A part is as large as the sender makes it; the session checks it fits.
+            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+                limit.MaxRequestBodySize = MaxPartBytes;
+            return Results.Ok(await catalogs.SendPartAsync(project, Kind(kind), session, offset, context.Request.Body, token));
+        });
+
+        files.MapGet("/uploads/{session}", async (string id, string kind, string session, ProjectService projects, EnvironmentCatalogs catalogs,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await catalogs.GetUploadAsync(Project(projects, context, id, ProjectRole.Editor), Kind(kind), session, token)));
+
+        files.MapPost("/uploads/{session}/finish", async (string id, string kind, string session, ProjectService projects, EnvironmentCatalogs catalogs,
+            Ternary.Gears.Automation.AutomationEvents events, HttpContext context, CancellationToken token) =>
+        {
+            var project = Project(projects, context, id, ProjectRole.Editor);
+            var uploaded = await catalogs.FinishUploadAsync(project, Kind(kind), session, token);
+            Arrived(events, project, Kind(kind), uploaded, context);
+            return Results.Ok(uploaded);
+        });
+
+        files.MapDelete("/uploads/{session}", async (string id, string kind, string session, ProjectService projects, EnvironmentCatalogs catalogs,
+            HttpContext context, CancellationToken token) =>
+        {
+            await catalogs.CancelUploadAsync(Project(projects, context, id, ProjectRole.Editor), Kind(kind), session, token);
+            return Results.NoContent();
+        });
+
+        files.MapDelete("/{file}", async (string id, string kind, string file, ProjectService projects, EnvironmentCatalogs catalogs, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(await catalogs.DeleteAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, token)));
+
+        files.MapPost("/{file}/restore", async (string id, string kind, string file, ProjectService projects, EnvironmentCatalogs catalogs, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(await catalogs.RestoreAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, token)));
+
+        files.MapPut("/{file}/tags", async (string id, string kind, string file, FileTagsRequest request, ProjectService projects, EnvironmentCatalogs catalogs,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await catalogs.SetTagsAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, request.Tags ?? [], token)));
+
+        files.MapPost("/{file}/purge", async (string id, string kind, string file, ProjectService projects, EnvironmentCatalogs catalogs, HttpContext context,
+            CancellationToken token) =>
+        {
+            await catalogs.PurgeAsync(Project(projects, context, id, ProjectRole.Builder), context.CurrentUser(), Kind(kind), file, token);
             return Results.NoContent();
         });
 
         return api;
     }
+
+    /// <summary>The largest part one request carries.</summary>
+    public const long MaxPartBytes = 64L * 1024 * 1024;
+
+    /// <summary>File arrived: the workflows listening for it start, in the background.</summary>
+    private static void Arrived(Ternary.Gears.Automation.AutomationEvents events, GearsProject project, EnvironmentSlug slug, StoredFileInfo uploaded, HttpContext context)
+        => _ = events.FileArrivedAsync(project, slug, new(uploaded.Id, uploaded.FileName, uploaded.Size, uploaded.DataSource, context.CurrentUser().Email));
+
+    private static string TypeOf(StoredFileInfo info) => string.IsNullOrWhiteSpace(info.MimeType) ? "application/octet-stream" : info.MimeType;
+
+    private static string[] Tags(string? tags) => (tags ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>One range from a <c>Range</c> header (<c>bytes=0-99</c>, <c>bytes=100-</c>); null for none, several, or a suffix range.</summary>
+    internal static ByteRange? RangeOf(string? header)
+    {
+        if (string.IsNullOrWhiteSpace(header) || RangeHeader().Match(header.Trim()) is not { Success: true } match)
+            return null;
+        var start = long.Parse(match.Groups[1].Value);
+        if (match.Groups[2].Success && match.Groups[2].Length > 0)
+        {
+            var end = long.Parse(match.Groups[2].Value);
+            return end < start ? null : new ByteRange(start, end - start + 1);
+        }
+        return new ByteRange(start);
+    }
+
+    [GeneratedRegex(@"^bytes=(\d+)-(\d*)$")]
+    private static partial Regex RangeHeader();
 
     private static GearsProject Project(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
         => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum).Project;

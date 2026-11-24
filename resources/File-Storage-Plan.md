@@ -717,7 +717,87 @@ Four steps, each with a review:
        skipped, 20 minutes).
    - **Not covered:** the bucket picker listing real buckets. The check's S3 address doesn't
      answer; RustFS comes in step 4.
-3. **The app uses storages.**
+3. **Files go to storages.** *Split 2026-11-23 into 3a and 3b, each with a review* (decision
+   4 below).
+
+   Found when starting it: pages' File inputs don't use the app's API. They upload and
+   download through the Gears server (`ProjectFiles`, the `…/files` endpoints), which opens the
+   Project Database's file store directly, as page data goes through the server. The app's own
+   REST API (`DynamicController`'s `files` routes) is a second path to the same store.
+   - **3a, the server:**
+     - `ProjectFiles` moves onto the `FileCatalog`, with the environment's storages: the
+       definitions at its commit, opened from its Vault through the server's registry (Gears'
+       own and shipped kinds). Read-only storages refuse writes.
+     - Uploads stream (no `byte[]`), with **upload sessions** (start, send a part, what's
+       received, finish, cancel) for large files. Downloads go through the catalog with ranges,
+       from whichever storage holds the file.
+     - **A File property's storage** is set on its Form tab (`model-forms.json`), and the
+       largest size can go past 100 MB with one.
+     - The page runtime's File inputs upload to their property's storage, in parts when large.
+     - The Files page shows each file's storage.
+   - *3a built 2026-11-23, awaiting review* (Gears, uncommitted):
+     - **`EnvironmentCatalogs`** (Core `Files/`) opens each environment's `FileCatalog`:
+       - App files;
+       - each storage in `storage.json` at its commit, from its Vault location through the
+         server's registry;
+       - `FileRules.ReadOnly` for read-only ones.
+
+       A storage the server can't open is listed with why: no location yet, or a project's
+       own kind, which "runs in the app".
+     - **The `…/files` endpoints** go through it:
+       - streamed uploads with `?storage=`, the request limit being the storage's (or App
+         files' 100 MB);
+       - **upload sessions** (`POST /uploads`, `PUT /uploads/{id}?offset=`, `GET`,
+         `POST …/finish`, `DELETE`);
+       - `/content` with a `Range` header (206 and `Content-Range`);
+       - delete, restore, tags and purge, which reaches the storage's content.
+     - Catalog errors become Gears errors: a refusal is 403 or 409, a missing file 404, the
+       rest 400.
+     - **`StoredFileInfo.Storage`**, so the Files page says "in Archive".
+     - **A File property's storage:**
+       - `PropertyForm.Storage` (`model-forms.json`); the Model Builder's Form tab picks it from
+         Development's storages;
+       - its largest size goes past 100 MB only with a storage;
+       - the fileInput component's `storage` prop, set by forms Gears makes (`ModelForms`,
+         `formFields.ts`);
+       - the page runtime uploads to it;
+       - `fileProblem` limits App files to 100 MB and a storage only to the property's size.
+     - **`api.uploadFile`** sends files up to 16 MB in one request and larger ones in 8 MB
+       parts (or the storage's minimum), cancelling the session when a part fails.
+     - **App files take 100 MB a file by either route.** A larger upload in parts to App files
+       is refused, and says to keep the file in a storage.
+     - *Fixed along the way:* a database recreate rewrote App files' records with their old
+       content's `ExternalId`, so the catalog couldn't read them back. It's now cleared. A
+       storage's file keeps its record across a recreate (with a new id, as App files get),
+       and its content stays where it is.
+     - **Tests:**
+       - Core: `ModelMapperTests` covers the storage name and size rules, and
+         `ModelFormsTests` the fileInput's `storage`. The kitchen sink catalog fixture was
+         regenerated. Core passes (360), apart from the known feed-only failure.
+       - Server `StorageFilesTests` on Path folders:
+         - one-request uploads to a storage, with whole and ranged downloads;
+         - uploads in parts, to a storage and to App files: resends skipped, a gap refused,
+           finishing early refused, a cancel;
+         - refusals: over the storage's or App files' limit, read-only (403), no location, an
+           unknown storage, a viewer;
+         - tags, delete, restore and purge reaching the folder;
+         - a recreate keeping both kinds of file.
+       - `FileStorageTests`, `StorageTests` and `PageFileTests` still pass.
+     - **UI check** on my own server: the Form tab's Storage picker lists Archive; a 20 MB file
+       on the Files page went as three 8 MB parts and a finish, and is listed whole; a
+       storage's file shows "in Archive".
+     - **Not covered:** a page's File input uploading to its storage in the browser. The
+       runtime passes the property's storage to `api.uploadFile`, which the Files page check
+       exercised, but no page was driven.
+   - **3b, the app:**
+     - The API project references Ternary.Gears.Core, the shipped integrations, and the node
+       projects that have integrations (deferred from S2 step 3a).
+     - A generated `GearsStorage.cs` gives the app the same catalog.
+     - Ternary.Data.Api's `files` routes go through the catalog when the app registers one,
+       with the same upload-session routes and ranged downloads, for every kind, the project's
+       own included.
+
+   As first drafted:
    - **The app's API project** references Ternary.Gears.Core and the shipped integrations, as the
      Worker does. It also references the project's node projects that have integrations: the
      part deferred from S2 step 3a.
@@ -756,6 +836,10 @@ Decided for S3 (the user, 2026-11-23):
    wouldn't help any app that references a node project, since those need Core anyway.
 3. **A File property's storage is chosen on its Form tab** (`model-forms.json`), beside its other
    file settings. Without one, it's App files.
+4. **Files reach storages by both paths, the server's first** (decided when step 3 started). The
+   server's file endpoints, which pages use, move onto the catalog for Gears' own and the
+   shipped kinds (3a). The app's REST API gets the same catalog for every kind (3b). A
+   project's own storage kind works through the app's API only, until pages need it.
 
 ### S2: the integration SDK and S3, in steps (drafted 2026-11-23)
 

@@ -57,8 +57,11 @@ function extensionsOf(text: string) {
   return text.split(/[,\s;]+/).map(e => e.trim().toLowerCase()).filter(Boolean).map(e => (e.startsWith('.') || e.includes('/') ? e : `.${e}`))
 }
 
-/** Why a file can't be taken (its type or size), or null when it can. */
-export function fileProblem(file: File, accept: string | null | undefined, maxSizeMb: number | null | undefined): string | null {
+/**
+ * Why a file can't be taken (its type or size), or null when it can. App files take 100 MB a file; a
+ * storage takes what its own limit allows (the server checks that), so only `maxSizeMb` limits it here.
+ */
+export function fileProblem(file: File, accept: string | null | undefined, maxSizeMb: number | null | undefined, storage?: string | null): string | null {
   const text = (accept ?? '').trim()
   const name = file.name.toLowerCase()
   if (text === 'images' && !file.type.startsWith('image/')) return `${file.name} isn't an image.`
@@ -68,8 +71,8 @@ export function fileProblem(file: File, accept: string | null | undefined, maxSi
     const fits = allowed.some(e => (e.endsWith('/*') ? file.type.startsWith(e.slice(0, -1)) : e.includes('/') ? file.type === e : name.endsWith(e)))
     if (!fits) return `${file.name} isn't one of ${allowed.join(', ')}.`
   }
-  const limit = Math.min(maxSizeMb && maxSizeMb > 0 ? maxSizeMb : 100, 100)
-  if (file.size > limit * 1024 * 1024) return `${file.name} is larger than ${limit} MB.`
+  const limit = storage ? (maxSizeMb && maxSizeMb > 0 ? maxSizeMb : null) : Math.min(maxSizeMb && maxSizeMb > 0 ? maxSizeMb : 100, 100)
+  if (limit !== null && file.size > limit * 1024 * 1024) return `${file.name} is larger than ${limit.toLocaleString()} MB.`
   return null
 }
 

@@ -186,7 +186,7 @@ const language = computed(() => languageOf(text('language') || 'auto', textValue
   <TFormField :class="['page-input', { left, fills }]" :label="showLabel ? label : undefined" :required="required" :error="error ?? undefined"
     :description="text('helpText') || undefined">
     <FileInputControl v-if="type === 'fileInput'" v-model="textValue" :placeholder="text('placeholder') || undefined" :accept="text('accept') || null"
-      :max-size="typeof prop('maxSize') === 'number' ? prop('maxSize') as number : null" :multiple="prop('multiple') === true" :disabled="disabled" :read-only="prop('readOnly') === true"
+      :max-size="typeof prop('maxSize') === 'number' ? prop('maxSize') as number : null" :storage="typeof prop('storage') === 'string' ? prop('storage') as string : null" :multiple="prop('multiple') === true" :disabled="disabled" :read-only="prop('readOnly') === true"
       :preview="preview" :invalid="!!error" :label="label" :upload="files ? (f: File) => files!.upload(f, component) : undefined" :href="files?.href" />
     <template v-else-if="type === 'textInput'">
       <TInput v-if="preview || !text('mask')" v-model="textValue" :icon="text('icon') || undefined" :placeholder="text('placeholder') || (preview ? text('mask') : '') || undefined"

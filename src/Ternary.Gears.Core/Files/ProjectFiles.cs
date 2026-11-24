@@ -27,9 +27,10 @@ namespace Ternary.Gears.Files;
 /// <param name="Tags">Its tags.</param>
 /// <param name="DataSource">The external data source it's the file of, when it's one.</param>
 /// <param name="System">Gears' own metadata (keys starting <c>gears.</c>), shown read-only.</param>
+/// <param name="Storage">The storage its content is in (<c>.gears/storage.json</c>); null for App files, the Project Database's own.</param>
 public sealed record StoredFileInfo(string Id, string FileName, string MimeType, long Size, StorageStatus Status,
     DateTime? UploadedAt, string? UploadedBy, DateTime? DeletedAt, string? DeletedBy, IReadOnlyList<string> Tags,
-    string? DataSource, IReadOnlyDictionary<string, string> System);
+    string? DataSource, IReadOnlyDictionary<string, string> System, string? Storage = null);
 
 /// <summary>Files and bytes for one kind of file, or one month.</summary>
 public sealed record FileTotal(string Label, int Files, long Bytes);
@@ -212,6 +213,12 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
             using var store = Open(project, slug, write: false);
             foreach (var record in records)
             {
+                // A storage's file keeps its content there: only its record is kept.
+                if (!string.IsNullOrEmpty(record.Storage))
+                {
+                    kept.Add((record, ""));
+                    continue;
+                }
                 var downloaded = store.Download(record.Id);
                 var path = Path.Combine(folder, $"{kept.Count}-{record.FileName}");
                 using (var file = File.Create(path))
@@ -241,7 +248,17 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
         {
             foreach (var (record, path) in kept)
             {
+                // A storage's file: its record as it was, its content where it is. It gets a new id,
+                // as the others do (Ternary.Data takes a record with an id as one that exists).
+                if (path.Length == 0)
+                {
+                    record.Id = null!;
+                    ((IDataSource<IFileStorage, Key>)store).Insert(record);
+                    continue;
+                }
                 var uploadedAt = record.UploadedAt;
+                // New content in the Database: the old content's id goes.
+                record.ExternalId = null;
                 using var content = File.OpenRead(path);
                 record.Id = null!;
                 record.Stream = content;
@@ -278,10 +295,21 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
     /// <summary>Runs <paramref name="write"/> on the environment's file store, creating its tables first when missing.</summary>
     internal T Write<T>(GearsProject project, EnvironmentSlug slug, Func<IFileStore, T> write)
     {
+        using var store = OpenStore(project, slug, write: true);
+        return write(store);
+    }
+
+    /// <summary>
+    /// Opens the environment's file store, for the catalog (<see cref="EnvironmentCatalogs"/>): a
+    /// write creates its tables first when missing; a read before its database exists says so.
+    /// </summary>
+    /// <exception cref="GearsException">It isn't configured, has no database yet, or couldn't be opened.</exception>
+    internal IFileStore OpenStore(GearsProject project, EnvironmentSlug slug, bool write)
+    {
         IFileStore store;
         try
         {
-            store = Open(project, slug, write: true);
+            store = Open(project, slug, write);
         }
         catch (GearsException)
         {
@@ -291,8 +319,7 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
         {
             throw new GearsException(GearsError.Validation, $"The {environments.Info(project, slug).Name} file store couldn't be opened: {e.GetBaseException().Message}");
         }
-        using (store)
-            return write(store);
+        return store;
     }
 
     /// <summary>Opens the environment's file store. Reads don't create it; they bring an existing one up to date.</summary>
@@ -328,14 +355,15 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
         }
     }
 
-    private Dictionary<string, string> Users()
+    internal Dictionary<string, string> Users()
         => db.Find<GearsUser>(q => q.ToList()).ToDictionary(u => (string)u.Id, u => string.IsNullOrWhiteSpace(u.Name) ? u.Email : u.Name);
 
     internal static StoredFileInfo Describe(FileRecord r, IReadOnlyDictionary<string, string> users)
     {
         return new(r.Id, r.FileName, r.MimeType, r.Size, r.Status, Utc(r.UploadedAt), Name(r.UploadedBy), Utc(r.DeletedAt), Name(r.DeletedBy), [.. r.Tags],
             r.Metadata.TryGetValue(DataSourceMetadata, out var source) ? source : null,
-            r.Metadata.Where(m => m.Key.StartsWith(SystemPrefix, StringComparison.Ordinal)).ToDictionary());
+            r.Metadata.Where(m => m.Key.StartsWith(SystemPrefix, StringComparison.Ordinal)).ToDictionary(),
+            string.IsNullOrEmpty(r.Storage) ? null : r.Storage);
 
         string? Name(string? id) => id is null ? null : users.TryGetValue(id, out var name) ? name : id;
     }

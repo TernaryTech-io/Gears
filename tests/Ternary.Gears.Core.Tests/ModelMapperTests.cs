@@ -392,6 +392,19 @@ public class ModelMapperTests
         Assert.Contains(issues, i => i.Path.EndsWith(".file", StringComparison.Ordinal) && i.Message.StartsWith("A file is kept as text", StringComparison.Ordinal));
         Assert.Contains(issues, i => i.Path.EndsWith(".file", StringComparison.Ordinal) && i.Message.StartsWith("Files are kept as text", StringComparison.Ordinal));
         Assert.Equal(2, issues.Count(i => i.Path.EndsWith(".form.maxSize", StringComparison.Ordinal)));
+
+        // With a storage, a file can be larger than App files take; the storage is a name, and only a file's.
+        var stored = Shop();
+        var filed = stored.Models.Single(m => m.Name == "Product");
+        filed.Properties.Add(new() { Name = "Scan", Type = PropertyType.String, Nullable = true, File = true, Form = new() { MaxSize = 500, Storage = "Archive" } });
+        filed.Properties.Add(new() { Name = "Video", Type = PropertyType.String, Nullable = true, File = true, Form = new() { Storage = "2 drives" } });
+        filed.Properties.Add(new() { Name = "Notes", Type = PropertyType.String, Nullable = true, Form = new() { Storage = "Archive" } });
+        filed.Properties.Add(new() { Name = "Tiny", Type = PropertyType.String, Nullable = true, File = true, Form = new() { MaxSize = 0, Storage = "Archive" } });
+        var storageIssues = ModelMapper.Validate(stored, DataSourceProvider.PgSql).Where(i => i.Path.Contains(".form.", StringComparison.Ordinal)).ToList();
+        Assert.Equal(3, storageIssues.Count);
+        Assert.Contains(storageIssues, i => i.Path.EndsWith(".form.storage", StringComparison.Ordinal) && i.Message.Contains("'2 drives' isn't a storage's name"));
+        Assert.Contains(storageIssues, i => i.Path.EndsWith(".form.storage", StringComparison.Ordinal) && i.Message.StartsWith("Only a File or Files property", StringComparison.Ordinal));
+        Assert.Contains(storageIssues, i => i.Path.EndsWith(".form.maxSize", StringComparison.Ordinal) && i.Message.Contains("at least 1 MB"));
     }
 
     [Fact]

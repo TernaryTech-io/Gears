@@ -1487,7 +1487,12 @@ public static class ComponentCatalog
                     MaxLength = 500,
                     Help = "images, documents, or extensions such as .pdf, .docx. Empty for any file."
                 },
-                new("maxSize", "Largest file", Validation, PropertyKind.Number) { Min = 1, Max = 100, Unit = "MB", Help = "Up to 100 MB, File Storage's own limit. Empty for that." },
+                new("maxSize", "Largest file", Validation, PropertyKind.Number) { Min = 1, Unit = "MB", Help = "In App files up to 100 MB, their own limit; in a storage, up to its limit. Empty for the limit." },
+                new("storage", "Storage", Content, PropertyKind.Text)
+                {
+                    MaxLength = Files.StorageDefinitions.MaxName,
+                    Help = "Where the files go: a storage on the Storages page. Empty for App files, the Project Database's own. A form's File property sets it from its Form tab."
+                },
                 new("multiple", "Several files", Content, PropertyKind.Boolean) { Default = false, Help = "Takes a list of files, as a Files property keeps them." },
                 .. Editable(),
                 Required(),

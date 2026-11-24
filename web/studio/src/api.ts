@@ -118,7 +118,9 @@ export type TextCheck = 'Email' | 'Phone' | 'Url' | 'Pattern'
  * (stepper, number, currency, percent); `hidden`: left off the forms Gears makes.
  */
 export interface PropertyForm {
-  accept?: string | null; maxSize?: number | null; input?: string | null; placeholder?: string | null; help?: string | null
+  accept?: string | null; maxSize?: number | null; input?: string | null
+  /** A File's storage (the Storages page); App files when unset. */
+  storage?: string | null; placeholder?: string | null; help?: string | null
   mask?: string | null; decimals?: number | null; hidden?: boolean
   /** Shown but not changed on forms: a database's column the app reads but leaves to the other application. */
   readOnly?: boolean
@@ -274,6 +276,12 @@ export interface CsvPreview { columns: string[]; rows: string[][]; error: string
 export type FileStatus = string
 
 /** A file in an environment's Project Database file store (without its content). */
+/** An upload in parts: where it is (`received` is where the next part starts). */
+export interface UploadView { id: string; fileName: string; length: number; received: number; minimumPartSize: number; storage: string | null; expiresAt: string }
+/** Files up to this go in one request; larger ones in parts of `uploadPartBytes`. */
+export const singleUploadBytes = 16 * 1024 * 1024
+export const uploadPartBytes = 8 * 1024 * 1024
+
 export interface StoredFile {
   id: string
   fileName: string
@@ -286,6 +294,8 @@ export interface StoredFile {
   deletedAt: string | null
   deletedBy: string | null
   tags: string[]
+  /** The storage its content is in; null for App files, the Project Database's own. */
+  storage?: string | null
   /** The external data source it's the file of, when it's one. */
   dataSource: string | null
   /** Gears' own metadata (keys starting `gears.`), read-only. */
@@ -1228,8 +1238,32 @@ export const api = {
     request<FileStorageTotals>('GET', `/projects/${id}/environments/${kind}/files/totals`),
   fileTags: (id: string, kind: EnvironmentSlug) =>
     request<string[]>('GET', `/projects/${id}/environments/${kind}/files/tags`),
-  uploadFile: (id: string, kind: EnvironmentSlug, file: File, tags: string[]) =>
-    request<StoredFile>('POST', `/projects/${id}/environments/${kind}/files?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}`, file),
+  /**
+   * Uploads a file: to App files, or to a storage. One request for a small file; a large one goes in
+   * parts (an upload session), so it isn't held whole and a storage's minimum part size is kept.
+   * `progress` hears the bytes sent so far.
+   */
+  uploadFile: async (id: string, kind: EnvironmentSlug, file: File, tags: string[], storage?: string | null, progress?: (sent: number) => void) => {
+    const files = `/projects/${id}/environments/${kind}/files`
+    if (file.size <= singleUploadBytes) {
+      const stored = await request<StoredFile>('POST', `${files}?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}${storage ? `&storage=${encodeURIComponent(storage)}` : ''}`, file)
+      progress?.(file.size)
+      return stored
+    }
+    let session = await request<UploadView>('POST', `${files}/uploads`, { fileName: file.name, length: file.size, storage: storage || null, sha256: null, tags })
+    try {
+      const part = Math.max(uploadPartBytes, session.minimumPartSize)
+      while (session.received < file.size) {
+        const end = Math.min(session.received + part, file.size)
+        session = await request<UploadView>('PUT', `${files}/uploads/${session.id}?offset=${session.received}`, file.slice(session.received, end))
+        progress?.(session.received)
+      }
+      return await request<StoredFile>('POST', `${files}/uploads/${session.id}/finish`)
+    } catch (e) {
+      await request<void>('DELETE', `${files}/uploads/${session.id}`).catch(() => undefined)
+      throw e
+    }
+  },
   /** Where a page shows File Storage's newest file by a name (images and PDFs in place). */
   namedFileUrl: (id: string, kind: EnvironmentSlug, name: string) =>
     `/api/projects/${id}/environments/${kind}/files/named/${encodeURIComponent(name)}`,

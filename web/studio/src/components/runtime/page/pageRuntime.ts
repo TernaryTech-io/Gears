@@ -363,7 +363,9 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
   const files = {
     upload: async (file: File, component: PageComponent): Promise<FileValue> => {
       const field = typeof component.props?.field === 'string' && component.props.field ? component.props.field : component.name
-      const stored = await api.uploadFile(data.projectId, data.environment, file, [field])
+      // Its property's storage (the Form tab), else App files.
+      const storage = typeof component.props?.storage === 'string' && component.props.storage ? component.props.storage : null
+      const stored = await api.uploadFile(data.projectId, data.environment, file, [field], storage)
       const form = formOf.get(component.id)
       if (form) {
         if (!unsaved.has(form.id)) unsaved.set(form.id, new Set())

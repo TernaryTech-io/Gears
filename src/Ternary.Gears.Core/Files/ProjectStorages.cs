@@ -213,7 +213,7 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
 
     /// <summary>A storage's location settings in an environment; null when it isn't set.</summary>
     /// <exception cref="GearsException">The secret holds a location of another kind, or something that isn't a location.</exception>
-    private JsonObject? Location(GearsProject project, EnvironmentSlug slug, StorageDefinition storage)
+    internal JsonObject? Location(GearsProject project, EnvironmentSlug slug, StorageDefinition storage)
     {
         var secret = StorageDefinitions.LocationSecret(storage.Name);
         if (!LocationsSet(project, slug).Contains(secret))
@@ -268,7 +268,7 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
         => new(GearsError.NotFound, $"There's no storage {name}{(slug.IsDevelopment ? "" : $" in {environments.Info(project, slug).Name}")}.");
 
     /// <summary>The storage file in an environment: Development's working copy, or another's applied commit.</summary>
-    private async Task<(string? Commit, StorageFile File)> FileAsync(GearsProject project, EnvironmentSlug slug, CancellationToken token)
+    internal async Task<(string? Commit, StorageFile File)> FileAsync(GearsProject project, EnvironmentSlug slug, CancellationToken token)
     {
         if (!workspace.Exists(project))
             return (null, new StorageFile());

@@ -95,6 +95,9 @@ public static partial class StorageDefinitions
         File.WriteAllText(file, AppBuilderRules.Serialize(storages));
     }
 
+    /// <summary>Whether <paramref name="name"/> can be a storage's name: 1 to 50 letters, digits, dashes and underscores, starting with a letter.</summary>
+    public static bool IsName(string? name) => name is { Length: > 0 and <= MaxName } && NameRule().IsMatch(name);
+
     /// <summary>The storage with the name (in any case), or null.</summary>
     public static StorageDefinition? Find(StorageFile file, string name)
         => file.Storages.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -108,7 +111,7 @@ public static partial class StorageDefinitions
     /// <param name="kind">Its kind, as the environment knows it; null when it doesn't.</param>
     public static IEnumerable<string> Problems(StorageDefinition storage, StorageKindInfo? kind)
     {
-        if (storage.Name.Length is 0 or > MaxName || !NameRule().IsMatch(storage.Name))
+        if (!IsName(storage.Name))
             yield return $"A storage's name has 1 to {MaxName} letters, digits, dashes and underscores, starting with a letter.";
         if (kind is null)
             yield return storage.Kind.Length == 0 ? "Pick the storage's kind." : $"Gears has no storage kind {storage.Kind}: is its integration added and built?";

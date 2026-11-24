@@ -119,7 +119,16 @@ public sealed class ModelFormsTests : IDisposable
         Assert.Equal("images", scan.Props["accept"]!.GetValue<string>());
         Assert.Equal(5, scan.Props["maxSize"]!.GetValue<int>());
         Assert.False(scan.Props.ContainsKey("multiple"));
+        Assert.False(scan.Props.ContainsKey("storage"));
         Assert.Empty(ModuleRules.Validate(form));
+
+        // A storage, and a size past App files' 100 MB.
+        var stored = ModelForms.Make(Ticket(new PropertyModel { Name = "Scan", Type = PropertyType.String, Nullable = true, File = true, Form = new() { MaxSize = 2048, Storage = "Archive" } }),
+            ModelForms.Form);
+        var archived = stored.Components.Single().Slots["body"].Single(c => c.Props["field"]!.GetValue<string>() == "Scan");
+        Assert.Equal("Archive", archived.Props["storage"]!.GetValue<string>());
+        Assert.Equal(2048, archived.Props["maxSize"]!.GetValue<int>());
+        Assert.Empty(ModuleRules.Validate(stored));
     }
 
     [Fact]

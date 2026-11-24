@@ -205,6 +205,7 @@ const download = (file: StoredFile) => api.fileContentUrl(props.projectId, sessi
               <div class="fw-medium text-break">{{ row.fileName }}</div>
               <div class="small text-secondary">
                 {{ fileType(row.mimeType) }}
+                <template v-if="row.storage"> · <TIcon name="server-2" /> in {{ row.storage }}</template>
                 <template v-if="row.dataSource"> · <TIcon name="plug-connected" /> {{ row.dataSource }}'s file</template>
                 <template v-if="hasFileStatus(row, 'Attached')"> · attached</template>
               </div>

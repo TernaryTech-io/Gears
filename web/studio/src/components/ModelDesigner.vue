@@ -238,6 +238,16 @@ async function load() {
 }
 onMounted(load)
 
+// The storages a File property can keep its files in (Development's, as the Model Builder edits Development).
+const storageNames = ref<string[]>([])
+onMounted(async () => { storageNames.value = (await api.storages(props.projectId, 'development').catch(() => null))?.storages.map(s => s.storage.name) ?? [] })
+function storageItems(p: PropertyModel) {
+  const current = p.form?.storage
+  const names = current && !storageNames.value.includes(current) ? [current, ...storageNames.value] : storageNames.value
+  return [{ label: 'App files (the Project Database)', value: '' },
+    ...names.map(n => ({ label: n, value: n, description: storageNames.value.includes(n) ? undefined : 'Not on the Storages page' }))]
+}
+
 // ---- Selection and tree ----
 function select(m: number | null, member: Member | null = null) {
   sel.value = { m, member }
@@ -460,7 +470,7 @@ function setAccept(p: PropertyModel, choice: string) {
   const accept = choice === 'custom' ? (acceptOf(p) === 'custom' ? p.form!.accept! : '.pdf') : choice
   p.form = { ...p.form, accept: accept || null }
 }
-function setFormSetting(p: PropertyModel, key: 'accept' | 'maxSize', value: string | number | null) {
+function setFormSetting(p: PropertyModel, key: 'accept' | 'maxSize' | 'storage', value: string | number | null) {
   p.form = { ...p.form, [key]: value === '' ? null : value }
 }
 /** Number rows with Double or Decimal have advanced settings. */
@@ -1019,7 +1029,12 @@ const slideoverOpen = computed({
               <TInput :model-value="property.form?.accept ?? ''" :disabled="!canEdit" placeholder=".pdf, .docx"
                 @update:model-value="v => setFormSetting(property!, 'accept', String(v ?? '').trim() || '.pdf')" />
             </TFormField>
-            <TFormField label="Largest file" description="Empty for File Storage's own limit." :error="issue(`${memberPath}.form.maxSize`)">
+            <TFormField label="Storage" description="Where its files go: App files take up to 100 MB a file; a storage, what its own limit allows."
+              :error="issue(`${memberPath}.form.storage`)">
+              <TSelect :model-value="property.form?.storage ?? ''" :items="storageItems(property)" :disabled="!canEdit" aria-label="Storage"
+                @update:model-value="v => setFormSetting(property!, 'storage', v ? String(v) : null)" />
+            </TFormField>
+            <TFormField label="Largest file" :description="property.form?.storage ? 'Empty for the storage\'s own limit.' : 'Up to 100 MB. Empty for that.'" :error="issue(`${memberPath}.form.maxSize`)">
               <TInput type="number" min="1" :model-value="property.form?.maxSize ?? null" :disabled="!canEdit" placeholder="No limit"
                 @update:model-value="v => setFormSetting(property!, 'maxSize', v == null || v === '' ? null : Number(v))">
                 <template #trailing><span class="small text-secondary">MB</span></template>

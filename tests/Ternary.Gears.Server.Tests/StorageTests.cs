@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Json;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Ternary.Gears.Licensing;
 using static Ternary.Gears.Server.Tests.GearsApp;

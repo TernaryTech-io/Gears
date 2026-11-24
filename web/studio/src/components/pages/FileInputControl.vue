@@ -14,6 +14,8 @@ const props = defineProps<{
   placeholder?: string
   accept?: string | null
   maxSize?: number | null
+  /** The storage its files go to; App files when unset (which take 100 MB a file). */
+  storage?: string | null
   multiple?: boolean
   disabled?: boolean
   readOnly?: boolean
@@ -55,7 +57,7 @@ function keep(files: FileValue[]) {
 async function take(chosen: File[]) {
   if (chosen.length === 0 || locked.value) return
   const taking = props.multiple ? chosen : chosen.slice(0, 1)
-  const wrong = taking.map(f => fileProblem(f, props.accept, props.maxSize)).filter((p): p is string => p !== null)
+  const wrong = taking.map(f => fileProblem(f, props.accept, props.maxSize, props.storage)).filter((p): p is string => p !== null)
   problem.value = wrong.join(' ')
   if (wrong.length) return
   if (!props.upload) {
