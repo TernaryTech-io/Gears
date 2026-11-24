@@ -703,6 +703,20 @@ Four steps, each with a review:
        that can make its locations).
    - *Changed:* there's no separate page for each storage. The list is per environment, as the
      Vault is, and the location form is opened from the row.
+   - **Checks:**
+     - The type check passes.
+     - A Playwright check on my own server (port 5185, a throwaway data folder) passed:
+       - the empty page with App files;
+       - a managed Path storage added (read-only disabled while it's managed), its location
+         opening next, Save and create making the folder, Save and test reaching it, and Test
+         on the row;
+       - an S3 storage added as connected and read-only, its credential picked from the
+         vault's S3 credentials, and its location form offering the bucket picker but not
+         Create.
+     - Step 1 was committed after the full server Integration suite passed (50 passed, 3
+       skipped, 20 minutes).
+   - **Not covered:** the bucket picker listing real buckets. The check's S3 address doesn't
+     answer; RustFS comes in step 4.
 3. **The app uses storages.**
    - **The app's API project** references Ternary.Gears.Core and the shipped integrations, as the
      Worker does. It also references the project's node projects that have integrations: the

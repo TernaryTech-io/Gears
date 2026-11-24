@@ -13,6 +13,7 @@ import CodePanel from '../components/CodePanel.vue'
 import DatabasePanel from '../components/DatabasePanel.vue'
 import DataSourcesPanel from '../components/DataSourcesPanel.vue'
 import FileStoragePanel from '../components/FileStoragePanel.vue'
+import StoragesPanel from '../components/StoragesPanel.vue'
 import FilesPanel from '../components/FilesPanel.vue'
 import VaultPanel from '../components/VaultPanel.vue'
 import MailPanel from '../components/MailPanel.vue'
@@ -173,6 +174,8 @@ async function destroy() {
       <ThemeDesigner v-else-if="current.id === 'theme'" :key="`theme-${id}`" :project="project" />
 
       <DataSourcesPanel v-else-if="current.id === 'sources'" :key="`sources-${id}`" :project-id="id" :can-edit="isBuilder" />
+
+      <StoragesPanel v-else-if="current.id === 'storages'" :key="`storages-${id}`" :project-id="id" :can-edit="isBuilder" />
 
       <FileStoragePanel v-else-if="current.id === 'storage'" :key="`storage-${id}`" :project-id="id" />
 

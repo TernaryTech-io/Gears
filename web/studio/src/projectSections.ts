@@ -54,6 +54,10 @@ export const sectionGroups: SectionGroup[] = [
     id: 'files', label: 'File Storage', icon: 'folders',
     sections: [
       {
+        id: 'storages', label: 'Storages', icon: 'server-2',
+        description: 'The drives the project uses: App files, and folders, shares and buckets. Added in Development; each environment sets where they are.'
+      },
+      {
         id: 'storage', label: 'Database Storage', icon: 'chart-pie',
         description: 'How much the Project Database file store of the environment selected in the top bar holds.'
       },

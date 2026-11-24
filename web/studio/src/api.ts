@@ -317,7 +317,30 @@ export interface CredentialShape {
   fields: CredentialField[]; integration: string | null; testable: boolean
 }
 /** A kind of storage an environment can connect. */
-export interface StorageKind { kind: string; name: string; description: string | null; credentials: string | null; settings: NodeSettingField[]; integration: string | null }
+export interface StorageKind {
+  kind: string; name: string; description: string | null; credentials: string | null; settings: NodeSettingField[]; integration: string | null
+  /** Whether Gears can make its locations (a managed storage's folder or bucket). */
+  creatable?: boolean
+}
+/** A storage as `.gears/storage.json` keeps it. Its name and kind don't change once it's added. */
+export interface StorageDefinition {
+  name: string; description?: string | null; kind: string
+  /** Managed by the app (Gears can make it), or connected (managed elsewhere). */
+  managed: boolean
+  /** Gears only reads it; only a connected storage can be. */
+  readOnly: boolean
+  /** The largest upload, in MB; null for no limit of its own. */
+  maxUploadMb?: number | null
+  /** The Vault name of the credential it signs in with, the same in every environment. */
+  credential?: string | null
+  scan?: Record<string, unknown> | null
+  rules?: unknown[] | null
+}
+/** A storage in an environment: its kind as the environment knows it (null when it doesn't), and whether its location is set there. */
+export interface StorageView { storage: StorageDefinition; kind: StorageKind | null; locationSet: boolean }
+export interface StorageList { commit: string | null; storages: StorageView[]; kinds: StorageKind[] }
+/** Where a storage is in an environment: its kind's settings (the defaults while it isn't set). */
+export interface StorageLocation { storage: string; kind: string; settings: Record<string, unknown>; set: boolean }
 /** An integration: an outside system's credentials, storages, options and nodes. `shipped` ones come with Gears. */
 export interface IntegrationInfo {
   key: string; name: string; description: string | null; icon: string | null; docsUrl: string | null; version: string | null; assembly: string
@@ -1256,6 +1279,28 @@ export const api = {
   /** A page of an integration's options for a picker (the form's settings so far, what's typed). */
   integrationOptions: (id: string, kind: EnvironmentSlug, source: string, settings: Record<string, unknown>, filter?: string, cursor?: string) =>
     request<OptionsPage>('POST', `/projects/${id}/environments/${kind}/integrations/options/${encodeURIComponent(source)}`, { settings, filter: filter ?? null, cursor: cursor ?? null }),
+  /** An environment's storages (`.gears/storage.json` at its commit), with the kinds it knows. */
+  storages: (id: string, kind: EnvironmentSlug) =>
+    request<StorageList>('GET', `/projects/${id}/environments/${kind}/storages`),
+  /** Adds a storage to Development. Builders and up. */
+  addStorage: (id: string, storage: StorageDefinition) =>
+    request<StorageView>('POST', `/projects/${id}/storages`, storage),
+  /** Saves a storage on Development (its name and kind stay). Builders and up. */
+  saveStorage: (id: string, storage: StorageDefinition) =>
+    request<StorageView>('PUT', `/projects/${id}/storages/${encodeURIComponent(storage.name)}`, storage),
+  deleteStorage: (id: string, name: string) =>
+    request<void>('DELETE', `/projects/${id}/storages/${encodeURIComponent(name)}`),
+  /** Where a storage is in an environment. Builders and up. */
+  storageLocation: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<StorageLocation>('GET', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/location`),
+  saveStorageLocation: (id: string, kind: EnvironmentSlug, name: string, settings: Record<string, unknown>) =>
+    request<StorageLocation>('PUT', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/location`, { settings }),
+  /** Opens a storage and lists its top. Builders and up. */
+  testStorage: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<CredentialTestResult>('POST', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/test`),
+  /** Makes a managed storage's folder or bucket when it isn't there. Builders and up. */
+  createStorage: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<{ created: boolean; message: string }>('POST', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/create`),
   /** An environment's mail server. */
   mailServer: (id: string, kind: EnvironmentSlug) =>
     request<MailServerInfo>('GET', `/projects/${id}/environments/${kind}/mail`),

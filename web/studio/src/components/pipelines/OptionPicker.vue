@@ -5,10 +5,12 @@
 // integration that ships with Gears, through Development's running Worker for the project's own.
 // The value it has stays listed when the source doesn't give it (or can't be read).
 import { computed, ref, watch } from 'vue'
-import { api, errorText } from '../../api'
+import { api, errorText, type EnvironmentSlug } from '../../api'
 
 const props = defineProps<{
   projectId?: string
+  /** The environment whose credentials it reads with; Development when unset (a node's settings). */
+  environment?: EnvironmentSlug
   /** The options source's key (`s3.buckets`). */
   source: string
   /** The node's settings so far, which the source reads its credential from. */
@@ -28,7 +30,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    items.value = (await api.integrationOptions(props.projectId, 'development', props.source, props.settings)).items
+    items.value = (await api.integrationOptions(props.projectId, props.environment ?? 'development', props.source, props.settings)).items
   } catch (e) {
     items.value = []
     error.value = errorText(e, 'The choices couldn\'t be read.')
@@ -37,7 +39,7 @@ async function load() {
   }
 }
 // Read again when the credential (or anything else the source reads) changes.
-watch(() => props.settings?.credential, load, { immediate: true })
+watch(() => [props.settings?.credential, props.environment], load, { immediate: true })
 
 const choices = computed(() => {
   const listed = items.value.map(i => ({ label: i.label, value: i.value, description: i.description ?? undefined }))
