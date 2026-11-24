@@ -583,6 +583,95 @@ catalog ids.
 **S10's OAuth work can move earlier** if the API storages matter sooner. It doesn't depend on
 anything after S2.
 
+### S5: Metadata and links, in steps (drafted 2026-11-24)
+
+What's there to build on:
+- **The catalog's `FileLink`:** `LinkAsync`, `UnlinkAsync`, `LinksOfFileAsync` and
+  `LinksOfRecordAsync` (S1), and the `Attached` and `Orphaned` statuses, which nothing sets yet.
+- **File properties:** one file each (`PropertyModel.File`, `[DataType(DataType.Upload)]`, a
+  JSON value with the file's id). The Form tab sets their storage (S3).
+- **Model kinds:** Shape (no table), External Data Source models, and Embedded.
+- **Records are written** by the app's REST API, the Studio's data pages, and Gears' models in
+  pipelines and workflows. They're read by the Query Builder, which has joins (Query-Joins-Plan).
+
+**Decided by the user, 2026-11-24 (all as recommended):**
+- **Links are written in Ternary.Data, on every save.** As a data source saves or deletes a
+  record, it writes and removes the links for its File properties, in the same database, so
+  every writer is covered: the app, the Studio, the Worker, workflows, and a developer's own code.
+- **A file type is a model with its own table,** keyed by the file's catalog id. Forms,
+  validation, Converters and the Query Builder (with joins) work as for any model, and the file's
+  `FileType` names it.
+- **Links for many files.** A File property stays one file. A record's other files are links
+  without a property (Link to record, and the record's Files component). There's no Files
+  property.
+
+Six steps, each with a review:
+1. **Links from File properties, in Ternary.Data.**
+   - On save (EF providers: before `SaveChanges`; LiteDB: its own save path), every record with
+     File properties is compared with what it was. A file it now names is linked (record type,
+     key, property), and one it no longer names is unlinked. A deleted record unlinks all of its.
+   - **The statuses:** a file with a link is Attached, and one whose last link went is
+     Orphaned, as the Database Storage page already shows them.
+   - **Tests:** on every provider: insert, change, clear and delete, in batches too, and
+     records whose File value doesn't name a file in the catalog.
+
+   *Built 2026-11-24* (Ternary.Data Core and LiteDb):
+   - **`FileLinks`** (`FileStorage/Catalog/FileLinks.cs`):
+     - A record's File properties are its strings marked `[DataType(DataType.Upload)]`. A value
+       names a file as JSON with an `id`, or by the id alone.
+     - It works out what changed, and applies it through `FileCatalog.LinkAsync` and
+       `UnlinkAsync`, which set Attached and Orphaned and write the `linked` and `unlinked`
+       events.
+     - The link is the record's class name, its id, and the property.
+     - A value that names no file in the catalog is saved and links nothing. A failed link is
+       logged, and never fails the save.
+   - **EF providers** (SQLite, PostgreSQL, MySQL, SQL Server, MongoDB): `EFCoreDataSource`
+     collects the changes before each `SaveChanges`, and applies them after.
+     - A changed or deleted record is compared with its row as it is in the database
+       (`GetDatabaseValues`), because an updated record is often detached: an API's copy, or a
+       stub deleted by id.
+     - A new record is linked once it has its key.
+   - **LiteDB:** each insert, update, upsert and delete reads the stored record first, then links
+     after the write. LiteDB's shared connection mode lets the file store open the same file.
+   - **The file store** is the one in the data source's own database, opened on the data
+     source's own settings. The factory gives it as `IFileLinking.LinksFileStore`, so a Database
+     Data Source never links in the Project Database.
+   - **Tests:** `FileProperties_LinkTheirFiles_AsRecordsAreSaved_ChangedAndDeleted` in the
+     catalog suite, with a test model, `Claim`, that has two File properties. It covers:
+     - an insert, by JSON and by id;
+     - a change and a clear (Orphaned);
+     - a detached update;
+     - a batch of two records naming one file;
+     - a delete by id and by record;
+     - values that name no file.
+
+     It passes on all six providers (34 in the catalog suite; 33 and 1 skipped on LiteDB and
+     MongoDB). The providers' whole suites pass too; MongoDB's large-file memory test failed once
+     under load, then passed on its own. Gears' Pipelines tests pass (222). The Gears server
+     suite passed before the commit (88 passed, 3 skipped, 29 minutes).
+   - **Committed 2026-11-24** (Ternary.Data.Core d3f838f, Ternary.Data.LiteDb 2b53a84, Ternary.Data 54769ff,
+     and Gears).
+2. **File types.**
+   - **A File type model kind** in the Model Builder: a table, keyed by the file's id, with no
+     routes of its own. A file type has a name and fields, and uses the Form tab.
+   - **Unclassified** is the system file type, with no fields; it can't be removed.
+   - **The catalog:** `FileRecord.FileType` names the model, and setting a type writes or
+     moves the file's type record.
+   - **The server:** set a file's type and fill in its fields (the Studio's Files page, for
+     now; the File Explorer comes in S7).
+3. **The Organize nodes:** Set file type (with field values), Set metadata, Set tags, Link to
+   record, Unlink, and **Match files**, which links files to records by a rule
+   (`PRJ-{Number}_*.pdf` to Project.Number).
+4. **The record's Files component:** a page component on a record that shows its files, by
+   property and by link. It can upload and link a file, open it and unlink it. It comes with the
+   app's REST API route for a record's files.
+5. **Files in the Query Builder:** the catalog as a read-only **Files** model, with joins to
+   file types (by id) and to linked records (through `FileLink`): "Contracts expiring this
+   quarter".
+6. **The exit test:** a File property's files are Attached and Orphaned by every route; a
+   Contract file type is set and filled in; Match files links scans to Projects; a page shows a
+   Project's files; and a query finds expiring Contracts with their Projects.
+
 ### S4: Scans, in steps (drafted 2026-11-24)
 
 What's there to build on:
