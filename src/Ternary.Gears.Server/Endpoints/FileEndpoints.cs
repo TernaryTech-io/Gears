@@ -15,6 +15,9 @@ public sealed record FileTagsRequest(IReadOnlyList<string> Tags);
 /// <summary>A file's type to set (a file type model's name, or Unclassified) and its fields.</summary>
 public sealed record FileTypeRequest(string? Type, System.Text.Json.Nodes.JsonObject? Values);
 
+/// <summary>A file's link to a record: the record's model and id, and what it's linked as (none for a plain link).</summary>
+public sealed record FileLinkRequest(string Model, string Record, string? Property);
+
 /// <summary>An upload in parts to start: the file's name and whole length, its storage (none for App files), its SHA-256 when known, and its tags.</summary>
 public sealed record UploadStartRequest(string FileName, long Length, string? Storage, string? Sha256, IReadOnlyList<string>? Tags);
 
@@ -43,6 +46,21 @@ internal static partial class FileEndpoints
 
         files.MapGet("/totals", (string id, string kind, ProjectService projects, ProjectFiles stored, HttpContext context) =>
             Results.Ok(stored.Totals(Project(projects, context, id, ProjectRole.Viewer), Kind(kind))));
+
+        // A record's files, and links without a File property (File-Storage-Plan S5 step 4): anyone on the project reads them; Editors and up link.
+        files.MapGet("/linked", async (string id, string kind, string model, string record, ProjectService projects, EnvironmentCatalogs catalogs,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await catalogs.RecordFilesAsync(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), model, record, token)));
+
+        files.MapPost("/{file}/links", async (string id, string kind, string file, FileLinkRequest request, ProjectService projects, EnvironmentCatalogs catalogs,
+            HttpContext context, CancellationToken token) =>
+            Results.Ok(await catalogs.LinkAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, request.Model,
+                request.Record, request.Property, token)));
+
+        files.MapDelete("/{file}/links", async (string id, string kind, string file, string model, string record, string? property, ProjectService projects,
+            EnvironmentCatalogs catalogs, HttpContext context, CancellationToken token) =>
+            await catalogs.UnlinkAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, model, record, property, token)
+                ? Results.NoContent() : Results.NotFound());
 
         files.MapGet("/tags", (string id, string kind, ProjectService projects, ProjectFiles stored, HttpContext context) =>
             Results.Ok(stored.Tags(Project(projects, context, id, ProjectRole.Viewer), Kind(kind))));

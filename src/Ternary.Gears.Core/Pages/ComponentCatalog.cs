@@ -362,7 +362,7 @@ public static class ComponentCatalog
 
     /// <summary>The types with no height of their own: their place's (<see cref="ComponentSizing.Fixed"/>). Charts are too.</summary>
     private static readonly HashSet<string> Placed =
-        ["image", "circularImage", "icon", "divider", "imageGrid", "pdfViewer", "iframe", "html", "textArea", "codeEditor", "richTextEditor", "listBox"];
+        ["image", "circularImage", "icon", "divider", "imageGrid", "pdfViewer", "iframe", "html", "textArea", "codeEditor", "richTextEditor", "listBox", "recordFiles"];
 
     /// <summary>How a type's height is decided: it holds others, it takes its place's, or it hugs its content.</summary>
     public static ComponentSizing SizingOf(string type) =>
@@ -394,6 +394,9 @@ public static class ComponentCatalog
             case "imageGrid":
                 state.AddRange([new("selectedImage", "object", "The picture clicked last (its address, caption, alt text and row)."),
                     new("page", "number", "The page shown."), new("total", "number", "How many pictures there are.")]);
+                break;
+            case "recordFiles":
+                state.AddRange([new("files", "list", "The record's files shown: each with its id, name, size, type and what it's linked as."), new("count", "number", "How many.")]);
                 break;
             case "pdfViewer":
                 state.AddRange([new("page", "number", "The page shown."), new("pages", "number", "How many pages it has.")]);
@@ -1501,6 +1504,42 @@ public static class ComponentCatalog
             ],
             InputEvents(submit: false),
             InputMethods("file input"),
+            []),
+
+        // A record's files (File-Storage-Plan S5 step 4): by its File properties, and linked without one.
+        new("recordFiles", "Record files", "files", "Forms",
+            "A record's files: the ones its File properties hold and the ones linked to it, to open, add and unlink.",
+            ComponentPlacement.Content, "recordFiles", 6, 30,
+            [
+                new("model", "Model", Content, PropertyKind.Text) { Default = "", MaxLength = 200, Help = "The record's model, by name: Project." },
+                new("record", "Record", Content, PropertyKind.Text)
+                {
+                    Default = "", MaxLength = 500, Bindable = true,
+                    Help = "The record's id, as {{ projectForm.value.id }} or {{ projects.selectedRow.Id }}. Empty shows nothing."
+                },
+                new("title", "Title", Content, PropertyKind.Text) { Default = "Files", MaxLength = 200, Bindable = true },
+                new("linkAs", "Link as", Content, PropertyKind.Text)
+                {
+                    Default = "", MaxLength = 100, Help = "What files added here are linked as, such as Drawing; none when empty. Only files linked so are shown when it's set."
+                },
+                new("storage", "Storage", Content, PropertyKind.Text)
+                {
+                    MaxLength = Files.StorageDefinitions.MaxName, Help = "Where added files go: a storage on the Storages page. Empty for App files."
+                },
+                new("canAdd", "Add files", Interaction, PropertyKind.Boolean) { Default = true, Help = "People can upload files here, which are linked to the record." },
+                new("canUnlink", "Unlink", Interaction, PropertyKind.Boolean) { Default = true, Help = "People can take a linked file off the record (the file stays in File Storage)." },
+                Hidden(false),
+                Margin()
+            ],
+            [
+                new("add", "Add", "A file was added and linked to the record."),
+                new("unlink", "Unlink", "A file was unlinked from the record.")
+            ],
+            [
+                new("refresh", "Refresh", "Reads the record's files again.", []),
+                new("show", "Show", "Shows the list.", []),
+                new("hide", "Hide", "Hides the list.", [])
+            ],
             []),
 
         new("textInput", "Text input", "forms", "Text Inputs", "A line of text to type, with a label, an icon, a mask and validation rules.", ComponentPlacement.Content, "textInput", 4, 9,

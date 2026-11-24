@@ -23,6 +23,13 @@ public sealed record UploadView(string Id, string FileName, long Length, long Re
 /// <param name="Range">The range, clamped to the file; null for all of it.</param>
 public sealed record OpenedFile(StoredFileInfo Info, Stream Content, ByteRange? Range);
 
+/// <summary>A file linked to a record: by a File property (its name), or without one (a name of its own, or none).</summary>
+/// <param name="File">The file.</param>
+/// <param name="Property">What it's linked as; null for a plain link.</param>
+/// <param name="LinkedAt">When it was linked (UTC).</param>
+/// <param name="LinkedBy">Who linked it: a user's name, or a pipeline.</param>
+public sealed record LinkedFile(StoredFileInfo File, string? Property, DateTime? LinkedAt, string? LinkedBy);
+
 /// <summary>An environment's file catalog, with its storages: what's open, and why the others aren't.</summary>
 /// <param name="Catalog">The catalog: App files, and the storages the server could open.</param>
 /// <param name="Storages">Every storage in the environment's <c>.gears/storage.json</c>, by name.</param>
@@ -237,6 +244,52 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
     /// <summary>Replaces a file's tags.</summary>
     public Task<StoredFileInfo> SetTagsAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string id, IEnumerable<string> tags, CancellationToken token = default)
         => ChangeAsync(project, slug, (catalog, key) => catalog.SetTagsAsync(key, tags, user.Id, token), token, id);
+
+    /// <summary>
+    /// A record's files (File-Storage-Plan S5 step 4): those its File properties name and those
+    /// linked to it without one, each with what it's linked as. Deleted files aren't listed.
+    /// </summary>
+    public async Task<IReadOnlyList<LinkedFile>> RecordFilesAsync(GearsProject project, EnvironmentSlug slug, string model, string record,
+        CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(record))
+            throw new GearsException(GearsError.Validation, "Name the record: its model and its id.");
+        var catalog = Records(project, slug);
+        var links = await Run(() => catalog.LinksOfRecordAsync(model.Trim(), record.Trim(), token));
+        var users = files.Users();
+        List<LinkedFile> linked = [];
+        foreach (var link in links)
+            if (await catalog.GetFileAsync(link.FileId, token) is { IsDeleted: false } file)
+                linked.Add(new LinkedFile(ProjectFiles.Describe(file, users), string.IsNullOrEmpty(link.Property) ? null : link.Property,
+                    ProjectFiles.Utc(link.LinkedAt), link.LinkedBy is { } by && users.TryGetValue(by, out var name) ? name : link.LinkedBy));
+        return [.. linked.OrderBy(l => l.File.FileName, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>Links a file to a record, without a File property (or as one, by its name).</summary>
+    public async Task<LinkedFile> LinkAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string id, string model, string record, string? property,
+        CancellationToken token = default)
+    {
+        licenses.EnsureWritable();
+        var catalog = Records(project, slug);
+        var key = FileKey(id);
+        var file = await Run(() => catalog.GetFileAsync(key, token)) ?? throw NoFile();
+        var link = await Run(() => catalog.LinkAsync(key, model?.Trim() ?? "", record?.Trim() ?? "", string.IsNullOrWhiteSpace(property) ? null : property.Trim(),
+            user.Id, token));
+        var users = files.Users();
+        return new LinkedFile(ProjectFiles.Describe((await catalog.GetFileAsync(key, token))!, users), link.Property, ProjectFiles.Utc(link.LinkedAt),
+            users.TryGetValue(user.Id, out var name) ? name : user.Email);
+    }
+
+    /// <summary>Takes a file's link to a record off; false when there was none.</summary>
+    public async Task<bool> UnlinkAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string id, string model, string record, string? property,
+        CancellationToken token = default)
+    {
+        licenses.EnsureWritable();
+        var catalog = Records(project, slug);
+        var key = FileKey(id);
+        return await Run(() => catalog.UnlinkAsync(key, model?.Trim() ?? "", record?.Trim() ?? "", string.IsNullOrWhiteSpace(property) ? null : property.Trim(),
+            user.Id, token));
+    }
 
     /// <summary>Purges a deleted file: its content (in its storage too) and its record are removed for good.</summary>
     /// <exception cref="GearsException">The file isn't deleted first (<see cref="GearsError.Conflict"/>), or its storage refuses (read-only).</exception>

@@ -95,6 +95,16 @@ public class AppStorageTests
             var listed = await Ok<JsonElement>(await owner.GetAsync($"{development}/files"));
             Assert.Equal("Archive", listed.EnumerateArray().Single(f => f.GetProperty("fileName").GetString() == "scan.bin").GetProperty("storage").GetString());
 
+            // A record's files through the app's API (File-Storage-Plan S5 step 4): linked, listed, unlinked.
+            var scanId = listed.EnumerateArray().Single(f => f.GetProperty("fileName").GetString() == "scan.bin").GetProperty("id").GetString()!;
+            await Ok<JsonElement>(await owner.PostAsJsonAsync($"{files}/{scanId}/links", new { recordType = "Shelf", recordKey = "S-1", property = "Scan" }, Json));
+            var recordFiles = await Ok<JsonElement>(await owner.GetAsync($"{files}/linked/Shelf/S-1"));
+            Assert.Equal(("scan.bin", "Scan"), (Assert.Single(recordFiles.EnumerateArray()).GetProperty("file").GetProperty("fileName").GetString(),
+                recordFiles[0].GetProperty("property").GetString()));
+            Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"{files}/{scanId}/links?recordType=Shelf&recordKey=S-1&property=Scan")).StatusCode);
+            Assert.Empty((await Ok<JsonElement>(await owner.GetAsync($"{files}/linked/Shelf/S-1"))).EnumerateArray());
+            Assert.Equal(HttpStatusCode.NotFound, (await owner.DeleteAsync($"{files}/{scanId}/links?recordType=Shelf&recordKey=S-1&property=Scan")).StatusCode);
+
             await Ok<JsonElement>(await owner.PostAsync($"{development}/app/stop", null));
         }
         finally

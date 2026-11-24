@@ -357,6 +357,8 @@ export interface StorageDefinition {
 /** A storage in an environment: its kind as the environment knows it (null when it doesn't), and whether its location is set there. */
 export interface StorageView { storage: StorageDefinition; kind: StorageKind | null; locationSet: boolean }
 export interface StorageList { commit: string | null; storages: StorageView[]; kinds: StorageKind[] }
+/** A file linked to a record: by a File property (its name), or without one (a name of its own, or none). */
+export interface LinkedFile { file: StoredFile; property: string | null; linkedAt: string | null; linkedBy: string | null }
 /** A file's type: a file type model's name (or Unclassified), and its record's fields. */
 export interface FileClassification { fileId: string; type: string; values: Record<string, unknown> | null }
 /** A connected storage's last scan in an environment, and the pipeline that scans it (its Index pipeline). */
@@ -1335,6 +1337,15 @@ export const api = {
   /** An environment's storages (`.gears/storage.json` at its commit), with the kinds it knows. */
   storages: (id: string, kind: EnvironmentSlug) =>
     request<StorageList>('GET', `/projects/${id}/environments/${kind}/storages`),
+  /** A record's files: by its File properties, and linked without one. */
+  recordFiles: (id: string, kind: EnvironmentSlug, model: string, record: string) =>
+    request<LinkedFile[]>('GET', `/projects/${id}/environments/${kind}/files/linked?model=${encodeURIComponent(model)}&record=${encodeURIComponent(record)}`),
+  /** Links a file to a record, as `property` (none for a plain link). Editors and up. */
+  linkFile: (id: string, kind: EnvironmentSlug, fileId: string, model: string, record: string, property: string | null) =>
+    request<LinkedFile>('POST', `/projects/${id}/environments/${kind}/files/${fileId}/links`, { model, record, property }),
+  /** Takes a file's link to a record off. Editors and up. */
+  unlinkFile: (id: string, kind: EnvironmentSlug, fileId: string, model: string, record: string, property: string | null) =>
+    request<void>('DELETE', `/projects/${id}/environments/${kind}/files/${fileId}/links?model=${encodeURIComponent(model)}&record=${encodeURIComponent(record)}${property ? `&property=${encodeURIComponent(property)}` : ''}`),
   /** A file's type and its fields. */
   fileType: (id: string, kind: EnvironmentSlug, fileId: string) =>
     request<FileClassification>('GET', `/projects/${id}/environments/${kind}/files/${fileId}/type`),

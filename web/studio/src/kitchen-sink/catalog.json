@@ -7407,6 +7407,238 @@
       "sizing": "Hug"
     },
     {
+      "type": "recordFiles",
+      "label": "Record files",
+      "icon": "files",
+      "group": "Forms",
+      "description": "A record\u0027s files: the ones its File properties hold and the ones linked to it, to open, add and unlink.",
+      "placement": "Content",
+      "namePrefix": "recordFiles",
+      "width": 6,
+      "height": 30,
+      "properties": [
+        {
+          "key": "model",
+          "label": "Model",
+          "section": "Content",
+          "kind": "Text",
+          "default": "",
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": 200,
+          "bindable": false,
+          "help": "The record\u0027s model, by name: Project.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "record",
+          "label": "Record",
+          "section": "Content",
+          "kind": "Text",
+          "default": "",
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": 500,
+          "bindable": true,
+          "help": "The record\u0027s id, as {{ projectForm.value.id }} or {{ projects.selectedRow.Id }}. Empty shows nothing.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "title",
+          "label": "Title",
+          "section": "Content",
+          "kind": "Text",
+          "default": "Files",
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": 200,
+          "bindable": true,
+          "help": null,
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "linkAs",
+          "label": "Link as",
+          "section": "Content",
+          "kind": "Text",
+          "default": "",
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": 100,
+          "bindable": false,
+          "help": "What files added here are linked as, such as Drawing; none when empty. Only files linked so are shown when it\u0027s set.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "storage",
+          "label": "Storage",
+          "section": "Content",
+          "kind": "Text",
+          "default": null,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": 50,
+          "bindable": false,
+          "help": "Where added files go: a storage on the Storages page. Empty for App files.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "canAdd",
+          "label": "Add files",
+          "section": "Interaction",
+          "kind": "Boolean",
+          "default": true,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "People can upload files here, which are linked to the record.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "canUnlink",
+          "label": "Unlink",
+          "section": "Interaction",
+          "kind": "Boolean",
+          "default": true,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "People can take a linked file off the record (the file stays in File Storage).",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "hidden",
+          "label": "Hidden",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": true,
+          "help": null,
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "margin",
+          "label": "Margin",
+          "section": "Spacing",
+          "kind": "Choice",
+          "default": "normal",
+          "options": [
+            {
+              "value": "normal",
+              "label": "Normal",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "none",
+              "label": "None",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "The space around it in its place.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        }
+      ],
+      "events": [
+        {
+          "name": "add",
+          "label": "Add",
+          "description": "A file was added and linked to the record.",
+          "source": null
+        },
+        {
+          "name": "unlink",
+          "label": "Unlink",
+          "description": "A file was unlinked from the record.",
+          "source": null
+        }
+      ],
+      "methods": [
+        {
+          "name": "refresh",
+          "label": "Refresh",
+          "description": "Reads the record\u0027s files again.",
+          "parameters": []
+        },
+        {
+          "name": "show",
+          "label": "Show",
+          "description": "Shows the list.",
+          "parameters": []
+        },
+        {
+          "name": "hide",
+          "label": "Hide",
+          "description": "Hides the list.",
+          "parameters": []
+        }
+      ],
+      "slots": [],
+      "state": [
+        {
+          "name": "files",
+          "type": "list",
+          "description": "The record\u0027s files shown: each with its id, name, size, type and what it\u0027s linked as."
+        },
+        {
+          "name": "count",
+          "type": "number",
+          "description": "How many."
+        },
+        {
+          "name": "hidden",
+          "type": "boolean",
+          "description": "Whether it\u0027s hidden."
+        }
+      ],
+      "sizing": "Fixed"
+    },
+    {
       "type": "textInput",
       "label": "Text input",
       "icon": "forms",

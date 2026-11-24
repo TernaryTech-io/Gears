@@ -740,6 +740,35 @@ Six steps, each with a review:
 4. **The record's Files component:** a page component on a record that shows its files, by
    property and by link. It can upload and link a file, open it and unlink it. It comes with the
    app's REST API route for a record's files.
+
+   *Built 2026-11-24* (Gears and Ternary.Data.Api):
+   - **The server** (`EnvironmentCatalogs`):
+     - `GET …/files/linked?model&record`: a record's files, with what each is linked as.
+       Deleted files aren't listed. Anyone on the project.
+     - `POST …/files/{id}/links` (model, record, property) and `DELETE …/files/{id}/links`.
+       Editors and up; a link that isn't there is 404.
+   - **The app's REST API** (`DynamicController`): the same as `GET files/linked/{recordType}/{recordKey}`,
+     `POST files/{key}/links` (`FileLinkRequest`) and `DELETE files/{key}/links`.
+   - **The Record files component** (`recordFiles`, in Forms):
+     - **Its settings:** Model, Record (`{{ }}`, the record's id), Title, Link as, Storage, Add
+       files and Unlink.
+     - **What it does:** it lists the record's files, each opening its file. Add uploads to its
+       storage and links the file as Link as; when Link as is set, only files linked so are shown.
+     - **What it can unlink:** only plain links (none, or Link as). A File property's file comes
+       off by changing the property.
+     - **Its events, method and state:** events Add and Unlink; the method Refresh; state `files`
+       and `count`.
+     - **On the Page Builder's canvas** it shows sample rows, with nothing to add or unlink.
+     - `RecordFilesView.vue`; the kitchen sink's catalog and the density and canvas screenshot
+       baselines were updated for it (52 Playwright tests pass).
+   - **Tests:**
+     - `RecordFilesTests` (server): links as Drawing and plain, listed with what they're
+       linked as, a deleted file left out, unlinked (Orphaned), and refusals.
+     - `AppStorageTests` now covers the app's routes.
+     - Core: 354 passed.
+   - **Committed 2026-11-24** (Ternary.Data.Api af70c37, Ternary.Data 425b68f, and Gears). The full server
+     suite gave 89 passed, plus two failures: the page builder test's list of component types (now with
+     recordFiles), and a review test that passed when run again (load). Both passed on their own.
 5. **Files in the Query Builder:** the catalog as a read-only **Files** model, with joins to
    file types (by id) and to linked records (through `FileLink`): "Contracts expiring this
    quarter".
