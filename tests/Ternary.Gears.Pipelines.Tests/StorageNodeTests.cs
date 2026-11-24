@@ -313,6 +313,22 @@ public sealed class StorageNodeTests : IDisposable
         Assert.Equal("8 seen: 0 new, 0 changed, 0 gone.", Assert.Single(items).Message);
     }
 
+    [Theory]
+    [InlineData("PRJ-{Number}_*.pdf", "PRJ-1042_plan.pdf", "1042")]
+    [InlineData("PRJ-{Number}_*.pdf", "prj-77_x.PDF", "77")]
+    [InlineData("{Code}-??.docx", "ACME-07.docx", "ACME")]
+    [InlineData("PRJ-{Number}_*.pdf", "memo.pdf", null)]
+    public void Match_files_patterns_take_a_value_from_the_name(string pattern, string name, string? value)
+    {
+        var (rule, properties) = MatchFilesNode.Compile(pattern);
+        var match = rule.Match(name);
+        Assert.Equal(value is not null, match.Success);
+        if (value is not null)
+            Assert.Equal(value, match.Groups[properties[0]].Value);
+        Assert.Throws<ArgumentException>(() => MatchFilesNode.Compile("plain-*.pdf"));
+        Assert.Throws<ArgumentException>(() => MatchFilesNode.Compile("PRJ-{Number.pdf"));
+    }
+
     [Fact]
     public void A_storages_index_pipeline_checks_clean_and_runs_hourly_or_by_hand()
     {

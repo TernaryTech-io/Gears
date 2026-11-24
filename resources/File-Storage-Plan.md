@@ -660,7 +660,7 @@ Six steps, each with a review:
    - **The server:** set a file's type and fill in its fields (the Studio's Files page, for
      now; the File Explorer comes in S7).
 
-   *Built 2026-11-24, awaiting review* (Gears, and Ternary.Data Core and LiteDb, uncommitted):
+   *Built 2026-11-24* (Gears, and Ternary.Data Core and LiteDb):
    - **Ternary.Data:**
      - **`[DbFileType]`** marks a record class as a file type.
      - **Its records are keyed by their files' ids,** so a key doesn't mean the record exists.
@@ -701,9 +701,42 @@ Six steps, each with a review:
        - refusals for no such type, a value that doesn't fit, a Viewer, and an unknown file;
        - Unclassified again, then classified again with empty fields.
      - Pipelines: 222 passed.
+   - **Committed 2026-11-24** (Ternary.Data.Core c7ec20f, Ternary.Data.LiteDb 8afc804, Ternary.Data 9df6eb5,
+     and Gears edacf1c), after the full server Integration suite passed (89 passed, 3 skipped, 30 minutes).
 3. **The Organize nodes:** Set file type (with field values), Set metadata, Set tags, Link to
    record, Unlink, and **Match files**, which links files to records by a rule
    (`PRJ-{Number}_*.pdf` to Project.Number).
+
+   *Built 2026-11-24* (Gears):
+   - **Six nodes in a Files category** (`Pipelines/Standard/OrganizeNodes.cs`, Kind Core). Each
+     has a **File** setting: the value holding the file's id. It's `file.id` from a File trigger
+     by default, falling back to `record.id` from Record files.
+     - **Set file type** (File type, Fields as `{{ }}` assignments). It goes through
+       `FileTypes.ApplyAsync`, now shared by the server's service and the node, and writes
+       `fileType` into the item.
+     - **Set metadata** (key and value pairs; an empty value removes the key). It refuses
+       Gears' own `gears.` and `source.` keys.
+     - **Set tags** (Tags, and Change: Add, Remove or Replace). It writes `tags` into the item.
+     - **Link to record** and **Unlink** (Model, Record as `{{ }}`, As). A link checks that the
+       record is there when the models can be reached.
+     - **Match files** (Name pattern, Model, As). `{Property}` takes a value from the name (`*`
+       and `?` as in names, case aside), and the file is linked to every record that has those
+       values. A file that doesn't fit, or names no record, leaves by **No match**. The matched
+       ids go into the item's `matched`.
+     - An Execute step changes nothing.
+   - **They run** in the Worker (`GearsModels` and `IGearsStorages`) and in workflows on the
+     server.
+   - **Tests:**
+     - `OrganizeNodeTests` (server, a workflow):
+       - projects read from a CSV;
+       - a file given a Contract type with its Counterparty from `{{ file.name }}`, plus
+         metadata and tags (one from an expression);
+       - Match files linking it to Project 1042 (Attached), and No match for another name;
+       - Unlink (Orphaned), then Link to record (Attached);
+       - refusals for a record that isn't there and a `source.` key.
+     - Pipelines: Match files' patterns, and the standard-node list; 226 passed.
+   - **Committed 2026-11-24** (Gears), after the full server Integration suite passed (90 passed, 3
+     skipped, 30 minutes).
 4. **The record's Files component:** a page component on a record that shows its files, by
    property and by link. It can upload and link a file, open it and unlink it. It comes with the
    app's REST API route for a record's files.

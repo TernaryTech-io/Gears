@@ -52,24 +52,36 @@ public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, Licen
     {
         licenses.EnsureWritable();
         var (key, file) = await FileAsync(project, slug, fileId, token);
+        await using var scope = await host.CreateAsync(project, slug, dryRun: false, log, token);
+        return await ApplyAsync(scope.Models, catalogs.Records(project, slug), key, file, type, values, user.Id.ToString(), token);
+    }
+
+    /// <summary>
+    /// Sets a file's type and fields, given the project's models and the environment's catalog:
+    /// the server's (<see cref="SetAsync"/>) and the Worker's (the Set file type node). Unclassified
+    /// (or none) takes the type off.
+    /// </summary>
+    /// <exception cref="GearsException">There's no such file type, or a value doesn't fit its field.</exception>
+    public static async Task<FileClassification> ApplyAsync(GearsModels models, IFileCatalog catalog, Key key, FileRecord file, string? type, JsonObject? values,
+        string? by, CancellationToken token = default)
+    {
         var wanted = string.IsNullOrWhiteSpace(type) || string.Equals(type.Trim(), DbFileTypeAttribute.Unclassified, StringComparison.OrdinalIgnoreCase)
             ? null : type.Trim();
-        await using var scope = await host.CreateAsync(project, slug, dryRun: false, log, token);
         GearsModel? model = null;
         if (wanted is not null)
         {
-            model = scope.Models.Find(wanted);
+            model = models.Find(wanted);
             if (model is null || !IsFileType(model))
                 throw new GearsException(GearsError.Validation, $"There's no file type {wanted}: mark a model as a file type in the Model Builder.");
         }
         // Its old type's record goes when the type changes.
         if (!string.IsNullOrEmpty(file.FileType) && !string.Equals(file.FileType, model?.Name, StringComparison.Ordinal)
-            && scope.Models.Find(file.FileType) is { } old && IsFileType(old))
-            scope.Models.Delete(old, key);
+            && models.Find(file.FileType) is { } old && IsFileType(old))
+            models.Delete(old, key);
         if (model is not null)
         {
-            var existing = scope.Models.Fetch(model, key);
-            var record = existing ?? (IRecord)scope.Models.New(model, []);
+            var existing = models.Fetch(model, key);
+            var record = existing ?? (IRecord)models.New(model, []);
             try
             {
                 GearsModels.Set(model, record, values ?? []);
@@ -80,12 +92,12 @@ public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, Licen
             }
             record.Id = key;
             if (existing is null)
-                scope.Models.Insert(model, [record]);
+                models.Insert(model, [record]);
             else
-                scope.Models.Update(model, [record]);
+                models.Update(model, [record]);
         }
-        await catalogs.Records(project, slug).SetFileTypeAsync(key, model?.Name, user.Id.ToString(), token);
-        return new FileClassification(fileId, model?.Name ?? DbFileTypeAttribute.Unclassified, model is null ? null : Values(model, scope.Models.Fetch(model, key)!));
+        await catalog.SetFileTypeAsync(key, model?.Name, by, token);
+        return new FileClassification(key.ToString(), model?.Name ?? DbFileTypeAttribute.Unclassified, model is null ? null : Values(model, models.Fetch(model, key)!));
     }
 
     /// <summary>A type record's fields: its values but its key and version.</summary>
