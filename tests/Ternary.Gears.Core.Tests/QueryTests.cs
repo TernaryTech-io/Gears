@@ -332,12 +332,21 @@ public sealed class QueryTests : IDisposable
             ]
         };
 
-        var sql = Assert.Single(QuerySchema.Build(document, DataSourceProvider.PgSql));
-        var mongo = Assert.Single(QuerySchema.Build(document, DataSourceProvider.MongoDb));
+        var sql = Assert.Single(QuerySchema.Build(document, DataSourceProvider.PgSql, catalog: false));
+        var mongo = Assert.Single(QuerySchema.Build(document, DataSourceProvider.MongoDb, catalog: false));
 
         Assert.Equal(("Product", "Item"), (sql.Source.Name, sql.Source.StoredName));
         Assert.Equal(["Id:Id", "Title:Name"], sql.Source.Fields.Select(f => $"{f.Name}:{f.StoredName}"));
         Assert.Equal("_id", mongo.Source.Fields[0].StoredName);
+
+        // With the catalog (File-Storage-Plan S5): Files, in its schema where the database has them, and each model's files through FileLink.
+        var withFiles = QuerySchema.Build(document, DataSourceProvider.PgSql);
+        var files = withFiles.Single(s => s.Source.Name == QuerySchema.FilesSource).Source;
+        Assert.Equal(("FileRecord", "storage"), (files.StoredName, files.Schema));
+        Assert.Null(QuerySchema.Build(document, DataSourceProvider.SqlLite).Single(s => s.Source.Name == QuerySchema.FilesSource).Source.Schema);
+        Assert.Equal("_id", QuerySchema.Build(document, DataSourceProvider.MongoDb).Single(s => s.Source.Name == QuerySchema.FilesSource).Source.Fields[0].StoredName);
+        var link = withFiles.Single(s => s.Source.Name == "Product").Relations.Single(r => r.Name == "Files").Link!;
+        Assert.Equal(("FileLink", "RecordId", "FileId"), (link.Table, link.From.To, link.To.From));
     }
 
     public void Dispose()
