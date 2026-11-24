@@ -830,6 +830,45 @@ Five steps, each with a review:
    - **The Storages page** shows each environment's last scan and its counts, and has **Scan
      now**. The storage's form gains the scan filters.
    - **The Database Storage page** shows Missing, and filters by it.
+
+   *Built 2026-11-24* (Gears):
+   - **Adding a connected storage** writes `.gears/pipelines/index-{name}.json`
+     (`Files/IndexPipelines.cs`, name in lower case) in the same commit, and puts it in the
+     System group (`AutomationGroups.AddToSystem`). The commit message lists it.
+     - Its nodes: `hourly` (Schedule, every hour), `scan-now` (Manual), `scan`, `read` and
+       `record`.
+     - A managed storage gets none. A storage added again keeps an Index pipeline that's still
+       there.
+     - Removing the storage leaves it, and the Studio's confirmation says so.
+     - Like any pipeline, it reaches an environment's Worker with a build.
+   - **Scans on the Storages page** (`Files/StorageScans.cs`):
+     - `GET …/environments/{kind}/storages/scans` gives each connected storage its pipeline (its
+       Index pipeline by name, otherwise any pipeline with a Scan storage node for it and a Manual
+       trigger), its last scan (started, finished, `lastFinishedAt`, the counts, the error), or
+       why it can't be read here.
+     - The page's **Last scan** column shows it: running, when it finished with seen, new,
+       changed and gone, or the failure.
+     - **Scan now** (`POST …/storages/{name}/scan`, Builders) starts the pipeline at its Manual
+       trigger in the environment's running Worker, and records the run ("Scan now").
+   - **The scan filters** are in the storage form, for connected storages only: Only these
+     folders, Only files named, Leave out, and Leave out hidden and temporary files. They're
+     checked on save (`StorageScanFilters.Read`), and a change gets a commit line ("Share's scan
+     filters").
+   - **The Files page** has a **Missing** tab, with a note, and marks Missing files in its rows.
+   - **Tests:**
+     - `StorageScanTests` (server):
+       - the Index pipeline added with the storage, checking clean, in System;
+       - none for a managed storage;
+       - filters kept, and bad ones refused;
+       - scans unavailable without a location;
+       - a scan (in a workflow) showing its counts with the filters applied;
+       - Scan now refused for a Viewer, failing without a running Worker, and Conflict for a
+         storage with no Index pipeline;
+       - the pipeline kept after the storage is removed.
+     - A unit test checks the template's pipeline and its hourly schedule. Pipelines: 222
+       passed.
+   - **Committed 2026-11-24** (Gears), after the full server Integration suite passed with it (87 passed,
+     3 skipped, 28 minutes).
 5. **The exit test:** connected Path and S3 storages.
    - Files are added, changed and removed outside Gears.
    - The Index pipeline finds them: new records with `source.*`, changes, and Missing.

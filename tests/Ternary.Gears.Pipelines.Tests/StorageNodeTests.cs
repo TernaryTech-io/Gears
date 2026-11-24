@@ -314,6 +314,18 @@ public sealed class StorageNodeTests : IDisposable
     }
 
     [Fact]
+    public void A_storages_index_pipeline_checks_clean_and_runs_hourly_or_by_hand()
+    {
+        var index = IndexPipelines.For("Share");
+        Assert.Equal("index-share", index.Name);
+        Assert.DoesNotContain(PipelineChecks.Check(index, Types), i => i.Severity == IssueSeverity.Error);
+        var schedule = (ScheduleSettings)NodeTypeRegistry.ReadSettings(Types.Find("ScheduleTrigger")!, index.Nodes.Single(n => n.Id == "hourly").Settings);
+        Assert.Equal((ScheduleEvery.Hours, 1), (schedule.Every, schedule.Interval));
+        Assert.Equal(["scan"], index.Connections.Where(c => c.From is "hourly" or IndexPipelines.ManualNode).Select(c => c.To).Distinct());
+        Assert.Equal("Share", index.Nodes.Single(n => n.Type == "ScanStorage").Settings["storage"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task An_execute_step_records_nothing_and_sends_on_the_first_changes()
     {
         for (var i = 0; i < ScanStorageNode.PreviewItems + 5; i++)

@@ -79,6 +79,8 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
         var kind = KindOf(cleaned.Kind, kinds);
         if (StorageDefinitions.Problems(cleaned, kind).FirstOrDefault() is { } problem)
             throw new GearsException(GearsError.Validation, problem);
+        // Its scan filters must be readable (File-Storage-Plan S4).
+        _ = StorageScanFilters.Read(cleaned.Scan);
         StorageDefinition saved = cleaned;
         await ChangeAsync(project, user, root =>
         {
@@ -99,12 +101,15 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
             }
             else
                 file.Storages.Add(cleaned);
-            var lines = StorageDefinitions.Describe(existing, cleaned);
+            var lines = StorageDefinitions.Describe(existing, cleaned).ToList();
             if (lines.Count == 0)
                 return null;
             StorageDefinitions.Write(root, file);
             saved = cleaned;
-            return lines.Count == 1 ? $"Storage: {lines[0]}" : $"Storage: save {cleaned.Name}\n\n{string.Join("\n", lines.Select(l => $"- {l}"))}";
+            // A connected storage is scanned (File-Storage-Plan S4): its Index pipeline comes with it.
+            if (existing is null && !cleaned.Managed && IndexPipelines.Write(root, cleaned.Name))
+                lines.Add($"its Index pipeline, {IndexPipelines.NameOf(cleaned.Name)}");
+            return lines.Count == 1 ? $"Storage: {lines[0]}" : $"Storage: {(existing is null ? "add" : "save")} {cleaned.Name}\n\n{string.Join("\n", lines.Select(l => $"- {l}"))}";
         }, token);
         return View(saved, kinds, LocationsSet(project, EnvironmentSlug.Development));
     }

@@ -145,6 +145,8 @@ public static partial class StorageDefinitions
             lines.Add(after.Credential is null ? $"{after.Name} signs in with no credential" : $"{after.Name} signs in with {after.Credential}");
         if (!string.Equals(before.Description ?? "", after.Description ?? "", StringComparison.Ordinal))
             lines.Add($"{after.Name}'s description");
+        if (!JsonNode.DeepEquals(before.Scan, after.Scan))
+            lines.Add($"{after.Name}'s scan filters");
         return lines;
     }
 

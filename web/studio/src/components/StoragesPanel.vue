@@ -7,7 +7,7 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
-import { api, errorText, type StorageKind, type StorageView } from '../api'
+import { api, errorText, formatDate, type StorageKind, type StorageScanView, type StorageView } from '../api'
 import StorageModal from './StorageModal.vue'
 import StorageLocationModal from './StorageLocationModal.vue'
 import { environmentName, session } from '../session'
@@ -16,6 +16,7 @@ const props = defineProps<{ projectId: string; canEdit: boolean }>()
 const toast = useToast()
 
 const storages = ref<StorageView[]>([])
+const scans = ref<Record<string, StorageScanView>>({})
 const kinds = ref<StorageKind[]>([])
 const loading = ref(false)
 const error = ref('')
@@ -26,9 +27,13 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const list = await api.storages(props.projectId, session.environment)
+    const [list, scanned] = await Promise.all([
+      api.storages(props.projectId, session.environment),
+      api.storageScans(props.projectId, session.environment).catch(() => [] as StorageScanView[])
+    ])
     storages.value = list.storages
     kinds.value = list.kinds
+    scans.value = Object.fromEntries(scanned.map(s => [s.storage.toLowerCase(), s]))
   } catch (e) {
     error.value = errorText(e, 'The storages couldn\'t be read.')
   } finally {
@@ -42,6 +47,7 @@ const columns: TableColumn<StorageView>[] = [
   { key: 'name', label: 'Storage' },
   { key: 'kind', label: 'Kind' },
   { key: 'location', label: `In ${environmentName(session.environment)}` },
+  { key: 'scan', label: 'Last scan' },
   { key: 'actions', label: '', align: 'end' }
 ]
 
@@ -64,13 +70,30 @@ async function saved(view: StorageView, added: boolean) {
 }
 async function remove(view: StorageView) {
   const name = view.storage.name
-  if (!confirm(`Remove ${name} from Development? Other environments keep it until promoted. Its locations stay in each environment's vault.`)) return
+  const index = scanOf(view)?.pipeline
+  if (!confirm(`Remove ${name} from Development? Other environments keep it until promoted. Its locations stay in each environment's vault.`
+    + (index ? ` Its Index pipeline, ${index}, stays: delete it on the Pipelines page if it's no longer wanted.` : ''))) return
   busy.value = name
   try {
     await api.deleteStorage(props.projectId, name)
     await load()
   } catch (e) {
     error.value = errorText(e, `${name} couldn't be removed.`)
+  } finally {
+    busy.value = null
+  }
+}
+
+// ---- Scans (connected storages): the last one here, and Scan now ----
+const scanOf = (view: StorageView) => scans.value[view.storage.name.toLowerCase()] ?? null
+async function scanNow(view: StorageView) {
+  const name = view.storage.name
+  busy.value = name
+  try {
+    const started = await api.scanStorage(props.projectId, session.environment, name)
+    toast.add({ title: `Scanning ${name}.`, description: `${started.pipeline} is running in the Worker: its counts show here when it's done.`, color: 'success', icon: 'refresh' })
+  } catch (e) {
+    error.value = errorText(e, `${name} couldn't be scanned.`)
   } finally {
     busy.value = null
   }
@@ -149,8 +172,26 @@ async function test(view: StorageView) {
             <TBadge v-if="row.locationSet" color="success" variant="soft" icon="map-pin" label="Location set" />
             <TBadge v-else color="warning" label="No location" />
           </template>
+          <template #scan-cell="{ row }">
+            <span v-if="row.storage.managed" class="small text-secondary">Not scanned: only Gears writes it.</span>
+            <template v-else-if="scanOf(row)?.unavailable"><span class="small text-secondary">{{ scanOf(row)!.unavailable }}</span></template>
+            <template v-else-if="scanOf(row)?.lastFinishedAt || scanOf(row)?.startedAt">
+              <div class="small text-nowrap">
+                <template v-if="scanOf(row)!.startedAt && !scanOf(row)!.finishedAt && !scanOf(row)!.error"><TIcon name="loader-2" /> Running since {{ formatDate(scanOf(row)!.startedAt!) }}</template>
+                <template v-else-if="scanOf(row)!.lastFinishedAt">{{ formatDate(scanOf(row)!.lastFinishedAt!) }}</template>
+              </div>
+              <div v-if="scanOf(row)!.lastFinishedAt" class="small text-secondary">
+                {{ scanOf(row)!.seen.toLocaleString() }} seen · {{ scanOf(row)!.added.toLocaleString() }} new · {{ scanOf(row)!.changed.toLocaleString() }} changed · {{ scanOf(row)!.removed.toLocaleString() }} gone
+              </div>
+              <div v-if="scanOf(row)!.error" class="small text-danger" :title="scanOf(row)!.error!"><TIcon name="alert-triangle" /> Failed: {{ scanOf(row)!.error }}</div>
+            </template>
+            <span v-else class="small text-secondary">Not scanned yet{{ scanOf(row)?.pipeline ? '' : ': it has no Index pipeline' }}.</span>
+          </template>
           <template #actions-cell="{ row }">
             <div v-if="canEdit" class="d-flex justify-content-end gap-1">
+              <TButton v-if="!row.storage.managed && row.locationSet && scanOf(row)?.pipeline" size="sm" variant="ghost" color="neutral" icon="refresh" square
+                :loading="busy === row.storage.name" :aria-label="`Scan ${row.storage.name} now`"
+                :title="`Scan now: ${scanOf(row)!.pipeline} in the Worker`" @click="scanNow(row)" />
               <TButton v-if="row.locationSet" size="sm" variant="ghost" color="neutral" icon="plug-connected" square :loading="busy === row.storage.name"
                 :aria-label="`Test ${row.storage.name}`" title="Test: open it and list its top" @click="test(row)" />
               <TButton size="sm" variant="ghost" color="neutral" icon="map-pin" square :disabled="!row.kind"

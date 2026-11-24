@@ -142,6 +142,21 @@ public static class AutomationGroups
         return changed;
     }
 
+    /// <summary>Puts one of Gears' own items (a storage's Index pipeline) in the System group, last. Returns whether the file changed.</summary>
+    public static bool AddToSystem(string root, string kind, string name)
+    {
+        var file = Read(root);
+        var list = Of(file, kind);
+        if (list.Any(g => g.Items.Contains(name, StringComparer.OrdinalIgnoreCase)))
+            return false;
+        var system = list.FirstOrDefault(g => g.Name == SystemGroup);
+        if (system is null)
+            list.Insert(0, system = new AutomationGroupEntry { Name = SystemGroup });
+        system.Items.Add(name);
+        Write(root, file);
+        return true;
+    }
+
     /// <summary>Takes a deleted item out of one kind's groups. Returns whether the file changed.</summary>
     public static bool Remove(string root, string kind, string name)
     {

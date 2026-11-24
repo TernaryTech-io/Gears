@@ -349,6 +349,13 @@ export interface StorageDefinition {
 /** A storage in an environment: its kind as the environment knows it (null when it doesn't), and whether its location is set there. */
 export interface StorageView { storage: StorageDefinition; kind: StorageKind | null; locationSet: boolean }
 export interface StorageList { commit: string | null; storages: StorageView[]; kinds: StorageKind[] }
+/** A connected storage's last scan in an environment, and the pipeline that scans it (its Index pipeline). */
+export interface StorageScanView {
+  storage: string; pipeline: string | null; startedAt: string | null; finishedAt: string | null; lastFinishedAt: string | null
+  seen: number; added: number; changed: number; removed: number; error: string | null
+  /** Why its scans can't be read here (no location yet); null when they can. */
+  unavailable: string | null
+}
 /** Where a storage is in an environment: its kind's settings (the defaults while it isn't set). */
 export interface StorageLocation { storage: string; kind: string; settings: Record<string, unknown>; set: boolean }
 /** An integration: an outside system's credentials, storages, options and nodes. `shipped` ones come with Gears. */
@@ -517,8 +524,8 @@ export interface FileStorageTotals {
   largest: StoredFile[]
 }
 
-/** Whether a file's status has `flag` ("Attached", "Orphaned" or "Deleted"). */
-export const hasFileStatus = (file: StoredFile, flag: 'Attached' | 'Orphaned' | 'Deleted') =>
+/** Whether a file's status has `flag` ("Attached", "Orphaned", "Deleted" or "Missing"). */
+export const hasFileStatus = (file: StoredFile, flag: 'Attached' | 'Orphaned' | 'Deleted' | 'Missing') =>
   file.status.split(',').map(s => s.trim()).includes(flag)
 
 /** An environment's file for a data source, in its Project Database file store; `id` is the file's there. */
@@ -1318,6 +1325,12 @@ export const api = {
   /** An environment's storages (`.gears/storage.json` at its commit), with the kinds it knows. */
   storages: (id: string, kind: EnvironmentSlug) =>
     request<StorageList>('GET', `/projects/${id}/environments/${kind}/storages`),
+  /** Each connected storage's last scan in an environment. */
+  storageScans: (id: string, kind: EnvironmentSlug) =>
+    request<StorageScanView[]>('GET', `/projects/${id}/environments/${kind}/storages/scans`),
+  /** Scan now: starts the storage's Index pipeline in the environment's Worker. Builders and up. */
+  scanStorage: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<{ pipeline: string; runId: string }>('POST', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/scan`),
   /** Adds a storage to Development. Builders and up. */
   addStorage: (id: string, storage: StorageDefinition) =>
     request<StorageView>('POST', `/projects/${id}/storages`, storage),

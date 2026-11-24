@@ -77,7 +77,7 @@ async function upload() {
 }
 
 // ---- Which files: tabs, a search, and a tag ----
-type Tab = 'all' | 'sources' | 'orphaned' | 'deleted'
+type Tab = 'all' | 'sources' | 'orphaned' | 'missing' | 'deleted'
 const tab = ref<Tab>('all')
 const search = ref('')
 const tagFilter = ref<string | undefined>(undefined)
@@ -85,6 +85,7 @@ const tabs = computed<TabItem[]>(() => [
   { value: 'all', label: 'All files', badge: files.value.length },
   { value: 'sources', label: 'Data source files', badge: files.value.filter(f => f.dataSource).length },
   { value: 'orphaned', label: 'Orphaned', badge: files.value.filter(f => hasFileStatus(f, 'Orphaned')).length },
+  { value: 'missing', label: 'Missing', badge: files.value.filter(f => hasFileStatus(f, 'Missing')).length },
   { value: 'deleted', label: 'Deleted', badge: deleted.value.length }
 ])
 const tagItems = computed(() => [{ value: undefined, label: 'Any tag' }, ...tags.value.map(t => ({ value: t, label: t }))])
@@ -92,6 +93,7 @@ const shown = computed(() => {
   const list = tab.value === 'deleted' ? deleted.value
     : tab.value === 'sources' ? files.value.filter(f => f.dataSource)
       : tab.value === 'orphaned' ? files.value.filter(f => hasFileStatus(f, 'Orphaned'))
+        : tab.value === 'missing' ? files.value.filter(f => hasFileStatus(f, 'Missing'))
         : files.value
   const text = search.value.trim().toLowerCase()
   return list.filter(f =>
@@ -198,6 +200,8 @@ const download = (file: StoredFile) => api.fileContentUrl(props.projectId, sessi
           description="Restore puts a file back as it was. Purging removes it for good." />
         <TAlert v-if="tab === 'orphaned'" color="info" icon="link-off" class="mx-3 mb-3" title="Files that were attached to records and no longer are."
           description="Files are attached to records once models have File properties; until then this list stays empty." />
+        <TAlert v-if="tab === 'missing'" color="warning" icon="file-alert" class="mx-3 mb-3" title="Files a scan found gone from their storage."
+          description="They keep their details and links. A file that comes back is no longer Missing after the next scan; one that's gone for good can be deleted." />
         <div class="table-responsive">
           <TTable :rows="pageRows" :columns="columns" row-key="id" :loading="loading" class="mb-0"
             :empty="search || tagFilter ? 'No files match.' : tab === 'deleted' ? 'Nothing is deleted.' : 'No files here yet.'">
@@ -208,6 +212,7 @@ const download = (file: StoredFile) => api.fileContentUrl(props.projectId, sessi
                 <template v-if="row.storage"> · <TIcon name="server-2" /> in {{ row.storage }}</template>
                 <template v-if="row.dataSource"> · <TIcon name="plug-connected" /> {{ row.dataSource }}'s file</template>
                 <template v-if="hasFileStatus(row, 'Attached')"> · attached</template>
+                <span v-if="hasFileStatus(row, 'Missing')" class="text-warning"> · <TIcon name="file-alert" /> missing</span>
               </div>
             </template>
             <template #size-cell="{ row }"><span class="text-nowrap">{{ fileSize(row.size) }}</span></template>

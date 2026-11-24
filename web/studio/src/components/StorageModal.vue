@@ -3,7 +3,8 @@
 // its kind (Gears' folders, or an integration's), its name, managed or connected, read-only, its
 // upload limit, and the credential it signs in with. The name and kind can't change once it's
 // added: its files are recorded under its name. Where it is in each environment is its location,
-// set apart (StorageLocationModal).
+// set apart (StorageLocationModal). A connected storage is scanned by its Index pipeline, with
+// these filters: only some folders, name patterns to take or leave, and hidden and temporary files.
 import { computed, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, type StorageKind, type StorageView, type VaultSecret } from '../api'
@@ -16,6 +17,10 @@ const emit = defineEmits<{ saved: [view: StorageView, added: boolean] }>()
 const toast = useToast()
 
 const form = ref({ kind: '', name: '', description: '', managed: true, readOnly: false, maxUploadMb: '' as string | number, credential: '' })
+/** The scan filters (storage.json's scan), as the form edits them: one folder or pattern a line. */
+const scan = ref({ folders: '', include: '', exclude: '', skipHidden: true, skipTemporary: true })
+const lines = (text: string) => text.split(/[\r\n,]+/).map(l => l.trim()).filter(Boolean)
+const listOf = (value: unknown) => Array.isArray(value) ? value.map(String).join('\n') : ''
 const secrets = ref<VaultSecret[]>([])
 const saving = ref(false)
 const error = ref('')
@@ -32,6 +37,11 @@ watch(open, value => {
   form.value = s
     ? { kind: s.kind, name: s.name, description: s.description ?? '', managed: s.managed, readOnly: s.readOnly, maxUploadMb: s.maxUploadMb ?? '', credential: s.credential ?? '' }
     : { kind: '', name: '', description: '', managed: true, readOnly: false, maxUploadMb: '', credential: '' }
+  const filters = s?.scan ?? {}
+  scan.value = {
+    folders: listOf(filters.folders), include: listOf(filters.include), exclude: listOf(filters.exclude),
+    skipHidden: filters.skipHidden !== false, skipTemporary: filters.skipTemporary !== false
+  }
   loadSecrets()
 }, { immediate: true })
 
@@ -63,7 +73,11 @@ async function save() {
     const limit = form.value.maxUploadMb === '' ? null : Number(form.value.maxUploadMb)
     const storage = {
       name: form.value.name.trim(), kind: form.value.kind, description: form.value.description.trim() || null,
-      managed: form.value.managed, readOnly: form.value.readOnly, maxUploadMb: limit, credential: form.value.credential || null
+      managed: form.value.managed, readOnly: form.value.readOnly, maxUploadMb: limit, credential: form.value.credential || null,
+      scan: form.value.managed ? props.storage?.storage.scan ?? null : {
+        folders: lines(scan.value.folders), include: lines(scan.value.include), exclude: lines(scan.value.exclude),
+        skipHidden: scan.value.skipHidden, skipTemporary: scan.value.skipTemporary
+      }
     }
     const view = editing.value ? await api.saveStorage(props.projectId, storage) : await api.addStorage(props.projectId, storage)
     toast.add({ title: `${view.storage.name} is ${editing.value ? 'saved' : 'added'}.`, description: 'Committed to Development: no build needed.', color: 'success', icon: 'check' })
@@ -112,6 +126,24 @@ async function credentialSaved(name: string) {
           <TButton color="neutral" variant="soft" icon="plus" label="New" title="Add a credential to this environment's vault" @click="credentialOpen = true" />
         </div>
       </TFormField>
+      <template v-if="!form.managed">
+        <div class="hr-text my-1">Scans</div>
+        <p class="small text-secondary mb-0">
+          Its Index pipeline{{ editing ? '' : ', added with it,' }} finds what's new, changed and gone every hour. It takes in what these filters leave;
+          a file it already has is marked Missing when it's gone, whatever they say.
+        </p>
+        <TFormField label="Only these folders" description="One a line, from the storage's root (/Projects). Every folder when it's empty.">
+          <TTextarea v-model="scan.folders" :rows="2" placeholder="/Projects" />
+        </TFormField>
+        <TFormField label="Only files named" description="Patterns with * and ?, one a line (*.pdf). Every file when it's empty.">
+          <TTextarea v-model="scan.include" :rows="2" placeholder="*.pdf" />
+        </TFormField>
+        <TFormField label="Leave out" description="Files and folders whose names match, one a line (*.bak, node_modules), and what's in such a folder.">
+          <TTextarea v-model="scan.exclude" :rows="2" placeholder="*.bak" />
+        </TFormField>
+        <TSwitch v-model="scan.skipHidden" label="Leave out hidden files" description="Hidden by the storage, or named with a leading dot." />
+        <TSwitch v-model="scan.skipTemporary" label="Leave out temporary files" description="Office's ~$ files, *.tmp, partial downloads, Thumbs.db, .DS_Store." />
+      </template>
       <TAlert v-if="session.environment !== 'development'" color="info" icon="info-circle" class="mb-0"
         title="Storages are saved to Development." :description="`Promotion brings them to ${environmentName(session.environment)}.`" />
     </div>

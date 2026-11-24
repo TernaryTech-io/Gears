@@ -19,7 +19,8 @@ internal static class StorageEndpoints
     /// <item><c>POST /api/projects/{id}/storages</c>: adds a storage to Development (Builders and up);</item>
     /// <item><c>PUT</c> and <c>DELETE /api/projects/{id}/storages/{name}</c>: saves or removes one (Builders and up);</item>
     /// <item><c>GET</c> and <c>PUT …/environments/{kind}/storages/{name}/location</c>: where it is there, a Vault secret (Builders and up);</item>
-    /// <item><c>POST …/storages/{name}/test</c>: opens it and lists its top; <c>POST …/storages/{name}/create</c>: makes a managed one's folder or bucket (Builders and up).</item>
+    /// <item><c>POST …/storages/{name}/test</c>: opens it and lists its top; <c>POST …/storages/{name}/create</c>: makes a managed one's folder or bucket (Builders and up);</item>
+    /// <item><c>GET …/environments/{kind}/storages/scans</c>: each connected storage's last scan there (anyone on the project); <c>POST …/storages/{name}/scan</c>: Scan now, its Index pipeline in the environment's Worker (Builders and up).</item>
     /// </list>
     /// </summary>
     public static RouteGroupBuilder MapStorageEndpoints(this RouteGroupBuilder api)
@@ -28,6 +29,13 @@ internal static class StorageEndpoints
 
         environment.MapGet("", async (string id, string kind, ProjectService projects, ProjectStorages storages, HttpContext context, CancellationToken token) =>
             Results.Ok(await storages.ListAsync(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), token)));
+
+        environment.MapGet("/scans", async (string id, string kind, ProjectService projects, StorageScans scans, HttpContext context, CancellationToken token) =>
+            Results.Ok(await scans.ListAsync(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), token)));
+
+        environment.MapPost("/{name}/scan", async (string id, string kind, string name, ProjectService projects, StorageScans scans, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(await scans.ScanNowAsync(Project(projects, context, id, ProjectRole.Builder), context.CurrentUser(), Kind(kind), name, token)));
 
         environment.MapGet("/{name}", async (string id, string kind, string name, ProjectService projects, ProjectStorages storages, HttpContext context,
             CancellationToken token) =>
