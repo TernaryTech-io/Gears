@@ -626,7 +626,7 @@ export interface NodeSettingField {
   name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
   /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
   picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings'
-    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | 'pipeline' | 'code' | 'credential' | 'option' | null
+    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | 'pipeline' | 'code' | 'credential' | 'option' | 'storage' | null
   of?: string | null
   /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. For a credential: the shapes' keys. */
   kinds?: string | null
@@ -734,6 +734,8 @@ export interface PipelineChoices {
   converters: { name: string; output: PropertyType }[]
   /** Development's pipelines, by name (Add to pipeline). */
   pipelines?: string[]
+  /** Development's storages (`.gears/storage.json`), with whether each is connected (the Storage nodes). */
+  storages?: { name: string; kind: string; managed: boolean }[]
 }
 /** A node type in the Worker's build: what the canvas's palette shows. */
 export interface NodeTypeInfo {

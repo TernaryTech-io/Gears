@@ -18,6 +18,9 @@
     <PackageReference Include="YamlDotNet" />
     <PackageReference Include="Jint" />
     <PackageReference Include="MailKit" />
+    <!-- Read properties (Files/FileProperties.cs): EXIF, and PDF document information. -->
+    <PackageReference Include="MetadataExtractor" />
+    <PackageReference Include="PdfPig" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>

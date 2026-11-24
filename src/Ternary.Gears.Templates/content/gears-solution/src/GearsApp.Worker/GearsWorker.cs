@@ -69,7 +69,11 @@ public static class GearsWorker
         if (ModelLibrary.Categories.FirstOrDefault() is { } filesCategory)
         {
             var filesProvider = ModelLibrary.Settings(builder.Configuration, filesCategory).Provider;
-            builder.Services.AddSingleton<IGearsFiles>(sp => new FileStoreFiles(sp, filesCategory, filesProvider));
+            builder.Services.AddSingleton(sp => new FileStoreFiles(sp, filesCategory, filesProvider));
+            builder.Services.AddSingleton<IGearsFiles>(sp => sp.GetRequiredService<FileStoreFiles>());
+            // Its storages (.gears/storage.json, built with the Worker), each where the vault says, for the Storage nodes.
+            builder.Services.AddSingleton<IGearsStorages>(sp => DefinedStorages.FromBuild(sp, sp.GetRequiredService<FileStoreFiles>().OpenStore,
+                IntegrationRegistry.FromAssemblies([.. NodeAssemblies()])));
         }
         // The node packages' own services (IGearsNodeServices), then the developer's.
         foreach (var setup in NodeServices(types))

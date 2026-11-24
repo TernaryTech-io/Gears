@@ -631,7 +631,7 @@ Five steps, each with a review:
    - **Tests:** the catalog contract on every provider, against a temp folder and the in-memory
      storage.
 
-   *Built 2026-11-24, awaiting review* (Ternary.Data Core and Api, and Gears, uncommitted):
+   *Built 2026-11-24* (Ternary.Data Core and Api, and Gears):
    - **`ScanAsync`** walks the whole storage and compares it with the catalog.
      - **It records the folders itself**, on one thread and in walk order, so a file's folder is
        always there before the file. Pipeline items can then be recorded in any order.
@@ -701,6 +701,64 @@ Five steps, each with a review:
    - **Record files:** applies each item's change to the catalog (step 1), with its `source.*`.
    - They run in pipelines (the Worker) and workflows (the server).
    - **Tests:** unit tests on each node, and a pipeline run on a temp folder.
+
+   *Built 2026-11-24* (Gears and Ternary.Data Core):
+   - **Three nodes, in a Storage category** (`Pipelines/Standard/StorageNodes.cs`, Kind Core):
+     - **Scan storage** (Storage, Folder as a path, Subfolders, Use the storage's filters). It
+       sends each file's change out of a **Files** output. The item it was given leaves by
+       Success, with the counts in its `scan` and its message.
+     - **Read properties** (Hash, EXIF, PDF, Office, Largest file in MB, 200 by default). It reads
+       the content once, to a temporary file when there's something to parse. It writes the
+       item's `source` (`exif.model`, `pdf.title`, `office.creator`…) and `hash`. A gone file goes
+       on untouched; a file whose properties can't be read goes on with its hash, and the message
+       says why.
+     - **Record files** (no settings). It applies the change through `RecordAsync`, with the
+       item's `source` and `hash`, by `pipeline:{name}`, and writes the item's `record` (id, name,
+       path, missing).
+   - **The item's state** (`StorageItems`): `storage`, `change` (added, changed, removed), and
+     `file`: the storage entry, with its id, path, name, size, times, ETag, hash and the storage's
+     properties.
+   - **The scan filters** (`Files/StorageScanFilters.cs`): `storage.json`'s `scan`, read as:
+     - `folders`, with the folders on the way to them taken in, but not their files;
+     - `include` name patterns, for files only;
+     - `exclude` name patterns, for files and folders;
+     - `skipHidden` and `skipTemporary`, both on by default. Temporary covers `~$*`, `*.tmp`,
+       partial downloads, `Thumbs.db`, `.DS_Store` and the like.
+     Step 4's form writes them.
+   - **Properties** (`Files/FileProperties.cs`):
+     - EXIF with MetadataExtractor 2.9.3: camera, when it was taken, exposure, lens, size and GPS;
+     - PDF information with PdfPig 0.1.16: title, author, subject, keywords, creator, producer,
+       dates, pages, version, and whether it's encrypted;
+     - Office core and app properties from the zip, with each part capped at 1 MB and no DTDs;
+     - values cut at 1,000 characters.
+   - **Where the catalog comes from** (`IGearsStorages`):
+     - **The Worker:** `DefinedStorages`. Its build now copies `.gears/storage.json` beside it
+       (the template's targets, and the generated Worker's). Each location comes from its Vault,
+       and the kinds from its integrations.
+     - **The server:** `EnvironmentCatalogs`, for workflows and Execute step. A dry run opens
+       nothing for writing.
+     - A storage that isn't there, or has no location, fails the item and says why.
+   - **Execute step:** Scan storage uses Ternary.Data's new `ScanOptions.Preview`, which compares
+     without recording anything (no folders, events or scan state), and sends on the first 20
+     changes. Record files records nothing.
+   - **The Studio:** a `storage` pick (`SettingPicks.Storage`), with Development's storages in
+     the inspector, connected ones first.
+   - **Tests** (`StorageNodeTests`, 5):
+     - the filters;
+     - the property reader, on a generated EXIF JPEG, a PdfPig-made PDF and a `.docx` zip;
+     - an index pipeline on a temp folder and SQLite, through `DefinedStorages`: new files with
+       their `source.*`, then a change (people's metadata kept) and a removal, then nothing;
+     - Execute step;
+     - missing storages and locations, and one folder's scan.
+
+     Ternary.Data adds `Scan_Preview_FindsWhatAScanWould_AndRecordsNothing` (SQLite and LiteDB
+     run).
+   - **Unit runs:**
+     - Core: 353 passed;
+     - Pipelines: 221 passed. The standard-node list test gained the three new nodes.
+     - Server: 31 passed, against a repacked feed; its Worker builds take the new template.
+   - **Committed 2026-11-24** (Ternary.Data.Core f31742c, Ternary.Data 3ced4d1, and Gears), after the full
+     server Integration suite passed (84 passed, 3 skipped, 28 minutes).
 3. **File events:** File arrived, File changed and File missing.
    - **The catalog's `FileEvent` rows are the outbox.** The server reads each running
      environment's new events, and starts the workflows whose triggers match. So uploads, app

@@ -63,6 +63,9 @@ public sealed class FileStoreFiles(IServiceProvider services, Type category, Dat
                 r.Metadata.TryGetValue(DataSourceMetadata, out var source) ? source : null))];
     }
 
+    /// <summary>Opens the file store, for the environment's catalog (<see cref="DefinedStorages"/>). The caller disposes it.</summary>
+    public IFileStore OpenStore() => Store();
+
     private IFileStore Store()
     {
         var config = _config.Value;

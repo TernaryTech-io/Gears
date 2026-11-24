@@ -54,12 +54,13 @@ const catalog = ref<NodeCatalogInfo | null>(null)
 /** What settings pick from (models, shapes, data sources, files): read once the pipelines are. */
 const choices = ref<PipelineChoices>({ models: [], dataSources: [], files: [], converters: [] })
 async function loadChoices() {
-  const [model, files, converters, vault, pipelines] = await Promise.all([
+  const [model, files, converters, vault, pipelines, storages] = await Promise.all([
     api.model(props.projectId).catch(() => null),
     props.canEdit ? api.files(props.projectId, 'development').catch(() => []) : Promise.resolve([]),
     api.converters(props.projectId).then(c => c.converters).catch(() => []),
     props.canEdit ? api.vault(props.projectId, 'development').catch(() => null) : Promise.resolve(null),
-    api.pipelines(props.projectId).catch(() => null)
+    api.pipelines(props.projectId).catch(() => null),
+    api.storages(props.projectId, 'development').catch(() => null)
   ])
   choices.value = {
     models: model?.document.models ?? [],
@@ -68,7 +69,8 @@ async function loadChoices() {
     converters: converters.map(c => ({ name: c.name, output: c.output })),
     secrets: (vault?.secrets ?? []).map(v => v.name).sort(),
     credentials: (vault?.secrets ?? []).filter(v => v.shape).map(v => ({ name: v.name, shape: v.shape! })).sort((a, b) => a.name.localeCompare(b.name)),
-    pipelines: (pipelines?.pipelines ?? []).map(p => p.name).sort()
+    pipelines: (pipelines?.pipelines ?? []).map(p => p.name).sort(),
+    storages: (storages?.storages ?? []).map(s => ({ name: s.storage.name, kind: s.storage.kind, managed: s.storage.managed }))
   }
 }
 /** Whether the project has a Worker (where node types are written); null until read. */

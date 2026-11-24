@@ -204,7 +204,7 @@ public static partial class GeneratedWorker
         text.Append("\n  <ItemGroup>\n")
             .Append("    <!-- What the Worker runs and reads: the pipelines and definitions at the checkout's commit. -->\n")
             .Append("    <None Include=\"$(GearsSource)/.gears/pipelines/*.json\" Link=\"pipelines/%(Filename)%(Extension)\" CopyToOutputDirectory=\"PreserveNewest\" />\n");
-        foreach (var definition in new[] { "converters.json", "datasources.json", "shapes.json" })
+        foreach (var definition in new[] { "converters.json", "datasources.json", "shapes.json", "storage.json" })
             text.Append("    <None Include=\"$(GearsSource)/.gears/").Append(definition).Append("\" Condition=\"Exists('$(GearsSource)/.gears/").Append(definition)
                 .Append("')\" Link=\"gears/").Append(definition).Append("\" CopyToOutputDirectory=\"PreserveNewest\" />\n");
         text.Append("  </ItemGroup>\n\n</Project>\n");

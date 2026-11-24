@@ -226,6 +226,16 @@ function pipelineItems(f: NodeSettingField) {
     items.unshift({ label: current, value: current, description: "Not in Development's pipelines", icon: 'alert-triangle' })
   return [{ label: 'Pick a pipeline', value: '' }, ...items]
 }
+/** Development's storages (Scan storage), connected ones first; the value it has stays listed when it's gone. */
+function storageItems(f: NodeSettingField) {
+  const current = setting(f.name)
+  const items: { label: string; value: string; icon?: string; description?: string }[] = [...(props.choices?.storages ?? [])]
+    .sort((a, b) => Number(a.managed) - Number(b.managed) || a.name.localeCompare(b.name))
+    .map(s => ({ label: s.name, value: s.name, icon: 'database', description: `${s.kind}, ${s.managed ? 'managed' : 'connected'}` }))
+  if (typeof current === 'string' && current && !items.some(i => i.value === current))
+    items.unshift({ label: current, value: current, description: "Not in Development's storages", icon: 'alert-triangle' })
+  return [{ label: items.length ? 'Pick a storage' : 'No storage yet: add one on the Storages page', value: '' }, ...items]
+}
 const extra = computed(() => props.node ? Object.keys(props.node.settings).filter(k => !fields.value.some(f => f.name.toLowerCase() === k.toLowerCase())) : [])
 function setting(name: string) {
   const s = props.node?.settings ?? {}
@@ -380,6 +390,10 @@ function moveStage(index: number, by: number) {
           </TFormField>
           <TFormField v-else-if="f.picks === 'pipeline'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
             <TSelect :model-value="(setting(f.name) as string | undefined) ?? ''" :items="pipelineItems(f)" :disabled="readOnly" :aria-label="f.label"
+              @update:model-value="v => setSetting(f.name, v || undefined)" />
+          </TFormField>
+          <TFormField v-else-if="f.picks === 'storage'" :label="f.label" :description="f.description ?? undefined" :required="f.required">
+            <TSelect :model-value="(setting(f.name) as string | undefined) ?? ''" :items="storageItems(f)" :disabled="readOnly" :aria-label="f.label"
               @update:model-value="v => setSetting(f.name, v || undefined)" />
           </TFormField>
           <TFormField v-else-if="f.picks === 'secret'" :label="f.label" :description="f.description ?? undefined" :required="f.required">

@@ -131,7 +131,9 @@ public enum SettingPicks
     /// <summary>A credential in the environment's Vault, by name, of the shapes in <see cref="PicksAttribute.Kinds"/> (shape keys; any when unset).</summary>
     Credential,
     /// <summary>One of the values an integration's options source gives (<see cref="PicksAttribute.Source"/>): a bucket, a site, a folder.</summary>
-    Option
+    Option,
+    /// <summary>One of the project's storages (<c>.gears/storage.json</c>), by name.</summary>
+    Storage
 }
 
 /// <summary>

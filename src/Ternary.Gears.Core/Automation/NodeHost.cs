@@ -119,6 +119,9 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
             return gearsModels;
         });
         services.AddSingleton<IGearsFiles>(new EnvironmentFiles(files, project, environment));
+        // The environment's catalog and storages, for the Storage nodes (a dry run's opens nothing for writing).
+        if (root.GetService<EnvironmentCatalogs>() is { } catalogs)
+            services.AddSingleton<IGearsStorages>(new EnvironmentStorages(catalogs, project, environment, !dryRun));
         var secrets = new EnvironmentSecrets(vault, project, environment);
         services.AddSingleton<IGearsSecrets>(secrets);
         // Integrations read their credentials (one Vault secret each, as JSON) through it.
@@ -190,6 +193,12 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
             }
             return new PipelineAdded(added.GetProperty("pipeline").GetString()!, Guid.Parse(added.GetProperty("runId").GetString()!));
         }
+    }
+
+    /// <summary>An environment's catalog, opened from its commit's storages and its Vault (<see cref="EnvironmentCatalogs"/>).</summary>
+    private sealed class EnvironmentStorages(EnvironmentCatalogs catalogs, GearsProject project, EnvironmentSlug slug, bool write) : IGearsStorages
+    {
+        public Task<EnvironmentCatalog> OpenAsync(CancellationToken token = default) => catalogs.OpenAsync(project, slug, write, token);
     }
 
     /// <summary>An environment's Vault, as the HTTP request node reads it.</summary>
