@@ -181,6 +181,13 @@ public sealed class ProjectService(
         var memberships = Members().Where(m => m.ProjectId == project.Id).ToList();
         if (memberships.Count > 0)
             db.Delete<ProjectMember>(memberships);
+        // Its User Groups, in every environment, and their members.
+        var groups = db.Find<GearsGroup>(q => q.ToList()).Where(g => g.ProjectId == project.Id).ToList();
+        var inGroups = db.Find<GearsGroupMember>(q => q.ToList()).Where(m => groups.Any(g => g.Id == m.GroupId)).ToList();
+        if (inGroups.Count > 0)
+            db.Delete<GearsGroupMember>(inGroups);
+        if (groups.Count > 0)
+            db.Delete<GearsGroup>(groups);
         var queries = db.Find<SavedQuery>(q => q.ToList()).Where(q => q.ProjectId == project.Id).ToList();
         if (queries.Count > 0)
             db.Delete<SavedQuery>(queries);
@@ -250,6 +257,11 @@ public sealed class ProjectService(
         if (existing.Role == ProjectRole.Owner)
             EnsureAnotherOwner(project.Id, userId, members);
         db.Delete(existing);
+        // Off the project, out of its groups in every environment.
+        var groups = db.Find<GearsGroup>(q => q.ToList()).Where(g => g.ProjectId == project.Id).Select(g => g.Id).ToList();
+        var inGroups = db.Find<GearsGroupMember>(q => q.ToList()).Where(m => m.UserId == userId && groups.Contains(m.GroupId)).ToList();
+        if (inGroups.Count > 0)
+            db.Delete<GearsGroupMember>(inGroups);
     }
 
     private static void EnsureAnotherOwner(Key projectId, Key leaving, List<ProjectMember> members)

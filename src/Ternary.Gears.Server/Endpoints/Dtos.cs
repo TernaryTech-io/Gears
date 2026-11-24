@@ -65,4 +65,7 @@ public sealed record CreateTokenRequest(string Name, int? ExpiresInDays);
 public sealed record CreateProjectRequest(string Name, string? Description, DataSourceProvider? Provider, string? ConnectionString);
 public sealed record UpdateProjectRequest(string? Name, string? Description);
 public sealed record SetMemberRequest(ProjectRole Role);
+
+/// <summary>A User Group to make or save: its name and what it's for.</summary>
+public sealed record GroupRequest(string Name, string? Description);
 public sealed record LicenseFileRequest(string License);

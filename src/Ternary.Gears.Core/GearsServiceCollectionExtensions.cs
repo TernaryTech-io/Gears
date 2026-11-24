@@ -61,6 +61,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<UserService>();
         services.TryAddSingleton<AccessTokenService>();
         services.TryAddSingleton<ProjectService>();
+        services.TryAddSingleton<GroupService>();
         services.TryAddSingleton<ProjectWorkspace>();
         services.TryAddSingleton<BuildQueue>();
         services.TryAddSingleton<EnvironmentService>();

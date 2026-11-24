@@ -122,6 +122,44 @@ public class ProjectMember : RecordBase, IGearsRecord
     public ProjectRole Role { get; set; }
 }
 
+/// <summary>
+/// A User Group (File-Storage-Plan S6a): a named set of a project's members in one environment,
+/// given access to pages, models and (later) file categories. Each environment has its own.
+/// </summary>
+[DbTable("gears_groups")]
+public class GearsGroup : RecordBase, IGearsRecord
+{
+    /// <summary>The longest name.</summary>
+    public const int NameLength = 50;
+
+    /// <summary>The project.</summary>
+    [DbIndex(GroupId = 1)]
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    [DbIndex(GroupId = 1)]
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>Its name, unique in the environment (case aside): Finance.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>What it's for.</summary>
+    public string? Description { get; set; }
+}
+
+/// <summary>A member of a <see cref="GearsGroup"/>: a user on the group's project.</summary>
+[DbTable("gears_group_members")]
+public class GearsGroupMember : RecordBase, IGearsRecord
+{
+    /// <summary>The group.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key GroupId { get; set; } = Key.NewKey();
+
+    /// <summary>The user.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key UserId { get; set; } = Key.NewKey();
+}
+
 /// <summary>A Gears project: one model library, its repository and environments.</summary>
 [DbTable("gears_projects")]
 public class GearsProject : RecordBase, IGearsRecord

@@ -31,6 +31,8 @@ export interface Project {
 }
 
 export interface Member { userId: string; email: string; name: string; role: ProjectRole }
+/** A User Group in an environment: its name, what it's for, and its members' user ids. */
+export interface GroupView { id: string; name: string; description: string | null; members: string[] }
 export interface DirectoryUser { id: string; email: string; name: string }
 export interface ProviderInfo { provider: Provider; navigations: boolean; references: boolean; migrations: boolean; isDefault: boolean }
 export interface Token { id: string; name: string; prefix: string; created: string; expires: string | null; lastUsed: string | null }
@@ -1209,6 +1211,22 @@ export const api = {
   members: (id: string) => request<Member[]>('GET', `/projects/${id}/members`),
   setMember: (id: string, userId: string, role: ProjectRole) => request<Member>('PUT', `/projects/${id}/members/${userId}`, { role }),
   removeMember: (id: string, userId: string) => request<void>('DELETE', `/projects/${id}/members/${userId}`),
+  /** An environment's User Groups. */
+  groups: (id: string, kind: EnvironmentSlug) => request<GroupView[]>('GET', `/projects/${id}/environments/${kind}/groups`),
+  /** Makes a group in an environment. Owners. */
+  addGroup: (id: string, kind: EnvironmentSlug, name: string, description: string | null) =>
+    request<GroupView>('POST', `/projects/${id}/environments/${kind}/groups`, { name, description }),
+  /** Renames a group, or changes what it's for. Owners. */
+  saveGroup: (id: string, kind: EnvironmentSlug, groupId: string, name: string, description: string | null) =>
+    request<GroupView>('PUT', `/projects/${id}/environments/${kind}/groups/${groupId}`, { name, description }),
+  /** Deletes a group. Owners. */
+  deleteGroup: (id: string, kind: EnvironmentSlug, groupId: string) => request<void>('DELETE', `/projects/${id}/environments/${kind}/groups/${groupId}`),
+  /** Puts a project member in a group. Owners. */
+  addGroupMember: (id: string, kind: EnvironmentSlug, groupId: string, userId: string) =>
+    request<GroupView>('PUT', `/projects/${id}/environments/${kind}/groups/${groupId}/members/${userId}`),
+  /** Takes a member out of a group. Owners. */
+  removeGroupMember: (id: string, kind: EnvironmentSlug, groupId: string, userId: string) =>
+    request<GroupView>('DELETE', `/projects/${id}/environments/${kind}/groups/${groupId}/members/${userId}`),
 
   model: (id: string) => request<ProjectModel>('GET', `/projects/${id}/model`),
   previewModel: (id: string, document: ModelDocument) => request<SaveResult>('POST', `/projects/${id}/model/preview`, document),

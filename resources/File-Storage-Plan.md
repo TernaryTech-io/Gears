@@ -583,6 +583,81 @@ catalog ids.
 **S10's OAuth work can move earlier** if the API storages matter sooner. It doesn't depend on
 anything after S2.
 
+### S6: Groups, Categories and classifying (drafted 2026-11-24)
+
+**Decided by the user, 2026-11-24 (all as recommended):**
+- **Groups are per environment, in Gears:** each environment has its own groups and memberships,
+  kept in the Gears database and managed with its members. SSO maps an identity provider's groups
+  onto them later (Phase 9). The proxy tells the app a caller's groups, as it tells it their role.
+- **Categories are in `.gears/file-categories.json`:** committed and promoted like `storage.json`.
+  It holds each category, its file types (by model), and its default policy. Unclassified is
+  built in.
+- **Grants are per environment,** to groups and roles: who may see, add, change metadata, move,
+  delete and manage holds in a category. They're kept in the Gears database and given to the app
+  with its environment.
+- **Split in two:** S6a is User Groups, and S6b is the rest. Each has its own steps and exit
+  test.
+
+**What's there:** members have a role per project (`ProjectMember`; per-environment members were
+decided on 2026-11-01 but aren't built). The proxy sends the app `X-Gears-User` and
+`X-Gears-Role`, which `GearsHost` turns into claims. The Navigation Builder's page access offers
+"everyone", with groups disabled until the security screens.
+
+**S6a: User Groups**, in five steps, each with a review:
+1. **Groups in Gears:**
+   - `GearsGroup` (project, environment, name, description) and `GearsGroupMember` (group,
+     user);
+   - a service and routes: list, add, rename and delete groups, and add and remove members.
+     Owners manage them, as they do members;
+   - the Studio's Members page gains **Groups** for the selected environment;
+   - deleting a member takes them out of their groups.
+
+   *Built and committed 2026-11-24* (Gears):
+   - **The records:** `GearsGroup` (`gears_groups`: project, environment, name, description) and
+     `GearsGroupMember` (`gears_group_members`: group and user, unique). The Gears database makes
+     the tables.
+   - **`Projects/GroupService.cs`:**
+     - list, add, update (rename, description), delete, and add and remove members;
+     - `GroupsOf(project, environment, user)`, for step 2;
+     - a name has 1 to 50 letters, digits, spaces, dashes and underscores, and is unique in its
+       environment, case aside;
+     - only the project's members can be in its groups;
+     - Owners manage groups; anyone on the project sees them.
+   - **The routes:** `/api/projects/{id}/environments/{kind}/groups`, with `{groupId}` and
+     `{groupId}/members/{userId}`.
+   - **Cleaning up:** removing a member takes them out of the project's groups in every
+     environment, and deleting a project deletes its groups.
+   - **The Studio:** the Members page shows a **Groups** card (`GroupsPanel.vue`) for the
+     environment in the top bar. Owners make, rename and delete groups there, and add and remove
+     members.
+   - **Tests:** `GroupTests` (server):
+     - Finance in Development and in Production apart;
+     - a duplicate name, a bad name and an unknown environment refused;
+     - members only from the project;
+     - Viewers see, Editors can't change;
+     - rename, take out, delete;
+     - a member leaving the project leaves its groups.
+
+     Core: 354 passed; Pipelines: 226.
+   - **Found on the way:** Core's query schema test (step 5's) hadn't been updated for Files.
+     Fixed and committed on its own (`3b42b5c`).
+2. **Groups reach the app:**
+   - the proxy adds `X-Gears-Groups`: the caller's groups in that environment;
+   - `GearsHost` makes them group claims, for the app's own code too;
+   - the page runtime knows them, as `{{ user.groups }}`.
+3. **Pages limited to groups:** the Navigation Builder's access gets "these groups". The server
+   doesn't serve such a page to anyone else, and leaves it out of their menu. Builders always see
+   every page.
+4. **Model access per group** (Gears-Plan's security screens): the Model Builder gives a group
+   Create, Read, Update and Delete on a model. The proxy enforces them on the app's API, beside
+   the roles.
+5. **The exit test:** groups made in two environments with different members; a page and a model
+   limited to a group, refused for everyone else and allowed for its members, through the proxy.
+
+**S6b: Categories, permissions and classifying** (drafted after S6a): `.gears/file-categories.json`
+and its Studio page; grants per environment, enforced in the catalog (`FileRules`); Classify on file
+components (Fixed, Ask, None); and folder rules from `storage.json`.
+
 ### S5: Metadata and links, in steps (drafted 2026-11-24)
 
 What's there to build on:

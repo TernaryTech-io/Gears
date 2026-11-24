@@ -19,6 +19,7 @@ import VaultPanel from '../components/VaultPanel.vue'
 import MailPanel from '../components/MailPanel.vue'
 import SchedulesPanel from '../components/SchedulesPanel.vue'
 import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
+import GroupsPanel from '../components/GroupsPanel.vue'
 import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
 import NavigationBuilder from '../components/NavigationBuilder.vue'
@@ -208,7 +209,8 @@ async function destroy() {
 
       <HistoryPanel v-else-if="current.id === 'history'" :key="`history-${id}`" :project-id="id" @changed="load" />
 
-      <TCard v-else-if="current.id === 'members'" title="Members" class="mb-0"
+      <div v-else-if="current.id === 'members'" class="vstack gap-3">
+      <TCard title="Members" class="mb-0"
         subtitle="Viewers are free. Editors take an editor seat; Builders, Developers and Owners take a builder seat." flush>
         <TTable card :rows="members" :columns="memberColumns" row-key="userId">
           <template #name-cell="{ row }">
@@ -237,6 +239,8 @@ async function destroy() {
           </form>
         </template>
       </TCard>
+      <GroupsPanel :project-id="id" :members="members" :is-owner="isOwner" />
+      </div>
 
       <template v-else>
         <TCard title="About" class="mb-0">
