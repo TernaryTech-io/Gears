@@ -871,7 +871,21 @@ Four steps, each with a review:
      - the generated file's unit tests;
      - a Ternary.Data.Api test of the session routes;
      - a server test that a File property set to a Path storage writes there.
-4. **The exit test.** A project with an S3 storage on RustFS:
+4. **The exit test.** *Built 2026-11-23, passing, awaiting review* (`StorageExitTests`, on
+   RustFS or `TERNARY_S3`; about a minute). In one run:
+   - an S3 credential, then a managed S3 storage (bucket and prefix) in Development: Test fails
+     before the bucket exists, Create makes it, and Test then reaches it;
+   - an Order model whose File property `Scan` has the storage on its Form tab (500 MB);
+   - **through the server**, as a page's File input sends it: a 12 MB file in parts of S3's
+     5 MB minimum (the session reports it), in the bucket under `orders/`, recorded with its
+     storage, and read back in a range;
+   - **through the app's own REST API**: a 6 MB file in parts, read back whole, in the bucket;
+   - a read-only connected storage on another bucket refusing a write by both routes (403),
+     with nothing written there.
+
+   **S3 is complete with step 4.**
+
+   As drafted: a project with an S3 storage on RustFS:
    - its location and credential set in Development through the API, then Test and Create;
    - a File property set to that storage, uploaded in parts through the app's routes;
    - the file read back with a range, found in the bucket, and recorded in the catalog;
