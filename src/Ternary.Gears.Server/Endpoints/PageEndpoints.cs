@@ -58,6 +58,7 @@ internal static class PageEndpoints
             DataItem item;
             GearsProject project;
             Func<IReadOnlyList<string>, Task>? mayRead = null;
+            Func<Ternary.Data.Query.QueryModel, Task>? limit = null;
             if (request.Definition is { } definition)
             {
                 project = Access(projects, context, id, ProjectRole.Builder).Project;
@@ -70,6 +71,7 @@ internal static class PageEndpoints
                 var access = Access(projects, context, id, ProjectRole.Viewer);
                 project = access.Project;
                 mayRead = MayRead(access, environment, context);
+                limit = LimitFiles(access, environment, context);
                 // A page limited to groups reads its data only for them (and Builders).
                 if (!string.IsNullOrEmpty(request.Page) && string.IsNullOrEmpty(request.Module) && !(await OpensAsync(access, environment, context, token))(request.Page))
                     throw new GearsException(GearsError.NotFound, $"There's no page named {request.Page} in {environment}.");
@@ -86,7 +88,7 @@ internal static class PageEndpoints
                 else
                     item = await pages.DataItemAsync(project, environment, request.Page, request.Item, request.Component, token);
             }
-            return Results.Ok(await data.QueryAsync(project, environment, item, request, token, mayRead));
+            return Results.Ok(await data.QueryAsync(project, environment, item, request, token, mayRead, limit));
         }).RequireAuthorization();
 
         // Files kept with the pages (.gears/assets/pages): listed for anyone, changed by Builders, and
@@ -246,6 +248,21 @@ internal static class PageEndpoints
         var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
         return page => Views.AppBuilderRules.CanOpen(navigation, page, access.Role, groups);
     }
+
+    /// <summary>
+    /// Narrows a query on the Project Database to the files the caller may see, by the File
+    /// Category grants (File-Storage-Plan S6b step 4c). Builders and up see every file.
+    /// </summary>
+    internal static Func<Ternary.Data.Query.QueryModel, Task> LimitFiles(ProjectAccess access, EnvironmentSlug environment, HttpContext context)
+        => async query =>
+        {
+            if (access.Role >= ProjectRole.Builder)
+                return;
+            var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
+            var seen = await context.RequestServices.GetRequiredService<Files.EnvironmentCatalogs>()
+                .VisibleAsync(access.Project, environment, new Files.FileCaller(access.Role, groups), context.RequestAborted);
+            Querying.FileQueryLimits.Apply(query, seen);
+        };
 
     /// <summary>The caller's check on reading models, by their groups (File-Storage-Plan S6a step 4).</summary>
     internal static Func<IReadOnlyList<string>, Task> MayRead(ProjectAccess access, EnvironmentSlug environment, HttpContext context)

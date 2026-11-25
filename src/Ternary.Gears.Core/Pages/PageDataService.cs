@@ -236,9 +236,13 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     /// Checks the caller may read the models the query reads, by name (its model, or a saved
     /// query's source and joins), before it runs: model access per User Group. It throws to refuse.
     /// </param>
+    /// <param name="limit">
+    /// Narrows the query to what the caller may see before it runs: the File Category grants on
+    /// the files it reads (<see cref="Querying.FileQueryLimits"/>, File-Storage-Plan S6b step 4c).
+    /// </param>
     /// <exception cref="GearsException">It isn't bound, what it names doesn't exist, or the query fails.</exception>
     public async Task<PageDataResult> QueryAsync(GearsProject project, EnvironmentSlug environment, DataItem item, PageDataRequest request, CancellationToken token = default,
-        Func<IReadOnlyList<string>, Task>? mayRead = null)
+        Func<IReadOnlyList<string>, Task>? mayRead = null, Func<QueryModel, Task>? limit = null)
     {
         string? source;
         QueryModel query;
@@ -282,7 +286,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         else
             throw new GearsException(GearsError.Validation, $"{item.Name} reads nothing yet: choose its model or saved query.");
 
-        if (mayRead is not null)
+        // An External Data Source's query is checked as it is; the Project Database's once its joins are worked out (a join along a relation names no source until then).
+        if (mayRead is not null && source is not null)
             await mayRead([query.Source, .. query.Joins.Select(j => j.Source)]);
         if (request.Sort is { Count: > 0 } sort)
             query.Sort = sort;
@@ -291,7 +296,13 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
 
         QueryResult result;
         if (source is null)
-            (_, result) = await queries.RunAsync(project, query, environment, token);
+            (_, result) = await queries.RunAsync(project, query, environment, token, async expanded =>
+            {
+                if (mayRead is not null)
+                    await mayRead([expanded.Source, .. expanded.Joins.Select(j => j.Source)]);
+                if (limit is not null)
+                    await limit(expanded);
+            });
         else
         {
             var options = (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source)

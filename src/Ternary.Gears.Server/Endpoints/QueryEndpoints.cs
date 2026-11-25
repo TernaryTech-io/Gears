@@ -105,10 +105,18 @@ internal static class QueryEndpoints
             var access = Access(projects, context, id);
             var project = access.Project;
             var slug = environment ?? EnvironmentSlug.Development;
-            // A model limited to User Groups is read only by them (and Builders), here as on pages.
-            await PageEndpoints.MayRead(access, slug, context)([model.Source, .. model.Joins.Select(j => j.Source)]);
+            // A model limited to User Groups is read only by them, and the files only as the File
+            // Category grants let the caller see them (S6b step 4c): once its joins are worked out.
+            var mayRead = PageEndpoints.MayRead(access, slug, context);
+            var limit = PageEndpoints.LimitFiles(access, slug, context);
+            if (!string.IsNullOrEmpty(dataSource))
+                await mayRead([model.Source, .. model.Joins.Select(j => j.Source)]);
             var (translated, result) = string.IsNullOrEmpty(dataSource)
-                ? await queries.RunAsync(project, model, slug, token)
+                ? await queries.RunAsync(project, model, slug, token, async expanded =>
+                {
+                    await mayRead([expanded.Source, .. expanded.Joins.Select(j => j.Source)]);
+                    await limit(expanded);
+                })
                 : await databases.RunAsync(project, slug, await databases.SourceAsync(project, slug, dataSource, token), model, token);
             return Results.Ok(new { query = Translation(translated), result });
         });

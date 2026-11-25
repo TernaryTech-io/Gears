@@ -50,8 +50,14 @@ public sealed class QueryService(ModelService models, ProjectWorkspace workspace
     /// Translates a builder query into the provider's language: its relationship joins worked out
     /// (<see cref="QueryRelations.Expand"/>), joining the models and datasets.
     /// </summary>
+    /// <param name="check">
+    /// Runs on the query once its joins are worked out (every join naming its source), before it's
+    /// translated: the caller's model access (it throws to refuse) and the files they may see (it
+    /// narrows the query). File-Storage-Plan S6a step 4 and S6b step 4c.
+    /// </param>
     /// <exception cref="GearsException">The query doesn't fit the model.</exception>
-    public async Task<TranslatedQuery> TranslateAsync(GearsProject project, QueryModel query, EnvironmentSlug? environment = null, CancellationToken token = default)
+    public async Task<TranslatedQuery> TranslateAsync(GearsProject project, QueryModel query, EnvironmentSlug? environment = null, CancellationToken token = default,
+        Func<QueryModel, Task>? check = null)
     {
         var (document, provider, joinTables) = await DocumentAsync(project, environment, token) ?? (new ModelDocument(), project.Provider, []);
         var schema = QuerySchema.Build(document, provider, joinTables);
@@ -59,11 +65,22 @@ public sealed class QueryService(ModelService models, ProjectWorkspace workspace
             throw new GearsException(GearsError.Validation, string.IsNullOrEmpty(query.Source) ? "Choose a model to query." : $"There's no model {query.Source}.");
         // Never more rows than the runner returns.
         query.Take = Math.Min(query.Take ?? QueryRunner.MaxRows, QueryRunner.MaxRows);
+        QueryModel expanded;
+        IReadOnlyCollection<QuerySource> sources;
         try
         {
-            var (expanded, sources) = QueryRelations.Expand(query, [.. schema.Select(s => s.Source), .. QuerySchema.Datasets(document, provider)],
+            (expanded, sources) = QueryRelations.Expand(query, [.. schema.Select(s => s.Source), .. QuerySchema.Datasets(document, provider)],
                 // The schema's relations: the models' own, and the catalog's (Files).
                 model => schema.FirstOrDefault(s => string.Equals(s.Source.Name, model, StringComparison.Ordinal))?.Relations ?? []);
+        }
+        catch (QueryException e)
+        {
+            throw new GearsException(GearsError.Validation, e.Message, e);
+        }
+        if (check is not null)
+            await check(expanded);
+        try
+        {
             return QueryTranslator.Translate(expanded, sources, QuerySchema.DialectOf(project.Provider));
         }
         catch (QueryException e)
@@ -73,9 +90,11 @@ public sealed class QueryService(ModelService models, ProjectWorkspace workspace
     }
 
     /// <summary>Runs a builder query on an environment's database.</summary>
-    public async Task<(TranslatedQuery Query, QueryResult Result)> RunAsync(GearsProject project, QueryModel query, EnvironmentSlug? environment = null, CancellationToken token = default)
+    /// <param name="check">Runs on the query once its joins are worked out (<see cref="TranslateAsync"/>'s).</param>
+    public async Task<(TranslatedQuery Query, QueryResult Result)> RunAsync(GearsProject project, QueryModel query, EnvironmentSlug? environment = null, CancellationToken token = default,
+        Func<QueryModel, Task>? check = null)
     {
-        var translated = await TranslateAsync(project, query, environment, token);
+        var translated = await TranslateAsync(project, query, environment, token, check);
         return (translated, await runner.RunAsync(project.Provider, Connection(project, environment ?? EnvironmentSlug.Development), translated, token));
     }
 

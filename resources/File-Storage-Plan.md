@@ -1031,6 +1031,42 @@ Folders have no category, so folder actions follow the drive (roles), as today.
      - with the grants cleared, roles decide.
 
      `AppStorageTests` still passes, and the packages are repacked to the scratchpad feed.
+
+   **4c.** *Built and committed 2026-11-25* (Ternary.Data 61cc13a, Gears; the full suite, Scale aside: 104 passed, 4 skipped):
+   - **Ternary.Data.Query:** `QueryJoin.Where` is a join's own condition on the joined rows.
+     - It names only the join's own fields, bare or `{Join}.{Field}`, and anything else is
+       refused. Only matching rows are joined, so a left join keeps a row whose matches all fail.
+     - It's written only when set, so saved queries' JSON doesn't change.
+     - SQL puts it in the join's `ON … AND (…)`, its values parameters beside the filter's (one
+       parameter list, a `FROM` for the command and one for the display). MongoDB adds a second
+       `$match` in the `$lookup`. In memory (LiteDB), the joined records are filtered first.
+     - Tests in `JoinTests`: four dialects, own fields only, MongoDB, and in memory, left and
+       inner (Query.Tests: 81 passed).
+   - **Gears:**
+     - `Querying/FileQueryLimits.Apply` narrows a query to the file types the caller sees. Files
+       as the main source get a filter on `FileType` (in the types seen, or empty when Unclassified
+       is seen). A join to Files gets the same condition in its `Where`;
+     - `QueryService.TranslateAsync`/`RunAsync` take a `check` that runs once the joins are
+       worked out, so a join along a relation (which names no source until then) is checked too;
+     - `page-data` (saved queries and models on the Project Database) and the Studio's
+       `query/run` use it, for both the files (`PageEndpoints.LimitFiles`) and model access
+       (`MayRead`);
+     - **Found on the way:** S6a step 4's model access missed a join along a relation, because it
+       read the joins' sources before they were filled in. It's now checked after.
+   - **Known:** a record's Files join goes through `FileLink`. A hidden file's link is still
+     joined, so the record gets a row without a file: the file isn't shown, but a row says the
+     record has one. Avoiding that would take nested joins in Ternary.Data.Query.
+   - **Tests:**
+     - `FileQueryLimitsTests` (Core): nothing for every file, the filter and the join's
+       condition, and nothing seen (Core: 370 passed);
+     - `FileCategoryQueryTests` (Integration), with HR granted to Finance:
+       - Files as the main source, per caller;
+       - projects joined to their files: the review isn't joined for the editor, and 3003 stays;
+       - Builders see every file;
+       - a model limited to Finance is refused through a join along a relation;
+       - a page's saved query on Files counts per caller.
+     - `FileQueryTests`, `QueryJoinTests`, `QueryJoinsExitTests`, `PageDataTests` and
+       `ModelAccessTests` pass.
 5. **Classify on file components:**
    - the File and Files inputs, the record's Files tab and the upload area get **Classify**:
      Fixed (a file type), Ask (a list of allowed types), or None;
