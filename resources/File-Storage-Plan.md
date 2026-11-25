@@ -583,6 +583,178 @@ catalog ids.
 **S10's OAuth work can move earlier** if the API storages matter sooner. It doesn't depend on
 anything after S2.
 
+### S7: The File Explorer, in steps (drafted 2026-11-25)
+
+**Decided by the user, 2026-11-25:**
+- **The app's explorer uses a storage controller in Ternary.Data.Api,** as the design
+  section says. The app's users reach it through the proxy, where its catalog applies the grants
+  (S6b step 4b). The Studio's explorer uses Gears' own routes. `TFileExplorer`'s data provider
+  is what lets one component work over both.
+- **The app gets a built-in Files page,** switched on in the Navigation Builder and limited
+  like pages (as recommended).
+- **The Studio's Files page becomes the explorer;** Database Storage stays the usage page (as
+  recommended, in place of decision 13.11's wording).
+- **Run workflow… comes with S8,** with the file nodes and templates (as recommended).
+
+**What's there:**
+- **The catalog has most of what an explorer does:**
+  - listing a folder in pages (`ListAsync`, with what the caller may see);
+  - folders (`CreateFolderAsync`), rename, move within a storage, delete, restore and purge;
+  - tags, metadata, file types and links;
+  - history (`EventsAsync`), reads with ranges, and uploads in parts.
+
+  Every change goes through the File Category grants (S6b).
+- **What it doesn't have yet:** copy, and moving between storages (S8's Move file machinery).
+- **Gears' file routes** (`FileEndpoints`) cover the flat App files list, uploads, types, tags,
+  links, delete, restore and purge. They have no folder listing, new folder, rename or move.
+- **The app's pages already use Gears' file routes,** through the page runtime and the
+  caller's session, not the app's own API.
+- **The Studio has:**
+  - **Files**, a flat list of App files;
+  - **Database Storage**, how much the store holds;
+  - **Storages**, the drives.
+- **Gears UI** (`web/gears.ui`, its own repo, published to npm by the user) has `TSplitter`,
+  `TSortableTree`/`TSortableTreeList`, `TDataGrid`, `TAdvancedTable`, `TDropzone`,
+  `TFileUpload`, `TLightbox`, `TPdfViewer` and `TSlideover`. It has no `TContextMenu`,
+  `TBreadcrumbs` or lazily loaded tree.
+
+**Steps** (proposed):
+1. **Gears UI, the parts:**
+   - `TBreadcrumbs`;
+   - `TContextMenu`: right-click and the keyboard (the Menu key, Shift+F10), nested items,
+     disabled items with a reason, and separators;
+   - a tree that loads a folder's children when it opens (on `TSortableTree`, or a `TTree` of
+     its own).
+
+   Each gets a preview page. Then a release, which pauses for the user to publish.
+
+   *Built and released as Gears UI 0.12.0* (2026-11-25, committed and published by the user):
+   - **`TBreadcrumbs`:** steps that link (`to`, `href`) or act (`onSelect`), the last one
+     plain text (`aria-current`). With `max`, the middle steps fold into a "…" menu. It has a
+     separator icon and two sizes.
+   - **`TContextMenu`:** the area it belongs to is its slot.
+     - It opens on right-click, the Menu key or Shift+F10, at the pointer or the focused
+       element, drawn on the body and kept inside the window.
+     - Items are a dropdown's, with `kbd` (a shortcut shown), `children` (submenus, which open to
+       the left when there's no room) and, for a disabled item, `reason`.
+     - `items` can be a function of the event, so each row of a list gets its own menu, and an
+       empty list opens nothing. `open(x, y, items?)` opens it from code (a "…" button).
+     - The keyboard: arrows, Home and End, Enter and Space, Right into a submenu, and Left and
+       Escape out. Tab closes it, as do a click outside, scrolling, resizing and leaving the
+       window. Focus goes back where it was.
+     - **Found on the way:** the panel can't use Bootstrap's `.dropdown-menu` class, because
+       Bootstrap's keyboard handler then looks for a toggle that isn't there and throws. It has
+       the look of its own.
+   - **`TTree`:** a tree that opens and closes (`v-model:selected`, `v-model:expanded`).
+     - A node's children are its `children`, or what `load` gives the first time it opens. A
+       folder loaded empty shows "Empty", and a failed load shows why, with Try again.
+     - It follows the ARIA tree pattern: Up and Down, Right opens or goes in, Left closes or goes
+       up, Home, End, Enter or Space chooses, and typing a letter jumps to a node.
+     - Nodes can take drops (`droppable`, highlighted on dragover) and be dragged (`draggable`).
+       It has `label` and `actions` slots, `reload(id)` and `reveal(ids)`.
+   - **Types:** `BreadcrumbItem`, `ContextMenuItem` (a `DropdownItem` with `kbd`, `children` and
+     `reason`), and `TreeNode`. All three are registered globally.
+   - **Preview pages:**
+     - Breadcrumbs: a trail, and one folded;
+     - Context menu: an area with a submenu, shortcuts and a disabled item, and rows with their
+       own menus plus a "…" button;
+     - Tree: folders loaded as they open, with a failing one and Reveal, and drop targets.
+   - **Checked:** `vue-tsc` and `vite build` pass. A Playwright smoke run of the three preview
+     pages (Chromium) right-clicks, uses the submenu and the keyboard, checks that a disabled
+     item stays and Escape closes, and gives rows their own menus. On the tree it opens and
+     navigates with the keyboard, retries the failing folder and reveals a path. It also opens
+     the folded breadcrumbs. It passes with no page errors.
+2. **Gears UI, `TFileExplorer`:**
+   - the panes: the tree with each drive at the top, the folder's contents as a list or as
+     cards, the breadcrumbs, and a toolbar;
+   - selection with Shift, Ctrl and the keyboard;
+   - inline rename, and drag between the tree and the list to move;
+   - cut and paste to move;
+   - an upload queue with progress, and an info panel slot.
+
+   It's driven by a small data-provider interface: drives, listing in pages, upload, new
+   folder, rename, move, delete, restore, the download address, and what each item allows. A
+   preview runs on an in-memory provider. Then a release.
+
+   *Built and committed 2026-11-25* (Gears UI 102d652, version 0.13.0, pushed; the user publishes it):
+   - **The provider** (`ExplorerProvider`): `drives` and `list` (a folder's contents in pages,
+     folders first), and as it can `createFolder`, `rename`, `move` (within a drive), `remove`,
+     `upload` (with progress and an abort signal) and `href`.
+     - Items (`ExplorerItem`) say what they are, their size, kind and change time, and what the
+       person may do (`can`).
+     - A drive can be read-only, or unavailable with why.
+     - What the provider leaves out is left out of the toolbar and the menus.
+   - **`TFileExplorer`** (`v-model:location`, `v-model:selection`, `v-model:view`):
+     - **The layout:** a `TSplitter` with the tree (drives at the top, folders read as they open,
+       and a folder's node read again after a change) beside the breadcrumbs, a toolbar (New
+       folder, Upload, list or cards, the details pane) and the contents. The contents are a
+       list (name, kind, size, changed) or cards, with Show more for the next page. An `info`
+       slot is the details pane, and a `toolbar` slot adds buttons.
+     - **Selection:** click, Ctrl, Shift, the arrows, Home and End, and Ctrl+A.
+     - **The keyboard:** Enter opens (a folder goes in, a file emits `open`), F2 renames in place,
+       Delete deletes (after a confirmation dialog), Ctrl+X and Ctrl+V move, Backspace goes up,
+       and Escape clears the selection.
+     - **Dragging:** items drag onto a folder in the list or the tree to move (never into
+       themselves, and only within the drive). Files from the computer drop onto the contents to
+       upload.
+     - **Uploads** go through a queue, one at a time, each with progress and Cancel, and Clear
+       finished.
+     - **The context menu:** Open, Download, Rename, Cut, Paste into, `menu`'s groups and
+       Delete. A disabled item says why (the read-only drive, or "You may not"). On the
+       background: New folder, Upload files…, Paste and Refresh.
+   - **`TTree.reveal`** no longer emits `select`. A reveal from code that finished late had
+     navigated the explorer back to the folder it revealed.
+   - **Found by the smoke run:**
+     - with `v-model:selection` bound, the model's new value only reads back once the parent
+       re-renders, so the menu and dragging work out their items directly;
+     - `TContextMenu` has two roots, so a parent's scoped styles don't reach it. The explorer
+       keeps its own element around it.
+   - **The preview:** an in-memory provider with App files (folders, a locked file), a read-only
+     Share with 60 files (pages of 25), and a Bucket that can't be opened.
+   - **Checked:** `vue-tsc` and `vite build` pass. A Playwright run on Chromium covers:
+     - the listing order, double-click into folders, and the breadcrumbs and tree following;
+     - the locked file's reason, F2 rename, and New folder;
+     - drag onto a folder, Ctrl+X then Backspace then Ctrl+V, and Delete with its dialog;
+     - an upload with its queue;
+     - the read-only drive's disabled Upload, Show more, the cards, and the unavailable drive.
+
+     It passes with no page errors, and step 1's run still passes.
+
+3. **Gears' routes for the Studio's explorer:**
+   - the drives the caller may use (App files and the storages that open here);
+   - a folder's contents in pages (through the caller's rules);
+   - new folder, rename, and move within a drive;
+   - a file's details (storage, path, the provider's metadata) and its history.
+
+   Each checked by the grants (Change, Move), with integration tests.
+4. **The storage controller in Ternary.Data.Api, for the app's explorer:**
+   - `api/{interface}/storage/...`: the drives (the catalog's storages), a folder's contents in
+     pages, new folder, rename, move, delete and restore, details and history;
+   - beside the `files` routes it has (content with ranges, upload sessions, tags and links);
+   - through the app's `IFileCatalog`, so the caller's grants and the folder rules apply;
+   - tests in Ternary.Data (a test host's catalog), and through the proxy in Gears.
+5. **The Studio:** the Files page becomes the File Explorer across every drive.
+   - **The info panel's tabs:** Details, Metadata (the file type's fields), Tags, Linked records
+     (each opens its record) and History.
+   - **The context menu:** Open, Download, Rename, Move to…, New folder, Tags…, Set file type…,
+     Link to record…, Delete and Restore. Purge is for Builders.
+   - Uploads classify as the drive or folder rules say, or ask (S6b step 5).
+   - Database Storage stays the usage page.
+6. **The app's Files page:** a built-in page the Builder switches on in the Navigation Builder
+   and limits as pages are (S6a step 3). It's the same explorer, with a provider over the app's
+   storage controller (step 4) through the proxy.
+7. **The exit test:**
+   - the routes on a Path storage and App files: folders, rename, move, the grants and
+     visibility in two environments;
+   - a Playwright run of the Studio's explorer (`web/studio/e2e`): tree, list, rename, move by
+     drag, upload, and the info panel.
+
+**Left for later:**
+- copy, and moving between drives (S8: Move file);
+- Run workflow… in the context menu (S8);
+- the Retention tab and Place hold (S9);
+- full-text search, versions and thumbnails (decision 13.12).
+
 ### S6: Groups, Categories and classifying (drafted 2026-11-24)
 
 **Decided by the user, 2026-11-24 (all as recommended):**
