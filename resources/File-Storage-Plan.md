@@ -1154,6 +1154,31 @@ Folders have no category, so folder actions follow the drive (roles), as today.
    listing, reading, moving and deleting through Gears' routes, pages and the app's API; Ask and
    Fixed through pages; a folder rule in a scan.
 
+   *Built and committed 2026-11-25* (Gears): `FileCategoriesExitTests`, on SQLite with a Path
+   storage. The full suite (Scale aside): 107 passed, 4 skipped. **S6b is complete, and with it S6.**
+   - **Set up:** HR (Review) and Legal (Contract) in Development and Testing.
+     - Development: HR is Finance's (Alice) to see, add and change; Legal is every Editor's to
+       see and add, not to delete.
+     - Testing: its own Finance (Bob) sees HR only; Legal has no grants.
+     - The Share storage's `/Reviews` holds Reviews.
+   - **Development:**
+     - Gears' routes, with uploads typed as Fixed and Ask send them: Alice adds a Review and
+       Carol a Contract with its fields, but Carol can't add a Review;
+     - lists per caller: Carol gets 404 for the review and 403 for deleting her own lease (no
+       Delete);
+     - Alice classifies the review into Legal, and then nobody below Builder can take it out
+       (no Change in Legal), so the owner moves it back;
+     - a page's saved query counts per caller;
+     - the app's API agrees (200 for Alice, 404 and 403 for Carol);
+     - a Worker scan types `/Reviews/annual.pdf` as a Review, which Alice sees and Carol doesn't.
+   - **Testing:**
+     - Bob sees HR's file but can't add one, while Alice (Finance only in Development) doesn't
+       see it, by the routes, the app or the page;
+     - Carol deletes a Contract there (no grants, so the role decides);
+     - the owner sees every file.
+   - **Not covered:** moving. Gears' file routes and the app's API have no move, so only
+     automation moves files, and it isn't limited.
+
 **Decided by the user, 2026-11-25:**
 - **The app reads the grants from its Project Database:** Gears copies each environment's grants
   there when they change (as it does the vault), and the app works out the caller's access from
