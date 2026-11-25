@@ -38,6 +38,14 @@ internal static class ApiBuilderEndpoints
         builder.MapPut("/endpoints", async (string id, ApiEndpointsRequest request, ProjectService projects, ApiBuilderService apis, HttpContext context, CancellationToken token) =>
             Results.Ok(await apis.SaveAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), request.Endpoints ?? [], token)));
 
+        // Model access per User Group (File-Storage-Plan S6a step 4): anyone on the project reads it; Builders change it.
+        api.MapGet("/projects/{id}/model-access", async (string id, ProjectService projects, ModelAccessService access, HttpContext context, CancellationToken token) =>
+            Results.Ok(await access.GetAsync(Access(projects, context, id, ProjectRole.Viewer).Project, token))).RequireAuthorization();
+
+        api.MapPut("/projects/{id}/model-access", async (string id, ModelAccessFile request, ProjectService projects, ModelAccessService access, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(await access.SaveAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), request, token))).RequireAuthorization();
+
         // An environment's Api Keys: each member sees and makes their own; Builders service keys too; Owners see and revoke all.
         var keys = api.MapGroup("/projects/{id}/environments/{kind}/api-keys").RequireAuthorization();
 

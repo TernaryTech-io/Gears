@@ -524,6 +524,9 @@ public sealed class ModelService(
                 // Renamed models keep their API Builder settings.
                 if (ApiBuilder.ApiSettings.Rename(workspace.Root(project), renames))
                     context.Log("  The API Builder's settings follow the renamed models.");
+                // And their group grants, so a rename doesn't open a limited model.
+                if (ApiBuilder.ModelAccess.Rename(workspace.Root(project), renames))
+                    context.Log("  The models' group access follows the renamed models.");
 
                 context.Log("Committing.");
                 var body = string.Join("\n", changes.Select(c => $"- [{c.Risk}] {c.Target}: {c.Description}").Concat(forms.Select(f => $"- {f}")));

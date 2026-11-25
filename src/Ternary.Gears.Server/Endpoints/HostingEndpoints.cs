@@ -190,7 +190,15 @@ internal static class AppProxy
         var call = ApiCall.Of(context.Request.Method, segments);
         if (caller.ByKey && call is null)
             throw new GearsException(GearsError.NotFound, "Api Keys reach the app's API: /{environment}/api/{interface}/{model}.");
-        if (call is not null && await access.CheckAsync(caller.Project, environment, segments[1], call, caller.ByKey, context.RequestAborted) is { } external)
+        var external = call is null ? null : await access.CheckAsync(caller.Project, environment, segments[1], call, caller.ByKey, context.RequestAborted);
+        // Beside the roles, a model limited to User Groups (File-Storage-Plan S6a step 4).
+        if (call is { Operation: not ApiOperation.None } && caller.Level is { } level)
+        {
+            var grants = context.RequestServices.GetRequiredService<ModelAccessService>();
+            foreach (var (model, operation) in await access.ModelsOfAsync(caller.Project, environment, call, context.RequestAborted))
+                await grants.EnsureAsync(caller.Project, environment, [model], operation, level, caller.User, context.RequestAborted);
+        }
+        if (external is not null)
         {
             await ExternalAsync(context, access, caller.Project, environment, external, segments);
             return;
@@ -221,7 +229,8 @@ internal static class AppProxy
     /// Who's calling the app: the project, who the app is told it is, their role (or <c>Service</c>),
     /// whether by an Api Key, and the Gears user (none for a service key).
     /// </summary>
-    private sealed record AppCaller(GearsProject Project, string Who, string Role, bool ByKey = false, Key? User = null);
+    /// <param name="Level">Their role on the project; <see langword="null"/> for a service key.</param>
+    private sealed record AppCaller(GearsProject Project, string Who, string Role, bool ByKey = false, Key? User = null, ProjectRole? Level = null);
 
     /// <summary>
     /// The caller's User Groups in the environment, as <c>X-Gears-Groups</c> carries them (File-Storage-Plan
@@ -269,13 +278,13 @@ internal static class AppProxy
             if (maker.Disabled)
                 throw new GearsException(GearsError.Unauthorized, "The Api Key's user is disabled.");
             var access = projects.Get(maker, projectId, minimum);
-            return new AppCaller(access.Project, maker.Id.ToString(), access.Role.ToString(), true, maker.Id);
+            return new AppCaller(access.Project, maker.Id.ToString(), access.Role.ToString(), true, maker.Id, access.Role);
         }
         if (header.StartsWith("Bearer " + AccessTokenService.TokenPrefix, StringComparison.Ordinal))
             throw new GearsException(GearsError.Forbidden, "CLI access tokens don't reach apps. Make an Api Key for this environment (Api Builder, Api Keys).");
         var user = context.CurrentUser();
         var signedIn = projects.Get(user, projectId, minimum);
-        return new AppCaller(signedIn.Project, user.Id.ToString(), signedIn.Role.ToString(), User: user.Id);
+        return new AppCaller(signedIn.Project, user.Id.ToString(), signedIn.Role.ToString(), User: user.Id, Level: signedIn.Role);
     }
 
     /// <summary>A query on an external model, as the app's <c>POST …/query</c> takes it.</summary>

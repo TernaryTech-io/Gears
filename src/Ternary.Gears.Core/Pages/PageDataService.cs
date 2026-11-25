@@ -232,8 +232,13 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     /// A page of rows for a data component, from <paramref name="item"/> on <paramref name="environment"/>'s
     /// data: its filters (with the request's values) and the request's conditions, all of which must hold.
     /// </summary>
+    /// <param name="mayRead">
+    /// Checks the caller may read the models the query reads, by name (its model, or a saved
+    /// query's source and joins), before it runs: model access per User Group. It throws to refuse.
+    /// </param>
     /// <exception cref="GearsException">It isn't bound, what it names doesn't exist, or the query fails.</exception>
-    public async Task<PageDataResult> QueryAsync(GearsProject project, EnvironmentSlug environment, DataItem item, PageDataRequest request, CancellationToken token = default)
+    public async Task<PageDataResult> QueryAsync(GearsProject project, EnvironmentSlug environment, DataItem item, PageDataRequest request, CancellationToken token = default,
+        Func<IReadOnlyList<string>, Task>? mayRead = null)
     {
         string? source;
         QueryModel query;
@@ -277,6 +282,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         else
             throw new GearsException(GearsError.Validation, $"{item.Name} reads nothing yet: choose its model or saved query.");
 
+        if (mayRead is not null)
+            await mayRead([query.Source, .. query.Joins.Select(j => j.Source)]);
         if (request.Sort is { Count: > 0 } sort)
             query.Sort = sort;
         query.Skip = Math.Max(request.Skip, 0);
@@ -447,7 +454,9 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     /// <see cref="QueryRunner.MaxRows"/>.
     /// </summary>
     /// <exception cref="GearsException">The model or field doesn't exist, or the field isn't a relation's key.</exception>
-    public async Task<PageDataChoices> ChoicesAsync(GearsProject project, EnvironmentSlug environment, PageDataChoicesRequest request, CancellationToken token = default)
+    /// <param name="mayRead">Checks the caller may read the model and the one its key points to, as <see cref="QueryAsync"/>'s.</param>
+    public async Task<PageDataChoices> ChoicesAsync(GearsProject project, EnvironmentSlug environment, PageDataChoicesRequest request, CancellationToken token = default,
+        Func<IReadOnlyList<string>, Task>? mayRead = null)
     {
         var document = await DocumentAsync(project, environment, token);
         var model = document.Models.FirstOrDefault(m => m.Name == request.Model && m.Source is null)
@@ -457,6 +466,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         var (target, display) = TargetOf(document, key.Target);
         if (target is null)
             throw new GearsException(GearsError.NotFound, $"{key.Target}, which {model.Name}.{request.Field} points to, isn't in {environment}.");
+        if (mayRead is not null)
+            await mayRead([model.Name, target.Name]);
         var from = QuerySchema.Build(new ModelDocument { Models = [target] }, project.Provider)[0].Source;
         var found = await queries.RunOnAsync(project, from, new QueryModel
         {

@@ -114,6 +114,20 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
         })], result.Total ?? result.Rows.Count);
     }
 
+    /// <summary>
+    /// The models a call reaches, by their names: the route's, and for a relation's records its
+    /// target too (read). Before anything is deployed, the route's name as it's given.
+    /// </summary>
+    public async Task<IReadOnlyList<(string Model, ApiOperation Operation)>> ModelsOfAsync(GearsProject project, EnvironmentSlug environment, ApiCall call,
+        CancellationToken token = default)
+    {
+        var table = await TableAsync(project, environment, false, token);
+        var model = table?.Find(call.Model)?.Model ?? call.Model;
+        if (call.Relation is null || table?.TargetOf(model, call.Relation) is not { } target)
+            return [(model, call.Operation)];
+        return [(model, call.Operation), (target, ApiOperation.Read)];
+    }
+
     private static GearsException NotFound(string name) => new(GearsError.NotFound, $"The API has no {name}.");
 
     private static bool Allows(ApiEndpoint endpoint, ApiOperation operation) => operation switch

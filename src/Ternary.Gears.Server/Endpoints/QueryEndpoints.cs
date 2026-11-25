@@ -102,8 +102,11 @@ internal static class QueryEndpoints
         query.MapPost("/run", async (string id, EnvironmentSlug? environment, string? dataSource, QueryModel model, ProjectService projects, QueryService queries,
             DatabaseReads databases, HttpContext context, CancellationToken token) =>
         {
-            var project = Access(projects, context, id).Project;
+            var access = Access(projects, context, id);
+            var project = access.Project;
             var slug = environment ?? EnvironmentSlug.Development;
+            // A model limited to User Groups is read only by them (and Builders), here as on pages.
+            await PageEndpoints.MayRead(access, slug, context)([model.Source, .. model.Joins.Select(j => j.Source)]);
             var (translated, result) = string.IsNullOrEmpty(dataSource)
                 ? await queries.RunAsync(project, model, slug, token)
                 : await databases.RunAsync(project, slug, await databases.SourceAsync(project, slug, dataSource, token), model, token);

@@ -33,6 +33,13 @@ export interface Project {
 export interface Member { userId: string; email: string; name: string; role: ProjectRole }
 /** A User Group in an environment: its name, what it's for, and its members' user ids. */
 export interface GroupView { id: string; name: string; description: string | null; members: string[] }
+
+/** What a User Group may do with a model's records (.gears/model-access.json). */
+export interface ModelGrant { create: boolean; read: boolean; update: boolean; delete: boolean }
+/** The models limited to User Groups: model name, then group name. A model not here works by roles alone. */
+export interface ModelAccessFile { models: Record<string, Record<string, ModelGrant>> }
+/** The grants at Development's head, and the models there are (saved ones). */
+export interface ModelAccessState { commit: string | null; access: ModelAccessFile; models: string[] }
 export interface DirectoryUser { id: string; email: string; name: string }
 export interface ProviderInfo { provider: Provider; navigations: boolean; references: boolean; migrations: boolean; isDefault: boolean }
 export interface Token { id: string; name: string; prefix: string; created: string; expires: string | null; lastUsed: string | null }
@@ -1613,6 +1620,8 @@ export const api = {
   apiBuilder: (id: string) => request<ApiBuilderState>('GET', `/projects/${id}/api-builder`),
   /** Saves these models' API settings; the others keep theirs. */
   saveApiEndpoints: (id: string, endpoints: ApiEndpointSetting[]) => request<ApiBuilderState>('PUT', `/projects/${id}/api-builder/endpoints`, { endpoints }),
+  modelAccess: (id: string) => request<ModelAccessState>('GET', `/projects/${id}/model-access`),
+  saveModelAccess: (id: string, access: ModelAccessFile) => request<ModelAccessState>('PUT', `/projects/${id}/model-access`, access),
   /** Publishes the API documentation, or stops publishing it (Builders): a commit to `.gears/api.json`. */
   setApiDocumentation: (id: string, enabled: boolean) => request<ApiBuilderState>('PUT', `/projects/${id}/api-builder/documentation`, { enabled }),
   /** An environment's API documentation, published or not (members). */

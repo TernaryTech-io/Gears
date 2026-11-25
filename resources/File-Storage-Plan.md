@@ -714,6 +714,52 @@ decided on 2026-11-01 but aren't built). The proxy sends the app `X-Gears-User` 
 4. **Model access per group** (Gears-Plan's security screens): the Model Builder gives a group
    Create, Read, Update and Delete on a model. The proxy enforces them on the app's API, beside
    the roles.
+
+   Decided 2026-11-24 (the user, all as recommended):
+   - **Kept in `.gears/model-access.json`:** model → group name → operations. It promotes with the
+     commit, and groups match by name in each environment, as `navigation.json`'s access does. The
+     app's generated code doesn't change.
+   - **Grants narrow roles:** a model with no grants works as now. With grants, someone below
+     Builder needs a group granting the operation, and their role must still allow it (a Viewer
+     never writes). Builders and up, and service keys, aren't limited; a user key has its maker's
+     groups.
+   - **Every read:** `page-data` needs Read too, for a model's data items and for saved queries
+     and joins that read the model. Editable tables' saves already go through the proxy.
+
+   *Built and committed 2026-11-25* (Gears):
+   - **The file and rule** are in `ApiBuilder/ModelAccess.cs`:
+     - each grant is Create, Read, Update and Delete for a group, on a model;
+     - `ModelAccess.Allows` needs every operation of a call (an upsert is Create and Update);
+     - model names match as routes do (case and '-' or '_' aside), groups by name, case aside;
+     - groups that grant nothing, and models left with no group, aren't kept;
+     - a save checks the models exist and the names are groups' names (`GroupService.IsName`);
+     - a model save moves a renamed model's grants with it (`ModelAccess.Rename`, beside
+       `ApiSettings.Rename`), so a rename doesn't open a limited model.
+   - **`ModelAccessService`:** `GET`/`PUT /api/projects/{id}/model-access` (Viewer reads, Builder
+     saves; a commit without a build, Development marked applied as the API Builder's is).
+     `InAsync` reads Development's latest save or another environment's applied commit, cached by
+     stamp or commit. `EnsureAsync` refuses with 403 "Your groups don't allow … on … in …".
+   - **Enforced:**
+     - **the proxy**, beside the roles, for the Studio's sign-in and user keys (the maker's role
+       and groups). A relation's records need Read on its target (`ApiAccess.ModelsOfAsync`);
+     - **`page-data`**: a data item's model, or a saved query's source and joins, once its query
+       is built;
+     - **`page-data/choices`**: the model and the one its key points to;
+     - **the Studio's `query/run`** (Viewer and up): the source and its joins.
+   - **Not limited:** related records' display names in page data (a relation key's name column),
+     and External Data Sources' file loads (Builder only).
+   - **The Studio:** the Model Builder's model actions get **Access**, a dialog of the model's
+     groups, each with Create, Read, Update and Delete. It offers every environment's groups by
+     name, marks a name no environment has, and saves on its own, like the API Builder. An unsaved
+     model says to save it first.
+   - **Tests:**
+     - `ModelAccessTests` (Integration): Finance may create and read notes. Inside Finance, an
+       Editor creates and reads but can't change or delete, and a Viewer reads but can't write.
+       An Editor in no group can't reach notes but can write memos, and a Builder deletes. Keys
+       follow their maker, or aren't limited (a service key). Page data and queries, joins too,
+       need Read. Leaving the group takes effect at once, and removing the grants opens the model.
+     - `ModelAccessTests` (Core): the rule, the file and renames. Core: 359 passed; Pipelines:
+       230; the full suite (Scale aside): 98 passed, 4 skipped.
 5. **The exit test:** groups made in two environments with different members; a page and a model
    limited to a group, refused for everyone else and allowed for its members, through the proxy.
 

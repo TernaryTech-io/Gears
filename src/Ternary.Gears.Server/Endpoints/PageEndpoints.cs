@@ -57,6 +57,7 @@ internal static class PageEndpoints
             var environment = HostingEndpoints.Kind(kind);
             DataItem item;
             GearsProject project;
+            Func<IReadOnlyList<string>, Task>? mayRead = null;
             if (request.Definition is { } definition)
             {
                 project = Access(projects, context, id, ProjectRole.Builder).Project;
@@ -68,6 +69,7 @@ internal static class PageEndpoints
             {
                 var access = Access(projects, context, id, ProjectRole.Viewer);
                 project = access.Project;
+                mayRead = MayRead(access, environment, context);
                 // A page limited to groups reads its data only for them (and Builders).
                 if (!string.IsNullOrEmpty(request.Page) && string.IsNullOrEmpty(request.Module) && !(await OpensAsync(access, environment, context, token))(request.Page))
                     throw new GearsException(GearsError.NotFound, $"There's no page named {request.Page} in {environment}.");
@@ -84,7 +86,7 @@ internal static class PageEndpoints
                 else
                     item = await pages.DataItemAsync(project, environment, request.Page, request.Item, request.Component, token);
             }
-            return Results.Ok(await data.QueryAsync(project, environment, item, request, token));
+            return Results.Ok(await data.QueryAsync(project, environment, item, request, token, mayRead));
         }).RequireAuthorization();
 
         // Files kept with the pages (.gears/assets/pages): listed for anyone, changed by Builders, and
@@ -120,8 +122,11 @@ internal static class PageEndpoints
         // A relation key's choices, for an Editable table's editor (Editor: only those who can save use them).
         api.MapPost("/projects/{id}/environments/{kind}/page-data/choices", async (string id, string kind, PageDataChoicesRequest request, ProjectService projects,
             PageDataService data, HttpContext context, CancellationToken token) =>
-            Results.Ok(await data.ChoicesAsync(Access(projects, context, id, ProjectRole.Editor).Project, HostingEndpoints.Kind(kind), request, token)))
-            .RequireAuthorization();
+        {
+            var access = Access(projects, context, id, ProjectRole.Editor);
+            var environment = HostingEndpoints.Kind(kind);
+            return Results.Ok(await data.ChoicesAsync(access.Project, environment, request, token, MayRead(access, environment, context)));
+        }).RequireAuthorization();
 
         pages.MapGet("", async (string id, string? environment, ProjectService projects, PageService service, EnvironmentService environments,
             HttpContext context, CancellationToken token) =>
@@ -241,6 +246,11 @@ internal static class PageEndpoints
         var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
         return page => Views.AppBuilderRules.CanOpen(navigation, page, access.Role, groups);
     }
+
+    /// <summary>The caller's check on reading models, by their groups (File-Storage-Plan S6a step 4).</summary>
+    internal static Func<IReadOnlyList<string>, Task> MayRead(ProjectAccess access, EnvironmentSlug environment, HttpContext context)
+        => names => context.RequestServices.GetRequiredService<ApiBuilder.ModelAccessService>()
+            .EnsureAsync(access.Project, environment, names, ApiBuilder.ApiOperation.Read, access.Role, context.CurrentUser().Id, context.RequestAborted);
 
     /// <summary>Whether the caller may use a module in an environment (<see cref="Views.AppBuilderRules.CanUseModule"/>).</summary>
     private static async Task<bool> UsesModuleAsync(ProjectAccess access, EnvironmentSlug environment, string module, PageService pages, HttpContext context,

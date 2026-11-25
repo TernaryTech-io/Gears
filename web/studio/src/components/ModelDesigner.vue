@@ -39,6 +39,7 @@ import PropertyFormTab from './PropertyFormTab.vue'
 import PropertyConversionsTab from './PropertyConversionsTab.vue'
 import SchemaCheckModal from './SchemaCheckModal.vue'
 import ModelImportDialog from './ModelImportDialog.vue'
+import ModelAccessDialog from './ModelAccessDialog.vue'
 
 const props = withDefaults(defineProps<{ projectId: string; mode?: 'models' | 'datasets' }>(), { mode: 'models' })
 const router = useRouter()
@@ -55,6 +56,8 @@ const saved = ref('')
 const sel = ref<{ m: number | null; member: Member | null }>({ m: null, member: null })
 const modelSearch = ref('')
 const inspectorTab = ref<'properties' | 'form' | 'conversions'>('properties')
+// The selected model's access per User Group, in a dialog of its own (it saves without a build).
+const accessOpen = ref(false)
 const issues = ref<ModelIssue[]>([])
 const error = ref('')
 const changes = ref<ModelChange[]>([])
@@ -1267,6 +1270,8 @@ const slideoverOpen = computed({
               :disabled="!selectedSource?.database" @click="checkOpen = true" />
             <TButton v-else size="sm" color="neutral" icon="plus" label="Property" @click="addProperty" />
             <TButton v-if="model.references && !record.source && !record.shape" size="sm" color="neutral" icon="link" :disabled="!projectModels.length" label="Relation" @click="addRelation" />
+            <TButton v-if="!record.shape && !record.embedded" size="sm" color="neutral" variant="ghost" icon="lock" label="Access"
+              title="Which User Groups may create, read, change and delete its records" @click="accessOpen = true" />
             <TButton size="sm" color="error" variant="ghost" icon="trash" class="ms-auto" label="Remove model" @click="removeModel" />
           </div>
         </div>
@@ -1314,6 +1319,8 @@ const slideoverOpen = computed({
         <Inspector />
       </div>
     </TSlideover>
+
+    <ModelAccessDialog v-if="record" v-model:open="accessOpen" :project-id="projectId" :model="record.name" :can-edit="canEdit" />
 
     <ModelImportDialog v-model:open="importOpen" :project-id="projectId" :taken="[...allModels, ...doc.datasets.map(d => d.name)]" @add="addImported" />
 
