@@ -247,8 +247,8 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
     private List<VaultSecret> Read(GearsProject project, EnvironmentSlug slug)
         => Use(project, slug, source => source.Query<VaultSecret>(q => q.ToList()).ToList());
 
-    /// <summary>Runs <paramref name="use"/> on the environment's vault, making its table first when it's missing.</summary>
-    private T Use<T>(GearsProject project, EnvironmentSlug slug, Func<IDataSource<IGearsVaultRecord, Key>, T> use)
+    /// <summary>Runs <paramref name="use"/> on the environment's vault, making its tables first when they're missing (also the File Category grants').</summary>
+    internal T Use<T>(GearsProject project, EnvironmentSlug slug, Func<IDataSource<IGearsVaultRecord, Key>, T> use)
     {
         var info = environments.Info(project, slug);
         if (info.AppliedCommit is null)

@@ -893,6 +893,53 @@ Folders have no category, so folder actions follow the drive (roles), as today.
      and the six permissions;
    - routes, and the categories page's **Access** for the top bar's environment (Owners give
      grants, as they manage groups).
+
+   Decided 2026-11-25 (the user, both as recommended):
+   - **Kept only in the Project Database:** a `gears_file_grants` table beside the vault's, in each
+     environment. Gears reads and writes it there and the app reads the same table, so there's no
+     copy in the Gears database (this replaces "kept in the Gears database"). Editing an
+     environment's grants needs its database, as the vault does.
+   - **Grants name a group or a role** below Builder (Viewer, Editor).
+
+   *Built and committed 2026-11-25* (Gears; the full suite, Scale aside: 101 passed, 4 skipped):
+   - **The record:** `FileGrant` (`gears_file_grants`) beside `VaultSecret`, in the vault's record
+     interface, so the vault's store makes the table in each environment's Project Database. Each
+     grant holds the category, the grantee (a group's or role's name), the kind (`Group` or `Role`),
+     and See, Add, Change, Move, Delete and ManageHolds. The app's own copy of the record comes in
+     step 4.
+   - **`FileGrantService`** (`Files/FileGrants.cs`), through `ProjectVault.Use`, which is now
+     internal:
+     - it lists the environment's categories at its commit (Development's head, another
+       environment's applied one): the reserved ones, then the project's, each with its grants;
+     - grants for a category the environment doesn't have are kept, shown as `known: false`, and
+       do nothing;
+     - a save replaces one category's grants. Roles must be Viewer or Editor (any case), groups
+       need a group's name, nobody is given a category twice, grants that allow nothing are
+       dropped, and none left means roles alone;
+     - a category renamed on the categories page moves Development's grants. Another
+       environment's keep the old name once promoted, and show as not known there;
+     - recreating a database keeps its grants (`DatabaseService`, beside the vault's secrets).
+   - **The routes:** `GET /api/projects/{id}/environments/{kind}/file-grants` (Viewer) and
+     `PUT …/file-grants/{category}` (Owner, as groups are managed). Before an environment has a
+     database, the list says so (`available: false`).
+   - **The Studio:** Schema › File Categories gets **Access in {environment}**, for the top bar's
+     environment. It shows each category's grants in short and opens `FileGrantsDialog.vue`:
+     - a row per group or role, with See, Add, Change, Move, Delete and Holds;
+     - a group or role is added from a list ("Every Viewer", "Every Editor", the environment's
+       groups), and a name the environment has no group for is marked;
+     - Owners edit it, and anyone else views it.
+   - **Tests:** `FileGrantTests` (Integration):
+     - the lists, and Testing unavailable before its database;
+     - Owners only;
+     - bad roles, names and duplicates, and unknown categories refused;
+     - role names normalized and empty grants dropped;
+     - a reserved category's grants;
+     - a rename followed in Development;
+     - Testing's own grants after a promotion;
+     - a recreate keeping grants;
+     - clearing them.
+
+     `DatabaseTests` and `VaultTests` still pass; Core: 364 passed.
 4. **Enforced:**
    - a `CategoryRules : IFileRules` in Gears Core, built for a caller from their role, groups and
      the environment's grants;

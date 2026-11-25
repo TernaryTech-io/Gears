@@ -911,6 +911,14 @@ export interface FileCategory { name: string; description?: string | null; fileT
 export interface ReservedFileCategory { name: string; description: string; fileTypes: string[] }
 /** The categories at the head of Development; `unplaced`: file type models in no category yet. */
 export interface FileCategoriesState { commit: string | null; categories: FileCategory[]; reserved: ReservedFileCategory[]; unplaced: string[] }
+/** What a category grant allows: see, add, change, move, delete, and manage holds (enforced from S9). */
+export interface FilePermissions { see: boolean; add: boolean; change: boolean; move: boolean; delete: boolean; manageHolds: boolean }
+/** A grant to a User Group (by name) or a role below Builder (Viewer, Editor). */
+export interface FileGrant { grantee: string; kind: 'Group' | 'Role'; permissions: FilePermissions; updatedAt?: string | null; updatedBy?: string | null }
+/** A category's grants in an environment; `known`: false for a category the environment doesn't have (its grants do nothing). */
+export interface CategoryGrants { category: string; reserved: boolean; known: boolean; grants: FileGrant[] }
+/** An environment's grants, kept in its Project Database; unavailable before it has one. */
+export interface FileGrantsState { available: boolean; message: string | null; categories: CategoryGrants[] }
 
 // ---- Converters (Schema › Converters): turn an incoming value into a property's type ----
 /** A text Converter's casing (Ternary.Data's CasingOption). */
@@ -1638,6 +1646,10 @@ export const api = {
   apiDocs: (id: string, environment: string) => request<ApiDocs>('GET', `/projects/${id}/environments/${environment}/api-docs`),
   /** The project's Converters, in order. */
   fileCategories: (id: string) => request<FileCategoriesState>('GET', `/projects/${id}/file-categories`),
+  fileGrants: (id: string, kind: EnvironmentSlug) => request<FileGrantsState>('GET', `/projects/${id}/environments/${kind}/file-grants`),
+  /** Sets a category's grants in the environment (Owners), replacing those it had. */
+  saveFileGrants: (id: string, kind: EnvironmentSlug, category: string, grants: FileGrant[]) =>
+    request<CategoryGrants>('PUT', `/projects/${id}/environments/${kind}/file-grants/${encodeURIComponent(category)}`, { grants }),
   /** Saves the project's categories (their file types are the Model Builder's); a 400's body has `issues`. */
   saveFileCategories: (id: string, categories: FileCategory[]) => request<FileCategoriesState>('PUT', `/projects/${id}/file-categories`, { categories }),
   converters: (id: string) => request<ConvertersState>('GET', `/projects/${id}/converters`),

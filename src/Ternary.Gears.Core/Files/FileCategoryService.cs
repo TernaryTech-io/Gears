@@ -21,7 +21,7 @@ public sealed record FileCategoriesSave(FileCategoriesState State, IReadOnlyList
 /// build, and environments get it when promoted. The page names and describes categories; the
 /// Model Builder puts file types in them.
 /// </summary>
-public sealed class FileCategoryService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses)
+public sealed class FileCategoryService(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses, FileGrantService grants)
 {
     /// <summary>The categories at the head of Development; none before the project has a repository.</summary>
     public async Task<FileCategoriesState> GetAsync(GearsProject project, CancellationToken token = default)
@@ -84,6 +84,9 @@ public sealed class FileCategoryService(ProjectWorkspace workspace, BuildQueue q
             // Like the Converters, these need no build or database change.
             if (commit != head && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == head)
                 environments.MarkApplied(project, EnvironmentSlug.Development, commit);
+            // Development's grants follow a renamed category. Another environment's keep the old name once
+            // it's promoted: shown there as for a category it doesn't have, for an Owner to give again.
+            grants.Rename(project, renames);
             return new FileCategoriesSave(new(commit, next.Categories, FileCategories.Reserved, Unplaced(project, next)), []);
         }
     }

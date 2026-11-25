@@ -5,14 +5,17 @@
 // promoted with the project's files. Which file types each holds is the Model Builder's: a file
 // type model chooses its category there. A category that still holds file types can't be removed.
 // The reserved categories hold the system's own types (Unclassified, and the data sources' files),
-// and can't be changed.
+// and can't be changed. Below them, each category's grants in the top bar's environment (S6b step
+// 3), kept in its Project Database: Owners give them in FileGrantsDialog.
 import { computed, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
-import { api, ApiError, errorText, type FileCategory, type ModelIssue, type ReservedFileCategory } from '../api'
+import { api, ApiError, errorText, type CategoryGrants, type FileCategory, type FileGrantsState, type ModelIssue, type ReservedFileCategory } from '../api'
 import SaveBuildGroup from './SaveBuildGroup.vue'
+import FileGrantsDialog from './FileGrantsDialog.vue'
+import { environmentName, session } from '../session'
 import { projectSaved } from '../projectBuild'
 
-const props = defineProps<{ projectId: string; canEdit: boolean }>()
+const props = defineProps<{ projectId: string; canEdit: boolean; isOwner?: boolean }>()
 const toast = useToast()
 
 const loaded = ref<FileCategory[]>([])
@@ -50,6 +53,36 @@ async function load() {
 }
 watch(() => props.projectId, load, { immediate: true })
 
+// ---- Grants in the top bar's environment ----
+const grants = ref<FileGrantsState | null>(null)
+const grantsError = ref('')
+const granting = ref<CategoryGrants | null>(null)
+const grantsOpen = ref(false)
+const envName = computed(() => environmentName(session.environment))
+async function loadGrants() {
+  grantsError.value = ''
+  try {
+    grants.value = await api.fileGrants(props.projectId, session.environment)
+  } catch (e) {
+    grantsError.value = errorText(e, "The grants couldn't be read.")
+  }
+}
+watch(() => [props.projectId, session.environment], loadGrants, { immediate: true })
+/** A grant's summary: "Finance: See, Add". */
+const summary = (entry: CategoryGrants) => entry.grants.map(g => `${g.kind === 'Role' ? `Every ${g.grantee}` : g.grantee}: ${
+  [g.permissions.see && 'See', g.permissions.add && 'Add', g.permissions.change && 'Change', g.permissions.move && 'Move',
+    g.permissions.delete && 'Delete', g.permissions.manageHolds && 'Holds'].filter(Boolean).join(', ')}`)
+function grantsFor(entry: CategoryGrants) {
+  granting.value = entry
+  grantsOpen.value = true
+}
+function granted(saved: CategoryGrants) {
+  if (!grants.value) return
+  const i = grants.value.categories.findIndex(c => c.category === saved.category)
+  if (i >= 0) grants.value.categories.splice(i, 1, saved)
+  void loadGrants()
+}
+
 async function save() {
   saving.value = true
   error.value = ''
@@ -60,6 +93,7 @@ async function save() {
     unplaced.value = state.unplaced
     issues.value = []
     toast.add({ title: 'Saved the File Categories.', color: 'success' })
+    void loadGrants()
     void projectSaved(props.projectId)
   } catch (e) {
     if (e instanceof ApiError && Array.isArray(e.body?.issues)) {
@@ -134,6 +168,26 @@ function remove(index: number) {
         </div>
       </div>
     </TCard>
+
+    <TCard :title="`Access in ${envName}`" class="mb-0">
+      <p class="small text-secondary">
+        What each User Group or role may do with a category's files in {{ envName }}: see, add, change, move, delete and manage holds. A category with
+        no grants works by roles alone. {{ isOwner ? 'Owners give grants, as they manage groups.' : 'Owners give them.' }} Switch the environment in the top bar.
+      </p>
+      <TAlert v-if="grantsError" color="error" :title="grantsError" class="mb-0" />
+      <TAlert v-else-if="grants && !grants.available" color="info" :title="grants.message ?? 'Grants need the environment’s database.'" class="mb-0" />
+      <div v-else-if="grants" class="vstack gap-2">
+        <div v-for="entry in grants.categories" :key="entry.category" class="d-flex flex-wrap align-items-center gap-2 border-bottom pb-2">
+          <TIcon :name="entry.reserved ? 'lock' : entry.known ? 'category' : 'alert-triangle'" :class="entry.known ? 'text-secondary' : 'text-warning'" />
+          <span class="fw-medium">{{ entry.category }}</span>
+          <span v-if="!entry.known" class="small text-warning">Not a category in {{ envName }}: its grants do nothing.</span>
+          <span class="small text-secondary text-truncate flex-fill">{{ entry.grants.length ? summary(entry).join(' · ') : 'Roles alone' }}</span>
+          <TButton size="sm" variant="outline" color="neutral" icon="lock" :label="isOwner ? 'Access' : 'View'" @click="grantsFor(entry)" />
+        </div>
+      </div>
+    </TCard>
+    <FileGrantsDialog v-model:open="grantsOpen" :project-id="projectId" :environment="session.environment" :environment-name="envName" :entry="granting"
+      :can-edit="!!isOwner" @saved="granted" />
 
     <TCard title="Reserved" class="mb-0">
       <p class="small text-secondary">Gears keeps these: they hold the system's own file types, and can't be changed or removed.</p>
