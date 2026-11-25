@@ -9,7 +9,8 @@
 // they can't be typed in, and the code and rich text editors are their content as text (Monaco and
 // HugeRTE load only in the app).
 import { computed } from 'vue'
-import type { FileValue, JsonValue, PageComponent, SelectOption } from '../../api'
+import type { AddableFileType, FileAnswer, FileValue, JsonValue, PageComponent, SelectOption } from '../../api'
+import { classifyOf } from '../../files'
 // The component itself, not the plugins entry (which would bring every plugin's library).
 import TInputMask from '@ternarytech-io/gears-ui/components/TInputMask.vue'
 // The code editor's own entry; Monaco loads the first time an editor is shown.
@@ -29,7 +30,12 @@ import { rulesOf } from './validation'
 // `rowHeight`: a grid row's pixels, for the rich text editor's height (its place's, less the label and help).
 // `files`: in the app, how a File input stores a file and where one downloads from.
 const props = withDefaults(defineProps<{ component: PageComponent; prop: PropReader; error?: string | null; preview?: boolean; rowHeight?: number
-  files?: { upload: (file: File, component: PageComponent) => Promise<FileValue>; href: (file: FileValue) => string } }>(),
+  files?: {
+    upload: (file: File, component: PageComponent, answer?: FileAnswer | null) => Promise<FileValue>
+    href: (file: FileValue) => string
+    /** The file types the person may add, for classifying uploads (File-Storage-Plan S6b step 5). */
+    addable?: () => Promise<AddableFileType[]>
+  } }>(),
   { rowHeight: 8 })
 const model = defineModel<JsonValue | undefined>()
 // The rich text editor's focus and blur: it edits in an iframe, so the page's focus events don't see
@@ -187,7 +193,8 @@ const language = computed(() => languageOf(text('language') || 'auto', textValue
     :description="text('helpText') || undefined">
     <FileInputControl v-if="type === 'fileInput'" v-model="textValue" :placeholder="text('placeholder') || undefined" :accept="text('accept') || null"
       :max-size="typeof prop('maxSize') === 'number' ? prop('maxSize') as number : null" :storage="typeof prop('storage') === 'string' ? prop('storage') as string : null" :multiple="prop('multiple') === true" :disabled="disabled" :read-only="prop('readOnly') === true"
-      :preview="preview" :invalid="!!error" :label="label" :upload="files ? (f: File) => files!.upload(f, component) : undefined" :href="files?.href" />
+      :preview="preview" :invalid="!!error" :label="label" :upload="files ? (f: File, a?: FileAnswer | null) => files!.upload(f, component, a) : undefined" :href="files?.href"
+      :classify="classifyOf(prop)" :addable="files?.addable" />
     <template v-else-if="type === 'textInput'">
       <TInput v-if="preview || !text('mask')" v-model="textValue" :icon="text('icon') || undefined" :placeholder="text('placeholder') || (preview ? text('mask') : '') || undefined"
         :disabled="disabled" :readonly="readOnly" :tabindex="preview ? -1 : undefined" :aria-label="showLabel ? undefined : label" />

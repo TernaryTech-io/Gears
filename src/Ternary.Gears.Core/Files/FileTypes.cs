@@ -16,14 +16,81 @@ namespace Ternary.Gears.Files;
 /// <param name="Values">Its type record's values; null when it's Unclassified.</param>
 public sealed record FileClassification(string FileId, string Type, JsonObject? Values);
 
+/// <summary>A file type someone may give the files they add (File-Storage-Plan S6b step 5): its category, and the fields to fill in.</summary>
+/// <param name="Name">The file type model's name.</param>
+/// <param name="Category">Its File Category.</param>
+/// <param name="Description">The model's description.</param>
+/// <param name="Properties">Its fields, as the model has them (lists and files aside).</param>
+public sealed record AddableFileType(string Name, string? Category, string? Description, IReadOnlyList<Modeling.PropertyModel> Properties);
+
 /// <summary>
 /// File types (File-Storage-Plan S5 step 2): models marked <c>[DbFileType]</c>, whose records
 /// describe files, each keyed by its file's catalog id. Setting a file's type writes its record in
 /// that model's table (and removes the one in its old type's), and names the type in the catalog
 /// (<see cref="FileRecord.FileType"/>). A file with no type is Unclassified, which has no fields.
 /// </summary>
-public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, LicenseService licenses, ILogger<FileTypes> log)
+public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, LicenseService licenses, ILogger<FileTypes> log,
+    Modeling.ModelService models, Workspaces.ProjectWorkspace workspace, Workspaces.EnvironmentService environments, FileGrantService grants)
 {
+    /// <summary>
+    /// The file types <paramref name="caller"/> may give files they add in the environment
+    /// (classifying at upload, S6b step 5): those whose File Category lets them add. Each with its
+    /// fields, from the environment's model (Development's last save, another's applied commit).
+    /// </summary>
+    public async Task<IReadOnlyList<AddableFileType>> AddableAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, CancellationToken token = default)
+    {
+        Modeling.ModelDocument document;
+        if (slug.IsDevelopment)
+            document = (await models.ReadAsync(project, token)).Document;
+        else if (environments.Info(project, slug).AppliedCommit is { } commit)
+            document = Modeling.ModelMapper.Read(await workspace.ReadSpecAtAsync(project, commit, token), commit);
+        else
+            return [];
+        var categories = await grants.CategoriesFileAsync(project, slug, token);
+        var rules = await catalogs.RulesAsync(project, slug, caller, token);
+        return [.. document.Models.Where(m => m.FileType && m.Name.Length > 0 && !FileCategories.IsSystemType(m.Name))
+            .Select(m => (Model: m, Category: FileCategories.CategoryOf(categories, m.Name)))
+            .Where(t => rules is not CategoryRules limited || limited.In(t.Category).Add)
+            .OrderBy(t => t.Model.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(t => new AddableFileType(t.Model.Name, t.Category, t.Model.Description, [.. t.Model.Properties.Where(p => p.Name.Length > 0 && !p.Array && !p.File)]))];
+    }
+
+    /// <summary>
+    /// Checks a type and its fields before files are uploaded with them: the type is one of the
+    /// project's file types (not a system one), and the values fit its fields. Returns the type's
+    /// name as the model has it; null for Unclassified.
+    /// </summary>
+    /// <exception cref="GearsException">There's no such file type, or a value doesn't fit its field (<see cref="GearsError.Validation"/>).</exception>
+    public async Task<string?> CheckAsync(GearsProject project, EnvironmentSlug slug, string? type, JsonObject? values, CancellationToken token = default)
+    {
+        var wanted = string.IsNullOrWhiteSpace(type) || string.Equals(type.Trim(), DbFileTypeAttribute.Unclassified, StringComparison.OrdinalIgnoreCase) ? null : type.Trim();
+        if (wanted is null)
+            return null;
+        if (FileCategories.IsSystemType(wanted))
+            throw new GearsException(GearsError.Validation, $"{wanted} is a system file type: Gears gives it.");
+        await using var scope = await host.CreateAsync(project, slug, dryRun: true, log, token);
+        if (scope.Models.Find(wanted) is not { } model || !IsFileType(model))
+            throw new GearsException(GearsError.Validation, $"There's no file type {wanted}: mark a model as a file type in the Model Builder.");
+        try
+        {
+            GearsModels.Set(model, (IRecord)scope.Models.New(model, []), values ?? []);
+        }
+        catch (JsonException e)
+        {
+            throw new GearsException(GearsError.Validation, e.Message);
+        }
+        return model.Name;
+    }
+
+    /// <summary>Fills in a file's fields once it's uploaded with its type (the catalog named the type, checking the caller's grants as it did).</summary>
+    public async Task<FileClassification> FillAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string fileId, string type, JsonObject? values,
+        CancellationToken token = default)
+    {
+        var (key, file) = await FileAsync(project, slug, fileId, null, token);
+        await using var scope = await host.CreateAsync(project, slug, dryRun: false, log, token);
+        return await ApplyAsync(scope.Models, catalogs.Records(project, slug), key, file, type, values, user.Id.ToString(), token);
+    }
+
     /// <summary>Whether a model's class is a file type.</summary>
     public static bool IsFileType(GearsModel model) => model.Type.IsDefined(typeof(DbFileTypeAttribute), inherit: false);
 

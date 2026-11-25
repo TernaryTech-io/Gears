@@ -82,7 +82,8 @@ export function createDesignHost(builder: Builder, projectId: string): PageHost 
     refreshModel: async () => true,
     files: {
       upload: () => Promise.reject(new Error('Files are uploaded in the app, not on the canvas.')),
-      href: () => ''
+      href: () => '',
+      addable: async () => []
     }
   }
 }

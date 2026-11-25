@@ -917,6 +917,10 @@ export interface FilePermissions { see: boolean; add: boolean; change: boolean; 
 export interface FileGrant { grantee: string; kind: 'Group' | 'Role'; permissions: FilePermissions; updatedAt?: string | null; updatedBy?: string | null }
 /** A category's grants in an environment; `known`: false for a category the environment doesn't have (its grants do nothing). */
 export interface CategoryGrants { category: string; reserved: boolean; known: boolean; grants: FileGrant[] }
+/** A file type someone may give files they add (classifying at upload), with its category and fields. */
+export interface AddableFileType { name: string; category: string | null; description: string | null; properties: PropertyModel[] }
+/** A file type, and its fields' values, to upload files with. */
+export interface FileAnswer { type: string; values: Record<string, unknown> }
 /** An environment's grants, kept in its Project Database; unavailable before it has one. */
 export interface FileGrantsState { available: boolean; message: string | null; categories: CategoryGrants[] }
 
@@ -1302,6 +1306,8 @@ export const api = {
     request<StoredFile[]>('GET', `/projects/${id}/environments/${kind}/files${deleted ? '?deleted=true' : ''}`),
   fileTotals: (id: string, kind: EnvironmentSlug) =>
     request<FileStorageTotals>('GET', `/projects/${id}/environments/${kind}/files/totals`),
+  /** The file types the caller may give the files they add here, with their fields (classifying at upload). */
+  addableFileTypes: (id: string, kind: EnvironmentSlug) => request<AddableFileType[]>('GET', `/projects/${id}/environments/${kind}/files/types`),
   fileTags: (id: string, kind: EnvironmentSlug) =>
     request<string[]>('GET', `/projects/${id}/environments/${kind}/files/tags`),
   /**
@@ -1309,14 +1315,15 @@ export const api = {
    * parts (an upload session), so it isn't held whole and a storage's minimum part size is kept.
    * `progress` hears the bytes sent so far.
    */
-  uploadFile: async (id: string, kind: EnvironmentSlug, file: File, tags: string[], storage?: string | null, progress?: (sent: number) => void) => {
+  uploadFile: async (id: string, kind: EnvironmentSlug, file: File, tags: string[], storage?: string | null, progress?: (sent: number) => void, answer?: FileAnswer | null) => {
     const files = `/projects/${id}/environments/${kind}/files`
     if (file.size <= singleUploadBytes) {
-      const stored = await request<StoredFile>('POST', `${files}?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}${storage ? `&storage=${encodeURIComponent(storage)}` : ''}`, file)
+      const typed = answer ? `&fileType=${encodeURIComponent(answer.type)}&values=${encodeURIComponent(JSON.stringify(answer.values))}` : ''
+      const stored = await request<StoredFile>('POST', `${files}?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}${storage ? `&storage=${encodeURIComponent(storage)}` : ''}${typed}`, file)
       progress?.(file.size)
       return stored
     }
-    let session = await request<UploadView>('POST', `${files}/uploads`, { fileName: file.name, length: file.size, storage: storage || null, sha256: null, tags })
+    let session = await request<UploadView>('POST', `${files}/uploads`, { fileName: file.name, length: file.size, storage: storage || null, sha256: null, tags, fileType: answer?.type ?? null })
     try {
       const part = Math.max(uploadPartBytes, session.minimumPartSize)
       while (session.received < file.size) {
@@ -1324,7 +1331,7 @@ export const api = {
         session = await request<UploadView>('PUT', `${files}/uploads/${session.id}?offset=${session.received}`, file.slice(session.received, end))
         progress?.(session.received)
       }
-      return await request<StoredFile>('POST', `${files}/uploads/${session.id}/finish`)
+      return await request<StoredFile>('POST', `${files}/uploads/${session.id}/finish`, { values: answer?.values ?? null })
     } catch (e) {
       await request<void>('DELETE', `${files}/uploads/${session.id}`).catch(() => undefined)
       throw e

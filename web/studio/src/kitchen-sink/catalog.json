@@ -7216,6 +7216,86 @@
           "optionIcons": false
         },
         {
+          "key": "classify",
+          "label": "Classify",
+          "section": "Content",
+          "kind": "Choice",
+          "default": "none",
+          "options": [
+            {
+              "value": "none",
+              "label": "None",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "fixed",
+              "label": "Fixed",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "ask",
+              "label": "Ask",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "None: uploads are Unclassified. Fixed: each gets the file type below. Ask: the person picks a type and fills in its fields.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "fileType",
+          "label": "File type",
+          "section": "Content",
+          "kind": "Text",
+          "default": "",
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": 200,
+          "bindable": false,
+          "help": "The file type every upload gets: a file type model\u0027s name, such as Contract. Its fields get their defaults.",
+          "showWhen": {
+            "key": "classify",
+            "values": [
+              "fixed"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "fileTypes",
+          "label": "File types offered",
+          "section": "Content",
+          "kind": "Text",
+          "default": "",
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": 1000,
+          "bindable": false,
+          "help": "The file types to choose from, by name, separated by commas. Empty offers every one the person may add.",
+          "showWhen": {
+            "key": "classify",
+            "values": [
+              "ask"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false
+        },
+        {
           "key": "disabled",
           "label": "Disabled",
           "section": "Interaction",
@@ -7516,6 +7596,86 @@
           "bindable": false,
           "help": "People can upload files here, which are linked to the record.",
           "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "classify",
+          "label": "Classify",
+          "section": "Content",
+          "kind": "Choice",
+          "default": "none",
+          "options": [
+            {
+              "value": "none",
+              "label": "None",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "fixed",
+              "label": "Fixed",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "ask",
+              "label": "Ask",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "None: uploads are Unclassified. Fixed: each gets the file type below. Ask: the person picks a type and fills in its fields.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "fileType",
+          "label": "File type",
+          "section": "Content",
+          "kind": "Text",
+          "default": "",
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": 200,
+          "bindable": false,
+          "help": "The file type every upload gets: a file type model\u0027s name, such as Contract. Its fields get their defaults.",
+          "showWhen": {
+            "key": "classify",
+            "values": [
+              "fixed"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false
+        },
+        {
+          "key": "fileTypes",
+          "label": "File types offered",
+          "section": "Content",
+          "kind": "Text",
+          "default": "",
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": 1000,
+          "bindable": false,
+          "help": "The file types to choose from, by name, separated by commas. Empty offers every one the person may add.",
+          "showWhen": {
+            "key": "classify",
+            "values": [
+              "ask"
+            ]
+          },
           "unit": null,
           "optionIcons": false
         },

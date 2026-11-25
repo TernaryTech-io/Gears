@@ -1073,6 +1073,47 @@ Folders have no category, so folder actions follow the drive (roles), as today.
    - Ask opens a step that picks the type, limited to categories the person may add to, and fills
      in its fields with the page form renderer. Several files get one answer (decision 11);
    - Fixed fills in the type's field defaults.
+
+   *Built and committed 2026-11-25* (Gears; the full suite, Scale aside: 105 passed, 4 skipped):
+   - **The server:**
+     - `GET …/files/types` lists the file types the caller may give what they add
+       (`FileTypes.AddableAsync`): the environment's file type models whose category lets them
+       add, each with its category and fields (lists and files aside). A Viewer gets none;
+     - an upload can carry its type. In one request it's `?fileType=&values=` (the fields as
+       JSON); in parts, `fileType` at the start and `values` at the finish (`UploadView` says the
+       type). The type and fields are checked first (`FileTypes.CheckAsync`: a file type of the
+       project, not a system one, its values fitting), so a wrong one keeps nothing;
+     - the catalog then uploads with the type, so the caller's Add is checked for its category,
+       and the fields are filled in (`FileTypes.FillAsync`).
+   - **The components:** File input and Record files get **Classify** (None, Fixed, Ask), **File
+     type** (Fixed's) and **File types offered** (Ask's, by name; empty offers every one the
+     person may add).
+   - **The runtime:**
+     - Fixed uploads with its type and its fields' defaults (`fieldDefaults`, from the model's
+       defaults);
+     - Ask opens `FileClassifyDialog.vue`: a type from those offered that the person may add, and
+       its fields. Required fields (not nullable, no default) must be filled, and the files dropped
+       together get one answer;
+     - cancelling uploads nothing, and the addable types are read once per page.
+   - **Different from the plan:**
+     - Ask's form is the dialog's own field inputs (as the file type dialog's), not the page form
+       renderer;
+     - there's no separate upload area component yet, so the two file components are what
+       classify;
+     - folder rules for scans and uploads with no type are step 6.
+   - **Tests:** `FileClassifyTests` (Integration):
+     - what each caller may add (Finance both, an Editor Legal's only, a Viewer none), with the
+       fields;
+     - a typed upload with its fields;
+     - refused or wrong uploads keep nothing (another category, a value that doesn't fit, a
+       system type, a Viewer);
+     - in parts, the type at the start and the fields at the finish, checked.
+
+     The file and page builder tests pass, and the kitchen sink's `catalog.json` is regenerated.
+     Core: 370 passed.
+   - **Found by the full suite:** the finish route took its body as a bound parameter, so a finish
+     with no body (every untyped upload in parts) no longer matched the route, a 404. It now
+     reads the optional body itself.
 6. **Folder rules** (decision 12): `storage.json`'s `rules` become a path (a prefix or a glob) and
    a file type, first match wins. They apply to uploads and scanned files that arrive with no type.
    They're edited on the Storages page.

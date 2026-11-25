@@ -9,7 +9,7 @@ import { inject, nextTick, reactive, watch, type InjectionKey } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import {
   api, ApiError, appData, errorText, type ComponentCatalog, type ComponentEventHandler, type ComponentType, type DataItem, type EnvironmentSlug, type JsonValue,
-  type FileValue, type ModuleDocument, type PageComponent, type PageDataResult, type PageDocument, type PropertyDefinition, type RuntimeModel
+  type AddableFileType, type FileAnswer, type FileValue, type ModuleDocument, type PageComponent, type PageDataResult, type PageDocument, type PropertyDefinition, type RuntimeModel
 } from '../../../api'
 import { labelOf, visibleItems } from '../../pages/pageData'
 import { sourceOf, urlOf } from '../../pages/media/media'
@@ -360,12 +360,14 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
    * Deleting is File Storage's: hidden, and kept until a Builder purges it.
    */
   const unsaved = new Map<string, Set<string>>()
+  let addable: Promise<AddableFileType[]> | null = null
   const files = {
-    upload: async (file: File, component: PageComponent): Promise<FileValue> => {
+    upload: async (file: File, component: PageComponent, answer?: FileAnswer | null): Promise<FileValue> => {
       const field = typeof component.props?.field === 'string' && component.props.field ? component.props.field : component.name
       // Its property's storage (the Form tab), else App files.
       const storage = typeof component.props?.storage === 'string' && component.props.storage ? component.props.storage : null
-      const stored = await api.uploadFile(data.projectId, data.environment, file, [field], storage)
+      // Classified at upload (Fixed or Ask): with its type and fields.
+      const stored = await api.uploadFile(data.projectId, data.environment, file, [field], storage, undefined, answer)
       const form = formOf.get(component.id)
       if (form) {
         if (!unsaved.has(form.id)) unsaved.set(form.id, new Set())
@@ -373,7 +375,9 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       }
       return { id: stored.id, name: stored.fileName, size: stored.size, type: stored.mimeType }
     },
-    href: (file: FileValue) => api.fileContentUrl(data.projectId, data.environment, file.id)
+    href: (file: FileValue) => api.fileContentUrl(data.projectId, data.environment, file.id),
+    /** The file types the person may add here, read once for the page. */
+    addable: (): Promise<AddableFileType[]> => (addable ??= api.addableFileTypes(data.projectId, data.environment).catch(e => { addable = null; throw e }))
   }
   /** Deletes stored files, as a record let them go; one that's already gone is fine. */
   function deleteFiles(ids: Iterable<string>) {

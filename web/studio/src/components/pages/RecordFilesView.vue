@@ -3,10 +3,13 @@
 // properties and linked to it without one. People open them, add files (uploaded to the
 // component's storage and linked to the record, as Link as says) and unlink the plain links; a
 // File property's own file comes off by changing the property, so it isn't unlinked here. On the
-// Page Builder's canvas it shows what the list looks like, with nothing to add or unlink.
+// Page Builder's canvas it shows what the list looks like, with nothing to add or unlink. Its
+// Classify setting (File-Storage-Plan S6b step 5) gives what's added a file type: Fixed's, or the
+// one the person picks when it's Ask, one answer for the files added together.
 import { computed, ref, watch } from 'vue'
-import { api, errorText, type EnvironmentSlug, type JsonValue, type LinkedFile } from '../../api'
-import { fileSize, fileType } from '../../files'
+import { api, errorText, type AddableFileType, type EnvironmentSlug, type FileAnswer, type JsonValue, type LinkedFile } from '../../api'
+import { answerFor, classifyOf, fileSize, fileType } from '../../files'
+import FileClassifyDialog from './FileClassifyDialog.vue'
 
 const props = defineProps<{ preview: boolean; prop: (key: string) => JsonValue | undefined; projectId: string; environment: EnvironmentSlug }>()
 const emit = defineEmits<{ add: []; unlink: []; state: [state: { files: unknown[]; count: number }] }>()
@@ -59,15 +62,38 @@ watch(files, list => emit('state', {
 /** A plain link (none, or this component's Link as) can come off here; a File property's file comes off by changing it. */
 const unlinkable = (f: LinkedFile) => canUnlink.value && (f.property === null || f.property.toLowerCase() === linkAs.value?.toLowerCase())
 
+// Ask: the dialog, and the answer the files added wait on.
+const asking = ref(false)
+const askTypes = ref<AddableFileType[]>([])
+const askCount = ref(0)
+let answered: ((answer: FileAnswer | null) => void) | null = null
+function answer(given: FileAnswer | null) {
+  answered?.(given)
+  answered = null
+}
+
 async function add(event: Event) {
   const chosen = [...((event.target as HTMLInputElement).files ?? [])]
   if (input.value) input.value.value = ''
   if (!chosen.length || !model.value || !record.value) return
-  busy.value = 'add'
   error.value = ''
+  let given: FileAnswer | null | undefined
+  try {
+    given = await answerFor(classifyOf(props.prop), () => api.addableFileTypes(props.projectId, props.environment), types => {
+      askTypes.value = types
+      askCount.value = chosen.length
+      asking.value = true
+      return new Promise(resolve => { answered = resolve })
+    })
+  } catch (e) {
+    error.value = errorText(e, 'The files couldn\'t be classified.')
+    return
+  }
+  if (given === undefined) return
+  busy.value = 'add'
   try {
     for (const file of chosen) {
-      const stored = await api.uploadFile(props.projectId, props.environment, file, [], text('storage') || null)
+      const stored = await api.uploadFile(props.projectId, props.environment, file, [], text('storage') || null, undefined, given)
       await api.linkFile(props.projectId, props.environment, stored.id, model.value, record.value, linkAs.value)
     }
     await refresh()
@@ -121,6 +147,7 @@ defineExpose({ refresh })
           :aria-label="`Unlink ${f.file.fileName}`" title="Unlink: the file stays in File Storage" @click="unlink(f)" />
       </li>
     </ul>
+    <FileClassifyDialog v-model:open="asking" :types="askTypes" :files="askCount" @answer="answer" />
   </div>
 </template>
 

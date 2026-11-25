@@ -15,7 +15,8 @@ namespace Ternary.Gears.Files;
 /// <param name="MinimumPartSize">The smallest part the storage takes, but for the last; 0 for none.</param>
 /// <param name="Storage">The storage it goes to; null for App files.</param>
 /// <param name="ExpiresAt">When it's given up if no part arrives (UTC).</param>
-public sealed record UploadView(string Id, string FileName, long Length, long Received, long MinimumPartSize, string? Storage, DateTime ExpiresAt);
+/// <param name="FileType">The file type it gets once it's finished (classifying at upload); null for Unclassified.</param>
+public sealed record UploadView(string Id, string FileName, long Length, long Received, long MinimumPartSize, string? Storage, DateTime ExpiresAt, string? FileType = null);
 
 /// <summary>A file's content, or a range of it, opened for a download.</summary>
 /// <param name="Info">The file.</param>
@@ -151,9 +152,10 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
     /// <param name="length">Its length, when the request says.</param>
     /// <param name="tags">Its tags.</param>
     /// <param name="token">A token to cancel it.</param>
+    /// <param name="fileType">Its file type, checked first (<see cref="FileTypes.CheckAsync"/>); null for Unclassified. The caller's grants are checked for its category.</param>
     /// <exception cref="GearsException">The name, size or storage isn't acceptable, or the storage refused it.</exception>
     public async Task<StoredFileInfo> UploadAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string? storage, string fileName, Stream content,
-        long? length, IEnumerable<string>? tags, CancellationToken token = default)
+        long? length, IEnumerable<string>? tags, CancellationToken token = default, string? fileType = null)
     {
         licenses.EnsureWritable();
         var name = CheckName(fileName);
@@ -164,7 +166,7 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
         CheckSize(opened, target, name, length);
         var record = await Run(() => opened.Catalog.UploadAsync(new FileUpload
         {
-            Storage = target, FileName = name, Content = content, Length = length, Tags = tags, By = user.Id
+            Storage = target, FileName = name, Content = content, Length = length, Tags = tags, By = user.Id, FileType = fileType
         }, token));
         return ProjectFiles.Describe(record, files.Users());
     }
@@ -181,7 +183,7 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
     /// <summary>Starts an upload in parts: for large files, and to resume after a dropped connection.</summary>
     /// <exception cref="GearsException">The name, size or storage isn't acceptable.</exception>
     public async Task<UploadView> StartUploadAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string? storage, string fileName, long length,
-        string? sha256, IEnumerable<string>? tags, CancellationToken token = default)
+        string? sha256, IEnumerable<string>? tags, CancellationToken token = default, string? fileType = null)
     {
         licenses.EnsureWritable();
         var name = CheckName(fileName);
@@ -192,7 +194,8 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
         CheckSize(opened, target, name, length);
         return View(await Run(() => opened.Catalog.StartUploadAsync(new UploadStart
         {
-            Storage = target, FileName = name, Length = length, Sha256 = string.IsNullOrWhiteSpace(sha256) ? null : sha256.Trim(), Tags = tags, By = user.Id
+            Storage = target, FileName = name, Length = length, Sha256 = string.IsNullOrWhiteSpace(sha256) ? null : sha256.Trim(), Tags = tags, By = user.Id,
+            FileType = fileType
         }, token)));
     }
 
@@ -372,7 +375,8 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
 
     private static UploadView View(UploadSession session)
         => new(session.Id.ToString(), session.FileName, session.Length, session.Received, session.MinimumPartSize,
-            string.IsNullOrEmpty(session.Storage) ? null : session.Storage, ProjectFiles.Utc(session.ExpiresAt) ?? session.ExpiresAt);
+            string.IsNullOrEmpty(session.Storage) ? null : session.Storage, ProjectFiles.Utc(session.ExpiresAt) ?? session.ExpiresAt,
+            string.IsNullOrWhiteSpace(session.FileType) ? null : session.FileType);
 
     private static Key FileKey(string id) => TryKey(id) ?? throw NoFile();
 

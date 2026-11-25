@@ -467,6 +467,32 @@ public static class ComponentCatalog
         Help = initially ? "Hidden until something shows it." : null
     };
 
+    /// <summary>
+    /// How a file component classifies what's uploaded (File-Storage-Plan S6b step 5, decision 6):
+    /// None leaves it Unclassified; Fixed gives every upload one file type, its fields' defaults
+    /// filled in; Ask has the person pick a type (from those allowed, and in categories they may
+    /// add to) and fill in its fields, one answer for the files dropped together.
+    /// </summary>
+    private static PropertyDefinition[] Classify() =>
+    [
+        new("classify", "Classify", Content, PropertyKind.Choice)
+        {
+            Default = "none",
+            Options = [new("none", "None"), new("fixed", "Fixed"), new("ask", "Ask")],
+            Help = "None: uploads are Unclassified. Fixed: each gets the file type below. Ask: the person picks a type and fills in its fields."
+        },
+        new("fileType", "File type", Content, PropertyKind.Text)
+        {
+            Default = "", MaxLength = 200, ShowWhen = new("classify", ["fixed"]),
+            Help = "The file type every upload gets: a file type model's name, such as Contract. Its fields get their defaults."
+        },
+        new("fileTypes", "File types offered", Content, PropertyKind.Text)
+        {
+            Default = "", MaxLength = 1000, ShowWhen = new("classify", ["ask"]),
+            Help = "The file types to choose from, by name, separated by commas. Empty offers every one the person may add."
+        }
+    ];
+
     private static PropertyDefinition Padding() => new("padding", "Padding", Spacing, PropertyKind.Choice)
     {
         Default = "normal",
@@ -1497,6 +1523,7 @@ public static class ComponentCatalog
                     Help = "Where the files go: a storage on the Storages page. Empty for App files, the Project Database's own. A form's File property sets it from its Form tab."
                 },
                 new("multiple", "Several files", Content, PropertyKind.Boolean) { Default = false, Help = "Takes a list of files, as a Files property keeps them." },
+                .. Classify(),
                 .. Editable(),
                 Required(),
                 Hidden(false),
@@ -1527,6 +1554,7 @@ public static class ComponentCatalog
                     MaxLength = Files.StorageDefinitions.MaxName, Help = "Where added files go: a storage on the Storages page. Empty for App files."
                 },
                 new("canAdd", "Add files", Interaction, PropertyKind.Boolean) { Default = true, Help = "People can upload files here, which are linked to the record." },
+                .. Classify(),
                 new("canUnlink", "Unlink", Interaction, PropertyKind.Boolean) { Default = true, Help = "People can take a linked file off the record (the file stays in File Storage)." },
                 Hidden(false),
                 Margin()

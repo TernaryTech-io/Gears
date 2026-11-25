@@ -18,8 +18,14 @@ public sealed record FileTypeRequest(string? Type, System.Text.Json.Nodes.JsonOb
 /// <summary>A file's link to a record: the record's model and id, and what it's linked as (none for a plain link).</summary>
 public sealed record FileLinkRequest(string Model, string Record, string? Property);
 
-/// <summary>An upload in parts to start: the file's name and whole length, its storage (none for App files), its SHA-256 when known, and its tags.</summary>
-public sealed record UploadStartRequest(string FileName, long Length, string? Storage, string? Sha256, IReadOnlyList<string>? Tags);
+/// <summary>
+/// An upload in parts to start: the file's name and whole length, its storage (none for App
+/// files), its SHA-256 when known, its tags, and its file type (classifying at upload, S6b step 5).
+/// </summary>
+public sealed record UploadStartRequest(string FileName, long Length, string? Storage, string? Sha256, IReadOnlyList<string>? Tags, string? FileType = null);
+
+/// <summary>An upload in parts to finish: the fields of the file type it was started with.</summary>
+public sealed record UploadFinishRequest(System.Text.Json.Nodes.JsonObject? Values);
 
 internal static partial class FileEndpoints
 {
@@ -118,24 +124,30 @@ internal static partial class FileEndpoints
             return Results.Empty;
         });
 
-        files.MapPost("", async (string id, string kind, string? fileName, string? tags, string? storage, ProjectService projects, EnvironmentCatalogs catalogs,
-            Ternary.Gears.Automation.FileEventOutbox outbox, HttpContext context, CancellationToken token) =>
+        // ?fileType= and ?values= (its fields, as JSON) classify it at upload (S6b step 5): checked first, then the file goes in with the type.
+        files.MapPost("", async (string id, string kind, string? fileName, string? tags, string? storage, string? fileType, string? values, ProjectService projects,
+            EnvironmentCatalogs catalogs, FileTypes types, Ternary.Gears.Automation.FileEventOutbox outbox, HttpContext context, CancellationToken token) =>
         {
             var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            var fields = Values(values);
+            var type = await types.CheckAsync(project, slug, fileType, fields, token);
             if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
                 limit.MaxRequestBodySize = await catalogs.RequestLimitAsync(project, slug, storage, token);
             var uploaded = await catalogs.UploadAsync(project, context.CurrentUser(), slug, caller, storage, fileName ?? "", context.Request.Body,
-                context.Request.ContentLength, Tags(tags), token);
+                context.Request.ContentLength, Tags(tags), token, type);
+            if (type is not null)
+                await types.FillAsync(project, context.CurrentUser(), slug, uploaded.Id, type, fields, token);
             outbox.Nudge();
             return Results.Ok(uploaded);
         });
 
-        files.MapPost("/uploads", async (string id, string kind, UploadStartRequest request, ProjectService projects, EnvironmentCatalogs catalogs,
+        files.MapPost("/uploads", async (string id, string kind, UploadStartRequest request, ProjectService projects, EnvironmentCatalogs catalogs, FileTypes types,
             HttpContext context, CancellationToken token) =>
         {
             var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            var type = await types.CheckAsync(project, slug, request.FileType, null, token);
             return Results.Ok(await catalogs.StartUploadAsync(project, context.CurrentUser(), slug, caller, request.Storage, request.FileName, request.Length, request.Sha256,
-                request.Tags, token));
+                request.Tags, token, type));
         });
 
         files.MapPut("/uploads/{session}", async (string id, string kind, string session, long offset, ProjectService projects, EnvironmentCatalogs catalogs,
@@ -155,11 +167,19 @@ internal static partial class FileEndpoints
             return Results.Ok(await catalogs.GetUploadAsync(project, slug, caller, session, token));
         });
 
-        files.MapPost("/uploads/{session}/finish", async (string id, string kind, string session, ProjectService projects, EnvironmentCatalogs catalogs,
-            Ternary.Gears.Automation.FileEventOutbox outbox, HttpContext context, CancellationToken token) =>
+        // A typed upload's fields come with its finish (checked before the file is recorded).
+        files.MapPost("/uploads/{session}/finish", async (string id, string kind, string session, ProjectService projects,
+            EnvironmentCatalogs catalogs, FileTypes types, Ternary.Gears.Automation.FileEventOutbox outbox, HttpContext context, CancellationToken token) =>
         {
             var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            // The body is optional (an untyped upload sends none), so it's read here rather than bound.
+            var request = context.Request.ContentLength is > 0 || context.Request.Headers.TransferEncoding.Count > 0
+                ? await context.Request.ReadFromJsonAsync<UploadFinishRequest>(token) : null;
+            var started = await catalogs.GetUploadAsync(project, slug, caller, session, token);
+            var type = await types.CheckAsync(project, slug, started.FileType, request?.Values, token);
             var uploaded = await catalogs.FinishUploadAsync(project, slug, caller, session, token);
+            if (type is not null)
+                await types.FillAsync(project, context.CurrentUser(), slug, uploaded.Id, type, request?.Values, token);
             outbox.Nudge();
             return Results.Ok(uploaded);
         });
@@ -184,6 +204,13 @@ internal static partial class FileEndpoints
         {
             var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
             return Results.Ok(await catalogs.RestoreAsync(project, context.CurrentUser(), slug, caller, file, token));
+        });
+
+        // The file types the caller may give the files they add (S6b step 5), with their fields.
+        files.MapGet("/types", async (string id, string kind, ProjectService projects, FileTypes types, HttpContext context, CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            return Results.Ok(await types.AddableAsync(project, slug, caller, token));
         });
 
         // Its file type and fields (File-Storage-Plan S5): anyone on the project reads them; Editors and up classify (decision 10).
@@ -223,6 +250,22 @@ internal static partial class FileEndpoints
     public const long MaxPartBytes = 64L * 1024 * 1024;
 
     private static string TypeOf(StoredFileInfo info) => string.IsNullOrWhiteSpace(info.MimeType) ? "application/octet-stream" : info.MimeType;
+
+    /// <summary>A typed upload's fields, as <c>?values=</c> carries them (JSON); none when empty.</summary>
+    private static System.Text.Json.Nodes.JsonObject? Values(string? values)
+    {
+        if (string.IsNullOrWhiteSpace(values))
+            return null;
+        try
+        {
+            return System.Text.Json.Nodes.JsonNode.Parse(values) as System.Text.Json.Nodes.JsonObject
+                ?? throw new GearsException(GearsError.Validation, "values must be a JSON object of the file type's fields.");
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            throw new GearsException(GearsError.Validation, "values must be a JSON object of the file type's fields.");
+        }
+    }
 
     private static string[] Tags(string? tags) => (tags ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 

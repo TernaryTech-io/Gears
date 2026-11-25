@@ -1,5 +1,5 @@
 // Helpers for File Storage: sizes and MIME types as people read them.
-import type { FileValue, RuntimeModel } from './api'
+import type { AddableFileType, FileAnswer, FileValue, PropertyModel, RuntimeModel } from './api'
 
 /** A size in bytes, as B, KB, MB or GB. */
 export function fileSize(bytes: number): string {
@@ -141,4 +141,47 @@ export const DATA_SOURCE_FILE = 'DataSourceFile'
 /** How a file's type is shown: the system's own by their labels. */
 export function fileTypeLabel(type: string | null | undefined): string {
   return !type ? 'Unclassified' : type === DATA_SOURCE_FILE ? 'Data source file' : type
+}
+
+/** A file type's fields with their defaults (the model's, written as text), as an upload's values. */
+export function fieldDefaults(properties: PropertyModel[]): Record<string, unknown> {
+  const values: Record<string, unknown> = {}
+  for (const p of properties) {
+    if (p.default == null || p.default === '') continue
+    values[p.name] = p.type === 'Bool' ? p.default.toLowerCase() === 'true'
+      : ['Int', 'Long', 'Decimal', 'Double'].includes(p.type) && !Number.isNaN(Number(p.default)) ? Number(p.default)
+        : p.default
+  }
+  return values
+}
+
+/** How a file component classifies its uploads (File-Storage-Plan S6b step 5): its Classify setting. */
+export interface ClassifySetting { mode: 'none' | 'fixed' | 'ask'; fileType: string; fileTypes: string[] }
+
+/** A component's Classify setting, from its props. */
+export function classifyOf(prop: (key: string) => unknown): ClassifySetting {
+  const mode = prop('classify') === 'fixed' || prop('classify') === 'ask' ? prop('classify') as 'fixed' | 'ask' : 'none'
+  return {
+    mode,
+    fileType: String(prop('fileType') ?? '').trim(),
+    fileTypes: String(prop('fileTypes') ?? '').split(',').map(t => t.trim()).filter(Boolean)
+  }
+}
+
+/**
+ * What a component's uploads are given: null for Unclassified, the answer for Fixed (its type,
+ * its fields' defaults), or, for Ask, what `ask` gets from the person (undefined when they cancel).
+ * `addable` is what the person may add here.
+ */
+export async function answerFor(setting: ClassifySetting, addable: () => Promise<AddableFileType[]>,
+  ask: (types: AddableFileType[]) => Promise<FileAnswer | null>): Promise<FileAnswer | null | undefined> {
+  if (setting.mode === 'none') return null
+  const types = await addable()
+  if (setting.mode === 'fixed') {
+    const type = types.find(t => t.name.toLowerCase() === setting.fileType.toLowerCase())
+    if (!type) throw new Error(setting.fileType ? `You can't add ${setting.fileType} files here.` : 'This component has no file type set.')
+    return { type: type.name, values: fieldDefaults(type.properties) }
+  }
+  const offered = setting.fileTypes.length ? types.filter(t => setting.fileTypes.some(n => n.toLowerCase() === t.name.toLowerCase())) : types
+  return (await ask(offered)) ?? undefined
 }
