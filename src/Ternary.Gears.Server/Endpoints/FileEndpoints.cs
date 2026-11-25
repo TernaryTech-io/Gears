@@ -24,6 +24,18 @@ public sealed record FileLinkRequest(string Model, string Record, string? Proper
 /// </summary>
 public sealed record UploadStartRequest(string FileName, long Length, string? Storage, string? Sha256, IReadOnlyList<string>? Tags, string? FileType = null);
 
+/// <summary>A folder to make in a drive (empty for App files), in a parent folder or at the top.</summary>
+public sealed record ExplorerFolderRequest(string? Drive, string? Parent, string Name);
+
+/// <summary>A file's or folder's new name.</summary>
+public sealed record ExplorerRenameRequest(string Name);
+
+/// <summary>Files and folders to move into a folder of their drive (null for its top).</summary>
+public sealed record ExplorerMoveRequest(List<string> Items, string? Folder);
+
+/// <summary>Files and folders to delete (hide).</summary>
+public sealed record ExplorerDeleteRequest(List<string> Items);
+
 /// <summary>An upload in parts to finish: the fields of the file type it was started with.</summary>
 public sealed record UploadFinishRequest(System.Text.Json.Nodes.JsonObject? Values);
 
@@ -241,6 +253,58 @@ internal static partial class FileEndpoints
             var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Builder);
             await catalogs.PurgeAsync(project, context.CurrentUser(), slug, caller, file, token);
             return Results.NoContent();
+        });
+
+        // The File Explorer (File-Storage-Plan S7 step 3): drives, folders, renames, moves, details and history, through the caller's rules.
+        var explorer = api.MapGroup("/projects/{id}/environments/{kind}/explorer");
+        explorer.MapGet("/drives", async (string id, string kind, ProjectService projects, FileExplorer files, HttpContext context, CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            return Results.Ok(await files.DrivesAsync(project, slug, caller, token));
+        });
+        explorer.MapGet("/list", async (string id, string kind, string? drive, string? folder, string? cursor, int? pageSize, ProjectService projects, FileExplorer files,
+            HttpContext context, CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            return Results.Ok(await files.ListAsync(project, slug, caller, drive, folder, cursor, pageSize ?? 100, token));
+        });
+        explorer.MapPost("/folders", async (string id, string kind, ExplorerFolderRequest request, ProjectService projects, FileExplorer files, HttpContext context,
+            CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return Results.Ok(await files.CreateFolderAsync(project, context.CurrentUser(), slug, caller, request.Drive, request.Parent, request.Name, token));
+        });
+        explorer.MapPut("/items/{item}/name", async (string id, string kind, string item, ExplorerRenameRequest request, ProjectService projects, FileExplorer files,
+            HttpContext context, CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return Results.Ok(await files.RenameAsync(project, context.CurrentUser(), slug, caller, item, request.Name, token));
+        });
+        explorer.MapPost("/move", async (string id, string kind, ExplorerMoveRequest request, ProjectService projects, FileExplorer files, HttpContext context,
+            CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            await files.MoveAsync(project, context.CurrentUser(), slug, caller, request.Items ?? [], request.Folder, token);
+            return Results.NoContent();
+        });
+        explorer.MapPost("/delete", async (string id, string kind, ExplorerDeleteRequest request, ProjectService projects, FileExplorer files, HttpContext context,
+            CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            await files.DeleteAsync(project, context.CurrentUser(), slug, caller, request.Items ?? [], token);
+            return Results.NoContent();
+        });
+        explorer.MapGet("/items/{item}", async (string id, string kind, string item, ProjectService projects, FileExplorer files, HttpContext context,
+            CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            return Results.Ok(await files.DetailsAsync(project, slug, caller, item, token));
+        });
+        explorer.MapGet("/items/{item}/history", async (string id, string kind, string item, ProjectService projects, FileExplorer files, HttpContext context,
+            CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            return Results.Ok(await files.HistoryAsync(project, slug, caller, item, token));
         });
 
         return api;

@@ -383,7 +383,7 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
 
     private static Key SessionKey(string id) => TryKey(id) ?? throw new GearsException(GearsError.NotFound, "There's no such upload: it was finished, cancelled or given up.");
 
-    private static Key? TryKey(string id)
+    internal static Key? TryKey(string id)
     {
         try
         {
@@ -395,10 +395,10 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
         }
     }
 
-    private static GearsException NoFile() => new(GearsError.NotFound, "There's no such file.");
+    internal static GearsException NoFile() => new(GearsError.NotFound, "There's no such file.");
 
     /// <summary>Runs a catalog call, its errors as Gears errors.</summary>
-    private static async Task<T> Run<T>(Func<Task<T>> call)
+    internal static async Task<T> Run<T>(Func<Task<T>> call)
     {
         try
         {

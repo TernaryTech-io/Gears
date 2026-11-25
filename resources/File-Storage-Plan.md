@@ -727,6 +727,43 @@ anything after S2.
    - a file's details (storage, path, the provider's metadata) and its history.
 
    Each checked by the grants (Change, Move), with integration tests.
+
+   *Built and committed 2026-11-25* (Gears; the full suite, Scale aside: 108 passed, 4 skipped):
+   - **`Files/FileExplorer.cs`** works over `EnvironmentCatalogs`, with the caller's rules:
+     - **drives:** App files (id "") and each storage in `storage.json`, with its kind, whether
+       it's read-only, and why it can't be opened here (`Unavailable`);
+     - **a folder's contents** in pages (1 to 500, 100 by default; folders first), only what the
+       caller may see;
+     - **new folder, rename, move and delete:** moves stay within the folder's drive, and on a
+       connected storage they happen in its own folders too. Several items are taken one at a
+       time, so those already done stay done when one is refused;
+     - **details:** the entry, drive, path, status, who added it and when, tags and metadata;
+     - **history:** its events, oldest first, by name.
+   - **What each item allows** (`ExplorerAllows`: Rename, Move, Delete):
+     - a file: its category's Change, Move and Delete under the grants, else the role (Editor
+       and up);
+     - a folder: the role;
+     - a read-only drive: no rename or move (deleting is the catalog's own, so it stays allowed).
+   - **The routes:** `/api/projects/{id}/environments/{kind}/explorer`.
+     - Viewer: `GET /drives`, `GET /list?drive=&folder=&cursor=&pageSize=`, `GET /items/{item}`,
+       `GET /items/{item}/history`.
+     - Editor: `POST /folders`, `PUT /items/{item}/name`, `POST /move`, `POST /delete`.
+     - Uploads, content, types, tags and links stay on the `files` routes.
+   - **`EnvironmentCatalogs`:** `Run`, `TryKey` and `NoFile` are internal now, for the explorer.
+   - **Tests:** `FileExplorerTests` (Integration):
+     - the drives: read-only, and with no location;
+     - App files: a folder, moves into it, renames of a file and a folder, folders first, and
+       pages of one;
+     - details and history (uploaded, moved, renamed);
+     - the share: a folder and a move on disk, and a move across drives refused;
+     - the read-only drive refusing a new folder, and the drive with no location refusing a
+       listing;
+     - a Viewer allowed nothing;
+     - the grants: HR's file hidden from an Editor, and Finance allowed to rename but not move or
+       delete;
+     - deleting a folder.
+
+     `StorageFilesTests`, `FileCategoryAccessTests` and `FileTypeTests` pass. Core: 373 passed.
 4. **The storage controller in Ternary.Data.Api, for the app's explorer:**
    - `api/{interface}/storage/...`: the drives (the catalog's storages), a folder's contents in
      pages, new folder, rename, move, delete and restore, details and history;

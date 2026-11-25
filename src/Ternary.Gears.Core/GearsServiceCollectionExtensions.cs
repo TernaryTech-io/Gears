@@ -72,6 +72,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<ApiBuilder.ModelAccessService>();
         services.TryAddSingleton<Files.FileCategoryService>();
         services.TryAddSingleton<Files.FileGrantService>();
+        services.TryAddSingleton<Files.FileExplorer>();
         services.TryAddSingleton<ApiBuilder.ApiKeyService>();
         services.TryAddSingleton<ApiDocs.ApiDocsService>();
         services.TryAddSingleton<ApiBuilder.ApiAccess>();
