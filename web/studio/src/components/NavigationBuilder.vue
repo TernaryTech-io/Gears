@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The App Builder's Navigation Builder: the Application's pages as its menu, a tree of pages and
 // sub-pages (one level) to reorder and nest by dragging or from each row's menu; the selected
-// page's place in the menu, whether it's shown, and who can open it. New pages are made in the
+// page's place in the menu, whether it's shown, and who can open it (everyone, or only some User
+// Groups, matched by name in each environment; Builders always can). New pages are made in the
 // Page Builder. Changes are a draft until saved: the menu is committed to Development with the
 // project's files (.gears/navigation.json), and promoted.
 import { computed, onMounted, ref } from 'vue'
@@ -45,10 +46,24 @@ function apply(navigation: AppNavigation) {
   saved.value = JSON.stringify(nav.value)
 }
 
+// The groups a page can be limited to: every environment's, by name (the menu promotes as it is).
+const groupNames = ref<string[]>([])
+async function loadGroups() {
+  try {
+    const environments = await api.environments(props.project.id)
+    const lists = await Promise.all(environments.map(e => api.groups(props.project.id, e.slug).catch(() => [])))
+    const names = new Map<string, string>()
+    for (const group of lists.flat()) if (!names.has(group.name.toLowerCase())) names.set(group.name.toLowerCase(), group.name)
+    groupNames.value = [...names.values()].sort((a, b) => a.localeCompare(b))
+  } catch {
+    groupNames.value = []
+  }
+}
+
 async function load() {
   error.value = ''
   try {
-    const [built, settings] = await Promise.all([api.pages(props.project.id), api.appBuilder(props.project.id)])
+    const [built, settings] = await Promise.all([api.pages(props.project.id), api.appBuilder(props.project.id), loadGroups()])
     pages.value = menuPages(built.pages)
     apply(settings.navigation)
     selected.value ??= nav.value.menu[0]?.name ?? null
@@ -83,7 +98,7 @@ function discard() {
 const pageOf = (name: string) => pages.value.find(p => p.name === name)
 const titleOf = (name: string) => pageOf(name)?.title || name
 const hidden = (name: string) => nav.value.hidden.includes(name)
-const limited = (name: string) => (nav.value.access[name]?.length ?? 0) > 0
+const limited = (name: string) => name in nav.value.access
 
 // Where a page is: its list (top level or its parent's sub-pages), its place in it, and its parent.
 function locate(name: string): { list: MenuNode[]; index: number; parent: MenuNode | null } | null {
@@ -162,8 +177,21 @@ const parentItems = computed<SelectItem<string>[]>(() => [
 ])
 const accessItems = [
   { label: 'Everyone who can use the Application', value: 'everyone' },
-  { label: 'Only some groups', value: 'groups', description: 'Groups come with the security screens.', disabled: true }
+  { label: 'Only some groups', value: 'groups', description: "Their members, and Builders. Others don't see it in the menu, and can't open it." }
 ]
+function setAccess(name: string, value: string) {
+  const { [name]: _, ...rest } = nav.value.access
+  nav.value.access = value === 'groups' ? { ...rest, [name]: nav.value.access[name] ?? [] } : rest
+}
+// The selected page's groups: every environment's, and any it names that no environment has (yet).
+const groupItems = computed<SelectItem<string>[]>(() => {
+  const named = selected.value ? nav.value.access[selected.value] ?? [] : []
+  const all = [...groupNames.value, ...named.filter(n => !groupNames.value.some(g => g.toLowerCase() === n.toLowerCase()))]
+  return all.map(n => ({ label: n, value: n, description: groupNames.value.includes(n) ? undefined : 'No environment has this group.' }))
+})
+function setGroups(name: string, groups: string[]) {
+  nav.value.access = { ...nav.value.access, [name]: groups }
+}
 const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n => pageOf(n)).length)
 </script>
 
@@ -234,7 +262,13 @@ const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n
           <TSwitch :model-value="!hidden(selected)" :disabled="!canEdit" label="Show in the menu" class="mb-0"
             description="A hidden page still opens by its address, or from another page." @update:model-value="toggleHidden(selected!)" />
           <TFormField label="Who can open it">
-            <TRadioGroup model-value="everyone" :items="accessItems" :disabled="!canEdit" />
+            <TRadioGroup :model-value="limited(selected) ? 'groups' : 'everyone'" :items="accessItems" :disabled="!canEdit"
+              @update:model-value="v => setAccess(selected!, v as string)" />
+          </TFormField>
+          <TFormField v-if="limited(selected)" label="Groups" required
+            :description="groupNames.length ? 'Matched by name in each environment: make them on the Members page.' : 'No environment has groups yet: make them on the Members page.'">
+            <TSelectMenu :model-value="nav.access[selected] ?? []" :items="groupItems" multiple :disabled="!canEdit" placeholder="Choose groups…"
+              search-placeholder="Search groups…" aria-label="Groups that can open the page" @update:model-value="v => setGroups(selected!, (v as string[]) ?? [])" />
           </TFormField>
           <TSeparator />
           <div class="small text-secondary">The page's title, icon and contents are set in the Page Builder.</div>

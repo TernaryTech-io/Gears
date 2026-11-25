@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Ternary.Gears.Records;
 
 namespace Ternary.Gears.Views;
 
@@ -107,7 +108,11 @@ public sealed class AppNavigation
     /// <summary>Pages left out of the menu; they still open by their address.</summary>
     public List<string> Hidden { get; set; } = [];
 
-    /// <summary>Pages only some groups can open, by page name. A page not listed is open to everyone.</summary>
+    /// <summary>
+    /// Pages only some User Groups can open, by page name, each with the groups' names. A page not
+    /// listed is open to everyone who can use the Application. Groups are matched by name in each
+    /// environment (case aside), so the file promotes as it is.
+    /// </summary>
     public Dictionary<string, List<string>> Access { get; set; } = [];
 }
 
@@ -262,8 +267,28 @@ public static class AppBuilderRules
         Walk(navigation.Menu, 1, null);
         issues.AddRange(navigation.Hidden.Where(n => !known.Contains(n)).Select(n => $"There's no page named {n} to hide."));
         issues.AddRange(navigation.Access.Keys.Where(n => !known.Contains(n)).Select(n => $"There's no page named {n} to limit."));
+        foreach (var (page, groups) in navigation.Access)
+        {
+            if (groups is not { Count: > 0 })
+                issues.Add($"{page} is limited to groups, but names none. Open it to everyone, or name its groups.");
+            else
+                issues.AddRange(groups.Where(g => !Projects.GroupService.IsName(g)).Select(g => $"{page}'s group \"{g}\" isn't a group's name."));
+        }
         return issues;
     }
+
+    /// <summary>
+    /// Whether someone may open a page (File-Storage-Plan S6a step 3): Builders and up always may;
+    /// anyone else when the page isn't limited, or they're in one of its groups (by name, case aside).
+    /// </summary>
+    /// <param name="navigation">The menu at the environment's commit.</param>
+    /// <param name="page">The page's name.</param>
+    /// <param name="role">Their role on the project.</param>
+    /// <param name="groups">Their User Groups in the environment.</param>
+    public static bool CanOpen(AppNavigation navigation, string page, ProjectRole role, IReadOnlyCollection<string> groups)
+        => role >= ProjectRole.Builder
+            || navigation.Access.FirstOrDefault(a => string.Equals(a.Key, page, StringComparison.OrdinalIgnoreCase)).Value is not { Count: > 0 } allowed
+            || allowed.Any(g => groups.Contains(g, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>Points the menu at a renamed page.</summary>
     public static void RenamePage(AppNavigation navigation, string from, string to)

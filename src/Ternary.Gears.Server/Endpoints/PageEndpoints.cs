@@ -66,7 +66,11 @@ internal static class PageEndpoints
             }
             else
             {
-                project = Access(projects, context, id, ProjectRole.Viewer).Project;
+                var access = Access(projects, context, id, ProjectRole.Viewer);
+                project = access.Project;
+                // A page limited to groups reads its data only for them (and Builders).
+                if (!string.IsNullOrEmpty(request.Page) && string.IsNullOrEmpty(request.Module) && !(await OpensAsync(access, environment, context, token))(request.Page))
+                    throw new GearsException(GearsError.NotFound, $"There's no page named {request.Page} in {environment}.");
                 // A module's data item, by the module's name; otherwise the page's.
                 if (!string.IsNullOrEmpty(request.Module) && !string.IsNullOrEmpty(request.Item))
                     item = await modules.DataItemAsync(project, environment, request.Module, request.Item, request.Component, token);
@@ -117,18 +121,24 @@ internal static class PageEndpoints
         pages.MapGet("", async (string id, string? environment, ProjectService projects, PageService service, EnvironmentService environments,
             HttpContext context, CancellationToken token) =>
         {
-            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            var project = access.Project;
             var kind = environment is null ? EnvironmentSlug.Development : HostingEndpoints.Kind(environment);
-            if (kind == EnvironmentSlug.Development)
-                return Results.Ok(PageSetDto.From(await service.ListAsync(project, token)));
-            return environments.Info(project, kind).AppliedCommit is { } commit
-                ? Results.Ok(PageSetDto.From(await service.AtCommitAsync(project, commit, token)))
-                : Results.Ok(new PageSetDto(null, [], []));
+            if (kind != EnvironmentSlug.Development && environments.Info(project, kind).AppliedCommit is null)
+                return Results.Ok(new PageSetDto(null, [], []));
+            var set = kind == EnvironmentSlug.Development ? await service.ListAsync(project, token)
+                : await service.AtCommitAsync(project, environments.Info(project, kind).AppliedCommit!, token);
+            // Pages limited to groups are left out for anyone else below Builder.
+            var opens = await OpensAsync(access, kind, context, token);
+            return Results.Ok(new PageSetDto(set.Commit, [.. set.Pages.Where(p => opens(p.Name))], set.Issues));
         });
 
         pages.MapGet("/{name}", async (string id, string name, ProjectService projects, PageService service, HttpContext context, CancellationToken token) =>
         {
-            var (commit, page) = await service.GetAsync(Access(projects, context, id, ProjectRole.Viewer).Project, name, token);
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            var (commit, page) = await service.GetAsync(access.Project, name, token);
+            if (!(await OpensAsync(access, EnvironmentSlug.Development, context, token))(page.Name))
+                throw new GearsException(GearsError.NotFound, $"There's no page named {name}.");
             return Results.Ok(new PageDto(commit, page));
         });
 
@@ -210,6 +220,21 @@ internal static class PageEndpoints
         context.Response.Headers.CacheControl = "private, no-cache";
         if (contentType == "image/svg+xml")
             context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+    }
+
+    /// <summary>
+    /// Which pages the caller may open in an environment, by name (File-Storage-Plan S6a step 3):
+    /// Builders and up every page; anyone else those not limited to groups they aren't in there.
+    /// </summary>
+    private static async Task<Func<string, bool>> OpensAsync(ProjectAccess access, EnvironmentSlug environment, HttpContext context, CancellationToken token)
+    {
+        if (access.Role >= ProjectRole.Builder)
+            return _ => true;
+        var navigation = await context.RequestServices.GetRequiredService<Views.AppBuilderService>().NavigationAsync(access.Project, environment, token);
+        if (navigation.Access.Count == 0)
+            return _ => true;
+        var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
+        return page => Views.AppBuilderRules.CanOpen(navigation, page, access.Role, groups);
     }
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)

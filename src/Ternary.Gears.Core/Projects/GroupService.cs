@@ -108,6 +108,10 @@ public sealed partial class GroupService(IDataSourceProvider<IGearsRecord, Key> 
         return [.. groups.Where(g => mine.Contains(g.Id)).Select(g => g.Name).Order(StringComparer.OrdinalIgnoreCase)];
     }
 
+    /// <summary>Whether text is a group's name (as <see cref="Add"/> takes it, trimmed): for the pages and models given to groups.</summary>
+    public static bool IsName(string? name)
+        => name is { Length: > 0 and <= GearsGroup.NameLength } && name.Trim() == name && NameRule().IsMatch(name);
+
     private List<GearsGroup> Groups(Key projectId, EnvironmentSlug slug)
         => [.. db.Find<GearsGroup>(q => q.ToList()).Where(g => g.ProjectId == projectId && g.Environment == slug.Value)];
 

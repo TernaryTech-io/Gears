@@ -46,6 +46,8 @@ const current = computed(() => {
   const named = props.page ? allPages.value.find(p => p.name === props.page) : undefined
   return named ?? allPages.value.find(p => p.name === ordered.value[0]) ?? null
 })
+// A page named in the address that isn't here: deleted, or limited to groups the user isn't in.
+const missing = computed(() => !!props.page && !!runtime.value?.commit && !allPages.value.some(p => p.name === props.page))
 // The footer under the page: while the theme has one and one is built, unless the page turns it off.
 const footer = computed(() => theme.value.footer && runtime.value?.footer && current.value?.props?.footer !== false ? runtime.value.footer : null)
 const titleOf = (name: string) => entries.value.find(p => p.name === name)?.title ?? null
@@ -150,6 +152,9 @@ function switchEnvironment(slug: EnvironmentSlug) {
         <template v-if="runtime && catalog">
           <TEmpty v-if="!runtime.commit" icon="package" :title="`Nothing is deployed to ${environmentName} yet.`"
             :description="isDevelopment ? 'Save the model first.' : 'A Builder promotes to it from the Environment section.'" />
+
+          <TEmpty v-else-if="missing" icon="lock" :title="`There's no page ${page} for you here.`"
+            description="It may have been deleted, or be open only to some groups." />
 
           <TEmpty v-else-if="!current" icon="layout-dashboard" title="This app has no pages yet.">
             <TButton v-if="isBuilder" :to="`/projects/${id}/pages`" color="neutral" icon="layout-dashboard" label="Open the Page Builder" />

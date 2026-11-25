@@ -41,6 +41,14 @@ public sealed class AppBuilderService(ProjectWorkspace workspace, BuildQueue que
             logo is null ? null : Path.GetFileName(logo));
     }
 
+    /// <summary>The menu an environment's Application has: Development's head, or another's applied commit (none before its first).</summary>
+    public async Task<AppNavigation> NavigationAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token = default)
+    {
+        if (environment.IsDevelopment)
+            return (await GetAsync(project, token)).Navigation;
+        return environments.Info(project, environment).AppliedCommit is { } commit ? (await GetAtAsync(project, commit, token)).Navigation : new();
+    }
+
     /// <summary>Turns the Application on or off.</summary>
     public Task<AppBuilderState> SetApplicationAsync(GearsProject project, GearsUser user, bool hasApplication, CancellationToken token = default)
         => ChangeAsync(project, user, root =>

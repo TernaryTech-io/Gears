@@ -670,6 +670,37 @@ decided on 2026-11-01 but aren't built). The proxy sends the app `X-Gears-User` 
 3. **Pages limited to groups:** the Navigation Builder's access gets "these groups". The server
    doesn't serve such a page to anyone else, and leaves it out of their menu. Builders always see
    every page.
+
+   *Built and committed 2026-11-24* (Gears):
+   - **The rule:** `AppBuilderRules.CanOpen(navigation, page, role, groups)`. Builders and up
+     always may. Anyone else may when the page isn't in the menu's `access`, or they're in one of
+     its groups. Groups match by name, case aside, in each environment by its own groups, so
+     `.gears/navigation.json` promotes as it is. The page's name matches case aside too.
+   - **Checked on save:** a limited page names at least one group, and each is a group's name
+     (`GroupService.IsName`).
+   - **Enforced:**
+     - the runtime leaves such pages out, so they're neither in the menu nor open;
+     - `page-data` refuses their data items as if there were no such page (404);
+     - the Page Builder's page list (`/pages`, any environment) leaves them out, and
+       `/pages/{name}` refuses them, for anyone below Builder;
+     - the environment's navigation is read by `AppBuilderService.NavigationAsync`, at Development's
+       head or the environment's applied commit.
+   - **The Studio:**
+     - the Navigation Builder's "Who can open it" offers **Only some groups**, with a multi-select
+       of every environment's groups by name. A name no environment has stays listed, marked;
+     - the app says "There's no page X for you here" when its address names a page that isn't
+       served, instead of quietly opening the first page.
+   - **Not limited yet:** modules' data items, which are read by the module's name. A module on a
+     limited page reads its data for anyone who can use the app (decided 2026-11-24: limit them,
+     see 3b).
+   - **Tests:**
+     - `PageAccessTests` (Integration): Finance in two environments, with the editor only in
+       Development's. The runtime, the page lists, the page by name and its data are served to the
+       editor and a Builder, not to a Viewer (by any case). After a promotion, Production's own
+       Finance decides. Removing the limit opens the page.
+     - `AppBuilderRulesTests` (Core): the rule and the save checks.
+
+     Core: 355 passed.
 4. **Model access per group** (Gears-Plan's security screens): the Model Builder gives a group
    Create, Read, Update and Delete on a model. The proxy enforces them on the app's API, beside
    the roles.

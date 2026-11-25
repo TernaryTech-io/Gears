@@ -5,6 +5,24 @@ namespace Ternary.Gears.Core.Tests;
 public class AppBuilderRulesTests
 {
     [Fact]
+    public void A_page_limited_to_groups_opens_for_their_members_and_Builders()
+    {
+        var navigation = new AppNavigation { Access = { ["Ledger"] = ["Finance", "Audit"] } };
+        Assert.True(AppBuilderRules.CanOpen(navigation, "Home", Records.ProjectRole.Viewer, []));
+        Assert.False(AppBuilderRules.CanOpen(navigation, "Ledger", Records.ProjectRole.Editor, ["Sales"]));
+        // By name, case aside, the page's too.
+        Assert.True(AppBuilderRules.CanOpen(navigation, "ledger", Records.ProjectRole.Viewer, ["audit"]));
+        Assert.False(AppBuilderRules.CanOpen(navigation, "LEDGER", Records.ProjectRole.Viewer, []));
+        Assert.True(AppBuilderRules.CanOpen(navigation, "Ledger", Records.ProjectRole.Builder, []));
+        Assert.True(AppBuilderRules.CanOpen(navigation, "Ledger", Records.ProjectRole.Owner, []));
+
+        // A limit names groups, by their names.
+        Assert.Empty(AppBuilderRules.Validate(navigation, ["Home", "Ledger"]));
+        Assert.Contains(AppBuilderRules.Validate(new AppNavigation { Access = { ["Ledger"] = [] } }, ["Ledger"]), i => i.Contains("names none"));
+        Assert.Contains(AppBuilderRules.Validate(new AppNavigation { Access = { ["Ledger"] = [" Finance"] } }, ["Ledger"]), i => i.Contains("isn't a group's name"));
+    }
+
+    [Fact]
     public void Theme_takes_Tablers_choices_and_custom_colors()
     {
         Assert.Empty(AppBuilderRules.Validate(new AppTheme { Accent = "green", Font = "serif", Base = "stone", Radius = "1.5", Density = "compact", Nav = "top", Container = "boxed" }));
