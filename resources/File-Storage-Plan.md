@@ -946,6 +946,51 @@ Folders have no category, so folder actions follow the drive (roles), as today.
    - Gears' file routes and pages' Files queries use it through `EnvironmentCatalogs`;
    - the app's catalog (`GearsStorage`, per request) uses it with the caller's access, as decided
      in question 1 below.
+
+   **Split in two** (2026-11-25), as Build-Plan step 4 was: **4a**, the rule and Gears' own file
+   routes; **4b**, the app's catalog (its own copy of the grant record, read from its Project
+   Database, with the caller's role and groups from the proxy), and the Files source that pages'
+   queries read.
+
+   **4a.** *Built and committed 2026-11-25* (Gears; the full suite, Scale aside: 102 passed, 4 skipped):
+   - **The rule** (`Files/CategoryRules.cs`, an `IFileRules`):
+     - a file's category comes from its type (`FileCategories.CategoryOf`);
+     - a category with no grants works by the caller's role. With grants, the caller needs one,
+       to their role or one of their groups (case aside), and their role caps it: a Viewer only
+       sees, an Editor may do everything granted;
+     - each catalog action maps to a permission as in the table above. A classification needs
+       Change in the old category and Add in the new one. Below Builder, nobody purges;
+     - folders have no category: Viewers change none, Editors any;
+     - `Visible` is every file when every category is seen, else the types of the seen
+       categories, and Unclassified when it's seen;
+     - `CategoryRules.For` gives no rules (`FileRules.None`) for a Builder and up, or for no
+       caller (automation, service keys). It takes grant views, not the vault's record, so the
+       app can use it with its own copy in 4b.
+   - **`FileCaller`** (role and groups). `FileGrantService.RulesAsync` builds a caller's rules
+     from the environment's categories (`CategoriesFileAsync`, at its commit) and grants. Before
+     the environment has a database there are no grants, so roles decide.
+   - **Gears' file routes** (`FileEndpoints`) work out each caller (`At`: the role from project
+     access, the groups from `GroupService.GroupsOf` in that environment) and pass it on:
+     - `EnvironmentCatalogs`: `OpenAsync`, the new `RecordsAsync`, and every method the routes
+       call, so uploads, content, named files, deletes, restores, tags, links and a record's
+       files all go through the caller's rules. Without a caller (nodes, scans, the outbox)
+       nothing changes;
+     - the Files page's list, totals and tags (`ProjectFiles`) leave out what the caller can't
+       see (`VisibleAsync`);
+     - file types: reading a type finds the file through the caller's rules, and classifying is
+       checked first (`FileTypes.Check`), before the type's record is touched.
+   - **Tests:**
+     - `CategoryRulesTests` (Core): grants narrowing roles and roles capping grants;
+       classifying across categories; visibility (Core: 367 passed).
+     - `FileCategoryAccessTests` (Integration), with HR granted to Finance (see, add, change)
+       and every Viewer (see), and Legal with no grants:
+       - lists and totals per caller;
+       - an Editor outside Finance can't get HR's file, its type, or delete it, and can't
+         classify into HR, but tags Legal's;
+       - Finance reads, tags and classifies into HR, but can't delete;
+       - a Viewer reads HR's file and a Builder deletes it;
+       - with the grants cleared, roles decide again.
+     - `FileTypeTests`, `PageFileTests`, `StorageExitTests` and the file tests nearby pass.
 5. **Classify on file components:**
    - the File and Files inputs, the record's Files tab and the upload area get **Classify**:
      Fixed (a file type), Ask (a list of allowed types), or None;

@@ -64,14 +64,17 @@ public sealed record EnvironmentCatalog(FileCatalog Catalog, IReadOnlyDictionary
 /// a refused change as Forbidden or Conflict, a missing file as NotFound, the rest as Validation.
 /// </remarks>
 public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages storages, ProjectIntegrations integrations, LicenseService licenses,
-    ILoggerFactory loggers)
+    ILoggerFactory loggers, FileGrantService grants)
 {
     /// <summary>The largest file an App files upload takes in one request; larger ones go in parts.</summary>
     public const long MaxAppFilesBytes = ProjectFiles.MaxBytes;
 
-    /// <summary>The environment's catalog. Reads don't create its file store; writes do.</summary>
+    /// <summary>
+    /// The environment's catalog. Reads don't create its file store; writes do. With a
+    /// <paramref name="caller"/>, its rules are also theirs: the File Category grants (S6b step 4).
+    /// </summary>
     /// <exception cref="GearsException">The storage file can't be read.</exception>
-    public async Task<EnvironmentCatalog> OpenAsync(GearsProject project, EnvironmentSlug slug, bool write, CancellationToken token = default)
+    public async Task<EnvironmentCatalog> OpenAsync(GearsProject project, EnvironmentSlug slug, bool write, CancellationToken token = default, FileCaller? caller = null)
     {
         var (_, file) = await storages.FileAsync(project, slug, token);
         var definitions = file.Storages.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
@@ -113,8 +116,8 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
             // Tried again on the next open.
         }
         var readOnly = file.Storages.Where(s => s.ReadOnly).Select(s => s.Name).ToList();
-        var catalog = new FileCatalog(() => files.OpenStore(project, slug, write), opened,
-            readOnly.Count > 0 ? FileRules.ReadOnly(readOnly) : FileRules.None, loggers.CreateLogger<FileCatalog>());
+        var rules = FileRules.All(readOnly.Count > 0 ? FileRules.ReadOnly(readOnly) : FileRules.None, await grants.RulesAsync(project, slug, caller, token));
+        var catalog = new FileCatalog(() => files.OpenStore(project, slug, write), opened, rules, loggers.CreateLogger<FileCatalog>());
         return new EnvironmentCatalog(catalog, definitions, unavailable);
     }
 
@@ -125,6 +128,18 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
     /// <exception cref="GearsException">Its file store can't be read yet (no database).</exception>
     public FileCatalog Records(GearsProject project, EnvironmentSlug slug)
         => new(() => files.OpenStore(project, slug, write: false), [], FileRules.None, loggers.CreateLogger<FileCatalog>());
+
+    /// <summary>The environment's catalog records only, with <paramref name="caller"/>'s File Category rules (none for no caller).</summary>
+    public async Task<FileCatalog> RecordsAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, CancellationToken token = default)
+        => new(() => files.OpenStore(project, slug, write: false), [], await grants.RulesAsync(project, slug, caller, token), loggers.CreateLogger<FileCatalog>());
+
+    /// <summary>The File Category rules for <paramref name="caller"/> in the environment (none for no caller, or a Builder and up).</summary>
+    public Task<IFileRules> RulesAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, CancellationToken token = default)
+        => grants.RulesAsync(project, slug, caller, token);
+
+    /// <summary>What <paramref name="caller"/> may see, by file type (every file for none).</summary>
+    public async Task<FileVisibility> VisibleAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, CancellationToken token = default)
+        => (await grants.RulesAsync(project, slug, caller, token)).Visible("");
 
     /// <summary>Uploads a file in one request, streamed: to App files, or to a storage.</summary>
     /// <param name="project">The project.</param>
@@ -137,14 +152,14 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
     /// <param name="tags">Its tags.</param>
     /// <param name="token">A token to cancel it.</param>
     /// <exception cref="GearsException">The name, size or storage isn't acceptable, or the storage refused it.</exception>
-    public async Task<StoredFileInfo> UploadAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string? storage, string fileName, Stream content,
+    public async Task<StoredFileInfo> UploadAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string? storage, string fileName, Stream content,
         long? length, IEnumerable<string>? tags, CancellationToken token = default)
     {
         licenses.EnsureWritable();
         var name = CheckName(fileName);
         if (length == 0)
             throw new GearsException(GearsError.Validation, $"{name} is empty.");
-        var opened = await OpenAsync(project, slug, write: true, token);
+        var opened = await OpenAsync(project, slug, write: true, token, caller);
         var target = opened.Usable(storage);
         CheckSize(opened, target, name, length);
         var record = await Run(() => opened.Catalog.UploadAsync(new FileUpload
@@ -165,14 +180,14 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
 
     /// <summary>Starts an upload in parts: for large files, and to resume after a dropped connection.</summary>
     /// <exception cref="GearsException">The name, size or storage isn't acceptable.</exception>
-    public async Task<UploadView> StartUploadAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string? storage, string fileName, long length,
+    public async Task<UploadView> StartUploadAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string? storage, string fileName, long length,
         string? sha256, IEnumerable<string>? tags, CancellationToken token = default)
     {
         licenses.EnsureWritable();
         var name = CheckName(fileName);
         if (length <= 0)
             throw new GearsException(GearsError.Validation, $"{name} is empty.");
-        var opened = await OpenAsync(project, slug, write: true, token);
+        var opened = await OpenAsync(project, slug, write: true, token, caller);
         var target = opened.Usable(storage);
         CheckSize(opened, target, name, length);
         return View(await Run(() => opened.Catalog.StartUploadAsync(new UploadStart
@@ -182,36 +197,36 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
     }
 
     /// <summary>Sends a part of an upload, at <paramref name="offset"/> (where the last part ended).</summary>
-    public async Task<UploadView> SendPartAsync(GearsProject project, EnvironmentSlug slug, string session, long offset, Stream part, CancellationToken token = default)
+    public async Task<UploadView> SendPartAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, string session, long offset, Stream part, CancellationToken token = default)
     {
         licenses.EnsureWritable();
-        var opened = await OpenAsync(project, slug, write: true, token);
+        var opened = await OpenAsync(project, slug, write: true, token, caller);
         return View(await Run(() => opened.Catalog.SendPartAsync(SessionKey(session), offset, part, token)));
     }
 
     /// <summary>Where an upload is: what's arrived, to resume from.</summary>
     /// <exception cref="GearsException">There's no such upload (finished, cancelled or expired).</exception>
-    public async Task<UploadView> GetUploadAsync(GearsProject project, EnvironmentSlug slug, string session, CancellationToken token = default)
+    public async Task<UploadView> GetUploadAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, string session, CancellationToken token = default)
     {
-        var opened = await OpenAsync(project, slug, write: true, token);
+        var opened = await OpenAsync(project, slug, write: true, token, caller);
         var found = await Run(() => opened.Catalog.GetUploadAsync(SessionKey(session), token))
             ?? throw new GearsException(GearsError.NotFound, "There's no such upload: it was finished, cancelled or given up.");
         return View(found);
     }
 
     /// <summary>Finishes an upload once every byte has arrived: the file is checked (its hash, when given) and recorded.</summary>
-    public async Task<StoredFileInfo> FinishUploadAsync(GearsProject project, EnvironmentSlug slug, string session, CancellationToken token = default)
+    public async Task<StoredFileInfo> FinishUploadAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, string session, CancellationToken token = default)
     {
         licenses.EnsureWritable();
-        var opened = await OpenAsync(project, slug, write: true, token);
+        var opened = await OpenAsync(project, slug, write: true, token, caller);
         var record = await Run(() => opened.Catalog.FinishUploadAsync(SessionKey(session), token));
         return ProjectFiles.Describe(record, files.Users());
     }
 
     /// <summary>Cancels an upload: what arrived is removed.</summary>
-    public async Task CancelUploadAsync(GearsProject project, EnvironmentSlug slug, string session, CancellationToken token = default)
+    public async Task CancelUploadAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, string session, CancellationToken token = default)
     {
-        var opened = await OpenAsync(project, slug, write: true, token);
+        var opened = await OpenAsync(project, slug, write: true, token, caller);
         await Run(async () =>
         {
             await opened.Catalog.CancelUploadAsync(SessionKey(session), token);
@@ -221,9 +236,9 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
 
     /// <summary>A file's content, or a range of it, from wherever it is (deleted ones too).</summary>
     /// <exception cref="GearsException">There's no such file, or its storage can't be reached here.</exception>
-    public async Task<OpenedFile> OpenFileAsync(GearsProject project, EnvironmentSlug slug, string id, ByteRange? range = null, CancellationToken token = default)
+    public async Task<OpenedFile> OpenFileAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, string id, ByteRange? range = null, CancellationToken token = default)
     {
-        var opened = await OpenAsync(project, slug, write: false, token);
+        var opened = await OpenAsync(project, slug, write: false, token, caller);
         var key = FileKey(id);
         var record = await Run(() => opened.Catalog.GetFileAsync(key, token)) ?? throw NoFile();
         Reachable(opened, record);
@@ -235,34 +250,34 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
     }
 
     /// <summary>The newest file named <paramref name="name"/> in App files, for a page that shows it by name (not deleted, not a data source's).</summary>
-    public async Task<OpenedFile?> OpenNamedAsync(GearsProject project, EnvironmentSlug slug, string name, CancellationToken token = default)
+    public async Task<OpenedFile?> OpenNamedAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, string name, CancellationToken token = default)
     {
-        var found = files.List(project, slug).FirstOrDefault(f => f.DataSource is null && f.Storage is null && string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase));
-        return found is null ? null : await OpenFileAsync(project, slug, found.Id, token: token);
+        var found = files.List(project, slug, seen: await VisibleAsync(project, slug, caller, token)).FirstOrDefault(f => f.DataSource is null && f.Storage is null && string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase));
+        return found is null ? null : await OpenFileAsync(project, slug, caller, found.Id, token: token);
     }
 
     /// <summary>Deletes a file: it's hidden, and kept until it's purged.</summary>
-    public Task<StoredFileInfo> DeleteAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string id, CancellationToken token = default)
-        => ChangeAsync(project, slug, (catalog, key) => catalog.DeleteAsync(key, user.Id, token), token, id);
+    public Task<StoredFileInfo> DeleteAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string id, CancellationToken token = default)
+        => ChangeAsync(project, slug, caller, (catalog, key) => catalog.DeleteAsync(key, user.Id, token), token, id);
 
     /// <summary>Restores a deleted file.</summary>
-    public Task<StoredFileInfo> RestoreAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string id, CancellationToken token = default)
-        => ChangeAsync(project, slug, (catalog, key) => catalog.RestoreAsync(key, user.Id, token), token, id);
+    public Task<StoredFileInfo> RestoreAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string id, CancellationToken token = default)
+        => ChangeAsync(project, slug, caller, (catalog, key) => catalog.RestoreAsync(key, user.Id, token), token, id);
 
     /// <summary>Replaces a file's tags.</summary>
-    public Task<StoredFileInfo> SetTagsAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string id, IEnumerable<string> tags, CancellationToken token = default)
-        => ChangeAsync(project, slug, (catalog, key) => catalog.SetTagsAsync(key, tags, user.Id, token), token, id);
+    public Task<StoredFileInfo> SetTagsAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string id, IEnumerable<string> tags, CancellationToken token = default)
+        => ChangeAsync(project, slug, caller, (catalog, key) => catalog.SetTagsAsync(key, tags, user.Id, token), token, id);
 
     /// <summary>
     /// A record's files (File-Storage-Plan S5 step 4): those its File properties name and those
     /// linked to it without one, each with what it's linked as. Deleted files aren't listed.
     /// </summary>
-    public async Task<IReadOnlyList<LinkedFile>> RecordFilesAsync(GearsProject project, EnvironmentSlug slug, string model, string record,
+    public async Task<IReadOnlyList<LinkedFile>> RecordFilesAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, string model, string record,
         CancellationToken token = default)
     {
         if (string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(record))
             throw new GearsException(GearsError.Validation, "Name the record: its model and its id.");
-        var catalog = Records(project, slug);
+        var catalog = await RecordsAsync(project, slug, caller, token);
         var links = await Run(() => catalog.LinksOfRecordAsync(model.Trim(), record.Trim(), token));
         var users = files.Users();
         List<LinkedFile> linked = [];
@@ -274,11 +289,11 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
     }
 
     /// <summary>Links a file to a record, without a File property (or as one, by its name).</summary>
-    public async Task<LinkedFile> LinkAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string id, string model, string record, string? property,
+    public async Task<LinkedFile> LinkAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string id, string model, string record, string? property,
         CancellationToken token = default)
     {
         licenses.EnsureWritable();
-        var catalog = Records(project, slug);
+        var catalog = await RecordsAsync(project, slug, caller, token);
         var key = FileKey(id);
         var file = await Run(() => catalog.GetFileAsync(key, token)) ?? throw NoFile();
         var link = await Run(() => catalog.LinkAsync(key, model?.Trim() ?? "", record?.Trim() ?? "", string.IsNullOrWhiteSpace(property) ? null : property.Trim(),
@@ -289,11 +304,11 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
     }
 
     /// <summary>Takes a file's link to a record off; false when there was none.</summary>
-    public async Task<bool> UnlinkAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string id, string model, string record, string? property,
+    public async Task<bool> UnlinkAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string id, string model, string record, string? property,
         CancellationToken token = default)
     {
         licenses.EnsureWritable();
-        var catalog = Records(project, slug);
+        var catalog = await RecordsAsync(project, slug, caller, token);
         var key = FileKey(id);
         return await Run(() => catalog.UnlinkAsync(key, model?.Trim() ?? "", record?.Trim() ?? "", string.IsNullOrWhiteSpace(property) ? null : property.Trim(),
             user.Id, token));
@@ -301,10 +316,10 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
 
     /// <summary>Purges a deleted file: its content (in its storage too) and its record are removed for good.</summary>
     /// <exception cref="GearsException">The file isn't deleted first (<see cref="GearsError.Conflict"/>), or its storage refuses (read-only).</exception>
-    public async Task PurgeAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string id, CancellationToken token = default)
+    public async Task PurgeAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string id, CancellationToken token = default)
     {
         licenses.EnsureWritable();
-        var opened = await OpenAsync(project, slug, write: true, token);
+        var opened = await OpenAsync(project, slug, write: true, token, caller);
         var key = FileKey(id);
         var record = await Run(() => opened.Catalog.GetFileAsync(key, token)) ?? throw NoFile();
         if (!record.IsDeleted)
@@ -317,11 +332,11 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
         });
     }
 
-    private async Task<StoredFileInfo> ChangeAsync(GearsProject project, EnvironmentSlug slug, Func<FileCatalog, Key, Task<IStorageRecord>> change,
+    private async Task<StoredFileInfo> ChangeAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, Func<FileCatalog, Key, Task<IStorageRecord>> change,
         CancellationToken token, string id)
     {
         licenses.EnsureWritable();
-        var opened = await OpenAsync(project, slug, write: true, token);
+        var opened = await OpenAsync(project, slug, write: true, token, caller);
         var key = FileKey(id);
         _ = await Run(() => opened.Catalog.GetFileAsync(key, token)) ?? throw NoFile();
         var changed = await Run(() => change(opened.Catalog, key));

@@ -186,17 +186,42 @@ public sealed class FileGrantService(ProjectVault vault, ProjectWorkspace worksp
 
     /// <summary>The environment's categories at its commit: the reserved ones, then the project's (Development's at its head).</summary>
     public async Task<IReadOnlyList<string>> CategoriesAsync(GearsProject project, EnvironmentSlug slug, CancellationToken token = default)
+        => [.. FileCategories.Reserved.Select(r => r.Name), .. (await CategoriesFileAsync(project, slug, token)).Categories.Select(c => c.Name)];
+
+    /// <summary>The project's categories file as the environment has it: Development's at its head, another's at its applied commit.</summary>
+    public async Task<FileCategoriesFile> CategoriesFileAsync(GearsProject project, EnvironmentSlug slug, CancellationToken token = default)
     {
-        List<string> names = [.. FileCategories.Reserved.Select(r => r.Name)];
         if (!workspace.Exists(project))
-            return names;
+            return new();
         var commit = slug.IsDevelopment ? await workspace.HeadAsync(project, token) : environments.Info(project, slug).AppliedCommit;
         if (commit is null)
-            return names;
+            return new();
         var bytes = await workspace.ReadBytesAtAsync(project, commit, FileCategories.Path, token);
-        names.AddRange(FileCategories.Parse(bytes is null ? null : System.Text.Encoding.UTF8.GetString(bytes)).Categories.Select(c => c.Name));
-        return names;
+        return FileCategories.Parse(bytes is null ? null : System.Text.Encoding.UTF8.GetString(bytes));
     }
+
+    /// <summary>
+    /// The catalog rules for <paramref name="caller"/> in the environment (S6b step 4): its
+    /// categories and grants. None for no caller (automation, service keys) or a Builder and up.
+    /// Before the environment has a database there are no grants, so roles alone decide.
+    /// </summary>
+    public async Task<Ternary.Data.IFileRules> RulesAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller, CancellationToken token = default)
+    {
+        if (caller is null || caller.Role >= ProjectRole.Builder)
+            return Ternary.Data.FileRules.None;
+        List<FileGrant> stored;
+        try
+        {
+            stored = Read(project, slug);
+        }
+        catch (GearsException e) when (e.Error == GearsError.Validation)
+        {
+            stored = [];
+        }
+        return CategoryRules.For(caller, await CategoriesFileAsync(project, slug, token), stored.Select(g => (g.Category, View(g, Empty))));
+    }
+
+    private static readonly IReadOnlyDictionary<string, string> Empty = new Dictionary<string, string>();
 
     private List<FileGrant> Read(GearsProject project, EnvironmentSlug slug)
         => vault.Use(project, slug, source => source.Query<FileGrant>(q => q.ToList()).ToList());

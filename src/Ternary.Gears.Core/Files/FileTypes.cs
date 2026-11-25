@@ -29,9 +29,9 @@ public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, Licen
 
     /// <summary>A file's type and fields.</summary>
     /// <exception cref="GearsException">There's no such file.</exception>
-    public async Task<FileClassification> GetAsync(GearsProject project, EnvironmentSlug slug, string fileId, CancellationToken token = default)
+    public async Task<FileClassification> GetAsync(GearsProject project, EnvironmentSlug slug, string fileId, CancellationToken token = default, FileCaller? caller = null)
     {
-        var (key, file) = await FileAsync(project, slug, fileId, token);
+        var (key, file) = await FileAsync(project, slug, fileId, caller, token);
         if (string.IsNullOrEmpty(file.FileType))
             return new FileClassification(fileId, DbFileTypeAttribute.Unclassified, null);
         await using var scope = await host.CreateAsync(project, slug, dryRun: false, log, token);
@@ -48,12 +48,15 @@ public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, Licen
     /// </summary>
     /// <exception cref="GearsException">There's no such file or file type, or a value doesn't fit its field.</exception>
     public async Task<FileClassification> SetAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, string fileId, string? type, JsonObject? values,
-        CancellationToken token = default)
+        CancellationToken token = default, FileCaller? caller = null)
     {
         licenses.EnsureWritable();
-        var (key, file) = await FileAsync(project, slug, fileId, token);
+        var (key, file) = await FileAsync(project, slug, fileId, caller, token);
+        var catalog = await catalogs.RecordsAsync(project, slug, caller, token);
+        // The caller's File Category grants, before the type's record is touched (S6b step 4).
+        Check(await catalogs.RulesAsync(project, slug, caller, token), file, type, user);
         await using var scope = await host.CreateAsync(project, slug, dryRun: false, log, token);
-        return await ApplyAsync(scope.Models, catalogs.Records(project, slug), key, file, type, values, user.Id.ToString(), token);
+        return await ApplyAsync(scope.Models, catalog, key, file, type, values, user.Id.ToString(), token);
     }
 
     /// <summary>
@@ -114,7 +117,21 @@ public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, Licen
         return values;
     }
 
-    private async Task<(Key Key, FileRecord File)> FileAsync(GearsProject project, EnvironmentSlug slug, string fileId, CancellationToken token)
+    /// <summary>Refuses a classification the caller's grants don't allow, as the catalog would (a <see cref="FileAction.ChangeDetails"/> to the new type).</summary>
+    private static void Check(IFileRules rules, FileRecord file, string? type, GearsUser user)
+    {
+        var wanted = string.IsNullOrWhiteSpace(type) || string.Equals(type.Trim(), DbFileTypeAttribute.Unclassified, StringComparison.OrdinalIgnoreCase) ? null : type.Trim();
+        try
+        {
+            rules.Check(new FileChange(FileAction.ChangeDetails, file.Storage?.Trim() ?? "", file, null, user.Id.ToString(), wanted));
+        }
+        catch (FileRuleException e)
+        {
+            throw new GearsException(e.Refusal == FileRuleRefusal.Conflict ? GearsError.Conflict : GearsError.Forbidden, e.Message);
+        }
+    }
+
+    private async Task<(Key Key, FileRecord File)> FileAsync(GearsProject project, EnvironmentSlug slug, string fileId, FileCaller? caller, CancellationToken token)
     {
         Key key;
         try
@@ -125,7 +142,7 @@ public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, Licen
         {
             throw new GearsException(GearsError.NotFound, "There's no such file.");
         }
-        var file = await catalogs.Records(project, slug).GetFileAsync(key, token)
+        var file = await (await catalogs.RecordsAsync(project, slug, caller, token)).GetFileAsync(key, token)
             ?? throw new GearsException(GearsError.NotFound, "There's no such file.");
         return (key, file);
     }

@@ -41,36 +41,57 @@ internal static partial class FileEndpoints
     {
         var files = api.MapGroup("/projects/{id}/environments/{kind}/files");
 
-        files.MapGet("", (string id, string kind, bool? deleted, ProjectService projects, ProjectFiles stored, HttpContext context) =>
-            Results.Ok(stored.List(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), deleted ?? false)));
+        // Each route works for its caller: their role, and their groups in the environment, for the File Category grants (S6b step 4).
+        files.MapGet("", async (string id, string kind, bool? deleted, ProjectService projects, ProjectFiles stored, EnvironmentCatalogs catalogs, HttpContext context,
+            CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            return Results.Ok(stored.List(project, slug, deleted ?? false, await catalogs.VisibleAsync(project, slug, caller, token)));
+        });
 
-        files.MapGet("/totals", (string id, string kind, ProjectService projects, ProjectFiles stored, HttpContext context) =>
-            Results.Ok(stored.Totals(Project(projects, context, id, ProjectRole.Viewer), Kind(kind))));
+        files.MapGet("/totals", async (string id, string kind, ProjectService projects, ProjectFiles stored, EnvironmentCatalogs catalogs, HttpContext context,
+            CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            return Results.Ok(stored.Totals(project, slug, await catalogs.VisibleAsync(project, slug, caller, token)));
+        });
 
         // A record's files, and links without a File property (File-Storage-Plan S5 step 4): anyone on the project reads them; Editors and up link.
         files.MapGet("/linked", async (string id, string kind, string model, string record, ProjectService projects, EnvironmentCatalogs catalogs,
             HttpContext context, CancellationToken token) =>
-            Results.Ok(await catalogs.RecordFilesAsync(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), model, record, token)));
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            return Results.Ok(await catalogs.RecordFilesAsync(project, slug, caller, model, record, token));
+        });
 
         files.MapPost("/{file}/links", async (string id, string kind, string file, FileLinkRequest request, ProjectService projects, EnvironmentCatalogs catalogs,
             HttpContext context, CancellationToken token) =>
-            Results.Ok(await catalogs.LinkAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, request.Model,
-                request.Record, request.Property, token)));
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return Results.Ok(await catalogs.LinkAsync(project, context.CurrentUser(), slug, caller, file, request.Model, request.Record, request.Property, token));
+        });
 
         files.MapDelete("/{file}/links", async (string id, string kind, string file, string model, string record, string? property, ProjectService projects,
             EnvironmentCatalogs catalogs, HttpContext context, CancellationToken token) =>
-            await catalogs.UnlinkAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, model, record, property, token)
-                ? Results.NoContent() : Results.NotFound());
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return await catalogs.UnlinkAsync(project, context.CurrentUser(), slug, caller, file, model, record, property, token) ? Results.NoContent() : Results.NotFound();
+        });
 
-        files.MapGet("/tags", (string id, string kind, ProjectService projects, ProjectFiles stored, HttpContext context) =>
-            Results.Ok(stored.Tags(Project(projects, context, id, ProjectRole.Viewer), Kind(kind))));
+        files.MapGet("/tags", async (string id, string kind, ProjectService projects, ProjectFiles stored, EnvironmentCatalogs catalogs, HttpContext context,
+            CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            return Results.Ok(stored.Tags(project, slug, await catalogs.VisibleAsync(project, slug, caller, token)));
+        });
 
         // A file by its name, for a page that shows it: the newest one by that name. Images and PDFs
         // are shown in place (an SVG sandboxed); anything else is downloaded.
         files.MapGet("/named/{name}", async (string id, string kind, string name, ProjectService projects, EnvironmentCatalogs catalogs, HttpContext context,
             CancellationToken token) =>
         {
-            var opened = await catalogs.OpenNamedAsync(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), name, token)
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            var opened = await catalogs.OpenNamedAsync(project, slug, caller, name, token)
                 ?? throw new GearsException(GearsError.NotFound, $"There's no file named {name} in {kind}'s File Storage.");
             var type = TypeOf(opened.Info);
             var shown = type.StartsWith("image/", StringComparison.Ordinal) || type == "application/pdf";
@@ -81,9 +102,9 @@ internal static partial class FileEndpoints
         files.MapGet("/{file}/content", async (string id, string kind, string file, ProjectService projects, EnvironmentCatalogs catalogs, HttpContext context,
             CancellationToken token) =>
         {
-            var project = Project(projects, context, id, ProjectRole.Viewer);
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
             var range = RangeOf(context.Request.Headers.Range.ToString());
-            var opened = await catalogs.OpenFileAsync(project, Kind(kind), file, range, token);
+            var opened = await catalogs.OpenFileAsync(project, slug, caller, file, range, token);
             context.Response.Headers.AcceptRanges = "bytes";
             if (opened.Range is not { } served)
                 return Results.Stream(opened.Content, TypeOf(opened.Info), opened.Info.FileName);
@@ -100,11 +121,10 @@ internal static partial class FileEndpoints
         files.MapPost("", async (string id, string kind, string? fileName, string? tags, string? storage, ProjectService projects, EnvironmentCatalogs catalogs,
             Ternary.Gears.Automation.FileEventOutbox outbox, HttpContext context, CancellationToken token) =>
         {
-            var project = Project(projects, context, id, ProjectRole.Editor);
-            var slug = Kind(kind);
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
             if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
                 limit.MaxRequestBodySize = await catalogs.RequestLimitAsync(project, slug, storage, token);
-            var uploaded = await catalogs.UploadAsync(project, context.CurrentUser(), slug, storage, fileName ?? "", context.Request.Body,
+            var uploaded = await catalogs.UploadAsync(project, context.CurrentUser(), slug, caller, storage, fileName ?? "", context.Request.Body,
                 context.Request.ContentLength, Tags(tags), token);
             outbox.Nudge();
             return Results.Ok(uploaded);
@@ -112,28 +132,34 @@ internal static partial class FileEndpoints
 
         files.MapPost("/uploads", async (string id, string kind, UploadStartRequest request, ProjectService projects, EnvironmentCatalogs catalogs,
             HttpContext context, CancellationToken token) =>
-            Results.Ok(await catalogs.StartUploadAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), request.Storage,
-                request.FileName, request.Length, request.Sha256, request.Tags, token)));
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return Results.Ok(await catalogs.StartUploadAsync(project, context.CurrentUser(), slug, caller, request.Storage, request.FileName, request.Length, request.Sha256,
+                request.Tags, token));
+        });
 
         files.MapPut("/uploads/{session}", async (string id, string kind, string session, long offset, ProjectService projects, EnvironmentCatalogs catalogs,
             HttpContext context, CancellationToken token) =>
         {
-            var project = Project(projects, context, id, ProjectRole.Editor);
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
             // A part is as large as the sender makes it; the session checks it fits.
             if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
                 limit.MaxRequestBodySize = MaxPartBytes;
-            return Results.Ok(await catalogs.SendPartAsync(project, Kind(kind), session, offset, context.Request.Body, token));
+            return Results.Ok(await catalogs.SendPartAsync(project, slug, caller, session, offset, context.Request.Body, token));
         });
 
         files.MapGet("/uploads/{session}", async (string id, string kind, string session, ProjectService projects, EnvironmentCatalogs catalogs,
             HttpContext context, CancellationToken token) =>
-            Results.Ok(await catalogs.GetUploadAsync(Project(projects, context, id, ProjectRole.Editor), Kind(kind), session, token)));
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return Results.Ok(await catalogs.GetUploadAsync(project, slug, caller, session, token));
+        });
 
         files.MapPost("/uploads/{session}/finish", async (string id, string kind, string session, ProjectService projects, EnvironmentCatalogs catalogs,
             Ternary.Gears.Automation.FileEventOutbox outbox, HttpContext context, CancellationToken token) =>
         {
-            var project = Project(projects, context, id, ProjectRole.Editor);
-            var uploaded = await catalogs.FinishUploadAsync(project, Kind(kind), session, token);
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            var uploaded = await catalogs.FinishUploadAsync(project, slug, caller, session, token);
             outbox.Nudge();
             return Results.Ok(uploaded);
         });
@@ -141,36 +167,52 @@ internal static partial class FileEndpoints
         files.MapDelete("/uploads/{session}", async (string id, string kind, string session, ProjectService projects, EnvironmentCatalogs catalogs,
             HttpContext context, CancellationToken token) =>
         {
-            await catalogs.CancelUploadAsync(Project(projects, context, id, ProjectRole.Editor), Kind(kind), session, token);
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            await catalogs.CancelUploadAsync(project, slug, caller, session, token);
             return Results.NoContent();
         });
 
         files.MapDelete("/{file}", async (string id, string kind, string file, ProjectService projects, EnvironmentCatalogs catalogs, HttpContext context,
             CancellationToken token) =>
-            Results.Ok(await catalogs.DeleteAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, token)));
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return Results.Ok(await catalogs.DeleteAsync(project, context.CurrentUser(), slug, caller, file, token));
+        });
 
         files.MapPost("/{file}/restore", async (string id, string kind, string file, ProjectService projects, EnvironmentCatalogs catalogs, HttpContext context,
             CancellationToken token) =>
-            Results.Ok(await catalogs.RestoreAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, token)));
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return Results.Ok(await catalogs.RestoreAsync(project, context.CurrentUser(), slug, caller, file, token));
+        });
 
         // Its file type and fields (File-Storage-Plan S5): anyone on the project reads them; Editors and up classify (decision 10).
         files.MapGet("/{file}/type", async (string id, string kind, string file, ProjectService projects, FileTypes types, HttpContext context,
             CancellationToken token) =>
-            Results.Ok(await types.GetAsync(Project(projects, context, id, ProjectRole.Viewer), Kind(kind), file, token)));
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            return Results.Ok(await types.GetAsync(project, slug, file, token, caller));
+        });
 
         files.MapPut("/{file}/type", async (string id, string kind, string file, FileTypeRequest request, ProjectService projects, FileTypes types,
             HttpContext context, CancellationToken token) =>
-            Results.Ok(await types.SetAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, request.Type,
-                request.Values, token)));
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return Results.Ok(await types.SetAsync(project, context.CurrentUser(), slug, file, request.Type, request.Values, token, caller));
+        });
 
         files.MapPut("/{file}/tags", async (string id, string kind, string file, FileTagsRequest request, ProjectService projects, EnvironmentCatalogs catalogs,
             HttpContext context, CancellationToken token) =>
-            Results.Ok(await catalogs.SetTagsAsync(Project(projects, context, id, ProjectRole.Editor), context.CurrentUser(), Kind(kind), file, request.Tags ?? [], token)));
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return Results.Ok(await catalogs.SetTagsAsync(project, context.CurrentUser(), slug, caller, file, request.Tags ?? [], token));
+        });
 
         files.MapPost("/{file}/purge", async (string id, string kind, string file, ProjectService projects, EnvironmentCatalogs catalogs, HttpContext context,
             CancellationToken token) =>
         {
-            await catalogs.PurgeAsync(Project(projects, context, id, ProjectRole.Builder), context.CurrentUser(), Kind(kind), file, token);
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Builder);
+            await catalogs.PurgeAsync(project, context.CurrentUser(), slug, caller, file, token);
             return Results.NoContent();
         });
 
@@ -201,8 +243,16 @@ internal static partial class FileEndpoints
     [GeneratedRegex(@"^bytes=(\d+)-(\d*)$")]
     private static partial Regex RangeHeader();
 
-    private static GearsProject Project(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
-        => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum).Project;
+    /// <summary>The project, the environment, and the caller as the File Category grants see them: their role, and their groups there.</summary>
+    internal static (GearsProject Project, EnvironmentSlug Slug, FileCaller Caller) At(ProjectService projects, HttpContext context, string id, string kind, ProjectRole minimum)
+    {
+        var user = context.CurrentUser();
+        var access = projects.Get(user, Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum);
+        var slug = Kind(kind);
+        var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, slug, user.Id);
+        return (access.Project, slug, new FileCaller(access.Role, groups));
+    }
+
 
     private static EnvironmentSlug Kind(string kind)
         => EnvironmentSlug.TryParse(kind, out var value)

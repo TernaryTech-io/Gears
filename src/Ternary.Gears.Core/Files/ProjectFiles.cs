@@ -114,10 +114,11 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
     /// <param name="project">The project.</param>
     /// <param name="slug">The environment.</param>
     /// <param name="deleted">Only deleted files (true), or only the others (false).</param>
+    /// <param name="seen">The files the caller may see (File-Storage-Plan S6b step 4); every file for none.</param>
     /// <exception cref="GearsException">The file store couldn't be read.</exception>
-    public IReadOnlyList<StoredFileInfo> List(GearsProject project, EnvironmentSlug slug, bool deleted = false)
+    public IReadOnlyList<StoredFileInfo> List(GearsProject project, EnvironmentSlug slug, bool deleted = false, FileVisibility? seen = null)
     {
-        var records = Read(project, slug, out var problem);
+        var records = Seen(Read(project, slug, out var problem), seen);
         if (problem is not null)
             throw new GearsException(GearsError.Validation, problem);
         var users = Users();
@@ -125,9 +126,9 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
     }
 
     /// <summary>How much the environment's file store holds. Unavailable (not an error) before its database exists.</summary>
-    public FileStorageTotals Totals(GearsProject project, EnvironmentSlug slug)
+    public FileStorageTotals Totals(GearsProject project, EnvironmentSlug slug, FileVisibility? seen = null)
     {
-        var records = Read(project, slug, out var problem);
+        var records = Seen(Read(project, slug, out var problem), seen);
         if (problem is not null)
             return new(false, problem, 0, 0, 0, 0, 0, 0, 0, 0, [], [], []);
         var users = Users();
@@ -189,6 +190,11 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
             return Describe(store.Upload(record), Users());
         });
     }
+
+    /// <summary>Only the files <paramref name="seen"/> lets the caller see, by their type.</summary>
+    private static List<FileRecord> Seen(List<FileRecord> records, FileVisibility? seen)
+        => seen is null || seen.IsAll && seen.Unclassified ? records
+            : [.. records.Where(r => seen.Sees(string.IsNullOrWhiteSpace(r.FileType) ? null : r.FileType.Trim()))];
 
     /// <summary>A file's type from Gears' metadata: an external data source's file is a <see cref="FileCategories.DataSourceFile"/>; others are Unclassified.</summary>
     private static string? TypeOf(IReadOnlyDictionary<string, string>? metadata)
@@ -272,8 +278,8 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
         => Write(project, slug, store => Describe(store.SetTags(Fetch(store, id).Id, tags), Users()));
 
     /// <summary>Every tag used in the environment, for suggestions.</summary>
-    public IReadOnlyList<string> Tags(GearsProject project, EnvironmentSlug slug)
-        => [.. Read(project, slug, out _).Where(r => !r.IsDeleted).SelectMany(r => r.Tags)
+    public IReadOnlyList<string> Tags(GearsProject project, EnvironmentSlug slug, FileVisibility? seen = null)
+        => [.. Seen(Read(project, slug, out _), seen).Where(r => !r.IsDeleted).SelectMany(r => r.Tags)
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>
