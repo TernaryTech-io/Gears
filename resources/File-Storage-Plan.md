@@ -763,9 +763,129 @@ decided on 2026-11-01 but aren't built). The proxy sends the app `X-Gears-User` 
 5. **The exit test:** groups made in two environments with different members; a page and a model
    limited to a group, refused for everyone else and allowed for its members, through the proxy.
 
-**S6b: Categories, permissions and classifying** (drafted after S6a): `.gears/file-categories.json`
-and its Studio page; grants per environment, enforced in the catalog (`FileRules`); Classify on file
-components (Fixed, Ask, None); and folder rules from `storage.json`.
+   *Built and committed 2026-11-25* (Gears): `GroupsExitTests`, on SQLite. The full suite (Scale
+   aside): 99 passed, 4 skipped. **S6a is complete.**
+   - **Set up:** Finance in Development has Alice, and Testing's Finance has Bob (both Editors).
+     The menu limits Ledger to Finance, and Finance may create and read entries; memos aren't
+     limited. Testing is promoted to the same commit, and both apps run.
+   - **In each environment, by its own Finance:**
+     - **the proxy:** the member creates and reads entries but can't delete; the other Editor
+       can't read or create them but writes memos; a Builder reads them;
+     - **user keys:** a key follows its maker's groups in the key's environment;
+     - **the runtime:** Ledger is there for the member and the Builder only;
+     - **pages' data:** Ledger is no page for the other Editor (404), and on Home the entries
+       still need Read (403).
+   - Each environment's database has only its own entries.
+
+**S6b: Categories, permissions and classifying** (drafted 2026-11-25)
+
+**What's there:**
+- **The catalog:** `IFileRules.Check(FileChange)` runs before every change. The only rule is
+  `FileRules.ReadOnly`. `FileChange` names the action, the storage, the target and the caller's
+  id, but not the file type a file is getting (an upload's, or a new classification's).
+- **Reads aren't checked:** `ListAsync`, `GetFileAsync`, a record's links and the Files query
+  source return every file. Only `OpenAsync` passes through `Check` (as `Read`).
+- **Two ways in:**
+  - the Studio's and pages' file routes (`FileEndpoints`, through `EnvironmentCatalogs` in
+    Gears): Viewers read, Editors write, Builders purge;
+  - the app's own `files` routes (`DynamicController`, through the template's `GearsStorage`),
+    which check no roles. The proxy already sends the caller's role and groups.
+- **File types** are models (`DbFileTypeAttribute`); Unclassified is a file with no `FileType`.
+
+**The permissions** (decision 2), and what each one covers:
+
+| Permission | Catalog actions |
+|---|---|
+| See | listing, getting, links, the Files query source, reading content (`Read`) |
+| Add | `Upload`, and classifying a file into the category |
+| Change | `ChangeDetails` (tags, metadata, file type), `Rename`, `Replace`, `Link`, `Unlink` |
+| Move | `Move` |
+| Delete | `Delete`, `Restore` (`Purge` stays Builder only) |
+| Manage holds | kept in the file, enforced from S9 |
+
+Classifying a file from one category to another needs Change in the old one and Add in the new.
+Folders have no category, so folder actions follow the drive (roles), as today.
+
+**Steps** (proposed):
+1. **Ternary.Data groundwork:**
+   - `FileChange` gains `FileType`: the type the file is getting (an upload's or the new
+     classification's), beside the target's current type;
+   - `IFileRules` gains `Visible(storage)`: the file types the caller may see, or all. The catalog
+     filters `ListAsync`, `GetFileAsync`, links and the query source with it, in the query so pages
+     stay full. It defaults to all, so existing rules don't change;
+   - tests in the shared catalog suites (SQLite, LiteDB, PostgreSQL).
+
+   *Built 2026-11-25, awaiting review* (Ternary.Data Core and tests, uncommitted):
+   - **`FileChange`** gains `FileType`, the type the file has once the change is made (an
+     upload's, in one request or in parts, or a classification's new one; otherwise the target's),
+     and `FormerType`, the target's type as it was when the change was made.
+   - **`IFileRules.Visible(storage)`** returns a `FileVisibility`: file types by name, and whether
+     Unclassified files are seen. It defaults to every file, so `ReadOnly` and other rules don't
+     change, and `FileRules.All` sees what every rule sees.
+   - **The catalog** leaves unseen files out of `ListAsync` (filtered in the query, so pages stay
+     full), `GetFileAsync`, links of a file or a record, and events. Every other call treats them
+     as not found. The event outbox still reads every file.
+   - **Names match exactly, case included,** because the filter runs in the database. Gears passes
+     the file type models' names, which is what files store.
+   - **Tests:** `Rules_HideFilesByType_AndSeeTheTypeAFileIsGetting` in `FileCatalogTestsBase`.
+     It covers lists in pages of one, gets, reads, writes, links and events, another storage,
+     visibility without Unclassified, two rules together, and the types each change reports.
+     The catalog suite passes on SQLite and LiteDB (36 each, net9.0 and net10.0), and on
+     PostgreSQL and MongoDB (Testcontainers, net10.0).
+2. **Categories:**
+   - `.gears/file-categories.json`: each category's name, description and file types (by model),
+     with a file type in at most one. Unclassified is built in and can't be listed;
+   - checked on save (names, the models are file types, none twice), and renamed models follow;
+   - the Studio: a **File Categories** page under Schema, beside the file type models.
+3. **Grants per environment:**
+   - `GearsFileGrant` in the Gears database: project, environment, category, a group or a role,
+     and the six permissions;
+   - routes, and the categories page's **Access** for the top bar's environment (Owners give
+     grants, as they manage groups).
+4. **Enforced:**
+   - a `CategoryRules : IFileRules` in Gears Core, built for a caller from their role, groups and
+     the environment's grants;
+   - Gears' file routes and pages' Files queries use it through `EnvironmentCatalogs`;
+   - the app's catalog (`GearsStorage`, per request) uses it with the caller's access, as decided
+     in question 1 below.
+5. **Classify on file components:**
+   - the File and Files inputs, the record's Files tab and the upload area get **Classify**:
+     Fixed (a file type), Ask (a list of allowed types), or None;
+   - Ask opens a step that picks the type, limited to categories the person may add to, and fills
+     in its fields with the page form renderer. Several files get one answer (decision 11);
+   - Fixed fills in the type's field defaults.
+6. **Folder rules** (decision 12): `storage.json`'s `rules` become a path (a prefix or a glob) and
+   a file type, first match wins. They apply to uploads and scanned files that arrive with no type.
+   They're edited on the Storages page.
+7. **The exit test:** two categories with grants in two environments; uploads, classifying,
+   listing, reading, moving and deleting through Gears' routes, pages and the app's API; Ask and
+   Fixed through pages; a folder rule in a scan.
+
+**Decided by the user, 2026-11-25:**
+- **The app reads the grants from its Project Database:** Gears copies each environment's grants
+  there when they change (as it does the vault), and the app works out the caller's access from
+  their role and groups (question 1, not the proxy header).
+- **Grants narrow roles,** as model access does (question 2, as recommended).
+- **Every file type has a category** (question 3): a save refuses a file type left out. Reserved
+  categories hold the system's own types: Unclassified, Data Sources, and others as needed. They
+  can't be removed or renamed, but they can be given grants. Step 2 takes stock of which system
+  file types there are.
+- **Builders and up, service keys and automation aren't limited** (question 4, as recommended);
+  a user key has its maker's role and groups.
+
+**Questions as asked** (my recommendation first):
+1. **How the app learns a caller's file access:** the proxy sends `X-Gears-File-Access`, the
+   caller's permissions per category worked out by Gears (no copy to keep in step, a change takes
+   effect at once); or Gears copies the grants into each environment's Project Database, as the
+   vault is, and the app works them out.
+2. **What a grant means:** like model access, grants narrow roles (a category with no grants
+   works by roles alone; with grants, someone below Builder needs a grant to their role or a
+   group, and their role still caps it, so a Viewer never adds); or grants add to roles.
+3. **A file type in no category:** works by roles alone, like a category with no grants; or every
+   file type must be in a category (a save refuses one left out).
+4. **Who isn't limited:** Builders and up, service keys, and automation (pipelines, workflows and
+   nodes run as the system), as for model access; or automation runs as the person or key that
+   started it.
 
 ### S5: Metadata and links, in steps (drafted 2026-11-24)
 
