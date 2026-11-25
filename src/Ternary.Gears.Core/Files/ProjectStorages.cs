@@ -81,6 +81,16 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
             throw new GearsException(GearsError.Validation, problem);
         // Its scan filters must be readable (File-Storage-Plan S4).
         _ = StorageScanFilters.Read(cleaned.Scan);
+        // Its folder rules name the project's file types (S6b step 6); an empty list clears them.
+        if (cleaned.Rules is not null)
+        {
+            var fileTypes = File.Exists(Path.Combine(workspace.Root(project), Workspaces.ProjectWorkspace.SpecPath))
+                ? Modeling.ModelMapper.Read(workspace.ReadSpec(project)).Models.Where(m => m.FileType).Select(m => m.Name).ToList()
+                : [];
+            if (FolderRules.Problems(cleaned, fileTypes).FirstOrDefault() is { } rule)
+                throw new GearsException(GearsError.Validation, rule);
+            cleaned.Rules = FolderRules.ToJson(FolderRules.Of(cleaned)) ?? [];
+        }
         StorageDefinition saved = cleaned;
         await ChangeAsync(project, user, root =>
         {
@@ -97,6 +107,8 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
                 cleaned.Name = existing.Name;
                 cleaned.Scan ??= existing.Scan;
                 cleaned.Rules ??= existing.Rules;
+                if (cleaned.Rules is { Count: 0 })
+                    cleaned.Rules = null;
                 file.Storages[file.Storages.IndexOf(existing)] = cleaned;
             }
             else

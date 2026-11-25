@@ -63,8 +63,12 @@ public static class GearsStorage
         }
         var readOnly = file.Storages.Where(s => s.ReadOnly).Select(s => s.Name).ToList();
         var database = services.GetRequiredService<GearsVaultProvider>();
+        // Files arriving with no type get their storage's folder rules' (File-Storage-Plan S6b step 6).
         return new FileCatalog(database.OpenFileStore, storages,
-            FileRules.All(readOnly.Count > 0 ? FileRules.ReadOnly(readOnly) : FileRules.None, CallerRules(services, database)), logger);
+            FileRules.All(readOnly.Count > 0 ? FileRules.ReadOnly(readOnly) : FileRules.None, CallerRules(services, database)), logger)
+        {
+            TypeRules = FolderRules.For(file)
+        };
     }
 
     /// <summary>

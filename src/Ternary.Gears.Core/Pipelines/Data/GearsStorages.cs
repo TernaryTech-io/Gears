@@ -82,7 +82,8 @@ public sealed class DefinedStorages(IServiceProvider services, Func<IFileStore> 
         foreach (var (name, why) in unavailable)
             logger.LogWarning("The storage {Storage} is left out: {Reason}", name, why);
         var readOnly = file.Storages.Where(s => s.ReadOnly).Select(s => s.Name).ToList();
-        var catalog = new FileCatalog(openDatabase, opened, readOnly.Count > 0 ? FileRules.ReadOnly(readOnly) : FileRules.None, logger);
+        // Files a scan finds with no type get their storage's folder rules' (S6b step 6).
+        var catalog = new FileCatalog(openDatabase, opened, readOnly.Count > 0 ? FileRules.ReadOnly(readOnly) : FileRules.None, logger) { TypeRules = FolderRules.For(file) };
         return Task.FromResult(new EnvironmentCatalog(catalog, file.Storages.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase), unavailable));
     }
 }

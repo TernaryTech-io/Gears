@@ -1117,6 +1117,39 @@ Folders have no category, so folder actions follow the drive (roles), as today.
 6. **Folder rules** (decision 12): `storage.json`'s `rules` become a path (a prefix or a glob) and
    a file type, first match wins. They apply to uploads and scanned files that arrive with no type.
    They're edited on the Storages page.
+
+   *Built and committed 2026-11-25* (Ternary.Data.Core 9709537, Ternary.Data 1b83b6e, Gears; the full suite, Scale aside: 106 passed, 4 skipped):
+   - **Ternary.Data:** `IFileTypeRules`, the catalog's `TypeRules` (init-only, none by
+     default). A file that arrives with no type gets the type for its storage and path:
+     - uploads, in one request or in parts, at the path they'll have (the folder's path and the
+       name);
+     - new files a scan records.
+
+     A type given is kept. The type is then checked by the `IFileRules` like a given one (the
+     caller's Add in its category). Test: `TypeRules_TypeWhatArrivesWithoutOne_AndTheRulesCheckIt`
+     in `FileCatalogTestsBase` (SQLite and LiteDB).
+   - **Gears:** `Files/FolderRules.cs`.
+     - A storage's `rules` in `storage.json` are a path and a file type each, in order, the first
+       match winning.
+     - A folder (`/Invoices`) holds everything under it. A pattern matches the whole path: `*`
+       is any name or part of one, `**` any folders, `?` one character. Case is ignored.
+     - Saving a storage checks them: at most 50, each with a path, and naming one of the
+       project's file types (not a system one). They're normalized (a leading `/`), and an empty
+       list clears them.
+     - They're given to every catalog: Gears' (`EnvironmentCatalogs`), the Worker's
+       (`GearsStorages`, for scans) and the app's (the template's `GearsStorage`).
+   - **The Studio:** the Storages page's storage dialog gets **Folder rules**: rows of a path and
+     a file type (from the file type models), ordered, with Add, Move up and Remove.
+   - **Tests:**
+     - `FolderRulesTests` (Core): folders and patterns, the first match per storage, the checks
+       (Core: 373 passed);
+     - `FolderRuleTests` (Integration):
+       - a rule naming no file type is refused, and the saved rules are normalized;
+       - Gears uploads to the storage: a `.txt` is a Memo, a type given is kept, and anything
+         else is Unclassified;
+       - a Worker scan finds `/Invoices/2026/march.pdf` as an Invoice, and other files stay
+         Unclassified;
+     - `StorageScanTests` and `StorageTests` pass, and the packages are repacked.
 7. **The exit test:** two categories with grants in two environments; uploads, classifying,
    listing, reading, moving and deleting through Gears' routes, pages and the app's API; Ask and
    Fixed through pages; a folder rule in a scan.

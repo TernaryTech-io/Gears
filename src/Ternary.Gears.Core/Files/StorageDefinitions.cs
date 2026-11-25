@@ -147,6 +147,8 @@ public static partial class StorageDefinitions
             lines.Add($"{after.Name}'s description");
         if (!JsonNode.DeepEquals(before.Scan, after.Scan))
             lines.Add($"{after.Name}'s scan filters");
+        if (!JsonNode.DeepEquals(before.Rules, after.Rules))
+            lines.Add($"{after.Name}'s folder rules");
         return lines;
     }
 

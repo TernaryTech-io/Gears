@@ -118,7 +118,8 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
         }
         var readOnly = file.Storages.Where(s => s.ReadOnly).Select(s => s.Name).ToList();
         var rules = FileRules.All(readOnly.Count > 0 ? FileRules.ReadOnly(readOnly) : FileRules.None, await grants.RulesAsync(project, slug, caller, token));
-        var catalog = new FileCatalog(() => files.OpenStore(project, slug, write), opened, rules, loggers.CreateLogger<FileCatalog>());
+        // Files arriving with no type get their storage's folder rules' (S6b step 6).
+        var catalog = new FileCatalog(() => files.OpenStore(project, slug, write), opened, rules, loggers.CreateLogger<FileCatalog>()) { TypeRules = FolderRules.For(file) };
         return new EnvironmentCatalog(catalog, definitions, unavailable);
     }
 

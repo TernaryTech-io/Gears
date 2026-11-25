@@ -22,6 +22,10 @@ const scan = ref({ folders: '', include: '', exclude: '', skipHidden: true, skip
 const lines = (text: string) => text.split(/[\r\n,]+/).map(l => l.trim()).filter(Boolean)
 const listOf = (value: unknown) => Array.isArray(value) ? value.map(String).join('\n') : ''
 const secrets = ref<VaultSecret[]>([])
+/** Its folder rules (storage.json's rules, File-Storage-Plan S6b step 6): files arriving with no type under a path get a file type, the first match winning. */
+const rules = ref<{ path: string; fileType: string }[]>([])
+const fileTypes = ref<string[]>([])
+const fileTypeItems = computed(() => [{ label: 'Pick a file type', value: '' }, ...fileTypes.value.map(t => ({ label: t, value: t }))])
 const saving = ref(false)
 const error = ref('')
 const editing = computed(() => !!props.storage)
@@ -42,8 +46,21 @@ watch(open, value => {
     folders: listOf(filters.folders), include: listOf(filters.include), exclude: listOf(filters.exclude),
     skipHidden: filters.skipHidden !== false, skipTemporary: filters.skipTemporary !== false
   }
+  rules.value = Array.isArray(s?.rules)
+    ? (s!.rules as { path?: unknown; fileType?: unknown }[]).map(r => ({ path: String(r.path ?? ''), fileType: String(r.fileType ?? '') }))
+    : []
   loadSecrets()
+  void api.model(props.projectId).then(m => { fileTypes.value = m.document.models.filter(x => x.fileType && x.name).map(x => x.name).sort() }).catch(() => undefined)
 }, { immediate: true })
+function addRule() {
+  rules.value.push({ path: '', fileType: fileTypes.value[0] ?? '' })
+}
+function moveRule(index: number, by: number) {
+  const to = index + by
+  if (to < 0 || to >= rules.value.length) return
+  const [rule] = rules.value.splice(index, 1)
+  rules.value.splice(to, 0, rule!)
+}
 
 const kind = computed(() => props.kinds.find(k => k.kind.toLowerCase() === form.value.kind.toLowerCase()) ?? null)
 const kindItems = computed(() => [
@@ -77,7 +94,9 @@ async function save() {
       scan: form.value.managed ? props.storage?.storage.scan ?? null : {
         folders: lines(scan.value.folders), include: lines(scan.value.include), exclude: lines(scan.value.exclude),
         skipHidden: scan.value.skipHidden, skipTemporary: scan.value.skipTemporary
-      }
+      },
+      // An empty list clears them.
+      rules: rules.value.filter(r => r.path.trim() || r.fileType).map(r => ({ path: r.path.trim(), fileType: r.fileType }))
     }
     const view = editing.value ? await api.saveStorage(props.projectId, storage) : await api.addStorage(props.projectId, storage)
     toast.add({ title: `${view.storage.name} is ${editing.value ? 'saved' : 'added'}.`, description: 'Committed to Development: no build needed.', color: 'success', icon: 'check' })
@@ -144,6 +163,21 @@ async function credentialSaved(name: string) {
         <TSwitch v-model="scan.skipHidden" label="Leave out hidden files" description="Hidden by the storage, or named with a leading dot." />
         <TSwitch v-model="scan.skipTemporary" label="Leave out temporary files" description="Office's ~$ files, *.tmp, partial downloads, Thumbs.db, .DS_Store." />
       </template>
+      <div class="hr-text my-1">Folder rules</div>
+      <p class="small text-secondary mb-0">
+        Files that arrive with no type, uploaded or found by a scan, get the file type of the first rule their path matches. A folder (/Invoices) holds
+        everything under it; a pattern uses * for any name, ** for any folders and ? for one character (/Invoices/**/*.pdf).
+      </p>
+      <div v-for="(rule, i) in rules" :key="i" class="d-flex align-items-center gap-2">
+        <TInput v-model="rule.path" placeholder="/Invoices" class="flex-fill" :aria-label="`Rule ${i + 1}'s path`" />
+        <TSelect v-model="rule.fileType" :items="fileTypeItems" :aria-label="`Rule ${i + 1}'s file type`" style="min-width: 12rem" />
+        <TButton size="sm" variant="ghost" color="neutral" icon="arrow-up" :disabled="i === 0" aria-label="Move up" @click="moveRule(i, -1)" />
+        <TButton size="sm" variant="ghost" color="neutral" icon="x" :aria-label="`Remove rule ${i + 1}`" @click="rules.splice(i, 1)" />
+      </div>
+      <div>
+        <TButton size="sm" variant="ghost" color="neutral" icon="plus" label="Add a rule" :disabled="!fileTypes.length"
+          :title="fileTypes.length ? undefined : 'Mark a model as a file type in the Model Builder first.'" @click="addRule" />
+      </div>
       <TAlert v-if="session.environment !== 'development'" color="info" icon="info-circle" class="mb-0"
         title="Storages are saved to Development." :description="`Promotion brings them to ${environmentName(session.environment)}.`" />
     </div>
