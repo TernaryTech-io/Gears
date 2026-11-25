@@ -71,9 +71,14 @@ internal static class PageEndpoints
                 // A page limited to groups reads its data only for them (and Builders).
                 if (!string.IsNullOrEmpty(request.Page) && string.IsNullOrEmpty(request.Module) && !(await OpensAsync(access, environment, context, token))(request.Page))
                     throw new GearsException(GearsError.NotFound, $"There's no page named {request.Page} in {environment}.");
-                // A module's data item, by the module's name; otherwise the page's.
+                // A module's data item, by the module's name; otherwise the page's. A module placed
+                // only on pages limited to groups reads its data only for them (and Builders), too.
                 if (!string.IsNullOrEmpty(request.Module) && !string.IsNullOrEmpty(request.Item))
+                {
+                    if (!await UsesModuleAsync(access, environment, request.Module, pages, context, token))
+                        throw new GearsException(GearsError.NotFound, $"There's no module named {request.Module} in {environment}.");
                     item = await modules.DataItemAsync(project, environment, request.Module, request.Item, request.Component, token);
+                }
                 else if (string.IsNullOrEmpty(request.Page) || string.IsNullOrEmpty(request.Item))
                     throw new GearsException(GearsError.Validation, "Name the page and its data item.");
                 else
@@ -235,6 +240,22 @@ internal static class PageEndpoints
             return _ => true;
         var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
         return page => Views.AppBuilderRules.CanOpen(navigation, page, access.Role, groups);
+    }
+
+    /// <summary>Whether the caller may use a module in an environment (<see cref="Views.AppBuilderRules.CanUseModule"/>).</summary>
+    private static async Task<bool> UsesModuleAsync(ProjectAccess access, EnvironmentSlug environment, string module, PageService pages, HttpContext context,
+        CancellationToken token)
+    {
+        if (access.Role >= ProjectRole.Builder)
+            return true;
+        var navigation = await context.RequestServices.GetRequiredService<Views.AppBuilderService>().NavigationAsync(access.Project, environment, token);
+        if (navigation.Access.Count == 0)
+            return true;
+        IReadOnlyList<PageDocument> all = environment.IsDevelopment ? (await pages.ListAsync(access.Project, token)).Pages
+            : context.RequestServices.GetRequiredService<EnvironmentService>().Info(access.Project, environment).AppliedCommit is { } commit
+                ? (await pages.AtCommitAsync(access.Project, commit, token)).Pages : [];
+        var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
+        return Views.AppBuilderRules.CanUseModule(navigation, all, module, access.Role, groups);
     }
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)

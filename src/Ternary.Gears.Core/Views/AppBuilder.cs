@@ -290,6 +290,21 @@ public static class AppBuilderRules
             || navigation.Access.FirstOrDefault(a => string.Equals(a.Key, page, StringComparison.OrdinalIgnoreCase)).Value is not { Count: > 0 } allowed
             || allowed.Any(g => groups.Contains(g, StringComparer.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// Whether someone may use a module (its data items), File-Storage-Plan S6a step 3b: when a page
+    /// they may open places it, or no page does. A module placed only on pages limited to groups
+    /// they aren't in is theirs no more than those pages are.
+    /// </summary>
+    /// <param name="pages">The pages at the environment's commit.</param>
+    public static bool CanUseModule(AppNavigation navigation, IEnumerable<Pages.PageDocument> pages, string module, ProjectRole role, IReadOnlyCollection<string> groups)
+    {
+        if (role >= ProjectRole.Builder)
+            return true;
+        var placing = pages.Where(p => Pages.PageRules.All(p).Any(c => c.Component.Type == Pages.ComponentCatalog.Module
+            && string.Equals(c.Component.Props.GetValueOrDefault("module")?.GetValue<string>(), module, StringComparison.OrdinalIgnoreCase))).ToList();
+        return placing.Count == 0 || placing.Any(p => CanOpen(navigation, p.Name, role, groups));
+    }
+
     /// <summary>Points the menu at a renamed page.</summary>
     public static void RenamePage(AppNavigation navigation, string from, string to)
     {

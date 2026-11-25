@@ -23,6 +23,25 @@ public class AppBuilderRulesTests
     }
 
     [Fact]
+    public void A_module_placed_only_on_limited_pages_is_used_only_by_those_who_open_one()
+    {
+        static Pages.PageDocument Placing(string page, string module) => new()
+        {
+            Name = page,
+            Components = [new() { Id = "m", Type = Pages.ComponentCatalog.Module, Name = "box", Layout = new() { X = 0, Y = 0, W = 12, H = 10 }, Props = { ["module"] = module } }]
+        };
+        var navigation = new AppNavigation { Access = { ["Ledger"] = ["Finance"], ["Audit"] = ["Audit"] } };
+        Pages.PageDocument[] pages = [Placing("Ledger", "Totals"), Placing("Audit", "Totals"), Placing("Home", "Shared"), Placing("Ledger", "Shared")];
+
+        Assert.False(AppBuilderRules.CanUseModule(navigation, pages, "Totals", Records.ProjectRole.Editor, ["Sales"]));
+        Assert.True(AppBuilderRules.CanUseModule(navigation, pages, "totals", Records.ProjectRole.Viewer, ["audit"]));
+        Assert.True(AppBuilderRules.CanUseModule(navigation, pages, "Totals", Records.ProjectRole.Builder, []));
+        // On an open page too, or on none: open to all.
+        Assert.True(AppBuilderRules.CanUseModule(navigation, pages, "Shared", Records.ProjectRole.Viewer, []));
+        Assert.True(AppBuilderRules.CanUseModule(navigation, pages, "Unplaced", Records.ProjectRole.Viewer, []));
+    }
+
+    [Fact]
     public void Theme_takes_Tablers_choices_and_custom_colors()
     {
         Assert.Empty(AppBuilderRules.Validate(new AppTheme { Accent = "green", Font = "serif", Base = "stone", Radius = "1.5", Density = "compact", Nav = "top", Container = "boxed" }));

@@ -64,6 +64,9 @@ internal static class RuntimeEndpoints
             // Pages limited to groups aren't sent to anyone else (Builders and up see every page).
             IReadOnlyList<PageDocument> Open(IReadOnlyList<PageDocument> all, AppBuilderState state)
                 => [.. all.Where(p => AppBuilderRules.CanOpen(state.Navigation, p.Name, access.Role, mine))];
+            // So are modules placed only on such pages.
+            IReadOnlyList<ModuleDocument> Usable(IReadOnlyList<ModuleDocument> all, IReadOnlyList<PageDocument> placing, AppBuilderState state)
+                => [.. all.Where(m => AppBuilderRules.CanUseModule(state.Navigation, placing, m.Name, access.Role, mine))];
             if (!workspace.Exists(access.Project))
                 return Results.Ok(new RuntimeDto(environment, null, access.Role, app, [], Groups: mine));
 
@@ -78,9 +81,10 @@ internal static class RuntimeEndpoints
                 }
                 var datasets = await workspace.ReadDatasetsAtAsync(access.Project, head, token);
                 var state = await builder.GetAsync(access.Project, token);
+                var all = (await pages.ListAsync(access.Project, token)).Pages;
                 return Results.Ok(new RuntimeDto(environment, head, access.Role, app, [.. Models(model, datasets), .. await DatabaseModelsAsync(workspace, access.Project, head, token)],
-                    AppBuilderDto.From(state), Open((await pages.ListAsync(access.Project, token)).Pages, state),
-                    environments.ResultLimit(access.Project, environment), (await modules.ListAsync(access.Project, token)).Modules,
+                    AppBuilderDto.From(state), Open(all, state),
+                    environments.ResultLimit(access.Project, environment), Usable((await modules.ListAsync(access.Project, token)).Modules, all, state),
                     (await pages.FooterAsync(access.Project, token)).Footer, mine));
             }
 
@@ -89,9 +93,10 @@ internal static class RuntimeEndpoints
             var spec = ModelMapper.Read(await workspace.ReadSpecAtAsync(access.Project, commit, token), commit);
             var applied = await workspace.ReadDatasetsAtAsync(access.Project, commit, token);
             var at = await builder.GetAtAsync(access.Project, commit, token);
+            var placed = (await pages.AtCommitAsync(access.Project, commit, token)).Pages;
             return Results.Ok(new RuntimeDto(environment, commit, access.Role, app, [.. Models(spec, applied), .. await DatabaseModelsAsync(workspace, access.Project, commit, token)],
-                AppBuilderDto.From(at), Open((await pages.AtCommitAsync(access.Project, commit, token)).Pages, at),
-                environments.ResultLimit(access.Project, environment), (await modules.AtCommitAsync(access.Project, commit, token)).Modules,
+                AppBuilderDto.From(at), Open(placed, at),
+                environments.ResultLimit(access.Project, environment), Usable((await modules.AtCommitAsync(access.Project, commit, token)).Modules, placed, at),
                 (await pages.FooterAtAsync(access.Project, commit, token)).Footer, mine));
         });
 

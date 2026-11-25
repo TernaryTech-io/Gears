@@ -690,9 +690,8 @@ decided on 2026-11-01 but aren't built). The proxy sends the app `X-Gears-User` 
        of every environment's groups by name. A name no environment has stays listed, marked;
      - the app says "There's no page X for you here" when its address names a page that isn't
        served, instead of quietly opening the first page.
-   - **Not limited yet:** modules' data items, which are read by the module's name. A module on a
-     limited page reads its data for anyone who can use the app (decided 2026-11-24: limit them,
-     see 3b).
+   - **Modules' data items** are read by the module's name, so a module on a limited page read its
+     data for anyone who could use the app. Decided 2026-11-24 to limit them too: see 3b.
    - **Tests:**
      - `PageAccessTests` (Integration): Finance in two environments, with the editor only in
        Development's. The runtime, the page lists, the page by name and its data are served to the
@@ -701,6 +700,17 @@ decided on 2026-11-01 but aren't built). The proxy sends the app `X-Gears-User` 
      - `AppBuilderRulesTests` (Core): the rule and the save checks.
 
      Core: 355 passed.
+
+   **3b, modules on limited pages.** *Built and committed 2026-11-24* (Gears):
+   - **The rule:** `AppBuilderRules.CanUseModule(navigation, pages, module, role, groups)`. Builders
+     and up always may. Anyone else may when a page they may open places the module, or no page
+     does (a module on no page stays as open as before).
+   - **Enforced:**
+     - `page-data` refuses a module's data items as if there were no such module (404). Naming an
+       open page beside the module doesn't help;
+     - the runtime leaves such modules out, like their pages.
+   - **Tests:** `PageAccessTests` gains a module placed only on Ledger and one on no page;
+     `AppBuilderRulesTests` gains the rule (Core: 356 passed).
 4. **Model access per group** (Gears-Plan's security screens): the Model Builder gives a group
    Create, Read, Update and Delete on a model. The proxy enforces them on the app's API, beside
    the roles.

@@ -8,7 +8,8 @@ namespace Ternary.Gears.Server.Tests;
 /// <summary>
 /// File-Storage-Plan S6a step 3: a page limited to User Groups (the menu's <c>access</c>) is served
 /// only to their members, in each environment by its own groups, and to Builders: it's left out of
-/// the runtime and the page lists, refused by name, and its data isn't read for anyone else. Real
+/// the runtime and the page lists, refused by name, and its data isn't read for anyone else, nor a
+/// module's placed only there (step 3b). Real
 /// builds; needs the local package feed.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -29,7 +30,14 @@ public class PageAccessTests
         var editorId = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/members"))).EnumerateArray()
             .Single(m => m.GetProperty("email").GetString() == "editor@example.com").GetProperty("userId").GetString()!;
 
-        // Two pages; Ledger reads the notes.
+        // Two modules that read the notes: one placed only on Ledger, one on no page.
+        foreach (var name in new[] { "Note box", "Spare box" })
+            await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/modules/{name}", new
+            {
+                module = new { name, width = 12, height = 20, data = new[] { new { id = "m-notes", name = "notes", model = "Note", filters = Array.Empty<object>() } } }
+            }, Json));
+
+        // Two pages; Ledger reads the notes, and places Note box.
         var pages = $"/api/projects/{id}/pages";
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Home", new { page = new { name = "Home" } }, Json));
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Ledger", new
@@ -40,7 +48,8 @@ public class PageAccessTests
                 data = new[] { new { id = "d-notes", name = "notes", model = "Note", filters = Array.Empty<object>() } },
                 components = new object[]
                 {
-                    new { id = "t", type = "table", name = "noteTable", layout = new { x = 0, y = 0, w = 12, h = 40 }, props = new { data = new { item = "notes", pageSize = 25 } } }
+                    new { id = "t", type = "table", name = "noteTable", layout = new { x = 0, y = 0, w = 12, h = 40 }, props = (object)new { data = new { item = "notes", pageSize = 25 } } },
+                    new { id = "m", type = "module", name = "noteBox", layout = new { x = 0, y = 40, w = 12, h = 20 }, props = (object)new { module = "Note box", inputs = new { } } }
                 }
             }
         }, Json));
@@ -73,6 +82,19 @@ public class PageAccessTests
         await Problem(await viewer.PostAsJsonAsync(data, new { page = "Ledger", item = "notes", skip = 0, take = 25 }, Json), 404, "not_found");
         await Problem(await viewer.PostAsJsonAsync(data, new { page = "ledger", item = "notes", skip = 0, take = 25 }, Json), 404, "not_found");
 
+        // A module placed only there, likewise, in the runtime and its data; one on no page stays open.
+        // (The model's own form modules are there too.)
+        static async Task<string?[]> ModulesAsync(HttpClient client, string runtime)
+            => [.. (await Ok<JsonElement>(await client.GetAsync(runtime))).GetProperty("modules").EnumerateArray().Select(m => m.GetProperty("name").GetString()).Where(n => n!.EndsWith(" box")).Order()];
+        Assert.Equal(["Note box", "Spare box"], await ModulesAsync(editor, development));
+        Assert.Equal(["Spare box"], await ModulesAsync(viewer, development));
+        await Ok<JsonElement>(await editor.PostAsJsonAsync(data, new { module = "Note box", item = "notes", skip = 0, take = 25 }, Json));
+        await Ok<JsonElement>(await builder.PostAsJsonAsync(data, new { module = "note box", item = "notes", skip = 0, take = 25 }, Json));
+        await Problem(await viewer.PostAsJsonAsync(data, new { module = "note box", item = "notes", skip = 0, take = 25 }, Json), 404, "not_found");
+        // Naming an open page doesn't open the module.
+        await Problem(await viewer.PostAsJsonAsync(data, new { page = "Home", module = "Note box", item = "notes", skip = 0, take = 25 }, Json), 404, "not_found");
+        await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new { module = "Spare box", item = "notes", skip = 0, take = 25 }, Json));
+
         // The page lists and the page by name, likewise.
         static async Task<string?[]> ListedAsync(HttpClient client, string path)
             => [.. (await Ok<JsonElement>(await client.GetAsync(path))).GetProperty("pages").EnumerateArray().Select(p => p.GetProperty("name").GetString()).Order()];
@@ -93,6 +115,7 @@ public class PageAccessTests
         // Open to everyone again: the limit gone, everyone sees it.
         await Ok<JsonElement>(await owner.PutAsJsonAsync(navigation, Menu(new Dictionary<string, string[]>()), Json));
         Assert.Equal(["Home", "Ledger"], await RuntimePagesAsync(viewer, development));
+        await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new { module = "Note box", item = "notes", skip = 0, take = 25 }, Json));
     }
 
     private static async Task ProblemSays(HttpResponseMessage response, int status, string error, string says)
