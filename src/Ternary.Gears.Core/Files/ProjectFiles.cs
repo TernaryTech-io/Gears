@@ -100,7 +100,8 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
     {
         try
         {
-            using var store = OpenStore(project, slug, write: true);
+            using (OpenStore(project, slug, write: true)) { }
+            TypeDataSourceFiles(project, slug);
             return null;
         }
         catch (GearsException e)
@@ -171,7 +172,8 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
             var catalog = new FileCatalog(() => OpenStore(project, slug, write: true), []);
             var uploaded = catalog.UploadAsync(new FileUpload
             {
-                FileName = fileName, Content = upload, Length = content.Length, Tags = tags, Metadata = metadata, By = user.Id
+                FileName = fileName, Content = upload, Length = content.Length, Tags = tags, Metadata = metadata, By = user.Id,
+                FileType = TypeOf(metadata)
             }).GetAwaiter().GetResult();
             return Describe(uploaded, Users());
         }
@@ -181,11 +183,48 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
             var record = FileRecord.FromStream(stream, fileName);
             record.UploadedBy = user.Id;
             record.Tags = new StorageTags(tags ?? []);
+            record.FileType = TypeOf(metadata);
             foreach (var (key, value) in metadata ?? new Dictionary<string, string>())
                 record.Metadata[key] = value;
             return Describe(store.Upload(record), Users());
         });
     }
+
+    /// <summary>A file's type from Gears' metadata: an external data source's file is a <see cref="FileCategories.DataSourceFile"/>; others are Unclassified.</summary>
+    private static string? TypeOf(IReadOnlyDictionary<string, string>? metadata)
+        => metadata?.ContainsKey(DataSourceMetadata) == true ? FileCategories.DataSourceFile : null;
+
+    /// <summary>
+    /// Gives the external data sources' files uploaded before File Categories (File-Storage-Plan
+    /// S6b step 2) their system type, once per environment while the server runs. Nothing happens
+    /// before the environment's file store exists; it's tried again then.
+    /// </summary>
+    public void TypeDataSourceFiles(GearsProject project, EnvironmentSlug slug)
+    {
+        if (_typed.ContainsKey((project.Id.ToString(), slug)))
+            return;
+        var records = Read(project, slug, out var problem);
+        if (problem is not null)
+            return;
+        var untyped = records.Where(r => string.IsNullOrWhiteSpace(r.FileType) && r.Metadata.ContainsKey(DataSourceMetadata)).ToList();
+        if (untyped.Count > 0)
+        {
+            var catalog = new FileCatalog(() => OpenStore(project, slug, write: true), []);
+            try
+            {
+                foreach (var record in untyped)
+                    catalog.SetFileTypeAsync(record.Id, FileCategories.DataSourceFile, null).GetAwaiter().GetResult();
+            }
+            catch (TernaryDataException)
+            {
+                // Tried again next time.
+                return;
+            }
+        }
+        _typed[(project.Id.ToString(), slug)] = true;
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string, EnvironmentSlug), bool> _typed = new();
 
     /// <summary>Downloads a file (deleted ones too, from the Recycle Bin).</summary>
     /// <exception cref="GearsException">There's no such file.</exception>

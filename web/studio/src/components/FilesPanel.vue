@@ -8,7 +8,7 @@ import { computed, ref, watch } from 'vue'
 import { useToast, type TabItem, type TableColumn } from '@ternarytech-io/gears-ui'
 import { api, errorText, formatDate, hasFileStatus, type RecordModel, type StoredFile } from '../api'
 import FileTypeModal from './FileTypeModal.vue'
-import { fileSize, fileType } from '../files'
+import { fileSize, fileType, fileTypeLabel } from '../files'
 import { environmentName, session } from '../session'
 
 const props = defineProps<{ projectId: string; canEdit: boolean; canPurge: boolean }>()
@@ -226,7 +226,7 @@ const download = (file: StoredFile) => api.fileContentUrl(props.projectId, sessi
                 <template v-if="row.storage"> · <TIcon name="server-2" /> in {{ row.storage }}</template>
                 <template v-if="row.dataSource"> · <TIcon name="plug-connected" /> {{ row.dataSource }}'s file</template>
                 <template v-if="hasFileStatus(row, 'Attached')"> · attached</template>
-                <template v-if="row.fileType"> · <TIcon name="file-description" /> {{ row.fileType }}</template>
+                <template v-if="row.fileType"> · <TIcon name="file-description" /> {{ fileTypeLabel(row.fileType) }}</template>
                 <span v-if="hasFileStatus(row, 'Missing')" class="text-warning"> · <TIcon name="file-alert" /> missing</span>
               </div>
             </template>
@@ -249,7 +249,7 @@ const download = (file: StoredFile) => api.fileContentUrl(props.projectId, sessi
             <template #actions-cell="{ row }">
               <div class="d-flex justify-content-end gap-1">
                 <TButton v-if="tab !== 'deleted'" size="sm" variant="ghost" color="neutral" icon="file-description" square :aria-label="`Type of ${row.fileName}`"
-                  :title="`${row.fileType ?? 'Unclassified'}: ${canEdit ? 'set its type and fields' : 'its type and fields'}`" @click="classify(row)" />
+                  :title="`${fileTypeLabel(row.fileType)}: ${canEdit ? 'set its type and fields' : 'its type and fields'}`" @click="classify(row)" />
                 <TButton size="sm" variant="ghost" color="neutral" icon="download" square :href="download(row)" :aria-label="`Download ${row.fileName}`" title="Download" />
                 <template v-if="tab === 'deleted'">
                   <TButton v-if="canEdit" size="sm" variant="outline" icon="restore" label="Restore" :loading="busy === row.id" @click="restore(row)" />

@@ -185,6 +185,8 @@ export interface RecordModel {
   shape?: boolean
   /** A file type: its records describe files in File Storage, one per file, keyed by the file's id. A file with no type is Unclassified. */
   fileType?: boolean
+  /** A file type's File Category, by name (.gears/file-categories.json): every file type needs one of the project's. */
+  fileCategory?: string | null
   /** An External Data Source's model: the Project Database model it was added as (with its own class and table), which pipelines store its records in. */
   projectModel?: string | null
   properties: PropertyModel[]
@@ -901,6 +903,14 @@ export interface ApiDocs {
   published: boolean; address: string; commit: string | null; release: string | null
   builtAt: string | null; reason: 'applied' | 'requested' | null; hash: string | null; spec: Record<string, unknown> | null
 }
+
+// ---- File Categories (Schema › File Categories, File-Storage-Plan S6b): every file type is in one ----
+/** One of the project's categories. `fileTypes` are the Model Builder's (each file type model names its category). */
+export interface FileCategory { name: string; description?: string | null; fileTypes: string[]; originalName?: string | null }
+/** A reserved category: built in, with the system's own file types (Unclassified; DataSourceFile). */
+export interface ReservedFileCategory { name: string; description: string; fileTypes: string[] }
+/** The categories at the head of Development; `unplaced`: file type models in no category yet. */
+export interface FileCategoriesState { commit: string | null; categories: FileCategory[]; reserved: ReservedFileCategory[]; unplaced: string[] }
 
 // ---- Converters (Schema › Converters): turn an incoming value into a property's type ----
 /** A text Converter's casing (Ternary.Data's CasingOption). */
@@ -1627,6 +1637,9 @@ export const api = {
   /** An environment's API documentation, published or not (members). */
   apiDocs: (id: string, environment: string) => request<ApiDocs>('GET', `/projects/${id}/environments/${environment}/api-docs`),
   /** The project's Converters, in order. */
+  fileCategories: (id: string) => request<FileCategoriesState>('GET', `/projects/${id}/file-categories`),
+  /** Saves the project's categories (their file types are the Model Builder's); a 400's body has `issues`. */
+  saveFileCategories: (id: string, categories: FileCategory[]) => request<FileCategoriesState>('PUT', `/projects/${id}/file-categories`, { categories }),
   converters: (id: string) => request<ConvertersState>('GET', `/projects/${id}/converters`),
   /** Saves the Converters, in order (those left out are removed); 400 `invalid_converters` with `issues` when some have problems. */
   saveConverters: (id: string, converters: ConverterDefinition[]) => request<ConvertersState>('PUT', `/projects/${id}/converters`, { converters }),

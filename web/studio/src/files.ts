@@ -134,3 +134,11 @@ export function filesIn(record: Record<string, unknown> | null | undefined, mode
 export function letGo(before: Set<string>, after: Set<string>): string[] {
   return [...before].filter(id => !after.has(id))
 }
+
+/** The system file type of an external data source's file (File-Storage-Plan S6b): Gears gives it, and it can't be changed. */
+export const DATA_SOURCE_FILE = 'DataSourceFile'
+
+/** How a file's type is shown: the system's own by their labels. */
+export function fileTypeLabel(type: string | null | undefined): string {
+  return !type ? 'Unclassified' : type === DATA_SOURCE_FILE ? 'Data source file' : type
+}

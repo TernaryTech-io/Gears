@@ -119,9 +119,21 @@ public sealed class GearsApp(Edition edition = Edition.Community, Action<IServic
     /// <summary>Saves a model document (confirming risky changes) and waits for its build run to succeed.</summary>
     public static async Task SaveModelAsync(HttpClient client, string projectId, object document)
     {
-        var saved = await Ok<JsonElement>(await client.PutAsJsonAsync($"/api/projects/{projectId}/model", new { document, confirmed = true }, Json));
+        // A document that doesn't say which commit it was read at is read at the head (the
+        // repository may exist before the first model save: File Categories make it).
+        var node = JsonSerializer.SerializeToNode(document, Json)!.AsObject();
+        if (!node.ContainsKey("baseCommit")
+            && (await Ok<JsonElement>(await client.GetAsync($"/api/projects/{projectId}/model"))).GetProperty("document").TryGetProperty("baseCommit", out var head)
+            && head.ValueKind == JsonValueKind.String)
+            node["baseCommit"] = head.GetString();
+        var saved = await Ok<JsonElement>(await client.PutAsJsonAsync($"/api/projects/{projectId}/model", new { document = node, confirmed = true }, Json));
         await RunSucceedsAsync(client, projectId, saved);
     }
+
+    /// <summary>Saves the project's File Categories (File-Storage-Plan S6b): a file type model needs one.</summary>
+    public static async Task SaveFileCategoriesAsync(HttpClient client, string projectId, params string[] names)
+        => await Ok<JsonElement>(await client.PutAsJsonAsync($"/api/projects/{projectId}/file-categories",
+            new { categories = names.Select(n => new { name = n }).ToArray() }, Json));
 
     /// <summary>Waits for the run in a <c>{ run: { id } }</c> response to finish, and asserts it succeeded.</summary>
     public static async Task<JsonElement> RunSucceedsAsync(HttpClient client, string projectId, JsonElement started)

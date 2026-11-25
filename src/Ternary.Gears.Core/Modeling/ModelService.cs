@@ -79,6 +79,7 @@ public sealed class ModelService(
             document.Interface = BaseInterface(project);
             ModelFormSettings.Apply(document.Models, ModelFormSettings.Read(workspace.Root(project)));
             Converters.ConverterUses.Apply(document.Models, Converters.ConverterSettings.Read(workspace.Root(project)).Uses);
+            Files.FileCategories.Apply(document.Models, Files.FileCategories.Read(workspace.Root(project)));
             return new ProjectModel(document, project.Provider);
         }
     }
@@ -97,6 +98,8 @@ public sealed class ModelService(
         ModelFormSettings.Apply(document.Models, await workspace.ReadBytesAtAsync(project, head, ModelFormSettings.Path, token) is { } forms
             ? ModelFormSettings.Parse(forms) : []);
         Converters.ConverterUses.Apply(document.Models, Converters.ConverterSettings.Parse(await workspace.ReadBytesAtAsync(project, head, Converters.ConverterSettings.Path, token)).Uses);
+        Files.FileCategories.Apply(document.Models, Files.FileCategories.Parse(await workspace.ReadBytesAtAsync(project, head, Files.FileCategories.Path, token) is { } categorized
+            ? System.Text.Encoding.UTF8.GetString(categorized) : null));
         return new ProjectModel(document, project.Provider);
     }
 
@@ -147,12 +150,14 @@ public sealed class ModelService(
             var formSettings = ModelFormSettings.Options(document);
             var uses = Converters.ConverterUses.Options(document);
             var shapes = Shapes.Options(document);
+            var categories = Files.FileCategories.Options(document, Files.FileCategories.Read(workspace.Root(project)));
             if (result.Changes.Count == 0 && existed && CodeSpecJson.Serialize(spec!) == CodeSpecJson.Serialize(workspace.ReadSpec(project))
                 && Datasets.Same(datasets, workspace.ReadDatasets(project)) && ExternalDataSources.Same(sources, workspace.ReadDataSources(project))
                 && ModelFormSettings.Same(formSettings, ModelFormSettings.Read(workspace.Root(project)))
                 && Converters.ConverterUses.Same(uses, Converters.ConverterSettings.Read(workspace.Root(project)).Uses)
                 && workspace.DatabaseCodeIsCurrent(project, sources)
-                && Shapes.Same(shapes, workspace.ReadShapes(project)) && workspace.ShapeCodeIsCurrent(project, shapes))
+                && Shapes.Same(shapes, workspace.ReadShapes(project)) && workspace.ShapeCodeIsCurrent(project, shapes)
+                && Files.FileCategories.Same(categories, Files.FileCategories.Read(workspace.Root(project))))
             {
                 projectLock.Dispose();
                 return result;
@@ -163,7 +168,7 @@ public sealed class ModelService(
             var syncs = Datasets.Sync(existed ? workspace.ReadDatasets(project) : [], document);
             var run = queue.Start(project, user, "Save model", projectLock,
                 context => RunSaveAsync(project, user, spec!, title, result.Changes, context, datasets: datasets, syncs: syncs, sources: sources, formSettings: formSettings, uses: uses,
-                    shapes: shapes, build: build,
+                    shapes: shapes, categories: categories, build: build,
                     // A shape has no table, pages or routes to follow its new name.
                     renames: document.Models.Where(m => !m.Shape && m.OriginalName is { Length: > 0 } && m.OriginalName != m.Name).ToDictionary(m => m.Name, m => m.OriginalName!)));
             return result with { Run = run };
@@ -422,6 +427,9 @@ public sealed class ModelService(
         var converters = exists ? Converters.ConverterSettings.Read(workspace.Root(project)) : new Converters.ConvertersFile();
         changes.AddRange(Converters.ConverterUses.CompareOptions(converters.Uses, document));
         issues.AddRange(Converters.ConverterUses.Validate(document, converters.Converters));
+        var categories = exists ? Files.FileCategories.Read(workspace.Root(project)) : new Files.FileCategoriesFile();
+        changes.AddRange(Files.FileCategories.CompareOptions(categories, document));
+        issues.AddRange(Files.FileCategories.ValidateDocument(document, categories));
         var spec = ModelMapper.Merge(baseSpec, expanded, project.Provider);
         var validation = spec.Validate();
         if (!validation.Success)
@@ -439,7 +447,7 @@ public sealed class ModelService(
         string origin = "studio", string resetTo = "HEAD",
         IReadOnlyList<DatasetOptions>? datasets = null, IReadOnlyList<DatasetSync>? syncs = null, IReadOnlyList<DataSourceOptions>? sources = null,
         IReadOnlyDictionary<string, string>? renames = null, IReadOnlyList<ModelFormEntry>? formSettings = null, IReadOnlyList<Converters.ConverterUse>? uses = null,
-        IReadOnlyList<RecordModel>? shapes = null, bool build = true)
+        IReadOnlyList<RecordModel>? shapes = null, Files.FileCategoriesFile? categories = null, bool build = true)
     {
         // A save that builds stops what runs on Development while the database changes (Project-Build-Plan step 3).
         return build ? await StoppedForBuildAsync(project, context, RunAsync) : await RunAsync();
@@ -461,6 +469,9 @@ public sealed class ModelService(
                     workspace.WriteShapes(project, shapes);
                 if (formSettings is not null)
                     ModelFormSettings.Write(workspace.Root(project), formSettings);
+                // The categories stay as they are; only which file types each holds is the model's.
+                if (categories is not null)
+                    Files.FileCategories.Write(workspace.Root(project), categories);
                 if (uses is not null)
                 {
                     // The Converters stay as they are; only the properties' uses are the model's.

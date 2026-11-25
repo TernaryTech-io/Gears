@@ -97,6 +97,10 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     `.gears/model-access.json`). Below Builder, the proxy then also needs a group that grants each
     operation, on top of the role; so do pages' data and the Studio's queries, for Read. Service keys
     aren't limited.
+  - Every file type is in one File Category (Schema › File Categories, kept in
+    `.gears/file-categories.json`): the page makes the categories, and each file type model chooses
+    its own in the Model Builder. External Data Sources' files get the system type Data source
+    file, in the reserved Data Sources category; Unclassified files are in Unclassified.
   - A started app stays wanted (`app.json` next to its copies): it restarts when its environment
     gets a new commit (a save, an update, a promotion), and starts again with Gears. Stop ends that.
   - Builders see the app's output (the last 2000 lines) live under it.

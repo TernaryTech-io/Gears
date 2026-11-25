@@ -67,6 +67,11 @@ public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, Licen
     {
         var wanted = string.IsNullOrWhiteSpace(type) || string.Equals(type.Trim(), DbFileTypeAttribute.Unclassified, StringComparison.OrdinalIgnoreCase)
             ? null : type.Trim();
+        // A data source's file keeps its system type (File-Storage-Plan S6b step 2), and no other file takes it.
+        if (string.Equals(file.FileType, FileCategories.DataSourceFile, StringComparison.Ordinal))
+            throw new GearsException(GearsError.Validation, $"{file.FileName} is a data source's file: its type is {FileCategories.DataSourceFileLabel}, and it can't be classified.");
+        if (FileCategories.IsSystemType(wanted))
+            throw new GearsException(GearsError.Validation, $"{wanted} is a system file type: Gears gives it.");
         GearsModel? model = null;
         if (wanted is not null)
         {

@@ -7,6 +7,7 @@ import { computed, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, type PropertyModel, type RecordModel, type StoredFile } from '../api'
 import { session } from '../session'
+import { DATA_SOURCE_FILE, fileTypeLabel } from '../files'
 
 const props = defineProps<{ projectId: string; file: StoredFile | null; types: RecordModel[]; canEdit: boolean }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -36,10 +37,13 @@ watch(open, async value => {
 }, { immediate: true })
 
 const model = computed(() => props.types.find(t => t.name === type.value) ?? null)
+/** A data source's file: its type is the system's, and isn't changed here. */
+const system = computed(() => type.value === DATA_SOURCE_FILE)
 const items = computed(() => [
   { label: UNCLASSIFIED, value: UNCLASSIFIED, description: 'No type, and no fields' },
   ...props.types.map(t => ({ label: t.name, value: t.name, description: t.description ?? undefined, icon: 'file-description' })),
-  ...(type.value !== UNCLASSIFIED && !model.value ? [{ label: type.value, value: type.value, description: 'Not a file type any more', icon: 'alert-triangle' }] : [])
+  ...(system.value ? [{ label: fileTypeLabel(type.value), value: type.value, description: "An external data source's file", icon: 'lock' }]
+    : type.value !== UNCLASSIFIED && !model.value ? [{ label: type.value, value: type.value, description: 'Not a file type any more', icon: 'alert-triangle' }] : [])
 ])
 /** The fields a form can fill in: the type's properties, but lists and files. */
 const fields = computed(() => (model.value?.properties ?? []).filter(p => p.name && !p.array && !p.file))
@@ -75,8 +79,9 @@ async function save() {
       <TAlert v-if="!types.length" color="info" icon="info-circle" class="mb-0" title="The project has no file types yet."
         description="A file type is a model whose records describe files, such as a Contract with its Counterparty: switch on File type for a model in the Model Builder." />
       <TFormField label="File type" description="What the file is. Its fields are kept in the type's table, one record per file.">
-        <TSelect v-model="type" :items="items" :disabled="!canEdit || loading" aria-label="File type" />
+        <TSelect v-model="type" :items="items" :disabled="!canEdit || loading || system" aria-label="File type" />
       </TFormField>
+      <p v-if="system" class="small text-secondary mb-0">An external data source reads this file: Gears keeps its type, in the Data Sources category.</p>
       <template v-if="model">
         <p v-if="!fields.length" class="small text-secondary mb-0">{{ model.name }} has no fields to fill in.</p>
         <TFormField v-for="f in fields" :key="f.name" :label="f.name" :description="f.form?.help ?? undefined">
@@ -96,7 +101,7 @@ async function save() {
     </div>
     <template #footer="{ close }">
       <TButton color="neutral" variant="ghost" :label="canEdit ? 'Cancel' : 'Close'" @click="close" />
-      <TButton v-if="canEdit" icon="check" label="Save" :loading="saving" :disabled="loading" @click="save" />
+      <TButton v-if="canEdit && !system" icon="check" label="Save" :loading="saving" :disabled="loading" @click="save" />
     </template>
   </TModal>
 </template>

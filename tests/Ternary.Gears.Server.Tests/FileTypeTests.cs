@@ -19,6 +19,7 @@ public class FileTypeTests
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
         var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Legal", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        await SaveFileCategoriesAsync(owner, id, "Legal");
         await SaveModelAsync(owner, id, new
         {
             models = new object[]
@@ -26,7 +27,7 @@ public class FileTypeTests
                 new { name = "Note", properties = new object[] { new { name = "Text", type = "String", maxLength = 100 } } },
                 new
                 {
-                    name = "Contract", fileType = true, properties = new object[]
+                    name = "Contract", fileType = true, fileCategory = "Legal", properties = new object[]
                     {
                         new { name = "Counterparty", type = "String", maxLength = 100, nullable = true },
                         new { name = "Value", type = "Decimal", nullable = true }

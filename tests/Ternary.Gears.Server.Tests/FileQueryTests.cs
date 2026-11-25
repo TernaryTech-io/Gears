@@ -28,13 +28,14 @@ public class FileQueryTests
             new { name = "Number", type = "String", maxLength = 20, column = columns ? 0 : (int?)null },
             new { name = "Name", type = "String", maxLength = 100, column = columns ? 1 : (int?)null }
         ];
+        await SaveFileCategoriesAsync(owner, id, "Legal");
         await SaveModelAsync(owner, id, new
         {
             models = new object[]
             {
                 new { name = "ProjectRecord", properties = Columns(false) },
                 new { name = "Project", source = "Project List", projectModel = "ProjectRecord", properties = Columns(true) },
-                new { name = "Contract", fileType = true, properties = new object[] { new { name = "Counterparty", type = "String", maxLength = 100, nullable = true } } }
+                new { name = "Contract", fileType = true, fileCategory = "Legal", properties = new object[] { new { name = "Counterparty", type = "String", maxLength = 100, nullable = true } } }
             },
             dataSources = new[] { new { name = "Project List", kind = "Csv", csv = new { separator = ";" }, fileName = "projects.csv" } }
         });
@@ -88,8 +89,8 @@ public class FileQueryTests
             sort = new[] { new { field = "Number", descending = false }, new { field = "Files.FileName", descending = false } }
         }));
         // Files as the main source, with their file type's fields where they have one.
-        // (Every file is there: the data source's CSV too.)
-        Assert.Equal(["deed.pdf|Contract|Bold", "lease.pdf|Contract|Acme", "memo.txt||", "projects.csv||"], await Rows(new
+        // (Every file is there: the data source's CSV too, a Data source file since S6b.)
+        Assert.Equal(["deed.pdf|Contract|Bold", "lease.pdf|Contract|Acme", "memo.txt||", "projects.csv|DataSourceFile|"], await Rows(new
         {
             source = "Files",
             joins = new[] { new { name = "Contract", relation = "Contract", kind = "Left" } },

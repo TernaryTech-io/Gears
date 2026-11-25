@@ -138,7 +138,7 @@ A file type is set in one of these ways:
 
 ### File Category
 
-A group of file types, such as HR (Employment Contract, Review, Timesheet). A file type is in exactly one category, and a file's category comes from its type. Access to files is given by category to **User Groups** and roles: see, add, change metadata, move, delete and manage holds. A category can also hold a default retention rule. The system **Unclassified** category holds the Unclassified file type. Not to confuse with **Category (removed)**, the earlier group of models.
+A group of file types, such as HR (Employment Contract, Review, Timesheet). A file type is in exactly one category, and a file's category comes from its type. Access to files is given by category to **User Groups** and roles: see, add, change metadata, move, delete and manage holds. A category can also hold a default retention rule. The reserved categories hold the system's own file types: **Unclassified** holds the Unclassified file type, and **Data Sources** holds the **Data source file** type, which Gears gives every External Data Source's file. A file type model chooses its category in the Model Builder; the categories themselves are made under Schema › File Categories. Not to confuse with **Category (removed)**, the earlier group of models.
 
 ### File Link
 
@@ -311,7 +311,7 @@ What a member may do in an environment. The roles are predefined: Viewer, Editor
 
 ### User Group
 
-A named set of members in an environment. It's made in the Studio, or comes from the identity provider's groups once SSO is built (Phase 9). A group is given roles or permissions: models, pages, saved queries and file categories. A member's access is their own role, plus what their groups give them. It's distinct from a role: roles are fixed by Gears, while groups are defined by the organization, possibly outside Gears. Planned 2026-11-01 (Gears-Plan, Studio enhancements item 3); not built.
+A named set of members in an environment. It's made in the Studio, or comes from the identity provider's groups once SSO is built (Phase 9). A group is given roles or permissions: models, pages, saved queries and file categories. A member's access is their own role, plus what their groups give them. It's distinct from a role: roles are fixed by Gears, while groups are defined by the organization, possibly outside Gears. Built in File-Storage-Plan S6a (2026-11-24): per environment, on the Members page; pages and models can be limited to groups.
 
 # Automation
 

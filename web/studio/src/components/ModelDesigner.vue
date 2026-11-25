@@ -244,6 +244,9 @@ onMounted(load)
 // The storages a File property can keep its files in (Development's, as the Model Builder edits Development).
 const storageNames = ref<string[]>([])
 onMounted(async () => { storageNames.value = (await api.storages(props.projectId, 'development').catch(() => null))?.storages.map(s => s.storage.name) ?? [] })
+/** The project's File Categories, for a file type's category (the reserved ones hold only the system's own types). */
+const categoryNames = ref<string[]>([])
+onMounted(async () => { categoryNames.value = (await api.fileCategories(props.projectId).catch(() => null))?.categories.map(c => c.name) ?? [] })
 function storageItems(p: PropertyModel) {
   const current = p.form?.storage
   const names = current && !storageNames.value.includes(current) ? [current, ...storageNames.value] : storageNames.value
@@ -1153,7 +1156,12 @@ const slideoverOpen = computed({
             </TFormField>
             <TSwitch v-if="!record.source && !record.shape" :model-value="!!record.fileType" :disabled="!canEdit" label="File type"
               :description="record.fileType ? 'Its records describe files: one per file, keyed by its file. Files are given this type, and their fields, on the Files page.' : 'Make it a file type, whose records describe files (a Contract with its Counterparty and Signed on).'"
-              @update:model-value="v => record!.fileType = v || undefined" />
+              @update:model-value="v => { record!.fileType = v || undefined; if (!v) record!.fileCategory = null }" />
+            <TFormField v-if="record.fileType" label="File Category" :error="issue(`${modelPath}.fileCategory`)"
+              :description="categoryNames.length ? 'Access to its files is given by category.' : 'Make a category under Schema › File Categories first.'">
+              <TSelect :model-value="record.fileCategory ?? undefined" :items="categoryNames.map(n => ({ label: n, value: n }))" :disabled="!canEdit || !categoryNames.length"
+                placeholder="Choose a category" aria-label="File Category" @update:model-value="v => record!.fileCategory = (v as string | undefined) ?? null" />
+            </TFormField>
           </div>
 
           <div v-if="record.source && !record.missing" class="project-copy small">

@@ -104,6 +104,14 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
                 }
             }
         }
+        try
+        {
+            files.TypeDataSourceFiles(project, slug);
+        }
+        catch (Exception e) when (e is GearsException or TernaryDataException)
+        {
+            // Tried again on the next open.
+        }
         var readOnly = file.Storages.Where(s => s.ReadOnly).Select(s => s.Name).ToList();
         var catalog = new FileCatalog(() => files.OpenStore(project, slug, write), opened,
             readOnly.Count > 0 ? FileRules.ReadOnly(readOnly) : FileRules.None, loggers.CreateLogger<FileCatalog>());

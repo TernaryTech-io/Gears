@@ -316,6 +316,14 @@ public sealed class RecordModel
     public bool FileType { get; set; }
 
     /// <summary>
+    /// A file type's File Category (File-Storage-Plan S6b step 2), by name: every file type is in
+    /// one of the project's. Kept in <c>.gears/file-categories.json</c>, not in the spec. Null for
+    /// a model that isn't a file type.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FileCategory { get; set; }
+
+    /// <summary>
     /// For an External Data Source's model: the Project Database model it was added as (Add to the
     /// Project Database), with its own class and table. The Data Source node writes the records it
     /// reads there, as the source records. Null for none (and not written then).

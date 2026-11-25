@@ -815,7 +815,7 @@ Folders have no category, so folder actions follow the drive (roles), as today.
      stay full. It defaults to all, so existing rules don't change;
    - tests in the shared catalog suites (SQLite, LiteDB, PostgreSQL).
 
-   *Built 2026-11-25, awaiting review* (Ternary.Data Core and tests, uncommitted):
+   *Built and committed 2026-11-25* (Ternary.Data.Core 7ed9c92, Ternary.Data d400116):
    - **`FileChange`** gains `FileType`, the type the file has once the change is made (an
      upload's, in one request or in parts, or a classification's new one; otherwise the target's),
      and `FormerType`, the target's type as it was when the change was made.
@@ -837,6 +837,57 @@ Folders have no category, so folder actions follow the drive (roles), as today.
      with a file type in at most one. Unclassified is built in and can't be listed;
    - checked on save (names, the models are file types, none twice), and renamed models follow;
    - the Studio: a **File Categories** page under Schema, beside the file type models.
+
+   Decided 2026-11-25 (the user):
+   - **Data Sources' files get a system file type,** Data source file (`DataSourceFile`, no
+     fields), in the reserved Data Sources category (as recommended).
+   - **The category is picked in the Model Builder:** a file type model can't be saved without
+     one.
+
+   *Built and committed 2026-11-25* (Gears; the full suite, Scale aside: 100 passed, 4 skipped):
+   - **The file** (`Files/FileCategories.cs`): `.gears/file-categories.json` holds the project's
+     categories (name, description) and each one's file types.
+     - A file type's category is on its model in the document (`RecordModel.FileCategory`), as a
+       property's Converters are. A model save writes it into the file, so a renamed model moves and
+       a removed one goes.
+     - The categories page edits only the names and descriptions.
+     - Names have 1 to 50 letters, digits, spaces, dashes and underscores, are unique case aside, and
+       can't be a reserved category's name.
+   - **The reserved categories** are built in and never listed in the file: Unclassified holds
+     files with no type, and Data Sources holds `DataSourceFile`. A model can't be in a reserved
+     category, nor be a file type named as a system type.
+   - **The model save** (`ModelService`) refuses a file type with no category, or with a category
+     the project doesn't have. A changed category is a safe change.
+   - **`FileCategoryService`:** `GET`/`PUT /api/projects/{id}/file-categories` (Viewer reads,
+     Builder saves).
+     - A save commits without a build, and Development stays applied.
+     - A renamed category (`originalName`) keeps its file types, and one that still holds file types
+       can't be removed.
+     - A project with no repository gets one, so its categories can come before its first file type.
+     - The state lists file type models in no category (`unplaced`).
+   - **Data source files:** new ones get `DataSourceFile` (`ProjectFiles.Upload`, from their
+     `gears.dataSource` metadata). Existing ones are given it once per environment while the server
+     runs, before the app starts (`Prepare`) and when Gears opens the catalog. Classifying refuses
+     to change a data source file's type, and refuses to give the system type to any other file.
+   - **The Studio:**
+     - **Schema › File Categories** (`FileCategoriesPanel.vue`): the categories with their file
+       types, a warning for file types in no category, and the reserved categories, which can't be
+       edited;
+     - the Model Builder's file type settings get **File Category**;
+     - the Files page and the type dialog show the system type as "Data source file", read-only.
+   - **The glossary's** File Category entry names the reserved categories and the system type.
+     User Group is marked built.
+   - **Tests:**
+     - `FileCategoriesTests` (Core): categories of types, names, models' categories, the file
+       (Core: 364 passed).
+     - `FileCategoryTests` (Integration): the reserved categories, and a file type refused without a
+       category. Also bad, reserved and repeated names, and Editors refused. Models choose their
+       category, a held category can't be removed, and a rename keeps its file types. Then a
+       renamed model, the reserved category and system names refused, and data source files
+       typed and locked.
+     - `FileTypeTests`, `FileQueryTests`, `MetadataExitTests` and `OrganizeNodeTests` now save a
+       category first. `FileQueryTests` expects the data source's CSV to be a Data source file.
+       The test helper `SaveModelAsync` reads the head commit when a document names none.
 3. **Grants per environment:**
    - `GearsFileGrant` in the Gears database: project, environment, category, a group or a role,
      and the six permissions;
