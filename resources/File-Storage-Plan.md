@@ -952,6 +952,17 @@ Folders have no category, so folder actions follow the drive (roles), as today.
    Database, with the caller's role and groups from the proxy), and the Files source that pages'
    queries read.
 
+   Decided 2026-11-25 (the user, both as recommended):
+   - **The app reads the categories from its Project Database too:** Gears writes each
+     environment's file type → category map there (`gears_file_categories`, beside the grants).
+     It writes Development's when the categories are saved, and every environment's at its
+     commit when its app starts (so model saves and promotions, which restart it). The app is
+     never out of step, and a rename can't open a category in the app until its next build.
+   - **Joins to Files get a join condition:** Ternary.Data.Query gains a condition on a join's
+     ON clause (every dialect, and LiteDB's in-memory joins). A hidden file then just isn't
+     joined: the record stays, without its file columns. So 4b is the app's catalog, and **4c**
+     is the Files source and joins in pages' queries, on that Ternary.Data groundwork.
+
    **4a.** *Built and committed 2026-11-25* (Gears; the full suite, Scale aside: 102 passed, 4 skipped):
    - **The rule** (`Files/CategoryRules.cs`, an `IFileRules`):
      - a file's category comes from its type (`FileCategories.CategoryOf`);
@@ -991,6 +1002,35 @@ Folders have no category, so folder actions follow the drive (roles), as today.
        - a Viewer reads HR's file and a Builder deletes it;
        - with the grants cleared, roles decide again.
      - `FileTypeTests`, `PageFileTests`, `StorageExitTests` and the file tests nearby pass.
+
+   **4b.** *Built and committed 2026-11-25* (Gears; the full suite, Scale aside: 103 passed, 4 skipped):
+   - **The map in the Project Database:** `FileCategoryRow` (`gears_file_categories`: a
+     category and its file types, one per line) beside the grants, in the vault's record
+     interface. `FileGrantService.WriteCategoriesAsync` writes an environment's at a commit,
+     and only when it changed:
+     - Development's when the categories are saved (`FileCategoryService`, after the rename
+       moves the grants);
+     - every environment's at the app's commit when its app starts (`AppHostManager`, beside
+       the vault's and the file store's tables). Model saves and promotions restart the app.
+   - **The app** (the template, which Gears owns):
+     - `GearsVault.cs` gains its own copies of the records, `GearsFileGrant` and
+       `GearsFileCategory`;
+     - `GearsStorage.Open` adds the caller's rules (`CallerRules`): their role and groups as
+       `GearsHost` makes them from the proxy's headers, with the categories and grants read from
+       the Project Database on each request, through `CategoryRules.For` (Ternary.Gears.Core);
+     - no rules for code with no request, a service key (its role is "Service"), or a Builder
+       and up;
+     - the startup adds `IHttpContextAccessor`.
+   - **Tests:** `FileCategoryAppTests` (Integration), through the proxy, with HR granted to
+     Finance (see, change):
+     - Finance reads HR's file, but can't delete it (403);
+     - an Editor outside Finance gets 404 for it, its info and its delete, but reads Unclassified
+       files;
+     - the owner isn't limited;
+     - a category renamed in the Studio without a build is followed by the app at once;
+     - with the grants cleared, roles decide.
+
+     `AppStorageTests` still passes, and the packages are repacked to the scratchpad feed.
 5. **Classify on file components:**
    - the File and Files inputs, the record's Files tab and the upload area get **Classify**:
      Fixed (a file type), Ask (a list of allowed types), or None;

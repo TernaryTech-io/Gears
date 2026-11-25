@@ -72,6 +72,7 @@ public sealed class AppHostManager : IDisposable
     public const string KeyHeader = "X-Gears-Host-Key";
 
     private const int LogCapacity = 2000;
+    private readonly Files.FileGrantService _grants;
     private static readonly HttpClient Probe = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
 
     // By part and id: the app's is empty; each of an environment's Workers has its own (step 5).
@@ -90,9 +91,10 @@ public sealed class AppHostManager : IDisposable
     /// <summary>Creates the manager; it restarts wanted apps when their environment is updated.</summary>
     public AppHostManager(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue,
         IDataSourceProvider<IGearsRecord, Key> db, Vault.ProjectVault vault, ProjectWorkers workers, NodeCatalogs catalogs, IOptions<WorkspaceOptions> options,
-        ILogger<AppHostManager> logger, Files.ProjectFiles files)
+        ILogger<AppHostManager> logger, Files.ProjectFiles files, Files.FileGrantService grants)
     {
         _files = files;
+        _grants = grants;
         _workers = workers;
         _catalogs = catalogs;
         _workspace = workspace;
@@ -434,6 +436,9 @@ public sealed class AppHostManager : IDisposable
         // The file store's tables, current, so the app's files routes (its catalog) can use them.
         if (_files.Prepare(project, kind) is { } filesProblem)
             context.Log($"The file store isn't ready, so the app's files may not work: {filesProblem}");
+        // The File Categories at its commit, beside the grants, for the app's catalog (S6b step 4b).
+        if (await _grants.WriteCategoriesAsync(project, kind, commit, context.Token) is { } categoriesProblem)
+            context.Log($"The File Categories couldn't be written for the app, so its files follow roles alone: {categoriesProblem}");
 
         var folder = Path.GetDirectoryName(dll)!;
         var port = FreePort();

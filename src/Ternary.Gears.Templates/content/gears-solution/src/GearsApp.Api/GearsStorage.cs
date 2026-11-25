@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Security.Claims;
 using Ternary.Data;
 using Ternary.Gears;
 using Ternary.Gears.Files;
@@ -62,7 +63,31 @@ public static class GearsStorage
         }
         var readOnly = file.Storages.Where(s => s.ReadOnly).Select(s => s.Name).ToList();
         var database = services.GetRequiredService<GearsVaultProvider>();
-        return new FileCatalog(database.OpenFileStore, storages, readOnly.Count > 0 ? FileRules.ReadOnly(readOnly) : FileRules.None, logger);
+        return new FileCatalog(database.OpenFileStore, storages,
+            FileRules.All(readOnly.Count > 0 ? FileRules.ReadOnly(readOnly) : FileRules.None, CallerRules(services, database)), logger);
+    }
+
+    /// <summary>
+    /// The caller's File Category grants (File-Storage-Plan S6b): their role and groups as the
+    /// proxy says (<see cref="GearsHost"/>), and this environment's categories and grants, which
+    /// Gears keeps beside the vault. None for code with no request, a service key, or a Builder and up.
+    /// </summary>
+    private static IFileRules CallerRules(IServiceProvider services, GearsVaultProvider database)
+    {
+        var user = services.GetService<IHttpContextAccessor>()?.HttpContext?.User;
+        if (user?.Identity?.IsAuthenticated != true
+            || !Enum.TryParse<Ternary.Gears.Records.ProjectRole>(user.FindFirstValue(ClaimTypes.Role), out var role)
+            || role >= Ternary.Gears.Records.ProjectRole.Builder)
+            return FileRules.None;
+        var categories = new FileCategoriesFile
+        {
+            Categories = [.. database.Find<GearsFileCategory>(q => q.ToList())
+                .Select(c => new FileCategory { Name = c.Category, FileTypes = [.. c.FileTypes.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)] })]
+        };
+        var grants = database.Find<GearsFileGrant>(q => q.ToList()).Select(g => (g.Category, new FileGrantView(g.Grantee,
+            Enum.TryParse<GranteeKind>(g.GranteeKind, out var kind) ? kind : GranteeKind.Group,
+            new FilePermissions(g.See, g.Add, g.Change, g.Move, g.Delete, g.ManageHolds))));
+        return CategoryRules.For(new FileCaller(role, [.. user.FindAll(GearsHost.GroupClaim).Select(c => c.Value)]), categories, grants);
     }
 
     // The build names each integration's assembly in this one's metadata (GearsIntegration).
@@ -87,6 +112,8 @@ internal sealed class GearsStorageStartup : IHostingStartup
     public void Configure(IWebHostBuilder builder)
         => builder.ConfigureServices(services =>
         {
+            // The request's caller, for the File Category grants.
+            services.AddHttpContextAccessor();
             services.AddSingleton<IGearsSecrets, GearsVaultSecrets>();
             services.AddSingleton<IIntegrationCredentials>(provider => new VaultCredentials(provider.GetRequiredService<IGearsSecrets>()));
             services.AddScoped<IFileCatalog>(GearsStorage.Open);

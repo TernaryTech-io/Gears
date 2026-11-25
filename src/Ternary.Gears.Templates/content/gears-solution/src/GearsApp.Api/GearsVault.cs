@@ -53,6 +53,31 @@ public class GearsVaultSecret : RecordBase, IGearsVaultRecord
     public string? UpdatedBy { get; set; }
 }
 
+/// <summary>A File Category grant, as Gears stores it beside the vault (File-Storage-Plan S6b): what a group or role may do with a category's files here.</summary>
+[DbTable("gears_file_grants")]
+public class GearsFileGrant : RecordBase, IGearsVaultRecord
+{
+    public string Category { get; set; } = string.Empty;
+    public string Grantee { get; set; } = string.Empty;
+    public string GranteeKind { get; set; } = "Group";
+    public bool See { get; set; }
+    public bool Add { get; set; }
+    public bool Change { get; set; }
+    public bool Move { get; set; }
+    public bool Delete { get; set; }
+    public bool ManageHolds { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+    public string? UpdatedBy { get; set; }
+}
+
+/// <summary>A File Category and its file types (one per line), as Gears writes them for this environment's commit.</summary>
+[DbTable("gears_file_categories")]
+public class GearsFileCategory : RecordBase, IGearsVaultRecord
+{
+    public string Category { get; set; } = string.Empty;
+    public string FileTypes { get; set; } = string.Empty;
+}
+
 internal sealed class GearsVault(GearsVaultProvider provider, IConfiguration configuration) : IGearsVault
 {
     public const string KeySetting = "Gears:VaultKey";

@@ -49,6 +49,26 @@ public class VaultSecret : RecordBase, IGearsVaultRecord
 }
 
 /// <summary>
+/// A File Category as an environment's app sees it (File-Storage-Plan S6b step 4b): its name
+/// and its file types, as <c>.gears/file-categories.json</c> has them at the environment's commit.
+/// Gears writes these beside the grants when the categories change (a save in Development, an app
+/// start anywhere), so the app matches file types to grants without being built again. The
+/// reserved categories aren't here: they're built in.
+/// </summary>
+[DbTable(TableName)]
+public class FileCategoryRow : RecordBase, IGearsVaultRecord
+{
+    /// <summary>The table (or collection) in the Project Database.</summary>
+    public const string TableName = "gears_file_categories";
+
+    /// <summary>The category's name.</summary>
+    public string Category { get; set; } = string.Empty;
+
+    /// <summary>Its file types, by model name, one per line.</summary>
+    public string FileTypes { get; set; } = string.Empty;
+}
+
+/// <summary>
 /// A File Category grant (File-Storage-Plan S6b step 3): what a User Group or a role below
 /// Builder may do with a category's files in this environment. Kept in the environment's Project
 /// Database beside the vault, so the app reads the same table (with its own copy of the record).

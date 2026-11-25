@@ -158,6 +158,45 @@ public sealed class FileGrantService(ProjectVault vault, ProjectWorkspace worksp
         }
     }
 
+    /// <summary>
+    /// Writes the environment's categories into its Project Database (<see cref="FileCategoryRow"/>,
+    /// S6b step 4b), so its app matches file types to grants: those at <paramref name="commit"/>
+    /// (an app's start), or at the environment's own (Development's head). Nothing happens before
+    /// it has a database. Returns why it couldn't, or null.
+    /// </summary>
+    public async Task<string?> WriteCategoriesAsync(GearsProject project, EnvironmentSlug slug, string? commit = null, CancellationToken token = default)
+    {
+        FileCategoriesFile file;
+        if (commit is null)
+            file = await CategoriesFileAsync(project, slug, token);
+        else
+        {
+            var bytes = await workspace.ReadBytesAtAsync(project, commit, FileCategories.Path, token);
+            file = FileCategories.Parse(bytes is null ? null : System.Text.Encoding.UTF8.GetString(bytes));
+        }
+        try
+        {
+            vault.Use(project, slug, source =>
+            {
+                var rows = source.Query<FileCategoryRow>(q => q.ToList()).ToList();
+                var wanted = file.Categories.Select(c => (c.Name, Types: string.Join("\n", c.FileTypes))).ToList();
+                if (rows.Count == wanted.Count && rows.OrderBy(r => r.Category, StringComparer.Ordinal).Select(r => (r.Category, r.FileTypes))
+                        .SequenceEqual(wanted.OrderBy(w => w.Name, StringComparer.Ordinal)))
+                    return 0;
+                foreach (var row in rows)
+                    source.Delete(row);
+                foreach (var (name, types) in wanted)
+                    source.Insert(new FileCategoryRow { Category = name, FileTypes = types });
+                return 0;
+            });
+            return null;
+        }
+        catch (GearsException e) when (e.Error == GearsError.Validation)
+        {
+            return e.Message;
+        }
+    }
+
     /// <summary>The environment's grants as stored, for keeping them across a recreate of its database. Empty when they can't be read.</summary>
     internal IReadOnlyList<FileGrant> Keep(GearsProject project, EnvironmentSlug slug)
     {

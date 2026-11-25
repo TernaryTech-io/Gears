@@ -87,6 +87,8 @@ public sealed class FileCategoryService(ProjectWorkspace workspace, BuildQueue q
             // Development's grants follow a renamed category. Another environment's keep the old name once
             // it's promoted: shown there as for a category it doesn't have, for an Owner to give again.
             grants.Rename(project, renames);
+            // Development's app reads the categories from its database, so it's in step at once (S6b step 4b).
+            await grants.WriteCategoriesAsync(project, EnvironmentSlug.Development, commit, token);
             return new FileCategoriesSave(new(commit, next.Categories, FileCategories.Reserved, Unplaced(project, next)), []);
         }
     }
