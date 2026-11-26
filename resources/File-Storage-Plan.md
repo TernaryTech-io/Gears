@@ -583,6 +583,176 @@ catalog ids.
 **S10's OAuth work can move earlier** if the API storages matter sooner. It doesn't depend on
 anything after S2.
 
+### S8: Moving files, and templates, in steps (drafted 2026-11-26)
+
+**Decided by the user, 2026-11-26:**
+- **A copy keeps the file type, its fields, the tags and people's metadata,** but not the links.
+  It's a new file with an id of its own, linked to nothing until something links it.
+- **A move between storages keeps the catalog id** (as decided before). It writes the target,
+  checks the hash, switches the record to the target, then deletes the source. If that last
+  delete fails (the source is offline or read-only), the move still counts. Gears retries the
+  delete later, and if it still can't, records a **left behind** event on the file, which shows
+  in its history.
+- **The File Explorer gets Copy to… and Move to…:** pick a drive and a folder. They run the
+  same code as the nodes, as a background job with progress in the explorer's queue, through
+  the caller's rules.
+- **Templates are Gears' own for now.** New pipeline and New workflow get Start from a
+  template. Templates a project makes come later.
+- **Run workflow… shows in both explorers,** the Studio's and the app's (the app's while it's
+  running), with the actions the caller's role allows.
+- **Moving a folder with its contents to another storage comes later.** In S8, files move
+  between storages, and a folder moves within its storage.
+- **Zip takes a folder, or the run's files:** a new Gather node collects a run's items into one,
+  so Zip can take what List files found.
+
+**What's there:**
+- **The catalog renames, moves within a storage, deletes, restores and purges** (S1, S7). It
+  can't copy, or move a file to another storage.
+- **Providers** have `CopyAsync` and `MoveAsync` inside one storage, by `ServerCopy`,
+  `ServerMove` and `Rename`, and every provider reads and writes streams. Nothing yet streams
+  from one provider into another.
+- **Storage nodes:** Scan storage, Read properties, Record files (S4).
+- **Files nodes:** Set file type, Set metadata, Set tags, Link to record, Unlink, Match files
+  (S5). They find their file by a value holding its id (`file.id` by default).
+- **There's no List files node,** so a pipeline can only reach files a trigger or a scan hands it.
+  The tiering, backup and orphan templates need one.
+- **No node gathers items into one,** so nothing can take "the run's files" yet (step 3 adds
+  Gather).
+- **New pipeline and New workflow** start from a blank canvas. The Index pipeline (S4) is the
+  only definition Gears writes for a project.
+
+**The steps:**
+1. **Ternary.Data: copy, move between storages, and verify** (`FileCatalog`):
+   - **`CopyAsync(id, storage, folder, name?, by)`:** streams the content from its provider into
+     the target's. Inside one storage that has `ServerCopy`, the provider copies it. The copy
+     keeps the file type, tags and metadata (not `source.*`, which belongs to the original's
+     storage). The file type's fields are Gears' (step 2).
+   - **`TransferAsync(id, storage, folder, by)`:** a move to another storage, keeping the id:
+     1. write the target (in parts where the target needs them);
+     2. check the hash (SHA-256 as it streams, against the stored one, or the target's own);
+     3. switch the record to the target (`Storage`, `ExternalId`, `ParentFolderId`), with a
+        `moved` event naming both drives;
+     4. delete the source.
+
+     If step 4 fails, a `StorageCleanup` row keeps what's left, and `CleanUpAsync` retries it
+     with a backoff. After the last try it writes a `left-behind` event. A failure before step 3
+     deletes what was written to the target, and the file stays where it was.
+   - **`VerifyAsync(id)`:** reads the content whole and compares its hash. A mismatch is a
+     `verify-failed` event, and the result says so.
+   - **The rules:** a copy needs See on the source and Add in the target; a move needs Move on
+     the source and Add in the target; a read-only target refuses both. They're `FileAction`s
+     `Copy` and `Transfer`, so `Allows` answers them too.
+   - **Tests:** `FileCatalogTestsBase` (Database ↔ memory storage, and within one), the Path
+     storage, a source whose delete fails (left behind after the retries), and a hash mismatch.
+
+   *Built and committed (2026-11-26):* the server Integration suite passed (110 passed, 4 skipped,
+   38 minutes), as did Core (377) and Pipelines.
+   - **The calls:** `IFileCatalog.CopyAsync`, `TransferAsync`, `VerifyAsync` and `CleanUpAsync`,
+     with `FileVerification` and `FileCatalog.CleanupDelays` (1 minute, 10 minutes, 1 hour,
+     6 hours, 1 day). The content streams through `Sha256ReadStream` (`WriteCopy`), or the
+     storage copies it inside one with `ServerCopy`. A hash that doesn't match the catalog's or the
+     target's removes what was written.
+   - **What a move changes:** the file gets a fresh content id outside the Database, loses its
+     `source.*` metadata (the new storage's next scan writes its own), and stops being Missing.
+     A deleted file is refused (restore it first). A move into the file's own storage is
+     `MoveAsync`.
+   - **Read-only storages:** `CatalogStorage.ReadOnly` is new, so the catalog itself knows a
+     read-only storage, whatever its provider could do. A move out of one leaves the original and
+     writes `left-behind` at once. Gears sets it in `EnvironmentCatalogs`, `GearsStorages` and the
+     app template's `GearsStorage`.
+   - **The rules:** `FileAction.Copy` and `Transfer` are new, and `FileChange.To` names the target
+     storage. `FileRules.ReadOnly` refuses them only into a read-only storage. Gears'
+     `CategoryRules` needs See and Add for a copy, and Move and Add for a move to another storage.
+     It allowed actions it didn't know, so it had to learn these two now.
+   - **The cleanup:** a `StorageCleanup` table is new, and every store makes it, as `StorageScan`
+     was made. The events `copied`, `left-behind`, `verified` and `verify-failed` are new. The
+     memory storage gains `FailDeletes` and `Tamper` for the tests.
+   - **Tests:**
+     - five new catalog tests: copies (into a folder of another storage, inside Share by the
+       storage, inside the Database streamed), moves (the Database → Share → Disk → the Database,
+       with the original gone each time), retries then left behind, read-only storages, and
+       content changed outside the catalog (copy and move refused, Verify fails, good files pass);
+     - the upgrade test drops `StorageCleanup` too;
+     - the catalog suite passes on SQLite, MsSql, PgSql and MySql (42 each), and on LiteDB and
+       MongoDB (41, 1 skipped). The containers were throwaway ones and were removed;
+     - `CategoryRulesTests` covers copies and moves, Gears Core passes (377), and
+       `FileExplorerAppTests` passes on the repacked feed.
+2. **The Move nodes and List files** (Gears Core, category Storage):
+   - **List files:** a storage and folder (subfolders or not), or the whole catalog, filtered
+     by file type, status (Attached, Orphaned, Missing…), tags, and "not changed in N days".
+     An item per file, out of Files, each with `file.id` as the other nodes expect, read a page
+     at a time.
+   - **Copy file, Move file, Rename file, Delete file, Verify file:** each finds the item's file as
+     the Files nodes do. Copy and Move take a storage and a folder path, made if missing. Copy
+     also copies the file type's fields (the record in its table, keyed by the new file). An
+     Execute step changes nothing.
+   - **Cleanup:** the server runs `CleanUpAsync` for each environment on a timer, so a move's
+     source is retried whether or not a pipeline runs.
+   - **Tests:** the nodes in Pipelines' unit tests over a memory catalog; a pipeline in the server
+     suite that moves files from App files to a Path storage.
+3. **Gather, Zip and Unzip:**
+   - **Gather** (category Flow): waits for every item of the run to reach it, then sends one item
+     out, holding the others' values as a list (`items`). It holds only values, never content
+     (files go by id). A limit on the count (10,000 by default) fails the run rather than hold
+     too much. It's a pipeline and workflow node both.
+   - **Zip:** a storage folder (subfolders or not), or the files in a gathered item's `items`
+     (each one's `file.id`), into one `.zip` in a target folder. The content is streamed
+     through a temporary file (ZIP needs to seek to write its index), and there's a size limit
+     (a setting, 2 GB by default).
+   - **Unzip:** a `.zip` file's entries into a folder, made if missing. Names are checked as
+     uploads' are, and an entry that would leave the folder (`../`) is refused. There are limits
+     on the entry count and the expanded size, against zip bombs.
+
+   Both are Storage nodes; Unzip sends an item per new file out of Files.
+4. **The explorer's Copy to… and Move to…:**
+   - **Gears UI** (0.14.0, which you publish):
+     - `ExplorerProvider` gains optional `copy` and `transfer`;
+     - `TFileExplorer` gains Copy to… and Move to… in the menu, and a destination dialog with the
+       drives' tree, folders only;
+     - the uploads queue shows these jobs too.
+   - **The Studio's routes:** `explorer/copy` and `explorer/transfer` start a job for the chosen
+     items, and `explorer/jobs/{id}` reports its progress and each item's outcome. Moves within a
+     drive keep using `move`.
+   - **The app's routes (Ternary.Data.Api):** `storage/copy` and `storage/transfer` take one item
+     per request, and the explorer's queue runs them in turn. The app has nowhere to keep a job,
+     and a request per item keeps each one short.
+   - **Where it shows:** both explorers, the Studio's Files page and the app's Files page.
+5. **Run workflow…:**
+   - **The trigger:** an **Explorer action** trigger, like Page action (A5): a label, the
+     role that may run it, and which items it takes (files, folders, either; by file type).
+   - **The menu:** the explorer's menu lists the actions the caller may run for what's chosen.
+     Running one sends the chosen items to the workflow, one item each, and the queue shows the
+     run's outcome.
+   - **Where it shows:** the Studio's explorer, and the app's while it's running.
+6. **Templates:**
+   - **The catalog:** Gears ships definitions with their parameters (`Ternary.Gears.Core`,
+     `Automation/Templates`).
+   - **Start from a template:** New pipeline and New workflow show the templates. Picking one
+     asks for its parameters (storages, folders, file types, days, a reviewer), then writes an
+     ordinary definition. Nothing links it to the template afterwards.
+   - **The four templates:**
+     - **Hot to cold tiering:** Schedule, List files (types, not changed in N days), Move file
+       to the cold storage.
+     - **Backup and replicate:** Schedule, List files (changed since the last run), Copy file to
+       the second storage, Verify file, and an Email with the counts.
+     - **Intake and classify:** File arrived, Set file type (from the folder or name), Read
+       properties, Match files, and a Review where nothing matched.
+     - **Orphan clean-up:** Schedule, List files (Orphaned, older than N days), a Review, then
+       Delete file.
+7. **The exit test:**
+   - copy and move between App files, a Path storage and S3 (MinIO, a throwaway container),
+     with ids, links, fields and hashes checked;
+   - a source whose delete fails, then the retry that clears it;
+   - the explorer's Copy to… and Move to… by both routes, with the grants;
+   - each template written and run once;
+   - a Playwright run of Copy to… and Run workflow… in the Studio (`e2e/explorer.spec.ts`).
+
+**Left for later:**
+- project-made templates (Save as template);
+- moving a folder with its contents between storages (a folder moves within its storage, as now;
+  between storages, List files and Move file do it file by file);
+- copying versions or holds (S9).
+
 ### S7: The File Explorer, in steps (drafted 2026-11-25)
 
 **Decided by the user, 2026-11-25:**

@@ -54,7 +54,7 @@ public static class GearsStorage
                     logger.LogWarning("The storage {Storage}'s location is a {Kind} one, but it's a {StorageKind} storage, so it's left out.", storage.Name, location.Kind, storage.Kind);
                     continue;
                 }
-                storages.Add(new CatalogStorage(storage.Name, Registry.CreateStorage(storage.Kind, location.Settings, storage.Credential, services)));
+                storages.Add(new CatalogStorage(storage.Name, Registry.CreateStorage(storage.Kind, location.Settings, storage.Credential, services)) { ReadOnly = storage.ReadOnly });
             }
             catch (Exception e) when (e is GearsException or TernaryDataException or InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
             {

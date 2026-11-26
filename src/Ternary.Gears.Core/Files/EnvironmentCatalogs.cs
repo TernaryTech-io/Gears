@@ -99,7 +99,10 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
                         unavailable[storage.Name] = $"{storage.Name} has no location here yet: a Builder sets it on the Storages page.";
                         continue;
                     }
-                    opened.Add(new CatalogStorage(storage.Name, ProjectIntegrations.ServerRegistry.CreateStorage(storage.Kind, location, storage.Credential, services)));
+                    opened.Add(new CatalogStorage(storage.Name, ProjectIntegrations.ServerRegistry.CreateStorage(storage.Kind, location, storage.Credential, services))
+                    {
+                        ReadOnly = storage.ReadOnly
+                    });
                 }
                 catch (Exception e) when (e is GearsException or TernaryDataException or InvalidOperationException or ArgumentException or IOException
                     or UnauthorizedAccessException)

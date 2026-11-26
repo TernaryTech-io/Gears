@@ -71,7 +71,7 @@ public sealed class DefinedStorages(IServiceProvider services, Func<IFileStore> 
                     unavailable[storage.Name] = $"{storage.Name}'s location is a {location.Kind} one, but it's a {storage.Kind} storage.";
                     continue;
                 }
-                opened.Add(new CatalogStorage(storage.Name, registry.CreateStorage(storage.Kind, location.Settings, storage.Credential, services)));
+                opened.Add(new CatalogStorage(storage.Name, registry.CreateStorage(storage.Kind, location.Settings, storage.Credential, services)) { ReadOnly = storage.ReadOnly });
             }
             catch (Exception e) when (e is GearsException or TernaryDataException or InvalidOperationException or ArgumentException or IOException
                 or UnauthorizedAccessException)

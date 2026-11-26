@@ -101,6 +101,16 @@ public sealed class CategoryRules : IFileRules
             case FileAction.Move:
                 Need(change, category, In(category).Move, "move");
                 break;
+            case FileAction.Copy:
+                // A copy is a new file of the same type: seen where it is, added where it goes.
+                Need(change, category, In(category).See, "see");
+                Need(change, category, In(category).Add, "add");
+                break;
+            case FileAction.Transfer:
+                // A move to another storage: moved out, and added in.
+                Need(change, category, In(category).Move, "move");
+                Need(change, category, In(category).Add, "add");
+                break;
             case FileAction.Delete or FileAction.Restore:
                 Need(change, category, In(category).Delete, "delete");
                 break;

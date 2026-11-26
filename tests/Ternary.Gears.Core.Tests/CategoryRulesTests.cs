@@ -75,6 +75,23 @@ public class CategoryRulesTests
     }
 
     [Fact]
+    public void A_copy_needs_see_and_add_and_a_move_to_another_storage_move_and_add()
+    {
+        // Finance sees and adds HR's reviews (so copies them), but doesn't move them.
+        var finance = Rules(ProjectRole.Editor, "Finance");
+        finance.Check(Change(FileAction.Copy, "Review") with { To = "Share" });
+        var refused = Assert.Throws<FileRuleException>(() => finance.Check(Change(FileAction.Transfer, "Review") with { To = "Share" }));
+        Assert.Contains("move", refused.Message, StringComparison.Ordinal);
+        // Legal has no grants: the role decides, and an Editor may both.
+        var editor = Rules(ProjectRole.Editor);
+        editor.Check(Change(FileAction.Copy, "Contract") with { To = "Share" });
+        editor.Check(Change(FileAction.Transfer, "Contract") with { To = "Share" });
+        // Someone who can't see HR can't copy from it; a Viewer copies nothing.
+        Assert.Throws<FileRuleException>(() => editor.Check(Change(FileAction.Copy, "Review") with { To = "Share" }));
+        Assert.Throws<FileRuleException>(() => Rules(ProjectRole.Viewer, "Finance").Check(Change(FileAction.Copy, "Review") with { To = "Share" }));
+    }
+
+    [Fact]
     public void What_can_be_seen_is_by_type()
     {
         Assert.True(Rules(ProjectRole.Editor, "Finance").Visible("").IsAll);
