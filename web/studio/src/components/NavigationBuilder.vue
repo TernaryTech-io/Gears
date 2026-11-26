@@ -4,12 +4,14 @@
 // page's place in the menu, whether it's shown, and who can open it (everyone, or only some User
 // Groups, matched by name in each environment; Builders always can). New pages are made in the
 // Page Builder. Changes are a draft until saved: the menu is committed to Development with the
-// project's files (.gears/navigation.json), and promoted.
+// project's files (.gears/navigation.json), and promoted. The app's built-in Files page
+// (File-Storage-Plan S7 step 6) is turned on here, with its title and icon, and is in the menu as
+// the page named $files.
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useToast, type DropdownItem, type SelectItem } from '@ternarytech-io/gears-ui'
 import TSortableTree from '@ternarytech-io/gears-ui/components/TSortableTree.vue'
-import { api, errorText, type Project } from '../api'
+import { api, errorText, filesPageName, type Project } from '../api'
 import { arrange, byPageOrder, defaultPageIcon, menuPages, type AppNavigation, type MenuNode, type MenuPage } from '../appNavigation'
 import SaveBuildGroup from './SaveBuildGroup.vue'
 import DraftNotice from './DraftNotice.vue'
@@ -21,11 +23,15 @@ const router = useRouter()
 const toast = useToast()
 
 const pages = ref<MenuPage[]>([])
+/** The Page Builder's pages, and the Files page after them while it's on. */
+const menuEntries = computed<MenuPage[]>(() => nav.value.files
+  ? [...pages.value, { name: filesPageName, title: nav.value.files.title || 'Files', icon: nav.value.files.icon || 'folders', order: pages.value.length }]
+  : pages.value)
 /** A page's icon in the menu: the one its page sets, or the default. */
-const iconOf = (name: string) => pages.value.find(p => p.name === name)?.icon ?? defaultPageIcon
+const iconOf = (name: string) => menuEntries.value.find(p => p.name === name)?.icon ?? defaultPageIcon
 const loaded = ref(false)
 const error = ref('')
-const nav = ref<AppNavigation>({ menu: [], hidden: [], access: {} })
+const nav = ref<AppNavigation>({ menu: [], hidden: [], access: {}, files: null })
 const saved = ref('')
 const busy = ref(false)
 const selected = ref<string | null>(null)
@@ -37,11 +43,14 @@ const draft = useEditorDraft<AppNavigation>(() => canEdit.value && loaded.value 
 
 /** Takes the saved menu, arranged for the pages there are now (new pages go last). */
 function apply(navigation: AppNavigation) {
-  const names = new Set(pages.value.map(p => p.name))
+  const files = navigation.files ? { title: navigation.files.title ?? null, icon: navigation.files.icon ?? null } : null
+  const all = files ? [...pages.value, { name: filesPageName, title: null, icon: null, order: pages.value.length }] : pages.value
+  const names = new Set(all.map(p => p.name))
   nav.value = {
-    menu: arrange(pages.value, navigation.menu),
+    menu: arrange(all, navigation.menu),
     hidden: navigation.hidden.filter(n => names.has(n)),
-    access: Object.fromEntries(Object.entries(navigation.access).filter(([n]) => names.has(n)))
+    access: Object.fromEntries(Object.entries(navigation.access).filter(([n]) => names.has(n))),
+    files
   }
   saved.value = JSON.stringify(nav.value)
 }
@@ -95,7 +104,8 @@ function discard() {
   nav.value = JSON.parse(saved.value)
 }
 
-const pageOf = (name: string) => pages.value.find(p => p.name === name)
+const pageOf = (name: string) => menuEntries.value.find(p => p.name === name)
+const isFiles = (name: string | null) => name === filesPageName
 const titleOf = (name: string) => pageOf(name)?.title || name
 const hidden = (name: string) => nav.value.hidden.includes(name)
 const limited = (name: string) => name in nav.value.access
@@ -146,7 +156,7 @@ function toggleHidden(name: string) {
 function rowMenu(item: MenuNode, depth: number): DropdownItem[][] {
   const at = locate(item.name)!
   return [
-    [{ label: 'Open in the Page Builder', icon: 'layout-dashboard', onSelect: () => editPage(item.name) }],
+    ...(isFiles(item.name) ? [] : [[{ label: 'Open in the Page Builder', icon: 'layout-dashboard', onSelect: () => editPage(item.name) }]]),
     [
       { label: 'Move up', icon: 'arrow-up', disabled: at.index === 0, onSelect: () => moveBy(item.name, -1) },
       { label: 'Move down', icon: 'arrow-down', disabled: at.index === at.list.length - 1, onSelect: () => moveBy(item.name, 1) },
@@ -166,7 +176,28 @@ function newPage() {
 }
 function reset() {
   if (!confirm("Put the menu back in the pages' own order, with no sub-pages? Hidden pages are shown again. Nothing changes until you save.")) return
-  nav.value = { menu: byPageOrder(pages.value), hidden: [], access: {} }
+  nav.value = { menu: byPageOrder(menuEntries.value), hidden: [], access: {}, files: nav.value.files }
+}
+
+// The built-in Files page: on, it joins the menu last; off, it leaves it (its sub-pages move up).
+function setFiles(on: boolean) {
+  if (on === !!nav.value.files) return
+  if (on) {
+    nav.value.files = { title: null, icon: null }
+    nav.value.menu.push({ name: filesPageName, children: [] })
+    selected.value = filesPageName
+    return
+  }
+  const without = (nodes: MenuNode[]): MenuNode[] => nodes.flatMap(n => n.name === filesPageName ? without(n.children) : [{ ...n, children: without(n.children) }])
+  nav.value.menu = without(nav.value.menu)
+  nav.value.hidden = nav.value.hidden.filter(n => n !== filesPageName)
+  const { [filesPageName]: _, ...rest } = nav.value.access
+  nav.value.access = rest
+  nav.value.files = null
+  if (isFiles(selected.value)) selected.value = nav.value.menu[0]?.name ?? null
+}
+function setFilesField(field: 'title' | 'icon', value: string) {
+  if (nav.value.files) nav.value.files = { ...nav.value.files, [field]: value.trim() ? value : null }
 }
 
 // The selected page's settings.
@@ -192,7 +223,7 @@ const groupItems = computed<SelectItem<string>[]>(() => {
 function setGroups(name: string, groups: string[]) {
   nav.value.access = { ...nav.value.access, [name]: groups }
 }
-const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n => pageOf(n)).length)
+const shownCount = computed(() => menuEntries.value.length - nav.value.hidden.filter(n => pageOf(n)).length)
 </script>
 
 <template>
@@ -223,7 +254,11 @@ const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n
           <TButton icon="plus" label="New page" :disabled="!canEdit" @click="newPage" />
         </TEmpty>
         <template v-else-if="pages.length">
-          <div class="small text-secondary mb-2">{{ shownCount }} of {{ pages.length }} pages in the menu</div>
+          <div class="d-flex align-items-center gap-2 mb-2">
+            <span class="small text-secondary flex-fill">{{ shownCount }} of {{ menuEntries.length }} pages in the menu</span>
+            <TSwitch :model-value="!!nav.files" :disabled="!canEdit" label="Files page" class="mb-0"
+              description="A built-in page with the app's files, as each user may see them." @update:model-value="v => setFiles(!!v)" />
+          </div>
           <TSortableTree v-model="nav.menu" item-key="name" :max-depth="2" handle :disabled="!canEdit">
             <template #item="{ item, depth }">
               <div :class="['menu-row', { active: selected === item.name, muted: hidden(item.name) }]" @click="selected = item.name">
@@ -235,6 +270,7 @@ const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n
                 </div>
                 <TBadge v-if="depth === 1 && item.children.length" color="neutral" :label="`${item.children.length} sub-page${item.children.length === 1 ? '' : 's'}`" />
                 <TBadge v-if="hidden(item.name)" color="neutral" icon="eye-off" label="Hidden" />
+                <TBadge v-if="isFiles(item.name)" color="neutral" icon="folders" label="Built in" />
                 <TBadge v-if="limited(item.name)" color="warning" icon="lock" label="Groups" />
                 <TDropdown :items="rowMenu(item, depth)" align="end">
                   <TButton size="sm" color="neutral" variant="ghost" square icon="dots" :aria-label="`Actions for ${titleOf(item.name)}`" :disabled="!canEdit" @click.stop />
@@ -271,10 +307,23 @@ const shownCount = computed(() => pages.value.length - nav.value.hidden.filter(n
               search-placeholder="Search groups…" aria-label="Groups that can open the page" @update:model-value="v => setGroups(selected!, (v as string[]) ?? [])" />
           </TFormField>
           <TSeparator />
-          <div class="small text-secondary">The page's title, icon and contents are set in the Page Builder.</div>
-          <div>
-            <TButton color="neutral" variant="outline" icon="layout-dashboard" label="Open in the Page Builder" @click="editPage(selected!)" />
-          </div>
+          <template v-if="isFiles(selected) && nav.files">
+            <TFormField label="Title" description="In the menu and on the page.">
+              <TInput :model-value="nav.files.title ?? ''" placeholder="Files" :maxlength="80" :disabled="!canEdit" aria-label="The Files page's title"
+                @update:model-value="v => setFilesField('title', String(v ?? ''))" />
+            </TFormField>
+            <TFormField label="Icon" description="A Tabler icon's name.">
+              <TInput :model-value="nav.files.icon ?? ''" placeholder="folders" :disabled="!canEdit" aria-label="The Files page's icon"
+                @update:model-value="v => setFilesField('icon', String(v ?? ''))" />
+            </TFormField>
+            <div class="small text-secondary">The File Explorer over the app's files: each user sees and changes what their role and the File Categories' grants allow. It needs the app running.</div>
+          </template>
+          <template v-else>
+            <div class="small text-secondary">The page's title, icon and contents are set in the Page Builder.</div>
+            <div>
+              <TButton color="neutral" variant="outline" icon="layout-dashboard" label="Open in the Page Builder" @click="editPage(selected!)" />
+            </div>
+          </template>
         </div>
       </template>
       <TEmpty v-else icon="click" title="No page selected" description="Select a page to see where it goes in the menu and who can open it." class="m-auto" />

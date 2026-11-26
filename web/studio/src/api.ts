@@ -885,7 +885,12 @@ export interface AppTheme {
   footer?: boolean | null; footerColor?: string | null; footerText?: string | null
 }
 export interface AppMenuItem { name: string; children: AppMenuItem[] }
-export interface AppNavigation { menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]> }
+export interface AppNavigation { menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]>; files?: AppFilesPage | null }
+/** The app's built-in Files page (File-Storage-Plan S7 step 6): in the menu as the page named `$files`; null title and icon for "Files" and "folders". */
+export interface AppFilesPage { title: string | null; icon: string | null }
+/** The Files page's name in the menu, the hidden pages and the groups' limits. */
+export const filesPageName = '$files'
+
 /** `logo`: whether there is one, fetched from `logoUrl`. */
 /** `frameDomains`: the sites a page's iframes may show (null: any). */
 /** What a model in the API Builder is: the Project Database's, a dataset, or an External Data Source's (read only). */
@@ -1005,6 +1010,8 @@ export interface Runtime {
   resultLimit?: number
   /** The caller's User Groups in the environment, by name (`{{ user.groups }}`). */
   groups?: string[] | null
+  /** The built-in Files page, when the app has one and the caller may open it; `api` is the app's routes under its address (`api/{interface}`). */
+  files?: { title: string; icon: string; api: string } | null
 }
 
 // Data components (see PageDataService.cs): what a table is bound to, and its rows.
@@ -1160,15 +1167,16 @@ export function appStubOf(projectId: string): Promise<string> {
  * A call to an environment's app through the Gears proxy (/apps/{environment}/{stub}/…). Its
  * errors are Gears problems (no access, not running) or the app's own `{ detail }`.
  */
-async function appRequest<T>(projectId: string, environment: EnvironmentSlug, path: string, method = 'GET', body?: unknown): Promise<T> {
-  const stub = await appStubOf(projectId)
-  // Before stubs the address was /apps/{project}/{environment}/, which Gears still redirects.
-  const address = stub === projectId ? `/apps/${projectId}/${environment.toLowerCase()}/` : `/apps/${environment.toLowerCase()}/${stub}/`
+async function appRequest<T>(projectId: string, environment: EnvironmentSlug, path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  const address = await appAddress(projectId, environment)
+  // A file's content (a Blob) or a form goes as it is; anything else as JSON.
+  const raw = body instanceof Blob || body instanceof FormData
   const response = await fetch(`${address}${path}`, {
     method,
+    signal,
     credentials: 'same-origin',
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body)
+    headers: body === undefined || raw ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : raw ? body as BodyInit : JSON.stringify(body)
   })
   if (response.status === 204) return undefined as T
   const text = await response.text()
@@ -1183,6 +1191,65 @@ async function appRequest<T>(projectId: string, environment: EnvironmentSlug, pa
     throw error
   }
   return data as T
+}
+
+/** An environment's app's address through the Gears proxy: /apps/{environment}/{stub}/. */
+export async function appAddress(projectId: string, environment: EnvironmentSlug): Promise<string> {
+  const stub = await appStubOf(projectId)
+  // Before stubs the address was /apps/{project}/{environment}/, which Gears still redirects.
+  return stub === projectId ? `/apps/${projectId}/${environment.toLowerCase()}/` : `/apps/${environment.toLowerCase()}/${stub}/`
+}
+
+/** A file as the app stored it (its descriptor). */
+export interface AppStoredFile { id: string; fileName: string; size: number; mimeType: string | null }
+
+/**
+ * The app's own File Explorer routes (Ternary.Data.Api's `storage/...` and `files`, under `api`, the
+ * runtime's `files.api`), through the proxy with the caller's rules: the app's built-in Files page.
+ */
+export const appStorage = {
+  drives: (projectId: string, environment: EnvironmentSlug, api: string) => appRequest<ExplorerDriveView[]>(projectId, environment, `${api}/storage/drives`),
+  list: (projectId: string, environment: EnvironmentSlug, api: string, drive: string, folder: string | null, cursor?: string | null) =>
+    appRequest<ExplorerPageView>(projectId, environment, `${api}/storage/list?drive=${encodeURIComponent(drive)}${folder ? `&folder=${encodeURIComponent(folder)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
+  createFolder: (projectId: string, environment: EnvironmentSlug, api: string, drive: string, parent: string | null, name: string) =>
+    appRequest<ExplorerEntryView>(projectId, environment, `${api}/storage/folders`, 'POST', { drive, parent, name }),
+  rename: (projectId: string, environment: EnvironmentSlug, api: string, item: string, name: string) =>
+    appRequest<ExplorerEntryView>(projectId, environment, `${api}/storage/items/${encodeURIComponent(item)}/name`, 'PUT', { name }),
+  move: (projectId: string, environment: EnvironmentSlug, api: string, items: string[], folder: string | null) =>
+    appRequest<void>(projectId, environment, `${api}/storage/move`, 'POST', { items, folder }),
+  remove: (projectId: string, environment: EnvironmentSlug, api: string, items: string[]) =>
+    appRequest<void>(projectId, environment, `${api}/storage/delete`, 'POST', { items }),
+  /**
+   * Uploads a file into a folder of a drive: in one request up to singleUploadBytes, else in parts
+   * (an upload session; a storage's minimum part size is kept). `progress` hears the bytes sent.
+   */
+  upload: async (projectId: string, environment: EnvironmentSlug, api: string, drive: string, folder: string | null, file: File,
+    progress?: (sent: number) => void, signal?: AbortSignal) => {
+    const files = `${api}/files`
+    if (file.size <= singleUploadBytes) {
+      const form = new FormData()
+      form.append('file', file, file.name)
+      const query = [drive ? `storage=${encodeURIComponent(drive)}` : '', folder ? `folder=${encodeURIComponent(folder)}` : ''].filter(Boolean).join('&')
+      const stored = await appRequest<AppStoredFile>(projectId, environment, query ? `${files}?${query}` : files, 'POST', form, signal)
+      progress?.(file.size)
+      return stored
+    }
+    let session = await appRequest<UploadView>(projectId, environment, `${files}/uploads`, 'POST',
+      { fileName: file.name, length: file.size, storage: drive || null, mimeType: file.type || null, folder: folder || null }, signal)
+    try {
+      const part = Math.max(uploadPartBytes, session.minimumPartSize)
+      while (session.received < file.size) {
+        if (signal?.aborted) throw new Error('Canceled')
+        const end = Math.min(session.received + part, file.size)
+        session = await appRequest<UploadView>(projectId, environment, `${files}/uploads/${session.id}?offset=${session.received}`, 'PUT', file.slice(session.received, end), signal)
+        progress?.(session.received)
+      }
+      return await appRequest<AppStoredFile>(projectId, environment, `${files}/uploads/${session.id}/finish`, 'POST')
+    } catch (e) {
+      await appRequest<void>(projectId, environment, `${files}/uploads/${session.id}`, 'DELETE').catch(() => undefined)
+      throw e
+    }
+  }
 }
 
 /** The records of one model in an environment's app. */

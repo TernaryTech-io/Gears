@@ -134,6 +134,9 @@ public sealed class AppBuilderService(ProjectWorkspace workspace, BuildQueue que
         => ChangeAsync(project, user, root =>
         {
             var pages = ReadPages(root);
+            // The Files page turned off leaves the menu with it.
+            if (navigation.Files is null)
+                AppBuilderRules.RemovePage(navigation, AppBuilderRules.FilesPage);
             if (AppBuilderRules.Validate(navigation, pages) is { Count: > 0 } issues)
                 throw new GearsException(GearsError.Validation, string.Join(" ", issues));
             Write(root, AppBuilderRules.NavigationPath, navigation);

@@ -6,13 +6,16 @@
 // unless the page turns it off), all at the environment's commit. Its own frame, like an
 // end-user app: the menu, the environment to switch to, and a way back to the Studio. The pages'
 // components need no data from the environment's app yet, so they show whether or not it's running.
+// The built-in Files page (File-Storage-Plan S7 step 6), when the app has one and it's the user's to
+// open, is in the menu as the page named $files, and needs the app running.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { DropdownItem, NavItem } from '@ternarytech-io/gears-ui'
-import { api, errorText, type ComponentCatalog, type EnvironmentInfo, type EnvironmentSlug, type Project, type Runtime } from '../api'
+import { api, errorText, filesPageName, type ComponentCatalog, type EnvironmentInfo, type EnvironmentSlug, type Project, type Runtime } from '../api'
 import { withDefaults as themeWithDefaults } from '../appTheme'
 import { arrange, defaultPageIcon, menuPages, type MenuNode } from '../appNavigation'
 import BuiltPage from '../components/runtime/page/BuiltPage.vue'
+import AppFilesPage from '../components/runtime/AppFilesPage.vue'
 import { initials } from '../format'
 import { session } from '../session'
 
@@ -33,7 +36,10 @@ const theme = computed(() => themeWithDefaults(builder.value?.theme ?? {}))
 const logo = computed(() => builder.value?.logo ? api.logoUrl(props.id, runtime.value?.commit, environment.value) : null)
 
 const allPages = computed(() => runtime.value?.pages ?? [])
-const entries = computed(() => menuPages(allPages.value))
+const files = computed(() => runtime.value?.files ?? null)
+// The pages, and the Files page after them (until the menu places it).
+const entries = computed(() => [...menuPages(allPages.value),
+  ...(files.value ? [{ name: filesPageName, title: files.value.title, icon: files.value.icon, order: allPages.value.length }] : [])])
 const hidden = computed(() => new Set(builder.value?.navigation.hidden ?? []))
 // The menu as the Navigation Builder saved it, for the pages there are now, without hidden ones.
 const menu = computed(() => {
@@ -42,12 +48,15 @@ const menu = computed(() => {
 })
 // The pages in menu order, sub-pages after their parent; a hidden page still opens by its address.
 const ordered = computed(() => menu.value.flatMap(n => [n, ...n.children]).map(n => n.name))
+// The Files page: named in the address, or first in the menu when none is.
+const showFiles = computed(() => !!files.value && (props.page ? props.page === filesPageName : ordered.value[0] === filesPageName))
 const current = computed(() => {
+  if (showFiles.value) return null
   const named = props.page ? allPages.value.find(p => p.name === props.page) : undefined
-  return named ?? allPages.value.find(p => p.name === ordered.value[0]) ?? null
+  return named ?? allPages.value.find(p => p.name === (ordered.value.find(n => n !== filesPageName))) ?? null
 })
 // A page named in the address that isn't here: deleted, or limited to groups the user isn't in.
-const missing = computed(() => !!props.page && !!runtime.value?.commit && !allPages.value.some(p => p.name === props.page))
+const missing = computed(() => !!props.page && !!runtime.value?.commit && !showFiles.value && !allPages.value.some(p => p.name === props.page))
 // The footer under the page: while the theme has one and one is built, unless the page turns it off.
 const footer = computed(() => theme.value.footer && runtime.value?.footer && current.value?.props?.footer !== false ? runtime.value.footer : null)
 const titleOf = (name: string) => entries.value.find(p => p.name === name)?.title ?? null
@@ -106,16 +115,16 @@ async function load() {
 watch(() => [props.id, environment.value], load, { immediate: true })
 
 // The browser tab names the app and the page (its browser title, or its title, or its name).
-watch(() => [project.value?.name, current.value], () => {
+watch(() => [project.value?.name, current.value, showFiles.value], () => {
   const page = current.value
   const browserTitle = page?.props?.browserTitle
-  const name = typeof browserTitle === 'string' && browserTitle ? browserTitle : page ? titleOf(page.name) || page.name : null
+  const name = showFiles.value ? files.value!.title : typeof browserTitle === 'string' && browserTitle ? browserTitle : page ? titleOf(page.name) || page.name : null
   document.title = [name, project.value?.name ?? 'App'].filter(Boolean).join(' · ')
 }, { immediate: true })
 onBeforeUnmount(() => { document.title = 'Gears Studio' })
 
 function switchEnvironment(slug: EnvironmentSlug) {
-  router.push({ name: 'app', params: { id: props.id, environment: slug, page: current.value?.name } })
+  router.push({ name: 'app', params: { id: props.id, environment: slug, page: showFiles.value ? filesPageName : current.value?.name } })
 }
 </script>
 
@@ -144,7 +153,8 @@ function switchEnvironment(slug: EnvironmentSlug) {
       <div class="d-flex flex-column app-gap">
         <div class="page-header m-0">
           <div class="page-pretitle">{{ environmentName }}</div>
-          <h2 v-if="current ? titleOf(current.name) : true" class="page-title">{{ (current && titleOf(current.name)) || project?.name || 'App' }}</h2>
+          <h2 v-if="showFiles" class="page-title">{{ files!.title }}</h2>
+          <h2 v-else-if="current ? titleOf(current.name) : true" class="page-title">{{ (current && titleOf(current.name)) || project?.name || 'App' }}</h2>
         </div>
 
         <TAlert v-if="error" color="error" :title="error" class="mb-0" />
@@ -152,6 +162,9 @@ function switchEnvironment(slug: EnvironmentSlug) {
         <template v-if="runtime && catalog">
           <TEmpty v-if="!runtime.commit" icon="package" :title="`Nothing is deployed to ${environmentName} yet.`"
             :description="isDevelopment ? 'Save the model first.' : 'A Builder promotes to it from the Environment section.'" />
+
+          <AppFilesPage v-else-if="showFiles" :project-id="id" :environment="environment" :api="files!.api" :title="files!.title"
+            :running="runtime.app.status === 'Running'" :environment-name="environmentName" />
 
           <TEmpty v-else-if="missing" icon="lock" :title="`There's no page ${page} for you here.`"
             description="It may have been deleted, or be open only to some groups." />

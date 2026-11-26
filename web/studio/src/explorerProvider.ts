@@ -3,7 +3,7 @@
 // deleting, uploads into a folder (in parts for large files, cancelable), and download addresses.
 // Everything goes through the caller's rules on the server; each item says what they may do.
 import type { ExplorerDrive, ExplorerItem, ExplorerProvider } from '@ternarytech-io/gears-ui'
-import { api, type EnvironmentSlug, type ExplorerEntryView } from './api'
+import { api, appStorage, type EnvironmentSlug, type ExplorerEntryView } from './api'
 import { fileType, fileTypeLabel } from './files'
 
 /** An explorer item from a listed entry: its kind is its file type, else its MIME type as people read it. */
@@ -34,5 +34,30 @@ export function gearsExplorerProvider(projectId: string, environment: () => Envi
       return { id: stored.id, name: stored.fileName, folder: false, size: stored.size, mimeType: stored.mimeType }
     },
     href: (_drive, item) => api.fileContentUrl(projectId, environment(), item.id)
+  }
+}
+
+/**
+ * The provider for an app's built-in Files page (File-Storage-Plan S7 step 6): the app's own
+ * explorer routes (`api`, under the app's `address` through the proxy), with the caller's rules.
+ */
+export function appExplorerProvider(projectId: string, environment: EnvironmentSlug, api: string, address: string): ExplorerProvider {
+  return {
+    drives: async () => (await appStorage.drives(projectId, environment, api)).map<ExplorerDrive>(d => ({
+      id: d.id, name: d.id === '' ? 'App files' : d.name, icon: d.id === '' ? 'database' : 'server-2', readOnly: d.readOnly, unavailable: d.unavailable
+    })),
+    list: async (drive, folder, cursor) => {
+      const page = await appStorage.list(projectId, environment, api, drive, folder, cursor)
+      return { items: page.items.map(explorerItem), cursor: page.cursor }
+    },
+    createFolder: async (drive, parent, name) => explorerItem(await appStorage.createFolder(projectId, environment, api, drive, parent, name)),
+    rename: async (_drive, item, name) => explorerItem(await appStorage.rename(projectId, environment, api, item.id, name)),
+    move: (_drive, items, folder) => appStorage.move(projectId, environment, api, items.map(i => i.id), folder),
+    remove: (_drive, items) => appStorage.remove(projectId, environment, api, items.map(i => i.id)),
+    upload: async (drive, folder, file, progress, signal) => {
+      const stored = await appStorage.upload(projectId, environment, api, drive, folder, file, progress, signal)
+      return { id: stored.id, name: stored.fileName, folder: false, size: stored.size, mimeType: stored.mimeType }
+    },
+    href: (_drive, item) => `${address}${api}/files/${encodeURIComponent(item.id)}`
   }
 }

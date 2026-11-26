@@ -66,6 +66,27 @@ public class AppBuilderRulesTests
     }
 
     [Fact]
+    public void The_Files_page_is_a_page_named_dollar_files_while_its_on()
+    {
+        Assert.False(Ternary.Gears.Pages.PageRules.IsValidPageName(AppBuilderRules.FilesPage));
+        var files = new AppNavigation
+        {
+            Files = new AppFilesPage(), Menu = [new AppMenuItem { Name = "Home" }, new AppMenuItem { Name = AppBuilderRules.FilesPage }],
+            Access = { [AppBuilderRules.FilesPage] = ["Finance"] }
+        };
+        Assert.Empty(AppBuilderRules.Validate(files, ["Home"]));
+        Assert.False(AppBuilderRules.CanOpen(files, AppBuilderRules.FilesPage, Records.ProjectRole.Viewer, ["Sales"]));
+        Assert.True(AppBuilderRules.CanOpen(files, AppBuilderRules.FilesPage, Records.ProjectRole.Viewer, ["finance"]));
+        // Off, it's no page; a title and icon are checked.
+        files.Files = null;
+        Assert.Contains(AppBuilderRules.Validate(files, ["Home"]), i => i.Contains("no page named $files"));
+        files.Files = new AppFilesPage { Title = " ", Icon = "Folder Open" };
+        Assert.Equal(2, AppBuilderRules.Validate(files, ["Home"]).Count);
+        files.Files = new AppFilesPage { Title = "Documents", Icon = "folder-open" };
+        Assert.Empty(AppBuilderRules.Validate(files, ["Home"]));
+    }
+
+    [Fact]
     public void Menu_names_pages_once_two_levels_deep()
     {
         string[] pages = ["Orders", "Open orders", "Customers", "Settings"];

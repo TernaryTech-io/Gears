@@ -33,16 +33,23 @@ public sealed record RuntimeKey(string Name, string Target);
 /// <summary>A dataset as the runtime uses it: whether properties hold several of its values, whether users can add values, and how they're sorted.</summary>
 public sealed record RuntimeDataset(bool Multiple, bool AllowNew, DatasetSort Sort);
 
+/// <summary>The app's built-in Files page, for someone who may open it (File-Storage-Plan S7 step 6).</summary>
+/// <param name="Title">Its title.</param>
+/// <param name="Icon">Its icon.</param>
+/// <param name="Api">The app's routes it calls, under the app's address: <c>api/{interface}</c> (its <c>storage/…</c> and <c>files</c>).</param>
+public sealed record RuntimeFiles(string Title, string Icon, string Api);
+
 /// <summary>What the app runtime needs for an environment: its commit, the caller's role, the app, the models, the App Builder's settings and the pages.</summary>
 /// <param name="Builder">The App Builder's settings at that commit: the theme, logo and menu.</param>
 /// <param name="Pages">The Page Builder's pages at that commit.</param>
 /// <param name="ResultLimit">The most rows a page's component reads at once (a table without pages, a CSV download).</param>
 /// <param name="Footer">The footer at that commit (shown while the theme turns it on); <see langword="null"/> when none is built.</param>
 /// <param name="Groups">The caller's User Groups in the environment, by name (<c>{{ user.groups }}</c>).</param>
+/// <param name="Files">The built-in Files page, when the app has one and the caller may open it.</param>
 public sealed record RuntimeDto(EnvironmentSlug Environment, string? Commit, ProjectRole Role, AppDto App,
     IReadOnlyList<RuntimeModel> Models, AppBuilderDto? Builder = null, IReadOnlyList<PageDocument>? Pages = null,
     int ResultLimit = EnvironmentService.DefaultResultLimit, IReadOnlyList<ModuleDocument>? Modules = null, PageDocument? Footer = null,
-    IReadOnlyList<string>? Groups = null);
+    IReadOnlyList<string>? Groups = null, RuntimeFiles? Files = null);
 
 internal static class RuntimeEndpoints
 {
@@ -65,6 +72,12 @@ internal static class RuntimeEndpoints
             IReadOnlyList<PageDocument> Open(IReadOnlyList<PageDocument> all, AppBuilderState state)
                 => [.. all.Where(p => AppBuilderRules.CanOpen(state.Navigation, p.Name, access.Role, mine))];
             // So are modules placed only on such pages.
+            // The Files page, when it's on and theirs to open.
+            RuntimeFiles? Files(AppBuilderState state, ModelDocument model)
+                => state.Navigation.Files is { } files && AppBuilderRules.CanOpen(state.Navigation, AppBuilderRules.FilesPage, access.Role, mine)
+                    ? new RuntimeFiles(files.Title ?? AppBuilderRules.FilesTitle, files.Icon ?? AppBuilderRules.FilesIcon,
+                        $"api/{ApiRoutes.Segment(model.Interface ?? "I")}")
+                    : null;
             IReadOnlyList<ModuleDocument> Usable(IReadOnlyList<ModuleDocument> all, IReadOnlyList<PageDocument> placing, AppBuilderState state)
                 => [.. all.Where(m => AppBuilderRules.CanUseModule(state.Navigation, placing, m.Name, access.Role, mine))];
             if (!workspace.Exists(access.Project))
@@ -85,7 +98,7 @@ internal static class RuntimeEndpoints
                 return Results.Ok(new RuntimeDto(environment, head, access.Role, app, [.. Models(model, datasets), .. await DatabaseModelsAsync(workspace, access.Project, head, token)],
                     AppBuilderDto.From(state), Open(all, state),
                     environments.ResultLimit(access.Project, environment), Usable((await modules.ListAsync(access.Project, token)).Modules, all, state),
-                    (await pages.FooterAsync(access.Project, token)).Footer, mine));
+                    (await pages.FooterAsync(access.Project, token)).Footer, mine, Files(state, model)));
             }
 
             if (environments.Info(access.Project, environment).AppliedCommit is not { } commit)
@@ -97,7 +110,7 @@ internal static class RuntimeEndpoints
             return Results.Ok(new RuntimeDto(environment, commit, access.Role, app, [.. Models(spec, applied), .. await DatabaseModelsAsync(workspace, access.Project, commit, token)],
                 AppBuilderDto.From(at), Open(placed, at),
                 environments.ResultLimit(access.Project, environment), Usable((await modules.AtCommitAsync(access.Project, commit, token)).Modules, placed, at),
-                (await pages.FooterAtAsync(access.Project, commit, token)).Footer, mine));
+                (await pages.FooterAtAsync(access.Project, commit, token)).Footer, mine, Files(at, spec)));
         });
 
         return api;

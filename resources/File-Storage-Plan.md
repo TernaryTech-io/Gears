@@ -845,12 +845,69 @@ anything after S2.
        against the dev server and fixed data, not a Gears server.
 6. **The app's Files page:** a built-in page the Builder switches on in the Navigation Builder
    and limits as pages are (S6a step 3). It's the same explorer, with a provider over the app's
-   storage controller (step 4) through the proxy.
+   storage controller (step 4) through the proxy. *Built and committed with step 7:*
+   - **The setting:** `AppNavigation.Files` (`AppFilesPage`: `Title`, default "Files"; `Icon`,
+     default "folders"; null is off), in `.gears/navigation.json`, so it promotes with the menu.
+     The page is named `$files` (`AppBuilderRules.FilesPage`) in the menu, the hidden pages and
+     the groups' limits. No page can have that name, because page names start with a letter or
+     digit. `Validate` knows it only while it's on, and checks the title (1 to 80 characters) and
+     the icon (a Tabler name). Saving with it off takes `$files` out of the menu, the hidden pages
+     and the limits, and its sub-pages move up.
+   - **The runtime:** `RuntimeDto.Files` (title, icon, and `api`: `api/{interface}`) is set only
+     when the page is on and `CanOpen(navigation, "$files", role, groups)` allows it. Builders and
+     up always get it.
+   - **Ternary.Data.Api:** the app's uploads take `folder` (`?folder=` in one request, and
+     `UploadStartRequest.Folder` for uploads in parts).
+   - **The Studio:**
+     - `appStorage` in `api.ts` calls the app's `storage/…` and `files` routes through the proxy
+       (`appRequest` now sends a Blob or a form as it is, and takes a signal; `appAddress`).
+       Uploads go in one request up to 16 MB, else in parts;
+     - `appExplorerProvider` (in `explorerProvider.ts`) wraps those calls for the explorer;
+     - `AppFilesPage.vue` is the explorer, with no info panel. While the app isn't running it shows
+       a message instead;
+     - `AppView` adds the page to the menu, after the pages until the menu places it, and shows it
+       for `/app/{env}/$files`, or first when the menu puts it first;
+     - the Navigation Builder has a Files page switch. The page's row has a Built in badge, and
+       its inspector has the title and icon fields in place of Open in the Page Builder.
+   - **Rules:** the page's group limit decides who gets the page. What they see and may change in
+     it is the catalog's rules for them (their role and the categories' grants), as on any route.
+   - **Tests:**
+     - `AppBuilderRulesTests` covers the name, the limit, and the title and icon checks;
+     - `FileExplorerAppTests` covers uploads into a folder (one request, and in parts), the
+       runtime giving the page to Finance only, and turning it off. It passes, as do
+       `AppBuilderTests` and `GroupsExitTests`;
+     - Core passes (376), and the Studio type-checks.
 7. **The exit test:**
    - the routes on a Path storage and App files: folders, rename, move, the grants and
      visibility in two environments;
    - a Playwright run of the Studio's explorer (`web/studio/e2e`): tree, list, rename, move by
      drag, upload, and the info panel.
+
+   *Built and committed (2026-11-26):* the server Integration suite passed (110 passed, 4 skipped, 37
+   minutes), as did Core (376) and Pipelines (230). S7 is complete.
+   - **`FileExplorerExitTests`** runs in Development and Testing. Each has its own Finance
+     group (Alice in one, Bob in the other), its own HR grant (see and change), and its own folder
+     for the Share storage. In each environment, through both the Studio's explorer routes and the
+     app's (through the proxy):
+     - folders on the share and in App files;
+     - uploads into a folder, through Gears and through the app;
+     - a move and a rename that reach the share's folders on disk;
+     - both routes list the same items.
+
+     For the HR review, only that environment's Finance and Builders see it (404 for the other
+     Editor, by either route). Finance may rename it but not move or delete it, and each item's
+     `can` says so. A Builder deletes it. The memo is anyone's to move. Each share holds only its
+     own files. The project is named "Drives": a longer name made a migration's path too long for
+     `git show` on Windows.
+   - **`e2e/explorer.spec.ts`** runs the Studio over an in-memory fake Gears server (the routes'
+     shapes, kept as the test changes them):
+     - the Studio's Files page: the list, the tree, a locked file's menu, the info panel
+       (details, file type and fields, Link to record…, history), F2 rename, a move by drag,
+       Tags… from the menu, an upload into the open folder, and the read-only share;
+     - the app's Files page (step 6): its title in the menu, a new folder and an upload into it
+       over the app's routes, and the message while the app isn't running.
+
+     All three tests pass (`npx playwright test e2e/explorer.spec.ts`).
 
 **Left for later:**
 - copy, and moving between drives (S8: Move file);

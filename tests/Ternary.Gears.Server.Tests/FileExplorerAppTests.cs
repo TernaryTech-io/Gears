@@ -101,6 +101,38 @@ public class FileExplorerAppTests
             // The share's own folders.
             await Ok<JsonElement>(await editor.PostAsJsonAsync($"{storage}/folders", new { drive = "Share", name = "Reports" }, Json));
             Assert.True(Directory.Exists(Path.Combine(share, "Reports")));
+            // Uploads into a folder: in one request, and in parts.
+            using (var form = new MultipartFormDataContent { { new ByteArrayContent(Encoding.UTF8.GetBytes("agenda")), "file", "agenda.txt" } })
+                await Ok<JsonElement>(await editor.PostAsync($"{storage[..^"/storage".Length]}/files?folder={notes}", form));
+            var session = await Ok<JsonElement>(await editor.PostAsJsonAsync($"{storage[..^"/storage".Length]}/files/uploads",
+                new { fileName = "plan.txt", length = 4, folder = notes }, Json));
+            var parts = $"{storage[..^"/storage".Length]}/files/uploads/{session.GetProperty("id").GetString()}";
+            await Ok<JsonElement>(await editor.PutAsync($"{parts}?offset=0", new ByteArrayContent(Encoding.UTF8.GetBytes("plan"))));
+            Assert.Equal(HttpStatusCode.Created, (await editor.PostAsync($"{parts}/finish", null)).StatusCode);
+            Assert.Equal(["agenda.txt", "minutes.txt", "plan.txt"], Names(await ListAsync(editor, "", notes)).Order());
+
+            // The built-in Files page: on, limited to Finance; the runtime gives it, with the app's routes, to Finance only.
+            await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/app-builder/navigation", new
+            {
+                menu = new[] { new { name = "$files", children = Array.Empty<object>() } }, hidden = Array.Empty<string>(),
+                access = new Dictionary<string, string[]> { ["$files"] = ["Finance"] }, files = new { title = "Documents" }
+            }, Json));
+            async Task<JsonElement?> RuntimeFilesAsync(HttpClient client)
+                => (await Ok<JsonElement>(await client.GetAsync($"{env}/runtime"))).TryGetProperty("files", out var f) && f.ValueKind == JsonValueKind.Object ? f : null;
+            var files = (await RuntimeFilesAsync(finance))!.Value;
+            Assert.Equal(("Documents", "folders"), (files.GetProperty("title").GetString(), files.GetProperty("icon").GetString()));
+            Assert.Equal(storage[$"/apps/{id}/development/".Length..^"/storage".Length], files.GetProperty("api").GetString());
+            Assert.Null(await RuntimeFilesAsync(editor));
+            // Off, it leaves the menu and its limit.
+            var off = await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/app-builder/navigation", new
+            {
+                menu = new[] { new { name = "$files", children = Array.Empty<object>() } }, hidden = Array.Empty<string>(),
+                access = new Dictionary<string, string[]> { ["$files"] = ["Finance"] }
+            }, Json));
+            Assert.Empty(off.GetProperty("navigation").GetProperty("menu").EnumerateArray());
+            Assert.Empty(off.GetProperty("navigation").GetProperty("access").EnumerateObject());
+            Assert.Null(await RuntimeFilesAsync(finance));
+
             // Deleting.
             Assert.Equal(HttpStatusCode.NoContent, (await editor.PostAsJsonAsync($"{storage}/delete", new { items = new[] { notes } }, Json)).StatusCode);
             Assert.DoesNotContain("Notes", Names(await ListAsync(editor, "")));

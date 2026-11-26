@@ -99,6 +99,20 @@ public sealed class AppMenuItem
     public List<AppMenuItem> Children { get; set; } = [];
 }
 
+/// <summary>
+/// The app's built-in Files page (File-Storage-Plan S7 step 6): the File Explorer over the app's
+/// storage, with the caller's rules. It's in the menu, hidden and limited to groups as the page
+/// named <see cref="AppBuilderRules.FilesPage"/>.
+/// </summary>
+public sealed class AppFilesPage
+{
+    /// <summary>Its title in the menu and on the page; none for "Files".</summary>
+    public string? Title { get; set; }
+
+    /// <summary>Its Tabler icon in the menu; none for "folders".</summary>
+    public string? Icon { get; set; }
+}
+
 /// <summary>An Application's menu (<c>.gears/navigation.json</c>), set in the Navigation Builder.</summary>
 public sealed class AppNavigation
 {
@@ -114,6 +128,9 @@ public sealed class AppNavigation
     /// environment (case aside), so the file promotes as it is.
     /// </summary>
     public Dictionary<string, List<string>> Access { get; set; } = [];
+
+    /// <summary>The built-in Files page; none when the app hasn't one.</summary>
+    public AppFilesPage? Files { get; set; }
 }
 
 /// <summary>The App Builder's files: where they are, how they're read and written, and what's valid.</summary>
@@ -148,6 +165,21 @@ public static class AppBuilderRules
 
     /// <summary>How deep the menu goes: pages and their sub-pages.</summary>
     public const int MenuDepth = 2;
+
+    /// <summary>
+    /// The built-in Files page's name in the menu, the hidden pages and the groups' limits. No page
+    /// can be named it: page names start with a letter or digit.
+    /// </summary>
+    public const string FilesPage = "$files";
+
+    /// <summary>The Files page's title when none is set.</summary>
+    public const string FilesTitle = "Files";
+
+    /// <summary>The Files page's icon when none is set.</summary>
+    public const string FilesIcon = "folders";
+
+    /// <summary>The longest title the Files page may have.</summary>
+    public const int FilesTitleLength = 80;
 
     private static readonly HashSet<string> Accents = ["blue", "azure", "indigo", "purple", "pink", "red", "orange", "yellow", "lime", "green", "teal", "cyan"];
     private static readonly HashSet<string> Fonts = ["sans-serif", "serif", "monospace", "comic"];
@@ -247,6 +279,14 @@ public static class AppBuilderRules
     {
         List<string> issues = [];
         var known = pages.ToHashSet(StringComparer.Ordinal);
+        if (navigation.Files is { } files)
+        {
+            known.Add(FilesPage);
+            if (files.Title is { } title && (title.Trim().Length == 0 || title.Length > FilesTitleLength))
+                issues.Add($"The Files page's title must be 1 to {FilesTitleLength} characters.");
+            if (files.Icon is { } icon && !System.Text.RegularExpressions.Regex.IsMatch(icon, "^[a-z0-9]+(-[a-z0-9]+)*$"))
+                issues.Add($"The Files page's icon \"{icon}\" isn't an icon's name.");
+        }
         HashSet<string> seen = new(StringComparer.Ordinal);
         void Walk(List<AppMenuItem> items, int depth, string? parent)
         {
