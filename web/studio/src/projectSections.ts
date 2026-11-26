@@ -67,7 +67,7 @@ export const sectionGroups: SectionGroup[] = [
       },
       {
         id: 'files', label: 'Files', icon: 'folders',
-        description: 'The files in the Project Database file store of the environment selected in the top bar: upload, download, tag and delete them.'
+        description: 'The File Explorer: every drive of the environment selected in the top bar, App files and the storages. Browse folders, upload, rename, move, classify, tag and link files; Lists has the deleted ones to restore or purge.'
       }
     ]
   },

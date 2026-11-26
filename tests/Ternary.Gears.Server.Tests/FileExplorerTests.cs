@@ -82,6 +82,14 @@ public class FileExplorerTests
             var cursor = first.GetProperty("cursor").GetString()!;
             Assert.Equal("about.txt", (await Ok<JsonElement>(await editor.GetAsync($"{explorer}/list?drive=&pageSize=1&cursor={cursor}"))).GetProperty("items")[0].GetProperty("name").GetString());
 
+            // An upload straight into a folder (S7 step 5), and a file's links in its details.
+            var draft = (await Ok<JsonElement>(await editor.PostAsync($"{env}/files?fileName=draft.pdf&folder={contracts}", new ByteArrayContent(Encoding.UTF8.GetBytes("draft")))))
+                .GetProperty("id").GetString()!;
+            Assert.Contains("draft.pdf", Names(await ListAsync(editor, "", contracts)));
+            await Ok<JsonElement>(await editor.PostAsJsonAsync($"{env}/files/{draft}/links", new { model = "Deal", record = "42", property = "Draft" }, Json));
+            var link = (await Ok<JsonElement>(await viewer.GetAsync($"{explorer}/items/{draft}"))).GetProperty("links").EnumerateArray().Single();
+            Assert.Equal(("Deal", "42", "Draft"), (link.GetProperty("model").GetString(), link.GetProperty("record").GetString(), link.GetProperty("property").GetString()));
+
             // Details and history.
             var details = await Ok<JsonElement>(await viewer.GetAsync($"{explorer}/items/{lease}"));
             Assert.Equal(("lease-2026.pdf", "", false), (details.GetProperty("entry").GetProperty("name").GetString(), details.GetProperty("drive").GetString(),

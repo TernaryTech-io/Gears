@@ -38,8 +38,12 @@ public sealed record ExplorerPageView(IReadOnlyList<ExplorerEntry> Items, string
 /// <param name="UploadedBy">Who added it, by name.</param>
 /// <param name="Tags">Its tags.</param>
 /// <param name="Metadata">Its metadata: the storage's (<c>source.*</c>) and people's.</param>
+/// <param name="Links">A file's links to records (none for a folder).</param>
 public sealed record ExplorerDetails(ExplorerEntry Entry, string Drive, string? Path, StorageStatus Status, DateTime? UploadedAt, string? UploadedBy,
-    IReadOnlyList<string> Tags, IReadOnlyDictionary<string, string> Metadata);
+    IReadOnlyList<string> Tags, IReadOnlyDictionary<string, string> Metadata, IReadOnlyList<ExplorerLink> Links);
+
+/// <summary>A file's link to a record: the record's model and id, and what it's linked as (null for a plain link).</summary>
+public sealed record ExplorerLink(string Model, string Record, string? Property, DateTime? LinkedAt, string? LinkedBy);
 
 /// <summary>Something that happened to a file or folder, for its history.</summary>
 /// <param name="Action">What: Uploaded, Renamed, Moved, Changed, Linked, Deleted…</param>
@@ -138,9 +142,11 @@ public sealed class FileExplorer(EnvironmentCatalogs catalogs, ProjectFiles file
         var opened = await catalogs.OpenAsync(project, slug, write: false, token, caller);
         var record = await ItemAsync(opened, id, token);
         var users = files.Users();
+        string? Name(string? by) => by is not null && users.TryGetValue(by, out var name) ? name : by;
+        var links = record is FileRecord ? await EnvironmentCatalogs.Run(() => opened.Catalog.LinksOfFileAsync(record.Id, token)) : [];
         return new ExplorerDetails(await EntryAsync(project, slug, caller, opened, record, token), record.Storage?.Trim() ?? "", record.Path, record.Status,
-            ProjectFiles.Utc(record.UploadedAt), record.UploadedBy is { } by && users.TryGetValue(by, out var name) ? name : record.UploadedBy,
-            [.. record.Tags], record.Metadata.ToDictionary(m => m.Key, m => m.Value));
+            ProjectFiles.Utc(record.UploadedAt), Name(record.UploadedBy), [.. record.Tags], record.Metadata.ToDictionary(m => m.Key, m => m.Value),
+            [.. links.Select(l => new ExplorerLink(l.RecordType, l.RecordKey, string.IsNullOrEmpty(l.Property) ? null : l.Property, ProjectFiles.Utc(l.LinkedAt), Name(l.LinkedBy)))]);
     }
 
     /// <summary>What happened to a file or folder, oldest first.</summary>

@@ -156,7 +156,7 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
     /// <param name="fileType">Its file type, checked first (<see cref="FileTypes.CheckAsync"/>); null for Unclassified. The caller's grants are checked for its category.</param>
     /// <exception cref="GearsException">The name, size or storage isn't acceptable, or the storage refused it.</exception>
     public async Task<StoredFileInfo> UploadAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string? storage, string fileName, Stream content,
-        long? length, IEnumerable<string>? tags, CancellationToken token = default, string? fileType = null)
+        long? length, IEnumerable<string>? tags, CancellationToken token = default, string? fileType = null, string? folder = null)
     {
         licenses.EnsureWritable();
         var name = CheckName(fileName);
@@ -167,7 +167,7 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
         CheckSize(opened, target, name, length);
         var record = await Run(() => opened.Catalog.UploadAsync(new FileUpload
         {
-            Storage = target, FileName = name, Content = content, Length = length, Tags = tags, By = user.Id, FileType = fileType
+            Storage = target, FileName = name, Content = content, Length = length, Tags = tags, By = user.Id, FileType = fileType, FolderId = FolderKey(folder)
         }, token));
         return ProjectFiles.Describe(record, files.Users());
     }
@@ -184,7 +184,7 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
     /// <summary>Starts an upload in parts: for large files, and to resume after a dropped connection.</summary>
     /// <exception cref="GearsException">The name, size or storage isn't acceptable.</exception>
     public async Task<UploadView> StartUploadAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string? storage, string fileName, long length,
-        string? sha256, IEnumerable<string>? tags, CancellationToken token = default, string? fileType = null)
+        string? sha256, IEnumerable<string>? tags, CancellationToken token = default, string? fileType = null, string? folder = null)
     {
         licenses.EnsureWritable();
         var name = CheckName(fileName);
@@ -196,7 +196,7 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
         return View(await Run(() => opened.Catalog.StartUploadAsync(new UploadStart
         {
             Storage = target, FileName = name, Length = length, Sha256 = string.IsNullOrWhiteSpace(sha256) ? null : sha256.Trim(), Tags = tags, By = user.Id,
-            FileType = fileType
+            FileType = fileType, FolderId = FolderKey(folder)
         }, token)));
     }
 
@@ -394,6 +394,10 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
             return null;
         }
     }
+
+    /// <summary>The folder an upload goes into (null for the storage's top).</summary>
+    private static Key? FolderKey(string? folder)
+        => string.IsNullOrWhiteSpace(folder) ? null : TryKey(folder) ?? throw new GearsException(GearsError.NotFound, "There's no such folder.");
 
     internal static GearsException NoFile() => new(GearsError.NotFound, "There's no such file.");
 

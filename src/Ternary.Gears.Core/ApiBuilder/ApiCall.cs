@@ -30,7 +30,8 @@ public sealed record ApiCall(string Model, ApiOperation Operation, string? Relat
     /// The call <paramref name="method"/> on <paramref name="segments"/> makes (the path after
     /// <c>/apps/{project}/{environment}/</c>), following Ternary.Data.Api's DynamicController:
     /// <list type="bullet">
-    /// <item><c>api/{category}/files…</c>: <see cref="ApiOperation.None"/>, the file store keeps its own rules;</item>
+    /// <item><c>api/{category}/files…</c> and <c>api/{category}/storage…</c> (a file explorer's,
+    /// File-Storage-Plan S7 step 4): <see cref="ApiOperation.None"/>, the file catalog keeps its own rules;</item>
     /// <item>reading: <c>GET {model}</c>, <c>GET {model}/{key}</c>, <c>POST {model}/query</c>,
     /// <c>GET {model}/{key}/{relation}</c> and <c>POST {model}/related/{relation}</c>;</item>
     /// <item><c>POST {model}</c> creates, <c>PUT {model}</c> and <c>PUT {model}/{key}</c> update,
@@ -44,7 +45,7 @@ public sealed record ApiCall(string Model, ApiOperation Operation, string? Relat
         if (segments.Count < 3 || !segments[0].Equals("api", StringComparison.OrdinalIgnoreCase))
             return null;
         var model = segments[2];
-        if (model.Equals("files", StringComparison.OrdinalIgnoreCase))
+        if (model.Equals("files", StringComparison.OrdinalIgnoreCase) || model.Equals("storage", StringComparison.OrdinalIgnoreCase))
             return new ApiCall(model, ApiOperation.None);
         var reads = HttpMethodIs(method, "GET") || HttpMethodIs(method, "HEAD") || HttpMethodIs(method, "OPTIONS");
         return segments.Count switch

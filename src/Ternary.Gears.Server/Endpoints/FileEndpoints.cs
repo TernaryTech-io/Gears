@@ -22,7 +22,8 @@ public sealed record FileLinkRequest(string Model, string Record, string? Proper
 /// An upload in parts to start: the file's name and whole length, its storage (none for App
 /// files), its SHA-256 when known, its tags, and its file type (classifying at upload, S6b step 5).
 /// </summary>
-public sealed record UploadStartRequest(string FileName, long Length, string? Storage, string? Sha256, IReadOnlyList<string>? Tags, string? FileType = null);
+public sealed record UploadStartRequest(string FileName, long Length, string? Storage, string? Sha256, IReadOnlyList<string>? Tags, string? FileType = null,
+    string? Folder = null);
 
 /// <summary>A folder to make in a drive (empty for App files), in a parent folder or at the top.</summary>
 public sealed record ExplorerFolderRequest(string? Drive, string? Parent, string Name);
@@ -137,7 +138,7 @@ internal static partial class FileEndpoints
         });
 
         // ?fileType= and ?values= (its fields, as JSON) classify it at upload (S6b step 5): checked first, then the file goes in with the type.
-        files.MapPost("", async (string id, string kind, string? fileName, string? tags, string? storage, string? fileType, string? values, ProjectService projects,
+        files.MapPost("", async (string id, string kind, string? fileName, string? tags, string? storage, string? fileType, string? values, string? folder, ProjectService projects,
             EnvironmentCatalogs catalogs, FileTypes types, Ternary.Gears.Automation.FileEventOutbox outbox, HttpContext context, CancellationToken token) =>
         {
             var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
@@ -146,7 +147,7 @@ internal static partial class FileEndpoints
             if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
                 limit.MaxRequestBodySize = await catalogs.RequestLimitAsync(project, slug, storage, token);
             var uploaded = await catalogs.UploadAsync(project, context.CurrentUser(), slug, caller, storage, fileName ?? "", context.Request.Body,
-                context.Request.ContentLength, Tags(tags), token, type);
+                context.Request.ContentLength, Tags(tags), token, type, folder);
             if (type is not null)
                 await types.FillAsync(project, context.CurrentUser(), slug, uploaded.Id, type, fields, token);
             outbox.Nudge();
@@ -159,7 +160,7 @@ internal static partial class FileEndpoints
             var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
             var type = await types.CheckAsync(project, slug, request.FileType, null, token);
             return Results.Ok(await catalogs.StartUploadAsync(project, context.CurrentUser(), slug, caller, request.Storage, request.FileName, request.Length, request.Sha256,
-                request.Tags, token, type));
+                request.Tags, token, type, request.Folder));
         });
 
         files.MapPut("/uploads/{session}", async (string id, string kind, string session, long offset, ProjectService projects, EnvironmentCatalogs catalogs,

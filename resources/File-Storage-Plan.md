@@ -770,6 +770,35 @@ anything after S2.
    - beside the `files` routes it has (content with ranges, upload sessions, tags and links);
    - through the app's `IFileCatalog`, so the caller's grants and the folder rules apply;
    - tests in Ternary.Data (a test host's catalog), and through the proxy in Gears.
+
+   *Built and committed 2026-11-25* (Ternary.Data.Core 2851492, Ternary.Data.Api b85118f, Ternary.Data 6e73dc5, Gears; the full suite, Scale aside: 109 passed, 4 skipped):
+   - **Ternary.Data.Core:** `IFileCatalog.Allows(FileChange)` (true by default) says whether the
+     catalog's rules would allow a change without making it. `FileCatalog` checks its rules.
+   - **Ternary.Data.Api:** `api/{interface}/storage/…` on the same catalog as the `files`
+     routes, in the Gears routes' shapes (`StorageRequests.cs`):
+     - `drives`: the storages, the database's own (id "") first. `readOnly` is the caller's: a
+       drive where they can't make a folder at the top (a read-only storage, or a Viewer);
+     - `list`, `folders`, `items/{key}/name`, `move`, `delete`, `items/{key}` and
+       `items/{key}/history`;
+     - each item's `can` comes from `Allows`.
+   - **Gears:** `ApiCall` counts `storage` with `files` (no model operation), so the proxy
+     leaves it to the catalog's rules.
+   - **Not done:** a model can still be named Files or Storage, which these routes would then
+     shadow. That gap is older than this step.
+   - **Tests:**
+     - Ternary.Data: `Allows` in the read-only storage test (SQLite catalog suite: 37 passed).
+       Ternary.Data has no tests of its own for the API's routes.
+     - Gears: `ApiCallTests` gains `storage`, and `FileExplorerAppTests` (Integration, through
+       the proxy) covers:
+       - the drives, read-only for the Editor only where the storage is, and everywhere for a
+         Viewer;
+       - what each caller sees and may do by the grants and the role;
+       - a folder, a move into it, a rename, details and history;
+       - refusals: Finance moving HR's file, a folder in the read-only storage, and a hidden file
+         not found;
+       - the share's own folder, and deleting.
+     - `FileCategoryAppTests`, `AppStorageTests` and `ApiKeysTests` pass, and the packages are
+       repacked. Core: 375 passed.
 5. **The Studio:** the Files page becomes the File Explorer across every drive.
    - **The info panel's tabs:** Details, Metadata (the file type's fields), Tags, Linked records
      (each opens its record) and History.
@@ -777,6 +806,43 @@ anything after S2.
      Link to record…, Delete and Restore. Purge is for Builders.
    - Uploads classify as the drive or folder rules say, or ask (S6b step 5).
    - Database Storage stays the usage page.
+
+   *Built and committed 2026-11-25* (Gears and the Studio, with step 4):
+   - **The Studio uses Gears UI 0.13.0** (`TFileExplorer`).
+   - **`explorerProvider.ts`:** the explorer's provider over Gears' explorer routes: drives (App
+     files as `database`, S3 as `bucket`), pages, new folders, renames, moves, deleting, uploads
+     into the folder open (in parts for large files, cancelable between parts) and download
+     addresses. An item's kind is its file type, else its MIME type as people read it.
+   - **File Storage › Files** (`FileExplorerPanel.vue`) has two tabs, Browse and Lists:
+     - **Browse** is the explorer for the top bar's environment, and starts again from the top
+       when the environment changes. A file opens in a new tab;
+     - **Lists** is the old Files panel (data sources' files, orphaned, missing, and deleted
+       files to restore or purge).
+   - **The info panel** (`ExplorerInfo.vue`), for one file:
+     - **Details:** size, drive, path, type, status, who added it and when, when it changed, and
+       the storage's metadata;
+     - **Metadata:** the file type and its fields, with Set file type… (the file type dialog);
+     - **Tags:** edited and saved;
+     - **Linked:** the records it's linked to, Unlink, and Link to record… (a model, a record's
+       id, and what it's linked as);
+     - **History:** newest first.
+
+     For a folder it has Details and History, and for several items, how many and their size.
+   - **The context menu** adds Set file type…, Tags… and Link to record…, which open the info
+     panel's tab, beside the explorer's own.
+   - **The server:**
+     - uploads take `folder` (one request: `?folder=`; in parts: at the start), and the catalog
+       checks that it's in the same storage;
+     - the explorer's details include a file's links (`ExplorerLink`).
+   - **Not done here:** Ask on the explorer's uploads (S6b step 5's dialog). Uploads arrive
+     Unclassified unless a folder rule types them. Opening a linked record's page waits for
+     records to have pages to open.
+   - **Tests:**
+     - `FileExplorerTests` gains an upload straight into a folder and a file's links in its
+       details. It passes, as does `StorageFilesTests`;
+     - the Studio type-checks;
+     - a browser test of the page comes in step 7, because the Studio's Playwright tests run
+       against the dev server and fixed data, not a Gears server.
 6. **The app's Files page:** a built-in page the Builder switches on in the Navigation Builder
    and limits as pages are (S6a step 3). It's the same explorer, with a provider over the app's
    storage controller (step 4) through the proxy.

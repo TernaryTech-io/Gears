@@ -917,6 +917,25 @@ export interface FilePermissions { see: boolean; add: boolean; change: boolean; 
 export interface FileGrant { grantee: string; kind: 'Group' | 'Role'; permissions: FilePermissions; updatedAt?: string | null; updatedBy?: string | null }
 /** A category's grants in an environment; `known`: false for a category the environment doesn't have (its grants do nothing). */
 export interface CategoryGrants { category: string; reserved: boolean; known: boolean; grants: FileGrant[] }
+// ---- The File Explorer (File-Storage-Plan S7): the Gears server's explorer routes ----
+/** A drive: App files (id "") or a storage, read-only or unavailable here. */
+export interface ExplorerDriveView { id: string; name: string; kind: string | null; readOnly: boolean; unavailable: string | null }
+/** A file or folder as the explorer lists it, with what the caller may do with it. */
+export interface ExplorerEntryView {
+  id: string; name: string; folder: boolean; size: number | null; modifiedAt: string | null; mimeType: string | null; fileType: string | null
+  can: { rename: boolean; move: boolean; delete: boolean }
+}
+export interface ExplorerPageView { items: ExplorerEntryView[]; cursor: string | null }
+/** A file's link to a record. */
+export interface ExplorerLinkView { model: string; record: string; property: string | null; linkedAt: string | null; linkedBy: string | null }
+/** A file's or folder's details, for the info panel. */
+export interface ExplorerDetailsView {
+  entry: ExplorerEntryView; drive: string; path: string | null; status: string; uploadedAt: string | null; uploadedBy: string | null
+  tags: string[]; metadata: Record<string, string>; links: ExplorerLinkView[]
+}
+/** Something that happened to a file or folder. */
+export interface ExplorerEventView { action: string; at: string; by: string | null; detail: string | null }
+
 /** A file type someone may give files they add (classifying at upload), with its category and fields. */
 export interface AddableFileType { name: string; category: string | null; description: string | null; properties: PropertyModel[] }
 /** A file type, and its fields' values, to upload files with. */
@@ -1102,10 +1121,11 @@ export class ApiError extends Error {
 export const hooks = { onAuthError: (_e: ApiError) => {} }
 
 // A file (Blob) is sent as the body itself, with its type; anything else as JSON.
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const file = body instanceof Blob ? body : null
   const response = await fetch(`/api${path}`, {
     method,
+    signal,
     credentials: 'same-origin',
     headers: body === undefined ? {} : { 'Content-Type': file ? file.type || 'application/octet-stream' : 'application/json' },
     body: body === undefined ? undefined : file ?? JSON.stringify(body)
@@ -1308,6 +1328,21 @@ export const api = {
     request<FileStorageTotals>('GET', `/projects/${id}/environments/${kind}/files/totals`),
   /** The file types the caller may give the files they add here, with their fields (classifying at upload). */
   addableFileTypes: (id: string, kind: EnvironmentSlug) => request<AddableFileType[]>('GET', `/projects/${id}/environments/${kind}/files/types`),
+  explorerDrives: (id: string, kind: EnvironmentSlug) => request<ExplorerDriveView[]>('GET', `/projects/${id}/environments/${kind}/explorer/drives`),
+  explorerList: (id: string, kind: EnvironmentSlug, drive: string, folder: string | null, cursor?: string | null) =>
+    request<ExplorerPageView>('GET', `/projects/${id}/environments/${kind}/explorer/list?drive=${encodeURIComponent(drive)}${folder ? `&folder=${encodeURIComponent(folder)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
+  explorerCreateFolder: (id: string, kind: EnvironmentSlug, drive: string, parent: string | null, name: string) =>
+    request<ExplorerEntryView>('POST', `/projects/${id}/environments/${kind}/explorer/folders`, { drive, parent, name }),
+  explorerRename: (id: string, kind: EnvironmentSlug, item: string, name: string) =>
+    request<ExplorerEntryView>('PUT', `/projects/${id}/environments/${kind}/explorer/items/${encodeURIComponent(item)}/name`, { name }),
+  explorerMove: (id: string, kind: EnvironmentSlug, items: string[], folder: string | null) =>
+    request<void>('POST', `/projects/${id}/environments/${kind}/explorer/move`, { items, folder }),
+  explorerDelete: (id: string, kind: EnvironmentSlug, items: string[]) =>
+    request<void>('POST', `/projects/${id}/environments/${kind}/explorer/delete`, { items }),
+  explorerDetails: (id: string, kind: EnvironmentSlug, item: string) =>
+    request<ExplorerDetailsView>('GET', `/projects/${id}/environments/${kind}/explorer/items/${encodeURIComponent(item)}`),
+  explorerHistory: (id: string, kind: EnvironmentSlug, item: string) =>
+    request<ExplorerEventView[]>('GET', `/projects/${id}/environments/${kind}/explorer/items/${encodeURIComponent(item)}/history`),
   fileTags: (id: string, kind: EnvironmentSlug) =>
     request<string[]>('GET', `/projects/${id}/environments/${kind}/files/tags`),
   /**
@@ -1315,18 +1350,23 @@ export const api = {
    * parts (an upload session), so it isn't held whole and a storage's minimum part size is kept.
    * `progress` hears the bytes sent so far.
    */
-  uploadFile: async (id: string, kind: EnvironmentSlug, file: File, tags: string[], storage?: string | null, progress?: (sent: number) => void, answer?: FileAnswer | null) => {
+  uploadFile: async (id: string, kind: EnvironmentSlug, file: File, tags: string[], storage?: string | null, progress?: (sent: number) => void, answer?: FileAnswer | null,
+    folder?: string | null, signal?: AbortSignal) => {
     const files = `/projects/${id}/environments/${kind}/files`
     if (file.size <= singleUploadBytes) {
       const typed = answer ? `&fileType=${encodeURIComponent(answer.type)}&values=${encodeURIComponent(JSON.stringify(answer.values))}` : ''
-      const stored = await request<StoredFile>('POST', `${files}?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}${storage ? `&storage=${encodeURIComponent(storage)}` : ''}${typed}`, file)
+      const into = folder ? `&folder=${encodeURIComponent(folder)}` : ''
+      const stored = await request<StoredFile>('POST', `${files}?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}${storage ? `&storage=${encodeURIComponent(storage)}` : ''}${typed}${into}`, file, signal)
       progress?.(file.size)
       return stored
     }
-    let session = await request<UploadView>('POST', `${files}/uploads`, { fileName: file.name, length: file.size, storage: storage || null, sha256: null, tags, fileType: answer?.type ?? null })
+    let session = await request<UploadView>('POST', `${files}/uploads`, {
+      fileName: file.name, length: file.size, storage: storage || null, sha256: null, tags, fileType: answer?.type ?? null, folder: folder || null
+    })
     try {
       const part = Math.max(uploadPartBytes, session.minimumPartSize)
       while (session.received < file.size) {
+        if (signal?.aborted) throw new Error('Canceled')
         const end = Math.min(session.received + part, file.size)
         session = await request<UploadView>('PUT', `${files}/uploads/${session.id}?offset=${session.received}`, file.slice(session.received, end))
         progress?.(session.received)
