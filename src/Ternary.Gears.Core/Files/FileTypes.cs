@@ -175,6 +175,22 @@ public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, Licen
         return new FileClassification(key.ToString(), model?.Name ?? DbFileTypeAttribute.Unclassified, model is null ? null : Values(model, models.Fetch(model, key)!));
     }
 
+    /// <summary>
+    /// Gives a copy of a file its original's fields (File-Storage-Plan S8): a record in the type's
+    /// table keyed by the copy, with the original's values. The catalog's copy already has the type.
+    /// Returns false when there's nothing to copy (no type, not a file type, or no fields filled in).
+    /// </summary>
+    public static bool CopyFields(GearsModels models, string? fileType, Key original, Key copy)
+    {
+        if (string.IsNullOrWhiteSpace(fileType) || models.Find(fileType.Trim()) is not { } model || !IsFileType(model) || models.Fetch(model, original) is not { } record)
+            return false;
+        var fields = (IRecord)models.New(model, []);
+        GearsModels.Set(model, fields, Values(model, record));
+        fields.Id = copy;
+        models.Insert(model, [fields]);
+        return true;
+    }
+
     /// <summary>A type record's fields: its values but its key and version.</summary>
     private static JsonObject Values(GearsModel model, IRecord record)
     {

@@ -219,6 +219,38 @@ internal sealed class ScheduleService(Automation.AutomationTriggers triggers, Se
 }
 
 /// <summary>
+/// Retries what moves to other storages left behind in each environment (File-Storage-Plan S8
+/// step 2), every <see cref="Files.StorageCleanups.Every"/>.
+/// </summary>
+internal sealed class StorageCleanupService(Files.StorageCleanups cleanups, Setup.SetupService setup, IHostApplicationLifetime lifetime,
+    ILogger<StorageCleanupService> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(Timeout.Infinite, lifetime.ApplicationStarted).ContinueWith(_ => { }, TaskScheduler.Default);
+            using var timer = new PeriodicTimer(Files.StorageCleanups.Every);
+            do
+            {
+                if (!setup.IsComplete)
+                    continue;
+                try
+                {
+                    await cleanups.RunAsync(stoppingToken);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    logger.LogError(e, "What moves left behind couldn't be cleaned up.");
+                }
+            }
+            while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException) { }
+    }
+}
+
+/// <summary>
 /// Raises the file events waiting in each environment's catalog (File-Storage-Plan S4 step 3):
 /// every <see cref="Automation.FileEventOutbox.Every"/>, and at once after an upload through the server.
 /// </summary>

@@ -76,10 +76,10 @@ public class DefinitionTests
         var standard = Ternary.Gears.Hosting.NodeCatalogs.Standard;
         Assert.All(standard, t => Assert.True(t.Standard));
         Assert.Equal(
-            [("AddToPipeline", "Core"), ("Analyze", "Core"), ("Branch", "Flow"), ("Code", "Core"), ("Conversion", "Transform"), ("DataSource", "Core"), ("Email", "App"), ("ExternalApi", "App"), ("ExternalDatabase", "App"),
-                ("FileArrivedTrigger", "Trigger"), ("FileChangedTrigger", "Trigger"), ("FileMissingTrigger", "Trigger"), ("Gate", "HumanReview"), ("HttpRequest", "App"), ("Import", "Core"), ("LinkToRecord", "Core"), ("ManualTrigger", "Trigger"), ("Map", "Transform"), ("MatchFiles", "Core"), ("Notify", "App"), ("PageActionTrigger", "Trigger"), ("ReadProperties", "Core"),
-                ("RecordChangedTrigger", "Trigger"), ("RecordFiles", "Core"), ("Respond", "Core"), ("Rule", "Flow"), ("ScanStorage", "Core"), ("ScheduleTrigger", "Trigger"), ("Script", "Core"), ("SetFileType", "Core"), ("SetMetadata", "Core"), ("SetTags", "Core"), ("SetValues", "Transform"),
-                ("UnlinkFile", "Core"), ("Validate", "HumanReview"), ("WebHookTrigger", "Trigger")],
+            [("AddToPipeline", "Core"), ("Analyze", "Core"), ("Branch", "Flow"), ("Code", "Core"), ("Conversion", "Transform"), ("CopyFile", "Core"), ("DataSource", "Core"), ("DeleteFile", "Core"), ("Email", "App"), ("ExternalApi", "App"), ("ExternalDatabase", "App"),
+                ("FileArrivedTrigger", "Trigger"), ("FileChangedTrigger", "Trigger"), ("FileMissingTrigger", "Trigger"), ("Gate", "HumanReview"), ("HttpRequest", "App"), ("Import", "Core"), ("LinkToRecord", "Core"), ("ListFiles", "Core"), ("ManualTrigger", "Trigger"), ("Map", "Transform"), ("MatchFiles", "Core"), ("MoveFile", "Core"), ("Notify", "App"), ("PageActionTrigger", "Trigger"), ("ReadProperties", "Core"),
+                ("RecordChangedTrigger", "Trigger"), ("RecordFiles", "Core"), ("RenameFile", "Core"), ("Respond", "Core"), ("Rule", "Flow"), ("ScanStorage", "Core"), ("ScheduleTrigger", "Trigger"), ("Script", "Core"), ("SetFileType", "Core"), ("SetMetadata", "Core"), ("SetTags", "Core"), ("SetValues", "Transform"),
+                ("UnlinkFile", "Core"), ("Validate", "HumanReview"), ("VerifyFile", "Core"), ("WebHookTrigger", "Trigger")],
             standard.Select(t => (t.Key, t.Kind)));
     }
 

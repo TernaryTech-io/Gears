@@ -690,6 +690,43 @@ anything after S2.
      source is retried whether or not a pipeline runs.
    - **Tests:** the nodes in Pipelines' unit tests over a memory catalog; a pipeline in the server
      suite that moves files from App files to a Path storage.
+
+   *Built and committed (2026-11-26):* the server Integration suite passed (111 passed, 4 skipped,
+   40 minutes), as did Core (377) and Pipelines (233).
+   - **The nodes:** `Standard/MoveNodes.cs` has List files, Copy file, Move file, Rename file,
+     Delete file (with Purge) and Verify file, all in Storage. `FileItems` holds what they share:
+     - storages by the names settings use (App files is the Database's);
+     - a file as an item's `file`, the same shape as a File trigger's;
+     - folders by their paths, made when missing;
+     - `{{ }}` in Folder and Name, read on the item's values.
+   - **How they behave:**
+     - List files walks the folders a page at a time, from one storage's folder or across every
+       storage, and filters in memory (name pattern, file type with Unclassified, status, every
+       tag, not changed for N days, changed in the last N days). It sends at most Most files
+       (10,000 by default), and says when there are more.
+     - A failed Verify fails the item, with the hash found.
+     - Copy, Move and Rename fill in the item's `file` from the catalog first (when they find
+       their file by `file.id`), so `{{ file.name }}` works when a run was given only an id.
+     - Move and Rename update the item's `file`; Copy writes `copy`.
+     - Copy also copies the file type's fields (`FileTypes.CopyFields`).
+   - **A race fixed in the making:** two items that need the same new folder made two of them in
+     App files, where names needn't be unique. Making a folder is now one at a time in a process,
+     and a storage that says the folder already exists gets it found instead.
+   - **The cleanup:** `StorageCleanups` (Gears Core) and `StorageCleanupService` (the server)
+     retry each minute. They open an environment's storages only when its catalog has rows due
+     (`IFileCatalog.CleanupsDueAsync`, new in Ternary.Data). `CleanUpAsync` now skips a row whose
+     storage the catalog doesn't have, such as one that runs only in the app: it isn't tried, or
+     counted as a try.
+   - **Tests:**
+     - `MoveNodeTests` (Pipelines, 3): List files' filters and limit; move by type into folders
+       made as needed, copy back with a new name, Verify, Rename by a value, Delete and Purge;
+       content changed outside (Verify fails, Move is refused), and an Execute step;
+     - `MoveNodeServerTests`: a workflow on the server copies a Contract with its fields and
+       moves every App file to a Path storage, then verifies them;
+     - the catalog's retry test gains a catalog without the share, which leaves its rows alone.
+       The catalog suite passes on SQLite, SQL Server, PostgreSQL and MySQL (42), and on LiteDB
+       and MongoDB (41, 1 skipped);
+     - Core (377) and Pipelines (233) pass, with the node list updated.
 3. **Gather, Zip and Unzip:**
    - **Gather** (category Flow): waits for every item of the run to reach it, then sends one item
      out, holding the others' values as a list (`items`). It holds only values, never content

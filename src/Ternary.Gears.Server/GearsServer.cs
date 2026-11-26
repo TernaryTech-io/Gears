@@ -57,6 +57,7 @@ public static class GearsServer
         services.AddHostedService<ViewCleanupService>();
         services.AddHostedService<ScheduleService>();
         services.AddHostedService<FileEventService>();
+        services.AddHostedService<StorageCleanupService>();
         services.AddHttpForwarder();
         services.AddProblemDetails();
         services.Configure<JsonOptions>(json =>
