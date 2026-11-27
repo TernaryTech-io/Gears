@@ -101,4 +101,36 @@ public class AiTurnsTests
 
         await Assert.ThrowsAsync<GearsException>(() => turns.RunAsync(admin, project, new AiTurnRequest("kitchen", null, "Hi"), _ => Task.CompletedTask));
     }
+
+    [Fact]
+    public async Task An_App_Builder_turn_adds_a_page_and_puts_it_in_the_menu_as_one_commit()
+    {
+        Assert.SkipUnless(Directory.Exists(GearsHost.PackageFeed), "Run build/pack-local.ps1 first.");
+        using var host = new GearsHost(Edition.Enterprise);
+        var admin = await host.ActivateAsync();
+        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.SqlLite);
+        var token = TestContext.Current.CancellationToken;
+        // The model is the Model Builder's, saved before.
+        var setup = await host.Services.GetRequiredService<AiDrafts>().OpenAsync(project, token);
+        AiTools.SaveModel(setup, new AiModel { Name = "Customer", Properties = [new() { Name = "Name", Type = PropertyType.String, Required = true, MaxLength = 100 }] });
+        await host.Services.GetRequiredService<AiDrafts>().CommitAsync(setup, admin, token);
+
+        var (turns, _) = Turns(host, new FakeAiProvider(
+            new Tool("save_page", """
+                { "page": { "name": "Customers", "data": [ { "name": "customers", "model": "Customer", "filters": [] } ],
+                  "components": [ { "type": "table", "name": "customersTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "customers", "pageSize": 25 } } } ] } }
+                """),
+            new Tool("save_menu", """{ "menu": { "menu": [ { "name": "Customers" } ] } }"""),
+            new Text("The Customers page lists them, and it's in the menu.")));
+        List<AiEvent> events = [];
+        var outcome = await turns.RunAsync(admin, project, new AiTurnRequest(AiReference.Places.AppBuilder, null, "A page of customers in the menu."),
+            e => { events.Add(e); return Task.CompletedTask; }, token);
+
+        Assert.Equal([true, true], events.Where(e => e.Type == "result").Select(e => e.Saved));
+        Assert.Equal("AI: Add the page Customers, change the menu", Assert.Single(events, e => e.Type == "saved").Text);
+        var root = host.Services.GetRequiredService<ProjectWorkspace>().Root(project);
+        Assert.True(File.Exists(Path.Combine(root, ".gears", "pages", "Customers.json")));
+        Assert.Contains("Customers", File.ReadAllText(Path.Combine(root, ".gears", "navigation.json")));
+        Assert.Equal(outcome.Commit, await host.Services.GetRequiredService<ProjectWorkspace>().HeadAsync(project, token));
+    }
 }

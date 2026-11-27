@@ -31,6 +31,8 @@ import SaveBuildGroup from '../SaveBuildGroup.vue'
 import DraftNotice from '../DraftNotice.vue'
 import { draftKey, useEditorDraft, type StoredDraft } from '../../editorDraft'
 import { projectSaved } from '../../projectBuild'
+import AiChatPanel from '../ai/AiChatPanel.vue'
+import { useAiStatus } from '../ai/aiStatus'
 
 const props = defineProps<{ project: Project; catalog: ComponentCatalog; kind?: 'page' | 'module' }>()
 const moduleMode = computed(() => props.kind === 'module')
@@ -109,6 +111,24 @@ const original = ref<string | null>(null)
 const saved = ref('')
 const dirty = computed(() => open.value && JSON.stringify(builder.page.value) !== saved.value)
 const pageIssues = computed(() => footerMode.value ? footerIssues.value : issues.value.filter(i => i.page === original.value))
+
+// Ask AI (AI-Studio-Plan step 4): a chat that works on the pages, modules, menu and footer, offered
+// while AI is the builder's to use. It works on what's saved, so the builder's own changes come first;
+// once it saves, the pages are read again and the open one stays open.
+const aiStatus = useAiStatus()
+const aiOpen = ref(false)
+const aiContext = computed(() => {
+  const where = moduleMode.value ? 'the App Builder\'s Module Builder' : 'the App Builder\'s Page Builder'
+  if (!open.value) return `${where}, with nothing open.`
+  if (footerMode.value) return `${where}, with the footer open.`
+  return original.value ? `${where}, with the ${moduleMode.value ? 'module' : 'page'} ${original.value} open.` : `${where}, with a new, unsaved ${noun.value} open.`
+})
+const aiBlocked = computed(() => dirty.value ? 'Save or discard your changes first: the AI works on what\'s saved.' : null)
+async function aiSaved() {
+  const name = open.value ? original.value : null
+  await load()
+  openPage(name)
+}
 
 // Unsaved changes kept in this browser while you move around (editorDraft.ts): per page or module,
 // and one for a new one that hasn't been saved.
@@ -421,9 +441,12 @@ const previewDensity = computed({
   <Teleport defer to="#project-actions">
     <template v-if="canEdit">
       <span v-if="open" class="small text-secondary text-nowrap">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
+      <TButton v-if="aiStatus?.available" color="neutral" variant="outline" icon="sparkles" label="Ask AI" @click="aiOpen = true" />
       <SaveBuildGroup :project-id="project.id" :dirty="!!open && dirty" :busy="busy" @save="save" @discard="discard" />
     </template>
   </Teleport>
+  <AiChatPanel v-if="aiStatus?.available && canEdit" v-model:open="aiOpen" :project-id="project.id" place="app-builder" :context="aiContext" :blocked="aiBlocked"
+    @saved="aiSaved" />
 
   <div class="page-builder">
     <div class="builder-toolbar">

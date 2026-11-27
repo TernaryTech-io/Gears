@@ -102,7 +102,7 @@ What limits it:
      Saved queries come later: data items filter and sort without them.
 3. The chat panel and the Model Builder's chat. This is the smallest surface, and it proves the loop. **Built:** a turn runs the place's tools over a draft, streams its steps and reply, and commits once.
    The Model Builder has Ask AI; it waits while the builder has unsaved changes.
-4. App Builder chat (pages, modules, menu, footer) and Automations chat.
+4. App Builder chat (pages, modules, menu, footer) and Automations chat. **Built:** Ask AI in the Page and Module Builder, and in Automations for workflows (Development).
 5. Sample data.
 6. "What do you want to build?": plan, approve, scaffold.
 7. Memory: notes in the Gears database, found by scope and keyword.

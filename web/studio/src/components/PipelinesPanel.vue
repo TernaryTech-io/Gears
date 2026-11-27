@@ -41,6 +41,8 @@ import ExportPieceModal from './sharing/ExportPieceModal.vue'
 import ImportPieceModal from './sharing/ImportPieceModal.vue'
 import AddNodePackageModal from './pipelines/AddNodePackageModal.vue'
 import { projectSaved } from '../projectBuild'
+import AiChatPanel from './ai/AiChatPanel.vue'
+import { useAiStatus } from './ai/aiStatus'
 import DraftNotice from './DraftNotice.vue'
 import { draftKey, useEditorDraft, type StoredDraft } from '../editorDraft'
 
@@ -98,6 +100,14 @@ const environment = computed(() => environmentName(session.environment))
 // A workflow runs on the server, which has only Gears' own node types.
 const nodeTypes = computed(() => (catalog.value?.nodeTypes ?? []).filter(t => !isWorkflow.value || (t.standard && !t.workerOnly)))
 const dirty = computed(() => !!pipeline.value && (savedName.value === null || JSON.stringify(pipeline.value) !== JSON.stringify(loaded.value)))
+
+// Ask AI (AI-Studio-Plan step 4): for workflows, in Development, a chat that works on them. It
+// works on what's saved, so the builder's own changes come first; once it saves, they're read again.
+const aiStatus = useAiStatus()
+const aiOpen = ref(false)
+const aiContext = computed(() => savedName.value ? `Automations, with the workflow ${savedName.value} open.`
+  : pipeline.value ? 'Automations, with a new, unsaved workflow open.' : 'Automations, with no workflow open.')
+const aiBlocked = computed(() => dirty.value ? 'Save or discard your changes first: the AI works on what\'s saved.' : null)
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
 const kind = () => isDevelopment.value ? undefined : session.environment
 
@@ -823,12 +833,15 @@ async function packageAdded() {
     <!-- Build is the project's: shown with nothing open too -->
     <template v-if="!readOnly && canEdit">
       <span v-if="pipeline" class="small text-secondary text-nowrap d-none d-md-inline">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
+      <TButton v-if="isWorkflow && aiStatus?.available" color="neutral" variant="outline" icon="sparkles" label="Ask AI" @click="aiOpen = true" />
       <SaveBuildGroup :project-id="projectId" :dirty="!!pipeline && dirty" :busy="busy" @save="save" @discard="discard" />
     </template>
   </Teleport>
 
   <ExportPieceModal v-if="savedName" v-model:open="exportOpen" :project-id="projectId" :items="[{ kind: isWorkflow ? 'workflow' : 'pipeline', name: savedName }]" />
   <ImportPieceModal v-model:open="importOpen" :project-id="projectId" @imported="load" />
+  <AiChatPanel v-if="isWorkflow && aiStatus?.available && !readOnly && canEdit" v-model:open="aiOpen" :project-id="projectId" place="automations" :context="aiContext"
+    :blocked="aiBlocked" @saved="load" />
   <AddNodePackageModal v-model:open="packageOpen" :project-id="projectId" @added="packageAdded" />
   <NewAutomationModal v-model:open="newOpen" :project-id="projectId" :kind="props.kind" :name="newName" @blank="createBlank" @created="(p, found) => startNew(p, found)" />
   <TSectionLayout :title="isWorkflow ? 'Workflows' : 'Pipelines'">
