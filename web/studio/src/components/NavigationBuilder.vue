@@ -15,6 +15,8 @@ import { api, errorText, filesPageName, type Project } from '../api'
 import { arrange, byPageOrder, defaultPageIcon, menuPages, type AppNavigation, type MenuNode, type MenuPage } from '../appNavigation'
 import SaveBuildGroup from './SaveBuildGroup.vue'
 import DraftNotice from './DraftNotice.vue'
+import ExportPieceModal from './sharing/ExportPieceModal.vue'
+import ImportPieceModal from './sharing/ImportPieceModal.vue'
 import { draftKey, useEditorDraft } from '../editorDraft'
 import { projectSaved } from '../projectBuild'
 
@@ -230,6 +232,10 @@ function setGroups(name: string, groups: string[]) {
   nav.value.access = { ...nav.value.access, [name]: groups }
 }
 const shownCount = computed(() => menuEntries.value.length - nav.value.hidden.filter(n => pageOf(n)).length)
+// Export and Import (Project-Export-Plan step 5): the page selected and what it uses; or an export into the project.
+const exportOpen = ref(false)
+const importOpen = ref(false)
+const exportItems = computed(() => selected.value && !isFiles(selected.value) && pageOf(selected.value) ? [{ kind: 'page', name: selected.value }] : [])
 </script>
 
 <template>
@@ -249,6 +255,10 @@ const shownCount = computed(() => menuEntries.value.length - nav.value.hidden.fi
         </div>
         <div class="card-actions btn-list">
           <TButton size="sm" color="neutral" variant="ghost" icon="restore" label="Reset" :disabled="!canEdit || !pages.length" @click="reset" />
+          <TButton size="sm" color="neutral" variant="ghost" icon="package-import" label="Import…" :disabled="!canEdit || dirty"
+            :title="dirty ? 'Save or discard your changes first' : 'From a Gears export: pages, modules, the theme, the menu'" @click="importOpen = true" />
+          <TButton size="sm" color="neutral" variant="ghost" icon="package-export" label="Export…" :disabled="!exportItems.length || dirty"
+            :title="exportItems.length ? `${titleOf(selected!)} as a Gears export, with what it uses` : 'Select a page to export it'" @click="exportOpen = true" />
           <TButton size="sm" icon="plus" label="New page" :disabled="!canEdit" @click="newPage" />
         </div>
       </div>
@@ -340,6 +350,8 @@ const shownCount = computed(() => menuEntries.value.length - nav.value.hidden.fi
         Saving commits the menu to Development; other environments get it when promoted.
       </div>
     </aside>
+    <ExportPieceModal v-model:open="exportOpen" :project-id="project.id" :items="exportItems" />
+    <ImportPieceModal v-model:open="importOpen" :project-id="project.id" @imported="load" />
   </div>
 </template>
 

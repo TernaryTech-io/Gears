@@ -143,7 +143,7 @@ is the same document with the files it chose; the importer treats both alike.
 3b. **Keep both.** Rename a clashing item (`Name 2`) and what refers to it in the import: a
    model in relations, data items, node settings and file categories; a page in the menu; a
    module where pages place it; a workflow where handlers run it; a storage, a converter, a query.
-4. **Administration › Export and import.** *Built (awaiting review).* `views/ExportImportView.vue`
+4. **Administration › Export and import.** *Committed (2cefef8).* `views/ExportImportView.vue`
    at `/export-import` (Administrators; in the Administration menu):
    - **Export:** pick a project, Download (a link to the export route: the Studio signs in by
      cookie).
@@ -160,9 +160,22 @@ is the same document with the files it chose; the importer treats both alike.
      hand until step 6.
    - Tests: `e2e/export-import.spec.ts` (a fake server): the download link, the file, another
      provider's warning, the import's request, a secret saved and the groups made.
-5. **Pieces in the Studio.** Export and Import in the Model Builder (models, file types), the
-   App Builder (pages, modules, the theme, navigation, the footer) and Automations (pipelines,
-   workflows), each with its dependencies ticked, and the same wizard's clash and needs steps.
+5. **Pieces in the Studio.** *Built (awaiting review).* Two shared modals in
+   `components/sharing/`:
+   - `ExportPieceModal`: what the chosen items use, each ticked with what uses it (All to tick or
+     untick them together), a name, and Download (the piece as `{name}.gears.json`).
+   - `ImportPieceModal`: an export file, its plan item by item by kind (New, The same, or a clash
+     with a choice: keep the project's, the default, or replace it; Keep both shows, disabled, for
+     3b), its warnings and what it needs (set in each environment's Vault, Storages, Mail and
+     Members), then Import N items: one commit, saved to Development for Build. A change that
+     affects existing data is listed to confirm; a failed run shows its log.
+   - **Where:** the Model Builder (under New from file: Import…, and Export… for the selected
+     saved model, file type or shape); the App Builder's Navigation Builder (Import…, and
+     Export… for the selected page); Pipelines and Workflows (Import in the list's actions, Export
+     in the editor's, for the one open as saved). Each is off while there are unsaved changes;
+     after an import, the builder reads the project again.
+   - Tests: `e2e/pieces.spec.ts` (a fake server): a workflow's export with a dependency unticked
+     (the request and the download's name), and an import with a clash answered Replace.
 6. **NuGet feeds and node packages by id.** Administration › Package feeds: nuget.org, and any
    added (a private one's key kept encrypted with the install's secrets, since feeds are the
    install's, not an environment's). A pipeline's or workflow's JSON records

@@ -37,6 +37,8 @@ import StepItems, { type ShownItem } from './pipelines/StepItems.vue'
 import SaveBuildGroup from './SaveBuildGroup.vue'
 import AutomationList from './pipelines/AutomationList.vue'
 import NewAutomationModal from './pipelines/NewAutomationModal.vue'
+import ExportPieceModal from './sharing/ExportPieceModal.vue'
+import ImportPieceModal from './sharing/ImportPieceModal.vue'
 import { projectSaved } from '../projectBuild'
 import DraftNotice from './DraftNotice.vue'
 import { draftKey, useEditorDraft, type StoredDraft } from '../editorDraft'
@@ -801,6 +803,9 @@ const problemLabel = computed(() => [
   errorCount.value ? `${errorCount.value} ${errorCount.value === 1 ? 'problem' : 'problems'}` : '',
   warningCount.value ? `${warningCount.value} ${warningCount.value === 1 ? 'warning' : 'warnings'}` : ''
 ].filter(Boolean).join(', '))
+// Export and Import (Project-Export-Plan step 5): this one as saved, and what it uses; or an export into the project.
+const exportOpen = ref(false)
+const importOpen = ref(false)
 </script>
 
 <template>
@@ -812,9 +817,14 @@ const problemLabel = computed(() => [
     </template>
   </Teleport>
 
+  <ExportPieceModal v-if="savedName" v-model:open="exportOpen" :project-id="projectId" :items="[{ kind: isWorkflow ? 'workflow' : 'pipeline', name: savedName }]" />
+  <ImportPieceModal v-model:open="importOpen" :project-id="projectId" @imported="load" />
   <NewAutomationModal v-model:open="newOpen" :project-id="projectId" :kind="props.kind" :name="newName" @blank="createBlank" @created="(p, found) => startNew(p, found)" />
   <TSectionLayout :title="isWorkflow ? 'Workflows' : 'Pipelines'">
     <template #panel-actions>
+      <TTooltip v-if="canEdit && isDevelopment" :text="`Import from a Gears export`">
+        <TButton icon="package-import" size="sm" color="neutral" variant="ghost" aria-label="Import" @click="importOpen = true" />
+      </TTooltip>
       <TTooltip v-if="canEdit && isDevelopment" :text="`New ${noun}`">
         <TButton icon="plus" size="sm" color="neutral" variant="ghost" :aria-label="`New ${noun}`" @click="create" />
       </TTooltip>
@@ -854,6 +864,9 @@ const problemLabel = computed(() => [
           :trailing-icon="showProblems ? 'chevron-up' : 'chevron-down'" :aria-expanded="showProblems" :label="problemLabel"
           @click="showProblems = !showProblems" />
         <TBadge v-if="readOnly" color="neutral" icon="lock" label="Read-only" />
+        <TTooltip v-if="isDevelopment" :text="dirty ? 'Save it first: what\'s saved is exported' : `This ${noun} as a Gears export, with what it uses`">
+          <TButton size="sm" variant="ghost" color="neutral" icon="package-export" aria-label="Export" :disabled="savedName === null || dirty" @click="exportOpen = true" />
+        </TTooltip>
         <template v-if="isWorkflow">
           <TButton size="sm" variant="ghost" color="neutral" icon="history" label="Runs" :disabled="savedName === null" @click="openRuns" />
           <TButton v-if="!readOnly" size="sm" icon="player-play" label="Run" :disabled="!pipeline.nodes.length" @click="runOpen = true" />

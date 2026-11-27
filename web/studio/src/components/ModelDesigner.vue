@@ -40,6 +40,8 @@ import PropertyConversionsTab from './PropertyConversionsTab.vue'
 import SchemaCheckModal from './SchemaCheckModal.vue'
 import ModelImportDialog from './ModelImportDialog.vue'
 import ModelAccessDialog from './ModelAccessDialog.vue'
+import ExportPieceModal from './sharing/ExportPieceModal.vue'
+import ImportPieceModal from './sharing/ImportPieceModal.vue'
 
 const props = withDefaults(defineProps<{ projectId: string; mode?: 'models' | 'datasets' }>(), { mode: 'models' })
 const router = useRouter()
@@ -352,6 +354,11 @@ function addModel() {
 }
 // ---- New from file: models read from a CSV or workbook, reviewed, then added to the draft ----
 const importOpen = ref(false)
+// Export and Import (Project-Export-Plan step 5): the model selected, as saved, and what it uses; or an export into the project.
+const exportOpen = ref(false)
+const importPieceOpen = ref(false)
+const exportable = computed(() => !!record.value && !source.value && !!model.value?.document.models.some(m => m.name === record.value!.name))
+const exportItems = computed(() => record.value ? [{ kind: record.value.shape ? 'shape' : record.value.fileType ? 'fileType' : 'model', name: record.value.name }] : [])
 function addImported(models: RecordModel[], datasets: DatasetModel[]) {
   const first = doc.value.models.length
   if (isShapes.value) {
@@ -885,6 +892,12 @@ const slideoverOpen = computed({
           :title="addModelTitle" @click="addModel" />
         <TButton v-if="!source || isShapes" block size="sm" color="neutral" variant="outline" icon="file-import" label="New from file…" :disabled="!canEdit"
           :title="isShapes ? 'Shapes made from a sample CSV, XLSX, JSON or YAML file' : 'Models made from a CSV, XLSX, JSON, YAML or DBML file'" @click="importOpen = true" />
+        <div v-if="!source || isShapes" class="d-flex gap-2">
+          <TButton class="flex-fill" size="sm" color="neutral" variant="ghost" icon="package-import" label="Import…" :disabled="!canEdit || dirty"
+            :title="dirty ? 'Save or discard your changes first' : 'From a Gears export: models, file types, and what they use'" @click="importPieceOpen = true" />
+          <TButton class="flex-fill" size="sm" color="neutral" variant="ghost" icon="package-export" label="Export…" :disabled="!exportable || dirty"
+            :title="exportable ? `${record?.name} as a Gears export, with what it uses` : 'Select a saved model to export it'" @click="exportOpen = true" />
+        </div>
         <TInput v-if="sourceModels.length > 1" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
       </div>
     </template>
@@ -1346,6 +1359,8 @@ const slideoverOpen = computed({
 
     <ModelAccessDialog v-if="record" v-model:open="accessOpen" :project-id="projectId" :model="record.name" :can-edit="canEdit" />
 
+    <ExportPieceModal v-model:open="exportOpen" :project-id="projectId" :items="exportItems" />
+    <ImportPieceModal v-model:open="importPieceOpen" :project-id="projectId" @imported="load" />
     <ModelImportDialog v-model:open="importOpen" :project-id="projectId" :taken="[...allModels, ...doc.datasets.map(d => d.name)]" @add="addImported" />
 
     <SchemaCheckModal v-if="schemaLocked" v-model:open="checkOpen" :project-id="projectId" :source="selectedSource ?? null"

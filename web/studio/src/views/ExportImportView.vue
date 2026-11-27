@@ -10,6 +10,7 @@ import { api, errorText, type ExportNeeds, type GearsExportDocument, type Import
 import StudioPage from '../components/StudioPage.vue'
 import CredentialModal from '../components/CredentialModal.vue'
 import StorageLocationModal from '../components/StorageLocationModal.vue'
+import { kindName } from '../components/sharing/sharing'
 import { loadLicense, session } from '../session'
 
 // ---- Export ----
@@ -80,16 +81,10 @@ async function review() {
     busy.value = false
   }
 }
-const kindNames: Record<string, string> = {
-  model: 'Models', fileType: 'File types', shape: 'Shapes', dataset: 'Datasets', dataSource: 'Data sources', page: 'Pages', module: 'Modules', view: 'Views',
-  pipeline: 'Pipelines', workflow: 'Workflows', storage: 'Storages', converter: 'Converters', fileCategory: 'File categories', query: 'Saved queries',
-  pageFile: 'Page files', logo: 'Logo', theme: 'Theme', navigation: 'Menu', footer: 'Footer', api: 'API settings', application: 'Application',
-  modelAccess: 'Model access', automationGroups: 'Automation groups', file: 'Other files'
-}
 const contents = computed(() => {
   const groups = new Map<string, string[]>()
   for (const item of plan.value?.items ?? []) groups.set(item.kind, [...(groups.get(item.kind) ?? []), item.name])
-  return [...groups.entries()].map(([kind, names]) => ({ kind: kindNames[kind] ?? kind, names }))
+  return [...groups.entries()].map(([kind, names]) => ({ kind: kindName(kind, names.length), names }))
 })
 const needs = computed<ExportNeeds | null>(() => plan.value?.needs ?? null)
 const needCount = computed(() => !needs.value ? 0
