@@ -85,7 +85,7 @@ const needLines = computed(() => {
     ...n.storages.map(s => `${s.name}'s location (${s.kind})`),
     ...(n.mail ? ['A mail server'] : []),
     ...n.groups.map(g => `User Group ${g}`),
-    ...n.nodePackages.map(p => `Node package ${p.id} ${p.version}`)
+    ...n.nodePackages.map(p => `Node package ${p.id} ${p.version}, fetched from ${p.feed ?? 'the package feeds'} as it imports`)
   ]
 })
 

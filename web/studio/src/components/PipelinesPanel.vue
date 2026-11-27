@@ -39,6 +39,7 @@ import AutomationList from './pipelines/AutomationList.vue'
 import NewAutomationModal from './pipelines/NewAutomationModal.vue'
 import ExportPieceModal from './sharing/ExportPieceModal.vue'
 import ImportPieceModal from './sharing/ImportPieceModal.vue'
+import AddNodePackageModal from './pipelines/AddNodePackageModal.vue'
 import { projectSaved } from '../projectBuild'
 import DraftNotice from './DraftNotice.vue'
 import { draftKey, useEditorDraft, type StoredDraft } from '../editorDraft'
@@ -806,6 +807,15 @@ const problemLabel = computed(() => [
 // Export and Import (Project-Export-Plan step 5): this one as saved, and what it uses; or an export into the project.
 const exportOpen = ref(false)
 const importOpen = ref(false)
+// A node package from a feed (Project-Export-Plan step 6): the palette lists it once it's read.
+const packageOpen = ref(false)
+async function packageAdded() {
+  try {
+    catalog.value = await api.nodes(props.projectId, kind())
+  } catch (e) {
+    error.value = errorText(e, 'The node types couldn\'t be read.')
+  }
+}
 </script>
 
 <template>
@@ -819,6 +829,7 @@ const importOpen = ref(false)
 
   <ExportPieceModal v-if="savedName" v-model:open="exportOpen" :project-id="projectId" :items="[{ kind: isWorkflow ? 'workflow' : 'pipeline', name: savedName }]" />
   <ImportPieceModal v-model:open="importOpen" :project-id="projectId" @imported="load" />
+  <AddNodePackageModal v-model:open="packageOpen" :project-id="projectId" @added="packageAdded" />
   <NewAutomationModal v-model:open="newOpen" :project-id="projectId" :kind="props.kind" :name="newName" @blank="createBlank" @created="(p, found) => startNew(p, found)" />
   <TSectionLayout :title="isWorkflow ? 'Workflows' : 'Pipelines'">
     <template #panel-actions>
@@ -952,7 +963,7 @@ const importOpen = ref(false)
           <!-- The node list: over the canvas's right edge, folding itself away -->
           <aside v-if="!readOnly" v-show="nodesOpen" class="pipeline-nodes" aria-label="Node types" @mouseenter="holdOpen" @mouseleave="foldSoon">
             <NodePanel ref="nodePanel" :node-types="nodeTypes" :catalog="catalog" :has-worker="hasWorker" :refreshing="refreshing" :server-only="isWorkflow"
-              @add="addNode" @refresh="refreshCatalog" @close="nodesOpen = false" />
+              :can-add-package="canEdit && isDevelopment" @add="addNode" @refresh="refreshCatalog" @close="nodesOpen = false" @add-package="packageOpen = true" />
           </aside>
         </div>
         <PipelineInspector v-show="inspectorOpen" :kind="props.kind" :pipeline="pipeline" :node="null" :node-types="nodeTypes" :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" />

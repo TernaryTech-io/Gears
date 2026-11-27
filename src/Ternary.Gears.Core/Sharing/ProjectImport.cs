@@ -40,7 +40,7 @@ public sealed record ImportPlan(string Name, string? Provider, IReadOnlyList<Imp
 /// it (Project-Export-Plan step 3): into a project, by the answer for each clash, or as a new
 /// project. What it needs (credentials, locations, groups) is the wizard's to ask for.
 /// </summary>
-public sealed class ProjectImport(ProjectExport exports, ModelService models, ProjectService projects, IDataSourceProvider<IGearsRecord, Key> db)
+public sealed class ProjectImport(ProjectExport exports, ModelService models, ProjectService projects, IDataSourceProvider<IGearsRecord, Key> db, PackageFeeds feeds)
 {
     /// <summary>The largest export read: the logo and page files are in it, each at most <see cref="Pages.PageFileService.MaxBytes"/>.</summary>
     public const int MaxBytes = 100 * 1024 * 1024;
@@ -97,6 +97,8 @@ public sealed class ProjectImport(ProjectExport exports, ModelService models, Pr
                 problems.Add($"{path} isn't a .gears JSON file.");
             else if (ProjectExport.InModel.Contains(path))
                 problems.Add($"{path} is the model's: it goes in the export's model, not as a file.");
+            else if (path.StartsWith(Workspaces.NodePackageFile.Folder + "/", StringComparison.OrdinalIgnoreCase))
+                problems.Add($"{path} is a node package's: packages go by id, fetched from a feed.");
         }
         foreach (var (path, data) in export.Assets)
         {
@@ -251,7 +253,21 @@ public sealed class ProjectImport(ProjectExport exports, ModelService models, Pr
     {
         if (answers.FirstOrDefault(a => a.Choice == ImportChoice.KeepBoth) is { } both)
             throw new GearsException(GearsError.Validation, $"Keep both ({both.Kind} {both.Name}) isn't offered yet: skip it, or replace the project's.");
-        var plan = await PlanAsync(incoming, project, token: token);
+        GearsExport? theirs = null;
+        try
+        {
+            theirs = await exports.ExportAsync(project, token);
+        }
+        catch (GearsException e) when (e.Error == GearsError.Validation)
+        {
+            // Nothing saved yet: everything is new.
+        }
+        var plan = Plan(incoming, theirs, project.Provider.ToString());
+        // The node packages it needs that the project hasn't (at that version), fetched first: one no feed has stops it before anything's written.
+        List<FetchedPackage> packages = [];
+        foreach (var needed in incoming.Needs.NodePackages.Where(p => !(theirs?.Needs.NodePackages ?? [])
+            .Any(h => string.Equals(h.Id, p.Id, StringComparison.OrdinalIgnoreCase) && h.Version == p.Version)))
+            packages.Add(await feeds.FetchAsync(needed.Id, needed.Version, needed.Feed, project.RootNamespace, token));
         bool Takes(string kind, string name)
         {
             var item = plan.Items.FirstOrDefault(i => i.Kind == kind && string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -270,6 +286,8 @@ public sealed class ProjectImport(ProjectExport exports, ModelService models, Pr
         Dictionary<string, string> queryIds = new(StringComparer.Ordinal);
         async Task WriteAsync(string root)
         {
+            foreach (var package in packages)
+                NodePackageSources.Write(root, package);
             var shared = db.Find<SavedQuery>(q => q.ToList()).Where(q => q.ProjectId == project.Id && q.Shared && q.Mode == SavedQueryMode.Builder).ToList();
             foreach (var query in incoming.SavedQueries)
             {

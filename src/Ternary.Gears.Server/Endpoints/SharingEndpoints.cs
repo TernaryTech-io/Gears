@@ -18,6 +18,12 @@ public sealed record ImportPlanRequest(JsonElement Export, string? Provider);
 /// <summary>An export to import into a project, with the answer for each clash, building Development or only saving.</summary>
 public sealed record ImportRequest(JsonElement Export, List<ImportAnswer>? Answers, bool? Build, bool? Confirmed);
 
+/// <summary>The install's package feeds, in order, to keep in place of those there were.</summary>
+public sealed record SaveFeedsRequest(List<PackageFeedInput>? Feeds);
+
+/// <summary>A node package to add from a feed: its id, a version (none: the newest stable) and a feed (none: the first that has it).</summary>
+public sealed record AddNodePackageRequest(string? Id, string? Version, string? Feed);
+
 /// <summary>An export to make a new project from: its name, provider and Development's connection.</summary>
 public sealed record ImportProjectRequest(JsonElement Export, string? Name, DataSourceProvider? Provider, string? ConnectionString, bool? Build);
 
@@ -30,6 +36,8 @@ internal static class SharingEndpoints
     /// <item><c>POST /api/projects/{id}/export/dependencies</c>: what chosen items use; <c>POST …/export/piece</c>: a piece, a download (Builders).</item>
     /// <item><c>POST /api/projects/{id}/import/plan</c>: what importing an export would do; <c>POST …/import</c>: import it, as one commit (Builders).</item>
     /// <item><c>POST /api/imports/plan</c> and <c>POST /api/imports</c>: the same for a new project (Administrators).</item>
+    /// <item><c>GET /api/package-feeds</c>: the install's NuGet feeds (anyone signed in; never a password); <c>PUT</c> keeps them (Administrators).</item>
+    /// <item><c>POST /api/projects/{id}/node-packages</c>: adds a node package from a feed, as one commit (Builders).</item>
     /// </list>
     /// </summary>
     public static RouteGroupBuilder MapSharingEndpoints(this RouteGroupBuilder api)
@@ -78,6 +86,17 @@ internal static class SharingEndpoints
             var provider = request.Provider ?? (Enum.TryParse<DataSourceProvider>(export.Provider, out var designed) ? designed : DataSourceProvider.PgSql);
             return Outcome(await service.CreateAsync(context.CurrentUser(), export, request.Name, provider, request.ConnectionString, request.Build ?? false, token));
         });
+        var feeds = api.MapGroup("/package-feeds").RequireAuthorization();
+        feeds.MapGet("", (PackageFeeds service) => Results.Ok(service.List()));
+        feeds.MapPut("", (SaveFeedsRequest request, PackageFeeds service, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            return Results.Ok(service.Save(request.Feeds ?? []));
+        });
+
+        project.MapPost("/node-packages", async (string id, AddNodePackageRequest request, ProjectService projects, NodePackageSources packages, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(await packages.AddAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), request.Id ?? "", request.Version, request.Feed, token)));
         return api;
     }
 

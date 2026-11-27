@@ -254,7 +254,7 @@ function restart() {
         <h4 class="h5">What it needs</h4>
         <p class="small text-secondary">{{ needCount ? `${needCount} thing${needCount === 1 ? '' : 's'} to set in Development once it's made: the next step asks for each.` : 'Nothing: it signs in to nothing and keeps no files elsewhere.' }}</p>
         <p v-if="needs?.nodePackages.length" class="small text-secondary">
-          Node packages: {{ needs.nodePackages.map(p => `${p.id} ${p.version}`).join(', ') }}. Add them in Automations › Node packages until feeds can fetch them.
+          Node packages: {{ needs.nodePackages.map(p => `${p.id} ${p.version}`).join(', ') }}, fetched from the package feeds as it's made.
         </p>
         <div class="d-flex justify-content-between mt-3">
           <TButton variant="ghost" color="neutral" icon="arrow-left" label="Back" @click="step = 1" />

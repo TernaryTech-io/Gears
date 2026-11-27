@@ -9,8 +9,9 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { NodeCatalogInfo, NodeKind, NodeTypeInfo } from '../../api'
 
 /** `serverOnly`: a workflow's list, which has only Gears' own node types (the server runs them). */
-const props = defineProps<{ nodeTypes: NodeTypeInfo[]; catalog: NodeCatalogInfo | null; hasWorker: boolean | null; refreshing: boolean; serverOnly?: boolean }>()
-const emit = defineEmits<{ add: [key: string]; refresh: []; close: [] }>()
+// `canAddPackage`: a Builder on Development, who can add a node package from a feed (Project-Export-Plan step 6).
+const props = defineProps<{ nodeTypes: NodeTypeInfo[]; catalog: NodeCatalogInfo | null; hasWorker: boolean | null; refreshing: boolean; serverOnly?: boolean; canAddPackage?: boolean }>()
+const emit = defineEmits<{ add: [key: string]; refresh: []; close: []; addPackage: [] }>()
 
 type KindInfo = { kind: NodeKind; label: string; description: string; icon: string }
 const kinds: KindInfo[] = [
@@ -140,6 +141,9 @@ defineExpose({ reset })
         <template v-else-if="hasWorker === false">Your own node types come from node projects, once the project's model is saved.</template>
         <template v-else>Your own node types come from node projects in <code>nodes/</code>: <code>gears nodes new</code> in a clone, then <code>gears push</code>. Once the Worker is built with them, they're listed here.{{ ' ' }}</template>
         <TButton v-if="hasWorker && (unread || catalog?.complete === false)" size="sm" variant="link" class="p-0 align-baseline" :loading="refreshing" label="Read them" @click="emit('refresh')" />
+        <div v-if="canAddPackage && hasWorker !== false" class="mt-1">
+          <TButton size="sm" variant="link" class="p-0 align-baseline" icon="package" label="Add a node package…" @click="emit('addPackage')" />
+        </div>
       </div>
       <div v-if="!serverOnly" class="d-flex gap-1">
         <TInput v-model="customType" size="sm" placeholder="Add by a node type's key" aria-label="Node type key" class="flex-fill" @keydown.enter="addCustom" />

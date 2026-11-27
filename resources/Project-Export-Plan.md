@@ -160,7 +160,7 @@ is the same document with the files it chose; the importer treats both alike.
      hand until step 6.
    - Tests: `e2e/export-import.spec.ts` (a fake server): the download link, the file, another
      provider's warning, the import's request, a secret saved and the groups made.
-5. **Pieces in the Studio.** *Built (awaiting review).* Two shared modals in
+5. **Pieces in the Studio.** *Committed (dbe214f).* Two shared modals in
    `components/sharing/`:
    - `ExportPieceModal`: what the chosen items use, each ticked with what uses it (All to tick or
      untick them together), a name, and Download (the piece as `{name}.gears.json`).
@@ -176,11 +176,31 @@ is the same document with the files it chose; the importer treats both alike.
      after an import, the builder reads the project again.
    - Tests: `e2e/pieces.spec.ts` (a fake server): a workflow's export with a dependency unticked
      (the request and the download's name), and an import with a clash answered Replace.
-6. **NuGet feeds and node packages by id.** Administration › Package feeds: nuget.org, and any
-   added (a private one's key kept encrypted with the install's secrets, since feeds are the
-   install's, not an environment's). A pipeline's or workflow's JSON records
-   each node package's feed. The import lists the packages a document needs and fetches them
-   from those feeds, checked as an upload is. (Browsing a feed's nodes in the node menu, with
-   Install, comes after this plan.)
+6. **NuGet feeds and node packages by id.** *Built (awaiting review).* Decided 2026-11-27: one
+   record per project (not in each automation), and Install by id in Automations now (browsing a
+   feed comes later).
+   - **Feeds** (`Sharing/PackageFeeds`, table `gears_package_feeds`): nuget.org until others are
+     set; each a v3 feed's `index.json` (its package base address) or a folder of `.nupkg` files
+     (as a local NuGet feed keeps them); a private one with a user name and a password or token
+     (Basic auth), protected by the install's `ISecretProtector`, never sent back. Tried in
+     order; the newest stable version when none is given. What's fetched is checked as a pushed
+     package is (`NodePackageFile.Read`) and must be the id asked for.
+   - **The record** (`Sharing/NodePackageSources`): `.gears/nodes/packages.json`, each package's
+     id, version and feed (none for one pushed with the CLI). Exports name each package's feed
+     from it (and don't carry the file); an import refuses files in `.gears/nodes`.
+   - **Imports** fetch the packages the project hasn't (at that version) before the save, so one
+     no feed has stops the import before anything's written; they're written in its one commit.
+     A piece names only the packages its automations' nodes come from (by the node palette, when
+     it knows them all).
+   - **Routes:** `GET /api/package-feeds` (anyone signed in), `PUT` (Administrators);
+     `POST /api/projects/{id}/node-packages` (Builders): one commit.
+   - **Studio:** Administration › Package feeds (add, order, user name, password set or taken off);
+     Add a node package… in the node palette (pipelines, Builders on Development): an id, a
+     version or the newest, a feed or the first that has it; the palette reloads, and Read them
+     lists its node types.
+   - Tests: `PackageFeedsTests` (Core: feeds kept and protected, a folder feed, a v3 feed with
+     Basic auth, the record, the newest version), the server test (feeds through the routes, a
+     package added by id, an export naming its feed, a new project fetching it, a missing one
+     stopping an import), `e2e/package-feeds.spec.ts`.
 7. **Exit test.** Export the project-tracker sample, import it as a new project on SQLite,
    provide its credential and storage, build, open a page, run its workflow.

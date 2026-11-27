@@ -94,6 +94,11 @@ public static class ExportDependencies
         return piece;
     }
 
+    /// <summary>The node types an export's pipelines and workflows use, by key (case aside).</summary>
+    public static IReadOnlySet<string> NodeTypesOf(GearsExport export)
+        => export.Files.Where(f => f.Key.StartsWith(".gears/pipelines/", StringComparison.OrdinalIgnoreCase) || f.Key.StartsWith(".gears/workflows/", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(f => f.Value?["nodes"] as JsonArray ?? []).Select(n => Text(n?["type"])).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     private static (string, string) Key(ItemRef item) => (item.Kind, item.Name.ToLowerInvariant());
 
     private static string Describe(ItemRef item) => $"{char.ToUpperInvariant(item.Kind[0])}{item.Kind[1..]} {item.Name}";

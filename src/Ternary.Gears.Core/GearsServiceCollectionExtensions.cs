@@ -117,6 +117,9 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<SavedQueryService>();
         services.TryAddSingleton<Sharing.ProjectExport>();
         services.TryAddSingleton<Sharing.ProjectImport>();
+        services.TryAddSingleton<Sharing.PackageFeeds>();
+        services.TryAddSingleton<Sharing.NodePackageSources>();
+        services.AddHttpClient(Sharing.PackageFeeds.ClientName, client => client.Timeout = TimeSpan.FromMinutes(2));
         return services;
     }
 }

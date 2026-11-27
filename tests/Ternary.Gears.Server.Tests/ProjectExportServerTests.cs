@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Ternary.Data;
 using Ternary.Gears.Licensing;
@@ -221,5 +222,77 @@ public class ProjectExportServerTests
         Assert.NotNull(await workspace.ReadBytesAtAsync(copied, await workspace.HeadAsync(copied), ".gears/pages/Tickets.json"));
         Assert.Contains((await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{copy}/model"))).GetProperty("document").GetProperty("models").EnumerateArray(),
             m => m.GetProperty("name").GetString() == "Ticket");
+    }
+
+    /// <summary>A node package's file, as the CLI packs one.</summary>
+    private static byte[] NodePackage(string id, string version)
+    {
+        using var stream = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            void Add(string path, string text)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(path).Open(), System.Text.Encoding.UTF8);
+                writer.Write(text);
+            }
+            Add($"{id}.nuspec", $"""
+                <?xml version="1.0" encoding="utf-8"?>
+                <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+                  <metadata><id>{id}</id><version>{version}</version><dependencies><group targetFramework="net10.0"><dependency id="Ternary.Gears.Core" version="1.0.0-dev.1" /></group></dependencies></metadata>
+                </package>
+                """);
+            Add($"lib/net10.0/{id}.dll", "assembly");
+        }
+        return stream.ToArray();
+    }
+
+    [Fact]
+    public async Task A_node_package_comes_from_a_feed_and_an_import_fetches_it_by_id()
+    {
+        Assert.SkipUnless(HasFeed, "Run build/pack-local.ps1 first.");
+        var folder = Directory.CreateTempSubdirectory("gears-node-feed-").FullName;
+        try
+        {
+            await File.WriteAllBytesAsync(Path.Combine(folder, "Acme.Nodes.1.2.0.nupkg"), NodePackage("Acme.Nodes", "1.2.0"));
+            using var app = new GearsApp(Edition.Enterprise);
+            var owner = await app.ActivateAsync();
+            // The feeds: the folder, by an administrator; anyone signed in reads them, never a password.
+            await Ok<JsonElement>(await owner.PutAsJsonAsync("/api/package-feeds", new { feeds = new[] { new { name = "Local", source = folder, userName = "ci", password = "token-1" } } }, Json));
+            var feeds = await Ok<JsonElement>(await owner.GetAsync("/api/package-feeds"));
+            Assert.Equal("Local", feeds[0].GetProperty("name").GetString());
+            Assert.True(feeds[0].GetProperty("hasPassword").GetBoolean());
+            Assert.DoesNotContain("token-1", feeds.GetRawText());
+
+            // Added to a project by id: the newest, with its record of where it came from.
+            var (source, _) = await SourceAsync(owner);
+            var added = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{source}/node-packages", new { id = "acme.nodes" }, Json));
+            Assert.Equal(("Acme.Nodes", "1.2.0", "Local"), (added.GetProperty("id").GetString(), added.GetProperty("version").GetString(), added.GetProperty("feed").GetString()));
+            await Problem(await owner.PostAsJsonAsync($"/api/projects/{source}/node-packages", new { id = "Acme.Missing" }, Json), 404, "not_found");
+
+            // Its export names it, and its feed; a new project from it fetches it into its one commit.
+            var export = JsonDocument.Parse(await (await owner.GetAsync($"/api/projects/{source}/export")).Content.ReadAsStringAsync()).RootElement;
+            var needed = export.GetProperty("needs").GetProperty("nodePackages")[0];
+            Assert.Equal(("Acme.Nodes", "1.2.0", "Local"), (needed.GetProperty("id").GetString(), needed.GetProperty("version").GetString(), needed.GetProperty("feed").GetString()));
+            Assert.False(export.GetProperty("files").TryGetProperty(".gears/nodes/packages.json", out _));
+            var created = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/imports", new { export, name = "With nodes", provider = "SqlLite" }, Json));
+            var copy = created.GetProperty("project").GetString()!;
+            await RunSucceedsAsync(owner, copy, created);
+            var workspace = app.Services.GetRequiredService<ProjectWorkspace>();
+            var project = app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Find<GearsProject>(q => q.ToList()).Single(p => p.Id.ToString() == copy);
+            var head = await workspace.HeadAsync(project);
+            Assert.NotNull(await workspace.ReadBytesAtAsync(project, head, ".gears/nodes/Acme.Nodes.nupkg"));
+            Assert.Contains("\"Local\"", System.Text.Encoding.UTF8.GetString((await workspace.ReadBytesAtAsync(project, head, ".gears/nodes/packages.json"))!));
+
+            // One no feed has stops an import before anything's written.
+            var missing = JsonNode.Parse(export.GetRawText())!;
+            missing["needs"]!["nodePackages"]![0]!["id"] = "Acme.Missing";
+            var before = await workspace.HeadAsync(project);
+            await Problem(await owner.PostAsJsonAsync($"/api/projects/{copy}/import", new { export = missing }, Json), 404, "not_found");
+            Assert.Equal(before, await workspace.HeadAsync(project));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 }

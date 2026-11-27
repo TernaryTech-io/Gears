@@ -19,7 +19,8 @@ namespace Ternary.Gears.Sharing;
 /// <see cref="GearsExport"/>. Nothing of an environment's goes: no secrets' values, no locations,
 /// no records or files, no hand-written code; what's needed of them is named in its needs.
 /// </summary>
-public sealed class ProjectExport(ProjectWorkspace workspace, ModelService models, SavedQueryService queries, ProjectIntegrations integrations)
+public sealed class ProjectExport(ProjectWorkspace workspace, ModelService models, SavedQueryService queries, ProjectIntegrations integrations,
+    Hosting.NodeCatalogs catalogs)
 {
     /// <summary>The files the model document holds already (read through <see cref="ModelService"/>), which don't go as files.</summary>
     public static readonly IReadOnlySet<string> InModel = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -46,9 +47,11 @@ public sealed class ProjectExport(ProjectWorkspace workspace, ModelService model
             Provider = project.Provider.ToString()
         };
 
+        // Which feed each node package came from (none for one pushed with the CLI).
+        var sources = NodePackageSources.Parse(await workspace.ReadBytesAtAsync(project, head, NodePackageSources.Path, token)).Packages;
         foreach (var path in await workspace.PathsAtAsync(project, head, ".gears", token))
         {
-            if (InModel.Contains(path))
+            if (InModel.Contains(path) || string.Equals(path, NodePackageSources.Path, StringComparison.OrdinalIgnoreCase))
                 continue;
             if (IsAsset(path))
             {
@@ -60,7 +63,8 @@ public sealed class ProjectExport(ProjectWorkspace workspace, ModelService model
                 if (await workspace.ReadBytesAtAsync(project, head, path, token) is { } bytes)
                 {
                     var package = NodePackageFile.Read(bytes, project.RootNamespace);
-                    export.Needs.NodePackages.Add(new NeededPackage(package.Id, package.Version, null));
+                    var source = sources.FirstOrDefault(s => string.Equals(s.Id, package.Id, StringComparison.OrdinalIgnoreCase) && s.Version == package.Version);
+                    export.Needs.NodePackages.Add(new NeededPackage(package.Id, package.Version, source?.Feed));
                 }
             }
             else if (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && await workspace.ReadBytesAtAsync(project, head, path, token) is { } json)
@@ -104,8 +108,18 @@ public sealed class ProjectExport(ProjectWorkspace workspace, ModelService model
         var whole = await ExportAsync(project, token);
         var chosen = Present(whole, items);
         var kinds = integrations.StorageKinds(project, EnvironmentSlug.Development);
-        return ExportDependencies.Piece(whole, chosen, string.IsNullOrWhiteSpace(name) ? $"{project.Name}: {chosen.First().Name}" : name.Trim(),
+        var piece = ExportDependencies.Piece(whole, chosen, string.IsNullOrWhiteSpace(name) ? $"{project.Name}: {chosen.First().Name}" : name.Trim(),
             kind => kinds.FirstOrDefault(k => string.Equals(k.Kind, kind, StringComparison.OrdinalIgnoreCase)), NodeHost.Standard);
+        if (piece.Needs.NodePackages.Count > 0)
+        {
+            // Only the packages its automations' nodes come from, as the palette knows them (all of them when it doesn't yet).
+            var palette = await catalogs.PaletteAsync(project, EnvironmentSlug.Development, null, token);
+            var used = ExportDependencies.NodeTypesOf(piece);
+            var from = palette.NodeTypes.Where(t => t.Package is not null && used.Contains(t.Key)).Select(t => t.Package!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (palette.Complete)
+                piece.Needs.NodePackages = [.. piece.Needs.NodePackages.Where(p => from.Contains(p.Id))];
+        }
+        return piece;
     }
 
     /// <summary>The items as the export names them; refuses one it hasn't.</summary>

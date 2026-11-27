@@ -64,6 +64,12 @@ export interface ImportAnswer { kind: string; name: string; choice: ImportChoice
 /** An import started: the project (a new one's id), and the run that commits it (none when nothing changed). */
 export interface ImportStarted { project: string; run: BuildRun | null }
 export interface ItemRef { kind: string; name: string }
+/** A NuGet feed node packages come from: never its password, only whether it has one. */
+export interface PackageFeed { name: string; source: string; userName: string | null; hasPassword: boolean }
+/** A feed to keep: a password of null keeps the one it has; `clearPassword` takes it off. */
+export interface PackageFeedInput { name: string; source: string; userName: string | null; password: string | null; clearPassword?: boolean }
+/** A node package added from a feed, and the commit. */
+export interface NodePackageAdded { id: string; version: string; feed: string; commit: string }
 export interface ExportDependency { kind: string; name: string; usedBy: string }
 export interface Token { id: string; name: string; prefix: string; created: string; expires: string | null; lastUsed: string | null }
 export interface Device { deviceCode: string; userCode: string; verificationUri: string; verificationUriComplete: string | null; expiresIn: number; interval: number }
@@ -1386,6 +1392,13 @@ export const api = {
     request<ImportStarted>('POST', `/projects/${id}/import`, { export: document, answers, build, confirmed }),
   /** What making a new project from an export would do, on a provider (Administrators). */
   planNewImport: (document: GearsExportDocument, provider: Provider) => request<ImportPlan>('POST', '/imports/plan', { export: document, provider }),
+  /** The install's NuGet feeds, in the order they're tried. */
+  packageFeeds: () => request<PackageFeed[]>('GET', '/package-feeds'),
+  /** Keeps the feeds, in order, in place of those there were (Administrators). */
+  savePackageFeeds: (feeds: PackageFeedInput[]) => request<PackageFeed[]>('PUT', '/package-feeds', { feeds }),
+  /** Adds a node package from a feed: the newest stable when no version is given, from the first feed that has it when none is named. */
+  addNodePackage: (id: string, packageId: string, version: string | null, feed: string | null) =>
+    request<NodePackageAdded>('POST', `/projects/${id}/node-packages`, { id: packageId, version, feed }),
   /** Makes a new project from an export (Administrators). */
   importProject: (document: GearsExportDocument, name: string, provider: Provider, connectionString: string | null, build = false) =>
     request<ImportStarted>('POST', '/imports', { export: document, name, provider, connectionString, build }),

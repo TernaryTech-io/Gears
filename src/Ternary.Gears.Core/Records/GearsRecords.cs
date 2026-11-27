@@ -289,6 +289,30 @@ public class GearsRelease : RecordBase, IGearsRecord
 /// A project's settings that came after <see cref="GearsProject"/> (the Gears database can add
 /// tables but not yet columns): one row per project that has changed one.
 /// </summary>
+/// <summary>
+/// A NuGet feed node packages are fetched from (Project-Export-Plan step 6), the install's: an
+/// address (a v3 service index, or a folder of <c>.nupkg</c> files), and for a private one a user
+/// name and password or token, protected (see <c>ISecretProtector</c>). Tried in <see cref="Order"/>.
+/// </summary>
+[DbTable("gears_package_feeds")]
+public class GearsPackageFeed : RecordBase, IGearsRecord
+{
+    /// <summary>Its name, unique: what a package's record says it came from.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>A v3 service index's address (<c>https://api.nuget.org/v3/index.json</c>), or a folder.</summary>
+    public string Source { get; set; } = string.Empty;
+
+    /// <summary>For a private feed: the user name; none for a public one.</summary>
+    public string? UserName { get; set; }
+
+    /// <summary>For a private feed: the password or token, protected; none for a public one.</summary>
+    public string? Password { get; set; }
+
+    /// <summary>Its place among the feeds: the first that has a package gives it.</summary>
+    public int Order { get; set; }
+}
+
 [DbTable("gears_project_settings")]
 public class GearsProjectSettings : RecordBase, IGearsRecord
 {
