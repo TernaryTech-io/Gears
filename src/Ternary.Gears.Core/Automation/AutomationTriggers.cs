@@ -30,6 +30,19 @@ public sealed record PageActionRequest(string Kind, string Name, JsonArray? Rows
 public sealed record PageActionResult(string Kind, string? RunId, string Status, JsonNode? Result, string? Error, int Items);
 
 /// <summary>
+/// An automation the File Explorer can run (File-Storage-Plan S8 step 5): its kind, name and
+/// Explorer action trigger, what the menu calls it, who may run it, and what it takes.
+/// </summary>
+public sealed record ExplorerActionInfo(string Kind, string Automation, string NodeId, string Label, ProjectRole Role, ExplorerActionTakes Takes,
+    IReadOnlyList<string> FileTypes);
+
+/// <summary>One run an Explorer action started: a workflow's (one per item) or a pipeline's (one for them all).</summary>
+public sealed record ExplorerActionRun(string? RunId, string Status, string? Error, int Items, string? Item);
+
+/// <summary>What an Explorer action started.</summary>
+public sealed record ExplorerActionResult(string Kind, string Automation, IReadOnlyList<ExplorerActionRun> Runs);
+
+/// <summary>
 /// The triggers the Gears server fires (A5 step 5): Schedule triggers in every environment whose
 /// Schedules are on (decisions 36, 41), and Page action triggers, from an app's "Run automation"
 /// action (decisions 42, 43). A workflow runs on the server; a pipeline starts in the environment's
@@ -248,6 +261,94 @@ public sealed class AutomationTriggers(PipelineService pipelines, WorkflowServic
     private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
     private static DateTime? Utc(DateTime? value) => value is { } v ? Utc(v) : null;
     private static string Short(string id) => id.Length > 8 ? id[..8] : id;
+
+    // ---- Explorer actions (File-Storage-Plan S8 step 5) ----
+
+    /// <summary>The most items one Explorer action runs a workflow on (a run each).</summary>
+    public const int MaxExplorerItems = 100;
+
+    /// <summary>The environment's automations the File Explorer can run, those the role may.</summary>
+    public async Task<IReadOnlyList<ExplorerActionInfo>> ExplorerActionsAsync(GearsProject project, EnvironmentSlug environment, ProjectRole role,
+        CancellationToken token = default)
+        => [.. (await TriggersAsync(project, environment, "ExplorerActionTrigger", token))
+            .GroupBy(t => (t.Kind, t.Definition.Name)).Select(g => g.First())
+            .Select(t => (t, s: ExplorerSettings(t.Node)))
+            .Where(x => role >= x.s.Role)
+            .Select(x => new ExplorerActionInfo(x.t.Kind, x.t.Definition.Name, x.t.Node.Id, string.IsNullOrWhiteSpace(x.s.Label) ? x.t.Definition.Name : x.s.Label.Trim(),
+                x.s.Role, x.s.Takes, [.. x.s.FileTypes.Select(f => f.Trim()).Where(f => f.Length > 0)]))
+            .OrderBy(a => a.Label, StringComparer.OrdinalIgnoreCase)];
+
+    private static ExplorerActionSettings ExplorerSettings(NodeDefinition node)
+        => (ExplorerActionSettings)NodeTypeRegistry.ReadSettings(NodeHost.Standard.Find("ExplorerActionTrigger")!, node.Settings)!;
+
+    /// <summary>
+    /// Runs an automation from the File Explorer on the items chosen (each a <c>file</c> or a
+    /// <c>folder</c>, as the caller may see it), if the caller's role is at least its trigger's and
+    /// the items are what it takes: a workflow once per item, on the server; a pipeline in the
+    /// running Worker, an item per one.
+    /// </summary>
+    /// <exception cref="GearsException">There's no such automation with an Explorer action trigger, the caller may not run it, an item isn't what it takes, or it can't start.</exception>
+    public async Task<ExplorerActionResult> RunExplorerActionAsync(GearsProject project, EnvironmentSlug environment, ProjectRole role, GearsUser user,
+        string? kind, string? name, IReadOnlyList<JsonObject> items, CancellationToken token = default)
+    {
+        kind = kind?.Trim().ToLowerInvariant();
+        if (kind is not (Pipeline or Workflow))
+            throw new GearsException(GearsError.Validation, "Say whether it's a pipeline or a workflow.");
+        var t = (await TriggersAsync(project, environment, "ExplorerActionTrigger", token))
+            .FirstOrDefault(x => x.Kind == kind && string.Equals(x.Definition.Name, name, StringComparison.OrdinalIgnoreCase))
+            ?? throw new GearsException(GearsError.NotFound, $"There's no {kind} {name} with an Explorer action trigger in {environments.Info(project, environment).Name}.");
+        var settings = ExplorerSettings(t.Node);
+        if (role < settings.Role)
+            throw new GearsException(GearsError.Forbidden, $"Only a {settings.Role} or above may run {t.Definition.Name}.");
+        if (items.Count == 0)
+            throw new GearsException(GearsError.Validation, "Choose the files or folders to run it on.");
+        if (kind == Workflow && items.Count > MaxExplorerItems)
+            throw new GearsException(GearsError.Validation, $"A workflow runs on at most {MaxExplorerItems} items at once.");
+        var types = settings.FileTypes.Select(f => f.Trim()).Where(f => f.Length > 0).ToList();
+        foreach (var item in items)
+        {
+            var file = item["file"] as JsonObject;
+            var label = (file ?? item["folder"] as JsonObject)?["name"]?.GetValue<string>() ?? "An item";
+            if (file is null && settings.Takes == ExplorerActionTakes.Files)
+                throw new GearsException(GearsError.Validation, $"{t.Definition.Name} runs on files, and {label} is a folder.");
+            if (file is not null && settings.Takes == ExplorerActionTakes.Folders)
+                throw new GearsException(GearsError.Validation, $"{t.Definition.Name} runs on folders, and {label} is a file.");
+            var type = file?["fileType"]?.GetValue<string>();
+            if (file is not null && types.Count > 0 && !types.Any(x => string.Equals(x, type ?? Ternary.Data.DbFileTypeAttribute.Unclassified, StringComparison.OrdinalIgnoreCase)))
+                throw new GearsException(GearsError.Validation, $"{t.Definition.Name} runs on {string.Join(", ", types)} files, and {label} is {(type is null ? "Unclassified" : $"a {type}")}.");
+        }
+        var by = string.IsNullOrWhiteSpace(user.Name) ? user.Email : user.Name;
+
+        if (kind == Workflow)
+        {
+            List<ExplorerActionRun> started = [];
+            foreach (var item in items)
+            {
+                var run = await runner.RunAsync(project, environment, user, t.Definition, (JsonObject)item.DeepClone(), "Explorer action", t.Node.Id, null, token);
+                var named = (item["file"] ?? item["folder"])?["name"]?.GetValue<string>();
+                started.Add(new ExplorerActionRun(run.Id, run.Status, run.Error, 1, named));
+            }
+            return new ExplorerActionResult(Workflow, t.Definition.Name, started);
+        }
+
+        // A pipeline: an item per file or folder, from a file, so many fit.
+        var rowsFile = Path.Combine(Path.GetTempPath(), $"gears-items-{Guid.NewGuid():N}.json");
+        try
+        {
+            await File.WriteAllTextAsync(rowsFile, new JsonArray([.. items.Select(i => (JsonNode?)i.DeepClone())]).ToJsonString(), token);
+            var result = await hosts.WorkerCommandAsync(project, environment,
+                ["start", t.Definition.Name, "--node", t.Node.Id, "--values", "{}", "--by", user.Id.ToString(), "--rows-file", rowsFile], token);
+            if (!result.TryGetProperty("runId", out var id) || !Guid.TryParse(id.GetString(), out var runId))
+                throw new GearsException(GearsError.Conflict, result.TryGetProperty("error", out var e) ? e.GetString() ?? "It didn't start." : "It didn't start.");
+            runs.Record(project, environment, runId, t.Definition.Name, "Started", t.Node.Id, items.Count,
+                $"From the File Explorer, with {items.Count} {(items.Count == 1 ? "item" : "items")}", by);
+            return new ExplorerActionResult(Pipeline, t.Definition.Name, [new ExplorerActionRun(runId.ToString(), "Running", null, items.Count, null)]);
+        }
+        finally
+        {
+            try { File.Delete(rowsFile); } catch (IOException) { }
+        }
+    }
 
     // ---- Page actions ----
 

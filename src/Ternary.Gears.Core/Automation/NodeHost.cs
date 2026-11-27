@@ -17,6 +17,12 @@ namespace Ternary.Gears.Automation;
 public sealed record NodeRun(NodeResult Result, WorkState State, IReadOnlyList<(WorkState State, string Output, SourceRef? Source)> Emitted, SourceRef? Source);
 
 /// <summary>
+/// What a node that takes items in sets did with a run's items at it (File-Storage-Plan S8 step 3):
+/// each item's result and state, in order, and the items it made from several (a Gather's one).
+/// </summary>
+public sealed record NodeSetRun(IReadOnlyList<NodeRun> Items, IReadOnlyList<(WorkState State, string Output, SourceRef? Source)> Emitted);
+
+/// <summary>
 /// The standard node types' services on the server (as the Worker registers them), for one
 /// Execute step or workflow run: the <c>.gears</c> definitions, the project's models (its own
 /// classes, compiled by <see cref="ModelLibraries"/>), the environment's File Storage, and its
@@ -137,6 +143,42 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
         return new NodeScope(services.BuildServiceProvider(), log);
     }
 
+    /// <summary>Whether a node takes items in sets (Gather): a workflow runs it once with every item that reaches it.</summary>
+    public static bool TakesSets(NodeDefinition node) => Standard.Find(node.Type) is { } type && typeof(ISetNode).IsAssignableFrom(type.Type);
+
+    /// <summary>
+    /// Runs a node that takes items in sets over every item that reached it, at once, in a scope of
+    /// its own. In a workflow every node runs after all that feed it, so this is the whole run's set.
+    /// An exception fails every item, with its message.
+    /// </summary>
+    /// <exception cref="GearsException">It isn't one of Gears' own node types, or it doesn't take sets.</exception>
+    public static async Task<NodeSetRun> RunSetAsync(NodeScope scope, PipelineDefinition pipeline, NodeDefinition node, Guid runId,
+        IReadOnlyList<(WorkState State, SourceRef? Source)> inputs, CancellationToken token)
+    {
+        var type = Standard.Find(node.Type)
+            ?? throw new GearsException(GearsError.Validation, $"{node.Type} isn't one of Gears' own node types: it runs only in the Worker, so it can't run on the server.");
+        if (!typeof(ISetNode).IsAssignableFrom(type.Type))
+            throw new GearsException(GearsError.Validation, $"{type.Name} takes one item at a time.");
+        await using var services = scope.Services.CreateAsyncScope();
+        var items = inputs.Select(i => new SetItem(new WorkItem { RunId = runId, Pipeline = pipeline.Name, NodeId = node.Id, SourceType = i.Source?.Type, SourceId = i.Source?.Id },
+            i.State.Clone())).ToList();
+        var context = new SetContext(runId, pipeline.Name, node.Id, items, services.ServiceProvider, scope.Log, token);
+        try
+        {
+            var instance = ActivatorUtilities.CreateInstance(services.ServiceProvider, type.Type);
+            if (instance is INodeWithSettings withSettings)
+                withSettings.Use(NodeTypeRegistry.ReadSettings(type, node.Settings));
+            await ((ISetNode)instance).RunAsync(context);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            foreach (var item in items)
+                item.Result = NodeResult.Failure(e.GetBaseException().Message);
+        }
+        return new NodeSetRun([.. items.Select((item, i) => new NodeRun(item.Result, item.State, [], inputs[i].Source))],
+            [.. context.Emitted.Select(e => (e.State, e.Output, e.Source))]);
+    }
+
     /// <summary>Runs <paramref name="node"/> over one item, in a scope of its own; an exception is a Failure with its message.</summary>
     /// <exception cref="GearsException">It isn't one of Gears' own node types, or it takes items in sets.</exception>
     public static async Task<NodeRun> RunAsync(NodeScope scope, PipelineDefinition pipeline, NodeDefinition node, Guid runId, WorkState input, SourceRef? source,
@@ -147,7 +189,7 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
         if (type.WorkerOnly)
             throw new GearsException(GearsError.Validation, $"{type.Name} runs only in the Worker, built with its pipeline, so it can't run on the server.");
         if (typeof(ISetNode).IsAssignableFrom(type.Type))
-            throw new GearsException(GearsError.Validation, $"{type.Name} takes items in sets, which the server doesn't run yet.");
+            throw new GearsException(GearsError.Validation, $"{type.Name} takes items in sets: run it with RunSetAsync.");
         await using var services = scope.Services.CreateAsyncScope();
         var item = new WorkItem { RunId = runId, Pipeline = pipeline.Name, NodeId = node.Id, SourceType = source?.Type, SourceId = source?.Id };
         var state = input.Clone();

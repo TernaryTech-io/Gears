@@ -41,12 +41,19 @@ public static class FileItems
             ["fileType"] = string.IsNullOrWhiteSpace(file.FileType) ? null : file.FileType,
             ["tags"] = new JsonArray([.. file.Tags.Select(t => (JsonNode?)t)]),
             ["status"] = StatusOf(file),
-            ["modifiedAt"] = (file.ExternalModifiedAt ?? file.UploadedAt)?.ToUniversalTime().ToString("O"),
-            ["uploadedAt"] = file.UploadedAt?.ToUniversalTime().ToString("O"),
+            ["modifiedAt"] = Utc(file.ExternalModifiedAt ?? file.UploadedAt)?.ToString("O"),
+            ["uploadedAt"] = Utc(file.UploadedAt)?.ToString("O"),
             ["uploadedBy"] = file.UploadedBy,
             ["hash"] = file.Hash
         };
     }
+
+    /// <summary>
+    /// A catalog time as UTC: the catalog keeps UTC, and some stores (SQLite) give it back without
+    /// saying so, which ToUniversalTime would read as local time.
+    /// </summary>
+    public static DateTime? Utc(DateTime? value) => value is not { } time ? null
+        : time.Kind switch { DateTimeKind.Utc => time, DateTimeKind.Local => time.ToUniversalTime(), _ => DateTime.SpecifyKind(time, DateTimeKind.Utc) };
 
     /// <summary>A file's status as one word: Missing, Attached, Orphaned or Unlinked (none of those).</summary>
     public static string StatusOf(FileRecord file)
@@ -80,6 +87,23 @@ public static class FileItems
         if (context.State.Values["file"] is not JsonObject)
             return;
         Update(context, file, await PathOfAsync(catalog, file.ParentFolderId, context.Cancellation));
+    }
+
+    /// <summary>The files in a folder of a storage (null for its top), by name (case aside), each with its key.</summary>
+    internal static async Task<Dictionary<string, Key>> NamesInAsync(IFileCatalog catalog, string storage, Key? folder, CancellationToken token)
+    {
+        var names = new Dictionary<string, Key>(StringComparer.OrdinalIgnoreCase);
+        string? cursor = null;
+        do
+        {
+            var page = await catalog.ListAsync(storage, folder, false, cursor, IStorageProvider.MaxPageSize, token);
+            foreach (var item in page.Items)
+                if (item.File is { } f)
+                    names.TryAdd(f.FileName, f.Id);
+            cursor = page.Cursor;
+        }
+        while (cursor != null);
+        return names;
     }
 
     /// <summary>A folder path's parts: <c>/Invoices/2026/</c> is Invoices and 2026; none for the top.</summary>
@@ -252,7 +276,7 @@ public sealed class ListFilesNode(IGearsStorages? storages = null) : Node<ListFi
                 return false;
             if (Settings.Tags.Any(tag => !file.Tags.Contains(tag.Trim(), StringComparer.OrdinalIgnoreCase)))
                 return false;
-            var changed = (file.ExternalModifiedAt ?? file.UploadedAt ?? now).ToUniversalTime();
+            var changed = FileItems.Utc(file.ExternalModifiedAt ?? file.UploadedAt) ?? now;
             if (Settings.UnchangedDays is { } unchanged && changed > now.AddDays(-unchanged))
                 return false;
             if (Settings.ChangedDays is { } recent && changed < now.AddDays(-recent))
@@ -317,6 +341,17 @@ public sealed class ListFilesNode(IGearsStorages? storages = null) : Node<ListFi
     }
 }
 
+/// <summary>What Copy file does when the folder already has a file of the copy's name.</summary>
+public enum CopyExisting
+{
+    /// <summary>Fails the item (the default): nothing is replaced by surprise.</summary>
+    Fail,
+    /// <summary>Replaces it: the file there is purged, then the copy made (a backup's).</summary>
+    Replace,
+    /// <summary>Keeps both: the copy is named name (2).ext, or the next that's free.</summary>
+    KeepBoth
+}
+
 /// <summary>The Copy file node's settings.</summary>
 public sealed class CopyFileSettings
 {
@@ -334,6 +369,9 @@ public sealed class CopyFileSettings
     [Picks(SettingPicks.Template)]
     [Display(Name = "Name", Description = "The copy's name, text or {{ }}; the file's own when it's empty.")]
     public string? Name { get; set; }
+
+    [Display(Name = "If it's there", Description = "When the folder has a file of that name already: fail, replace it (a backup), or keep both (name (2).ext).")]
+    public CopyExisting Existing { get; set; } = CopyExisting.Fail;
 }
 
 /// <summary>
@@ -371,6 +409,18 @@ public sealed class CopyFileNode(IGearsStorages? storages = null, GearsModels? m
         try
         {
             var folder = await FileItems.FolderAsync(catalog, target, folderPath, true, by, context.Cancellation);
+            if (Settings.Existing != CopyExisting.Fail)
+            {
+                var wanted = name ?? file!.FileName;
+                var taken = await FileItems.NamesInAsync(catalog, target, folder?.Id, context.Cancellation);
+                if (taken.TryGetValue(wanted, out var there))
+                {
+                    if (Settings.Existing == CopyExisting.Replace && there != key!)
+                        await catalog.PurgeAsync(there, by, context.Cancellation);
+                    else
+                        name = ZipItems.Unique(wanted, new HashSet<string>(taken.Keys, StringComparer.OrdinalIgnoreCase));
+                }
+            }
             var copy = await catalog.CopyAsync(key!, target, folder?.Id, name, by, context.Cancellation);
             if (models is not null)
                 FileTypes.CopyFields(models, copy.FileType, key!, copy.Id);

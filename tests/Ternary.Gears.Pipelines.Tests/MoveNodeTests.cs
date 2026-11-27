@@ -117,6 +117,8 @@ public sealed class MoveNodeTests : IDisposable
         Assert.Equal("3 files found.", Listed(await RunAsync(Pipeline(new JsonObject { ["status"] = "Unlinked" }))));
         Assert.Equal("1 file found.", Listed(await RunAsync(Pipeline(new JsonObject { ["tags"] = new JsonArray("Q1", "paid") }))));
         Assert.Equal("0 files found.", Listed(await RunAsync(Pipeline(new JsonObject { ["unchangedDays"] = 30 }))));
+        // Times come back from SQLite without their kind: they're UTC, not local (else "untouched for 0 days" found none).
+        Assert.Equal("4 files found.", Listed(await RunAsync(Pipeline(new JsonObject { ["unchangedDays"] = 0 }))));
         Assert.Equal("4 files found.", Listed(await RunAsync(Pipeline(new JsonObject { ["changedDays"] = 1 }))));
         Assert.Equal("2 files sent on; there are more (Most files is 2).", Listed(await RunAsync(Pipeline(new JsonObject { ["limit"] = 2 }))));
         // A folder that isn't there fails, and says so.
@@ -168,6 +170,27 @@ public sealed class MoveNodeTests : IDisposable
         await RunAsync(Pipeline(new JsonObject { ["storage"] = "Share", ["name"] = "user-1-memo.txt" }, "DeleteFile", new JsonObject { ["purge"] = true }));
         Assert.False(File.Exists(Path.Combine(_root, "Archive", "Other", "user-1-memo.txt")));
         Assert.Null(await catalog.GetFileAsync(memo.Id, Token));
+    }
+
+    [Fact]
+    public async Task Copy_file_fails_replaces_or_keeps_both_when_the_name_is_taken()
+    {
+        await UploadAsync("plan.txt", "version 1", "Share");
+        var source = await UploadAsync("plan.txt", "version 2");
+        var list = new JsonObject { ["storage"] = StorageDefinitions.AppFiles };
+        async Task<WorkItem> CopyAsync(string? existing)
+            => (await RunAsync(Pipeline(list, "CopyFile", existing is null ? new JsonObject { ["storage"] = "Share" } : new JsonObject { ["storage"] = "Share", ["existing"] = existing })))
+                .Single(i => i.NodeId == "then");
+
+        Assert.Equal(WorkStatus.Failed, (await CopyAsync(null)).Status);
+        Assert.Equal("version 1", await File.ReadAllTextAsync(Path.Combine(_root, "plan.txt"), Token));
+        Assert.Equal("plan.txt copied to Share as plan (2).txt.", (await CopyAsync("KeepBoth")).Message);
+        Assert.Equal("version 2", await File.ReadAllTextAsync(Path.Combine(_root, "plan (2).txt"), Token));
+        Assert.Equal(WorkStatus.Done, (await CopyAsync("Replace")).Status);
+        Assert.Equal("version 2", await File.ReadAllTextAsync(Path.Combine(_root, "plan.txt"), Token));
+        var names = (await (await CatalogAsync()).ListAsync("Share", null, token: Token)).Items.Select(i => i.Name).Order().ToList();
+        Assert.Equal(["plan (2).txt", "plan.txt"], names);
+        Assert.NotNull(await (await CatalogAsync()).GetFileAsync(source.Id, Token));
     }
 
     [Fact]

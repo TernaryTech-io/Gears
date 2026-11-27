@@ -403,7 +403,7 @@ public static partial class WorkerProject
         if (!text.Contains($"\"{GeneratedWorker.ShippedIntegrationPackage}\"", StringComparison.Ordinal))
             lines.Add($"    <PackageVersion Include=\"{GeneratedWorker.ShippedIntegrationPackage}\" Version=\"{ternaryDataVersion}\" />");
         if (!text.Contains("\"Microsoft.Extensions.Hosting\"", StringComparison.Ordinal))
-            lines.Add("    <PackageVersion Include=\"Microsoft.Extensions.Hosting\" Version=\"10.0.12\" />");
+            lines.Add($"    <PackageVersion Include=\"Microsoft.Extensions.Hosting\" Version=\"{ProjectWorkspace.FrameworkPackages["Microsoft.Extensions.Hosting"]}\" />");
         if (lines.Count == 0)
             return;
         var end = LastItemGroupEnd().Match(text);

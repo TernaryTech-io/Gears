@@ -58,7 +58,7 @@ public sealed record ExplorerEvent(string Action, DateTime At, string? By, strin
 /// an item's details and history. Every call goes through the caller's rules (S6b: what they may
 /// see and change); each item says what the caller may do with it, as the explorer's menus show.
 /// </summary>
-public sealed class FileExplorer(EnvironmentCatalogs catalogs, ProjectFiles files, LicenseService licenses)
+public sealed class FileExplorer(EnvironmentCatalogs catalogs, ProjectFiles files, LicenseService licenses, FileTypes types)
 {
     /// <summary>The most items a page holds.</summary>
     public const int MaxPageSize = 500;
@@ -122,6 +122,70 @@ public sealed class FileExplorer(EnvironmentCatalogs catalogs, ProjectFiles file
             var key = await ItemKeyAsync(opened, id, token);
             await EnvironmentCatalogs.Run(() => opened.Catalog.MoveAsync(key, folderId, user.Id, token));
         }
+    }
+
+    /// <summary>
+    /// Copies a file into a folder of any drive (its own too; null for the top), as a new file with
+    /// its type, fields, tags and metadata but no links (File-Storage-Plan S8 step 4: Copy to…).
+    /// </summary>
+    public async Task<ExplorerEntry> CopyAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string id, string? drive, string? folder,
+        CancellationToken token = default)
+    {
+        licenses.EnsureWritable();
+        var opened = await catalogs.OpenAsync(project, slug, write: true, token, caller);
+        var storage = opened.Usable(drive);
+        var folderId = string.IsNullOrWhiteSpace(folder) ? null : EnvironmentCatalogs.TryKey(folder) ?? throw NoFolder();
+        var key = await ItemKeyAsync(opened, id, token);
+        var copy = await EnvironmentCatalogs.Run(() => opened.Catalog.CopyAsync(key, storage, folderId, null, user.Id, token));
+        await types.CopyFieldsAsync(project, slug, copy.FileType, key, copy.Id, token);
+        return await EntryAsync(project, slug, caller, opened, copy, token);
+    }
+
+    /// <summary>
+    /// Moves a file into a folder of another drive (null for its top), keeping its id, links and
+    /// details (File-Storage-Plan S8 step 4: Move to…). Into its own drive, it's a move.
+    /// </summary>
+    public async Task<ExplorerEntry> TransferAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, FileCaller? caller, string id, string? drive, string? folder,
+        CancellationToken token = default)
+    {
+        licenses.EnsureWritable();
+        var opened = await catalogs.OpenAsync(project, slug, write: true, token, caller);
+        var storage = opened.Usable(drive);
+        var folderId = string.IsNullOrWhiteSpace(folder) ? null : EnvironmentCatalogs.TryKey(folder) ?? throw NoFolder();
+        var key = await ItemKeyAsync(opened, id, token);
+        var moved = await EnvironmentCatalogs.Run(() => opened.Catalog.TransferAsync(key, storage, folderId, user.Id, token));
+        return await EntryAsync(project, slug, caller, opened, moved, token);
+    }
+
+    /// <summary>
+    /// The chosen items as an Explorer action passes them (File-Storage-Plan S8 step 5): each a
+    /// <c>file</c> (as a File trigger's, with its type and where it is) or a <c>folder</c>, as the
+    /// caller may see it. One the caller can't see isn't there.
+    /// </summary>
+    public async Task<IReadOnlyList<System.Text.Json.Nodes.JsonObject>> DescribeAsync(GearsProject project, EnvironmentSlug slug, FileCaller? caller,
+        IReadOnlyList<string> ids, CancellationToken token = default)
+    {
+        var catalog = await catalogs.RecordsAsync(project, slug, caller, token);
+        List<System.Text.Json.Nodes.JsonObject> items = [];
+        foreach (var id in ids.Distinct(StringComparer.Ordinal))
+        {
+            var key = EnvironmentCatalogs.TryKey(id) ?? throw new GearsException(GearsError.NotFound, "There's no such file or folder.");
+            if (await catalog.GetFileAsync(key, token) is { } file)
+            {
+                items.Add(new() { ["file"] = Pipelines.Standard.FileItems.Write(file, await Pipelines.Standard.FileItems.PathOfAsync(catalog, file.ParentFolderId, token)) });
+                continue;
+            }
+            var folder = await catalog.GetFolderAsync(key, token) ?? throw new GearsException(GearsError.NotFound, "There's no such file or folder.");
+            var path = await Pipelines.Standard.FileItems.PathOfAsync(catalog, folder.Id, token);
+            items.Add(new()
+            {
+                ["folder"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["id"] = folder.Id.ToString(), ["name"] = folder.Name, ["storage"] = Pipelines.Standard.FileItems.ShownName(folder.Storage), ["path"] = path
+                }
+            });
+        }
+        return items;
     }
 
     /// <summary>Deletes (hides) files and folders: kept until they're purged.</summary>

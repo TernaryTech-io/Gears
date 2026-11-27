@@ -103,7 +103,7 @@ public static partial class GeneratedWorker
         var packages = WritePackages(source, worker, rootNamespace);
         var versions = Versions(source);
         WriteIfChanged(ProjectFile(folder, rootNamespace), Project(source, rootNamespace, packages.Packages,
-            versions.Core ?? fallbackVersion, versions.Hosting ?? "10.0.12"));
+            versions.Core ?? fallbackVersion, versions.Hosting ?? ProjectWorkspace.FrameworkPackages["Microsoft.Extensions.Hosting"]));
         return packages;
     }
 

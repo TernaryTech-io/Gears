@@ -4,9 +4,10 @@
 // and may do is the app's catalog's rules for them: their role and the categories' grants. It needs
 // the app running; drives, folders, uploads, renames, moves and deletes are the explorer's own.
 import { computed, ref, watch } from 'vue'
-import type { ExplorerItem, ExplorerLocation, ExplorerProvider } from '@ternarytech-io/gears-ui'
-import { appAddress, type EnvironmentSlug } from '../../api'
+import { useToast, type ContextMenuItem, type ExplorerItem, type ExplorerLocation, type ExplorerProvider } from '@ternarytech-io/gears-ui'
+import { api, appAddress, type EnvironmentSlug, type ExplorerActionView } from '../../api'
 import { appExplorerProvider } from '../../explorerProvider'
+import { actionMenu, runAction } from '../../explorerActions'
 
 const props = defineProps<{ projectId: string; environment: EnvironmentSlug; api: string; title: string; running: boolean; environmentName: string }>()
 
@@ -20,6 +21,19 @@ const location = ref<ExplorerLocation | null>(null)
 const selection = ref<string[]>([])
 watch(() => props.environment, () => { location.value = null; selection.value = [] })
 
+// Run workflow…: the environment's Explorer actions this user may run, on the items chosen.
+const actions = ref<ExplorerActionView[]>([])
+watch(() => [props.projectId, props.environment] as const, async ([project, environment]) => {
+  actions.value = await api.explorerActions(project, environment).catch(() => [])
+}, { immediate: true })
+const toast = useToast()
+const reload = ref(0)
+const menu = (items: ExplorerItem[]): ContextMenuItem[][] => actionMenu(actions.value, items, async (action, chosen) => {
+  const outcome = await runAction(props.projectId, props.environment, action, chosen)
+  toast.add({ ...outcome, icon: outcome.color === 'success' ? 'check' : 'alert-triangle' })
+  reload.value++
+})
+
 function open(item: ExplorerItem) {
   if (address.value) window.open(`${address.value}${props.api}/files/${encodeURIComponent(item.id)}`, '_blank', 'noopener')
 }
@@ -29,7 +43,7 @@ function open(item: ExplorerItem) {
   <TEmpty v-if="!running" icon="player-pause" :title="`The app isn't running in ${environmentName}.`"
     description="Files are read through the running app. A Builder starts it from the Environment section." />
   <div v-else-if="provider" class="app-files">
-    <TFileExplorer :key="`${environment}-${address}`" v-model:location="location" v-model:selection="selection" :provider="provider"
+    <TFileExplorer :key="`${environment}-${address}-${reload}`" v-model:location="location" v-model:selection="selection" :provider="provider" :menu="menu"
       :storage-key="`app-files-${projectId}`" :label="title" @open="open" />
   </div>
   <TSkeleton v-else :lines="6" />

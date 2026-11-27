@@ -37,6 +37,18 @@ public sealed record ExplorerMoveRequest(List<string> Items, string? Folder);
 /// <summary>Files and folders to delete (hide).</summary>
 public sealed record ExplorerDeleteRequest(List<string> Items);
 
+/// <summary>A file to copy or move into a folder of a drive (File-Storage-Plan S8 step 4): Copy to… and Move to….</summary>
+/// <param name="Item">The file.</param>
+/// <param name="Drive">The drive it goes to: empty for App files, else a storage's name.</param>
+/// <param name="Folder">The folder there; null for its top.</param>
+public sealed record ExplorerSendRequest(string Item, string? Drive, string? Folder);
+
+/// <summary>An Explorer action to run on the files or folders chosen (File-Storage-Plan S8 step 5).</summary>
+/// <param name="Kind">pipeline or workflow.</param>
+/// <param name="Name">The automation's name.</param>
+/// <param name="Items">The files' and folders' ids.</param>
+public sealed record ExplorerActionRequest(string Kind, string Name, List<string> Items);
+
 /// <summary>An upload in parts to finish: the fields of the file type it was started with.</summary>
 public sealed record UploadFinishRequest(System.Text.Json.Nodes.JsonObject? Values);
 
@@ -287,6 +299,32 @@ internal static partial class FileEndpoints
             var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
             await files.MoveAsync(project, context.CurrentUser(), slug, caller, request.Items ?? [], request.Folder, token);
             return Results.NoContent();
+        });
+        explorer.MapPost("/copy", async (string id, string kind, ExplorerSendRequest request, ProjectService projects, FileExplorer files, HttpContext context,
+            CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return Results.Ok(await files.CopyAsync(project, context.CurrentUser(), slug, caller, request.Item, request.Drive, request.Folder, token));
+        });
+        explorer.MapPost("/transfer", async (string id, string kind, ExplorerSendRequest request, ProjectService projects, FileExplorer files, HttpContext context,
+            CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Editor);
+            return Results.Ok(await files.TransferAsync(project, context.CurrentUser(), slug, caller, request.Item, request.Drive, request.Folder, token));
+        });
+        // Run workflow…: the automations with an Explorer action trigger the caller may run, and running one on the items chosen.
+        explorer.MapGet("/actions", async (string id, string kind, ProjectService projects, Automation.AutomationTriggers triggers, HttpContext context,
+            CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            return Results.Ok(await triggers.ExplorerActionsAsync(project, slug, caller.Role, token));
+        });
+        explorer.MapPost("/actions/run", async (string id, string kind, ExplorerActionRequest request, ProjectService projects, FileExplorer files,
+            Automation.AutomationTriggers triggers, HttpContext context, CancellationToken token) =>
+        {
+            var (project, slug, caller) = At(projects, context, id, kind, ProjectRole.Viewer);
+            var items = await files.DescribeAsync(project, slug, caller, request.Items ?? [], token);
+            return Results.Ok(await triggers.RunExplorerActionAsync(project, slug, caller.Role, context.CurrentUser(), request.Kind, request.Name, items, token));
         });
         explorer.MapPost("/delete", async (string id, string kind, ExplorerDeleteRequest request, ProjectService projects, FileExplorer files, HttpContext context,
             CancellationToken token) =>

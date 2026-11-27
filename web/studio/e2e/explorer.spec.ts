@@ -74,7 +74,8 @@ async function serve(page: Page, items: Item[], options: { files?: boolean; runn
     if (method === 'GET' && path === 'drives')
       return json(route, [
         { id: '', name: 'App files', kind: 'Database', readOnly: false, unavailable: null },
-        { id: 'Share', name: 'Share', kind: 'Path', readOnly: true, unavailable: null }
+        { id: 'Share', name: 'Share', kind: 'Path', readOnly: true, unavailable: null },
+        { id: 'Backup', name: 'Backup', kind: 'Path', readOnly: false, unavailable: null }
       ]).then(() => true)
     if (method === 'GET' && path === 'list') {
       const drive = query.get('drive') ?? '', folder = query.get('folder') || null
@@ -98,6 +99,32 @@ async function serve(page: Page, items: Item[], options: { files?: boolean; runn
         } else items.splice(items.indexOf(it), 1)
       }
       return json(route, undefined, 204).then(() => true)
+    }
+    // Run workflow… (S8 step 5): one Explorer action, for files; running it tags each.
+    if (method === 'GET' && path === 'actions')
+      return json(route, [{ kind: 'workflow', automation: 'review', nodeId: 'picked', label: 'Mark reviewed', role: 'Editor', takes: 'Files', fileTypes: [] }]).then(() => true)
+    if (method === 'POST' && path === 'actions/run') {
+      const { items: ids } = body()
+      const runs = (ids as string[]).map(id => {
+        const it = find(id)!
+        it.tags.push('reviewed')
+        return { runId: `r-${id}`, status: 'Completed', error: null, items: 1, item: it.name }
+      })
+      return json(route, { kind: 'workflow', automation: 'review', runs }).then(() => true)
+    }
+    // Copy to… and Move to… (S8 step 4): one file a call, into a folder of any drive.
+    if (method === 'POST' && (path === 'copy' || path === 'transfer')) {
+      const { item: id, drive, folder } = body()
+      const it = find(id)!
+      if (path === 'copy') {
+        const made = item(it.name, drive ?? '', folder ?? null, false, { fileType: it.fileType, tags: [...it.tags] })
+        items.push(made)
+        return json(route, entry(made, false)).then(() => true)
+      }
+      it.drive = drive ?? ''
+      it.parent = folder ?? null
+      it.history.push({ action: 'moved', at, by: 'Ada Admin', detail: `to ${drive}` })
+      return json(route, entry(it, false)).then(() => true)
     }
     const named = /^items\/([^/]+)\/name$/.exec(path)
     if (method === 'PUT' && named) {
@@ -255,6 +282,9 @@ test('the Studio\'s explorer browses, renames, moves, uploads, and shows a file\
   await tagInput.press('Enter')
   await info.getByRole('button', { name: 'Save tags' }).click()
   await expect.poll(() => items.find(i => i.name === 'notes.txt')!.tags).toEqual(['draft', 'final'])
+  // Saving tags reloads the explorer: wait for it before the next step.
+  await page.waitForLoadState('networkidle')
+  await expect(row(page, 'notes.txt')).toBeVisible()
 
   // An upload into the folder that's open.
   await explorerOf(page).locator('input[type=file]').setInputFiles({ name: 'hello.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') })
@@ -268,6 +298,69 @@ test('the Studio\'s explorer browses, renames, moves, uploads, and shows a file\
 
   expect(errors).toEqual([])
   expect(unknown.filter(u => u.includes('/explorer/') || u.includes('/files'))).toEqual([])
+})
+
+test('Copy to… and Move to… send files to another drive through the queue', async ({ page }) => {
+  const items = world()
+  const unknown = await serve(page, items)
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  await signedIn(page, '/projects/p1/files')
+  await expect(names(page)).toHaveText(['Contracts', 'Invoices', 'notes.txt'])
+  const dialog = page.getByRole('dialog')
+  const queue = explorerOf(page).locator('.t-explorer-uploads')
+
+  // A copy goes to the Backup drive; the original stays.
+  await row(page, 'notes.txt').click({ button: 'right' })
+  await page.locator('.t-context-menu').getByText('Copy to…').click()
+  await dialog.getByRole('treeitem', { name: /Backup/ }).click()
+  await dialog.getByRole('button', { name: 'Copy here' }).click()
+  await expect(queue.getByText('Copied to Backup')).toBeVisible()
+  await expect(row(page, 'notes.txt')).toBeVisible()
+  expect(items.filter(i => i.name === 'notes.txt').map(i => i.drive).sort()).toEqual(['', 'Backup'])
+
+  // A move leaves this drive; the read-only share can't be chosen; a folder stays on its drive.
+  await row(page, 'Contracts').dblclick()
+  await row(page, 'lease.pdf').click({ button: 'right' })
+  await page.locator('.t-context-menu').getByText('Move to…').click()
+  await expect(dialog.getByRole('treeitem', { name: /Share/ })).toBeDisabled()
+  await dialog.getByRole('treeitem', { name: /Backup/ }).click()
+  await dialog.getByRole('button', { name: 'Move here' }).click()
+  await expect(queue.getByText('Moved to Backup')).toBeVisible()
+  await expect(row(page, 'lease.pdf')).toHaveCount(0)
+  expect(items.find(i => i.name === 'lease.pdf')!.drive).toBe('Backup')
+
+  await explorerOf(page).locator('.t-breadcrumbs').getByText('App files').click()
+  await row(page, 'Invoices').click({ button: 'right' })
+  await expect(page.locator('.t-context-menu').getByRole('menuitem', { name: /Copy to…/ })).toBeDisabled()
+  await page.locator('.t-context-menu').getByText('Move to…').click()
+  await dialog.getByRole('treeitem', { name: /Backup/ }).click()
+  await expect(dialog.getByText('Folders move within their drive')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+  // In Backup: both are there.
+  await explorerOf(page).getByRole('treeitem', { name: /Backup/ }).first().click()
+  await expect(names(page)).toHaveText(['lease.pdf', 'notes.txt'])
+  expect(errors).toEqual([])
+  expect(unknown.filter(u => u.includes('/explorer/'))).toEqual([])
+})
+
+test('Run workflow… runs an Explorer action on the files chosen, and not on folders', async ({ page }) => {
+  const items = world()
+  await serve(page, items)
+  await signedIn(page, '/projects/p1/files')
+  await expect(names(page)).toHaveText(['Contracts', 'Invoices', 'notes.txt'])
+
+  // A folder: the action takes files, so there's no Run workflow….
+  await row(page, 'Invoices').click({ button: 'right' })
+  await expect(page.locator('.t-context-menu').getByText('Run workflow…')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await row(page, 'notes.txt').click({ button: 'right' })
+  await page.locator('.t-context-menu').getByText('Run workflow…').hover()
+  await page.locator('.t-context-menu').getByText('Mark reviewed').click()
+  await expect(page.getByText('Mark reviewed ran')).toBeVisible()
+  expect(items.find(i => i.name === 'notes.txt')!.tags).toEqual(['draft', 'reviewed'])
 })
 
 test('the app\'s Files page is the explorer over the app\'s own routes', async ({ page }) => {

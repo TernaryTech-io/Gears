@@ -647,6 +647,11 @@ export interface PipelineDefinition {
 /** A labelled rectangle on the canvas; `color` is a Tabler color name. */
 export interface CanvasGroup { id: string; label?: string | null; x: number; y: number; width: number; height: number; color?: string | null }
 /** A problem with a pipeline and where it is (nodes[read], connections[2]); a `code` marks one that depends on the Worker's node types. */
+/** A template a pipeline or workflow starts from (File-Storage-Plan S8 step 6), and the values it asks for. */
+export interface AutomationTemplateView {
+  id: string; kind: 'pipeline' | 'workflow'; title: string; description: string
+  parameters: { name: string; label: string; description: string | null; type: 'Text' | 'Number' | 'Storage' | 'FileType' | 'Model' | 'Email' | 'Time' | 'Boolean'; required: boolean; default: string | null }[]
+}
 export interface PipelineIssue { severity: 'Error' | 'Warning'; path: string; message: string; code?: 'node-type' | 'output' | null }
 export interface PipelineSummary { name: string; description: string | null; nodes: number; connections: number; workers: string[] }
 export interface PipelineSet { commit: string | null; pipelines: PipelineSummary[]; unreadable: { file: string; error: string }[] }
@@ -938,6 +943,15 @@ export interface ExplorerDetailsView {
   entry: ExplorerEntryView; drive: string; path: string | null; status: string; uploadedAt: string | null; uploadedBy: string | null
   tags: string[]; metadata: Record<string, string>; links: ExplorerLinkView[]
 }
+/** An automation the File Explorer's Run workflow… can run (an Explorer action trigger), and what it takes. */
+export interface ExplorerActionView {
+  kind: 'pipeline' | 'workflow'; automation: string; nodeId: string; label: string; role: ProjectRole; takes: 'Files' | 'Folders' | 'Either'; fileTypes: string[]
+}
+/** What an Explorer action started: a workflow's run per item, or a pipeline's one run. */
+export interface ExplorerActionResultView {
+  kind: 'pipeline' | 'workflow'; automation: string
+  runs: { runId: string | null; status: string; error: string | null; items: number; item: string | null }[]
+}
 /** Something that happened to a file or folder. */
 export interface ExplorerEventView { action: string; at: string; by: string | null; detail: string | null }
 
@@ -1219,6 +1233,10 @@ export const appStorage = {
     appRequest<void>(projectId, environment, `${api}/storage/move`, 'POST', { items, folder }),
   remove: (projectId: string, environment: EnvironmentSlug, api: string, items: string[]) =>
     appRequest<void>(projectId, environment, `${api}/storage/delete`, 'POST', { items }),
+  copy: (projectId: string, environment: EnvironmentSlug, api: string, item: string, drive: string, folder: string | null, signal?: AbortSignal) =>
+    appRequest<ExplorerEntryView>(projectId, environment, `${api}/storage/copy`, 'POST', { item, drive, folder }, signal),
+  transfer: (projectId: string, environment: EnvironmentSlug, api: string, item: string, drive: string, folder: string | null, signal?: AbortSignal) =>
+    appRequest<ExplorerEntryView>(projectId, environment, `${api}/storage/transfer`, 'POST', { item, drive, folder }, signal),
   /**
    * Uploads a file into a folder of a drive: in one request up to singleUploadBytes, else in parts
    * (an upload session; a storage's minimum part size is kept). `progress` hears the bytes sent.
@@ -1404,6 +1422,16 @@ export const api = {
     request<ExplorerEntryView>('PUT', `/projects/${id}/environments/${kind}/explorer/items/${encodeURIComponent(item)}/name`, { name }),
   explorerMove: (id: string, kind: EnvironmentSlug, items: string[], folder: string | null) =>
     request<void>('POST', `/projects/${id}/environments/${kind}/explorer/move`, { items, folder }),
+  /** Copy to…: a file into a folder of any drive (App files is ""), as a new file with its type, fields and tags (File-Storage-Plan S8 step 4). */
+  explorerCopy: (id: string, kind: EnvironmentSlug, item: string, drive: string, folder: string | null, signal?: AbortSignal) =>
+    request<ExplorerEntryView>('POST', `/projects/${id}/environments/${kind}/explorer/copy`, { item, drive, folder }, signal),
+  /** Move to…: a file into a folder of another drive, keeping its id, links and details. */
+  explorerTransfer: (id: string, kind: EnvironmentSlug, item: string, drive: string, folder: string | null, signal?: AbortSignal) =>
+    request<ExplorerEntryView>('POST', `/projects/${id}/environments/${kind}/explorer/transfer`, { item, drive, folder }, signal),
+  /** Run workflow…: the automations with an Explorer action trigger the caller may run. */
+  explorerActions: (id: string, kind: EnvironmentSlug) => request<ExplorerActionView[]>('GET', `/projects/${id}/environments/${kind}/explorer/actions`),
+  runExplorerAction: (id: string, kind: EnvironmentSlug, action: { kind: string; name: string; items: string[] }) =>
+    request<ExplorerActionResultView>('POST', `/projects/${id}/environments/${kind}/explorer/actions/run`, action),
   explorerDelete: (id: string, kind: EnvironmentSlug, items: string[]) =>
     request<void>('POST', `/projects/${id}/environments/${kind}/explorer/delete`, { items }),
   explorerDetails: (id: string, kind: EnvironmentSlug, item: string) =>
@@ -1494,6 +1522,10 @@ export const api = {
   integrationOptions: (id: string, kind: EnvironmentSlug, source: string, settings: Record<string, unknown>, filter?: string, cursor?: string) =>
     request<OptionsPage>('POST', `/projects/${id}/environments/${kind}/integrations/options/${encodeURIComponent(source)}`, { settings, filter: filter ?? null, cursor: cursor ?? null }),
   /** An environment's storages (`.gears/storage.json` at its commit), with the kinds it knows. */
+  /** Gears' templates for a kind, and one built into a definition (unsaved) from its values. */
+  automationTemplates: (id: string, kind: 'pipeline' | 'workflow') => request<AutomationTemplateView[]>('GET', `/projects/${id}/automation-templates?kind=${kind}`),
+  buildAutomationTemplate: (id: string, template: string, name: string, values: Record<string, string>) =>
+    request<{ pipeline: PipelineDefinition; issues: PipelineIssue[] }>('POST', `/projects/${id}/automation-templates/${encodeURIComponent(template)}`, { name, values }),
   storages: (id: string, kind: EnvironmentSlug) =>
     request<StorageList>('GET', `/projects/${id}/environments/${kind}/storages`),
   /** A record's files: by its File properties, and linked without one. */

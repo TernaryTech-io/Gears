@@ -5,9 +5,10 @@
 // tags, linked records and history. Browse is the explorer; Lists keeps the flat views (data
 // sources' files, orphaned, missing, deleted ones to restore or purge).
 import { computed, ref, watch } from 'vue'
-import type { ContextMenuItem, ExplorerItem, ExplorerLocation } from '@ternarytech-io/gears-ui'
-import { api, type RecordModel } from '../api'
+import { useToast, type ContextMenuItem, type ExplorerItem, type ExplorerLocation } from '@ternarytech-io/gears-ui'
+import { api, type ExplorerActionView, type RecordModel } from '../api'
 import { gearsExplorerProvider } from '../explorerProvider'
+import { actionMenu, runAction } from '../explorerActions'
 import { environmentName, session } from '../session'
 import ExplorerInfo from './ExplorerInfo.vue'
 import FilesPanel from './FilesPanel.vue'
@@ -30,21 +31,34 @@ watch(() => props.projectId, async () => {
   types.value = (model?.document.models ?? []).filter(m => m.fileType && m.name).sort((a, b) => a.name.localeCompare(b.name))
   models.value = (model?.document.models ?? []).filter(m => m.name && !m.shape && !m.embedded).map(m => m.name).sort()
 }, { immediate: true })
-// Another environment: its own drives, from the top.
-watch(() => session.environment, () => {
-  location.value = null
-  selection.value = []
+// Another environment: its own drives, from the top, and its Explorer actions (Run workflow…).
+const actions = ref<ExplorerActionView[]>([])
+watch(() => session.environment, async (now, before) => {
+  if (before !== undefined) {
+    location.value = null
+    selection.value = []
+    explorerKey.value++
+  }
+  actions.value = await api.explorerActions(props.projectId, now).catch(() => [])
+}, { immediate: true })
+const toast = useToast()
+async function run(action: ExplorerActionView, items: ExplorerItem[]) {
+  const outcome = await runAction(props.projectId, session.environment, action, items)
+  toast.add({ ...outcome, icon: outcome.color === 'success' ? 'check' : 'alert-triangle' })
   explorerKey.value++
-})
+}
 
 // The menu's own: a file's type, tags and links open the info panel's tab.
-const menu = (items: ExplorerItem[]): ContextMenuItem[][] => items.length === 1 && !items[0]!.folder
-  ? [[
-      { label: 'Set file type…', icon: 'file-description', onSelect: () => { infoTab.value = 'metadata' } },
-      { label: 'Tags…', icon: 'tags', onSelect: () => { infoTab.value = 'tags' } },
-      { label: 'Link to record…', icon: 'link', onSelect: () => { infoTab.value = 'links' } }
-    ]]
-  : []
+const menu = (items: ExplorerItem[]): ContextMenuItem[][] => [
+  ...(items.length === 1 && !items[0]!.folder
+    ? [[
+        { label: 'Set file type…', icon: 'file-description', onSelect: () => { infoTab.value = 'metadata' } },
+        { label: 'Tags…', icon: 'tags', onSelect: () => { infoTab.value = 'tags' } },
+        { label: 'Link to record…', icon: 'link', onSelect: () => { infoTab.value = 'links' } }
+      ]]
+    : []),
+  ...actionMenu(actions.value, items, run)
+]
 function open(item: ExplorerItem) {
   window.open(api.fileContentUrl(props.projectId, session.environment, item.id), '_blank', 'noopener')
 }

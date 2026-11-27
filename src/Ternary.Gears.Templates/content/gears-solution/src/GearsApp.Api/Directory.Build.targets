@@ -14,10 +14,10 @@
     <PackageReference Include="Ternary.Gears.Core" />
     <PackageReference Include="Ternary.Gears.Integrations.S3" />
     <!--
-      The engine compiles with Roslyn 5.9 (Ternary.Data.Code), while Entity Framework's Design
+      The engine compiles with Roslyn 5.12 (Ternary.Code, through Ternary.Data.Code), while Entity Framework's Design
       package asks for 5.0's Workspaces: this lifts them to one version, as Ternary.Data does.
     -->
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" VersionOverride="5.9.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" VersionOverride="5.12.0" />
     <None Include="$(GearsDefinitions)storage.json" Condition="Exists('$(GearsDefinitions)storage.json')" Link="gears\storage.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Label="Integrations">

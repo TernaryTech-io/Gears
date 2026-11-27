@@ -141,6 +141,17 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     }
 
     /// <summary>
+    /// The framework packages a project's code pins beside Ternary.Data's (the solution template's
+    /// <c>Directory.Packages.props</c>, and the Worker's), at the least versions Ternary.Data needs.
+    /// <see cref="UpdatePackages"/> raises a project's to these.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> FrameworkPackages { get; } = new Dictionary<string, string>
+    {
+        ["Microsoft.Extensions.Hosting"] = "10.0.15",
+        ["Microsoft.EntityFrameworkCore.Design"] = "10.0.15"
+    };
+
+    /// <summary>
     /// Moves the project's Ternary.Data packages (in <c>Directory.Packages.props</c>) to the version
     /// new projects get, so older projects get its features, such as the query route the app
     /// runtime uses. Also points <c>nuget.config</c>'s <c>gears</c> source at the current
@@ -178,10 +189,21 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             var updated = TernaryDataPackage().Replace(text.Replace("\"Ternary.Gears.Runtime\"", "\"Ternary.Gears.Core\"", StringComparison.Ordinal),
                 m => $"{m.Groups[1].Value}{version}{m.Groups[2].Value}");
             if (updated != text)
-            {
-                File.WriteAllText(file, updated);
                 changed.Add($"Updated Ternary.Data to {version}.");
+            // The framework packages a project pins move up with Ternary.Data, never down: Ternary.Data
+            // needs at least its own versions of them (a lower pin is a build error, NU1605).
+            foreach (var (package, least) in FrameworkPackages)
+            {
+                var pinned = new System.Text.RegularExpressions.Regex($"(<PackageVersion\\s+Include=\"{System.Text.RegularExpressions.Regex.Escape(package)}\"\\s+Version=\")([^\"]+)(\")");
+                var raised = pinned.Replace(updated, m => System.Version.TryParse(m.Groups[2].Value, out var at) && at < System.Version.Parse(least)
+                    ? $"{m.Groups[1].Value}{least}{m.Groups[3].Value}" : m.Value, 1);
+                if (raised == updated)
+                    continue;
+                updated = raised;
+                changed.Add($"Updated {package} to {least}.");
             }
+            if (updated != text)
+                File.WriteAllText(file, updated);
             // Node projects keep their own versions, but the engine moves with the project's.
             foreach (var node in WorkerProject.NodeProjects(folder))
             {

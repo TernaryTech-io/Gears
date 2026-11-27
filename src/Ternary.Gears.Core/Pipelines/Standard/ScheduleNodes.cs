@@ -87,6 +87,39 @@ public sealed class PageActionTriggerNode : Node<PageActionSettings>
     public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
 }
 
+/// <summary>What an Explorer action takes: files, folders, or either.</summary>
+public enum ExplorerActionTakes { Files, Folders, Either }
+
+/// <summary>The Explorer action trigger's settings.</summary>
+public sealed class ExplorerActionSettings
+{
+    [Display(Name = "Label", Description = "What the File Explorer's Run workflow… menu calls it; the automation's name when it's empty.")]
+    public string? Label { get; set; }
+
+    [Display(Name = "Who may run it", Description = "The least role that may run it from the File Explorer; the server checks it.")]
+    public ProjectRole Role { get; set; } = ProjectRole.Editor;
+
+    [Display(Name = "Takes", Description = "What it runs on: files, folders, or either.")]
+    public ExplorerActionTakes Takes { get; set; } = ExplorerActionTakes.Files;
+
+    [Picks(SettingPicks.Names)]
+    [Display(Name = "File types", Description = "Only files of these types (Unclassified for files with none); any type when it's empty.")]
+    public List<string> FileTypes { get; set; } = [];
+}
+
+/// <summary>
+/// Timers &amp; Triggers: a run started from the File Explorer's Run workflow… menu, the Studio's
+/// or the app's (File-Storage-Plan S8 step 5), on the files or folders chosen. A workflow runs once
+/// per item, holding <c>file</c> (as a File trigger's) or <c>folder</c>; a pipeline gets an item per
+/// one. Only callers with the role it names may run it, and only on items they may see.
+/// </summary>
+[NodeType("Explorer action", Key = "ExplorerActionTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
+    Description = "Starts a run from the File Explorer's Run workflow… menu, on the files or folders chosen.")]
+public sealed class ExplorerActionTriggerNode : Node<ExplorerActionSettings>
+{
+    public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+}
+
 /// <summary>When a Schedule trigger fires: its next time, and how it reads.</summary>
 public static class Schedules
 {

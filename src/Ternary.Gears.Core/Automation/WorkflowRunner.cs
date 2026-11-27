@@ -135,26 +135,44 @@ public sealed class WorkflowRunner(NodeHost host, IDataSourceProvider<IGearsReco
                 List<StepOutcome> outcomes = [];
                 List<StepItem> sent = [];
                 var total = 0;
-                for (var i = 0; i < items.Count; i++)
+                void Send(int i, WorkState state, string? from, SourceRef? source, bool emitted)
+                {
+                    total++;
+                    if (sent.Count < TraceItems)
+                        sent.Add(new StepItem(i, from, NodeHost.Json(state), source, emitted));
+                    if (from is not null)
+                        foreach (var connection in workflow.From(node.Id, from))
+                            arrived[connection.To].Add((state.Clone(), source));
+                }
+                if (NodeHost.TakesSets(node))
+                {
+                    // Every item that reaches it, at once: everything before it has run (a Gather).
+                    steps += items.Count;
+                    if (steps > MaxSteps)
+                        throw new GearsException(GearsError.Validation, $"It ran more than {MaxSteps} steps, so it was stopped.");
+                    var set = await NodeHost.RunSetAsync(scope, workflow, node, runId, items, timeout.Token);
+                    for (var i = 0; i < set.Items.Count; i++)
+                    {
+                        var result = set.Items[i].Result;
+                        var output = result.Output.Length > 0 ? result.Output : null;
+                        outcomes.Add(new StepOutcome(i, result.Outcome.ToString(), output, result.Message));
+                        if (result.Outcome is NodeOutcome.Success or NodeOutcome.Failure)
+                            Send(i, set.Items[i].State, output, set.Items[i].Source, false);
+                    }
+                    foreach (var (state, from, source) in set.Emitted)
+                        Send(0, state, from, source, true);
+                }
+                for (var i = 0; i < items.Count && !NodeHost.TakesSets(node); i++)
                 {
                     if (++steps > MaxSteps)
                         throw new GearsException(GearsError.Validation, $"It ran more than {MaxSteps} steps, so it was stopped.");
                     var run = await NodeHost.RunAsync(scope, workflow, node, runId, items[i].State, items[i].Source, timeout.Token);
                     var output = run.Result.Output.Length > 0 ? run.Result.Output : null;
                     outcomes.Add(new StepOutcome(i, run.Result.Outcome.ToString(), output, run.Result.Message));
-                    void Send(WorkState state, string? from, SourceRef? source, bool emitted)
-                    {
-                        total++;
-                        if (sent.Count < TraceItems)
-                            sent.Add(new StepItem(i, from, NodeHost.Json(state), source, emitted));
-                        if (from is not null)
-                            foreach (var connection in workflow.From(node.Id, from))
-                                arrived[connection.To].Add((state.Clone(), source));
-                    }
                     foreach (var (state, from, source) in run.Emitted)
-                        Send(state, from, source ?? run.Source, true);
+                        Send(i, state, from, source ?? run.Source, true);
                     if (run.Result.Outcome is NodeOutcome.Success or NodeOutcome.Failure)
-                        Send(run.State, output, run.Source, false);
+                        Send(i, run.State, output, run.Source, false);
                 }
                 trace.Add(new WorkflowStepTrace(node.Id, node.Type, at, (long)Stopwatch.GetElapsedTime(watch).TotalMilliseconds,
                     [.. items.Take(TraceItems).Select((item, i) => new StepItem(i, null, NodeHost.Json(item.State), item.Source, false))], items.Count,

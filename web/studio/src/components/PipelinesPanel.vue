@@ -36,6 +36,7 @@ import type { PipelineNodeData } from './pipelines/PipelineNodeCard.vue'
 import StepItems, { type ShownItem } from './pipelines/StepItems.vue'
 import SaveBuildGroup from './SaveBuildGroup.vue'
 import AutomationList from './pipelines/AutomationList.vue'
+import NewAutomationModal from './pipelines/NewAutomationModal.vue'
 import { projectSaved } from '../projectBuild'
 import DraftNotice from './DraftNotice.vue'
 import { draftKey, useEditorDraft, type StoredDraft } from '../editorDraft'
@@ -194,24 +195,35 @@ function openNew(value: PipelineDefinition, at: string) {
 
 // A new pipeline is an open canvas: stages are for those that want them (the inspector adds them),
 // and a pipeline's stages can as well be pipelines of their own. A new workflow starts at a Manual trigger.
+// New pipeline and New workflow: a blank one, or one from a template (NewAutomationModal).
+const newOpen = ref(false)
+const newName = computed(() => {
+  let n = 1
+  while (set.value?.pipelines.some(p => p.name.toLowerCase() === `${noun.value}-${n}`)) n++
+  return `${noun.value}-${n}`
+})
 function create() {
+  newOpen.value = true
+}
+function startNew(definition: PipelineDefinition, found: PipelineIssue[] = []) {
   // An open pipeline's changes stay in this browser; only a new one's would be replaced.
   if (savedName.value === null && dirty.value && !confirm(`Discard the new ${noun.value} ${pipeline.value?.name ?? ''}?`)) return
   draft.flush()
-  let n = 1
-  while (set.value?.pipelines.some(p => p.name.toLowerCase() === `${noun.value}-${n}`)) n++
   forgetExecutions()
   chosen.value = ''
   loaded.value = null
-  pipeline.value = {
-    name: `${noun.value}-${n}`, description: null, stages: [], connections: [],
+  pipeline.value = definition
+  savedName.value = null
+  issues.value = found
+  selected.value = null
+}
+function createBlank() {
+  startNew({
+    name: newName.value, description: null, stages: [], connections: [],
     nodes: isWorkflow.value
       ? [{ id: 'start', type: 'ManualTrigger', name: null, stage: null, worker: 'default', settings: {}, retry: { attempts: 3, delaySeconds: 30, whenQuiet: false }, position: { x: 24, y: 64 } }]
       : []
-  }
-  savedName.value = null
-  issues.value = []
-  selected.value = null
+  })
 }
 
 async function save() {
@@ -792,6 +804,7 @@ const problemLabel = computed(() => [
     </template>
   </Teleport>
 
+  <NewAutomationModal v-model:open="newOpen" :project-id="projectId" :kind="props.kind" :name="newName" @blank="createBlank" @created="(p, found) => startNew(p, found)" />
   <TSectionLayout :title="isWorkflow ? 'Workflows' : 'Pipelines'">
     <template #panel-actions>
       <TTooltip v-if="canEdit && isDevelopment" :text="`New ${noun}`">

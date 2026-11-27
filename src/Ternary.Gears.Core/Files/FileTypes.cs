@@ -91,6 +91,18 @@ public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, Licen
         return await ApplyAsync(scope.Models, catalogs.Records(project, slug), key, file, type, values, user.Id.ToString(), token);
     }
 
+    /// <summary>
+    /// Gives a copy of a file its original's fields (File-Storage-Plan S8 step 4: the explorer's
+    /// Copy to…), in the environment: its type's record keyed by the copy.
+    /// </summary>
+    public async Task CopyFieldsAsync(GearsProject project, EnvironmentSlug slug, string? fileType, Key original, Key copy, CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(fileType) || FileCategories.IsSystemType(fileType.Trim()))
+            return;
+        await using var scope = await host.CreateAsync(project, slug, dryRun: false, log, token);
+        CopyFields(scope.Models, fileType, original, copy);
+    }
+
     /// <summary>Whether a model's class is a file type.</summary>
     public static bool IsFileType(GearsModel model) => model.Type.IsDefined(typeof(DbFileTypeAttribute), inherit: false);
 

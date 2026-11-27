@@ -741,6 +741,43 @@ anything after S2.
      on the entry count and the expanded size, against zip bombs.
 
    Both are Storage nodes; Unzip sends an item per new file out of Files.
+
+   *Built and committed (2026-11-26, with steps 3-7):*
+   - **Gather** (`Standard/ZipNodes.cs`, Rules & Routing) is a set node with `NodeGather.Run`,
+     the barrier the engine already had (it runs once nothing before it is queued or running).
+     It sends one item on, with the values under `items` (Into) and `count`. The items it
+     gathered end as Skipped ("Gathered with N others."), so they don't go on as well. A run
+     with more than Most items (10,000) fails them all.
+   - **Workflows run set nodes now:** the server refused nodes that take items in sets. Its
+     runner goes node by node, each after every node feeding it, so each node is already a
+     barrier there. `NodeHost.RunSetAsync` runs a set node once with every item that reached it,
+     and `WorkflowRunner` sends each item's result and the combined items on. Execute step still
+     refuses set nodes.
+   - **Zip:**
+     - From is a folder (Storage, Folder, Subfolders, kept as folders in the archive) or a
+       gathered list (Items, each value's `file.id`);
+     - Save to storage and Save to folder (made when missing), and a Name with `{{ }}` (`.zip` is
+       added);
+     - Largest (2 GB) caps the files' total before compressing. The same name twice in one folder
+       becomes `name (2).ext`;
+     - the archive is written to a temporary file (deleted on close), then stored like an upload.
+       It writes `zip` into the item.
+   - **Unzip:**
+     - into Storage and Folder; by default beside the archive, in a folder named after it;
+     - every entry is checked before anything is written. A root, `..`, `.` or a drive (`:`) in
+       any part fails the whole archive, as does more than Most files (10,000) or a declared total
+       over Largest (2 GB);
+     - the bytes are counted as they arrive too, so an archive whose sizes lie still stops at
+       Largest;
+     - the archive's folders become folders, and each new file goes out of Files with `file`.
+   - **Tests:**
+     - `ZipNodeTests` (Pipelines, 4): List files → Gather → Zip of the gathered files (three
+       items in, one on, a repeated name made unique); a folder zipped with its subfolder,
+       unzipped into App files and beside itself; `../` refused with nothing written, too many
+       files, too many bytes, not a ZIP; Gather over its limit, and Zip with nothing gathered;
+     - `GatherWorkflowTests` (server): a workflow lists, gathers and zips three App files, and
+       unzips the archive beside itself;
+     - Pipelines passes (237), with Gather, Unzip and Zip in the node list.
 4. **The explorer's Copy to… and Move to…:**
    - **Gears UI** (0.14.0, which you publish):
      - `ExplorerProvider` gains optional `copy` and `transfer`;
@@ -754,6 +791,43 @@ anything after S2.
      per request, and the explorer's queue runs them in turn. The app has nowhere to keep a job,
      and a request per item keeps each one short.
    - **Where it shows:** both explorers, the Studio's Files page and the app's Files page.
+
+   *Built and committed (2026-11-26, with steps 3-7):*
+   - **Gears UI 0.15.0** (e307011, pushed; 0.14.0 was a version bump only):
+     - `ExplorerProvider.copy` and `transfer` take one file a call;
+     - Copy to… and Move to… are in the menu, with a dialog of the drives' folders. Read-only and
+       unavailable drives are disabled. A folder to another drive, a move into the folder it's
+       in, or a folder into itself is refused, with why;
+     - within a drive, Move to… uses `move`, folders too;
+     - the uploads queue takes copies and moves, one at a time, showing where each goes and its
+       outcome;
+     - the in-memory preview has a writable Backup drive. A Playwright smoke of the preview
+       passes, as does the explorer's earlier one.
+   - **One request per file, in both explorers, not server jobs:**
+     - the Studio's routes are `explorer/copy` and `explorer/transfer`
+       (`FileExplorer.CopyAsync`, `TransferAsync`); the app's are `storage/copy` and
+       `storage/transfer` (Ternary.Data.Api);
+     - the explorer's queue runs them in turn and shows each one's outcome, so the progress is per
+       file, not per byte;
+     - a job kept on the server would survive the page being closed. A file's request finishes
+       on the server even if the page goes; the files still waiting don't start.
+   - **A copy's fields come too:** the Studio's route copies the file type's record
+     (`FileTypes.CopyFieldsAsync`), and the app's controller fetches the original's record of its
+     type and inserts it under the copy's key.
+   - **The Studio:**
+     - `api.explorerCopy` and `explorerTransfer`, and `appStorage.copy` and `transfer`;
+     - both providers gain `copy` and `transfer`;
+     - `package.json` takes `^0.15.0`.
+   - **Tests:** `ExplorerSendTests` covers both routes:
+     - a Contract copied to a Path storage's folder with its fields, and a memo moved there (on
+       disk, gone from App files);
+     - a folder refused to another drive, and a name the folder has refused;
+     - through the app: a copy back with its fields, and the memo moved back.
+
+     It passes, as does `FileExplorerAppTests`;
+   - with 0.15.0 published and installed, the Studio type-checks, and `e2e/explorer.spec.ts` gains
+     Copy to… and Move to… (a copy to Backup, a move from a folder, the read-only share disabled,
+     a folder refused). All four explorer tests pass.
 5. **Run workflow…:**
    - **The trigger:** an **Explorer action** trigger, like Page action (A5): a label, the
      role that may run it, and which items it takes (files, folders, either; by file type).
@@ -761,6 +835,40 @@ anything after S2.
      Running one sends the chosen items to the workflow, one item each, and the queue shows the
      run's outcome.
    - **Where it shows:** the Studio's explorer, and the app's while it's running.
+
+   *Built and committed (2026-11-26, with steps 3-7):*
+   - **The trigger:** Explorer action (`ExplorerActionTriggerNode`, with the Page action trigger)
+     has a Label (the automation's name by default), Who may run it (Editor by default), Takes
+     (Files, Folders or Either) and File types (any when empty, Unclassified allowed).
+   - **The server** (`AutomationTriggers`):
+     - `ExplorerActionsAsync` lists the actions the caller's role may run;
+     - `RunExplorerActionAsync` checks the role and that every item is what the action takes.
+       A workflow then runs once per item (at most 100), each holding `file` (as a File trigger's,
+       from `FileItems.Write`) or `folder`. A pipeline starts in the Worker with an item per one
+       (`--rows-file`), as page actions do.
+   - **The items:** `FileExplorer.DescribeAsync` reads them through the caller's records catalog,
+     so an item they can't see isn't there.
+   - **Routes:** `explorer/actions` and `explorer/actions/run`, with the explorer routes. Both
+     explorers use these Gears routes. The app's Files page runs in the Studio's runtime as a
+     project member, so it needs nothing from the app, and its actions work whether or not the
+     app is running.
+   - **The Studio:**
+     - `explorerActions.ts` (`fits`, `actionMenu`, `runAction`) builds a Run workflow… submenu of
+       the actions that fit the chosen items;
+     - both explorers show it, and a toast says how it went. A workflow shows each failed item;
+       a pipeline points to the Runs page;
+     - the context menu already had submenus, so Gears UI needed no release.
+   - **Tests:**
+     - `ExplorerActionTests` (server): the Editor sees the action by its label and the Viewer
+       doesn't; two Contracts run once each and are tagged; a memo of another type and a folder
+       are refused (400), the Viewer is refused (403), and an unknown action is 404;
+     - `e2e/explorer.spec.ts` gains Run workflow…: none for a folder, and the submenu runs the
+       action on a file, with its toast;
+     - the earlier Studio test waits for the explorer to reload after saving tags; it had raced
+       one run in two;
+     - all five explorer tests pass three times over; Core (377) and Pipelines (237) pass.
+   - **Not yet tested:** a pipeline started by an Explorer action (an item per file in the
+     Worker). The exit test (step 7) runs one.
 6. **Templates:**
    - **The catalog:** Gears ships definitions with their parameters (`Ternary.Gears.Core`,
      `Automation/Templates`).
@@ -776,6 +884,49 @@ anything after S2.
        properties, Match files, and a Review where nothing matched.
      - **Orphan clean-up:** Schedule, List files (Orphaned, older than N days), a Review, then
        Delete file.
+
+   *Built and committed (2026-11-26, with steps 3-7):*
+   - **The catalog:** `Automation/AutomationTemplates.cs` builds each template in code (as the
+     Index pipeline is). Each has its parameters, each with a type (Text, Number, Storage,
+     FileType, Model, Email, Time, Boolean), whether it's needed, and a default.
+     `AutomationTemplates.Create` refuses a missing value or a number that isn't one, fills in
+     the defaults, and names the definition. Positions lay the nodes out left to right.
+   - **The routes:**
+     - `GET /projects/{id}/automation-templates?kind=` lists them;
+     - `POST …/automation-templates/{template}` ({ name, values }, Builders) returns the definition
+       and what a check finds in it. Nothing is saved: the Studio opens it in the editor unsaved,
+       and it saves like any other.
+   - **The Studio:**
+     - New pipeline and New workflow open `NewAutomationModal`: Blank, or a template;
+     - a template's form lists the storages for Storage, the file type models for FileType, and
+       the models for Model;
+     - values go to the server as text.
+   - **How the four came out, and where they differ from the draft:**
+     - **Hot to cold tiering** (pipeline): Schedule (each day) and Manual → List files
+       (storage, file type, untouched for N days) → Move file to the cold storage,
+       `{{ file.folder }}` keeping the folders.
+     - **Backup and replicate** (pipeline): Schedule and Manual → List files (changed in the last
+       day) → Copy file (same folder, **replacing** the earlier copy) → Verify file (`copy.id`) →
+       with an email, Gather → Email with the count. Copy file gains **If it's there** (Fail, the
+       default; Replace, which purges the file there first; Keep both, as `name (2).ext`), because
+       a changed file's second backup would otherwise hit its first.
+     - **Intake and classify** (workflow, since File arrived starts workflows only): File arrived
+       (storage, folder) → Set file type → Match files (pattern, model) → No match → Email. Two
+       changes from the draft: Read properties is left out, because it reads a scan's items and a
+       File arrived item isn't one. The "review where nothing matched" is an email, because
+       workflows don't hold items for a Review.
+     - **Orphan clean-up** (pipeline): Schedule (each Monday) and Manual → List files (Orphaned,
+       untouched for N days) → Gate (approve each) → Delete file (or purge).
+   - **Tests:**
+     - `AutomationTemplateTests` (Pipelines): each template checks clean, the values fill the
+       settings and the defaults stand in, and a missing value is asked for;
+     - `MoveNodeTests` gains If it's there: Fail, Keep both and Replace;
+     - `AutomationTemplateRouteTests` (server): listed by kind, built, saved as a pipeline, and the
+       refusals (a missing value 400, an unknown template 404, a Viewer 403);
+     - `e2e/templates.spec.ts`: New pipeline → Hot to cold tiering → the form (Create waits for
+       what's needed) → the editor, unsaved. It found the number field sending a number, which the
+       server would refuse; values now go as text;
+     - all six Studio e2e tests pass; Core (377) and Pipelines (241) pass.
 7. **The exit test:**
    - copy and move between App files, a Path storage and S3 (MinIO, a throwaway container),
      with ids, links, fields and hashes checked;
@@ -783,6 +934,48 @@ anything after S2.
    - the explorer's Copy to… and Move to… by both routes, with the grants;
    - each template written and run once;
    - a Playwright run of Copy to… and Run workflow… in the Studio (`e2e/explorer.spec.ts`).
+
+   *Built and committed (2026-11-26, with steps 3-7):* the server Integration suite passed (116 passed, 4
+   skipped, 53 minutes), as did Core (377) and Pipelines (241). S8 is complete. `MovingFilesExitTests`
+   passes, in about 6.5 minutes:
+   - **The setup:** SQLite, App files, a folder (Share), and a managed S3 bucket (Cold, on a
+     RustFS container from Testcontainers; MinIO no longer publishes images, as `StorageExitTests`
+     notes), with an app and a Worker.
+   - **Copies and moves:**
+     - a Contract (with Counterparty, linked to a Note) is copied to the bucket's `/Copies`: a new
+       id, the fields, no links, the same content;
+     - it's moved App files → Share → Cold → App files, keeping its id, link and fields, the same
+       content each time, and gone from where it was (on disk, in the bucket).
+   - **A held original:** a file held open on disk (no delete sharing) is moved to App files. The
+     move stands, and the server's cleanup deletes the original within a couple of minutes of
+     its being let go.
+   - **The grants:** Finance, who may only see Contracts, is refused Copy to… by both routes.
+   - **The templates, each built by the route, saved and run:**
+     - tiering moves the App files' Contracts to the bucket;
+     - backup copies the bucket's two files to the folder twice, replacing the first copies,
+       with every Verify done and no Copy failed;
+     - orphan clean-up holds a just-orphaned memo at its Gate, and on approval purges it;
+     - intake gives a file that arrives in the share's `/Inbox` the type Contract, and links it to
+       the Note its name names (`NOTE-{Text}_*.pdf`).
+   - **An Explorer action that starts a pipeline:** two files, an item each in the Worker, both
+     tagged.
+   - **A bug it found:** List files compared times SQLite gives back without their kind as if
+     they were local, so files looked up to five hours newer than they were, and "untouched for 0
+     days" found none. `FileItems.Utc` now reads the catalog's times as UTC. `MoveNodeTests`
+     checks it: untouched for 0 days finds every file.
+   - **Your dependency update (Ternary.Data and Ternary.Code, 2026-11-26) needed Gears to
+     follow:**
+     - Gears' `Directory.Packages.props` takes Microsoft.Extensions.* and Mvc.Testing 10.0.15, and
+       Testcontainers 4.17.0;
+     - the solution template takes Hosting and EF Core Design 10.0.15, and its
+       `Directory.Build.targets` lifts Roslyn's Workspaces to 5.12.0 (Ternary.Code's), from 5.9.0;
+     - `ProjectWorkspace.FrameworkPackages` now holds those versions. `UpdatePackages` raises an
+       existing project's pins to them, never lowers them, so older projects build against the
+       new Ternary.Data;
+     - the test stack stays at Ternary.Data's (xunit.v3 3.2.2, Test SDK 17.14.1, runner 3.1.4).
+       Ternary.Code's xunit 4 needs Microsoft.Testing.Platform, which `dotnet test` on the .NET 10
+       SDK runs only when opted in (global.json), and that changes every test command.
+   - Core (377) and Pipelines (241) pass on the new versions.
 
 **Left for later:**
 - project-made templates (Save as template);

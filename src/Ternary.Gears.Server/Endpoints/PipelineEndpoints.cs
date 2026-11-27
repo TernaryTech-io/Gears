@@ -12,6 +12,9 @@ namespace Ternary.Gears.Server.Endpoints;
 /// <summary>A pipeline to save.</summary>
 public sealed record PipelineRequest(PipelineDefinition Pipeline);
 
+/// <summary>A template to start a pipeline or workflow from (File-Storage-Plan S8 step 6): its name, and the values the template asks for.</summary>
+public sealed record TemplateRequest(string Name, Dictionary<string, string?>? Values);
+
 /// <summary>Pipelines' or workflows' groups, arranged: each group's name and items, in order (System first, as it was).</summary>
 public sealed record GroupsRequest(IReadOnlyList<AutomationGroupEntry>? Groups);
 
@@ -28,6 +31,24 @@ internal static class PipelineEndpoints
     public static RouteGroupBuilder MapPipelineEndpoints(this RouteGroupBuilder api)
     {
         var pipelines = api.MapGroup("/projects/{id}/pipelines").RequireAuthorization();
+
+        // Start from a template (File-Storage-Plan S8 step 6): Gears' own, for pipelines or workflows. Building one
+        // gives an ordinary definition for the editor, unsaved, with what a check finds in it.
+        var templates = api.MapGroup("/projects/{id}/automation-templates").RequireAuthorization();
+        templates.MapGet("", (string id, string? kind, ProjectService projects, HttpContext context) =>
+        {
+            Access(projects, context, id, ProjectRole.Viewer);
+            return Results.Ok(AutomationTemplates.All.Where(t => kind is null || string.Equals(t.Kind, kind, StringComparison.OrdinalIgnoreCase)));
+        });
+        templates.MapPost("/{template}", (string id, string template, TemplateRequest request, ProjectService projects, HttpContext context) =>
+        {
+            Access(projects, context, id, ProjectRole.Builder);
+            var found = AutomationTemplates.Find(template) ?? throw new GearsException(GearsError.NotFound, $"There's no template {template}.");
+            if (string.IsNullOrWhiteSpace(request.Name))
+                throw new GearsException(GearsError.Validation, "Give it a name.");
+            var definition = AutomationTemplates.Create(found, request.Name, request.Values ?? []);
+            return Results.Ok(new { pipeline = definition, issues = PipelineChecks.Check(definition, NodeHost.Standard) });
+        });
 
         // Their groups and the workflows' (.gears/groups.json): read by anyone on the project, in an
         // environment; arranged by Builders on Development, committed at once.

@@ -29,6 +29,8 @@ export function gearsExplorerProvider(projectId: string, environment: () => Envi
     rename: async (_drive, item, name) => explorerItem(await api.explorerRename(projectId, environment(), item.id, name)),
     move: (_drive, items, folder) => api.explorerMove(projectId, environment(), items.map(i => i.id), folder),
     remove: (_drive, items) => api.explorerDelete(projectId, environment(), items.map(i => i.id)),
+    copy: async (_drive, item, toDrive, toFolder, signal) => explorerItem(await api.explorerCopy(projectId, environment(), item.id, toDrive, toFolder, signal)),
+    transfer: async (_drive, item, toDrive, toFolder, signal) => explorerItem(await api.explorerTransfer(projectId, environment(), item.id, toDrive, toFolder, signal)),
     upload: async (drive, folder, file, progress, signal) => {
       const stored = await api.uploadFile(projectId, environment(), file, [], drive || null, progress, null, folder, signal)
       return { id: stored.id, name: stored.fileName, folder: false, size: stored.size, mimeType: stored.mimeType }
@@ -54,6 +56,8 @@ export function appExplorerProvider(projectId: string, environment: EnvironmentS
     rename: async (_drive, item, name) => explorerItem(await appStorage.rename(projectId, environment, api, item.id, name)),
     move: (_drive, items, folder) => appStorage.move(projectId, environment, api, items.map(i => i.id), folder),
     remove: (_drive, items) => appStorage.remove(projectId, environment, api, items.map(i => i.id)),
+    copy: async (_drive, item, toDrive, toFolder, signal) => explorerItem(await appStorage.copy(projectId, environment, api, item.id, toDrive, toFolder, signal)),
+    transfer: async (_drive, item, toDrive, toFolder, signal) => explorerItem(await appStorage.transfer(projectId, environment, api, item.id, toDrive, toFolder, signal)),
     upload: async (drive, folder, file, progress, signal) => {
       const stored = await appStorage.upload(projectId, environment, api, drive, folder, file, progress, signal)
       return { id: stored.id, name: stored.fileName, folder: false, size: stored.size, mimeType: stored.mimeType }
