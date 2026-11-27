@@ -42,6 +42,29 @@ export interface ModelAccessFile { models: Record<string, Record<string, ModelGr
 export interface ModelAccessState { commit: string | null; access: ModelAccessFile; models: string[] }
 export interface DirectoryUser { id: string; email: string; name: string }
 export interface ProviderInfo { provider: Provider; navigations: boolean; references: boolean; migrations: boolean; isDefault: boolean }
+
+// Export and import (Project-Export-Plan): a project's design as one JSON document.
+/** An export, as read from its file; only what the Studio shows of it is typed. */
+export interface GearsExportDocument { format: string; kind: 'Project' | 'Piece'; name: string; exportedAt: string; gearsVersion?: string | null; provider?: string | null; [key: string]: unknown }
+/** What an export needs that never travels, by name. */
+export interface ExportNeeds {
+  credentials: { name: string; shape: string | null; usedBy: string[] }[]
+  secrets: { name: string; usedBy: string[] }[]
+  storages: { name: string; kind: string; settings: string[] }[]
+  mail: boolean
+  groups: string[]
+  nodePackages: { id: string; version: string; feed: string | null }[]
+}
+export type ImportItemStatus = 'New' | 'Same' | 'Clash'
+export interface ImportPlanItem { kind: string; name: string; status: ImportItemStatus }
+/** What importing an export would do: each item, what it needs, and warnings (another provider). */
+export interface ImportPlan { name: string; provider: string | null; items: ImportPlanItem[]; needs: ExportNeeds; warnings: string[] }
+export type ImportChoice = 'Skip' | 'Replace' | 'KeepBoth'
+export interface ImportAnswer { kind: string; name: string; choice: ImportChoice }
+/** An import started: the project (a new one's id), and the run that commits it (none when nothing changed). */
+export interface ImportStarted { project: string; run: BuildRun | null }
+export interface ItemRef { kind: string; name: string }
+export interface ExportDependency { kind: string; name: string; usedBy: string }
 export interface Token { id: string; name: string; prefix: string; created: string; expires: string | null; lastUsed: string | null }
 export interface Device { deviceCode: string; userCode: string; verificationUri: string; verificationUriComplete: string | null; expiresIn: number; interval: number }
 export interface Poll { status: 'Pending' | 'SlowDown' | 'Expired' | 'Denied' | 'Approved'; user: User | null }
@@ -1350,6 +1373,22 @@ export const api = {
   providers: () => request<ProviderInfo[]>('GET', '/projects/providers'),
   project: (id: string) => request<Project>('GET', `/projects/${id}`),
   createProject: (body: { name: string; description: string | null; provider: Provider; connectionString: string | null }) => request<Project>('POST', '/projects', body),
+  /** The whole project's export, to download (Administrators). */
+  exportUrl: (id: string) => `/api/projects/${id}/export`,
+  /** What chosen items of a project use, all the way down. */
+  exportDependencies: (id: string, items: ItemRef[]) => request<ExportDependency[]>('POST', `/projects/${id}/export/dependencies`, { items }),
+  /** A piece of a project: the chosen items only. */
+  exportPiece: (id: string, items: ItemRef[], name?: string | null) => request<GearsExportDocument>('POST', `/projects/${id}/export/piece`, { items, name: name ?? null }),
+  /** What importing an export into a project would do. */
+  planImport: (id: string, document: GearsExportDocument) => request<ImportPlan>('POST', `/projects/${id}/import/plan`, { export: document }),
+  /** Imports an export into a project, as one commit, by the answer for each clash. */
+  importInto: (id: string, document: GearsExportDocument, answers: ImportAnswer[], build = false, confirmed = false) =>
+    request<ImportStarted>('POST', `/projects/${id}/import`, { export: document, answers, build, confirmed }),
+  /** What making a new project from an export would do, on a provider (Administrators). */
+  planNewImport: (document: GearsExportDocument, provider: Provider) => request<ImportPlan>('POST', '/imports/plan', { export: document, provider }),
+  /** Makes a new project from an export (Administrators). */
+  importProject: (document: GearsExportDocument, name: string, provider: Provider, connectionString: string | null, build = false) =>
+    request<ImportStarted>('POST', '/imports', { export: document, name, provider, connectionString, build }),
   updateProject: (id: string, body: { name?: string; description?: string }) => request<Project>('PATCH', `/projects/${id}`, body),
   deleteProject: (id: string) => request<void>('DELETE', `/projects/${id}`),
   members: (id: string) => request<Member[]>('GET', `/projects/${id}/members`),

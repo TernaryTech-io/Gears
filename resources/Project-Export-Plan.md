@@ -119,7 +119,7 @@ is the same document with the files it chose; the importer treats both alike.
      entries), with their needs; node packages go with any pipeline or workflow.
    - `ProjectExport.DependenciesAsync` and `ExportPieceAsync` do both for a project.
    - Tests: `ExportDependenciesTests` (Core, 5) and the server test, extended.
-3. **The routes, and writing an import.** *Built (awaiting review).*
+3. **The routes, and writing an import.** *Committed (205c322).*
    - **Routes** (`SharingEndpoints`): `GET /api/projects/{id}/export` (a download,
      Administrators); `POST …/export/dependencies` and `…/export/piece` (Builders);
      `POST …/import/plan` and `…/import` (Builders); `POST /api/imports/plan` and `/api/imports`
@@ -143,10 +143,23 @@ is the same document with the files it chose; the importer treats both alike.
 3b. **Keep both.** Rename a clashing item (`Name 2`) and what refers to it in the import: a
    model in relations, data items, node settings and file categories; a page in the menu; a
    module where pages place it; a workflow where handlers run it; a storage, a converter, a query.
-4. **Administration › Export and import.** Export: pick a project, download. Import: the wizard:
-   the document, a name, the database (an existing connection or a new one, with a warning when
-   its provider isn't the export's), what it needs in Development (each credential's fields, each
-   storage's location, mail, groups to make), the clashes, then a summary, and it builds.
+4. **Administration › Export and import.** *Built (awaiting review).* `views/ExportImportView.vue`
+   at `/export-import` (Administrators; in the Administration menu):
+   - **Export:** pick a project, Download (a link to the export route: the Studio signs in by
+     cookie).
+   - **Import, a wizard:** the file (read in the browser, its kind, provider, date and Gears
+     version shown); the project's name and Development's database (a provider, and a connection
+     string for a server database; Gears keeps no list of connections to pick from, so "an
+     existing one" is a connection string you have); a review of what it holds by kind, the
+     provider's warnings and how many things it needs; then it's made and saved (not built), the
+     run followed to the end, its log shown if it fails.
+   - **What it needs, in Development:** each credential opens the Vault's credential form with
+     its name and shape filled in (`CredentialModal` takes a suggestion now); each secret is a
+     field and Save; each storage opens its location form; Make them makes the User Groups; Mail
+     opens the project's Mail. What's set already is marked. Node packages are listed, to add by
+     hand until step 6.
+   - Tests: `e2e/export-import.spec.ts` (a fake server): the download link, the file, another
+     provider's warning, the import's request, a secret saved and the groups made.
 5. **Pieces in the Studio.** Export and Import in the Model Builder (models, file types), the
    App Builder (pages, modules, the theme, navigation, the footer) and Automations (pipelines,
    workflows), each with its dependencies ticked, and the same wizard's clash and needs steps.

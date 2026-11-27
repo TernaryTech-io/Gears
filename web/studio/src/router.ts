@@ -21,6 +21,7 @@ const router = createRouter({
         : true
     },
     { path: '/users', name: 'users', component: () => import('./views/UsersView.vue'), meta: { admin: true } },
+    { path: '/export-import', name: 'export-import', component: () => import('./views/ExportImportView.vue'), meta: { admin: true } },
     { path: '/license', name: 'license', component: () => import('./views/LicenseView.vue') },
     { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },
     { path: '/tokens', redirect: '/account' },

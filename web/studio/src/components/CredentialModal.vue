@@ -9,7 +9,8 @@ import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, type CredentialShape, type CredentialTestResult, type EnvironmentIntegrations } from '../api'
 import { environmentName, session } from '../session'
 
-const props = defineProps<{ projectId: string; name: string | null }>()
+// `suggested`: a new one's name and shape to start with (an import's needs, Project-Export-Plan step 4).
+const props = defineProps<{ projectId: string; name: string | null; suggested?: { name: string; shape?: string | null } | null }>()
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ saved: [name: string] }>()
 const toast = useToast()
@@ -53,7 +54,7 @@ async function load() {
       values.value = { ...view.values }
       secretsSet.value = view.secretsSet
     } else {
-      form.value = { name: '', description: '', shape: '' }
+      form.value = { name: props.suggested?.name ?? '', description: '', shape: props.suggested?.shape ?? '' }
       values.value = {}
       secretsSet.value = []
     }
