@@ -64,8 +64,25 @@ asking and by dates relative to today. And the expression fields should offer wh
 
 ## Steps (proposed)
 
-1. **Dates and the language** (both evaluators, the checker, the suggestions' functions), tests
-   for each function and time zone.
+1. **Dates and the language.** *Built (awaiting review).*
+   - **Both evaluators** (the Studio's `dates.ts` in `expressions.ts`, the server's
+     `ExpressionDates` in `Expressions.cs`, which workflows and pipelines use too) and the page
+     checker (`PageExpressions`) have `addDays`, `addMonths`, `addYears`, `startOf`, `endOf`
+     (day, week from Monday, month, year), `daysBetween` and `formatDate` (yyyy, yy, MMMM, MMM,
+     MM, M, dd, d, HH, H, hh, h, mm, ss, tt, 'text'), and the names `today` and `now`.
+   - **Dates are text:** a date alone is `YYYY-MM-DD` and keeps to the calendar (no zone; a month
+     added keeps within the month: Jan 31 + 1 is Feb 28 or 29); a moment is ISO 8601 and comes
+     back in UTC (`2026-11-27T15:30:00Z`; one without an offset is UTC). A date in gives a date
+     out, a moment a moment; anything else gives null (formatDate: empty).
+   - **Where a moment's day matters** (startOf, endOf, daysBetween, formatDate, today) it's the
+     browser's zone in pages and UTC on the server, unless a call sets one
+     (`ExpressionDates.InZone`, for step 4's queries read where their reader is).
+   - **`today` and `now` give way** to anything the expression reads with that name (a component,
+     a field), so pages and items that have one keep working.
+   - The expression field suggests them (they're in FUNCTIONS and GLOBALS); the App docs list them.
+   - Tests: 33 shared cases (ExpressionCases.json: both sides, 116 in all), the Studio's own
+     (`npm run test:expressions`: today, now, a moment's local day), `ExpressionDatesTests` (the
+     server's clock and zones, the checker).
 2. **One-record data items** (PageDocument, PageRules, PageDataService reading one by id with the
    item's model access, the runtime's state and events, the Page Builder's data item editor), and
    the page's record.

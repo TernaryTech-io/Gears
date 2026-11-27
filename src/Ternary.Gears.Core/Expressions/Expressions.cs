@@ -286,7 +286,16 @@ public static class Expressions
         new("lower", 1, 1, "lower(text)", a => Display(a[0]).ToLowerInvariant()),
         new("upper", 1, 1, "upper(text)", a => Display(a[0]).ToUpperInvariant()),
         new("round", 1, 2, "round(number, decimals?)", a =>
-            a[0] is null or "" ? null : NumberOrNull(Math.Round(ToNumber(a[0]), Decimals(a.Length > 1 ? a[1] : null, 0), MidpointRounding.AwayFromZero)))
+            a[0] is null or "" ? null : NumberOrNull(Math.Round(ToNumber(a[0]), Decimals(a.Length > 1 ? a[1] : null, 0), MidpointRounding.AwayFromZero))),
+        // Dates (ExpressionDates, as the Studio's dates.ts).
+        new("addDays", 2, 2, "addDays(date, days)", a => ExpressionDates.Add(a[0], a[1], months: false)),
+        new("addMonths", 2, 2, "addMonths(date, months)", a => ExpressionDates.Add(a[0], a[1], months: true)),
+        new("addYears", 2, 2, "addYears(date, years)", a => a[1] is double y && double.IsFinite(y) ? ExpressionDates.Add(a[0], Math.Truncate(y) * 12, months: true)
+            : a[1] is string t && double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? ExpressionDates.Add(a[0], Math.Truncate(n) * 12, months: true) : null),
+        new("startOf", 2, 2, "startOf(date, unit)", a => ExpressionDates.Bound(a[0], a[1], end: false)),
+        new("endOf", 2, 2, "endOf(date, unit)", a => ExpressionDates.Bound(a[0], a[1], end: true)),
+        new("daysBetween", 2, 2, "daysBetween(from, to)", a => ExpressionDates.DaysBetween(a[0], a[1])),
+        new("formatDate", 2, 2, "formatDate(date, pattern)", a => ExpressionDates.Format(a[0], a[1]))
     }.ToDictionary(f => f.Name, StringComparer.Ordinal);
 
     // ---- Reading ----
@@ -594,7 +603,8 @@ public static class Expressions
             case Literal literal:
                 return literal.Value;
             case Name name:
-                return names(name.Value);
+                // today and now are the date's, when nothing the expression reads has the name.
+                return names(name.Value) ?? ExpressionDates.Named(name.Value);
             case MemberNode m:
                 return Member(Run(m.Target, names), m.Key ?? Run(m.Index!, names));
             case ListNode list:

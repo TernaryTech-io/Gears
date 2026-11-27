@@ -32,4 +32,29 @@ for (const c of cases) {
   }
 }
 console.log(`${cases.length - failed} of ${cases.length} cases pass.`)
-process.exit(failed ? 1 : 0)
+
+// The Studio's own, which depend on where it runs (Page-Records-Plan step 1): today is this
+// machine's day, now this moment in UTC, and a moment's day is this machine's.
+const pad = (n: number) => String(n).padStart(2, '0')
+const here = new Date()
+const local = `${here.getFullYear()}-${pad(here.getMonth() + 1)}-${pad(here.getDate())}`
+const own: [string, (v: unknown) => boolean][] = [
+  ['{{ today }}', v => v === local],
+  ['{{ now }}', v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(v) && Math.abs(Date.parse(v) - Date.now()) < 5000],
+  ['{{ startOf(now, \'day\') }}', v => v === new Date(here.getFullYear(), here.getMonth(), here.getDate()).toISOString().replace(/\.\d{3}Z$/, 'Z')],
+  ['{{ endOf(now, \'day\') }}', v => v === new Date(here.getFullYear(), here.getMonth(), here.getDate(), 23, 59, 59).toISOString().replace(/\.\d{3}Z$/, 'Z')],
+  ['{{ daysBetween(today, addDays(now, 1)) }}', v => v === 1],
+  ['{{ formatDate(now, \'yyyy-MM-dd\') }}', v => v === local],
+  // A name the page has wins over the date's.
+  ['{{ today }}', v => v === 'mine']
+]
+let ownFailed = 0
+own.forEach(([expression, ok], i) => {
+  const result = evaluateText(expression, name => (i === own.length - 1 && name === 'today' ? 'mine' : undefined))
+  if (!ok(result)) {
+    ownFailed++
+    console.log(`FAIL (own) ${expression}: got ${JSON.stringify(result)}`)
+  }
+})
+console.log(`${own.length - ownFailed} of ${own.length} of the Studio's own date cases pass.`)
+process.exit(failed || ownFailed ? 1 : 0)

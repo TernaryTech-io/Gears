@@ -9,6 +9,8 @@ export const MAX_LENGTH = 2000
 const MAX_NESTING = 40
 
 /** A function expressions can call. */
+import { DATE_FUNCTIONS, DATE_NAMES } from './dates.ts'
+
 export interface ExpressionFunction { name: string; least: number; most: number; signature: string; description: string; run: (...args: unknown[]) => unknown }
 
 /** What a name gives: the page's state (a component's values, a data item's, a variable, page, user, app). */
@@ -153,6 +155,8 @@ export const FUNCTIONS: ExpressionFunction[] = [
     }
   }
 ]
+// The date functions (dates.ts): addDays, addMonths, addYears, startOf, endOf, daysBetween, formatDate.
+FUNCTIONS.push(...(DATE_FUNCTIONS as ExpressionFunction[]))
 const functions = new Map(FUNCTIONS.map(f => [f.name, f]))
 
 /** The names every expression can read, and their values. */
@@ -163,6 +167,8 @@ export const GLOBALS: Record<string, { description: string; members: { name: str
     members: [{ name: 'name', description: 'Their name.' }, { name: 'email', description: 'Their email address.' },
       { name: 'groups', description: 'Their User Groups in this environment, by name: includes(user.groups, \'Finance\').' }]
   },
+  today: { description: "The day today, where you are: 2026-11-27. addDays(today, -30), startOf(today, 'month').", members: [] },
+  now: { description: 'This moment, in UTC: 2026-11-27T15:30:00Z.', members: [] },
   app: {
     description: 'The app.',
     members: [{ name: 'environment', description: 'development, staging or production.' }, { name: 'theme', description: 'light or dark.' }]
@@ -367,7 +373,8 @@ export function read(text: string): Template {
 function evaluate(node: Node, names: NameReader): unknown {
   switch (node.kind) {
     case 'literal': return node.value
-    case 'name': return names(node.name) ?? null
+    // today and now are the date's, when nothing the expression reads has the name.
+    case 'name': return names(node.name) ?? DATE_NAMES[node.name]?.() ?? null
     case 'member': return member(evaluate(node.target, names), node.name ?? evaluate(node.index!, names))
     case 'list': return node.items.map(i => evaluate(i, names))
     case 'call': {

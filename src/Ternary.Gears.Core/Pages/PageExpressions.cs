@@ -41,7 +41,14 @@ public static class PageExpressions
         new("includes", 2, 2, "includes(list, value)", "Whether a list holds the value (text matched case aside): includes(user.groups, 'Finance')."),
         new("lower", 1, 1, "lower(text)", "The text in lower case."),
         new("upper", 1, 1, "upper(text)", "The text in upper case."),
-        new("round", 1, 2, "round(number, decimals?)", "The number rounded, to that many decimals.")
+        new("round", 1, 2, "round(number, decimals?)", "The number rounded, to that many decimals."),
+        new("addDays", 2, 2, "addDays(date, days)", "The date that many days later (or earlier, with a negative number): addDays(today, -30)."),
+        new("addMonths", 2, 2, "addMonths(date, months)", "The date that many months later or earlier, kept within the month: addMonths(today, -3)."),
+        new("addYears", 2, 2, "addYears(date, years)", "The date that many years later or earlier."),
+        new("startOf", 2, 2, "startOf(date, unit)", "The first day of its day, week (from Monday), month or year: startOf(today, 'month')."),
+        new("endOf", 2, 2, "endOf(date, unit)", "The last day of its day, week, month or year: endOf(today, 'month')."),
+        new("daysBetween", 2, 2, "daysBetween(from, to)", "How many days from the first date to the second (negative when it's earlier)."),
+        new("formatDate", 2, 2, "formatDate(date, pattern)", "A date in a pattern: yyyy, MM, dd, MMM (Nov), MMMM, HH, hh, mm, ss, tt: formatDate(today, 'yyyy-MM-dd').")
     ];
 
     /// <summary>The names every expression can read, besides the page's components, data items and variables.</summary>
@@ -49,7 +56,10 @@ public static class PageExpressions
     {
         ["page"] = ["params"],
         ["user"] = ["name", "email", "groups"],
-        ["app"] = ["environment", "theme"]
+        ["app"] = ["environment", "theme"],
+        // The day today and this moment (Page-Records-Plan step 1).
+        ["today"] = [],
+        ["now"] = []
     };
 
     /// <summary>Whether a value holds an expression: text with <c>{{</c>.</summary>

@@ -1,5 +1,5 @@
 {
-  "about": "The {{ }} expressions' shared cases: the Studio's expressions.ts (npm run test:expressions) and the server's Expressions.cs (ExpressionTests) must give each one's result, or an error containing its error text. format() and date() show values in the reader's culture, so they're tested on each side alone.",
+  "about": "The {{ }} expressions' shared cases: the Studio's expressions.ts (npm run test:expressions) and the server's Expressions.cs (ExpressionTests) must give each one's result, or an error containing its error text. format() and date() show values in the reader's culture, and today, now and a moment's day depend on the time zone, so they're tested on each side alone.",
   "names": {
     "name": "Ada Lovelace",
     "total": 1234.5,
@@ -12,7 +12,10 @@
     "lines": [{ "sku": "A", "qty": 2, "price": 10 }, { "sku": "B", "qty": 1, "price": 2.5 }],
     "customer": { "city": "Austin", "zip": "78701", "since": "2026-01-31" },
     "numberText": "42",
-    "spaced": " 7 "
+    "spaced": " 7 ",
+    "due": "2026-01-31",
+    "leap": "2024-02-29",
+    "at": "2026-03-15T10:30:00Z"
   },
   "cases": [
     { "expression": "{{ name }}", "result": "Ada Lovelace" },
@@ -98,6 +101,38 @@
     { "expression": "{{ count(1, 2) }}", "error": "count takes 1 values" },
     { "expression": "{{ name.toUpperCase() }}", "error": "only Gears' functions can be called" },
     { "expression": "{{ (1 + 2 }}", "error": ") was expected" },
-    { "expression": "{{ 1 2 }}", "error": "can't go on with 2" }
+    { "expression": "{{ 1 2 }}", "error": "can't go on with 2" },
+    { "expression": "{{ addDays('2026-01-31', 1) }}", "result": "2026-02-01" },
+    { "expression": "{{ addDays(due, -31) }}", "result": "2025-12-31" },
+    { "expression": "{{ addDays(due, '2') }}", "result": "2026-02-02" },
+    { "expression": "{{ addMonths(due, 1) }}", "result": "2026-02-28" },
+    { "expression": "{{ addMonths('2024-01-31', 1) }}", "result": "2024-02-29" },
+    { "expression": "{{ addMonths(due, -13) }}", "result": "2024-12-31" },
+    { "expression": "{{ addYears(leap, 1) }}", "result": "2025-02-28" },
+    { "expression": "{{ addDays(at, 1) }}", "result": "2026-03-16T10:30:00Z" },
+    { "expression": "{{ addMonths(at, -1) }}", "result": "2026-02-15T10:30:00Z" },
+    { "expression": "{{ addDays('2026-03-15T10:30:00+02:00', 0) }}", "result": "2026-03-15T08:30:00Z" },
+    { "expression": "{{ startOf('2026-11-27', 'month') }}", "result": "2026-11-01" },
+    { "expression": "{{ startOf('2026-11-27', 'week') }}", "result": "2026-11-23" },
+    { "expression": "{{ startOf('2026-11-23', 'week') }}", "result": "2026-11-23" },
+    { "expression": "{{ startOf('2026-11-29', 'WEEK') }}", "result": "2026-11-23" },
+    { "expression": "{{ startOf('2026-11-27', 'year') }}", "result": "2026-01-01" },
+    { "expression": "{{ endOf('2026-02-10', 'month') }}", "result": "2026-02-28" },
+    { "expression": "{{ endOf('2026-11-27', 'week') }}", "result": "2026-11-29" },
+    { "expression": "{{ endOf('2026-11-27', 'year') }}", "result": "2026-12-31" },
+    { "expression": "{{ endOf('2026-11-27', 'day') }}", "result": "2026-11-27" },
+    { "expression": "{{ startOf('2026-11-27', 'fortnight') }}", "result": null },
+    { "expression": "{{ daysBetween('2026-01-01', '2026-03-01') }}", "result": 59 },
+    { "expression": "{{ daysBetween('2026-03-01', '2026-01-01') }}", "result": -59 },
+    { "expression": "{{ formatDate('2026-11-27', 'yyyy/MM/dd') }}", "result": "2026/11/27" },
+    { "expression": "{{ formatDate('2026-03-05', 'd MMM yyyy') }}", "result": "5 Mar 2026" },
+    { "expression": "{{ formatDate('2026-03-05', 'MMMM d, yy') }}", "result": "March 5, 26" },
+    { "expression": "{{ formatDate('2026-03-05', \"'Week of' dd.MM\") }}", "result": "Week of 05.03" },
+    { "expression": "{{ addDays('not a date', 1) }}", "result": null },
+    { "expression": "{{ addDays('2026-02-30', 1) }}", "result": null },
+    { "expression": "{{ addDays(due, 'x') }}", "result": null },
+    { "expression": "{{ formatDate(none, 'yyyy') }}", "result": "" },
+    { "expression": "{{ addDays(due, 1) > due }}", "result": true },
+    { "expression": "{{ addDays(due) }}", "error": "addDays takes 2 values" }
   ]
 }
