@@ -179,6 +179,12 @@ function reset() {
   nav.value = { menu: byPageOrder(menuEntries.value), hidden: [], access: {}, files: nav.value.files }
 }
 
+// Breadcrumbs: off is left out, as a menu saved before it came has it (so turning it back off isn't a change).
+function setBreadcrumbs(on: boolean) {
+  if (on || saved.value.includes('"breadcrumbs":')) nav.value.breadcrumbs = on
+  else delete nav.value.breadcrumbs
+}
+
 // The built-in Files page: on, it joins the menu last; off, it leaves it (its sub-pages move up).
 function setFiles(on: boolean) {
   if (on === !!nav.value.files) return
@@ -256,6 +262,9 @@ const shownCount = computed(() => menuEntries.value.length - nav.value.hidden.fi
         <template v-else-if="pages.length">
           <div class="d-flex align-items-center gap-2 mb-2">
             <span class="small text-secondary flex-fill">{{ shownCount }} of {{ menuEntries.length }} pages in the menu</span>
+            <TSwitch :model-value="!!nav.breadcrumbs" :disabled="!canEdit" label="Breadcrumbs" class="mb-0"
+              description="Each page's header is a trail of where it is in the menu, ending in its title, in place of the environment."
+              @update:model-value="v => setBreadcrumbs(!!v)" />
             <TSwitch :model-value="!!nav.files" :disabled="!canEdit" label="Files page" class="mb-0"
               description="A built-in page with the app's files, as each user may see them." @update:model-value="v => setFiles(!!v)" />
           </div>

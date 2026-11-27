@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Amazon.S3.Util;
@@ -90,55 +91,76 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageUploads, IDisp
     /// <inheritdoc/>
     public async Task<StoragePage> ListAsync(string? folder = null, string? cursor = null, int pageSize = IStorageProvider.DefaultPageSize, CancellationToken token = default)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, IStorageProvider.MaxPageSize);
-        var prefix = FolderPrefix(folder);
-        await ReadyAsync(token);
-        if (prefix != _prefix && !await FolderExistsAsync(prefix, token))
-            throw new FileStorageException($"There's no folder {folder}.");
-        var response = await _client.ListObjectsV2Async(new ListObjectsV2Request
+        try
         {
-            BucketName = _bucket,
-            Prefix = prefix,
-            Delimiter = "/",
-            MaxKeys = Math.Min(pageSize, 1000),
-            ContinuationToken = string.IsNullOrEmpty(cursor) ? null : cursor
-        }, token);
-        List<StorageEntry> entries = [];
-        foreach (var common in response.CommonPrefixes ?? [])
-            if (common != prefix + WorkingFolder + "/")
-                entries.Add(FolderEntry(common));
-        foreach (var item in response.S3Objects ?? [])
-            if (item.Key != prefix)
-                entries.Add(FileEntry(item.Key, item.Size ?? 0, item.LastModified, item.ETag, null, item.StorageClass?.Value));
-        entries.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
-        return new StoragePage(entries, response.IsTruncated == true ? response.NextContinuationToken : null);
+            ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, IStorageProvider.MaxPageSize);
+            var prefix = FolderPrefix(folder);
+            await ReadyAsync(token);
+            if (prefix != _prefix && !await FolderExistsAsync(prefix, token))
+                throw new FileStorageException($"There's no folder {folder}.");
+            var response = await _client.ListObjectsV2Async(new ListObjectsV2Request
+            {
+                BucketName = _bucket,
+                Prefix = prefix,
+                Delimiter = "/",
+                MaxKeys = Math.Min(pageSize, 1000),
+                ContinuationToken = string.IsNullOrEmpty(cursor) ? null : cursor
+            }, token);
+            List<StorageEntry> entries = [];
+            foreach (var common in response.CommonPrefixes ?? [])
+                if (common != prefix + WorkingFolder + "/")
+                    entries.Add(FolderEntry(common));
+            foreach (var item in response.S3Objects ?? [])
+                if (item.Key != prefix)
+                    entries.Add(FileEntry(item.Key, item.Size ?? 0, item.LastModified, item.ETag, null, item.StorageClass?.Value));
+            entries.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+            return new StoragePage(entries, response.IsTruncated == true ? response.NextContinuationToken : null);
+        }
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
+        {
+            throw Refused(e);
+        }
     }
 
     /// <inheritdoc/>
     public async Task<StorageEntry?> GetAsync(string id, CancellationToken token = default)
     {
-        if (!TryKey(id, out var key) || key.Length == 0)
-            return null;
-        await ReadyAsync(token);
-        if (await HeadAsync(key, token) is { } head)
-            return FileEntry(key, head.ContentLength, head.LastModified, head.ETag, head.Headers.ContentType, head.StorageClass?.Value);
-        return await FolderExistsAsync(key + "/", token) ? FolderEntry(key + "/") : null;
+        try
+        {
+            if (!TryKey(id, out var key) || key.Length == 0)
+                return null;
+            await ReadyAsync(token);
+            if (await HeadAsync(key, token) is { } head)
+                return FileEntry(key, head.ContentLength, head.LastModified, head.ETag, head.Headers.ContentType, head.StorageClass?.Value);
+            return await FolderExistsAsync(key + "/", token) ? FolderEntry(key + "/") : null;
+        }
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
+        {
+            throw Refused(e);
+        }
     }
 
     /// <inheritdoc/>
     public async Task<Stream> OpenReadAsync(StorageEntry entry, Ternary.Data.ByteRange? range = null, CancellationToken token = default)
     {
-        var key = RequireKey(entry.Id);
-        var head = await HeadAsync(key, token) ?? throw new FileStorageException($"{entry.Id} is gone.");
-        var (start, length) = StorageStreams.Clamp(head.ContentLength, range?.Offset ?? 0, range?.Length);
-        if (length == 0)
-            return new MemoryStream([], writable: false);
-        var request = new GetObjectRequest { BucketName = _bucket, Key = key };
-        if (start != 0 || length != head.ContentLength)
-            request.ByteRange = new Amazon.S3.Model.ByteRange(start, start + length - 1);
-        var response = await _client.GetObjectAsync(request, token);
-        return StorageStreams.OwnedBy(response.ResponseStream, response);
+        try
+        {
+            var key = RequireKey(entry.Id);
+            var head = await HeadAsync(key, token) ?? throw new FileStorageException($"{entry.Id} is gone.");
+            var (start, length) = StorageStreams.Clamp(head.ContentLength, range?.Offset ?? 0, range?.Length);
+            if (length == 0)
+                return new MemoryStream([], writable: false);
+            var request = new GetObjectRequest { BucketName = _bucket, Key = key };
+            if (start != 0 || length != head.ContentLength)
+                request.ByteRange = new Amazon.S3.Model.ByteRange(start, start + length - 1);
+            var response = await _client.GetObjectAsync(request, token);
+            return StorageStreams.OwnedBy(response.ResponseStream, response);
+        }
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
+        {
+            throw Refused(e);
+        }
     }
     #endregion
 
@@ -146,26 +168,33 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageUploads, IDisp
     /// <inheritdoc/>
     public async Task<StorageEntry> WriteAsync(string? folder, string name, Stream content, StorageWriteOptions? options = null, CancellationToken token = default)
     {
-        ArgumentNullException.ThrowIfNull(content);
-        token.ThrowIfCancellationRequested();
-        var key = await TargetAsync(folder, name, options?.Overwrite == true, token);
-        using var hashing = new Sha256ReadStream(content);
-        var first = new byte[WritePart];
-        var read = await hashing.ReadAtLeastAsync(first, first.Length, throwOnEndOfStream: false, token);
-        if (read < first.Length)
+        try
         {
-            // Small enough for one request.
-            CheckLength(options, read, name);
-            await _client.PutObjectAsync(new PutObjectRequest
+            ArgumentNullException.ThrowIfNull(content);
+            token.ThrowIfCancellationRequested();
+            var key = await TargetAsync(folder, name, options?.Overwrite == true, token);
+            using var hashing = new Sha256ReadStream(content);
+            var first = new byte[WritePart];
+            var read = await hashing.ReadAtLeastAsync(first, first.Length, throwOnEndOfStream: false, token);
+            if (read < first.Length)
             {
-                BucketName = _bucket, Key = key, InputStream = new MemoryStream(first, 0, read), ContentType = options?.ContentType, AutoCloseStream = false
-            }, token);
+                // Small enough for one request.
+                CheckLength(options, read, name);
+                await _client.PutObjectAsync(new PutObjectRequest
+                {
+                    BucketName = _bucket, Key = key, InputStream = new MemoryStream(first, 0, read), ContentType = options?.ContentType, AutoCloseStream = false
+                }, token);
+            }
+            else
+                await WriteInPartsAsync(key, first, hashing, options, name, token);
+            var head = await HeadAsync(key, token) ?? throw new FileStorageException($"{name} wasn't there once it was written.");
+            return FileEntry(key, head.ContentLength, head.LastModified, head.ETag, head.Headers.ContentType, head.StorageClass?.Value)
+                with { Hash = new StorageHash(StorageHash.Sha256, hashing.Sha256) };
         }
-        else
-            await WriteInPartsAsync(key, first, hashing, options, name, token);
-        var head = await HeadAsync(key, token) ?? throw new FileStorageException($"{name} wasn't there once it was written.");
-        return FileEntry(key, head.ContentLength, head.LastModified, head.ETag, head.Headers.ContentType, head.StorageClass?.Value)
-            with { Hash = new StorageHash(StorageHash.Sha256, hashing.Sha256) };
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
+        {
+            throw Refused(e);
+        }
     }
 
     private async Task WriteInPartsAsync(string key, byte[] first, Sha256ReadStream content, StorageWriteOptions? options, string name, CancellationToken token)
@@ -204,68 +233,96 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageUploads, IDisp
     /// <inheritdoc/>
     public async Task<StorageEntry> CreateFolderAsync(string? folder, string name, CancellationToken token = default)
     {
-        var key = await TargetAsync(folder, name, overwrite: false, token);
-        await _client.PutObjectAsync(new PutObjectRequest { BucketName = _bucket, Key = key + "/", InputStream = new MemoryStream([]) }, token);
-        return FolderEntry(key + "/");
+        try
+        {
+            var key = await TargetAsync(folder, name, overwrite: false, token);
+            await _client.PutObjectAsync(new PutObjectRequest { BucketName = _bucket, Key = key + "/", InputStream = new MemoryStream([]) }, token);
+            return FolderEntry(key + "/");
+        }
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
+        {
+            throw Refused(e);
+        }
     }
 
     /// <inheritdoc/>
     public async Task DeleteAsync(StorageEntry entry, CancellationToken token = default)
     {
-        if (!TryKey(entry.Id, out var key))
-            return;
-        if (key.Length == 0)
-            throw new FileStorageException("The storage's root can't be deleted.");
-        await ReadyAsync(token);
-        if (await HeadAsync(key, token) is not null)
-            await _client.DeleteObjectAsync(_bucket, key, token);
-        await DeleteManyAsync(await KeysUnderAsync(key + "/", token), token);
+        try
+        {
+            if (!TryKey(entry.Id, out var key))
+                return;
+            if (key.Length == 0)
+                throw new FileStorageException("The storage's root can't be deleted.");
+            await ReadyAsync(token);
+            if (await HeadAsync(key, token) is not null)
+                await _client.DeleteObjectAsync(_bucket, key, token);
+            await DeleteManyAsync(await KeysUnderAsync(key + "/", token), token);
+        }
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
+        {
+            throw Refused(e);
+        }
     }
 
     /// <inheritdoc/>
     public async Task<StorageEntry> MoveAsync(StorageEntry entry, string? folder, string? name = null, CancellationToken token = default)
     {
-        var source = RequireKey(entry.Id);
-        var target = KeyIn(FolderPrefix(folder), name ?? NameOf(source));
-        if (target == source)
-            return await GetAsync(entry.Id, token) ?? throw new FileStorageException($"{entry.Id} is gone.");
-        await ReadyAsync(token);
-        if (!await FolderExistsAsync(FolderPrefix(folder), token))
-            throw new FileStorageException($"There's no folder {folder}.");
-        if (await HeadAsync(source, token) is { } head)
+        try
         {
+            var source = RequireKey(entry.Id);
+            var target = KeyIn(FolderPrefix(folder), name ?? NameOf(source));
+            if (target == source)
+                return await GetAsync(entry.Id, token) ?? throw new FileStorageException($"{entry.Id} is gone.");
+            await ReadyAsync(token);
+            if (!await FolderExistsAsync(FolderPrefix(folder), token))
+                throw new FileStorageException($"There's no folder {folder}.");
+            if (await HeadAsync(source, token) is { } head)
+            {
+                await RequireFreeAsync(target, token);
+                await CopyObjectAsync(source, target, head.ContentLength, token);
+                await _client.DeleteObjectAsync(_bucket, source, token);
+                return FileEntry(target, head.ContentLength, DateTime.UtcNow, head.ETag, head.Headers.ContentType, head.StorageClass?.Value);
+            }
+            var keys = await KeysUnderAsync(source + "/", token);
+            if (keys.Count == 0)
+                throw new FileStorageException($"{entry.Id} is gone.");
+            if (target.StartsWith(source + "/", StringComparison.Ordinal))
+                throw new FileStorageException($"{entry.Id} can't go inside itself.");
             await RequireFreeAsync(target, token);
-            await CopyObjectAsync(source, target, head.ContentLength, token);
-            await _client.DeleteObjectAsync(_bucket, source, token);
-            return FileEntry(target, head.ContentLength, DateTime.UtcNow, head.ETag, head.Headers.ContentType, head.StorageClass?.Value);
+            foreach (var (key, size) in keys)
+                await CopyObjectAsync(key, target + key[source.Length..], size, token);
+            await DeleteManyAsync(keys, token);
+            return FolderEntry(target + "/");
         }
-        var keys = await KeysUnderAsync(source + "/", token);
-        if (keys.Count == 0)
-            throw new FileStorageException($"{entry.Id} is gone.");
-        if (target.StartsWith(source + "/", StringComparison.Ordinal))
-            throw new FileStorageException($"{entry.Id} can't go inside itself.");
-        await RequireFreeAsync(target, token);
-        foreach (var (key, size) in keys)
-            await CopyObjectAsync(key, target + key[source.Length..], size, token);
-        await DeleteManyAsync(keys, token);
-        return FolderEntry(target + "/");
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
+        {
+            throw Refused(e);
+        }
     }
 
     /// <inheritdoc/>
     /// <remarks>Files only: a folder can't be copied.</remarks>
     public async Task<StorageEntry> CopyAsync(StorageEntry entry, string? folder, string? name = null, CancellationToken token = default)
     {
-        var source = RequireKey(entry.Id);
-        var head = await HeadAsync(source, token);
-        if (head is null)
+        try
         {
-            if (await FolderExistsAsync(source + "/", token))
-                throw new StorageNotSupportedException("An S3 storage copies files, not folders.");
-            throw new FileStorageException($"{entry.Id} is gone.");
+            var source = RequireKey(entry.Id);
+            var head = await HeadAsync(source, token);
+            if (head is null)
+            {
+                if (await FolderExistsAsync(source + "/", token))
+                    throw new StorageNotSupportedException("An S3 storage copies files, not folders.");
+                throw new FileStorageException($"{entry.Id} is gone.");
+            }
+            var target = await TargetAsync(folder, name ?? NameOf(source), overwrite: false, token);
+            await CopyObjectAsync(source, target, head.ContentLength, token);
+            return FileEntry(target, head.ContentLength, DateTime.UtcNow, head.ETag, head.Headers.ContentType, head.StorageClass?.Value);
         }
-        var target = await TargetAsync(folder, name ?? NameOf(source), overwrite: false, token);
-        await CopyObjectAsync(source, target, head.ContentLength, token);
-        return FileEntry(target, head.ContentLength, DateTime.UtcNow, head.ETag, head.Headers.ContentType, head.StorageClass?.Value);
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
+        {
+            throw Refused(e);
+        }
     }
 
     /// <inheritdoc/>
@@ -280,103 +337,138 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageUploads, IDisp
     /// <inheritdoc/>
     public async Task<StorageUpload> StartUploadAsync(string? folder, string name, long? length = null, CancellationToken token = default)
     {
-        var target = await TargetAsync(folder, name, overwrite: true, token);
-        var work = $"{_prefix}{WorkingFolder}/{Guid.NewGuid():N}";
-        var upload = await _client.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = _bucket, Key = work }, token);
-        return new StorageUpload(Encode(new UploadState(target, work, upload.UploadId, length)), 0);
+        try
+        {
+            var target = await TargetAsync(folder, name, overwrite: true, token);
+            var work = $"{_prefix}{WorkingFolder}/{Guid.NewGuid():N}";
+            var upload = await _client.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = _bucket, Key = work }, token);
+            return new StorageUpload(Encode(new UploadState(target, work, upload.UploadId, length)), 0);
+        }
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
+        {
+            throw Refused(e);
+        }
     }
 
     /// <inheritdoc/>
     public async Task<StorageUpload> SendPartAsync(string uploadId, long offset, Stream part, CancellationToken token = default)
     {
-        ArgumentNullException.ThrowIfNull(part);
-        ArgumentOutOfRangeException.ThrowIfNegative(offset);
-        var state = Decode(uploadId);
-        var parts = await PartsAsync(state, token) ?? throw new FileStorageException("The upload is gone: it was completed or aborted.");
-        var received = parts.Sum(p => p.Size ?? 0);
-        if (offset > received)
-            throw new FileStorageException($"The part starts at {offset}, but only {received} bytes have been received.");
-        // The part goes to a temp file first: S3 needs its length, and bytes already received are read past.
-        await using var buffer = new FileStream(Path.GetTempFileName(), FileMode.Open, FileAccess.ReadWrite, FileShare.None, 81920,
-            FileOptions.DeleteOnClose | FileOptions.Asynchronous);
-        var skip = received - offset;
-        var chunk = new byte[81920];
-        int read;
-        while ((read = await part.ReadAsync(chunk, token)) > 0)
+        try
         {
-            var from = (int)Math.Min(skip, read);
-            skip -= from;
-            if (read > from)
-                await buffer.WriteAsync(chunk.AsMemory(from, read - from), token);
+            ArgumentNullException.ThrowIfNull(part);
+            ArgumentOutOfRangeException.ThrowIfNegative(offset);
+            var state = Decode(uploadId);
+            var parts = await PartsAsync(state, token) ?? throw new FileStorageException("The upload is gone: it was completed or aborted.");
+            var received = parts.Sum(p => p.Size ?? 0);
+            if (offset > received)
+                throw new FileStorageException($"The part starts at {offset}, but only {received} bytes have been received.");
+            // The part goes to a temp file first: S3 needs its length, and bytes already received are read past.
+            await using var buffer = new FileStream(Path.GetTempFileName(), FileMode.Open, FileAccess.ReadWrite, FileShare.None, 81920,
+                FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+            var skip = received - offset;
+            var chunk = new byte[81920];
+            int read;
+            while ((read = await part.ReadAsync(chunk, token)) > 0)
+            {
+                var from = (int)Math.Min(skip, read);
+                skip -= from;
+                if (read > from)
+                    await buffer.WriteAsync(chunk.AsMemory(from, read - from), token);
+            }
+            var size = buffer.Length;
+            if (size == 0)
+                return new StorageUpload(uploadId, received);
+            if (size < MinimumPart && state.Length is { } total && received + size != total)
+                throw new FileStorageException($"S3 takes parts of at least 5 MB, but for the last: this one is {size} bytes.");
+            buffer.Position = 0;
+            await _client.UploadPartAsync(new UploadPartRequest
+            {
+                BucketName = _bucket, Key = state.Work, UploadId = state.Upload, PartNumber = parts.Count + 1, InputStream = buffer, PartSize = size
+            }, token);
+            return new StorageUpload(uploadId, received + size);
         }
-        var size = buffer.Length;
-        if (size == 0)
-            return new StorageUpload(uploadId, received);
-        if (size < MinimumPart && state.Length is { } total && received + size != total)
-            throw new FileStorageException($"S3 takes parts of at least 5 MB, but for the last: this one is {size} bytes.");
-        buffer.Position = 0;
-        await _client.UploadPartAsync(new UploadPartRequest
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
         {
-            BucketName = _bucket, Key = state.Work, UploadId = state.Upload, PartNumber = parts.Count + 1, InputStream = buffer, PartSize = size
-        }, token);
-        return new StorageUpload(uploadId, received + size);
+            throw Refused(e);
+        }
     }
 
     /// <inheritdoc/>
     public async Task<StorageUpload?> GetUploadAsync(string uploadId, CancellationToken token = default)
     {
-        if (!TryDecode(uploadId, out var state))
-            return null;
-        return await PartsAsync(state, token) is { } parts ? new StorageUpload(uploadId, parts.Sum(p => p.Size ?? 0)) : null;
+        try
+        {
+            if (!TryDecode(uploadId, out var state))
+                return null;
+            return await PartsAsync(state, token) is { } parts ? new StorageUpload(uploadId, parts.Sum(p => p.Size ?? 0)) : null;
+        }
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
+        {
+            throw Refused(e);
+        }
     }
 
     /// <inheritdoc/>
     public async Task<StorageEntry> CompleteUploadAsync(string uploadId, StorageWriteOptions? options = null, string? sha256 = null, CancellationToken token = default)
     {
-        var state = Decode(uploadId);
-        var parts = await PartsAsync(state, token) ?? throw new FileStorageException("The upload is gone: it was completed or aborted.");
-        var received = parts.Sum(p => p.Size ?? 0);
-        if (options?.Length is { } expected && expected != received)
-            throw new FileStorageException($"The upload has received {received} bytes, not the {expected} it's for.");
-        if (options?.Overwrite != true && await HeadAsync(state.Target, token) is not null)
-            throw new FileStorageException($"{NameOf(state.Target)} is already there.");
-        if (parts.Count == 0)
-        {
-            // S3 can't complete an upload of no parts: an empty file is written instead.
-            await AbortQuietlyAsync(state.Work, state.Upload);
-            await _client.PutObjectAsync(new PutObjectRequest { BucketName = _bucket, Key = state.Work, InputStream = new MemoryStream([]) }, token);
-        }
-        else
-            await _client.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest
-            {
-                BucketName = _bucket, Key = state.Work, UploadId = state.Upload,
-                PartETags = [.. parts.Select(p => new PartETag(p.PartNumber ?? 0, p.ETag))]
-            }, token);
         try
         {
-            string actual;
-            using (var work = await _client.GetObjectAsync(_bucket, state.Work, token))
-                actual = Convert.ToHexString(await SHA256.HashDataAsync(work.ResponseStream, token)).ToLowerInvariant();
-            if (sha256 != null && !string.Equals(actual, sha256.Trim(), StringComparison.OrdinalIgnoreCase))
-                throw new FileStorageException($"{NameOf(state.Target)} doesn't have the SHA-256 it was sent with, so it wasn't kept.");
-            await CopyObjectAsync(state.Work, state.Target, received, token, options?.ContentType);
-            var head = await HeadAsync(state.Target, token) ?? throw new FileStorageException($"{NameOf(state.Target)} wasn't there once it was written.");
-            return FileEntry(state.Target, head.ContentLength, head.LastModified, head.ETag, head.Headers.ContentType, head.StorageClass?.Value)
-                with { Hash = new StorageHash(StorageHash.Sha256, actual) };
+            var state = Decode(uploadId);
+            var parts = await PartsAsync(state, token) ?? throw new FileStorageException("The upload is gone: it was completed or aborted.");
+            var received = parts.Sum(p => p.Size ?? 0);
+            if (options?.Length is { } expected && expected != received)
+                throw new FileStorageException($"The upload has received {received} bytes, not the {expected} it's for.");
+            if (options?.Overwrite != true && await HeadAsync(state.Target, token) is not null)
+                throw new FileStorageException($"{NameOf(state.Target)} is already there.");
+            if (parts.Count == 0)
+            {
+                // S3 can't complete an upload of no parts: an empty file is written instead.
+                await AbortQuietlyAsync(state.Work, state.Upload);
+                await _client.PutObjectAsync(new PutObjectRequest { BucketName = _bucket, Key = state.Work, InputStream = new MemoryStream([]) }, token);
+            }
+            else
+                await _client.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest
+                {
+                    BucketName = _bucket, Key = state.Work, UploadId = state.Upload,
+                    PartETags = [.. parts.Select(p => new PartETag(p.PartNumber ?? 0, p.ETag))]
+                }, token);
+            try
+            {
+                string actual;
+                using (var work = await _client.GetObjectAsync(_bucket, state.Work, token))
+                    actual = Convert.ToHexString(await SHA256.HashDataAsync(work.ResponseStream, token)).ToLowerInvariant();
+                if (sha256 != null && !string.Equals(actual, sha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                    throw new FileStorageException($"{NameOf(state.Target)} doesn't have the SHA-256 it was sent with, so it wasn't kept.");
+                await CopyObjectAsync(state.Work, state.Target, received, token, options?.ContentType);
+                var head = await HeadAsync(state.Target, token) ?? throw new FileStorageException($"{NameOf(state.Target)} wasn't there once it was written.");
+                return FileEntry(state.Target, head.ContentLength, head.LastModified, head.ETag, head.Headers.ContentType, head.StorageClass?.Value)
+                    with { Hash = new StorageHash(StorageHash.Sha256, actual) };
+            }
+            finally
+            {
+                await _client.DeleteObjectAsync(_bucket, state.Work, CancellationToken.None);
+            }
         }
-        finally
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
         {
-            await _client.DeleteObjectAsync(_bucket, state.Work, CancellationToken.None);
+            throw Refused(e);
         }
     }
 
     /// <inheritdoc/>
     public async Task AbortUploadAsync(string uploadId, CancellationToken token = default)
     {
-        if (!TryDecode(uploadId, out var state))
-            return;
-        await AbortQuietlyAsync(state.Work, state.Upload);
-        await _client.DeleteObjectAsync(_bucket, state.Work, token);
+        try
+        {
+            if (!TryDecode(uploadId, out var state))
+                return;
+            await AbortQuietlyAsync(state.Work, state.Upload);
+            await _client.DeleteObjectAsync(_bucket, state.Work, token);
+        }
+        catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
+        {
+            throw Refused(e);
+        }
     }
 
     /// <summary>An upload's parts so far, in order; null when it's gone.</summary>
@@ -440,6 +532,35 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageUploads, IDisp
     #endregion
 
     #region Keys, names and S3
+    /// <summary>
+    /// What the service's refusal (or not answering) means, as a <see cref="FileStorageException"/>
+    /// that says what to check. A HEAD request's refusal has no body, so S3's own message is only
+    /// "Forbidden"; most often the key or secret is wrong, the key may not use the bucket, or the
+    /// service needs path-style addresses.
+    /// </summary>
+    internal FileStorageException Refused(Exception e)
+    {
+        if (e is HttpRequestException)
+            return new FileStorageException($"The S3 service couldn't be reached: {e.Message} Check the credential's service address.", e);
+        var service = (AmazonServiceException)e;
+        var code = string.IsNullOrEmpty(service.ErrorCode) || service.ErrorCode == service.StatusCode.ToString() ? null : service.ErrorCode;
+        if (code == "NoSuchBucket")
+            return new FileStorageException($"There's no bucket {_bucket} on the S3 service. Make it, or turn on Make the bucket in the storage's location.", e);
+        if (service.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized
+            || code is "AccessDenied" or "InvalidAccessKeyId" or "SignatureDoesNotMatch" or "RequestTimeTooSkewed")
+        {
+            var why = code switch
+            {
+                "InvalidAccessKeyId" => "The service doesn't know the credential's access key id.",
+                "SignatureDoesNotMatch" => "The credential's secret access key is wrong, or its region isn't the one the service signs for.",
+                "RequestTimeTooSkewed" => "This server's clock is too far from the service's.",
+                _ => "Check the credential's access key, secret and region, and that the key may list, read and write the bucket. For MinIO and most services on premises, turn on Path-style addresses."
+            };
+            return new FileStorageException($"The S3 service refused access to bucket {_bucket} ({code ?? $"{(int)service.StatusCode} {service.StatusCode}"}). {why}", e);
+        }
+        return new FileStorageException($"The S3 service failed ({code ?? $"{(int)service.StatusCode} {service.StatusCode}"}): {service.Message}", e);
+    }
+
     /// <summary>Makes the bucket the first time, for a storage that's to make it.</summary>
     private async Task ReadyAsync(CancellationToken token)
     {

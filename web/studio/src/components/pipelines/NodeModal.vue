@@ -6,7 +6,7 @@
 // one that hasn't been executes it first); a first step runs once, with sample values if it's given
 // any. Execute step runs Gears' own node types on the server, as a dry run.
 import { computed, ref, watch } from 'vue'
-import { api, appStubOf, errorText, type RunNodeProfile, type EnvironmentSlug, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type StepResult, type WorkItemStatus } from '../../api'
+import { api, appStubOf, errorText, type RunNodeProfile, type EnvironmentSlug, type JsonValue, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type StepResult, type WorkItemStatus } from '../../api'
 import { session } from '../../session'
 import PipelineInspector from './PipelineInspector.vue'
 import StepItems, { type ShownItem } from './StepItems.vue'
@@ -95,6 +95,20 @@ const sampleError = computed(() => {
   }
 })
 
+// A trigger that says what it sends: its fields (each a path, its kind and an example), and an example to start with.
+const sends = computed(() => info.value?.sends ?? null)
+const sentFields = computed(() => sends.value ? fieldsOf(sends.value) : [])
+function fieldsOf(value: JsonValue, path = ''): { path: string; kind: string; example: string }[] {
+  if (value && typeof value === 'object' && !Array.isArray(value))
+    return Object.entries(value).flatMap(([key, v]) => fieldsOf(v, path ? `${path}.${key}` : key))
+  const kind = value === null ? 'text or empty' : Array.isArray(value) ? 'list' : typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'yes or no'
+    : typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) ? 'date and time' : 'text'
+  return [{ path, kind, example: value === null ? 'empty' : JSON.stringify(value) }]
+}
+function fillExample() {
+  if (sends.value) emit('update:sample', JSON.stringify(sends.value, null, 2))
+}
+
 // The output: how it went, what it would have written, then the items.
 const outputItems = computed<ShownItem[]>(() => execution.value?.result.items.map(i => ({ output: i.output, state: i.state })) ?? [])
 const summary = computed(() => {
@@ -146,9 +160,28 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
         <TEmpty v-if="run" icon="route" title="Each item's own way in"
           description="This node's items in the run are on the right. Open one to see the values it arrived with, and what each node before it changed." />
         <div v-else-if="input?.kind === 'first'" class="p-3 vstack gap-2 overflow-auto">
-          <p class="small text-secondary mb-0">Nothing comes before it: it runs once, with an empty item, as a run starts it. Give it values to start with, if it reads them.</p>
+          <p v-if="sends" class="small text-secondary mb-0">
+            Nothing comes before it: a run starts here with the item it sends. Fill in an example to test the steps after it, and change its values to a real file's.
+          </p>
+          <p v-else class="small text-secondary mb-0">Nothing comes before it: it runs once, with an empty item, as a run starts it. Give it values to start with, if it reads them.</p>
+          <div v-if="sends" class="vstack gap-1">
+            <div class="d-flex align-items-center gap-2">
+              <span class="small fw-medium">What it sends</span>
+              <TButton class="ms-auto" size="sm" variant="outline" color="neutral" icon="wand" label="Example" :disabled="readOnly"
+                title="Fill Starting values with an example of the item, in its shape" @click="fillExample" />
+            </div>
+            <table class="table table-sm small mb-0 sent-fields">
+              <thead><tr><th>Field</th><th>Kind</th><th>Example</th></tr></thead>
+              <tbody>
+                <tr v-for="f in sentFields" :key="f.path">
+                  <td><code>{{ f.path }}</code></td><td class="text-secondary">{{ f.kind }}</td><td class="text-secondary text-break">{{ f.example }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="small text-secondary">The steps after it read these as <code v-pre>{{ file.name }}</code>.</div>
+          </div>
           <TFormField label="Starting values (JSON)" :error="sampleError" hint="An object, or a list of them for several items.">
-            <TTextarea class="font-monospace" :rows="8" :model-value="sample" :disabled="readOnly" placeholder='{ "Account": "A-1" }'
+            <TTextarea class="font-monospace" :rows="8" :model-value="sample" :disabled="readOnly" :placeholder="sends ? 'Example fills this in' : '{ &quot;Account&quot;: &quot;A-1&quot; }'"
               @update:model-value="v => emit('update:sample', v ?? '')" />
           </TFormField>
         </div>
@@ -227,6 +260,9 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
 </template>
 
 <style scoped>
+/* A trigger's fields: what it sends. */
+.sent-fields th { font-weight: 500; color: var(--tblr-secondary); }
+.sent-fields td, .sent-fields th { padding: 0.2rem 0.4rem; }
 .node-modal { display: grid; grid-template-columns: minmax(0, 1fr) minmax(22rem, 1.1fr) minmax(0, 1fr); height: calc(100vh - 11rem); min-height: 24rem;
   margin: calc(-1 * var(--tblr-modal-padding, 1rem)); }
 .node-modal-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--tblr-bg-surface-secondary, var(--tblr-body-bg)); }

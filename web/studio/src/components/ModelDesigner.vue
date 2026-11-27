@@ -269,10 +269,20 @@ function isSelected(row: Row) {
 const visibleModels = computed(() => sourceModels.value
   .filter(({ m }) => m.name.toLowerCase().includes(modelSearch.value.trim().toLowerCase())))
 const modelItems = computed<PanelListItem<number>[]>(() => visibleModels.value.map(({ m, index }) => ({
-  value: index, label: m.name || 'Unnamed model', icon: m.shape ? 'shape' : m.embedded ? 'box-model-2' : 'table', trailing: String(m.properties.length + m.relations.length),
+  value: index, label: m.name || 'Unnamed model', icon: m.shape ? 'shape' : m.fileType ? 'file-description' : m.embedded ? 'box-model-2' : 'table',
+  trailing: String(m.properties.length + m.relations.length),
   description: m.embedded ? 'Embedded' : undefined,
   invalid: hasIssueUnder(`models[${index}]`)
 })))
+/** The list in two groups when there are file types: the models, then the file types (whose records describe files). */
+const modelGroups = computed(() => {
+  const fileTypes = new Set(visibleModels.value.filter(({ m }) => m.fileType).map(({ index }) => index))
+  if (!fileTypes.size) return [{ label: null, items: modelItems.value }]
+  return [
+    { label: 'Models', items: modelItems.value.filter(i => !fileTypes.has(i.value)) },
+    { label: 'File types', items: modelItems.value.filter(i => fileTypes.has(i.value)) }
+  ].filter(g => g.items.length)
+})
 
 // ---- The list: properties and relations in one order ----
 function memberOf(row: Row): PropertyModel | RelationModel {
@@ -891,7 +901,13 @@ const slideoverOpen = computed({
       </p>
       <p v-else-if="!sourceModels.length" class="p-3 small text-secondary mb-0">No models yet. A model is one kind of record, such as Product or Ticket.</p>
       <p v-else-if="!modelItems.length" class="p-3 small text-secondary mb-0">No models match.</p>
-      <TPanelList v-else :model-value="sel.m ?? undefined" :items="modelItems" @update:model-value="m => m !== undefined && select(m)" />
+      <template v-else>
+        <template v-for="group in modelGroups" :key="group.label ?? 'all'">
+          <div v-if="group.label" class="model-group-label">{{ group.label }}</div>
+          <TPanelList :model-value="sel.m ?? undefined" :items="group.items" :aria-label="group.label ?? undefined"
+            @update:model-value="m => m !== undefined && select(m)" />
+        </template>
+      </template>
       <p v-if="selectedSource?.kind === 'Database'" class="px-3 pb-3 small text-secondary mb-0">
         <template v-if="documentSource">
           Its models implement <code>{{ sourceInterface(selectedSource.name) }}</code> and read its collections live,
@@ -1365,6 +1381,11 @@ const slideoverOpen = computed({
 </template>
 
 <style scoped>
+/* The model list's groups: Models, and File types. */
+.model-group-label {
+  padding: 0.75rem 1rem 0.25rem; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--tblr-secondary);
+}
 /* The Datasets section's work area scrolls on its own. */
 .datasets-panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 /* The list, and with the inspector docked, the settings beside it on wide screens. */

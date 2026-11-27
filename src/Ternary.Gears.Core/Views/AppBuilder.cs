@@ -131,6 +131,12 @@ public sealed class AppNavigation
 
     /// <summary>The built-in Files page; none when the app hasn't one.</summary>
     public AppFilesPage? Files { get; set; }
+
+    /// <summary>
+    /// Whether each page's header is a breadcrumb trail, by the page's place in the menu (a hidden
+    /// page by where it sits), ending in its title, in place of the environment and the title.
+    /// </summary>
+    public bool Breadcrumbs { get; set; }
 }
 
 /// <summary>The App Builder's files: where they are, how they're read and written, and what's valid.</summary>

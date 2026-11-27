@@ -251,4 +251,43 @@ public class S3IntegrationTests
         Assert.False(bad.Succeeded);
         Assert.StartsWith("The service refused the key", bad.Message);
     }
+
+    [Fact]
+    public async Task ARefusedKey_SaysWhatToCheck_InWritesAndTheStorageTest()
+    {
+        var credentials = await TestS3.CredentialsAsync();
+        var bucket = TestS3.NewBucket();
+        var wrong = new S3Credentials { ServiceUrl = credentials.ServiceUrl, AccessKeyId = credentials.AccessKeyId, SecretAccessKey = "wrong", ForcePathStyle = true };
+        using var services = IntegrationTestKit.Services(new MemorySecrets().SetCredential("wrong", wrong));
+        using var client = S3Clients.Create(credentials);
+        try
+        {
+            await client.PutBucketAsync(bucket, Token);
+            using var storage = new S3StorageProvider(S3Clients.Create(wrong), bucket);
+
+            // A write's first request is a HEAD, whose refusal has no message of its own.
+            var refused = await Assert.ThrowsAsync<FileStorageException>(() => storage.WriteAsync(null, "a.txt", new MemoryStream("a"u8.ToArray()), null, Token));
+            Assert.StartsWith($"The S3 service refused access to bucket {bucket}", refused.Message);
+            Assert.IsAssignableFrom<Amazon.Runtime.AmazonServiceException>(refused.InnerException);
+
+            var tested = await Registry.TestStorageAsync("S3", new JsonObject { ["bucket"] = bucket }, "wrong", services, Token);
+            Assert.False(tested.Succeeded);
+            Assert.StartsWith("The S3 service refused access", tested.Message);
+        }
+        finally
+        {
+            await TestS3.RemoveBucketAsync(client, bucket);
+        }
+    }
+
+    [Fact]
+    public async Task AMissingBucket_IsSaidSo()
+    {
+        var credentials = await TestS3.CredentialsAsync();
+        using var storage = new S3StorageProvider(S3Clients.Create(credentials), TestS3.NewBucket());
+
+        var missing = await Assert.ThrowsAsync<FileStorageException>(() => storage.ListAsync(null, null, 10, Token));
+
+        Assert.StartsWith("There's no bucket", missing.Message);
+    }
 }

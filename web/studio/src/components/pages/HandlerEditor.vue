@@ -354,7 +354,7 @@ const isConfirm = computed(() => h.value.action === 'confirm')
     <!-- Run automation (decision 42). -->
     <template v-if="h.action === 'runAutomation'">
       <TFormField label="Automation" required class="mb-0"
-        description="A pipeline or workflow with a Page action trigger. The server runs it as the person, if their role is at least the trigger's.">
+        description="A pipeline or workflow with a Page action trigger, as built to Development (one started by a file or a schedule needs a Page action trigger too). The server runs it as the person, if their role is at least the trigger's.">
         <TSelect :model-value="text(params.name) ? `${text(params.kind) || 'workflow'}:${text(params.name)}` : null" :items="automationItems" size="sm"
           placeholder="Choose one" :disabled="disabled" aria-label="Automation" @update:model-value="chooseAutomation" />
       </TFormField>

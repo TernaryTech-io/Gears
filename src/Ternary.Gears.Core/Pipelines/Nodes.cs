@@ -45,6 +45,12 @@ public sealed class NodeTypeAttribute(string name) : Attribute
     /// the server, and not with Execute step.
     /// </summary>
     public bool WorkerOnly { get; set; }
+
+    /// <summary>
+    /// For a trigger: an example of the item it starts a run with, as a JSON object, which the
+    /// node's window shows (its fields) and fills Starting values with, to test the steps after it.
+    /// </summary>
+    public string? Sends { get; set; }
 }
 
 /// <summary>The kinds of node the canvas's (+) offers, as "Add a next step".</summary>
@@ -316,6 +322,9 @@ public sealed record NodeTypeDescriptor(
     /// <summary>The key of the integration it's part of (<see cref="Integrations.GearsIntegrationAttribute"/> on its assembly); null for none.</summary>
     public string? Integration { get; init; }
 
+    /// <summary>For a trigger: an example of the item it sends (<see cref="NodeTypeAttribute.Sends"/>); null when it doesn't say.</summary>
+    public JsonObject? Sends { get; init; }
+
     public bool HasOutput(string output) => Outputs.Contains(output, StringComparer.OrdinalIgnoreCase);
 }
 
@@ -379,7 +388,10 @@ public sealed class NodeTypeRegistry
             attribute.ChangesShape, outputs, type, settingsType, FieldsOf(settingsType), gather, outputsFrom, attribute.Kind)
         {
             WorkerOnly = attribute.WorkerOnly,
-            Integration = type.Assembly.GetCustomAttribute<Integrations.GearsIntegrationAttribute>()?.Key
+            Integration = type.Assembly.GetCustomAttribute<Integrations.GearsIntegrationAttribute>()?.Key,
+            Sends = attribute.Sends is { } sends
+                ? JsonNode.Parse(sends) as JsonObject ?? throw new ArgumentException($"{type.Name}'s Sends must be a JSON object.", nameof(type))
+                : null
         };
         _types[key] = descriptor;
         return descriptor;

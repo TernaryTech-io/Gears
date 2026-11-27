@@ -2,7 +2,7 @@
 // A page built in the Page Builder, in the app: its canvas at its max width, its split panels
 // beside it (below it on a phone; with "Resize handle" on, their edge can be dragged), and its side
 // and modal panels, shown when something shows them. The page's load event runs when it opens.
-import { computed, onBeforeUnmount, onMounted, provide, reactive } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useColorMode } from '@ternarytech-io/gears-ui'
 import { session } from '../../../session'
@@ -25,6 +25,8 @@ const props = defineProps<{
   /** The signed-in user's User Groups in the environment, by name (`{{ user.groups }}`). */
   groups?: string[]
 }>()
+/** `heading`: the page's Title, worked out (it can read the page's values), for the app's header; null for none. */
+const emit = defineEmits<{ heading: [title: string | null] }>()
 const route = useRoute()
 const router = useRouter()
 const colorMode = useColorMode()
@@ -84,6 +86,8 @@ function resize(event: PointerEvent, frame: PageComponent, side: 'left' | 'right
   document.body.style.cursor = 'col-resize'
   event.preventDefault()
 }
+
+watch(() => runtime.prop(null, 'title'), title => emit('heading', typeof title === 'string' && title.trim() ? title.trim() : null), { immediate: true })
 
 onMounted(() => runtime.fire(null, 'load'))
 onBeforeUnmount(() => runtime.dispose())

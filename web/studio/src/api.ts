@@ -433,6 +433,8 @@ export interface PropertyDefinition {
   unit: string | null
   /** For options: each can have an icon. */
   optionIcons?: boolean
+  /** For text: what it's picked from (a storage, a file type, several file types); the value stays text. */
+  picker?: 'storage' | 'fileType' | 'fileTypes' | null
 }
 export interface EventDefinition { name: string; label: string; description: string; source: string | null }
 export interface MethodParameter { name: string; label: string; kind: PropertyKind; required: boolean }
@@ -782,6 +784,8 @@ export interface NodeTypeInfo {
   kind?: NodeKind | null
   /** One of Gears' own (Ternary.Gears.Core): offered without a Worker build. */
   standard?: boolean
+  /** For a trigger: an example of the item it starts a run with (its fields, and Starting values' Example). */
+  sends?: Record<string, JsonValue> | null
   /** The node package it's from. */
   package?: string | null
   /** It runs only in the Worker (the Code node): not in workflows, nor with Execute step. */
@@ -890,7 +894,11 @@ export interface AppTheme {
   footer?: boolean | null; footerColor?: string | null; footerText?: string | null
 }
 export interface AppMenuItem { name: string; children: AppMenuItem[] }
-export interface AppNavigation { menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]>; files?: AppFilesPage | null }
+export interface AppNavigation {
+  menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]>; files?: AppFilesPage | null
+  /** Each page's header is a breadcrumb trail by its place in the menu, ending in its title. */
+  breadcrumbs?: boolean
+}
 /** The app's built-in Files page (File-Storage-Plan S7 step 6): in the menu as the page named `$files`; null title and icon for "Files" and "folders". */
 export interface AppFilesPage { title: string | null; icon: string | null }
 /** The Files page's name in the menu, the hidden pages and the groups' limits. */

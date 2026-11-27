@@ -172,13 +172,29 @@ public sealed class FileEventSettings
     public string? Folder { get; set; }
 }
 
+/// <summary>Examples of the items the file triggers send (<see cref="Automation.AutomationEvents.ItemOf"/>), for their node's window.</summary>
+internal static class FileTriggerItems
+{
+    private const string Head = """{ "file": { "id": "0f8e2c4a6b1d4e3f9a7b5c8d2e1f0a9b", "name": "Contract.pdf", "size": 184320, "storage": "App files", "path": "/Contracts/Contract.pdf", "dataSource": null, "event": """;
+    private const string Tail = """, "by": "Jordan Lee", "uploadedBy": "Jordan Lee", "at": "2026-01-15T09:30:00.0000000Z" } }""";
+
+    /// <summary>File arrived's: uploaded (or found by a scan, or returned).</summary>
+    public const string Arrived = Head + "\"uploaded\"" + Tail;
+
+    /// <summary>File changed's: replaced (or modified outside Gears).</summary>
+    public const string Changed = Head + "\"replaced\"" + Tail;
+
+    /// <summary>File missing's.</summary>
+    public const string Missing = Head + "\"missing\"" + Tail;
+}
+
 /// <summary>
 /// Timers &amp; Triggers: a file arrived in the environment's File Storage: uploaded (in the
 /// Studio, as an External Data Source's file, through the app's API), or found by a scan, or back
 /// after it was Missing. The item it sends on holds <c>file</c>: its id, name, size, storage,
 /// path, data source, what happened (<c>event</c>), and who did it.
 /// </summary>
-[NodeType("File arrived", Key = "FileArrivedTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
+[NodeType("File arrived", Key = "FileArrivedTrigger", Category = "Triggers", Kind = NodeKind.Trigger, Sends = FileTriggerItems.Arrived,
     Description = "Starts a run when a file is uploaded, or a scan finds one, by its name, data source, storage or folder.")]
 public sealed class FileArrivedTriggerNode : Node<FileEventSettings>
 {
@@ -189,7 +205,7 @@ public sealed class FileArrivedTriggerNode : Node<FileEventSettings>
 /// Timers &amp; Triggers: a file's content changed: replaced through Gears, or changed outside it
 /// (a scan found it). Renames, moves, tags and metadata don't start it. The item holds <c>file</c>, as File arrived's does.
 /// </summary>
-[NodeType("File changed", Key = "FileChangedTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
+[NodeType("File changed", Key = "FileChangedTrigger", Category = "Triggers", Kind = NodeKind.Trigger, Sends = FileTriggerItems.Changed,
     Description = "Starts a run when a file's content changes, through Gears or outside it, by its name, storage or folder.")]
 public sealed class FileChangedTriggerNode : Node<FileEventSettings>
 {
@@ -200,7 +216,7 @@ public sealed class FileChangedTriggerNode : Node<FileEventSettings>
 /// Timers &amp; Triggers: a scan found that a file is gone from its storage: it's Missing in the
 /// catalog. The item holds <c>file</c>, as File arrived's does.
 /// </summary>
-[NodeType("File missing", Key = "FileMissingTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
+[NodeType("File missing", Key = "FileMissingTrigger", Category = "Triggers", Kind = NodeKind.Trigger, Sends = FileTriggerItems.Missing,
     Description = "Starts a run when a scan finds a file gone from its storage, by its name, storage or folder.")]
 public sealed class FileMissingTriggerNode : Node<FileEventSettings>
 {

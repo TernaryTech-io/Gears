@@ -72,16 +72,21 @@ public sealed class AutomationEvents(WorkflowService workflows, WorkflowRunner r
     /// <summary>A file arrived, changed or went missing: starts the workflows whose trigger of its kind it matches. Returns at once.</summary>
     public Task FileEventAsync(GearsProject project, EnvironmentSlug environment, FileEventInfo file)
         => RaiseAsync(project, environment, file.TriggerType, $"File {file.Kind.ToString().ToLowerInvariant()} {file.Name}",
-            settings => settings is FileEventSettings s && Matches(s, file),
-            new JsonObject
-            {
-                ["file"] = new JsonObject
-                {
-                    ["id"] = file.Id, ["name"] = file.Name, ["size"] = file.Size, ["storage"] = file.Storage ?? Files.StorageDefinitions.AppFiles,
-                    ["path"] = file.Path, ["dataSource"] = file.DataSource, ["event"] = file.Action, ["by"] = file.By,
-                    ["uploadedBy"] = file.By, ["at"] = file.At.ToString("O")
-                }
-            });
+            settings => settings is FileEventSettings s && Matches(s, file), ItemOf(file));
+
+    /// <summary>
+    /// The item a file trigger starts a run with: <c>file</c>, with its id, name, size, storage,
+    /// path, data source, what happened and who did it. The triggers' <see cref="NodeTypeAttribute.Sends"/> is an example of it.
+    /// </summary>
+    public static JsonObject ItemOf(FileEventInfo file) => new()
+    {
+        ["file"] = new JsonObject
+        {
+            ["id"] = file.Id, ["name"] = file.Name, ["size"] = file.Size, ["storage"] = file.Storage ?? Files.StorageDefinitions.AppFiles,
+            ["path"] = file.Path, ["dataSource"] = file.DataSource, ["event"] = file.Action, ["by"] = file.By,
+            ["uploadedBy"] = file.By, ["at"] = file.At.ToString("O")
+        }
+    };
 
     /// <summary>
     /// Whether a file trigger's settings take the file: its name (or pattern), data source, storage

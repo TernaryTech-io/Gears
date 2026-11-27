@@ -21,10 +21,16 @@ public sealed record NodeTypeInfo(string Key, string Name, string? Category, str
     IReadOnlyList<string> Outputs, IReadOnlyList<NodeSettingField> Settings, string? Assembly, string? OutputsFrom = null,
     string? Kind = null, bool Standard = false, string? Package = null, bool WorkerOnly = false, string? Integration = null)
 {
+    /// <summary>For a trigger: an example of the item it sends (<see cref="NodeTypeAttribute.Sends"/>); null when it doesn't say, or from a Worker built before it.</summary>
+    public System.Text.Json.Nodes.JsonObject? Sends { get; init; }
+
     /// <summary>What the catalog says of a node type found in code.</summary>
     public static NodeTypeInfo From(NodeTypeDescriptor t, bool standard = false)
         => new(t.Key, t.Name, t.Category, t.Description, t.Gather.ToString(), t.ChangesShape, t.Outputs, t.Settings,
-            t.Type.Assembly.GetName().Name, t.OutputsFrom, t.Kind.ToString(), standard, WorkerOnly: t.WorkerOnly, Integration: t.Integration);
+            t.Type.Assembly.GetName().Name, t.OutputsFrom, t.Kind.ToString(), standard, WorkerOnly: t.WorkerOnly, Integration: t.Integration)
+        {
+            Sends = (System.Text.Json.Nodes.JsonObject?)t.Sends?.DeepClone()
+        };
 }
 
 /// <summary>A node package in the palette: its node types' keys, and whether a Worker has been built with it to list them.</summary>

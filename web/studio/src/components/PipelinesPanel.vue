@@ -576,6 +576,14 @@ const runError = computed(() => {
   }
 })
 const runBusy = ref(false)
+/** The item a trigger of it says it sends (a file trigger's), for the Run dialog's Example. */
+const runExample = computed(() => {
+  for (const n of pipeline.value?.nodes ?? []) {
+    const sends = nodeTypes.value.find(t => t.key.toLowerCase() === n.type.toLowerCase())?.sends
+    if (sends) return { node: nodeLabel(n.id), values: sends }
+  }
+  return null
+})
 async function runWorkflow() {
   if (!isWorkflow.value) return runPipeline()
   if (!pipeline.value || runError.value) return
@@ -967,6 +975,10 @@ const problemLabel = computed(() => [
         <TFormField label="Starting values (JSON)" :error="runError" hint="What the trigger sends on: an object of values.">
           <TTextarea v-model="runValues" class="font-monospace" :rows="6" placeholder='{ "Amount": 120 }' />
         </TFormField>
+        <div v-if="runExample" class="d-flex align-items-center gap-2 mt-2">
+          <span class="small text-secondary flex-fill">{{ runExample.node }} sends an item in this shape. Change its values to a real file's.</span>
+          <TButton size="sm" variant="outline" color="neutral" icon="wand" label="Example" @click="runValues = JSON.stringify(runExample.values, null, 2)" />
+        </div>
         <template #footer="{ close }">
           <TButton color="neutral" label="Cancel" @click="close" />
           <TButton icon="player-play" label="Run" :loading="runBusy" :disabled="!!runError" @click="runWorkflow" />

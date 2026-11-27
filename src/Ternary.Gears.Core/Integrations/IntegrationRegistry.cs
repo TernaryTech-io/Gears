@@ -127,6 +127,8 @@ public sealed class IntegrationRegistry
             try
             {
                 var page = await storage.ListAsync(null, null, 100, token);
+                // Looking up a name that isn't there is what a write does first (an S3 HEAD), which a key may be refused when listing isn't.
+                await storage.GetAsync($"/gears-test-{Guid.NewGuid():N}", token);
                 var count = page.Entries.Count;
                 return CredentialTestResult.Success(count == 0 ? "It's reachable, and empty."
                     : $"It's reachable: {(page.Cursor is null ? "" : "at least ")}{count} item{(count == 1 ? "" : "s")} at the top.");
@@ -136,7 +138,7 @@ public sealed class IntegrationRegistry
                 (storage as IDisposable)?.Dispose();
             }
         }
-        catch (GearsException e)
+        catch (Exception e) when (e is GearsException or FileStorageException)
         {
             return CredentialTestResult.Failure(e.Message);
         }

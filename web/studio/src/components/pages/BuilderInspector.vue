@@ -12,6 +12,7 @@ import { computed, ref, watch } from 'vue'
 import type { PageComponent, PropertyDefinition } from '../../api'
 import { PAGE, useBuilder } from './builder'
 import PropertyField from './PropertyField.vue'
+import PickField from './PickField.vue'
 import ColumnsField from './ColumnsField.vue'
 import DataField from './DataField.vue'
 import ChartField from './charts/ChartField.vue'
@@ -348,6 +349,8 @@ const where = computed(() => {
             <FieldsField v-else-if="definition.kind === 'Fields' && component" :definition="definition" :component="component"
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <JsonField v-else-if="definition.kind === 'Json' && component" :definition="definition"
+              :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
+            <PickField v-else-if="definition.picker && component" :definition="definition"
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <PropertyField v-else :definition="definition" :value="builder.prop(component, definition.key)" :component="component" :disabled="disabled"
               :horizontal="horizontal(definition.key)" @change="v => builder.setProp(component?.id ?? null, definition.key, v)" />

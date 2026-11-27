@@ -170,6 +170,25 @@ public sealed record PropertyDefinition(string Key, string Label, string Section
 
     /// <summary>For options: each can have an icon (a segment control's).</summary>
     public bool OptionIcons { get; init; }
+
+    /// <summary>
+    /// For text: what the inspector offers to pick it from (<see cref="PropertyPickers"/>); the
+    /// value is still the text it was (a name, or names separated by commas).
+    /// </summary>
+    public string? Picker { get; init; }
+}
+
+/// <summary>What a text property can be picked from in the inspector.</summary>
+public static class PropertyPickers
+{
+    /// <summary>One of the project's storages, by name; empty for App files.</summary>
+    public const string Storage = "storage";
+
+    /// <summary>One file type, by its model's name.</summary>
+    public const string FileType = "fileType";
+
+    /// <summary>Several file types, their names separated by commas.</summary>
+    public const string FileTypes = "fileTypes";
 }
 
 /// <summary>Something a component reports, which event handlers (phase 2) act on.</summary>
@@ -483,13 +502,13 @@ public static class ComponentCatalog
         },
         new("fileType", "File type", Content, PropertyKind.Text)
         {
-            Default = "", MaxLength = 200, ShowWhen = new("classify", ["fixed"]),
+            Default = "", MaxLength = 200, Picker = PropertyPickers.FileType, ShowWhen = new("classify", ["fixed"]),
             Help = "The file type every upload gets: a file type model's name, such as Contract. Its fields get their defaults."
         },
         new("fileTypes", "File types offered", Content, PropertyKind.Text)
         {
-            Default = "", MaxLength = 1000, ShowWhen = new("classify", ["ask"]),
-            Help = "The file types to choose from, by name, separated by commas. Empty offers every one the person may add."
+            Default = "", MaxLength = 1000, Picker = PropertyPickers.FileTypes, ShowWhen = new("classify", ["ask"]),
+            Help = "The file types to choose from. None offers every one the person may add."
         }
     ];
 
@@ -1519,7 +1538,7 @@ public static class ComponentCatalog
                 new("maxSize", "Largest file", Validation, PropertyKind.Number) { Min = 1, Unit = "MB", Help = "In App files up to 100 MB, their own limit; in a storage, up to its limit. Empty for the limit." },
                 new("storage", "Storage", Content, PropertyKind.Text)
                 {
-                    MaxLength = Files.StorageDefinitions.MaxName,
+                    MaxLength = Files.StorageDefinitions.MaxName, Picker = PropertyPickers.Storage,
                     Help = "Where the files go: a storage on the Storages page. Empty for App files, the Project Database's own. A form's File property sets it from its Form tab."
                 },
                 new("multiple", "Several files", Content, PropertyKind.Boolean) { Default = false, Help = "Takes a list of files, as a Files property keeps them." },
@@ -1551,7 +1570,7 @@ public static class ComponentCatalog
                 },
                 new("storage", "Storage", Content, PropertyKind.Text)
                 {
-                    MaxLength = Files.StorageDefinitions.MaxName, Help = "Where added files go: a storage on the Storages page. Empty for App files."
+                    MaxLength = Files.StorageDefinitions.MaxName, Picker = PropertyPickers.Storage, Help = "Where added files go: a storage on the Storages page. Empty for App files."
                 },
                 new("canAdd", "Add files", Interaction, PropertyKind.Boolean) { Default = true, Help = "People can upload files here, which are linked to the record." },
                 .. Classify(),
