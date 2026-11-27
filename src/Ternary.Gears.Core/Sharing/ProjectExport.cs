@@ -1,0 +1,172 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Ternary.Gears.Automation;
+using Ternary.Gears.Files;
+using Ternary.Gears.Integrations;
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Modeling;
+using Ternary.Gears.Pipelines;
+using Ternary.Gears.Records;
+using Ternary.Gears.Querying;
+using Ternary.Gears.Views;
+using Ternary.Gears.Workspaces;
+
+namespace Ternary.Gears.Sharing;
+
+/// <summary>
+/// Makes a project's export (Project-Export-Plan step 1): its design at Development's head, as a
+/// <see cref="GearsExport"/>. Nothing of an environment's goes: no secrets' values, no locations,
+/// no records or files, no hand-written code; what's needed of them is named in its needs.
+/// </summary>
+public sealed class ProjectExport(ProjectWorkspace workspace, ModelService models, SavedQueryService queries, ProjectIntegrations integrations)
+{
+    /// <summary>The files the model document holds already (read through <see cref="ModelService"/>), which don't go as files.</summary>
+    public static readonly IReadOnlySet<string> InModel = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ProjectWorkspace.SpecPath, Datasets.Path, ExternalDataSources.Path, Shapes.Path, ModelFormSettings.Path
+    };
+
+    /// <summary>The logo's folder, and the page files'.</summary>
+    public const string Assets = AppBuilderRules.AssetsFolder;
+
+    /// <summary>The project, as Development's head has it.</summary>
+    /// <exception cref="GearsException">Nothing has been saved in it yet.</exception>
+    public async Task<GearsExport> ExportAsync(GearsProject project, CancellationToken token = default)
+    {
+        if (!workspace.Exists(project))
+            throw new GearsException(GearsError.Validation, $"{project.Name} has nothing saved yet to export.");
+        var head = await workspace.HeadAsync(project, token);
+        var export = new GearsExport
+        {
+            Kind = ExportKind.Project,
+            Name = project.Name,
+            ExportedAt = DateTime.UtcNow,
+            GearsVersion = LicenseService.GearsVersion,
+            Provider = project.Provider.ToString()
+        };
+
+        foreach (var path in await workspace.PathsAtAsync(project, head, ".gears", token))
+        {
+            if (InModel.Contains(path))
+                continue;
+            if (IsAsset(path))
+            {
+                if (await workspace.ReadBytesAtAsync(project, head, path, token) is { } bytes)
+                    export.Assets[path] = Convert.ToBase64String(bytes);
+            }
+            else if (path.StartsWith(NodePackageFile.Folder + "/", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".nupkg", StringComparison.OrdinalIgnoreCase))
+            {
+                if (await workspace.ReadBytesAtAsync(project, head, path, token) is { } bytes)
+                {
+                    var package = NodePackageFile.Read(bytes, project.RootNamespace);
+                    export.Needs.NodePackages.Add(new NeededPackage(package.Id, package.Version, null));
+                }
+            }
+            else if (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && await workspace.ReadBytesAtAsync(project, head, path, token) is { } json)
+                export.Files[path] = JsonNode.Parse(Encoding.UTF8.GetString(json));
+        }
+
+        var model = (await models.ReadAsync(project, token, shapes: true)).Document;
+        model.Interface = null;
+        model.BaseCommit = null;
+        export.Model = model;
+        export.SavedQueries = [.. queries.ForPages(project).Select(q => new ExportedQuery(q.Id.ToString(), q.Name, q.Definition))];
+
+        var kinds = integrations.StorageKinds(project, EnvironmentSlug.Development);
+        Need(export, kind => kinds.FirstOrDefault(k => string.Equals(k.Kind, kind, StringComparison.OrdinalIgnoreCase)), NodeHost.Standard);
+        return export;
+    }
+
+    /// <summary>Whether a path is one of the binary files that go: the logo, or a page file.</summary>
+    public static bool IsAsset(string path)
+        => path.StartsWith(Assets + "/", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+            && (path.StartsWith(Pages.PageFileService.Folder + "/", StringComparison.OrdinalIgnoreCase)
+                || Path.GetFileNameWithoutExtension(path).Equals("logo", StringComparison.OrdinalIgnoreCase) && path.Count(c => c == '/') == 2);
+
+    /// <summary>
+    /// Works out what <paramref name="export"/> needs from its files and model (its node packages
+    /// are found as they're read): storages' credentials and settings, nodes' credentials and
+    /// secrets, database data sources' connection secrets, email, and the groups pages are limited to.
+    /// </summary>
+    public static void Need(GearsExport export, Func<string, StorageKindInfo?> storageKind, NodeTypeRegistry nodeTypes)
+    {
+        var needs = export.Needs;
+        Dictionary<string, (string? Shape, List<string> UsedBy)> credentials = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, List<string>> secrets = new(StringComparer.OrdinalIgnoreCase);
+        void Credential(string? name, string? shape, string by)
+        {
+            if (string.IsNullOrWhiteSpace(name) || name.Contains("{{"))
+                return;
+            var found = credentials.TryGetValue(name.Trim(), out var c) ? c : credentials[name.Trim()] = (shape, []);
+            if (found.Shape is null && shape is not null)
+                credentials[name.Trim()] = found = (shape, found.UsedBy);
+            if (!found.UsedBy.Contains(by))
+                found.UsedBy.Add(by);
+        }
+        void Secret(string? name, string by)
+        {
+            if (string.IsNullOrWhiteSpace(name) || name.Contains("{{"))
+                return;
+            var list = secrets.TryGetValue(name.Trim(), out var l) ? l : secrets[name.Trim()] = [];
+            if (!list.Contains(by))
+                list.Add(by);
+        }
+
+        if (export.Files.GetValueOrDefault(StorageDefinitions.Path) is { } storageJson)
+            foreach (var storage in StorageDefinitions.Parse(storageJson.ToJsonString()).Storages)
+            {
+                var kind = storageKind(storage.Kind);
+                needs.Storages.Add(new NeededStorage(storage.Name, storage.Kind, [.. (kind?.Settings ?? []).Select(s => s.Name)]));
+                Credential(storage.Credential, kind?.Credentials, $"Storage {storage.Name}");
+            }
+
+        foreach (var (path, node) in export.Files)
+        {
+            var folder = path.StartsWith(".gears/pipelines/", StringComparison.OrdinalIgnoreCase) ? "Pipeline"
+                : path.StartsWith(".gears/workflows/", StringComparison.OrdinalIgnoreCase) ? "Workflow" : null;
+            if (folder is null || node is null)
+                continue;
+            PipelineDefinition? definition;
+            try
+            {
+                definition = node.Deserialize<PipelineDefinition>(GearsExport.Json);
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+            if (definition is null)
+                continue;
+            var by = $"{folder} {definition.Name}";
+            foreach (var step in definition.Nodes)
+            {
+                var type = nodeTypes.Find(step.Type);
+                if (type is null)
+                    continue;
+                if (type.Key == "Email")
+                    needs.Mail = true;
+                foreach (var field in type.Settings)
+                {
+                    var value = step.Settings[field.Name] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
+                    if (field.Picks == "credential")
+                        Credential(value, field.Kinds?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(), by);
+                    else if (field.Picks == "secret")
+                        Secret(value, by);
+                }
+            }
+        }
+
+        foreach (var source in export.Model?.DataSources ?? [])
+            if (source.Database is { } database)
+                Secret(database.Secret, $"Data source {source.Name}");
+
+        if (export.Files.GetValueOrDefault(AppBuilderRules.NavigationPath) is { } navigationJson
+            && navigationJson.Deserialize<AppNavigation>(GearsExport.Json) is { } navigation)
+            needs.Groups = [.. navigation.Access.Values.SelectMany(g => g).Select(g => g.Trim()).Where(g => g.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+
+        needs.Credentials = [.. credentials.OrderBy(c => c.Key, StringComparer.OrdinalIgnoreCase).Select(c => new NeededCredential(c.Key, c.Value.Shape, c.Value.UsedBy))];
+        needs.Secrets = [.. secrets.OrderBy(s => s.Key, StringComparer.OrdinalIgnoreCase).Select(s => new NeededSecret(s.Key, s.Value))];
+    }
+}

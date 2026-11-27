@@ -1,0 +1,130 @@
+# Project export and import: a plan (2026-11-27, decided)
+
+A project's design can be taken out of Gears as one JSON document and brought into another
+project, or another Gears, through a wizard that asks for what can't travel: secrets, the
+database, storages' locations. A whole project exports from Administration; a piece of one (a
+workflow with the models it uses, a page, the theme) exports from where it's built. The same
+document is what a marketplace will offer later: a whole solution, or a part of one.
+
+## What there is today
+
+- **The design is in the repository's `.gears` folder**, all JSON but three kinds of file:
+  - JSON: `model.json`, `model-forms.json`, `model-access.json`, `shapes.json`, `converters.json`,
+    `datasets.json`, `datasources.json`, `storage.json`, `file-categories.json`, `api.json`,
+    `application.json`, `theme.json`, `footer.json`, `navigation.json`, `groups.json` (automation
+    groups), and the folders `pages/`, `modules/`, `views/`, `pipelines/`, `workflows/`;
+  - binary: the logo (`assets/logo.*`), **page files** (`assets/pages/`: the pictures and PDFs
+    Image, PDF and Image grid components use "from the page"), and **node packages**
+    (`nodes/*.nupkg`).
+- **Project-wide, in the Gears database:** saved queries, and the project's one setting there, the
+  app's name in its address (the install's own). Scripts and their time limit are in `.gears`.
+- **Per environment, in the Gears database:** environments and their database connections, User
+  Groups and members, File Category grants, mail servers, Worker settings, schedules' state, and
+  the Vault (credentials, storages' locations).
+- **The code** in `src/` is mostly generated from the model (a save regenerates it); hand-written
+  partial classes and node projects are not.
+- **Content:** the database's records, File Storage's files, External Data Sources' uploaded files.
+- **Administration** is the Users and License pages, outside the project menus; a new project is
+  made on the New project page.
+
+## Decisions (the user, 2026-11-27)
+
+1. **One JSON document.** The only binary files in it are the logo and the page files, as base64.
+   External Data Sources' files don't go: their definitions (shapes) do.
+2. **A whole project's export has** the `.gears` files, the saved queries and the project's
+   settings, and **what it needs, by name, never a secret's value**: each credential (its name and
+   shape), each storage's kind and settings' names, mail servers, User Groups by name, and the
+   database's provider.
+3. **No hand-written code.** Node packages go by **id and version**, so the import can fetch them
+   from a feed (a marketplace's, later) instead of carrying them.
+4. **A piece's export offers what it depends on, ticked:** a workflow lists the models, file types,
+   converters, modules, storages and credentials it uses; each can be unticked.
+5. **On import, a wizard asks per clash** (something of the same name already there): Skip
+   (the default), Replace, or Keep both (renamed). Nothing is written until it's confirmed, and
+   it's written as one commit, so it can be undone like any save.
+6. **The whole-project export and import live in Administration,** outside the project menus:
+   pick a project to export, or make a new project by importing one. Pieces export and import from
+   the Model Builder, the App Builder and Automations.
+7. **NuGet feeds are configurable,** nuget.org by default, and more can be added. A pipeline's or
+   workflow's JSON records the feed its node packages come from, so an import knows where to
+   fetch them. This puts a node "marketplace" in the pipeline and workflow editor: later, the node
+   menu can list a feed's node packages with an Install option.
+8. **The database is resolved in the wizard:** pick an existing database connection (any
+   provider) or make a new one. When the provider isn't the one the export was designed on, the
+   wizard warns about what's specific to it (a view's SQL, a database's own types). The builder
+   may have to adjust a premade solution anyway.
+9. **A new project gets Development only.** The builder adjusts it, and promotes as they choose.
+10. **No sample records.** Data comes with a later plan: AI in the Studio (a provider and key,
+    prompts throughout, and a system prompt or skill that shows the model how to build in Gears).
+
+## The document
+
+```json
+{
+  "format": "gears-export/1",
+  "kind": "project",                  // or "piece"
+  "name": "Project Tracker",
+  "exportedAt": "2026-11-27T10:00:00Z",
+  "gearsVersion": "1.0.0",
+  "provider": "PgSql",                 // the database it was designed on
+  "contents": [ { "kind": "model", "name": "Project" }, { "kind": "workflow", "name": "intake-1" } ],
+  "model": { "models": [ ... ], "datasets": [ ... ], "dataSources": [ ... ] },
+  "files": { ".gears/pages/Projects.json": { ... }, ".gears/workflows/intake-1.json": { ... } },
+  "assets": { ".gears/assets/logo.png": "base64…" },
+  "savedQueries": [ { "id": "…", "name": "Open tickets", "definition": "…" } ],
+  "needs": {
+    "credentials": [ { "name": "Minio.Key", "shape": "s3" } ],
+    "storages": [ { "name": "Minio", "kind": "S3", "settings": ["bucket", "prefix", "createBucket"] } ],
+    "mailServers": true,
+    "groups": [ "Finance" ],
+    "nodePackages": [ { "id": "Acme.Gears.Nodes", "version": "1.2.0" } ]
+  }
+}
+```
+
+`files` holds each `.gears` file as JSON, not as text, so a document diffs and reads well. A piece
+is the same document with the files it chose; the importer treats both alike.
+
+## Steps (proposed)
+
+1. **The document, in Core.** *Built (awaiting review).* `Sharing/GearsExport.cs`,
+   `ProjectExport` and `ProjectImport`:
+   - **The model goes as the Model Builder's document** (`ModelService.ReadAsync` with shapes), not
+     as `model.json`: that's generated code, tied to its provider (it names `Ternary.Data.PgSql`).
+     So `model.json`, `datasets.json`, `datasources.json`, `shapes.json` and `model-forms.json`,
+     which the document holds, aren't files in it; an import saves the document through the model's
+     save, which builds it for the target's provider.
+   - **No project settings:** the only one in the Gears database is the app's address name, which
+     is the install's. The `settings` part is gone.
+   - **Saved queries go with their ids,** since pages' data items name a query by id; an import
+     gives them new ids and changes the pages' references (step 3).
+   - `ProjectImport.Read` checks the format (written in it), each file's path (a `.gears` JSON
+     file, none of the model's, no `..`), each asset (the logo or a page file, base64, within the
+     page files' 10 MB). `ItemsOf` names each item (models, file types, shapes, datasets, data
+     sources, pages, modules, views, pipelines, workflows, storages, converters, file categories,
+     the singletons, the logo, page files, queries); `Plan` marks each New, Same or Clash (names
+     case aside) and warns, on another provider, about views and schemas.
+   - Tests: `ProjectExportTests` (Core, 22) and `ProjectExportServerTests` (a real project
+     exported, read back, planned into itself as all Same and into a new PgSql project as all New).
+2. **Dependencies.** For each kind of piece, what it uses: a workflow's models, file types,
+   converters, storages, credentials, mail; a page's modules, models, saved queries, page files;
+   a model's relations, file category, converters. `ProjectExport.Piece(kind, name)` offers them.
+3. **The routes.** Export a project or a piece (GET, a download); plan an import (POST, the
+   plan); apply it (POST, with the answers: each clash's choice, and for a new project its name
+   and its database: an existing connection or a new one). Builders and up for pieces;
+   Administrators for whole projects.
+4. **Administration › Export and import.** Export: pick a project, download. Import: the wizard:
+   the document, a name, the database (an existing connection or a new one, with a warning when
+   its provider isn't the export's), what it needs in Development (each credential's fields, each
+   storage's location, mail, groups to make), the clashes, then a summary, and it builds.
+5. **Pieces in the Studio.** Export and Import in the Model Builder (models, file types), the
+   App Builder (pages, modules, the theme, navigation, the footer) and Automations (pipelines,
+   workflows), each with its dependencies ticked, and the same wizard's clash and needs steps.
+6. **NuGet feeds and node packages by id.** Administration › Package feeds: nuget.org, and any
+   added (a private one's key kept encrypted with the install's secrets, since feeds are the
+   install's, not an environment's). A pipeline's or workflow's JSON records
+   each node package's feed. The import lists the packages a document needs and fetches them
+   from those feeds, checked as an upload is. (Browsing a feed's nodes in the node menu, with
+   Install, comes after this plan.)
+7. **Exit test.** Export the project-tracker sample, import it as a new project on SQLite,
+   provide its credential and storage, build, open a page, run its workflow.

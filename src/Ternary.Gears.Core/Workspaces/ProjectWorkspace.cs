@@ -808,6 +808,11 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Any(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>The files' paths under <paramref name="folder"/> at <paramref name="commit"/>, from the repository's root, without reading them.</summary>
+    public async Task<IReadOnlyList<string>> PathsAtAsync(GearsProject project, string commit, string folder, CancellationToken token = default)
+        => (await GitAsync(project, ["ls-tree", "-r", "--name-only", commit, "--", folder], null, token)).Output
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     public async Task<IReadOnlyList<(string Path, string Text)>> ReadFilesAtAsync(GearsProject project, string commit, string folder, CancellationToken token = default)
     {
         var paths = (await GitAsync(project, ["ls-tree", "-r", "--name-only", commit, "--", folder], null, token)).Output

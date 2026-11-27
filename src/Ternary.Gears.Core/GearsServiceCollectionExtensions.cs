@@ -115,6 +115,8 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<QueryService>();
         services.TryAddSingleton<DatabaseReads>();
         services.TryAddSingleton<SavedQueryService>();
+        services.TryAddSingleton<Sharing.ProjectExport>();
+        services.TryAddSingleton<Sharing.ProjectImport>();
         return services;
     }
 }
