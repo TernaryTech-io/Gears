@@ -147,6 +147,7 @@ function addSort() {
           <div class="small text-secondary">Read it as <code v-pre>{{</code> <code>{{ item.pageRecord ? 'page' : item.name }}.record.Field</code> <code v-pre>}}</code>; <code>{{ item.name }}.found</code> says whether there's one.</div>
         </template>
         <FilterEditor v-for="(f, i) in filters" :key="i" :filter="f" :fields="fields" :disabled="disabled" :label="filters.length > 1 ? `Filter ${i + 1}` : 'Filter'"
+          expressions :from="owner"
           @change="next => setFilters(filters.map((x, j) => (j === i ? next : x)), `${item.id}.filter${i}`)"
           @remove="setFilters(filters.filter((_, j) => j !== i))" />
         <div v-if="filters.length > 1" class="small text-secondary">Rows meet every filter.</div>

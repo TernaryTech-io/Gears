@@ -73,4 +73,53 @@ public class PageRecordsTests
         Assert.DoesNotContain("keyField", json);
         Assert.Contains("\"one\":true", json);
     }
+
+    // ---- Step 3: expression filters ----
+
+    private static DataItem Tasks(params DataFilter[] filters) => new() { Id = "d-tasks", Name = "tasks", Model = "Task", Filters = [.. filters] };
+
+    private static Dictionary<string, JsonElement> Values(params (string Key, object? Value)[] values)
+        => values.ToDictionary(v => v.Key, v => JsonSerializer.SerializeToElement(v.Value));
+
+    [Fact]
+    public void An_expression_filter_takes_the_value_the_page_sends_for_its_place()
+    {
+        var item = Tasks(new DataFilter { Field = "Status", Value = "Open" }, new DataFilter { Field = "ProjectId", Expression = "{{ page.record.Id }}" });
+
+        var conditions = PageDataService.ConditionsOf(item, Values(("$expr1", "p-7"))).Cast<FilterCondition>().ToList();
+        Assert.Equal([("Status", "Open"), ("ProjectId", "p-7")], conditions.Select(c => (c.Field, c.Value)));
+        // A number, and a list for In.
+        Assert.Equal("7", PageDataService.ConditionsOf(item, Values(("$expr1", 7))).Cast<FilterCondition>().Last().Value);
+        var many = Tasks(new DataFilter { Field = "Status", Operator = FilterOperator.In, Expression = "{{ chosen }}" });
+        Assert.Equal(["a", "b"], PageDataService.ConditionsOf(many, Values(("$expr0", new[] { "a", "b" }))).Cast<FilterCondition>().Single().Values);
+    }
+
+    [Fact]
+    public void An_empty_value_skips_the_filter_shows_no_rows_or_rows_where_its_empty()
+    {
+        DataFilter Filter(FilterWhenEmpty? when) => new() { Field = "ProjectId", Expression = "{{ page.record.Id }}", WhenEmpty = when };
+
+        Assert.Empty(PageDataService.ConditionsOf(Tasks(Filter(null)), null));
+        Assert.Empty(PageDataService.ConditionsOf(Tasks(Filter(FilterWhenEmpty.Skip)), Values(("$expr0", ""))));
+        var none = Assert.IsType<FilterGroup>(Assert.Single(PageDataService.ConditionsOf(Tasks(Filter(FilterWhenEmpty.None)), Values(("$expr0", null)))));
+        Assert.Equal([FilterOperator.IsEmpty, FilterOperator.IsNotEmpty], none.Children.Cast<FilterCondition>().Select(c => c.Operator));
+        var empty = Assert.IsType<FilterCondition>(Assert.Single(PageDataService.ConditionsOf(Tasks(Filter(FilterWhenEmpty.Empty)), null)));
+        Assert.Equal(("ProjectId", FilterOperator.IsEmpty), (empty.Field, empty.Operator));
+        // A component's value has When empty too.
+        var component = Tasks(new DataFilter { Field = "Owner", Component = "picker", WhenEmpty = FilterWhenEmpty.None });
+        Assert.IsType<FilterGroup>(Assert.Single(PageDataService.ConditionsOf(component, Values(("picker", "  ")))));
+    }
+
+    [Fact]
+    public void An_expression_filter_is_checked_as_expressions_are()
+    {
+        var page = Page(One(pageRecord: true), Tasks(new DataFilter { Field = "ProjectId", Expression = "{{ page.record.Id }}" }));
+        Assert.Empty(Issues(page));
+
+        Assert.Contains(Issues(Page(Tasks(new DataFilter { Field = "ProjectId", Expression = "{{ nothing.here }}" }))),
+            i => i.Contains("data.tasks.filters[0]") && i.Contains("there's no component, data item or variable named nothing"));
+        Assert.Contains(Issues(Page(Tasks(new DataFilter { Field = "ProjectId", Expression = "plain text" }))), i => i.Contains("expression needs {{ }}"));
+        Assert.Contains(Issues(Page(Tasks(new DataFilter { Field = "ProjectId", Expression = "{{ page.params.id }}", Component = "x" }))), i => i.Contains("not both"));
+        Assert.Contains(Issues(Page(Tasks(new DataFilter { Field = "ProjectId", Value = "1", WhenEmpty = FilterWhenEmpty.None }))), i => i.Contains("takes a fixed value"));
+    }
 }

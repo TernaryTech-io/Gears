@@ -83,7 +83,7 @@ asking and by dates relative to today. And the expression fields should offer wh
    - Tests: 33 shared cases (ExpressionCases.json: both sides, 116 in all), the Studio's own
      (`npm run test:expressions`: today, now, a moment's local day), `ExpressionDatesTests` (the
      server's clock and zones, the checker).
-2. **One-record data items, and the page's record.** *Built (awaiting review).*
+2. **One-record data items, and the page's record.** *Committed (30b7471).*
    - **The item** (`DataItem.One`, `RecordId`, `RecordField`, `PageRecord`): a model's item loads
      one record, the one whose field (Id unless Found by names another, a code or slug) is its
      Record id's value (an expression, `{{ page.params.id }}`). Its state adds `record` (by field;
@@ -107,8 +107,22 @@ asking and by dates relative to today. And the expression fields should offer wh
      CSV source's record by Email through the route, none without an id, a saved page's item read
      by name, its Record id checked), `e2e/page-records.spec.ts` (the app: the title from
      `page.record`, another address, Not found).
-3. **Expression filters** (DataFilter's expression and When empty, the runtime working them out
-   and reloading, the filter editor's expression field).
+3. **Expression filters.** *Built (awaiting review).*
+   - **A data item's filter** takes a fixed value, a component's, or an expression's
+     (`DataFilter.Expression`: `{{ page.record.Id }}`, `{{ page.params.status }}`). The page works
+     it out where the item is (its container's, or the page's) and sends it as `$expr{n}`, n the
+     filter's place; a list's value goes as a list (for In). It changes as what it reads does:
+     the tasks of the project the page loaded follow it.
+   - **When empty** (`WhenEmpty`), for a component's value and an expression's: Skip this filter
+     (the default, as before), Show no rows, or Rows where it's empty.
+   - **Rules:** an expression has `{{ }}` and is checked as expressions are where the item is; a
+     filter takes a component's value or an expression's, not both; When empty only for those.
+     The server also checks a one-record item's Found by field is in its model and compares as
+     equal.
+   - A component's own filter (a table's, a search) stays fixed or a component's.
+   - Tests: `PageRecordsTests` (the conditions, When empty, the rules), the server test (a CSV
+     source filtered by an expression's value, none given: all, or none with Show no rows),
+     `e2e/page-records.spec.ts` (an orders table following the page's record).
 4. **Query placeholders** (the query model's filter values with expressions, worked out in
    QueryRunner for the reader; the Query Builder's value field and preview).
 5. **Suggestions** in the expression field for forms, modules, records, user and dates.

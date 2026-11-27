@@ -468,6 +468,13 @@ public static partial class PageRules
             CheckEvents(ComponentCatalog.DataItemType, null, item.Events, $"{(owner is null ? "" : owner.Name + ".")}data.{item.Name}",
                 ScopeOf(owner is null ? page.Data : scopes.First(s => s.Component == owner).Visible), Add);
 
+        // A filter's expression (Page-Records-Plan step 3): it reads, and what it names is there.
+        foreach (var (item, owner) in Items(page))
+            for (var f = 0; f < item.Filters.Count; f++)
+                if (item.Filters[f].Expression is { Length: > 0 } expression && PageExpressions.Has(expression)
+                    && PageExpressions.Check(expression, ScopeOf(owner is null ? page.Data : scopes.First(s => s.Component == owner).Visible), true) is { } filterProblem)
+                    Add($"{(owner is null ? "" : owner.Name + ".")}data.{item.Name}.filters[{f}]", $"Its filter's expression: {filterProblem}");
+
         // A one-record item's Record id: it reads, and what it names is there.
         foreach (var (item, owner) in Items(page))
             if (item.One && PageExpressions.Has(item.RecordId) && PageExpressions.Check(item.RecordId!, ScopeOf(owner is null ? page.Data : scopes.First(s => s.Component == owner).Visible), true) is { } recordProblem)
@@ -684,6 +691,17 @@ public static partial class PageRules
             return "values must be a list of at most 100 texts.";
         if (filter.Component is { Length: > 0 } name && !IsValidComponentName(name))
             return "component must be a component's name.";
+        if (filter.Expression is { Length: > 0 } expression)
+        {
+            if (filter.Component is { Length: > 0 })
+                return "takes a component's value or an expression's, not both.";
+            if (expression.Length > PageExpressions.MaxLength)
+                return $"expression can be at most {PageExpressions.MaxLength} characters.";
+            if (!PageExpressions.Has(expression))
+                return "expression needs {{ }}: {{ page.record.Id }}, say.";
+        }
+        if (filter.WhenEmpty is not null && string.IsNullOrEmpty(filter.Component) && string.IsNullOrEmpty(filter.Expression))
+            return "says what happens when its value is empty, but takes a fixed value.";
         return null;
     }
 

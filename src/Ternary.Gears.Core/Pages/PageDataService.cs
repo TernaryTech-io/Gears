@@ -53,7 +53,19 @@ public sealed class DataFilter
 
     /// <summary>The component whose value is the filter's, instead of a fixed one.</summary>
     public string? Component { get; set; }
+
+    /// <summary>
+    /// An expression whose value is the filter's (Page-Records-Plan step 3), worked out by the page
+    /// where its item is (<c>{{ page.record.Id }}</c>) and sent as <c>$expr{n}</c>, n its place in the item's filters.
+    /// </summary>
+    public string? Expression { get; set; }
+
+    /// <summary>When a component's or an expression's value is empty: skip the condition (the default), match no row, or match rows whose field is empty.</summary>
+    public FilterWhenEmpty? WhenEmpty { get; set; }
 }
+
+/// <summary>What a filter does when the value it takes is empty.</summary>
+public enum FilterWhenEmpty { Skip, None, Empty }
 
 /// <summary>
 /// A chart's fields (its <c>chart</c> property, <see cref="PropertyKind.Chart"/>): which field is
@@ -497,12 +509,16 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
 
     /// <summary>
     /// A data item's filters as conditions: fixed ones as they are, and those taking another
-    /// component's value with its value from <paramref name="values"/>, left out while it's empty.
+    /// component's value (or an expression's, as <c>$expr{n}</c>) with its value from
+    /// <paramref name="values"/>; while it's empty, as the filter's When empty says: left out (the
+    /// default), no row, or rows whose field is empty.
     /// </summary>
-    public static IEnumerable<FilterCondition> ConditionsOf(DataItem item, IReadOnlyDictionary<string, JsonElement>? values)
+    public static IEnumerable<FilterNode> ConditionsOf(DataItem item, IReadOnlyDictionary<string, JsonElement>? values)
     {
+        var index = -1;
         foreach (var filter in item.Filters)
         {
+            index++;
             var condition = new FilterCondition { Field = filter.Field, Operator = filter.Operator };
             if (filter.Operator is FilterOperator.IsEmpty or FilterOperator.IsNotEmpty)
             {
@@ -511,15 +527,25 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             }
             var many = filter.Operator is FilterOperator.Between or FilterOperator.In or FilterOperator.NotIn;
             List<string> given;
-            if (!string.IsNullOrEmpty(filter.Component))
+            if (!string.IsNullOrEmpty(filter.Component) || !string.IsNullOrEmpty(filter.Expression))
             {
-                if (values is null || !values.TryGetValue(filter.Component, out var value))
+                var key = !string.IsNullOrEmpty(filter.Expression) ? ExpressionValue(index) : filter.Component!;
+                given = values is not null && values.TryGetValue(key, out var value)
+                    ? value.ValueKind == JsonValueKind.Array ? [.. value.EnumerateArray().Select(TextOf).OfType<string>()] : TextOf(value) is { } one ? [one] : []
+                    : [];
+                if (given.Count == 0 || filter.Operator == FilterOperator.Between && given.Count != 2)
+                {
+                    switch (filter.WhenEmpty ?? FilterWhenEmpty.Skip)
+                    {
+                        case FilterWhenEmpty.None:
+                            yield return Nothing(filter.Field);
+                            break;
+                        case FilterWhenEmpty.Empty:
+                            yield return new FilterCondition { Field = filter.Field, Operator = FilterOperator.IsEmpty };
+                            break;
+                    }
                     continue;
-                given = value.ValueKind == JsonValueKind.Array
-                    ? [.. value.EnumerateArray().Select(TextOf).OfType<string>()]
-                    : TextOf(value) is { } one ? [one] : [];
-                if (given.Count == 0)
-                    continue;
+                }
             }
             else
                 given = many ? [.. (filter.Values ?? []).Where(v => v.Length > 0)] : [filter.Value ?? ""];
@@ -536,6 +562,16 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     /// <summary>The value the page sends a one-record item's Record id as.</summary>
     public const string RecordValue = "$record";
 
+    /// <summary>The value the page sends a filter's expression's value as: <c>$expr{n}</c>, n its place in the item's filters.</summary>
+    public static string ExpressionValue(int index) => $"$expr{index}";
+
+    /// <summary>A condition no row meets: the field empty and not.</summary>
+    private static FilterGroup Nothing(string field) => new()
+    {
+        Logic = FilterLogic.And,
+        Children = [new FilterCondition { Field = field, Operator = FilterOperator.IsEmpty }, new FilterCondition { Field = field, Operator = FilterOperator.IsNotEmpty }]
+    };
+
     /// <summary>
     /// A one-record item's condition: its record field equals the Record id the page sent; with
     /// none, a condition no record meets (the field empty and not), so it loads none.
@@ -543,11 +579,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     public static FilterNode RecordCondition(DataItem item, IReadOnlyDictionary<string, JsonElement>? values)
         => values is not null && values.TryGetValue(RecordValue, out var id) && TextOf(id) is { } text
             ? new FilterCondition { Field = item.KeyField, Operator = FilterOperator.Equals, Value = text }
-            : new FilterGroup
-            {
-                Logic = FilterLogic.And,
-                Children = [new FilterCondition { Field = item.KeyField, Operator = FilterOperator.IsEmpty }, new FilterCondition { Field = item.KeyField, Operator = FilterOperator.IsNotEmpty }]
-            };
+            : Nothing(item.KeyField);
 
     /// <summary>A component's value as the query takes it (invariant text); <see langword="null"/> when it's empty.</summary>
     private static string? TextOf(JsonElement value) => value.ValueKind switch
@@ -641,6 +673,13 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             }
             if (item.Sort is { } itemSort && bound.Fields.All(f => f.Name != itemSort.Field))
                 Issue($"Its sort's field {itemSort.Field} isn't in {bound.Name}.");
+            if (item.One)
+            {
+                if (bound.Fields.FirstOrDefault(f => f.Name == item.KeyField) is not { } key)
+                    Issue($"It finds its record by {item.KeyField}, which isn't in {bound.Name}.");
+                else if (!key.Operators.Contains(FilterOperator.Equals))
+                    Issue($"It finds its record by {key.Name}, which can't be compared as equal.");
+            }
             items[item] = (item, bound.Fields, null, bound.Name);
         }
 

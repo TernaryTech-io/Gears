@@ -17,6 +17,9 @@ import { transforms, type Transformer } from './transforms'
 export const pageSizes = [10, 25, 50, 100, 250, 0]
 /** The most rows one request returns (QueryRunner.MaxRows). */
 export const maxRequestRows = 1000
+/** A filter's expression's value is sent as $expr{n}, n its place in the item's filters (PageDataService.ExpressionValue). */
+export const EXPR_VALUE = '$expr'
+export const expressionValue = (index: number) => `${EXPR_VALUE}${index}`
 /** The value a one-record item's Record id is sent as (PageDataService.RecordValue). */
 export const RECORD_VALUE = '$record'
 
@@ -135,6 +138,9 @@ export function bindingOf(value: JsonValue | undefined, scope: DataScope = noSco
       const v = valueOf(f.component)
       if (v !== undefined) values[f.component] = v
     }
+  // Filters' expressions, worked out by the page where the item is (the runtime answers $expr:{id}:{n}), sent as $expr{n}.
+  if (item && valueOf)
+    (item.filters ?? []).forEach((f, i) => { if (f.expression) values[expressionValue(i)] = valueOf(`${EXPR_VALUE}:${item.id}:${i}`) ?? null })
   // One record: its Record id, worked out by the page (the runtime answers $record:{id}).
   if (item?.one && valueOf) values[RECORD_VALUE] = valueOf(`${RECORD_VALUE}:${item.id}`) ?? null
   return {

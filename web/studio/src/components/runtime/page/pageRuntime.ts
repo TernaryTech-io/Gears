@@ -11,7 +11,7 @@ import {
   api, ApiError, appData, errorText, type ComponentCatalog, type ComponentEventHandler, type ComponentType, type DataItem, type EnvironmentSlug, type JsonValue,
   type AddableFileType, type FileAnswer, type FileValue, type ModuleDocument, type PageComponent, type PageDataResult, type PageDocument, type PropertyDefinition, type RuntimeModel
 } from '../../../api'
-import { RECORD_VALUE, labelOf, rowObjects, visibleItems } from '../../pages/pageData'
+import { EXPR_VALUE, RECORD_VALUE, expressionValue, labelOf, rowObjects, visibleItems } from '../../pages/pageData'
 import { sourceOf, urlOf } from '../../pages/media/media'
 import { listKeyOf, stepsOf } from '../../pages/slots'
 import { rulesOf, validate } from '../../pages/validation'
@@ -670,6 +670,13 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       const at = items.find(i => i.item.id === name.slice(RECORD_VALUE.length + 1))
       return at ? recordIdOf(at) : undefined
     }
+    // A filter's expression, worked out where its item is ($expr:{id}:{n}).
+    if (name.startsWith(`${EXPR_VALUE}:`)) {
+      const [, id, n] = name.split(':')
+      const at = items.find(i => i.item.id === id)
+      const filter = at?.item.filters?.[Number(n)]
+      return at && filter?.expression ? filterValueOf(at, filter.expression) : undefined
+    }
     if (!component) return (page.variables ?? []).some(v => v.name === name) ? variables[name] as JsonValue : undefined
     return inputs.has(component.type) ? value(component) : prop(component, 'value')
   }
@@ -728,11 +735,25 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       }
     }
   }
-  /** The values an item's filters take from components, by name. */
+  /** The values an item's filters take from components, by name, and from expressions, as $expr{n}. */
   function valuesOf(item: DataItem): Record<string, JsonValue> {
     const found: Record<string, JsonValue> = {}
     for (const f of item.filters ?? []) if (f.component) { const v = valueOfName(f.component); if (v !== undefined) found[f.component] = v }
+    const at = items.find(i => i.item.id === item.id)
+    if (at) (item.filters ?? []).forEach((f, i) => { if (f.expression) found[expressionValue(i)] = filterValueOf(at, f.expression) })
     return found
+  }
+  /** A filter's expression's value, worked out where its item is: text, a number, yes or no, or a list of them; null when it's empty or fails. */
+  function filterValueOf(at: { item: DataItem; owner: PageComponent | null }, expression: string): JsonValue {
+    try {
+      const v = evaluateText(expression, name => readName(name, at.owner))
+      if (v === undefined || v === null || v === '') return null
+      if (Array.isArray(v)) return v.filter(x => x !== null && x !== undefined && x !== '').map(x => (typeof x === 'object' ? JSON.stringify(x) : x)) as JsonValue
+      return typeof v === 'object' ? JSON.stringify(v) : v as JsonValue
+    } catch (e) {
+      report(`${at.item.name}'s filter on ${expression}: ${errorText(e, 'its expression failed')}`)
+      return null
+    }
   }
   /** Works out how many rows an item's filters give (its total), as one of its reads. A total it can't have (a query that groups) is left out. */
   async function count(at: { item: DataItem; owner: PageComponent | null }) {

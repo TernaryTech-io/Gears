@@ -1067,7 +1067,14 @@ export interface Runtime {
 
 // Data components (see PageDataService.cs): what a table is bound to, and its rows.
 /** A table's one filter: a fixed value (or values), or another component's value (skipped while it's empty). */
-export interface DataFilter { field: string; operator: FilterOperator; value?: string | null; values?: string[] | null; component?: string | null }
+export interface DataFilter {
+  field: string; operator: FilterOperator; value?: string | null; values?: string[] | null; component?: string | null
+  /** A data item's filter: an expression whose value is the filter's ({{ page.record.Id }}), worked out by the page (Page-Records-Plan step 3). */
+  expression?: string | null
+  /** When a component's or an expression's value is empty: skip the condition (the default), match no row, or match rows whose field is empty. */
+  whenEmpty?: FilterWhenEmpty | null
+}
+export type FilterWhenEmpty = 'Skip' | 'None' | 'Empty'
 export interface DataSort { field: string; descending: boolean }
 /**
  * A data item: named data on a page, which its components choose. `source` null for the Project

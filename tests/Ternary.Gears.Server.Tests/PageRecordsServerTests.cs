@@ -83,5 +83,18 @@ public class PageRecordsServerTests
         Assert.True(item.GetProperty("one").GetBoolean());
         Assert.True(item.GetProperty("pageRecord").GetBoolean());
         Assert.False(item.TryGetProperty("keyField", out _));
+
+        // Step 3: a filter whose value is an expression's, sent as $expr{n}; empty, it's skipped, or shows no rows.
+        object Filtered(string? whenEmpty = null) => new
+        {
+            id = "d-list", name = "list", source = "Customer List", model = "Customer",
+            filters = new object[] { new { field = "Email", @operator = "Equals", expression = "{{ page.params.email }}", whenEmpty } }
+        };
+        var one = await Ok<JsonElement>(await owner.PostAsJsonAsync(data, new { definition = Filtered(), values = new Dictionary<string, object> { ["$expr0"] = "ada@example.com" }, skip = 0, take = 25 }, Json));
+        Assert.Equal(["Ada Lovelace"], Names(one));
+        var all = await Ok<JsonElement>(await owner.PostAsJsonAsync(data, new { definition = Filtered(), skip = 0, take = 25 }, Json));
+        Assert.Equal(3, Names(all).Count);
+        var nothing = await Ok<JsonElement>(await owner.PostAsJsonAsync(data, new { definition = Filtered("None"), values = new Dictionary<string, object?> { ["$expr0"] = null }, skip = 0, take = 25 }, Json));
+        Assert.Empty(Names(nothing));
     }
 }

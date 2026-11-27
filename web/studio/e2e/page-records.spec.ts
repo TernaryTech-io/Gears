@@ -17,8 +17,12 @@ const page = {
   data: [{
     id: 'd-customer', name: 'customer', source: 'Customer List', model: 'Customer', query: null, one: true, recordId: '{{ page.params.email }}', recordField: 'Email',
     pageRecord: true, filters: [], events: [{ id: 'h', event: 'notFound', action: 'showNotification', params: { title: 'There\'s no such customer.' } }]
+  }, {
+    // Step 3: the customer's orders, by an expression filter on the page's record; none while there's no customer.
+    id: 'd-orders', name: 'orders', source: null, model: 'Order', query: null,
+    filters: [{ field: 'CustomerEmail', operator: 'Equals', expression: '{{ page.record.Email }}', whenEmpty: 'None' }]
   }],
-  components: []
+  components: [{ id: 't', type: 'table', name: 'orderTable', layout: { x: 0, y: 0, w: 12, h: 30 }, props: { data: { item: 'orders', pageSize: 25 } } }]
 }
 
 test('A page loads the record its address names, and says so when there is none', async ({ page: browser }) => {
@@ -42,6 +46,8 @@ test('A page loads the record its address names, and says so when there is none'
     if (path === '/api/projects/p1/environments/development/page-data') {
       const body = request.postDataJSON()
       asked.push(body)
+      if (body.item === 'orders')
+        return json(route, { columns: [{ name: 'Number', type: 'Text' }], rows: body.values?.$expr0 ? [[`${body.values.$expr0}-1`]] : [], total: body.values?.$expr0 ? 1 : 0 })
       const name = customers[String(body.values?.$record ?? '')]
       return json(route, { columns: [{ name: 'CustomerName', type: 'Text' }, { name: 'Email', type: 'Text' }], rows: name ? [[name, body.values.$record]] : [], total: name ? 1 : 0 })
     }
@@ -53,11 +59,16 @@ test('A page loads the record its address names, and says so when there is none'
   await browser.goto('/projects/p1/app/development/Customer?email=alan@example.com')
   await expect(browser.locator('h2.page-title')).toHaveText('Alan Turing')
   // The page sent its Record id, worked out from the address, as $record, for the item by name.
-  expect(asked[0]).toMatchObject({ page: 'Customer', item: 'customer', values: { $record: 'alan@example.com' }, take: 1 })
+  expect(asked.find(a => (a as { item: string }).item === 'customer')).toMatchObject({ page: 'Customer', item: 'customer', values: { $record: 'alan@example.com' }, take: 1 })
+  // The orders follow the record: their filter's expression, worked out, goes as $expr0.
+  await expect(browser.getByText('alan@example.com-1')).toBeVisible()
+  expect(asked.some(a => (a as { item: string; values?: Record<string, unknown> }).item === 'orders'
+    && (a as { values: Record<string, unknown> }).values.$expr0 === 'alan@example.com')).toBe(true)
 
   // Another address, another record.
   await browser.goto('/projects/p1/app/development/Customer?email=grace@example.com')
   await expect(browser.locator('h2.page-title')).toHaveText('Grace Hopper')
+  await expect(browser.getByText('grace@example.com-1')).toBeVisible()
 
   // None there: no record, and the item's Not found runs.
   await browser.goto('/projects/p1/app/development/Customer?email=nobody@example.com')
