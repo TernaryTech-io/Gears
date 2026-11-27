@@ -82,6 +82,16 @@ export interface AiStatus { available: boolean; reason: string | null; model: st
 export interface AiTestResult { answered: boolean; calledTool: boolean; reply: string | null; model: string | null; inputTokens: number; outputTokens: number; milliseconds: number; problem: string | null }
 /** This month's AI use, against the limit, by person. */
 export interface AiUsage { from: string; requests: number; inputTokens: number; outputTokens: number; limit: number | null; users: { userName: string; requests: number; inputTokens: number; outputTokens: number }[] }
+/** Where a chat is: which builder, and so which tools it has. */
+export type AiPlace = 'model-builder' | 'app-builder' | 'automations' | 'scaffold'
+/** A message of a chat so far. */
+export interface AiChatMessage { role: 'user' | 'assistant'; text: string }
+/**
+ * What a chat's turn says as it goes: more of the reply (text), a tool called and on what (tool),
+ * what it did (result, saved or not), the turn's commit (saved), what stopped it (unsaved), a
+ * problem (error), and the end (done).
+ */
+export interface AiEvent { type: 'text' | 'tool' | 'result' | 'saved' | 'unsaved' | 'error' | 'done'; text?: string; tool?: string; saved?: boolean; commit?: string; changes?: string[]; issues?: string[] }
 /** A node package added from a feed, and the commit. */
 export interface NodePackageAdded { id: string; version: string; feed: string; commit: string }
 export interface ExportDependency { kind: string; name: string; usedBy: string }
@@ -1426,6 +1436,36 @@ export const api = {
   planNewImport: (document: GearsExportDocument, provider: Provider) => request<ImportPlan>('POST', '/imports/plan', { export: document, provider }),
   /** Whether the signed-in person can use AI now. */
   aiStatus: () => request<AiStatus>('GET', '/ai/status'),
+  /**
+   * A turn of a chat in a project (Builders): streamed back as it goes, one event a line, each given
+   * to `onEvent`. A problem before it starts (no access, AI off) is thrown as other calls' are.
+   */
+  aiChat: async (projectId: string, turn: { place: AiPlace; history: AiChatMessage[]; message: string; context: string | null }, onEvent: (event: AiEvent) => void,
+    signal?: AbortSignal): Promise<void> => {
+    const response = await fetch(`/api/projects/${projectId}/ai/chat`, {
+      method: 'POST', signal, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(turn)
+    })
+    if (!response.ok || !response.body) {
+      const text = await response.text()
+      const data = text ? JSON.parse(text) : undefined
+      throw new ApiError(response.status, data?.error ?? 'error', data?.title ?? `Request failed (${response.status}).`, data)
+    }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for (;;) {
+      const { value, done } = await reader.read()
+      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
+      let at: number
+      while ((at = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, at).trim()
+        buffer = buffer.slice(at + 1)
+        if (line) onEvent(JSON.parse(line) as AiEvent)
+      }
+      if (done) break
+    }
+    if (buffer.trim()) onEvent(JSON.parse(buffer) as AiEvent)
+  },
   /** The install's AI provider (Administrators). */
   aiSettings: () => request<AiSettings>('GET', '/ai/settings'),
   /** Keeps the AI provider (Administrators). */

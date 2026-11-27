@@ -1,4 +1,10 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Ternary.Data;
 using Ternary.Gears.Ai;
+using Ternary.Gears.Licensing;
+using Ternary.Gears.Projects;
+using Ternary.Gears.Records;
 using Ternary.Gears.Server.Auth;
 
 namespace Ternary.Gears.Server.Endpoints;
@@ -9,7 +15,8 @@ public sealed record AiTestRequest(AiSettingsInput? Settings);
 /// <summary>
 /// Administration › AI (AI-Studio-Plan step 1): the install's provider (administrators), its
 /// connection test and this month's use, and whether the person asking can use AI (for the Studio
-/// to show or hide its chat boxes).
+/// to show or hide its chat boxes). A chat's turn (step 3) is streamed back as it goes, one JSON
+/// event a line (<c>application/x-ndjson</c>).
 /// </summary>
 internal static class AiEndpoints
 {
@@ -34,6 +41,41 @@ internal static class AiEndpoints
             context.RequireAdmin();
             return Results.Ok(service.Usage());
         });
+
+        // A turn of a chat in a project: Builders, while AI is theirs to use and the project can be saved.
+        api.MapPost("/projects/{id}/ai/chat", async (string id, AiTurnRequest request, ProjectService projects, GearsAi service, AiTurns turns, LicenseService licenses,
+            HttpContext context, CancellationToken token) =>
+        {
+            var user = context.CurrentUser();
+            var project = projects.Get(user, Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), ProjectRole.Builder).Project;
+            licenses.EnsureWritable();
+            if (service.Status(user) is { Available: false } status)
+                throw new GearsException(GearsError.Forbidden, status.Reason!);
+            context.Response.ContentType = "application/x-ndjson";
+            context.Response.Headers.CacheControl = "no-cache";
+            await context.Response.StartAsync(token);
+            async Task EmitAsync(AiEvent e)
+            {
+                await context.Response.WriteAsync(JsonSerializer.Serialize(e, Events) + "\n", token);
+                await context.Response.Body.FlushAsync(token);
+            }
+            try
+            {
+                await turns.RunAsync(user, project, request, EmitAsync, token);
+            }
+            catch (GearsException e)
+            {
+                // Once the stream has started, a problem is an event, not a status.
+                await EmitAsync(new AiEvent("error", e.Message));
+                await EmitAsync(new AiEvent("done"));
+            }
+        }).RequireAuthorization();
         return api;
     }
+
+    private static readonly JsonSerializerOptions Events = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
 }

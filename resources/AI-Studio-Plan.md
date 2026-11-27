@@ -100,7 +100,8 @@ What limits it:
    - **2b (built):** pages, modules, the menu, the footer and workflows, each checked against the
      draft as the Studio checks it. The component and node catalogs are in the reference.
      Saved queries come later: data items filter and sort without them.
-3. The chat panel and the Model Builder's chat. This is the smallest surface, and it proves the loop.
+3. The chat panel and the Model Builder's chat. This is the smallest surface, and it proves the loop. **Built:** a turn runs the place's tools over a draft, streams its steps and reply, and commits once.
+   The Model Builder has Ask AI; it waits while the builder has unsaved changes.
 4. App Builder chat (pages, modules, menu, footer) and Automations chat.
 5. Sample data.
 6. "What do you want to build?": plan, approve, scaffold.

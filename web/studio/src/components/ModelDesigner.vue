@@ -42,6 +42,8 @@ import ModelImportDialog from './ModelImportDialog.vue'
 import ModelAccessDialog from './ModelAccessDialog.vue'
 import ExportPieceModal from './sharing/ExportPieceModal.vue'
 import ImportPieceModal from './sharing/ImportPieceModal.vue'
+import AiChatPanel from './ai/AiChatPanel.vue'
+import { useAiStatus } from './ai/aiStatus'
 
 const props = withDefaults(defineProps<{ projectId: string; mode?: 'models' | 'datasets' }>(), { mode: 'models' })
 const router = useRouter()
@@ -357,6 +359,14 @@ const importOpen = ref(false)
 // Export and Import (Project-Export-Plan step 5): the model selected, as saved, and what it uses; or an export into the project.
 const exportOpen = ref(false)
 const importPieceOpen = ref(false)
+// Ask AI (AI-Studio-Plan step 3): a chat that works on the models, offered while AI is the builder's to use.
+const aiStatus = useAiStatus()
+const aiOpen = ref(false)
+const aiContext = computed(() => props.mode === 'datasets'
+  ? `The Model Builder's datasets${selectedDataset.value !== null && doc.value.datasets[selectedDataset.value] ? `, with the dataset ${doc.value.datasets[selectedDataset.value]!.name} open` : ''}.`
+  : `The Model Builder${record.value ? `, with the model ${record.value.name} open` : ''}.`)
+// It works on what's saved, so the builder's own changes come first.
+const aiBlocked = computed(() => dirty.value ? 'Save or discard your changes first: the AI works on what\'s saved.' : null)
 const exportable = computed(() => !!record.value && !source.value && !!model.value?.document.models.some(m => m.name === record.value!.name))
 const exportItems = computed(() => record.value ? [{ kind: record.value.shape ? 'shape' : record.value.fileType ? 'fileType' : 'model', name: record.value.name }] : [])
 function addImported(models: RecordModel[], datasets: DatasetModel[]) {
@@ -956,6 +966,7 @@ const slideoverOpen = computed({
     <Teleport defer to="#project-actions">
       <template v-if="model?.canEdit">
         <span class="small text-secondary text-nowrap" aria-live="polite">{{ status }}</span>
+        <TButton v-if="aiStatus?.available" color="neutral" variant="outline" icon="sparkles" label="Ask AI" @click="aiOpen = true" />
         <TButton v-if="runId && !runDone" color="neutral" loading label="Saving…" @click="buildOpen = true" />
         <!-- [ Save | Build | Discard ] (Project-Build-Plan): saving keeps the changes; building compiles them and updates the database. -->
         <SaveBuildGroup :project-id="projectId" :dirty="dirty" :busy="busy && !buildOpen" :can-edit="canEdit" @save="review" @discard="discard" @built="built" />
@@ -1361,6 +1372,7 @@ const slideoverOpen = computed({
 
     <ExportPieceModal v-model:open="exportOpen" :project-id="projectId" :items="exportItems" />
     <ImportPieceModal v-model:open="importPieceOpen" :project-id="projectId" @imported="load" />
+    <AiChatPanel v-if="aiStatus?.available" v-model:open="aiOpen" :project-id="projectId" place="model-builder" :context="aiContext" :blocked="aiBlocked" @saved="load" />
     <ModelImportDialog v-model:open="importOpen" :project-id="projectId" :taken="[...allModels, ...doc.datasets.map(d => d.name)]" @add="addImported" />
 
     <SchemaCheckModal v-if="schemaLocked" v-model:open="checkOpen" :project-id="projectId" :source="selectedSource ?? null"

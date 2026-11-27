@@ -24,6 +24,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- An AI provider in memory (AI-Studio-Plan), the Core tests' own. -->
+    <Compile Include="..\Ternary.Gears.Core.Tests\FakeAiProvider.cs" Link="FakeAiProvider.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Ternary.Gears.Server\Ternary.Gears.Server.csproj" />
     <ProjectReference Include="..\..\src\Ternary.Gears.Cli\Ternary.Gears.Cli.csproj" />
   </ItemGroup>

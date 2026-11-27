@@ -124,6 +124,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Ai.AiDrafts>();
         services.TryAddSingleton<Ai.AiChecker>();
         services.TryAddSingleton<Ai.AiToolset>();
+        services.TryAddSingleton<Ai.AiTurns>();
         // The SDKs keep their own timeouts (10 minutes a request); the client's mustn't cut them short.
         services.AddHttpClient(Ai.GearsAi.ClientName, client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan);
         return services;

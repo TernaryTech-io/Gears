@@ -8,6 +8,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, type AiAccess, type AiProtocol, type AiSettings, type AiSettingsInput, type AiTestResult, type AiUsage } from '../api'
 import StudioPage from '../components/StudioPage.vue'
+import { refreshAiStatus } from '../components/ai/aiStatus'
 
 interface Form { enabled: boolean; protocol: AiProtocol; baseAddress: string; apiKey: string; clearKey: boolean; model: string; maxOutputTokens: string; access: AiAccess; monthlyTokenLimit: string }
 const toast = useToast()
@@ -75,6 +76,8 @@ async function save() {
   error.value = ''
   try {
     apply(await api.saveAiSettings(input()))
+    // The builders' chats follow what's saved.
+    void refreshAiStatus()
     toast.add({ title: 'The AI settings are saved.', color: 'success', icon: 'check' })
   } catch (e) {
     error.value = errorText(e, 'The AI settings couldn\'t be saved.')
