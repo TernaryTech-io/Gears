@@ -4,7 +4,7 @@
 // the functions), and the current value shows under it, worked out with the page as it opens (as
 // the canvas shows it), or what's wrong with it.
 import { computed, nextTick, ref } from 'vue'
-import type { PageComponent } from '../../api'
+import type { DataItem, ModuleDocument, PageComponent } from '../../api'
 import { useBuilder } from './builder'
 import { fieldsFor, usePageData, visibleItems } from './pageData'
 import { ExpressionError, FUNCTIONS, GLOBALS, asKind, completionAt, display, evaluateText, hasExpression, namesIn, read } from './expressions'
@@ -44,6 +44,52 @@ const rowFields = computed(() => {
   return item ? fieldsFor(data?.schema.value ?? null, item) : []
 })
 
+// ---- Records, forms and modules (Page-Records-Plan step 5): what their values hold ----
+/** A data item's fields, as suggestions. */
+const fieldSuggestions = (item: DataItem | null | undefined): Suggestion[] =>
+  item ? fieldsFor(data?.schema.value ?? null, item).map(f => ({ label: f.name, detail: String(f.type).toLowerCase(), insert: f.name })) : []
+/** The data item a component reads (a table, a form, a list), among the items it can read. */
+function boundItem(component: PageComponent, readable: DataItem[]): DataItem | null {
+  const binding = component.props?.data
+  const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
+  return name ? readable.find(i => i.name === name) ?? null : null
+}
+/** A module's components, inside containers too. */
+function moduleComponents(module: ModuleDocument): PageComponent[] {
+  const found: PageComponent[] = []
+  const walk = (list: PageComponent[] | undefined) => {
+    for (const c of list ?? []) {
+      found.push(c)
+      Object.values(c.slots ?? {}).forEach(walk)
+    }
+  }
+  walk(module.components)
+  return found
+}
+/** The values a row, a point, a form's values or record are: the fields of what the component reads. */
+const ROW_MEMBERS = ['selectedRow', 'selectedPoint', 'selectedItem', 'values', 'record']
+/**
+ * What's under a component's name: its state; a row's (or a form's values' and record's) fields; a
+ * module's components, and then theirs. `readable` are the data items it can read; `named` finds
+ * the components where it is (the page's, or a module's).
+ */
+function componentPath(component: PageComponent, rest: string[], readable: DataItem[], depth = 0): Suggestion[] {
+  if (component.type === 'module') {
+    const module = builder.moduleNamed(component.props?.module)
+    if (!module || depth > 3) return rest.length ? [] : [{ label: 'hidden', detail: 'yes/no', insert: 'hidden' }]
+    const inside = moduleComponents(module)
+    if (!rest.length)
+      return [{ label: 'hidden', detail: 'yes/no', insert: 'hidden', description: 'Whether it\'s hidden.' },
+        ...inside.map(c => ({ label: c.name, detail: `${builder.types.get(c.type)?.label ?? c.type} in ${module.name}`, insert: c.name }))]
+    const child = inside.find(c => c.name.toLowerCase() === rest[0]!.toLowerCase())
+    return child ? componentPath(child, rest.slice(1), module.data ?? [], depth + 1) : []
+  }
+  const state = builder.types.get(component.type)?.state ?? []
+  if (!rest.length) return state.map(s => ({ label: s.name, detail: typeLabel[s.type] ?? s.type, insert: s.name, description: s.description }))
+  if (rest.length === 1 && ROW_MEMBERS.includes(rest[0]!)) return fieldSuggestions(boundItem(component, readable))
+  return []
+}
+
 function suggestionsFor(path: string[]): Suggestion[] {
   if (path.length === 1 && path[0] === 'item' && list.value)
     return rowFields.value.map(f => ({ label: f.name, detail: String(f.type).toLowerCase(), insert: f.name }))
@@ -66,19 +112,19 @@ function suggestionsFor(path: string[]): Suggestion[] {
     if (!rest.length) return global.members.map(m => ({ label: m.name, detail: '', insert: m.name, description: m.description }))
     if (root === 'page' && rest.length === 1 && rest[0] === 'params')
       return (builder.page.value.params ?? []).map(p => ({ label: p.name, detail: typeLabel[p.type] ?? p.type, insert: p.name }))
+    // The page's record: its item's fields.
+    if (root === 'page' && rest.length === 1 && rest[0] === 'record')
+      return fieldSuggestions((builder.page.value.data ?? []).find(i => i.one && i.pageRecord))
     return []
   }
   const component = components.value.find(c => c.name.toLowerCase() === root.toLowerCase())
-  const state = component ? builder.types.get(component.type)?.state ?? [] : items.value.some(i => i.name === root) ? builder.catalog.dataItem.state : null
-  if (state) {
-    if (!rest.length) return state.map(s => ({ label: s.name, detail: typeLabel[s.type] ?? s.type, insert: s.name, description: s.description }))
-    // A table's selected row (or a chart's point): its data item's fields.
-    if (component && rest.length === 1 && (rest[0] === 'selectedRow' || rest[0] === 'selectedPoint')) {
-      const binding = component.props?.data
-      const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
-      const item = name ? (visibleItems(builder.page.value).get(component.id) ?? []).find(i => i.name === name) : null
-      if (item) return fieldsFor(data?.schema.value ?? null, item).map(f => ({ label: f.name, detail: String(f.type).toLowerCase(), insert: f.name }))
-    }
+  // A component: its state, a row's or a form's fields, a module's components.
+  if (component) return componentPath(component, rest, visibleItems(builder.page.value).get(component.id) ?? builder.page.value.data ?? [])
+  const item = items.value.find(i => i.name === root)
+  if (item) {
+    if (!rest.length) return builder.catalog.dataItem.state.map(s => ({ label: s.name, detail: typeLabel[s.type] ?? s.type, insert: s.name, description: s.description }))
+    // One record's: its fields.
+    if (rest.length === 1 && rest[0] === 'record' && item.one) return fieldSuggestions(item)
     return []
   }
   // A variable (or deeper in anything): the keys its value has as the page opens.

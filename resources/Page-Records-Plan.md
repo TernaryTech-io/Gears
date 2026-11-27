@@ -123,7 +123,7 @@ asking and by dates relative to today. And the expression fields should offer wh
    - Tests: `PageRecordsTests` (the conditions, When empty, the rules), the server test (a CSV
      source filtered by an expression's value, none given: all, or none with Show no rows),
      `e2e/page-records.spec.ts` (an orders table following the page's record).
-4. **Query placeholders.** *Built (awaiting review).*
+4. **Query placeholders.** *Committed (09e1968).*
    - **`QueryPlaceholders.Resolve`** works out a query's filter values that hold `{{ }}` (and
      Between's and In's values) with the server's evaluator, for a `QueryReader`: the signed-in
      person's `user.id`, `user.name`, `user.email`, `user.groups` (in the environment), and the
@@ -142,7 +142,13 @@ asking and by dates relative to today. And the expression fields should offer wh
    - Tests: `QueryPlaceholdersTests` (Core: who, lists, empty values, dates in a zone, errors),
      the server test (a saved query `{{ user.email }}` on a CSV source read by two people, each
      their own row; a value a page sends changes nothing).
-5. **Suggestions** in the expression field for forms, modules, records, user and dates.
+5. **Suggestions.** *Built (awaiting review).* The expression field (`ExpressionInput`) offers,
+   as `{{ }}` is typed: `page.record.` the page's record item's fields; a one-record item's
+   `record.` its fields; a form's `values.` and `record.` (and a table's, list's or chart's
+   selected row or point) the fields of the item it reads; a Module component's components (with
+   `hidden`), then theirs, as deep as modules go (their items' fields too); and, as before,
+   `user`, `today`, `now` and the functions, the date ones included. Test:
+   `e2e/suggestions.spec.ts` (the Page Builder over a fake server: each of them).
 6. **Exit test:** a Projects page lists projects, a click opens the Project page (`?id=`), which
    loads the project, shows `{{ page.record.Name }}`, lists its Tasks by an expression filter,
    its files, and a saved query "My recent tasks" filtered by `{{ user.id }}` and the last 30 days.
