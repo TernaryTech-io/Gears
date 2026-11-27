@@ -200,9 +200,10 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { AllowOutOfOrderMetadataProperties = true };
 
     /// <summary>The data sources and their models, and the queries pages can use, at the head of Development.</summary>
-    public async Task<PageDataSchema> SchemaAsync(GearsProject project, CancellationToken token = default)
+    /// <param name="draft">A model document to read the models from instead of the head's (an AI turn's draft, AI-Studio-Plan step 2b).</param>
+    public async Task<PageDataSchema> SchemaAsync(GearsProject project, CancellationToken token = default, ModelDocument? draft = null)
     {
-        var document = (await models.ReadAsync(project, token)).Document;
+        var document = draft ?? (await models.ReadAsync(project, token)).Document;
         List<PageDataSource> sources = [new(null, ProjectDatabase, "Database",
             [.. document.Models.Where(m => m.Source is null && m.Name.Length > 0).Select(m => ModelOf(m, document))])];
         // A database's models whose tables Check again marked missing aren't read.
@@ -634,10 +635,11 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     /// data source, model, field or query that doesn't exist, or a comparison its field's type
     /// doesn't allow. Empty when they fit.
     /// </summary>
-    public async Task<List<PageIssue>> CheckAsync(GearsProject project, PageDocument page, CancellationToken token = default)
+    /// <param name="against">What to check against instead of the head (an AI turn's draft, from <see cref="SchemaAsync"/>).</param>
+    public async Task<List<PageIssue>> CheckAsync(GearsProject project, PageDocument page, CancellationToken token = default, PageDataSchema? against = null)
     {
         List<PageIssue> issues = [];
-        PageDataSchema? schema = null;
+        var schema = against;
 
         // The data items: what they read exists, and their filters and sort fit its fields.
         Dictionary<DataItem, (DataItem Item, IReadOnlyList<PageDataField>? Fields, PageDataQuery? Query, string What)> items = new(ReferenceEqualityComparer.Instance);

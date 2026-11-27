@@ -139,7 +139,7 @@ public sealed class AiDatasetValue
 /// <param name="Summary">What it did, or why not.</param>
 /// <param name="Issues">What's wrong, when it wasn't kept: fix these and send it again.</param>
 /// <param name="Warnings">What to tell the builder (data a removal loses, say).</param>
-public sealed record AiChangeResult(bool Saved, string Summary, IReadOnlyList<string> Issues, IReadOnlyList<string> Warnings)
+public sealed record AiChangeResult([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] bool Saved, string Summary, IReadOnlyList<string> Issues, IReadOnlyList<string> Warnings)
 {
     public static AiChangeResult Done(string summary, params string[] warnings) => new(true, summary, [], warnings);
     public static AiChangeResult Refused(string summary, IEnumerable<string> issues) => new(false, summary, [.. issues], []);

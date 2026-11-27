@@ -39,11 +39,17 @@ public sealed class AiDraft
     public SortedDictionary<string, JsonNode?> Files { get; }
 
     /// <summary>What the turn changed, in order: "Add the model Job", "Change the page Jobs".</summary>
-    public IReadOnlyList<string> Changes => [.. changes.Select(c => $"{c.Verb} the {c.Kind} {c.Name}")];
+    public IReadOnlyList<string> Changes => [.. changes.Select(c => c.Name.Length > 0 ? $"{c.Verb} the {c.Kind} {c.Name}" : $"{c.Verb} the {c.Kind}")];
 
     /// <summary>Whether there's anything to commit.</summary>
     public bool Changed => Text(Model) != originalModel || Files.Count != originalFiles.Count
         || Files.Any(f => !originalFiles.TryGetValue(f.Key, out var was) || was != (f.Value?.ToJsonString() ?? "null"));
+
+    /// <summary>Whether the turn changed the model document.</summary>
+    public bool ModelChanged => Text(Model) != originalModel;
+
+    /// <summary>The model document as the turn found it.</summary>
+    public ModelDocument OriginalModel() => JsonSerializer.Deserialize<ModelDocument>(originalModel, TextOptions)!;
 
     /// <summary>The files to write (new or changed) and to delete, against the head.</summary>
     internal (IReadOnlyList<string> Write, IReadOnlyList<string> Delete) FileChanges()
@@ -88,7 +94,7 @@ public sealed class AiDraft
 public sealed record AiCommit(string? Commit, string? Message, IReadOnlyList<string> Changes, IReadOnlyList<string> Issues);
 
 /// <summary>Opens a project as an AI turn's draft, and commits a draft as one commit.</summary>
-public sealed class AiDrafts(ModelService models, ProjectExport exports, ProjectWorkspace workspace, BuildQueue queue)
+public sealed class AiDrafts(ModelService models, ProjectExport exports, ProjectWorkspace workspace, BuildQueue queue, AiChecker checker)
 {
     /// <summary>The prefix that marks a commit as the AI's.</summary>
     public const string Mark = "AI: ";
@@ -112,7 +118,7 @@ public sealed class AiDrafts(ModelService models, ProjectExport exports, Project
     {
         if (!draft.Changed)
             return new(null, null, [], []);
-        if (AiChecks.Model(draft) is { Count: > 0 } issues)
+        if (await checker.AllAsync(draft, token) is { Count: > 0 } issues)
             return new(null, null, draft.Changes, issues);
         var listed = draft.Changes.Count == 0 ? ["Change the project"] : draft.Changes;
         var message = Mark + Summary(listed);

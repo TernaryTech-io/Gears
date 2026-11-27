@@ -97,7 +97,9 @@ What limits it:
    Split in two:
    - **2a (built):** a turn's draft, which commits as one commit marked `AI:`; the model and
      dataset tools; and the reference.
-   - **2b:** pages, modules, the menu, the footer, workflows and queries.
+   - **2b (built):** pages, modules, the menu, the footer and workflows, each checked against the
+     draft as the Studio checks it. The component and node catalogs are in the reference.
+     Saved queries come later: data items filter and sort without them.
 3. The chat panel and the Model Builder's chat. This is the smallest surface, and it proves the loop.
 4. App Builder chat (pages, modules, menu, footer) and Automations chat.
 5. Sample data.

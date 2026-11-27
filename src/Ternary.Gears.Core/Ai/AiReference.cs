@@ -1,6 +1,9 @@
 using System.Text;
 using System.Text.Json;
+using Ternary.Data.Query;
+using Ternary.Gears.Hosting;
 using Ternary.Gears.Modeling;
+using Ternary.Gears.Pages;
 
 namespace Ternary.Gears.Ai;
 
@@ -22,7 +25,7 @@ public static class AiReference
     }
 
     /// <summary>The topics <see cref="Topic"/> knows, for the describe tool's description.</summary>
-    public const string TopicList = "gears, models, properties, relations, datasets";
+    public const string TopicList = "gears, models, properties, relations, datasets, pages, components, actions, expressions, modules, menu, footer, workflows, nodes";
 
     /// <summary>The system prompt: what Gears is, how a turn works, and what this place is for.</summary>
     public static string Instructions(string place)
@@ -62,15 +65,36 @@ public static class AiReference
     }
 
     /// <summary>The reference on a topic, for the describe tool.</summary>
-    public static string Topic(string topic) => (topic ?? "").Trim().ToLowerInvariant() switch
+    public static string Topic(string topic)
     {
-        "gears" => Instructions(""),
-        "models" or "model" => Models,
-        "properties" or "property" or "property-types" => Properties,
-        "relations" or "relation" => Relations,
-        "datasets" or "dataset" => Datasets,
-        _ => $"There's no topic {topic}. The topics: {TopicList}."
-    };
+        var asked = (topic ?? "").Trim();
+        var words = asked.Split([' ', ':'], 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (words is ["component", var type])
+            return Component(type);
+        if (words is ["node", var node])
+            return Node(node);
+        return asked.ToLowerInvariant() switch
+        {
+            "gears" => Instructions(""),
+            "models" or "model" => Models,
+            "properties" or "property" or "property-types" => Properties,
+            "relations" or "relation" => Relations,
+            "datasets" or "dataset" => Datasets,
+            "pages" or "page" => Pages,
+            "components" => Components,
+            "actions" or "events" => Actions,
+            "expressions" or "expression" => Expressions,
+            "modules" or "module" => Modules,
+            "menu" or "navigation" => Menu,
+            "footer" => Footer,
+            "workflows" or "workflow" => Workflows,
+            "nodes" => Nodes,
+            // A component's or node's type on its own.
+            _ when ComponentCatalog.Find(asked) is not null => Component(asked),
+            _ when NodeCatalogs.Standard.Any(n => string.Equals(n.Key, asked, StringComparison.OrdinalIgnoreCase)) => Node(asked),
+            _ => $"There's no topic {topic}. The topics: {TopicList}; or \"component <type>\", \"node <type>\"."
+        };
+    }
 
     private static string Example(object value) => JsonSerializer.Serialize(value, new JsonSerializerOptions(AiSpecs.Json) { WriteIndented = true });
 
@@ -129,4 +153,224 @@ public static class AiReference
             Values = [new() { Value = "open", Display = "Open" }, new() { Value = "scheduled", Display = "Scheduled" }, new() { Value = "done", Display = "Done" }]
         })}
         """;
+
+    // ---- Pages and what's on them ----
+
+    private const string JobsExample = """
+        {
+          "name": "Jobs",
+          "props": { "title": "Jobs" },
+          "data": [ { "name": "jobs", "model": "Job", "sort": { "field": "Due" }, "filters": [] } ],
+          "components": [
+            {
+              "type": "table", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 },
+              "props": { "data": { "item": "jobs", "pageSize": 25 } },
+              "events": [ { "event": "rowClick", "action": "goTo", "params": { "page": "Job", "values": { "id": "{{ jobsTable.selectedRow.Id }}" } } } ]
+            }
+          ]
+        }
+        """;
+
+    private static string Pages => $$$"""
+        A page is a screen of the app. save_page takes it whole:
+        - name: its name (letters, digits, spaces), also its address.
+        - props: { "title": "..." } (the title can hold {{ }} expressions).
+        - params: values its address gives it ([{ "name": "id", "type": "text" }]), read as {{ page.params.id }}.
+        - data: data items, the rows its components read. Each: a name, and a model (of the Project Database) or a shared saved query ("query": its id).
+          filters: [{ "field": "Status", "operator": "Equals", "value": "open" }], or with "expression": "{{ page.params.status }}" (and "whenEmpty": Skip, None or Empty).
+          Operators: {{{string.Join(", ", Enum.GetNames<FilterOperator>())}}}. sort: { "field": "Due", "descending": true }.
+          One record: "one": true, "recordId": "{{ page.params.id }}"; with "pageRecord": true it's read anywhere on the page as {{ page.record.Name }}.
+        - components: what's on it, each with a type (describe components), a name (camelCase, unique on the page: jobsTable), a layout, props and events.
+          The layout is on a grid of {{{ComponentCatalog.Columns}}} columns, in rows of {{{ComponentCatalog.RowHeight}}}px: { "x": 0, "y": 0, "w": 12, "h": 40 }. Place them so they don't overlap.
+          A data component reads a data item through its props: { "data": { "item": "jobs", "pageSize": 25 } }.
+          Containers hold others in slots: { "slots": { "content": [ ... ] } }.
+        - events: what happens, on the page or a component (describe actions).
+        Ids are given to what has none. Look a component up (describe "component table") for its props, events and what others read of it.
+
+        Example, a list of jobs that opens a job:
+        {{{JobsExample}}}
+        And the Job page it goes to: params [{ "name": "id", "type": "text" }], a data item
+        { "name": "job", "model": "Job", "one": true, "recordId": "{{ page.params.id }}", "pageRecord": true },
+        a form that reads it ({ "data": { "item": "job" } }), and the title "{{ page.record.Title }}".
+        """;
+
+    private static string Components
+    {
+        get
+        {
+            var text = new StringBuilder("The components, by group (type: what it is). Look one up with describe \"component <type>\" before you use it.\n");
+            foreach (var group in ComponentCatalog.Types.Where(t => t.Placement != ComponentPlacement.Page).GroupBy(t => t.Group))
+            {
+                text.Append(group.Key).Append(":\n");
+                foreach (var type in group)
+                    text.Append("- ").Append(type.Type).Append(": ").Append(type.Label)
+                        .Append(type.Placement == ComponentPlacement.Frame ? " (a panel of the page: it goes in the page's frames, not its components)" : "")
+                        .Append(". ").Append(type.Description).Append('\n');
+            }
+            return text.ToString();
+        }
+    }
+
+    private static string Component(string name)
+    {
+        if (ComponentCatalog.Find(name) is not { } type)
+            return $"There's no component {name}. describe components lists them.";
+        var text = new StringBuilder();
+        text.Append(type.Type).Append(" (").Append(type.Label).Append("): ").Append(type.Description).Append('\n');
+        text.Append("Its size when placed: ").Append(type.Width).Append(" columns by ").Append(type.Height).Append(" rows. Its names start ").Append(type.NamePrefix).Append('.').Append('\n');
+        if (type.Properties.Count > 0)
+        {
+            text.Append("Props:\n");
+            foreach (var property in type.Properties)
+            {
+                text.Append("- ").Append(property.Key).Append(" (").Append(property.Kind);
+                if (property.Options is { Count: > 0 } options)
+                    text.Append(": ").AppendJoin(", ", options.Select(o => o.Value));
+                text.Append(')');
+                if (property.Default is { } value)
+                    text.Append(", default ").Append(value.ToJsonString());
+                if (property.Bindable)
+                    text.Append(", takes {{ }}");
+                text.Append(": ").Append(property.Label);
+                if (property.Help is { Length: > 0 } help)
+                    text.Append(". ").Append(help);
+                text.Append('\n');
+            }
+        }
+        if (type.Events.Count > 0)
+            text.Append("Events: ").AppendJoin("; ", type.Events.Select(e => $"{e.Name} ({e.Description})")).Append('\n');
+        if (type.State.Count > 0)
+            text.Append("What others read of it, by its name: ").AppendJoin("; ", type.State.Select(s => $"{s.Name} ({s.Type}): {s.Description}")).Append('\n');
+        if (type.Methods.Count > 0)
+            text.Append("What a handler can make it do: ").AppendJoin("; ", type.Methods.Select(m => $"{m.Name}: {m.Description}")).Append('\n');
+        if (type.Slots.Count > 0)
+            text.Append("Slots: ").AppendJoin(", ", type.Slots.Select(s => $"{s.Name} ({s.Label})")).Append('\n');
+        return text.ToString();
+    }
+
+    private static string Actions
+    {
+        get
+        {
+            var text = new StringBuilder("""
+                An event handler: { "event": "click", "action": "...", "target": "...", "params": { ... } }, with "onSuccess" and "onFailure" handlers
+                after it, and "when": an expression it runs only while it's true. The actions:
+
+                """);
+            foreach (var action in ComponentCatalog.ActionTypes)
+            {
+                text.Append("- ").Append(action.Name).Append(": ").Append(action.Description);
+                if (action.Target is { } target)
+                    text.Append(" Its target: a ").Append(target).Append("'s name.");
+                if (action.Parameters.Count > 0)
+                    text.Append(" Params: ").AppendJoin(", ", action.Parameters.Select(p => $"{p.Name}{(p.Required ? "" : " (optional)")}"));
+                text.Append('\n');
+            }
+            return text.ToString();
+        }
+    }
+
+    private static string Expressions
+    {
+        get
+        {
+            var text = new StringBuilder("""
+                Values in {{ }} are expressions, worked out in the page: names and members (jobsTable.selectedRow.Title), text in quotes, numbers, lists,
+                + - * / %, comparisons, && || ! ?? and ? :. What they read:
+                - page.params.<name>, and page.record.<field> (the page's record).
+                - A component by its name, and what it gives (describe a component); a data item by its name (loading, total; a one-record item's record and found).
+                - A variable by its name. user.id, user.name, user.email, user.groups. today and now.
+                The functions:
+
+                """);
+            foreach (var function in PageExpressions.Functions)
+                text.Append("- ").Append(function.Signature).Append(": ").Append(function.Description).Append('\n');
+            return text.ToString();
+        }
+    }
+
+    private const string Modules = """
+        A module is components to place on pages, like a page without an address. save_module takes
+        { "name", "description", "width", "height", "components", "data", "variables" }. Its inputs are variables with "input": true
+        ({ "name": "customerId", "type": "text", "input": true }), which a page that places it gives values; inside, they're read by name.
+        A page places it with a component { "type": "module", "props": { "module": "CustomerCard", "inputs": { "customerId": "{{ page.params.id }}" } } },
+        and reads its components as {{ customerCard1.ordersTable.selectedRow }}.
+        """;
+
+    private const string Menu = """
+        The app's menu (save_menu takes it whole): { "menu": [ { "name": "Jobs", "children": [ { "name": "Schedule" } ] } ], "hidden": [ "Job" ], "access": { "Reports": [ "Managers" ] } }.
+        Each item names a page; children nest under it. hidden: pages left out of the menu, opened only by going to them (a record's page).
+        access: the User Groups that may open a page (none: everyone in the project). Every page should be in the menu or hidden.
+        """;
+
+    private static string Footer => $$"""
+        The footer shows under every page: { "components": [ ... ], "props": { "padding": "..." } }, laid out like a page's.
+        It takes these components: {{string.Join(", ", FooterRules.Types.Order(StringComparer.Ordinal))}}.
+        """;
+
+    // ---- Workflows and nodes ----
+
+    private const string Workflows = """
+        A workflow is an automation: nodes joined by connections, run by Gears when its trigger fires (or by hand). save_workflow takes it whole:
+        {
+          "name": "Job closed",
+          "description": "Tells the customer when their job is done.",
+          "nodes": [
+            { "id": "trigger", "type": "<a trigger's type>", "settings": { ... } },
+            { "id": "mail", "type": "<a node's type>", "settings": { ... } }
+          ],
+          "connections": [ { "from": "trigger", "output": "success", "to": "mail" } ]
+        }
+        The first node is its trigger. describe nodes lists them by category; look each up (describe "node <type>") for its settings and outputs
+        before you use it. Settings can hold {{ }} expressions over the item that reaches the node ({{ item.Title }}).
+        A connection goes from a node's output (success, or another it names) to the next node.
+        """;
+
+    private static string Nodes
+    {
+        get
+        {
+            var text = new StringBuilder("The nodes, by category (type: what it does). Look one up with describe \"node <type>\" for its settings and outputs.\n");
+            foreach (var group in NodeCatalogs.Standard.Where(n => !n.WorkerOnly).GroupBy(n => n.Category ?? "Other"))
+            {
+                text.Append(group.Key).Append(":\n");
+                foreach (var node in group)
+                    text.Append("- ").Append(node.Key).Append(": ").Append(node.Name).Append(node.Description is { Length: > 0 } d ? ". " + d : "").Append('\n');
+            }
+            return text.ToString();
+        }
+    }
+
+    private static string Node(string name)
+    {
+        if (NodeCatalogs.Standard.FirstOrDefault(n => string.Equals(n.Key, name, StringComparison.OrdinalIgnoreCase)) is not { } node)
+            return $"There's no node {name}. describe nodes lists them.";
+        var text = new StringBuilder();
+        text.Append(node.Key).Append(" (").Append(node.Name).Append(')');
+        if (node.Description is { Length: > 0 } description)
+            text.Append(": ").Append(description);
+        text.Append('\n');
+        if (node.WorkerOnly)
+            text.Append("It runs only in pipelines, not in workflows.\n");
+        text.Append("Outputs: ").AppendJoin(", ", node.Outputs).Append('\n');
+        if (node.Settings.Count > 0)
+        {
+            text.Append("Settings:\n");
+            foreach (var setting in node.Settings)
+            {
+                text.Append("- ").Append(setting.Name).Append(" (").Append(setting.Type).Append(setting.Required ? ", required" : "");
+                if (setting.Options is { Count: > 0 } options)
+                    text.Append(": ").AppendJoin(", ", options);
+                text.Append("): ").Append(setting.Label);
+                if (setting.Description is { Length: > 0 } help)
+                    text.Append(". ").Append(help);
+                if (setting.When is { } when)
+                    text.Append(" (when ").Append(when.Setting).Append(" is ").AppendJoin(" or ", when.Values).Append(')');
+                text.Append('\n');
+            }
+        }
+        if (node.Sends is { } sends)
+            text.Append("It sends items like: ").Append(sends.ToJsonString()).Append('\n');
+        return text.ToString();
+    }
 }

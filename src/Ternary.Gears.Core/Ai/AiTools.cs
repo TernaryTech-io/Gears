@@ -10,24 +10,13 @@ namespace Ternary.Gears.Ai;
 /// The AI's tools (AI-Studio-Plan step 2): Gears' own operations over a turn's draft, so it builds
 /// in the framework rather than writing code. Each change is checked as the Studio checks it; one
 /// that doesn't pass isn't kept, and what's wrong comes back for the model to fix. Reading tools
-/// see the draft, so a turn sees its own changes.
+/// see the draft, so a turn sees its own changes. <see cref="AiToolset"/> gives each chat its tools.
 /// </summary>
 public static class AiTools
 {
     private static AIFunctionFactoryOptions Options(string name, string description) => new() { Name = name, Description = description, SerializerOptions = AiSpecs.Json };
 
     private static AIFunction Tool(Delegate body, string name, string description) => AIFunctionFactory.Create(body, Options(name, description));
-
-    /// <summary>The tools every chat has: the project at a glance, the reference, and the whole check.</summary>
-    public static IReadOnlyList<AIFunction> Common(AiDraft draft) =>
-    [
-        Tool(() => Overview(draft), "gears_overview",
-            "The project at a glance: its models (properties and relations), datasets, pages, modules, workflows and menu, as this turn has them. Read it first."),
-        Tool(([Description("A topic: one of " + AiReference.TopicList + ".")] string topic) => AiReference.Topic(topic), "describe",
-            "Gears' reference on a topic: how its documents are shaped and what their parts mean."),
-        Tool(() => Check(draft), "check_project",
-            "Checks the whole project as this turn has it, as Gears will when the turn is saved. Run it before you finish.")
-    ];
 
     /// <summary>The Model Builder's tools: models and datasets, and renaming them.</summary>
     public static IReadOnlyList<AIFunction> Models(AiDraft draft) =>
@@ -228,9 +217,4 @@ public static class AiTools
         draft.Note("dataset", existing.Name, "Remove");
         return AiChangeResult.Done($"Removed the dataset {existing.Name}.");
     }
-
-    // ---- The whole check ----
-
-    /// <summary>Everything wrong with the draft; none when it can be saved.</summary>
-    public static IReadOnlyList<string> Check(AiDraft draft) => AiChecks.Model(draft);
 }

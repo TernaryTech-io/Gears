@@ -55,7 +55,7 @@ public class AiToolsTests
 
         var bad = AiTools.SaveModel(draft, new AiModel { Name = "2nd" });
         Assert.Contains("A model name must be a C# identifier", Assert.Single(bad.Issues));
-        Assert.Empty(AiTools.Check(draft));
+        Assert.Empty(AiChecks.Model(draft));
     }
 
     [Fact]
@@ -84,8 +84,9 @@ public class AiToolsTests
     [Fact]
     public async Task Tools_take_what_a_model_sends_and_renames_follow()
     {
+        using var host = new GearsHost();
         var draft = Draft();
-        var tools = AiTools.Common(draft).Concat(AiTools.Models(draft)).ToDictionary(t => t.Name);
+        var tools = host.Services.GetRequiredService<AiToolset>().For(draft, AiReference.Places.ModelBuilder).ToDictionary(t => t.Name);
         Assert.Equal(["gears_overview", "describe", "check_project", "get_model", "save_model", "remove_model", "rename_model", "rename_property", "get_dataset", "save_dataset", "remove_dataset"], tools.Keys);
 
         // The schema a provider sees: enums by name, with the descriptions.
@@ -160,9 +161,12 @@ public class AiToolsTests
         AiTools.SaveModel(draft, Customer());
         AiTools.SaveModel(draft, Job());
         draft.Files[".gears/notes.json"] = JsonNode.Parse("""{ "by": "the AI" }""");
+        var page = JsonDocument.Parse("""{ "name": "Jobs", "data": [ { "name": "jobs", "model": "Job", "filters": [] } ], "components": [] }""").RootElement;
+        Assert.True((await host.Services.GetRequiredService<AiToolset>().SavePageAsync(draft, page, token)).Saved);
         var first = await drafts.CommitAsync(draft, admin, token);
         Assert.Empty(first.Issues);
-        Assert.Equal("AI: Add the model Customer, add the model Job", first.Message);
+        Assert.Equal("AI: Add the model Customer, add the model Job, add the page Jobs", first.Message);
+        Assert.True(File.Exists(Path.Combine(workspace.Root(project), ".gears", "pages", "Jobs.json")));
         Assert.Equal(first.Commit, await workspace.HeadAsync(project, token));
         var log = await workspace.LogAsync(project, 5, token);
         Assert.Equal(first.Message, log[0].Subject);
