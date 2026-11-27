@@ -107,7 +107,7 @@ asking and by dates relative to today. And the expression fields should offer wh
      CSV source's record by Email through the route, none without an id, a saved page's item read
      by name, its Record id checked), `e2e/page-records.spec.ts` (the app: the title from
      `page.record`, another address, Not found).
-3. **Expression filters.** *Built (awaiting review).*
+3. **Expression filters.** *Committed (c013718).*
    - **A data item's filter** takes a fixed value, a component's, or an expression's
      (`DataFilter.Expression`: `{{ page.record.Id }}`, `{{ page.params.status }}`). The page works
      it out where the item is (its container's, or the page's) and sends it as `$expr{n}`, n the
@@ -123,8 +123,25 @@ asking and by dates relative to today. And the expression fields should offer wh
    - Tests: `PageRecordsTests` (the conditions, When empty, the rules), the server test (a CSV
      source filtered by an expression's value, none given: all, or none with Show no rows),
      `e2e/page-records.spec.ts` (an orders table following the page's record).
-4. **Query placeholders** (the query model's filter values with expressions, worked out in
-   QueryRunner for the reader; the Query Builder's value field and preview).
+4. **Query placeholders.** *Built (awaiting review).*
+   - **`QueryPlaceholders.Resolve`** works out a query's filter values that hold `{{ }}` (and
+     Between's and In's values) with the server's evaluator, for a `QueryReader`: the signed-in
+     person's `user.id`, `user.name`, `user.email`, `user.groups` (in the environment), and the
+     dates in their time zone (the Studio sends it, as IANA; UTC when there's none or it's not
+     known). A list fills In; an empty value leaves its condition out (and a group left empty
+     goes); one that doesn't read is refused, naming the field. The saved query isn't changed:
+     it's worked out each time it's read.
+   - **Where:** a page's data item reading a saved query (`PageDataService`, for the caller of the
+     page-data route), and the Query Builder's run and translate (its preview's SQL shows the
+     values). The browser never says who's reading: a value it sends changes nothing.
+   - **The Query Builder:** an fx button beside a filter's value makes it a placeholder (a date's
+     starts as `{{ today }}`, others as `{{ user.email }}`); a placeholder is shown as text, even on
+     a date field.
+   - A saved query is read only for a signed-in person when it has placeholders (pipelines don't
+     read saved queries).
+   - Tests: `QueryPlaceholdersTests` (Core: who, lists, empty values, dates in a zone, errors),
+     the server test (a saved query `{{ user.email }}` on a CSV source read by two people, each
+     their own row; a value a page sends changes nothing).
 5. **Suggestions** in the expression field for forms, modules, records, user and dates.
 6. **Exit test:** a Projects page lists projects, a click opens the Project page (`?id=`), which
    loads the project, shows `{{ page.record.Name }}`, lists its Tasks by an expression filter,

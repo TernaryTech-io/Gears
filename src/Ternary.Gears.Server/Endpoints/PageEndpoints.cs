@@ -52,7 +52,7 @@ internal static class PageEndpoints
         // A data item's rows: the saved page's, by name (Viewer, as reading the app is), or on the
         // builder's canvas an unsaved page's item as it's sent (Builder, Development only).
         api.MapPost("/projects/{id}/environments/{kind}/page-data", async (string id, string kind, PageDataRequest request, ProjectService projects,
-            PageDataService data, PageService pages, ModuleService modules, HttpContext context, CancellationToken token) =>
+            PageDataService data, PageService pages, ModuleService modules, GroupService groups, HttpContext context, CancellationToken token) =>
         {
             var environment = HostingEndpoints.Kind(kind);
             DataItem item;
@@ -88,7 +88,7 @@ internal static class PageEndpoints
                 else
                     item = await pages.DataItemAsync(project, environment, request.Page, request.Item, request.Component, token);
             }
-            return Results.Ok(await data.QueryAsync(project, environment, item, request, token, mayRead, limit));
+            return Results.Ok(await data.QueryAsync(project, environment, item, request, token, mayRead, limit, ReaderOf(context, project, environment, groups, request.TimeZone)));
         }).RequireAuthorization();
 
         // Files kept with the pages (.gears/assets/pages): listed for anyone, changed by Builders, and
@@ -205,6 +205,13 @@ internal static class PageEndpoints
             Results.Ok(PageSetDto.From(await service.DeleteAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), name, token))));
 
         return api;
+    }
+
+    /// <summary>Who reads a query, for its placeholders: the signed-in person, their groups in the environment, and their time zone.</summary>
+    internal static Querying.QueryReader ReaderOf(HttpContext context, GearsProject project, EnvironmentSlug environment, GroupService groups, string? timeZone)
+    {
+        var user = context.CurrentUser();
+        return new Querying.QueryReader(user.Id.ToString(), user.Name, user.Email, groups.GroupsOf(project.Id, environment, user.Id), Querying.QueryReader.ZoneOf(timeZone));
     }
 
     /// <summary>The request's body, refused once it passes <paramref name="most"/> bytes.</summary>

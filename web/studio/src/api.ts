@@ -1194,6 +1194,9 @@ export class ApiError extends Error {
 export const hooks = { onAuthError: (_e: ApiError) => {} }
 
 // A file (Blob) is sent as the body itself, with its type; anything else as JSON.
+/** This browser's time zone (IANA), for placeholders' dates read where the reader is. */
+export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const file = body instanceof Blob ? body : null
   const response = await fetch(`/api${path}`, {
@@ -1657,7 +1660,9 @@ export const api = {
   /** What tables can be bound to: the data sources and their models, and the shared saved queries. */
   pageDataSchema: (id: string) => request<PageDataSchema>('GET', `/projects/${id}/page-builder/data`),
   /** A page of a table's rows, from an environment's data. */
-  pageData: (id: string, kind: EnvironmentSlug, body: PageDataRequest) => request<PageDataResult>('POST', `/projects/${id}/environments/${kind}/page-data`, body),
+  // The reader's time zone goes with each read, for a saved query's date placeholders (Page-Records-Plan step 4).
+  pageData: (id: string, kind: EnvironmentSlug, body: PageDataRequest) =>
+    request<PageDataResult>('POST', `/projects/${id}/environments/${kind}/page-data`, { ...body, timeZone: localZone() }),
   pageDataChoices: (id: string, kind: EnvironmentSlug, model: string, field: string) =>
     request<PageDataChoices>('POST', `/projects/${id}/environments/${kind}/page-data/choices`, { model, field }),
   pages: (id: string, environment?: EnvironmentSlug) =>
@@ -1848,9 +1853,9 @@ export const api = {
   querySchema: (id: string, environment: EnvironmentSlug, dataSource?: string) =>
     request<QuerySchema>('GET', `/projects/${id}/query/schema?environment=${environment}${onSource(dataSource)}`),
   translateQuery: (id: string, environment: EnvironmentSlug, query: QueryModel, dataSource?: string) =>
-    request<Translation>('POST', `/projects/${id}/query/translate?environment=${environment}${onSource(dataSource)}`, query),
+    request<Translation>('POST', `/projects/${id}/query/translate?environment=${environment}${onSource(dataSource)}&timeZone=${encodeURIComponent(localZone())}`, query),
   runQuery: (id: string, environment: EnvironmentSlug, query: QueryModel, dataSource?: string) =>
-    request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run?environment=${environment}${onSource(dataSource)}`, query),
+    request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run?environment=${environment}${onSource(dataSource)}&timeZone=${encodeURIComponent(localZone())}`, query),
   rawQuery: (id: string, environment: EnvironmentSlug, text: string, allowWrites: boolean, dataSource?: string) =>
     request<QueryResult>('POST', `/projects/${id}/query/raw`, { text, allowWrites, environment, dataSource: dataSource ?? null }),
 

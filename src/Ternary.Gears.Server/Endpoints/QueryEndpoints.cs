@@ -89,22 +89,25 @@ internal static class QueryEndpoints
             });
         });
 
-        query.MapPost("/translate", async (string id, EnvironmentSlug? environment, string? dataSource, QueryModel model, ProjectService projects, QueryService queries,
-            DatabaseReads databases, HttpContext context, CancellationToken token) =>
+        // Placeholders in filter values ({{ user.email }}, {{ addDays(today, -30) }}) are worked out for the caller (Page-Records-Plan step 4).
+        query.MapPost("/translate", async (string id, EnvironmentSlug? environment, string? dataSource, string? timeZone, QueryModel model, ProjectService projects, QueryService queries,
+            DatabaseReads databases, GroupService groups, HttpContext context, CancellationToken token) =>
         {
             var project = Access(projects, context, id).Project;
             var slug = environment ?? EnvironmentSlug.Development;
+            model = QueryPlaceholders.Resolve(model, PageEndpoints.ReaderOf(context, project, slug, groups, timeZone));
             return Results.Ok(Translation(string.IsNullOrEmpty(dataSource)
                 ? await queries.TranslateAsync(project, model, slug, token)
                 : DatabaseReads.Translate(await databases.SourceAsync(project, slug, dataSource, token), model)));
         });
 
-        query.MapPost("/run", async (string id, EnvironmentSlug? environment, string? dataSource, QueryModel model, ProjectService projects, QueryService queries,
-            DatabaseReads databases, HttpContext context, CancellationToken token) =>
+        query.MapPost("/run", async (string id, EnvironmentSlug? environment, string? dataSource, string? timeZone, QueryModel model, ProjectService projects, QueryService queries,
+            DatabaseReads databases, GroupService groups, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id);
             var project = access.Project;
             var slug = environment ?? EnvironmentSlug.Development;
+            model = QueryPlaceholders.Resolve(model, PageEndpoints.ReaderOf(context, project, slug, groups, timeZone));
             // A model limited to User Groups is read only by them, and the files only as the File
             // Category grants let the caller see them (S6b step 4c): once its joins are worked out.
             var mayRead = PageEndpoints.MayRead(access, slug, context);

@@ -96,5 +96,29 @@ public class PageRecordsServerTests
         Assert.Equal(3, Names(all).Count);
         var nothing = await Ok<JsonElement>(await owner.PostAsJsonAsync(data, new { definition = Filtered("None"), values = new Dictionary<string, object?> { ["$expr0"] = null }, skip = 0, take = 25 }, Json));
         Assert.Empty(Names(nothing));
+
+        // Step 4: a saved query whose filter is {{ user.email }}, worked out on the server for whoever reads it.
+        var mine = (await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/queries", new
+        {
+            name = "Me", shared = true, mode = "Builder",
+            definition = JsonSerializer.Serialize(new
+            {
+                source = "Customer", dataSource = "Customer List", columns = new[] { "CustomerName", "Email" },
+                filter = new { kind = "group", logic = "And", children = new[] { new { kind = "condition", field = "Email", @operator = "Equals", value = "{{ user.email }}" } } }
+            }, Json)
+        }, Json))).GetProperty("id").GetString()!;
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Me", new
+        {
+            page = new { name = "Me", data = new[] { new { id = "d-me", name = "me", query = mine, filters = Array.Empty<object>() } } }
+        }, Json));
+        var alanUser = await MemberAsync(app, owner, id, "alan@example.com", "Viewer");
+        var graceUser = await MemberAsync(app, owner, id, "grace@example.com", "Viewer");
+        async Task<List<string?>> ReadAsync(HttpClient who) => Names(await Ok<JsonElement>(await who.PostAsJsonAsync(data,
+            new { page = "Me", item = "me", skip = 0, take = 25, timeZone = "America/New_York" }, Json)));
+        Assert.Equal(["Alan Turing"], await ReadAsync(alanUser));
+        Assert.Equal(["Grace Hopper"], await ReadAsync(graceUser));
+        // A page can't say who's reading: a value sent for the query's filter changes nothing.
+        Assert.Equal(["Grace Hopper"], Names(await Ok<JsonElement>(await graceUser.PostAsJsonAsync(data,
+            new { page = "Me", item = "me", skip = 0, take = 25, values = new Dictionary<string, object> { ["user"] = "alan@example.com" } }, Json))));
     }
 }

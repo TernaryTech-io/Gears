@@ -161,9 +161,10 @@ public sealed record PageDataSchema(IReadOnlyList<PageDataSource> Sources, IRead
 /// <param name="Related">Relations' key columns to name: each key's record's name comes back in <see cref="PageDataResult.Related"/>.</param>
 /// <param name="GroupBy">A chart's groups: the rows come back one per group (with <paramref name="Aggregates"/>), and <paramref name="Sort"/> names their columns.</param>
 /// <param name="Aggregates">A chart's totals, worked out by the database for each group.</param>
+/// <param name="TimeZone">The reader's time zone (IANA), for a saved query's date placeholders; UTC when none.</param>
 public sealed record PageDataRequest(string? Page, string? Item, DataItem? Definition, Dictionary<string, JsonElement>? Values, FilterGroup? Filter,
     List<QuerySort>? Sort, int Skip, int Take, List<string>? Related = null, List<QueryGroup>? GroupBy = null, List<QueryAggregate>? Aggregates = null,
-    string? Component = null, string? Module = null);
+    string? Component = null, string? Module = null, string? TimeZone = null);
 
 /// <summary>A page of rows, the values in <paramref name="Columns"/>' order, and how many match in all.</summary>
 /// <param name="Related">For each key column asked for: its keys on this page, and the names of the records they point to.</param>
@@ -253,8 +254,9 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     /// the files it reads (<see cref="Querying.FileQueryLimits"/>, File-Storage-Plan S6b step 4c).
     /// </param>
     /// <exception cref="GearsException">It isn't bound, what it names doesn't exist, or the query fails.</exception>
+    /// <param name="reader">Who reads it: a saved query's placeholders ({{ user.email }}, dates) are worked out for them (Page-Records-Plan step 4).</param>
     public async Task<PageDataResult> QueryAsync(GearsProject project, EnvironmentSlug environment, DataItem item, PageDataRequest request, CancellationToken token = default,
-        Func<IReadOnlyList<string>, Task>? mayRead = null, Func<QueryModel, Task>? limit = null)
+        Func<IReadOnlyList<string>, Task>? mayRead = null, Func<QueryModel, Task>? limit = null, Querying.QueryReader? reader = null)
     {
         string? source;
         QueryModel query;
@@ -263,6 +265,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             var found = saved.ForPage(project, item.Query)
                 ?? throw new GearsException(GearsError.NotFound, "The saved query is gone, or isn't shared. Choose a shared query made in Queries.");
             (source, query) = Definition(found) ?? throw new GearsException(GearsError.Validation, $"{found.Name} couldn't be read.");
+            if (Querying.QueryPlaceholders.Has(query))
+                query = Querying.QueryPlaceholders.Resolve(query, reader ?? throw new GearsException(GearsError.Validation, $"{found.Name} reads who's asking: it's read for a signed-in person."));
             if (Summarizes(request))
             {
                 // A chart totals a saved query's rows, unless the query totals them itself.

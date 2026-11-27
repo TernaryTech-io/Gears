@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // One group of the filter builder: its conditions and nested groups, matching all or any of them.
 // Each condition is one line: field, comparison, value; a value still to fill in is marked
-// required. Edits the group in place.
+// required. A value can be a placeholder (fx): {{ user.email }}, {{ addDays(today, -30) }}, worked
+// out on the server for whoever reads the query, each time (Page-Records-Plan step 4). Edits the
+// group in place.
 import type { FieldType, FilterCondition, FilterGroup, FilterOperator, QueryField } from '../api'
 import { needsValue } from '../filters'
 
@@ -26,8 +28,16 @@ function kind(c: FilterCondition): 'none' | 'one' | 'two' | 'many' {
   if (c.operator === 'In' || c.operator === 'NotIn') return 'many'
   return 'one'
 }
-function inputType(type: FieldType | undefined) {
+function inputType(type: FieldType | undefined, value?: string | null) {
+  // A placeholder is text, whatever the field's type.
+  if (value?.includes('{{')) return 'text'
   return type === 'DateTime' ? 'datetime-local' : type === 'Date' ? 'date' : type === 'Time' ? 'time' : 'text'
+}
+const isPlaceholder = (value: string | null | undefined) => !!value?.includes('{{')
+/** fx: the value becomes a placeholder (a date's starts as today, others as the reader's email), or back to a value. */
+function togglePlaceholder(c: FilterCondition) {
+  if (isPlaceholder(c.value)) c.value = ''
+  else c.value = ['Date', 'DateTime'].includes(field(c.field)?.type ?? '') ? '{{ today }}' : '{{ user.email }}'
 }
 function placeholder(type: FieldType | undefined) {
   switch (type) {
@@ -91,15 +101,20 @@ function setBetween(c: FilterCondition, index: number, value: string) {
         <template v-if="kind(child) === 'one'">
           <TSelect v-if="field(child.field)?.type === 'Boolean'" :model-value="child.value ?? 'true'" :items="['true', 'false']" size="sm"
             aria-label="Value" @update:model-value="child.value = String($event)" />
-          <TInput v-else :model-value="child.value ?? ''" :type="inputType(field(child.field)?.type)" :placeholder="placeholder(field(child.field)?.type)"
-            size="sm" aria-label="Value" @update:model-value="child.value = String($event)" />
+          <div v-else class="d-flex align-items-center gap-1">
+            <TInput :model-value="child.value ?? ''" :type="inputType(field(child.field)?.type, child.value)" :placeholder="placeholder(field(child.field)?.type)"
+              size="sm" class="flex-fill" :class="{ 'font-monospace': isPlaceholder(child.value) }" aria-label="Value" @update:model-value="child.value = String($event)" />
+            <TButton size="sm" :variant="isPlaceholder(child.value) ? 'soft' : 'ghost'" :color="isPlaceholder(child.value) ? 'primary' : 'neutral'" label="fx"
+              :aria-pressed="isPlaceholder(child.value)" :title="isPlaceholder(child.value) ? 'Back to a value' : 'A placeholder, worked out for whoever reads it: {{ user.email }}, {{ addDays(today, -30) }}'"
+              aria-label="Placeholder" @click="togglePlaceholder(child)" />
+          </div>
         </template>
         <span v-else-if="kind(child) === 'none'" />
         <div v-else-if="kind(child) === 'two'" class="d-flex align-items-center gap-1" style="min-width: 0">
-          <TInput :model-value="child.values?.[0] ?? ''" :type="inputType(field(child.field)?.type)" size="sm" class="flex-fill" aria-label="From"
+          <TInput :model-value="child.values?.[0] ?? ''" :type="inputType(field(child.field)?.type, child.values?.[0])" size="sm" class="flex-fill" aria-label="From"
             @update:model-value="setBetween(child, 0, String($event))" />
           <span class="small text-secondary">and</span>
-          <TInput :model-value="child.values?.[1] ?? ''" :type="inputType(field(child.field)?.type)" size="sm" class="flex-fill" aria-label="To"
+          <TInput :model-value="child.values?.[1] ?? ''" :type="inputType(field(child.field)?.type, child.values?.[1])" size="sm" class="flex-fill" aria-label="To"
             @update:model-value="setBetween(child, 1, String($event))" />
         </div>
         <TInputTags v-else-if="kind(child) === 'many'" :model-value="child.values ?? []" size="sm"
