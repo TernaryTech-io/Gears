@@ -176,7 +176,7 @@ is the same document with the files it chose; the importer treats both alike.
      after an import, the builder reads the project again.
    - Tests: `e2e/pieces.spec.ts` (a fake server): a workflow's export with a dependency unticked
      (the request and the download's name), and an import with a clash answered Replace.
-6. **NuGet feeds and node packages by id.** *Built (awaiting review).* Decided 2026-11-27: one
+6. **NuGet feeds and node packages by id.** *Committed (a69c38f).* Decided 2026-11-27: one
    record per project (not in each automation), and Install by id in Automations now (browsing a
    feed comes later).
    - **Feeds** (`Sharing/PackageFeeds`, table `gears_package_feeds`): nuget.org until others are
@@ -202,5 +202,14 @@ is the same document with the files it chose; the importer treats both alike.
      Basic auth, the record, the newest version), the server test (feeds through the routes, a
      package added by id, an export naming its feed, a new project fetching it, a missing one
      stopping an import), `e2e/package-feeds.spec.ts`.
-7. **Exit test.** Export the project-tracker sample, import it as a new project on SQLite,
-   provide its credential and storage, build, open a page, run its workflow.
+7. **Exit test.** *Built (awaiting review).* `ProjectExportExitTests` (generated data, not the
+   project-tracker sample): a project with models (a relation, a file type in a category), a
+   shared query and a page reading it, a Record files component on a storage with a folder rule,
+   a page limited to a group, breadcrumbs, a theme and a logo, and two workflows (one listing the
+   storage's files, one with a secret) is exported through the route (naming its secret, storage
+   and group), planned as all New on SQLite, made into a new project and built; its secret,
+   storage location and group are set in Development and the storage tests well; it has the
+   design (the relation, the category, the menu's access and breadcrumbs, the theme, the logo);
+   its page reads through its own copy of the query; a file uploaded to the new location's
+   folder is typed by the imported rule and the workflow lists it; and planning the same export
+   again finds everything the same.
