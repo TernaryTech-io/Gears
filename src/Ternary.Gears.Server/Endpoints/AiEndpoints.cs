@@ -6,6 +6,7 @@ using Ternary.Gears.Licensing;
 using Ternary.Gears.Projects;
 using Ternary.Gears.Records;
 using Ternary.Gears.Server.Auth;
+using Ternary.Gears.Workspaces;
 
 namespace Ternary.Gears.Server.Endpoints;
 
@@ -42,12 +43,25 @@ internal static class AiEndpoints
             return Results.Ok(service.Usage());
         });
 
+        // Sample data (step 5): what the project has, and loading it into Development again (Builders).
+        api.MapGet("/projects/{id}/samples", async (string id, ProjectService projects, AiSamples samples, HttpContext context, CancellationToken token) =>
+            Results.Ok(await samples.StateAsync(ProjectOf(projects, context, id, ProjectRole.Viewer), token))).RequireAuthorization();
+        api.MapPost("/projects/{id}/samples/load", async (string id, ProjectService projects, AiSamples samples, EnvironmentService environments, HttpContext context,
+            CancellationToken token) =>
+        {
+            var project = ProjectOf(projects, context, id, ProjectRole.Builder);
+            var commit = environments.Info(project, EnvironmentSlug.Development).AppliedCommit
+                ?? throw new GearsException(GearsError.Conflict, "Development isn't built yet: build, and the samples load with it.");
+            var load = await samples.LoadAsync(project, EnvironmentSlug.Development, commit, force: true, token);
+            return Results.Ok(new { load.Loaded, load.Removed, Summary = AiSamples.Describe(load) });
+        }).RequireAuthorization();
+
         // A turn of a chat in a project: Builders, while AI is theirs to use and the project can be saved.
         api.MapPost("/projects/{id}/ai/chat", async (string id, AiTurnRequest request, ProjectService projects, GearsAi service, AiTurns turns, LicenseService licenses,
             HttpContext context, CancellationToken token) =>
         {
             var user = context.CurrentUser();
-            var project = projects.Get(user, Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), ProjectRole.Builder).Project;
+            var project = ProjectOf(projects, context, id, ProjectRole.Builder);
             licenses.EnsureWritable();
             if (service.Status(user) is { Available: false } status)
                 throw new GearsException(GearsError.Forbidden, status.Reason!);
@@ -72,6 +86,9 @@ internal static class AiEndpoints
         }).RequireAuthorization();
         return api;
     }
+
+    private static GearsProject ProjectOf(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
+        => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum).Project;
 
     private static readonly JsonSerializerOptions Events = new(JsonSerializerDefaults.Web)
     {

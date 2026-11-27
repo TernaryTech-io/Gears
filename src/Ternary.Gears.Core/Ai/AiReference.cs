@@ -25,7 +25,7 @@ public static class AiReference
     }
 
     /// <summary>The topics <see cref="Topic"/> knows, for the describe tool's description.</summary>
-    public const string TopicList = "gears, models, properties, relations, datasets, pages, components, actions, expressions, modules, menu, footer, workflows, nodes";
+    public const string TopicList = "gears, models, properties, relations, datasets, samples, pages, components, actions, expressions, modules, menu, footer, workflows, nodes";
 
     /// <summary>The system prompt: what Gears is, how a turn works, and what this place is for.</summary>
     public static string Instructions(string place)
@@ -47,6 +47,7 @@ public static class AiReference
             - Save what others need first: the models a relation or page reads before the relation or page.
             - Run check_project before you finish. Everything you change in a turn is saved as one change the builder can undo. Nothing is built until they choose Build, so say when a build is needed.
             - Removing a model or property loses its data at the next build: say so, and do it only when asked.
+            - Sample data makes a new app easy to try: realistic records for its models (describe samples), loaded into Development when it's built.
 
             How to answer:
             - Keep it short: say what you changed, in the builder's words, and anything they should know (a build needed, data that goes).
@@ -80,6 +81,7 @@ public static class AiReference
             "properties" or "property" or "property-types" => Properties,
             "relations" or "relation" => Relations,
             "datasets" or "dataset" => Datasets,
+            "samples" or "sample" or "sample data" => Samples,
             "pages" or "page" => Pages,
             "components" => Components,
             "actions" or "events" => Actions,
@@ -152,6 +154,23 @@ public static class AiReference
             Name = "JobStatus", Description = "Where a job is.",
             Values = [new() { Value = "open", Display = "Open" }, new() { Value = "scheduled", Display = "Scheduled" }, new() { Value = "done", Display = "Done" }]
         })}
+        """;
+
+    private const string Samples = """
+        Sample data: records for trying the app, kept with the project and loaded into Development at the next build (in place of the
+        samples loaded before; other records stay). save_samples takes a model's records, all of them:
+        [
+          { "ref": "acme", "Name": "Acme Plumbing", "Email": "office@acme.example" },
+          { "ref": "birch", "Name": "Birch & Co", "Email": "hello@birch.example" }
+        ]
+        and for a Job that belongs to a Customer and has a Status from a dataset:
+        [ { "Title": "Fix the boiler", "Due": "2026-12-03", "Customer": "acme", "Status": "open" } ]
+        - Values by property name, as their type takes them: text in quotes, numbers, true or false, dates as YYYY-MM-DD, moments as ISO with Z.
+        - ref: a name for the record that other samples link to. A has-one relation takes the ref of a sample of its model, or a dataset's value.
+          Has-many sides follow from the has-one on the other model. Gears gives each record its Id.
+        - Make them realistic and varied: names, places, amounts and dates (around today) that fit what the app is for; a handful to a few
+          dozen per model, enough to see lists, filters and charts work. Save the samples of the models others link to first.
+        - Required values must be there. Files are left out.
         """;
 
     // ---- Pages and what's on them ----

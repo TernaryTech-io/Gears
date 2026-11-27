@@ -31,6 +31,12 @@ What limits it:
    something it's more useful for.
 4. **Outside agents come later.** The tool layer is designed so it can be served over MCP. The Gears
    CLI could also get skills that suit a CLI-based agent (Claude Code, say). Neither is in this plan.
+5. **Sample data is a file, loaded at build** (decided 2026-11-27): the AI writes it to
+   `.gears/samples/{Model}.json`, committed with its turn, so the builder can review it and Discard
+   undoes it. It loads into Development at the next build, or with Load now in the Model Builder.
+   The AI writes the values: realistic records, with relations linked by `ref`. Loading again
+   replaces the samples loaded before, which Gears keeps track of, and other records stay.
+   Development only.
 
 ## Proposed
 
@@ -103,7 +109,8 @@ What limits it:
 3. The chat panel and the Model Builder's chat. This is the smallest surface, and it proves the loop. **Built:** a turn runs the place's tools over a draft, streams its steps and reply, and commits once.
    The Model Builder has Ask AI; it waits while the builder has unsaved changes.
 4. App Builder chat (pages, modules, menu, footer) and Automations chat. **Built:** Ask AI in the Page and Module Builder, and in Automations for workflows (Development).
-5. Sample data.
+5. Sample data. **Built:** save_samples and the other sample tools; the samples load after a build that updates Development
+   (a build with no model changes too), and the Model Builder shows them with Load now and Load again.
 6. "What do you want to build?": plan, approve, scaffold.
 7. Memory: notes in the Gears database, found by scope and keyword.
 8. Exit test: a scripted fake provider (no real key, no cost) scaffolds a small app end to end, and the

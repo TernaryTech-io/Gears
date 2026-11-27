@@ -13,12 +13,13 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createReusableTemplate, useLocalStorage } from '@vueuse/core'
+import { useToast } from '@ternarytech-io/gears-ui'
 import type { PanelListItem, TabItem } from '@ternarytech-io/gears-ui'
 import TAdvancedSelect from '@ternarytech-io/gears-ui/components/TAdvancedSelect.vue'
 import TSortable from '@ternarytech-io/gears-ui/components/TSortable.vue'
 import {
-  api, ApiError, formats,
-  type BuildRun, type DatasetModel, type ModelChange, type ModelDocument, type ModelIssue,
+  api, ApiError, errorText, formats,
+  type BuildRun, type SampleState, type DatasetModel, type ModelChange, type ModelDocument, type ModelIssue,
   type ProjectModel, type PropertyModel, type PropertyType, type RecordModel, type RelationModel, type TextFormat
 } from '../api'
 import { checkValue, typeLabel } from '../values'
@@ -366,6 +367,28 @@ const aiContext = computed(() => props.mode === 'datasets'
   ? `The Model Builder's datasets${selectedDataset.value !== null && doc.value.datasets[selectedDataset.value] ? `, with the dataset ${doc.value.datasets[selectedDataset.value]!.name} open` : ''}.`
   : `The Model Builder${record.value ? `, with the model ${record.value.name} open` : ''}.`)
 // It works on what's saved, so the builder's own changes come first.
+// Sample data (step 5): records the AI wrote, loaded into Development at a build; loaded again on asking.
+const toast = useToast()
+const samples = ref<SampleState | null>(null)
+onMounted(readSamples)
+const loadingSamples = ref(false)
+async function readSamples() {
+  const state = await api.samples(props.projectId).catch(() => null)
+  samples.value = Array.isArray(state?.models) ? state : null
+}
+async function loadSamples() {
+  loadingSamples.value = true
+  try {
+    const loaded = await api.loadSamples(props.projectId)
+    toast.add({ title: `Loaded the sample data: ${loaded.summary}.`, color: 'success', icon: 'check' })
+    await readSamples()
+  } catch (e) {
+    toast.add({ title: errorText(e, 'The sample data couldn\'t be loaded.'), color: 'error', icon: 'alert-triangle' })
+  } finally {
+    loadingSamples.value = false
+  }
+}
+const samplesText = computed(() => samples.value?.models.map(m => `${m.model} (${m.records})`).join(', ') ?? '')
 const aiBlocked = computed(() => dirty.value ? 'Save or discard your changes first: the AI works on what\'s saved.' : null)
 const exportable = computed(() => !!record.value && !source.value && !!model.value?.document.models.some(m => m.name === record.value!.name))
 const exportItems = computed(() => record.value ? [{ kind: record.value.shape ? 'shape' : record.value.fileType ? 'fileType' : 'model', name: record.value.name }] : [])
@@ -817,6 +840,7 @@ const builtCommit = computed(() => model.value?.build?.builtCommit ?? null)
 async function built(run: BuildRun) {
   if (run.status === 'Succeeded' || run.status === 'Warning') {
     await load()
+    void readSamples()
     emit('saved')
   }
 }
@@ -957,6 +981,13 @@ const slideoverOpen = computed({
       <p v-else-if="doc.interface" class="px-3 pb-3 small text-secondary mb-0">
         Every model implements <code>{{ doc.interface }}</code>.
       </p>
+      <div v-if="!source && samples?.models.length" class="px-3 pb-3 small text-secondary" data-testid="sample-data">
+        Sample data: {{ samplesText }}.
+        <template v-if="samples.loadedAt && samples.current"> Loaded into Development {{ new Date(samples.loadedAt).toLocaleString() }}.</template>
+        <template v-else> It loads into Development when it's built.</template>
+        <TButton v-if="canEdit" size="xs" variant="ghost" color="neutral" icon="database-import" :label="samples.current ? 'Load again' : 'Load now'" class="ms-1"
+          :loading="loadingSamples" title="Puts the sample records in Development, in place of the ones loaded before; other records stay" @click="loadSamples" />
+      </div>
       <p v-if="apiExample" class="px-3 pb-3 small text-secondary mb-0">
         With an Api Key, the API serves {{ record ? record.name : 'them' }} at <code class="text-break">{{ apiExample }}</code>
         <TCopyButton v-if="record" :text="apiExample" size="xs" variant="ghost" icon-only label="Copy the address" class="ms-1" />
@@ -1372,7 +1403,8 @@ const slideoverOpen = computed({
 
     <ExportPieceModal v-model:open="exportOpen" :project-id="projectId" :items="exportItems" />
     <ImportPieceModal v-model:open="importPieceOpen" :project-id="projectId" @imported="load" />
-    <AiChatPanel v-if="aiStatus?.available" v-model:open="aiOpen" :project-id="projectId" place="model-builder" :context="aiContext" :blocked="aiBlocked" @saved="load" />
+    <AiChatPanel v-if="aiStatus?.available" v-model:open="aiOpen" :project-id="projectId" place="model-builder" :context="aiContext" :blocked="aiBlocked"
+      @saved="load(); readSamples()" />
     <ModelImportDialog v-model:open="importOpen" :project-id="projectId" :taken="[...allModels, ...doc.datasets.map(d => d.name)]" @add="addImported" />
 
     <SchemaCheckModal v-if="schemaLocked" v-model:open="checkOpen" :project-id="projectId" :source="selectedSource ?? null"

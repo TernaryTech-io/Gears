@@ -87,7 +87,7 @@ public class AiToolsTests
         using var host = new GearsHost();
         var draft = Draft();
         var tools = host.Services.GetRequiredService<AiToolset>().For(draft, AiReference.Places.ModelBuilder).ToDictionary(t => t.Name);
-        Assert.Equal(["gears_overview", "describe", "check_project", "get_model", "save_model", "remove_model", "rename_model", "rename_property", "get_dataset", "save_dataset", "remove_dataset"], tools.Keys);
+        Assert.Equal(["gears_overview", "describe", "check_project", "get_model", "save_model", "remove_model", "rename_model", "rename_property", "get_dataset", "save_dataset", "remove_dataset", "get_samples", "save_samples", "remove_samples"], tools.Keys);
 
         // The schema a provider sees: enums by name, with the descriptions.
         var schema = tools["save_model"].JsonSchema.GetRawText();

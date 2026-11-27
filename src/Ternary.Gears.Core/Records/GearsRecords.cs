@@ -929,3 +929,46 @@ public class GearsAiUsage : RecordBase, IGearsRecord
     /// <summary>Tokens written.</summary>
     public long OutputTokens { get; set; }
 }
+
+/// <summary>A sample record loaded into an environment's database (AI-Studio-Plan step 5), kept so the next load replaces it.</summary>
+[DbTable("gears_ai_samples")]
+public class GearsAiSample : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>Its model.</summary>
+    public string Model { get; set; } = string.Empty;
+
+    /// <summary>Its ref in the samples, if it had one.</summary>
+    public string? Ref { get; set; }
+
+    /// <summary>The record's key, as text.</summary>
+    public string RecordId { get; set; } = string.Empty;
+}
+
+/// <summary>When a project's samples were last loaded into an environment, and which (by their hash).</summary>
+[DbTable("gears_ai_sample_loads")]
+public class GearsAiSampleLoad : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The samples' hash: a load of the same ones again is skipped.</summary>
+    public string Hash { get; set; } = string.Empty;
+
+    /// <summary>The commit they were read at.</summary>
+    public string Commit { get; set; } = string.Empty;
+
+    /// <summary>When.</summary>
+    public DateTime At { get; set; }
+
+    /// <summary>How many records it added.</summary>
+    public int Records { get; set; }
+}

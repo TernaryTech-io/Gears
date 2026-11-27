@@ -175,6 +175,12 @@ public sealed class AiChecker(PageDataService data, WorkflowService workflows)
             foreach (var workflow in Workflows(draft))
                 if (WorkflowFile(draft, workflow.Name) is { } path && Changed(path))
                     issues.AddRange((await WorkflowAsync(draft, workflow, token)).Errors.Select(i => $"Workflow {workflow.Name}: {i}"));
+            // Sample data, against the model as the turn leaves it.
+            var samples = AiSampleFiles.Of(draft.Files);
+            var removedSamples = draft.FileChanges().Delete.Any(p => p.StartsWith(AiSampleFiles.Folder + "/", StringComparison.Ordinal));
+            foreach (var (model, records) in samples)
+                if (modelChanged || removedSamples || Changed(AiSampleFiles.PathOf(model)))
+                    issues.AddRange(AiSampleFiles.Check(draft.Model, model, records, samples).Select(i => $"Sample data: {i}"));
         }
         catch (GearsException e) when (e.Error == GearsError.Validation)
         {

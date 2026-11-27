@@ -48,7 +48,8 @@ public sealed class ModelService(
     IDataSourceProvider<IGearsRecord, Key> db,
     LicenseService licenses,
     Automation.ModelLibraries libraries,
-    Hosting.AppHostManager apps)
+    Hosting.AppHostManager apps,
+    IEnumerable<IDevelopmentBuilt> followers)
 {
     /// <summary>
     /// The model at the head commit; an empty document before the first save. With
@@ -313,9 +314,13 @@ public sealed class ModelService(
                         && !await TestNodesAsync(project, context))
                         return new BuildOutcome(BuildStatus.Failed);
                     context.Log("No model changes to build: the database is up to date.");
+                    var head = await workspace.HeadAsync(project, context.Token);
+                    // The database is the head's model's: what follows a build (changed sample data) follows this one too.
+                    if (environments.Info(project, EnvironmentSlug.Development).AppliedCommit is not null)
+                        await FollowAsync(project, head, context);
                     context.Log("What's running restarts on the head where it reads changed files.");
                     environments.NotifyBuilt(project);
-                    return new BuildOutcome(BuildStatus.Succeeded, await workspace.HeadAsync(project, context.Token));
+                    return new BuildOutcome(BuildStatus.Succeeded, head);
                 }
                 return await StoppedForBuildAsync(project, context, () => BuildSavesAsync(project, user, pending, title, context));
             });
@@ -341,6 +346,9 @@ public sealed class ModelService(
         try
         {
             outcome = await build();
+            // What follows a build that updated Development (its sample data, AI-Studio-Plan step 5), while its parts are stopped.
+            if (outcome is { Status: not BuildStatus.Failed, Commit: { } built } && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == built)
+                await FollowAsync(project, built, context);
             return outcome;
         }
         finally
@@ -350,6 +358,22 @@ public sealed class ModelService(
             if (stopped.Count > 0 && !released && !context.Token.IsCancellationRequested)
                 await apps.RestoreAsync(project, EnvironmentSlug.Development, stopped, context,
                     outcome is { Status: BuildStatus.Failed } ? "the build failed." : "the database wasn't updated.");
+        }
+    }
+
+    /// <summary>What follows a build that updated Development; a failure is a warning in its log.</summary>
+    private async Task FollowAsync(GearsProject project, string commit, BuildContext context)
+    {
+        foreach (var follower in followers)
+        {
+            try
+            {
+                await follower.BuiltAsync(project, commit, context);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                context.Log($"Warning: {e.Message}");
+            }
         }
     }
 
@@ -678,4 +702,11 @@ public sealed class ModelService(
             1 => $"{changes[0].Target}: {changes[0].Description.TrimEnd('.')}",
             _ => $"Update the model ({changes.Count} changes)"
         };
+}
+
+/// <summary>What follows a build that updated Development's database (loading its sample data, say); its failure is a warning in the build's log, never the build's.</summary>
+public interface IDevelopmentBuilt
+{
+    /// <summary>After the build, with Development's running parts still stopped.</summary>
+    Task BuiltAsync(GearsProject project, string commit, Workspaces.BuildContext context);
 }

@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Sharing;
@@ -34,8 +36,56 @@ public static class AiTools
         Tool(([Description("The dataset's name.")] string name) => GetDataset(draft, name), "get_dataset", "A dataset (a pick list) and its values."),
         Tool(([Description("The dataset, whole.")] AiDataset dataset) => SaveDataset(draft, dataset), "save_dataset",
             "Adds a dataset (a pick list, such as statuses), or replaces the one by its name. A model uses it through a HasOne relation to it."),
-        Tool(([Description("The dataset's name.")] string name) => RemoveDataset(draft, name), "remove_dataset", "Removes a dataset. Relations to it must go first.")
+        Tool(([Description("The dataset's name.")] string name) => RemoveDataset(draft, name), "remove_dataset", "Removes a dataset. Relations to it must go first."),
+        Tool(([Description("The model's name.")] string model) => GetSamples(draft, model), "get_samples", "A model's sample records, as saved."),
+        Tool(([Description("The model's name.")] string model, [Description("Its sample records, all of them: each its values by property name, a ref others link to, and a has-one relation by its name (a sample's ref, or a dataset's value).")] JsonElement records)
+            => SaveSamples(draft, model, records), "save_samples",
+            "Sets a model's sample records (describe samples), replacing those it had: realistic ones for trying the app, a handful to a few dozen. Save the samples of the models a relation names first. They load into Development at the next build."),
+        Tool(([Description("The model's name.")] string model) => RemoveSamples(draft, model), "remove_samples", "Removes a model's sample records.")
     ];
+
+    // ---- Samples ----
+
+    private static object GetSamples(AiDraft draft, string model)
+        => draft.Files.TryGetValue(AiSampleFiles.PathOf(NameOf(draft, model)), out var file) ? file! : $"{model} has no samples.";
+
+    private static string NameOf(AiDraft draft, string model) => draft.Model.Models.FirstOrDefault(m => AiSpecs.Same(m.Name, model))?.Name ?? model.Trim();
+
+    /// <summary>Sets a model's samples in the draft, if they fit its model and name samples there are.</summary>
+    public static AiChangeResult SaveSamples(AiDraft draft, string model, JsonElement records)
+    {
+        if (records.ValueKind != JsonValueKind.Array || records.EnumerateArray().Any(r => r.ValueKind != JsonValueKind.Object))
+            return AiChangeResult.Refused("Not saved.", ["Send the records as a list of objects."]);
+        var name = NameOf(draft, model);
+        List<JsonObject> list = [.. records.EnumerateArray().Select(r => JsonNode.Parse(r.GetRawText())!.AsObject())];
+        var all = AiSampleFiles.Of(draft.Files);
+        all[name] = list;
+        if (AiSampleFiles.Check(draft.Model, name, list, all) is { Count: > 0 } issues)
+            return AiChangeResult.Refused($"{name}'s samples aren't saved. Fix these and send them again.", issues.Take(20));
+        var path = AiSampleFiles.PathOf(name);
+        var existed = draft.Files.ContainsKey(path);
+        draft.Files[path] = AiSampleFiles.File(list);
+        draft.Note("sample data for", name, existed ? "Change" : "Add");
+        return AiChangeResult.Done($"Saved {list.Count} sample {(list.Count == 1 ? "record" : "records")} for {name}. They load into Development at the next build (or with Load now, in the Model Builder).");
+    }
+
+    private static AiChangeResult RemoveSamples(AiDraft draft, string model)
+    {
+        var path = AiSampleFiles.PathOf(NameOf(draft, model));
+        if (!draft.Files.TryGetValue(path, out var file))
+            return AiChangeResult.Refused("Nothing removed.", [$"{model} has no samples."]);
+        draft.Files.Remove(path);
+        // Other samples that link to them stop it.
+        var all = AiSampleFiles.Of(draft.Files);
+        var broken = all.SelectMany(s => AiSampleFiles.Check(draft.Model, s.Key, s.Value, all)).ToList();
+        if (broken.Count > 0)
+        {
+            draft.Files[path] = file;
+            return AiChangeResult.Refused($"{NameOf(draft, model)}'s samples aren't removed: other samples link to them.", broken.Take(5));
+        }
+        draft.Note("sample data for", NameOf(draft, model), "Remove");
+        return AiChangeResult.Done($"Removed {NameOf(draft, model)}'s samples; the next build takes them out of Development.");
+    }
 
     // ---- The project at a glance ----
 
@@ -63,6 +113,9 @@ public static class AiTools
                 text.Append("- ").Append(dataset.Name).Append(" (").Append(dataset.ValueType).Append(dataset.Multiple ? ", several" : "").Append("): ")
                     .AppendJoin(", ", dataset.Values.Select(v => v.Display is null ? v.Value : $"{v.Value} \"{v.Display}\"")).AppendLine();
         }
+        var sampled = AiSampleFiles.Of(draft.Files);
+        if (sampled.Count > 0)
+            text.Append("Sample data: ").AppendJoin(", ", sampled.Select(s => $"{s.Key} ({s.Value.Count})")).AppendLine(".");
         var shapes = draft.Model.Models.Where(m => m.Shape).Select(m => m.Name).ToList();
         if (shapes.Count > 0)
             text.Append("Shapes (structures for automations): ").AppendJoin(", ", shapes).AppendLine();

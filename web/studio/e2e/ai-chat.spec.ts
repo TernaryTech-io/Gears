@@ -72,3 +72,36 @@ test('Ask AI works on the models and saves what it changed as one change', async
   await expect.poll(() => (turn?.history as unknown[] | undefined)?.length).toBe(2)
   expect((turn!.history as { role: string }[]).map(m => m.role)).toEqual(['user', 'assistant'])
 })
+
+test('The Model Builder shows the sample data, and loads it on asking', async ({ page }) => {
+  let loaded = false
+  await page.route(url => url.pathname.startsWith('/api/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/setup') return json(route, { complete: true, mode: 'Dev' })
+    if (path === '/api/auth/me') return json(route, { id: 'u1', email: 'pat@example.com', name: 'Pat Builder', isAdmin: true, disabled: false, mustChangePassword: false, hasPassword: true, externalLogins: [] })
+    if (path === '/api/license') return json(route, { state: 'Valid', readOnly: false, growthBlocked: false, edition: 'Team', organization: 'Example', limits: null, usage: { projects: 1, builderSeats: 1, editorSeats: 0, viewers: 0, seats: 1 }, offline: false })
+    if (path === '/api/projects/p1') return json(route, { id: 'p1', name: 'Field Desk', slug: 'field-desk', description: null, rootNamespace: 'FieldDesk', provider: 'SqlLite', role: 'Owner', created: at })
+    if (path === '/api/projects/p1/environments')
+      return json(route, [{ slug: 'development', name: 'Development', description: null, order: 0, configured: true, isDefault: true, connectionString: null, appliedCommit: 'abc', appliedAt: at, resultLimit: 2000 }])
+    if (path === '/api/projects/p1/model')
+      return json(route, { document: { interface: 'IFieldDesk', baseCommit: 'abc', models: [{ name: 'Customer', properties: [field('Name')], relations: [] }], datasets: [], dataSources: [] },
+        provider: 'SqlLite', navigations: true, references: true, migrations: true, canEdit: true, build: null })
+    if (path === '/api/ai/status') return json(route, { available: false, reason: 'AI is off.', model: null })
+    if (path === '/api/projects/p1/samples')
+      return json(route, { models: [{ model: 'Customer', records: 2 }, { model: 'Job', records: 3 }], loadedAt: loaded ? at : null, loadedRecords: loaded ? 5 : 0, current: loaded })
+    if (path === '/api/projects/p1/samples/load') { loaded = true; return json(route, { summary: '2 Customer, 3 Job' }) }
+    return json(route, request.method() === 'GET' ? [] : {}, request.method() === 'GET' ? 200 : 404)
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  page.setDefaultTimeout(15_000)
+  await page.goto('/projects/p1/model')
+
+  // AI off: no chat; the samples are the project's, shown all the same.
+  await expect(page.getByTestId('sample-data')).toContainText('Sample data: Customer (2), Job (3). It loads into Development when it\'s built.')
+  await expect(page.getByRole('button', { name: 'Ask AI' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Load now' }).click()
+  await expect(page.getByText('Loaded the sample data: 2 Customer, 3 Job.')).toBeVisible()
+  await expect(page.getByTestId('sample-data')).toContainText('Loaded into Development')
+  await expect(page.getByRole('button', { name: 'Load again' })).toBeVisible()
+})

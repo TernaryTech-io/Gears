@@ -92,6 +92,8 @@ export interface AiChatMessage { role: 'user' | 'assistant'; text: string }
  * problem (error), and the end (done).
  */
 export interface AiEvent { type: 'text' | 'tool' | 'result' | 'saved' | 'unsaved' | 'error' | 'done'; text?: string; tool?: string; saved?: boolean; commit?: string; changes?: string[]; issues?: string[] }
+/** A project's sample data (AI-Studio-Plan step 5): each model's sample records, and when they were last loaded into Development. */
+export interface SampleState { models: { model: string; records: number }[]; loadedAt: string | null; loadedRecords: number; current: boolean }
 /** A node package added from a feed, and the commit. */
 export interface NodePackageAdded { id: string; version: string; feed: string; commit: string }
 export interface ExportDependency { kind: string; name: string; usedBy: string }
@@ -1466,6 +1468,10 @@ export const api = {
     }
     if (buffer.trim()) onEvent(JSON.parse(buffer) as AiEvent)
   },
+  /** The project's sample data, and when it was last loaded into Development. */
+  samples: (id: string) => request<SampleState>('GET', `/projects/${id}/samples`),
+  /** Loads the sample data into Development again, in place of the samples loaded before (Builders). */
+  loadSamples: (id: string) => request<{ summary: string }>('POST', `/projects/${id}/samples/load`),
   /** The install's AI provider (Administrators). */
   aiSettings: () => request<AiSettings>('GET', '/ai/settings'),
   /** Keeps the AI provider (Administrators). */
