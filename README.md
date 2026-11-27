@@ -13,7 +13,6 @@ A self-hosted low-code builder for data-driven apps. The plan is
 | `web/studio/` | Gears Studio (Vue 3, Vite, TypeScript, on Gears UI). Builds into the server's `wwwroot`. |
 | `web/gears.ui/` | Gears UI, the Studio's and generated applications' Vue components on Tabler: its own repository ([Gears.UI](https://github.com/TernaryTech-io/Gears.UI)), published to npm as `@ternarytech-io/gears-ui`. Not tracked here. |
 | `tests/` | xunit.v3: Core services on SQLite (plus other providers on demand) and server integration tests. |
-| `archive/` | The old work-engine port and ROADMAP, kept for Phase 8. Not built. |
 
 ## Run it locally
 
