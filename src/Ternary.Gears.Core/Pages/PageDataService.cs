@@ -271,6 +271,9 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         {
             source = string.IsNullOrEmpty(item.Source) ? null : item.Source;
             List<FilterNode> conditions = [.. ConditionsOf(item, request.Values)];
+            // One record (Page-Records-Plan step 2): the one its Record id names, which the page works out and sends as $record; none without one.
+            if (item.One)
+                conditions.Add(RecordCondition(item, request.Values));
             if (request.Filter is { Children.Count: > 0 } extra)
                 conditions.Add(extra);
             query = new QueryModel
@@ -292,7 +295,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         if (request.Sort is { Count: > 0 } sort)
             query.Sort = sort;
         query.Skip = Math.Max(request.Skip, 0);
-        query.Take = Math.Clamp(request.Take, 1, QueryRunner.MaxRows);
+        query.Take = item.One ? 1 : Math.Clamp(request.Take, 1, QueryRunner.MaxRows);
 
         QueryResult result;
         if (source is null)
@@ -529,6 +532,22 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             yield return condition;
         }
     }
+
+    /// <summary>The value the page sends a one-record item's Record id as.</summary>
+    public const string RecordValue = "$record";
+
+    /// <summary>
+    /// A one-record item's condition: its record field equals the Record id the page sent; with
+    /// none, a condition no record meets (the field empty and not), so it loads none.
+    /// </summary>
+    public static FilterNode RecordCondition(DataItem item, IReadOnlyDictionary<string, JsonElement>? values)
+        => values is not null && values.TryGetValue(RecordValue, out var id) && TextOf(id) is { } text
+            ? new FilterCondition { Field = item.KeyField, Operator = FilterOperator.Equals, Value = text }
+            : new FilterGroup
+            {
+                Logic = FilterLogic.And,
+                Children = [new FilterCondition { Field = item.KeyField, Operator = FilterOperator.IsEmpty }, new FilterCondition { Field = item.KeyField, Operator = FilterOperator.IsNotEmpty }]
+            };
 
     /// <summary>A component's value as the query takes it (invariant text); <see langword="null"/> when it's empty.</summary>
     private static string? TextOf(JsonElement value) => value.ValueKind switch

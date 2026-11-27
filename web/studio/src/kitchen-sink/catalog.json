@@ -497,6 +497,11 @@
           "name": "params",
           "type": "object",
           "description": "The values in the page\u0027s address, by name."
+        },
+        {
+          "name": "record",
+          "type": "object",
+          "description": "The page\u0027s record (its data item marked so), by field; null for none."
         }
       ],
       "sizing": "Hug"
@@ -29551,6 +29556,12 @@
         "label": "Error",
         "description": "A component reading it couldn\u0027t load its rows.",
         "source": null
+      },
+      {
+        "name": "notFound",
+        "label": "Not found",
+        "description": "It loads one record, and there\u0027s none with that id (or no id).",
+        "source": null
       }
     ],
     "methods": [
@@ -29577,6 +29588,16 @@
         "name": "total",
         "type": "number",
         "description": "How many rows its filters give."
+      },
+      {
+        "name": "record",
+        "type": "object",
+        "description": "When it loads one record: the record, by field; null while it loads or when there\u0027s none."
+      },
+      {
+        "name": "found",
+        "type": "boolean",
+        "description": "When it loads one record: whether there\u0027s one."
       }
     ],
     "sizing": "Hug"

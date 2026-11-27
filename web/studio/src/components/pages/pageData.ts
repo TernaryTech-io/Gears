@@ -17,6 +17,8 @@ import { transforms, type Transformer } from './transforms'
 export const pageSizes = [10, 25, 50, 100, 250, 0]
 /** The most rows one request returns (QueryRunner.MaxRows). */
 export const maxRequestRows = 1000
+/** The value a one-record item's Record id is sent as (PageDataService.RecordValue). */
+export const RECORD_VALUE = '$record'
 
 // ---- The data items a component can see ----
 
@@ -133,6 +135,8 @@ export function bindingOf(value: JsonValue | undefined, scope: DataScope = noSco
       const v = valueOf(f.component)
       if (v !== undefined) values[f.component] = v
     }
+  // One record: its Record id, worked out by the page (the runtime answers $record:{id}).
+  if (item?.one && valueOf) values[RECORD_VALUE] = valueOf(`${RECORD_VALUE}:${item.id}`) ?? null
   return {
     ...own, dataItem: item,
     source: item?.source ?? null, model: item && !item.query ? item.model : null, query: item?.query || null,

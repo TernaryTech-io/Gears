@@ -54,7 +54,7 @@ public static class PageExpressions
     /// <summary>The names every expression can read, besides the page's components, data items and variables.</summary>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> Globals = new Dictionary<string, IReadOnlyList<string>>
     {
-        ["page"] = ["params"],
+        ["page"] = ["params", "record"],
         ["user"] = ["name", "email", "groups"],
         ["app"] = ["environment", "theme"],
         // The day today and this moment (Page-Records-Plan step 1).
@@ -172,7 +172,7 @@ public static class PageExpressions
         {
             if (Has(root, global) is { } problem)
                 return problem;
-            if (root == "page" && members.Count > 1 && scope.Params.All(p => p.Name != members[1]))
+            if (root == "page" && members.Count > 1 && members[0] == "params" && scope.Params.All(p => p.Name != members[1]))
                 return scope.Params.Count == 0
                     ? $"the page's address takes no values; add {members[1]} in the page's Address values."
                     : $"the page's address has no value {members[1]}. It has {string.Join(", ", scope.Params.Select(p => p.Name))}.";

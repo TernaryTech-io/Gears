@@ -444,10 +444,13 @@ public static class ComponentCatalog
             case "dataItem":
                 state.AddRange([new("loading", "boolean", "Whether a component reading it is loading."),
                     new("error", "text", "Why the last load failed; empty when it didn't."),
-                    new("total", "number", "How many rows its filters give.")]);
+                    new("total", "number", "How many rows its filters give."),
+                    new("record", "object", "When it loads one record: the record, by field; null while it loads or when there's none."),
+                    new("found", "boolean", "When it loads one record: whether there's one.")]);
                 break;
             case PageType:
                 state.Add(new("params", "object", "The values in the page's address, by name."));
+                state.Add(new("record", "object", "The page's record (its data item marked so), by field; null for none."));
                 break;
         }
         if (type.Property("hidden") is not null)
@@ -2554,7 +2557,8 @@ public static class ComponentCatalog
         "data", 0, 0, [],
         [
             new("load", "Load", "Every component reading it has its rows."),
-            new("error", "Error", "A component reading it couldn't load its rows.")
+            new("error", "Error", "A component reading it couldn't load its rows."),
+            new("notFound", "Not found", "It loads one record, and there's none with that id (or no id).")
         ],
         [new("refresh", "Refresh", "Every component reading it loads again.", [])],
         []);

@@ -2,11 +2,14 @@
 // One data item in the inspector: its name, its data source (the Project Database or an External
 // Data Source), then a model or a shared saved query. A model has filters (all must hold; each a
 // fixed value or another component's) and a sort its components start in. A saved query brings
-// its own filter and sort.
+// its own filter and sort. A model's item can load one record instead (Page-Records-Plan step 2):
+// the one its Record id names ({{ page.params.id }}), found by Id or another field, read as
+// {{ name.record.Field }}; one of the page's own can be the page's record ({{ page.record.Field }}).
 import { computed, ref, watch } from 'vue'
 import type { DataFilter, DataItem } from '../../api'
 import { useBuilder } from './builder'
 import FilterEditor from './FilterEditor.vue'
+import ExpressionInput from './ExpressionInput.vue'
 import HandlerList from './HandlerList.vue'
 import { fieldsFor, savesTo, usePageData } from './pageData'
 // The code editor's own entry; Monaco loads the first time an editor is shown.
@@ -76,6 +79,21 @@ function addFilter() {
   if (field) setFilters([...filters.value, { field: field.name, operator: field.operators.includes('Equals') ? 'Equals' : field.operators[0]!, value: '' }])
 }
 
+// ---- One record ----
+const loadItems = [{ label: 'Rows', value: 'rows' }, { label: 'One record', value: 'one' }]
+const owner = computed(() => builder.locateItem(props.item.id)?.owner ?? null)
+function chooseLoads(value: string | number | undefined) {
+  if (value === 'one') builder.setItem(props.item.id, { one: true, recordId: props.item.recordId ?? '{{ page.params.id }}' })
+  else builder.setItem(props.item.id, { one: false, recordId: null, recordField: null, pageRecord: false })
+}
+// The fields it can be found by: its key first, then the rest that can be compared as equal.
+const keyItems = computed(() => [{ label: 'Id', value: '' }, ...fields.value.filter(f => f.name !== 'Id' && f.operators.includes('Equals')).map(f => ({ label: f.name, value: f.name, description: f.type }))])
+function choosePageRecord(on: boolean) {
+  // One per page: marking this one unmarks the others.
+  if (on) for (const other of builder.page.value.data ?? []) if (other.id !== props.item.id && other.pageRecord) builder.setItem(other.id, { pageRecord: false })
+  builder.setItem(props.item.id, { pageRecord: on })
+}
+
 // ---- The sort ----
 const sort = computed(() => props.item.sort ?? null)
 function addSort() {
@@ -113,6 +131,21 @@ function addSort() {
       </template>
 
       <template v-if="item.model && !queryMode">
+        <TTabs :model-value="item.one ? 'one' : 'rows'" :items="loadItems" variant="segmented" size="sm" :class="{ 'pe-none opacity-50': disabled }"
+          aria-label="Loads" @update:model-value="chooseLoads" />
+        <template v-if="item.one">
+          <TFormField label="Record id" required class="mb-0" description="Which record: {{ page.params.id }} opens the one the address names.">
+            <ExpressionInput :model-value="item.recordId ?? ''" :from="owner" whole placeholder="{{ page.params.id }}" aria-label="Record id" :disabled="disabled"
+              @update:model-value="v => builder.setItem(item.id, { recordId: v || null }, `${item.id}.recordId`)" />
+          </TFormField>
+          <TFormField label="Found by" class="mb-0" description="The field that holds it: Id, or another that's one per record (a code, a slug).">
+            <TSelect :model-value="item.recordField ?? ''" :items="keyItems" size="sm" :disabled="disabled" aria-label="Found by"
+              @update:model-value="v => builder.setItem(item.id, { recordField: v ? String(v) : null })" />
+          </TFormField>
+          <TSwitch v-if="!owner" :model-value="!!item.pageRecord" :disabled="disabled" label="The page's record" class="mb-0"
+            description="Read anywhere on the page, its modules and footer too, as {{ page.record.Name }}." @update:model-value="v => choosePageRecord(!!v)" />
+          <div class="small text-secondary">Read it as <code v-pre>{{</code> <code>{{ item.pageRecord ? 'page' : item.name }}.record.Field</code> <code v-pre>}}</code>; <code>{{ item.name }}.found</code> says whether there's one.</div>
+        </template>
         <FilterEditor v-for="(f, i) in filters" :key="i" :filter="f" :fields="fields" :disabled="disabled" :label="filters.length > 1 ? `Filter ${i + 1}` : 'Filter'"
           @change="next => setFilters(filters.map((x, j) => (j === i ? next : x)), `${item.id}.filter${i}`)"
           @remove="setFilters(filters.filter((_, j) => j !== i))" />

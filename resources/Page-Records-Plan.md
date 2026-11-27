@@ -64,7 +64,7 @@ asking and by dates relative to today. And the expression fields should offer wh
 
 ## Steps (proposed)
 
-1. **Dates and the language.** *Built (awaiting review).*
+1. **Dates and the language.** *Committed (4cf5545).*
    - **Both evaluators** (the Studio's `dates.ts` in `expressions.ts`, the server's
      `ExpressionDates` in `Expressions.cs`, which workflows and pipelines use too) and the page
      checker (`PageExpressions`) have `addDays`, `addMonths`, `addYears`, `startOf`, `endOf`
@@ -83,9 +83,30 @@ asking and by dates relative to today. And the expression fields should offer wh
    - Tests: 33 shared cases (ExpressionCases.json: both sides, 116 in all), the Studio's own
      (`npm run test:expressions`: today, now, a moment's local day), `ExpressionDatesTests` (the
      server's clock and zones, the checker).
-2. **One-record data items** (PageDocument, PageRules, PageDataService reading one by id with the
-   item's model access, the runtime's state and events, the Page Builder's data item editor), and
-   the page's record.
+2. **One-record data items, and the page's record.** *Built (awaiting review).*
+   - **The item** (`DataItem.One`, `RecordId`, `RecordField`, `PageRecord`): a model's item loads
+     one record, the one whose field (Id unless Found by names another, a code or slug) is its
+     Record id's value (an expression, `{{ page.params.id }}`). Its state adds `record` (by field;
+     null while it loads or when there's none) and `found`; its events add Not found. One of the
+     page's own one-record items can be **the page's record**: `{{ page.record.Field }}` anywhere
+     on the page, in its modules (their runtime asks the page) and in the app's footer (the page
+     reports it up).
+   - **Read:** the page works out the Record id and sends it as `$record` with the item's other
+     filter values; the server adds "field equals it" to the item's filters and reads at most one
+     row. No id (or an empty one) reads none: a condition nothing meets.
+   - **Rules:** one record comes from a model, not a saved query; it needs a Record id, checked as
+     expressions are; only a one-record item has one, or is the page's record; the page's record
+     is one of the page's own items, and there's one. `page.x.y` is only checked as an address
+     value for `page.params` (it refused `page.record.Status` before).
+   - **The Page Builder:** a model's item has Loads: Rows or One record; One record has Record id
+     (an expression), Found by (Id or a field that compares as equal), and The page's record (for
+     the page's own items; marking one unmarks the others).
+   - Forms aren't bound to it: a form's record id `{{ page.record.Id }}` loads it again, which
+     is fine for now.
+   - Tests: `PageRecordsTests` (Core: rules, the read's condition), `PageRecordsServerTests` (a
+     CSV source's record by Email through the route, none without an id, a saved page's item read
+     by name, its Record id checked), `e2e/page-records.spec.ts` (the app: the title from
+     `page.record`, another address, Not found).
 3. **Expression filters** (DataFilter's expression and When empty, the runtime working them out
    and reloading, the filter editor's expression field).
 4. **Query placeholders** (the query model's filter values with expressions, worked out in

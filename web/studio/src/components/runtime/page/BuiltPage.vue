@@ -24,9 +24,11 @@ const props = defineProps<{
   scripts?: boolean; scriptSeconds?: number
   /** The signed-in user's User Groups in the environment, by name (`{{ user.groups }}`). */
   groups?: string[]
+  /** For the app's footer: the shown page's record ({{ page.record }}). */
+  pageRecord?: Record<string, unknown> | null
 }>()
 /** `heading`: the page's Title, worked out (it can read the page's values), for the app's header; null for none. */
-const emit = defineEmits<{ heading: [title: string | null] }>()
+const emit = defineEmits<{ heading: [title: string | null]; record: [record: Record<string, unknown> | null] }>()
 const route = useRoute()
 const router = useRouter()
 const colorMode = useColorMode()
@@ -37,6 +39,7 @@ const runtime = createPageRuntime(props.page, props.catalog, {
   href: to => router.resolve({ name: 'app', params: { id: props.projectId, environment: props.environment, page: to.page }, query: to.values ?? {} }).href,
   projectId: props.projectId, environment: props.environment, resultLimit: props.resultLimit, models: props.models, readOnly: props.readOnly ?? null,
   modules: props.modules ?? [], scripts: props.scripts !== false, scriptSeconds: props.scriptSeconds ?? 5,
+  pageRecord: () => props.pageRecord ?? null,
   // The address's values, and Go to: a page of the app (its values in the address), or a URL; here or in a new tab.
   query: () => Object.fromEntries(Object.entries(route.query).map(([k, v]) => [k, String(Array.isArray(v) ? v[0] ?? '' : v ?? '')])),
   navigate: to => {
@@ -87,6 +90,8 @@ function resize(event: PointerEvent, frame: PageComponent, side: 'left' | 'right
   event.preventDefault()
 }
 
+// The page's record, for the app's footer.
+watch(() => JSON.stringify(runtime.pageRecord()), () => emit('record', runtime.pageRecord()), { immediate: true })
 watch(() => runtime.prop(null, 'title'), title => emit('heading', typeof title === 'string' && title.trim() ? title.trim() : null), { immediate: true })
 
 onMounted(() => runtime.fire(null, 'load'))

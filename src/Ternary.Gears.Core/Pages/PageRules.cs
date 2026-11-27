@@ -448,6 +448,8 @@ public static partial class PageRules
             Add("data", $"A page has at most {MaxDataItems} data items, its containers' and panels' included.");
         var scopes = Scopes(page).ToList();
         CheckItems(page.Data, null, []);
+        if (page.Data.Count(i => i.PageRecord) > 1)
+            Add("data", "One data item can be the page's record: " + string.Join(", ", page.Data.Where(i => i.PageRecord).Select(i => i.Name)) + " all are.");
         foreach (var (component, _, outer) in scopes.Where(s => s.Component.Data.Count > 0))
         {
             if (ComponentCatalog.Find(component.Type) is { } holder && holder.Slots.Count == 0)
@@ -465,6 +467,11 @@ public static partial class PageRules
         foreach (var (item, owner) in Items(page))
             CheckEvents(ComponentCatalog.DataItemType, null, item.Events, $"{(owner is null ? "" : owner.Name + ".")}data.{item.Name}",
                 ScopeOf(owner is null ? page.Data : scopes.First(s => s.Component == owner).Visible), Add);
+
+        // A one-record item's Record id: it reads, and what it names is there.
+        foreach (var (item, owner) in Items(page))
+            if (item.One && PageExpressions.Has(item.RecordId) && PageExpressions.Check(item.RecordId!, ScopeOf(owner is null ? page.Data : scopes.First(s => s.Component == owner).Visible), true) is { } recordProblem)
+                Add($"{(owner is null ? "" : owner.Name + ".")}data.{item.Name}.recordId", $"Its Record id: {recordProblem}");
 
         // Expressions in bindable properties: they read, and what they name is there.
         CheckBound(pageType, page.Props, "page", ScopeOf(page.Data), Add);
@@ -535,6 +542,22 @@ public static partial class PageRules
                     Add(label, "It reads a model or a saved query, not both.");
                 if (!string.IsNullOrEmpty(item.Query) && (item.Filters.Count > 0 || item.Sort is not null))
                     Add(label, "A saved query's filter and sort are its own: it takes none of the data item's.");
+                // One record (Page-Records-Plan step 2): of a model, by an id; the page's record is the page's own, and one.
+                if (item.One)
+                {
+                    if (!string.IsNullOrEmpty(item.Query))
+                        Add(label, "One record comes from a model, not a saved query.");
+                    if (string.IsNullOrWhiteSpace(item.RecordId))
+                        Add(label, "Say which record it loads: its Record id, such as {{ page.params.id }}.");
+                    else if (item.RecordId.Length > PageExpressions.MaxLength)
+                        Add(label, $"Its Record id can be at most {PageExpressions.MaxLength} characters.");
+                    if (item.RecordField is { Length: > 100 })
+                        Add(label, "Its record field must be a field's name.");
+                }
+                else if (!string.IsNullOrEmpty(item.RecordId) || item.PageRecord)
+                    Add(label, "Only an item that loads one record has a Record id, or is the page's record.");
+                if (item.PageRecord && owner is not null)
+                    Add(label, "The page's record is one of the page's own data items, not a container's.");
                 if (item.Filters.Count > MaxItemFilters)
                     Add(label, $"A data item has at most {MaxItemFilters} filters.");
                 foreach (var filter in item.Filters)

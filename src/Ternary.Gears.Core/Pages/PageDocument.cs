@@ -112,6 +112,26 @@ public sealed class DataItem
     /// </summary>
     public string? Transform { get; set; }
 
+    /// <summary>
+    /// It loads one record of its model (Page-Records-Plan step 2), the one whose
+    /// <see cref="RecordField"/> is <see cref="RecordId"/>'s value, rather than rows for components:
+    /// read as <c>{{ name.record.Field }}</c>, and <c>found</c>.
+    /// </summary>
+    public bool One { get; set; }
+
+    /// <summary>For <see cref="One"/>: which record, an expression such as <c>{{ page.params.id }}</c>; none (or empty) loads none.</summary>
+    public string? RecordId { get; set; }
+
+    /// <summary>For <see cref="One"/>: the field the record is found by; none for <c>Id</c>.</summary>
+    public string? RecordField { get; set; }
+
+    /// <summary>For a page's own one-record item: the page's record, read anywhere on the page (its modules and footer too) as <c>{{ page.record.Field }}</c>. One per page.</summary>
+    public bool PageRecord { get; set; }
+
+    /// <summary>The field <see cref="One"/> finds its record by.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string KeyField => string.IsNullOrWhiteSpace(RecordField) ? "Id" : RecordField.Trim();
+
     /// <summary>Whether it names a model or a query.</summary>
     [JsonIgnore]
     public bool IsBound => !string.IsNullOrEmpty(Model) || !string.IsNullOrEmpty(Query);

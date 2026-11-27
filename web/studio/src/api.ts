@@ -1079,6 +1079,14 @@ export interface DataItem {
   events?: ComponentEventHandler[]
   /** A transformer: JavaScript (in the sandbox) given `rows`, returning the rows its components get. */
   transform?: string | null
+  /** It loads one record (Page-Records-Plan step 2): the one whose `recordField` (Id when none) is `recordId`'s value. */
+  one?: boolean
+  /** For one record: which, an expression such as {{ page.params.id }}. */
+  recordId?: string | null
+  /** For one record: the field it's found by; none for Id. */
+  recordField?: string | null
+  /** A page's one-record item that's the page's record: {{ page.record.Field }} anywhere on the page. */
+  pageRecord?: boolean
 }
 /** A component's data: the data item it reads, rows per page (0: none), and a filter and sort of its own. */
 export interface DataBinding { item: string | null; pageSize: number; filter: DataFilter | null; sort: DataSort | null }
