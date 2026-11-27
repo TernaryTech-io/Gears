@@ -142,13 +142,18 @@ asking and by dates relative to today. And the expression fields should offer wh
    - Tests: `QueryPlaceholdersTests` (Core: who, lists, empty values, dates in a zone, errors),
      the server test (a saved query `{{ user.email }}` on a CSV source read by two people, each
      their own row; a value a page sends changes nothing).
-5. **Suggestions.** *Built (awaiting review).* The expression field (`ExpressionInput`) offers,
+5. **Suggestions.** *Committed (764e0e1).* The expression field (`ExpressionInput`) offers,
    as `{{ }}` is typed: `page.record.` the page's record item's fields; a one-record item's
    `record.` its fields; a form's `values.` and `record.` (and a table's, list's or chart's
    selected row or point) the fields of the item it reads; a Module component's components (with
    `hidden`), then theirs, as deep as modules go (their items' fields too); and, as before,
    `user`, `today`, `now` and the functions, the date ones included. Test:
    `e2e/suggestions.spec.ts` (the Page Builder over a fake server: each of them).
-6. **Exit test:** a Projects page lists projects, a click opens the Project page (`?id=`), which
-   loads the project, shows `{{ page.record.Name }}`, lists its Tasks by an expression filter,
-   its files, and a saved query "My recent tasks" filtered by `{{ user.id }}` and the last 30 days.
+6. **Exit test.** *Built (awaiting review).* `PageRecordsExitTests` (generated data, real
+   builds, records made through the running app): a Projects page lists the projects (a row's
+   click goes to the Project page with its id); the Project page loads Apollo by `$record` (the
+   page's record, its title `{{ page.record.Name }}`), lists its tasks by the expression filter on
+   `{{ page.record.Id }}` (Gemini's for Gemini's id; none without one, by Show no rows), and none
+   for an id there isn't; a file linked to Apollo is its Record files'; the app's runtime has the
+   page as saved; and the saved query "My recent tasks" (`{{ user.email }}`, due since
+   `{{ addDays(today, -30) }}`) gives Alan his two and Grace none (hers is 60 days old).
