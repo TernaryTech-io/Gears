@@ -60,7 +60,7 @@ export interface ImportPlanItem { kind: string; name: string; status: ImportItem
 /** What importing an export would do: each item, what it needs, and warnings (another provider). */
 export interface ImportPlan { name: string; provider: string | null; items: ImportPlanItem[]; needs: ExportNeeds; warnings: string[] }
 export type ImportChoice = 'Skip' | 'Replace' | 'KeepBoth'
-export interface ImportAnswer { kind: string; name: string; choice: ImportChoice }
+export interface ImportAnswer { kind: string; name: string; choice: ImportChoice; newName?: string | null }
 /** An import started: the project (a new one's id), and the run that commits it (none when nothing changed). */
 export interface ImportStarted { project: string; run: BuildRun | null }
 export interface ItemRef { kind: string; name: string }

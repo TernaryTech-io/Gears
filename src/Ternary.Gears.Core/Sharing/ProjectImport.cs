@@ -20,8 +20,8 @@ public sealed record ExportItem(string Kind, string Name, JsonNode? Content);
 /// <summary>What to do with an item that clashes: leave the project's (the default), take the import's in its place, or keep both.</summary>
 public enum ImportChoice { Skip, Replace, KeepBoth }
 
-/// <summary>The answer for one clashing item.</summary>
-public sealed record ImportAnswer(string Kind, string Name, ImportChoice Choice);
+/// <summary>The answer for one clashing item; Keep both takes <paramref name="NewName"/> for the import's (and what in it refers to it).</summary>
+public sealed record ImportAnswer(string Kind, string Name, ImportChoice Choice, string? NewName = null);
 
 /// <summary>An import's outcome: the model save's (its issues, the changes needing confirmation, the run that commits), and the project.</summary>
 public sealed record ImportResult(SaveResult Save, GearsProject Project);
@@ -247,12 +247,10 @@ public sealed class ProjectImport(ProjectExport exports, ModelService models, Pr
     /// and the pages' data items name them by their ids here. With <paramref name="build"/>,
     /// Development is built too; otherwise it's saved, for Build.
     /// </summary>
-    /// <exception cref="GearsException">An answer says Keep both, which comes later; or the project is busy.</exception>
+    /// <exception cref="GearsException">A Keep both has no new name, or one that's taken; a package no feed has; or the project is busy.</exception>
     public async Task<ImportResult> ApplyAsync(GearsProject project, GearsUser user, GearsExport incoming, IReadOnlyList<ImportAnswer> answers, bool build, bool confirmed,
         CancellationToken token = default)
     {
-        if (answers.FirstOrDefault(a => a.Choice == ImportChoice.KeepBoth) is { } both)
-            throw new GearsException(GearsError.Validation, $"Keep both ({both.Kind} {both.Name}) isn't offered yet: skip it, or replace the project's.");
         GearsExport? theirs = null;
         try
         {
@@ -261,6 +259,18 @@ public sealed class ProjectImport(ProjectExport exports, ModelService models, Pr
         catch (GearsException e) when (e.Error == GearsError.Validation)
         {
             // Nothing saved yet: everything is new.
+        }
+        // Keep both (step 3b): the import's item takes its new name, free here and in the import, and what refers to it follows.
+        var ours = theirs is null ? [] : ItemsOf(theirs);
+        foreach (var both in answers.Where(a => a.Choice == ImportChoice.KeepBoth))
+        {
+            if (string.IsNullOrWhiteSpace(both.NewName))
+                throw new GearsException(GearsError.Validation, $"Name the imported {both.Kind} {both.Name} to keep both.");
+            var name = both.NewName.Trim();
+            if (ours.Any(i => i.Kind == both.Kind && string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase))
+                || ItemsOf(incoming).Any(i => i.Kind == both.Kind && string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase)))
+                throw new GearsException(GearsError.Conflict, $"There's a {both.Kind} named {name} already: choose another name for {both.Name}.");
+            incoming = ExportRenames.Rename(incoming, both.Kind, both.Name, name, Automation.NodeHost.Standard);
         }
         var plan = Plan(incoming, theirs, project.Provider.ToString());
         // The node packages it needs that the project hasn't (at that version), fetched first: one no feed has stops it before anything's written.

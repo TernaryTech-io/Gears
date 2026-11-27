@@ -166,28 +166,34 @@ public class ProjectExportServerTests
         await SaveModelAsync(owner, target, new { models = new[] { new { name = "Agent", properties = new[] { new { name = "Name", type = "String", maxLength = 100 } } } } });
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{target}/pages/Tickets", new { page = new { name = "Tickets", props = new { title = "Ours" } } }, Json));
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{target}/pages/Agents", new { page = new { name = "Agents" } }, Json));
+        await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{target}/workflows", new
+        {
+            workflow = new { name = "notify", nodes = new[] { new { id = "begin", type = "ManualTrigger", settings = new { } } }, connections = Array.Empty<object>() }
+        }, Json));
 
-        // The plan: the Tickets page clashes; the model, query, workflow, storage and logo are new.
+        // The plan: the Tickets page and the notify workflow clash; the model, query, storage and logo are new.
         var plan = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{target}/import/plan", new { export }, Json));
         string StatusOf(string kind, string name) => plan.GetProperty("items").EnumerateArray()
             .Single(i => i.GetProperty("kind").GetString() == kind && i.GetProperty("name").GetString() == name).GetProperty("status").GetString()!;
         Assert.Equal("Clash", StatusOf("page", "Tickets"));
         Assert.Equal("New", StatusOf("model", "Ticket"));
         Assert.Equal("New", StatusOf("query", "Open tickets"));
-        Assert.Equal("New", StatusOf("workflow", "notify"));
+        Assert.Equal("Clash", StatusOf("workflow", "notify"));
         Assert.Equal("New", StatusOf("storage", "Archive"));
 
-        // Keep both comes later.
+        // Keep both needs a new name, one neither the project nor the import has.
         await Problem(await owner.PostAsJsonAsync($"/api/projects/{target}/import", new { export, answers = new[] { new { kind = "page", name = "Tickets", choice = "KeepBoth" } } }, Json),
             400, "validation");
+        await Problem(await owner.PostAsJsonAsync($"/api/projects/{target}/import",
+            new { export, answers = new[] { new { kind = "page", name = "Tickets", choice = "KeepBoth", newName = "agents" } } }, Json), 409, "conflict");
 
-        // Imported, the clash replaced: one commit, saved (not built).
+        // Imported, the page replaced and both workflows kept (the import's renamed): one commit, saved (not built).
         var workspace = app.Services.GetRequiredService<ProjectWorkspace>();
         var db = app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>();
         var desk = db.Find<GearsProject>(q => q.ToList()).Single(p => p.Id.ToString() == target);
         var before = await workspace.HeadAsync(desk);
         var imported = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{target}/import",
-            new { export, answers = new[] { new { kind = "page", name = "Tickets", choice = "Replace" } } }, Json));
+            new { export, answers = new object[] { new { kind = "page", name = "Tickets", choice = "Replace" }, new { kind = "workflow", name = "notify", choice = "KeepBoth", newName = "notify-imported" } } }, Json));
         await RunSucceedsAsync(owner, target, imported);
         var head = await workspace.HeadAsync(desk);
         Assert.Equal([before], (await workspace.LogAsync(desk, 2)).Skip(1).Select(c => c.Commit));
@@ -201,14 +207,18 @@ public class ProjectExportServerTests
         Assert.Equal(here.Id.ToString(), page.GetProperty("data")[0].GetProperty("query").GetString());
         Assert.False(page.TryGetProperty("props", out _));
         Assert.NotNull(await workspace.ReadBytesAtAsync(desk, head, ".gears/pages/Agents.json"));
-        Assert.NotNull(await workspace.ReadBytesAtAsync(desk, head, ".gears/workflows/notify.json"));
+        var ours = JsonDocument.Parse(System.Text.Encoding.UTF8.GetString((await workspace.ReadBytesAtAsync(desk, head, ".gears/workflows/notify.json"))!)).RootElement;
+        Assert.Equal("begin", ours.GetProperty("nodes")[0].GetProperty("id").GetString());
+        var kept = JsonDocument.Parse(System.Text.Encoding.UTF8.GetString((await workspace.ReadBytesAtAsync(desk, head, ".gears/workflows/notify-imported.json"))!)).RootElement;
+        Assert.Equal("notify-imported", kept.GetProperty("name").GetString());
+        Assert.Equal(3, kept.GetProperty("nodes").GetArrayLength());
         Assert.NotNull(await workspace.ReadBytesAtAsync(desk, head, ".gears/assets/logo.png"));
         var storages = JsonDocument.Parse(System.Text.Encoding.UTF8.GetString((await workspace.ReadBytesAtAsync(desk, head, ".gears/storage.json"))!)).RootElement;
         Assert.Equal("Archive", storages.GetProperty("storages")[0].GetProperty("name").GetString());
 
-        // Again, nothing is new: the import's items are the same here now (the Agent model and page are the project's own).
+        // Again, nothing is new: the import's items are the same here now, but notify, which kept the project's own.
         var again = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{target}/import/plan", new { export }, Json));
-        Assert.All(again.GetProperty("items").EnumerateArray(), i => Assert.True(i.GetProperty("status").GetString() == "Same",
+        Assert.All(again.GetProperty("items").EnumerateArray(), i => Assert.True(i.GetProperty("status").GetString() == (i.GetProperty("name").GetString() == "notify" ? "Clash" : "Same"),
             $"{i.GetProperty("kind").GetString()} {i.GetProperty("name").GetString()} is {i.GetProperty("status").GetString()}"));
 
         // A new project from it, by an administrator, saved for Development.

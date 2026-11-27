@@ -140,9 +140,20 @@ is the same document with the files it chose; the importer treats both alike.
    - Tests: the server test imports a project into one with a clashing page (Replace), checks the
      one commit, the model, the page's query id, the workflow, storage and logo, plans it again as
      all Same, and makes a new project from it.
-3b. **Keep both.** Rename a clashing item (`Name 2`) and what refers to it in the import: a
-   model in relations, data items, node settings and file categories; a page in the menu; a
-   module where pages place it; a workflow where handlers run it; a storage, a converter, a query.
+3b. **Keep both.** *Built.* Decided 2026-11-27: a forced rename. Keep both asks for a new name
+   (free in the project and in the import; refused otherwise), and `ExportRenames.Rename` renames
+   the import's item and what refers to it in the import before it's planned and written, so it
+   lands as new beside the project's: a model in relations, data items, components (model, file
+   type, file types), node settings that pick it (and a file type a setting names), file
+   categories, storages' rules, saved queries, the API's settings and model access; a dataset in
+   relations; a data source in models, data items and nodes; a page (its file and name) in the
+   menu, hidden pages, page access and Go to links; a module where pages place it; a pipeline or
+   workflow where handlers run it (and Add to pipeline nodes); a storage in components and nodes;
+   a converter in properties; a file category in file types; a page file where pages show it; a
+   query by name. The one-of-a-kind items (the theme, the menu, the footer, the logo, the API's
+   settings…) can only be skipped or replaced. The import window shows a name field (`Name 2` to
+   start) when Keep both is chosen. Tests: `ExportRenamesTests` (Core), the server import test
+   (both workflows kept, the import's renamed), `e2e/pieces.spec.ts`.
 4. **Administration › Export and import.** *Committed (2cefef8).* `views/ExportImportView.vue`
    at `/export-import` (Administrators; in the Administration menu):
    - **Export:** pick a project, Download (a link to the export route: the Studio signs in by
@@ -202,7 +213,7 @@ is the same document with the files it chose; the importer treats both alike.
      Basic auth, the record, the newest version), the server test (feeds through the routes, a
      package added by id, an export naming its feed, a new project fetching it, a missing one
      stopping an import), `e2e/package-feeds.spec.ts`.
-7. **Exit test.** *Built (awaiting review).* `ProjectExportExitTests` (generated data, not the
+7. **Exit test.** *Committed (b19229c).* `ProjectExportExitTests` (generated data, not the
    project-tracker sample): a project with models (a relation, a file type in a category), a
    shared query and a page reading it, a Record files component on a storage with a folder rule,
    a page limited to a group, breadcrumbs, a theme and a logo, and two workflows (one listing the

@@ -8,7 +8,7 @@ namespace Ternary.Gears.Core.Tests;
 /// <summary>Project-Export-Plan step 2: what a piece uses, all the way down, and a piece's export.</summary>
 public class ExportDependenciesTests
 {
-    private static GearsExport Project()
+    internal static GearsExport Project()
     {
         var export = new GearsExport
         {

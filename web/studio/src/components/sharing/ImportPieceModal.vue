@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Import into a project (Project-Export-Plan step 5): an export file (a piece, or a whole project),
 // what it would do item by item (new, the same as here, or clashing by name), an answer for each
-// clash (Skip, the default, or Replace), then the import as one commit to Development, saved for
+// clash (Skip, the default, Replace, or Keep both with the import's renamed, which what refers to it
+// in the import follows), then the import as one commit to Development, saved for
 // Build. A change that affects existing data (a replaced model's columns) is confirmed first.
 // What it needs (credentials, secrets, locations) is set in the project's Vault and Storages.
 import { computed, ref, watch } from 'vue'
@@ -19,6 +20,8 @@ const document = ref<GearsExportDocument | null>(null)
 const fileName = ref('')
 const plan = ref<ImportPlan | null>(null)
 const choices = ref<Record<string, ImportChoice>>({})
+/** Keep both's new names, by item. */
+const newNames = ref<Record<string, string>>({})
 const confirming = ref<{ target: string; description: string }[] | null>(null)
 const error = ref('')
 const busy = ref(false)
@@ -29,6 +32,7 @@ watch(open, value => {
   document.value = null
   plan.value = null
   choices.value = {}
+  newNames.value = {}
   confirming.value = null
   error.value = ''
   log.value = ''
@@ -51,6 +55,7 @@ async function choose(event: Event) {
     busy.value = true
     plan.value = await api.planImport(props.projectId, parsed)
     choices.value = Object.fromEntries(plan.value.items.filter(i => i.status === 'Clash').map(i => [key(i), 'Skip' as ImportChoice]))
+    newNames.value = Object.fromEntries(plan.value.items.filter(i => i.status === 'Clash').map(i => [key(i), `${i.name} 2`]))
   } catch (e) {
     error.value = e instanceof SyntaxError ? `${chosen.name} isn't JSON.` : errorText(e, 'The export couldn\'t be read.')
     document.value = null
@@ -68,12 +73,15 @@ const counts = computed(() => {
   const items = plan.value?.items ?? []
   return { added: items.filter(i => i.status === 'New').length, same: items.filter(i => i.status === 'Same').length, clashes: items.filter(i => i.status === 'Clash').length }
 })
-const replacing = computed(() => Object.values(choices.value).filter(c => c === 'Replace').length)
+const replacing = computed(() => Object.values(choices.value).filter(c => c !== 'Skip').length)
+const unnamed = computed(() => Object.entries(choices.value).some(([k, c]) => c === 'KeepBoth' && !newNames.value[k]?.trim()))
 const writes = computed(() => counts.value.added + replacing.value)
-const choiceItems = [
-  { label: 'Keep this project\'s', value: 'Skip' },
-  { label: 'Replace it with the import\'s', value: 'Replace' },
-  { label: 'Keep both (comes later)', value: 'KeepBoth', disabled: true }
+// The one-of-a-kind items (the theme, the menu, the logo…) can't be kept twice.
+const single = new Set(['theme', 'navigation', 'footer', 'api', 'application', 'modelAccess', 'automationGroups', 'logo', 'file'])
+const choiceItems = (i: ImportPlanItem) => [
+  { label: "Keep this project's", value: 'Skip' },
+  { label: "Replace it with the import's", value: 'Replace' },
+  { label: "Keep both, the import's renamed", value: 'KeepBoth', disabled: single.has(i.kind) }
 ]
 const needs = computed(() => plan.value?.needs ?? null)
 const needLines = computed(() => {
@@ -97,7 +105,7 @@ async function run(confirmed: boolean) {
   try {
     const answers = Object.entries(choices.value).map(([k, choice]) => {
       const at = k.indexOf(':')
-      return { kind: k.slice(0, at), name: k.slice(at + 1), choice }
+      return { kind: k.slice(0, at), name: k.slice(at + 1), choice, newName: choice === 'KeepBoth' ? newNames.value[k]?.trim() ?? null : null }
     })
     const started = await api.importInto(props.projectId, document.value, answers, false, confirmed)
     if (started.run) {
@@ -148,7 +156,10 @@ async function run(confirmed: boolean) {
             <span class="flex-fill text-truncate" :class="{ 'text-secondary': i.status === 'Same' }">{{ i.name }}</span>
             <TBadge v-if="i.status === 'New'" color="success" label="New" />
             <TBadge v-else-if="i.status === 'Same'" color="neutral" label="The same" />
-            <TSelect v-else v-model="choices[key(i)]" :items="choiceItems" size="sm" class="import-choice" :aria-label="`${kindName(i.kind, 1)} ${i.name}`" />
+            <template v-else>
+              <TInput v-if="choices[key(i)] === 'KeepBoth'" v-model="newNames[key(i)]" size="sm" class="import-name" :aria-label="`${kindName(i.kind, 1)} ${i.name}, imported as`" />
+              <TSelect v-model="choices[key(i)]" :items="choiceItems(i)" size="sm" class="import-choice" :aria-label="`${kindName(i.kind, 1)} ${i.name}`" />
+            </template>
           </div>
         </section>
       </div>
@@ -170,7 +181,7 @@ async function run(confirmed: boolean) {
       <TButton color="neutral" label="Cancel" @click="close" />
       <TButton v-if="confirming" color="warning" icon="alert-triangle" label="Confirm and import" :loading="busy" @click="run(true)" />
       <TButton v-else icon="package-import" :label="writes ? `Import ${writes} item${writes === 1 ? '' : 's'}` : 'Nothing to import'" :loading="busy && !!plan"
-        :disabled="!plan || !writes" @click="run(false)" />
+        :disabled="!plan || !writes || unnamed" @click="run(false)" />
     </template>
   </TModal>
 </template>
@@ -178,5 +189,6 @@ async function run(confirmed: boolean) {
 <style scoped>
 .import-items { max-height: 24rem; overflow: auto; }
 .import-choice { width: 15rem; }
+.import-name { width: 11rem; }
 .import-log { max-height: 12rem; overflow: auto; white-space: pre-wrap; }
 </style>

@@ -75,10 +75,15 @@ test('A workflow exports with what it uses, and an export imports with each clas
   await expect(importing.getByText('1 new, 1 the same as here, 1 with a name this project has already')).toBeVisible()
   await expect(importing.getByText('Secret Hook.Token (Workflow intake)')).toBeVisible()
   await expect(importing.getByRole('button', { name: 'Import 1 item' })).toBeVisible()
-  await importing.getByRole('combobox', { name: 'Model Ticket' }).selectOption({ label: 'Replace it with the import\'s' })
+  // Keep both: the import's under a new name ("Ticket 2" to start with; none can't import).
+  await importing.getByRole('combobox', { name: 'Model Ticket' }).selectOption({ label: 'Keep both, the import\'s renamed' })
+  await expect(importing.getByLabel('Model Ticket, imported as')).toHaveValue('Ticket 2')
+  await importing.getByLabel('Model Ticket, imported as').fill('')
+  await expect(importing.getByRole('button', { name: 'Import 2 items' })).toBeDisabled()
+  await importing.getByLabel('Model Ticket, imported as').fill('Ticket copy')
   await importing.getByRole('button', { name: 'Import 2 items' }).click()
   await expect(page.getByText('Imported Intake.')).toBeVisible()
   expect(posts.find(p => p.path === '/api/projects/p1/import')?.body).toMatchObject({
-    answers: [{ kind: 'model', name: 'Ticket', choice: 'Replace' }], build: false, confirmed: false
+    answers: [{ kind: 'model', name: 'Ticket', choice: 'KeepBoth', newName: 'Ticket copy' }], build: false, confirmed: false
   })
 })
