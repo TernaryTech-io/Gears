@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Ternary.Data;
 using Ternary.Gears.Modeling;
+using Ternary.Gears.Projects;
 using Ternary.Gears.Records;
 
 namespace Ternary.Gears.Sharing;
@@ -15,6 +17,15 @@ public enum ImportItemStatus { New, Same, Clash }
 /// </summary>
 public sealed record ExportItem(string Kind, string Name, JsonNode? Content);
 
+/// <summary>What to do with an item that clashes: leave the project's (the default), take the import's in its place, or keep both.</summary>
+public enum ImportChoice { Skip, Replace, KeepBoth }
+
+/// <summary>The answer for one clashing item.</summary>
+public sealed record ImportAnswer(string Kind, string Name, ImportChoice Choice);
+
+/// <summary>An import's outcome: the model save's (its issues, the changes needing confirmation, the run that commits), and the project.</summary>
+public sealed record ImportResult(SaveResult Save, GearsProject Project);
+
 /// <summary>An item of an import's plan, and whether it's new, the same, or clashes.</summary>
 public sealed record ImportPlanItem(string Kind, string Name, ImportItemStatus Status);
 
@@ -25,10 +36,11 @@ public sealed record ImportPlanItem(string Kind, string Name, ImportItemStatus S
 public sealed record ImportPlan(string Name, string? Provider, IReadOnlyList<ImportPlanItem> Items, ExportNeeds Needs, IReadOnlyList<string> Warnings);
 
 /// <summary>
-/// Reads an export, checks it, and plans importing it into a project, writing nothing. Writing it
-/// (each clash's choice, the database, what it needs) is later steps'.
+/// Reads an export, checks it, plans importing it into a project (writing nothing), and imports
+/// it (Project-Export-Plan step 3): into a project, by the answer for each clash, or as a new
+/// project. What it needs (credentials, locations, groups) is the wizard's to ask for.
 /// </summary>
-public sealed class ProjectImport(ProjectExport exports)
+public sealed class ProjectImport(ProjectExport exports, ModelService models, ProjectService projects, IDataSourceProvider<IGearsRecord, Key> db)
 {
     /// <summary>The largest export read: the logo and page files are in it, each at most <see cref="Pages.PageFileService.MaxBytes"/>.</summary>
     public const int MaxBytes = 100 * 1024 * 1024;
@@ -178,9 +190,14 @@ public sealed class ProjectImport(ProjectExport exports)
     public static ImportPlan Plan(GearsExport incoming, GearsExport? target, string? provider)
     {
         var theirs = target is null ? [] : ItemsOf(target).GroupBy(i => (i.Kind, i.Name.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.First());
+        // A page names a saved query by its id, which differs between projects: compared, the import's are the target's of the same name.
+        var queryIds = target is null ? new Dictionary<string, string>() : incoming.SavedQueries
+            .Select(q => (q.Id, Here: target.SavedQueries.FirstOrDefault(t => string.Equals(t.Name, q.Name, StringComparison.OrdinalIgnoreCase))))
+            .Where(x => x.Here is not null).ToDictionary(x => x.Id, x => x.Here!.Id);
+        JsonNode? Compared(ExportItem i) => i.Kind is "page" or "module" or "footer" ? Requery(i.Content, queryIds) : i.Content;
         var items = ItemsOf(incoming).Select(i => new ImportPlanItem(i.Kind, i.Name,
             !theirs.TryGetValue((i.Kind, i.Name.ToLowerInvariant()), out var existing) ? ImportItemStatus.New
-                : JsonNode.DeepEquals(i.Content, existing.Content) ? ImportItemStatus.Same : ImportItemStatus.Clash)).ToList();
+                : JsonNode.DeepEquals(Compared(i), existing.Content) ? ImportItemStatus.Same : ImportItemStatus.Clash)).ToList();
 
         List<string> warnings = [];
         provider ??= target?.Provider;
@@ -218,5 +235,223 @@ public sealed class ProjectImport(ProjectExport exports)
             provider ??= target.Provider.ToString();
         }
         return Plan(incoming, theirs, provider);
+    }
+
+    /// <summary>
+    /// Imports <paramref name="incoming"/> into <paramref name="project"/> as one commit: each item
+    /// new to it is added, the same is left, and a clashing one is left or replaced as its answer
+    /// says (left when there's none). The model goes through the model's save (so it's built for the
+    /// project's provider), the other files with it; shared saved queries are added (or replaced)
+    /// and the pages' data items name them by their ids here. With <paramref name="build"/>,
+    /// Development is built too; otherwise it's saved, for Build.
+    /// </summary>
+    /// <exception cref="GearsException">An answer says Keep both, which comes later; or the project is busy.</exception>
+    public async Task<ImportResult> ApplyAsync(GearsProject project, GearsUser user, GearsExport incoming, IReadOnlyList<ImportAnswer> answers, bool build, bool confirmed,
+        CancellationToken token = default)
+    {
+        if (answers.FirstOrDefault(a => a.Choice == ImportChoice.KeepBoth) is { } both)
+            throw new GearsException(GearsError.Validation, $"Keep both ({both.Kind} {both.Name}) isn't offered yet: skip it, or replace the project's.");
+        var plan = await PlanAsync(incoming, project, token: token);
+        bool Takes(string kind, string name)
+        {
+            var item = plan.Items.FirstOrDefault(i => i.Kind == kind && string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
+            return item?.Status switch
+            {
+                ImportItemStatus.New => true,
+                ImportItemStatus.Clash => answers.FirstOrDefault(a => a.Kind == kind && string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase))?.Choice == ImportChoice.Replace,
+                _ => false
+            };
+        }
+
+        var document = (await models.ReadAsync(project, token, shapes: true)).Document;
+        Merge(document, incoming.Model, Takes);
+
+        List<SavedQuery> added = [];
+        Dictionary<string, string> queryIds = new(StringComparer.Ordinal);
+        async Task WriteAsync(string root)
+        {
+            var shared = db.Find<SavedQuery>(q => q.ToList()).Where(q => q.ProjectId == project.Id && q.Shared && q.Mode == SavedQueryMode.Builder).ToList();
+            foreach (var query in incoming.SavedQueries)
+            {
+                var existing = shared.FirstOrDefault(q => string.Equals(q.Name, query.Name, StringComparison.OrdinalIgnoreCase));
+                if (existing is not null)
+                {
+                    queryIds[query.Id] = existing.Id.ToString();
+                    if (Takes("query", query.Name))
+                    {
+                        existing.Definition = query.Definition;
+                        existing.Updated = DateTime.UtcNow;
+                        db.Update(existing);
+                    }
+                }
+                else if (Takes("query", query.Name))
+                {
+                    var record = db.Insert(new SavedQuery
+                    {
+                        ProjectId = project.Id, OwnerId = user.Id, Name = query.Name.Trim(), Shared = true, Mode = SavedQueryMode.Builder,
+                        Definition = query.Definition, Updated = DateTime.UtcNow
+                    });
+                    added.Add(record);
+                    queryIds[query.Id] = record.Id.ToString();
+                }
+            }
+
+            foreach (var (path, content) in incoming.Files)
+            {
+                var file = Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
+                if (SingletonKind(path) is { } single)
+                {
+                    if (Takes(single, single))
+                        Write(file, single == "footer" ? Requery(content, queryIds) : content);
+                }
+                else if (ListOf(path) is { } list)
+                {
+                    var target = File.Exists(file) ? JsonNode.Parse(await File.ReadAllTextAsync(file, token)) as JsonObject ?? [] : [];
+                    var entries = target[list.List] as JsonArray ?? [];
+                    target[list.List] = entries;
+                    var changed = false;
+                    foreach (var entry in content?[list.List] as JsonArray ?? [])
+                    {
+                        if (entry?["name"] is not JsonValue n || !n.TryGetValue<string>(out var name) || !Takes(list.Kind, name))
+                            continue;
+                        var at = -1;
+                        for (var i = 0; i < entries.Count && at < 0; i++)
+                            if (entries[i]?["name"] is JsonValue m && m.TryGetValue<string>(out var other) && string.Equals(other, name, StringComparison.OrdinalIgnoreCase))
+                                at = i;
+                        if (at >= 0)
+                            entries[at] = entry.DeepClone();
+                        else
+                            entries.Add(entry.DeepClone());
+                        changed = true;
+                    }
+                    if (changed)
+                        Write(file, target);
+                }
+                else if (FolderItem(path) is { } item)
+                {
+                    if (Takes(item.Kind, item.Name))
+                        Write(file, item.Kind is "page" or "module" ? Requery(content, queryIds) : content);
+                }
+                else if (Takes("file", path))
+                    Write(file, content);
+            }
+            foreach (var (path, data) in incoming.Assets)
+            {
+                var asset = AssetItem(path);
+                if (!Takes(asset.Kind, asset.Name))
+                    continue;
+                var file = Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
+                var folder = Path.GetDirectoryName(file)!;
+                Directory.CreateDirectory(folder);
+                // One logo: a new one in another format takes the old one's place.
+                if (asset.Kind == "logo")
+                    foreach (var old in Directory.GetFiles(folder, "logo.*"))
+                        File.Delete(old);
+                await File.WriteAllBytesAsync(file, Convert.FromBase64String(data), token);
+            }
+        }
+
+        try
+        {
+            var saved = await models.SaveAsync(project, user, document, confirmed, $"Import {incoming.Name}", token, build, WriteAsync);
+            if (saved.Run is null)
+                Forget(added);
+            return new ImportResult(saved, project);
+        }
+        catch
+        {
+            Forget(added);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Makes a new project from <paramref name="incoming"/> (everything in it, its Development on
+    /// <paramref name="provider"/>), with <paramref name="user"/> its Owner, and imports it.
+    /// </summary>
+    public async Task<ImportResult> CreateAsync(GearsUser user, GearsExport incoming, string? name, DataSourceProvider provider, string? connectionString, bool build,
+        CancellationToken token = default)
+    {
+        var project = projects.Create(user, string.IsNullOrWhiteSpace(name) ? incoming.Name : name.Trim(), null, provider, connectionString);
+        return await ApplyAsync(project, user, incoming, [], build, confirmed: true, token);
+    }
+
+    private void Forget(List<SavedQuery> added)
+    {
+        foreach (var query in added)
+            db.Delete(query);
+        added.Clear();
+    }
+
+    /// <summary>
+    /// Takes the incoming models, datasets and data sources the import takes into the project's
+    /// document: a new one added, a replaced one in the place of the project's (keeping its table
+    /// and columns where the names match). What the names were in the exporting project means
+    /// nothing here, so the rest start as new.
+    /// </summary>
+    public static void Merge(ModelDocument document, ModelDocument? incoming, Func<string, string, bool> takes)
+    {
+        if (incoming is null)
+            return;
+        foreach (var model in incoming.Models)
+        {
+            if (!takes(model.Shape ? "shape" : model.FileType ? "fileType" : "model", model.Name))
+                continue;
+            var copy = Copy(model);
+            copy.Interface = null;
+            var at = document.Models.FindIndex(m => string.Equals(m.Name, model.Name, StringComparison.OrdinalIgnoreCase));
+            var existing = at >= 0 ? document.Models[at] : null;
+            copy.OriginalName = existing is null ? null : existing.OriginalName ?? existing.Name;
+            foreach (var property in copy.Properties)
+                property.OriginalName = existing?.Properties.FirstOrDefault(p => string.Equals(p.Name, property.Name, StringComparison.OrdinalIgnoreCase)) is { } was
+                    ? was.OriginalName ?? was.Name : null;
+            foreach (var relation in copy.Relations)
+                relation.OriginalName = existing?.Relations.FirstOrDefault(r => string.Equals(r.Name, relation.Name, StringComparison.OrdinalIgnoreCase)) is { } was
+                    ? was.OriginalName ?? was.Name : null;
+            if (at >= 0)
+                document.Models[at] = copy;
+            else
+                document.Models.Add(copy);
+        }
+        foreach (var dataset in incoming.Datasets.Where(d => takes("dataset", d.Name)))
+        {
+            var copy = Copy(dataset);
+            var at = document.Datasets.FindIndex(d => string.Equals(d.Name, dataset.Name, StringComparison.OrdinalIgnoreCase));
+            copy.OriginalName = at >= 0 ? document.Datasets[at].OriginalName ?? document.Datasets[at].Name : null;
+            if (at >= 0)
+                document.Datasets[at] = copy;
+            else
+                document.Datasets.Add(copy);
+        }
+        foreach (var source in incoming.DataSources.Where(s => takes("dataSource", s.Name)))
+        {
+            var copy = Copy(source);
+            var at = document.DataSources.FindIndex(d => string.Equals(d.Name, source.Name, StringComparison.OrdinalIgnoreCase));
+            copy.OriginalName = at >= 0 ? document.DataSources[at].OriginalName ?? document.DataSources[at].Name : null;
+            if (at >= 0)
+                document.DataSources[at] = copy;
+            else
+                document.DataSources.Add(copy);
+        }
+    }
+
+    private static T Copy<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value, GearsExport.Json), GearsExport.Json)!;
+
+    /// <summary>A page's (or module's, or the footer's) JSON with its data items naming the saved queries by their ids here.</summary>
+    public static JsonNode? Requery(JsonNode? page, IReadOnlyDictionary<string, string> ids)
+    {
+        var copy = page?.DeepClone();
+        foreach (var item in copy?["data"] as JsonArray ?? [])
+            if (item?["query"] is JsonValue v && v.TryGetValue<string>(out var id) && ids.TryGetValue(id, out var here))
+                item["query"] = here;
+        return copy;
+    }
+
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
+    private static void Write(string file, JsonNode? content)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, (content?.ToJsonString(Indented) ?? "null") + "\n");
     }
 }

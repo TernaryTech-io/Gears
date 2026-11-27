@@ -106,7 +106,7 @@ is the same document with the files it chose; the importer treats both alike.
      case aside) and warns, on another provider, about views and schemas.
    - Tests: `ProjectExportTests` (Core, 22) and `ProjectExportServerTests` (a real project
      exported, read back, planned into itself as all Same and into a new PgSql project as all New).
-2. **Dependencies.** *Built (awaiting review).* `Sharing/ExportDependencies.cs`:
+2. **Dependencies.** *Committed (4f0721c).* `Sharing/ExportDependencies.cs`:
    - `Of` finds what chosen items use, all the way down, each with the first thing found using
      it: a page's (or module's, or the footer's) data items' models, data sources and saved
      queries, the modules it places, its components' models, storages and file types, the page
@@ -119,10 +119,30 @@ is the same document with the files it chose; the importer treats both alike.
      entries), with their needs; node packages go with any pipeline or workflow.
    - `ProjectExport.DependenciesAsync` and `ExportPieceAsync` do both for a project.
    - Tests: `ExportDependenciesTests` (Core, 5) and the server test, extended.
-3. **The routes.** Export a project or a piece (GET, a download); plan an import (POST, the
-   plan); apply it (POST, with the answers: each clash's choice, and for a new project its name
-   and its database: an existing connection or a new one). Builders and up for pieces;
-   Administrators for whole projects.
+3. **The routes, and writing an import.** *Built (awaiting review).*
+   - **Routes** (`SharingEndpoints`): `GET /api/projects/{id}/export` (a download,
+     Administrators); `POST …/export/dependencies` and `…/export/piece` (Builders);
+     `POST …/import/plan` and `…/import` (Builders); `POST /api/imports/plan` and `/api/imports`
+     for a new project (Administrators: its name, provider and Development's connection).
+   - **One commit:** `ModelService.SaveAsync` takes a hook that writes more files under the
+     project's lock before the save reads the working copy; the import writes its pages, modules,
+     views, automations, singletons, list entries (merged into the project's file by name) and
+     assets there, and the model save commits them with the model, built for the project's
+     provider. A refused save (or one waiting for confirmation) resets the working copy and
+     removes the saved queries it added.
+   - **Each item** new is added, the same is left, a clash is left unless its answer is Replace.
+     A replaced model keeps the project's table and the columns whose names match; anything else
+     starts as new there. Saved queries are added (or replaced) by name, and pages', modules' and
+     the footer's data items get their ids here; plans compare pages with those ids matched.
+   - A model's interface is its project's (a save sets it), so it doesn't travel.
+   - **Keep both isn't offered yet** (refused): renaming an item means renaming what refers to it
+     in the import, which is step 3b.
+   - Tests: the server test imports a project into one with a clashing page (Replace), checks the
+     one commit, the model, the page's query id, the workflow, storage and logo, plans it again as
+     all Same, and makes a new project from it.
+3b. **Keep both.** Rename a clashing item (`Name 2`) and what refers to it in the import: a
+   model in relations, data items, node settings and file categories; a page in the menu; a
+   module where pages place it; a workflow where handlers run it; a storage, a converter, a query.
 4. **Administration › Export and import.** Export: pick a project, download. Import: the wizard:
    the document, a name, the database (an existing connection or a new one, with a warning when
    its provider isn't the export's), what it needs in Development (each credential's fields, each

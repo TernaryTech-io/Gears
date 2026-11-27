@@ -122,8 +122,14 @@ public sealed class ModelService(
     /// confirms the risky changes instead.
     /// </summary>
     /// <exception cref="GearsException">The project changed since the document was read (<see cref="GearsError.Conflict"/>), or a build is running.</exception>
+    /// <param name="alsoWrite">
+    /// Writes more files into the working copy (its root given), under the project's lock, before
+    /// the save reads it (an import's pages, workflows and the like, Project-Export-Plan step 3), so
+    /// they're committed with the model, as one commit. A save that's refused or waits for
+    /// confirmation leaves the working copy as it was.
+    /// </param>
     public async Task<SaveResult> SaveAsync(GearsProject project, GearsUser user, ModelDocument document, bool confirmed, string? message, CancellationToken token = default,
-        bool build = true)
+        bool build = true, Func<string, Task>? alsoWrite = null)
     {
         licenses.EnsureWritable();
         document.Interface = BaseInterface(project);
@@ -138,9 +144,13 @@ public sealed class ModelService(
         {
             var existed = workspace.Exists(project);
             await workspace.EnsureCreatedAsync(project, user, null, token);
+            if (alsoWrite is not null)
+                await alsoWrite(workspace.Root(project));
             var (result, spec) = await CheckAsync(project, document, token, requireBase: existed);
             if (result.Issues.Count > 0 || (result.NeedsConfirmation && !confirmed && build))
             {
+                if (alsoWrite is not null)
+                    await workspace.ResetAsync(project, null, token);
                 projectLock.Dispose();
                 return result;
             }
@@ -151,7 +161,7 @@ public sealed class ModelService(
             var uses = Converters.ConverterUses.Options(document);
             var shapes = Shapes.Options(document);
             var categories = Files.FileCategories.Options(document, Files.FileCategories.Read(workspace.Root(project)));
-            if (result.Changes.Count == 0 && existed && CodeSpecJson.Serialize(spec!) == CodeSpecJson.Serialize(workspace.ReadSpec(project))
+            if (alsoWrite is null && result.Changes.Count == 0 && existed && CodeSpecJson.Serialize(spec!) == CodeSpecJson.Serialize(workspace.ReadSpec(project))
                 && Datasets.Same(datasets, workspace.ReadDatasets(project)) && ExternalDataSources.Same(sources, workspace.ReadDataSources(project))
                 && ModelFormSettings.Same(formSettings, ModelFormSettings.Read(workspace.Root(project)))
                 && Converters.ConverterUses.Same(uses, Converters.ConverterSettings.Read(workspace.Root(project)).Uses)
@@ -175,6 +185,8 @@ public sealed class ModelService(
         }
         catch
         {
+            if (alsoWrite is not null && workspace.Exists(project))
+                await workspace.ResetAsync(project, null, CancellationToken.None);
             projectLock.Dispose();
             throw;
         }

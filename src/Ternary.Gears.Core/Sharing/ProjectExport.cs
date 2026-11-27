@@ -70,6 +70,9 @@ public sealed class ProjectExport(ProjectWorkspace workspace, ModelService model
         var model = (await models.ReadAsync(project, token, shapes: true)).Document;
         model.Interface = null;
         model.BaseCommit = null;
+        // Each model's interface is its project's (read-only: a save sets it).
+        foreach (var m in model.Models)
+            m.Interface = null;
         export.Model = model;
         export.SavedQueries = [.. queries.ForPages(project).Select(q => new ExportedQuery(q.Id.ToString(), q.Name, q.Definition))];
 
