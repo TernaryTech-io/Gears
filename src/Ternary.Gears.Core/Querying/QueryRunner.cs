@@ -101,6 +101,8 @@ public sealed partial class QueryRunner
                 return await TestMongoAsync(connectionString, watch, timeout.Token);
             if (provider == DataSourceProvider.LiteDb)
                 return await Task.Run(() => TestLiteDb(connectionString, watch), timeout.Token);
+            if (provider == DataSourceProvider.DuckDb)
+                RequireDuckDbFile(connectionString);
             await using var connection = Factory(provider).CreateConnection()!;
             connection.ConnectionString = provider == DataSourceProvider.SqlLite ? ReadOnlySqlite(connectionString) : connectionString;
             await connection.OpenAsync(timeout.Token);
@@ -166,6 +168,8 @@ public sealed partial class QueryRunner
         IReadOnlyList<QueryParameter> parameters, IReadOnlyList<QueryField>? fields, bool write, CancellationToken token)
     {
         var watch = Stopwatch.StartNew();
+        if (provider == DataSourceProvider.DuckDb)
+            RequireDuckDbFile(connectionString);
         await using var connection = Factory(provider).CreateConnection()!;
         connection.ConnectionString = provider == DataSourceProvider.SqlLite && !write ? ReadOnlySqlite(connectionString) : connectionString;
         await connection.OpenAsync(token);
@@ -186,7 +190,7 @@ public sealed partial class QueryRunner
             var rows = new List<object?[]>();
             var truncated = false;
             long? affected;
-            await using (var command = Command(connection, transaction, select, parameters))
+            await using (var command = Command(connection, transaction, select, parameters, provider))
             await using (var reader = await command.ExecuteReaderAsync(token))
             {
                 for (var i = 0; i < reader.FieldCount; i++)
@@ -209,7 +213,7 @@ public sealed partial class QueryRunner
             long? total = null;
             if (count is not null)
             {
-                await using var command = Command(connection, transaction, count, parameters);
+                await using var command = Command(connection, transaction, count, parameters, provider);
                 total = Convert.ToInt64(await command.ExecuteScalarAsync(token), CultureInfo.InvariantCulture);
             }
 
@@ -238,7 +242,8 @@ public sealed partial class QueryRunner
             await transaction!.RollbackAsync(token);
     }
 
-    private static DbCommand Command(DbConnection connection, DbTransaction? transaction, string text, IReadOnlyList<QueryParameter> parameters)
+    private static DbCommand Command(DbConnection connection, DbTransaction? transaction, string text, IReadOnlyList<QueryParameter> parameters,
+        DataSourceProvider provider = default)
     {
         var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -247,7 +252,8 @@ public sealed partial class QueryRunner
         foreach (var parameter in parameters)
         {
             var p = command.CreateParameter();
-            p.ParameterName = "@" + parameter.Name;
+            // DuckDB.NET names parameters without the $ its SQL writes; the others take @name.
+            p.ParameterName = provider == DataSourceProvider.DuckDb ? parameter.Name : "@" + parameter.Name;
             p.Value = parameter.Value ?? DBNull.Value;
             command.Parameters.Add(p);
         }
@@ -266,8 +272,22 @@ public sealed partial class QueryRunner
         DataSourceProvider.PgSql => Npgsql.NpgsqlFactory.Instance,
         DataSourceProvider.MsSql => Microsoft.Data.SqlClient.SqlClientFactory.Instance,
         DataSourceProvider.MySql => MySql.Data.MySqlClient.MySqlClientFactory.Instance,
+        DataSourceProvider.DuckDb => DuckDB.NET.Data.DuckDBClientFactory.Instance,
         _ => throw new GearsException(GearsError.Validation, $"{provider} databases can't be queried.")
     };
+
+    /// <summary>
+    /// A DuckDB file must exist: opening a missing one would create it. In-memory databases are
+    /// private to the connection (or shared while the app holds one), so there's nothing to test.
+    /// </summary>
+    private static void RequireDuckDbFile(string connectionString)
+    {
+        var duck = new Ternary.Data.DuckDb.DuckDbConnectionString(connectionString);
+        if (duck.IsMemory)
+            throw new GearsException(GearsError.Validation, "DuckDb: an in-memory database lives inside the application that opened it; Gears can only query a DuckDB file.");
+        if (!duck.File.Exists)
+            throw new GearsException(GearsError.Validation, $"DuckDb: {duck.File.FullName} doesn't exist.");
+    }
 
     /// <summary>The SQLite file opened read-only (<see cref="Data.SqlitePools.ReadOnly"/>), which also fails, rather than creating it, when it's missing.</summary>
     private static string ReadOnlySqlite(string connectionString) => Data.SqlitePools.ReadOnly(connectionString);
@@ -559,10 +579,22 @@ public sealed partial class QueryRunner
     }
 
     /// <summary>A value as the Studio shows it: bytes as hex, SQLite's integers as booleans for boolean fields.</summary>
+    private static byte[] ReadAll(Stream stream)
+    {
+        using (stream)
+        {
+            using var copy = new MemoryStream();
+            stream.CopyTo(copy);
+            return copy.ToArray();
+        }
+    }
+
     private static object? Display(object? value, QueryFieldType? type) => value switch
     {
         null => null,
         byte[] bytes => Convert.ToHexString(bytes).ToLowerInvariant(),
+        // DuckDB.NET reads BLOBs as streams.
+        Stream stream => Convert.ToHexString(ReadAll(stream)).ToLowerInvariant(),
         long l when type == QueryFieldType.Boolean => l != 0,
         _ => value
     };

@@ -128,6 +128,7 @@ public static class QuerySchema
         DataSourceProvider.SqlLite => QueryDialect.Sqlite,
         DataSourceProvider.MongoDb => QueryDialect.MongoDb,
         DataSourceProvider.LiteDb => QueryDialect.LiteDb,
+        DataSourceProvider.DuckDb => QueryDialect.DuckDb,
         _ => throw new GearsException(GearsError.Validation, $"{provider} databases can't be queried.")
     };
 
