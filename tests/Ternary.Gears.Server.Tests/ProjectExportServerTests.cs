@@ -113,6 +113,17 @@ public class ProjectExportServerTests
         Assert.True(export.Needs.Mail);
         Assert.Equal("Archive", Assert.Single(export.Needs.Storages).Name);
 
+        // A piece: the page offers its query and the query's model; exporting what's ticked keeps only that.
+        var exports = app.Services.GetRequiredService<ProjectExport>();
+        var offered = await exports.DependenciesAsync(project, [new ItemRef("page", "tickets")]);
+        Assert.Contains(offered, d => (d.Kind, d.Name, d.UsedBy) == ("query", "Open tickets", "Page Tickets"));
+        Assert.Contains(offered, d => (d.Kind, d.Name) == ("model", "Ticket"));
+        var piece = await exports.ExportPieceAsync(project, [new ItemRef("page", "Tickets"), new ItemRef("query", "Open tickets")]);
+        Assert.Equal((ExportKind.Piece, "Tracker: Tickets"), (piece.Kind, piece.Name));
+        Assert.Equal([".gears/pages/Tickets.json"], piece.Files.Keys);
+        Assert.Null(piece.Model);
+        await Assert.ThrowsAsync<GearsException>(() => exports.ExportPieceAsync(project, [new ItemRef("page", "Nope")]));
+
         // Read back, it plans as the same everywhere into itself, and as new into a new project.
         var imports = app.Services.GetRequiredService<ProjectImport>();
         var read = ProjectImport.Read(export.ToJson());

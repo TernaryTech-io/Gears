@@ -87,7 +87,7 @@ is the same document with the files it chose; the importer treats both alike.
 
 ## Steps (proposed)
 
-1. **The document, in Core.** *Built (awaiting review).* `Sharing/GearsExport.cs`,
+1. **The document, in Core.** *Committed (bdcfdf4).* `Sharing/GearsExport.cs`,
    `ProjectExport` and `ProjectImport`:
    - **The model goes as the Model Builder's document** (`ModelService.ReadAsync` with shapes), not
      as `model.json`: that's generated code, tied to its provider (it names `Ternary.Data.PgSql`).
@@ -106,9 +106,19 @@ is the same document with the files it chose; the importer treats both alike.
      case aside) and warns, on another provider, about views and schemas.
    - Tests: `ProjectExportTests` (Core, 22) and `ProjectExportServerTests` (a real project
      exported, read back, planned into itself as all Same and into a new PgSql project as all New).
-2. **Dependencies.** For each kind of piece, what it uses: a workflow's models, file types,
-   converters, storages, credentials, mail; a page's modules, models, saved queries, page files;
-   a model's relations, file category, converters. `ProjectExport.Piece(kind, name)` offers them.
+2. **Dependencies.** *Built (awaiting review).* `Sharing/ExportDependencies.cs`:
+   - `Of` finds what chosen items use, all the way down, each with the first thing found using
+     it: a page's (or module's, or the footer's) data items' models, data sources and saved
+     queries, the modules it places, its components' models, storages and file types, the page
+     files it shows, the automations its handlers run; a pipeline's or workflow's models, shapes,
+     data sources, storages and pipelines its nodes pick, and a file type any setting names; a
+     model's relations' targets, data source, file category and converters; a data source's
+     models; a file category's file types; a storage's rules' file types; a query's model; the
+     menu's pages. Links to other pages (Go to) aren't followed.
+   - `Piece` makes an export of the chosen items only (a list file keeps only its chosen
+     entries), with their needs; node packages go with any pipeline or workflow.
+   - `ProjectExport.DependenciesAsync` and `ExportPieceAsync` do both for a project.
+   - Tests: `ExportDependenciesTests` (Core, 5) and the server test, extended.
 3. **The routes.** Export a project or a piece (GET, a download); plan an import (POST, the
    plan); apply it (POST, with the answers: each clash's choice, and for a new project its name
    and its database: an existing connection or a new one). Builders and up for pieces;

@@ -114,6 +114,24 @@ public sealed class ProjectImport(ProjectExport exports)
         return Convert.TryFromBase64String(data, buffer, out var written) ? written : null;
     }
 
+    /// <summary>The kind of a file that's one thing (the theme, the menu); null for any other.</summary>
+    public static string? SingletonKind(string path) => Singletons.GetValueOrDefault(path);
+
+    /// <summary>A file that holds several named things (storages, converters, file categories): their list's property and kind; null for any other.</summary>
+    public static (string List, string Kind)? ListOf(string path) => Lists.TryGetValue(path, out var list) ? list : null;
+
+    /// <summary>A file that's an item of its folder (a page, a module, a workflow): its kind and name; null for any other.</summary>
+    public static (string Kind, string Name)? FolderItem(string path)
+        => Folders.FirstOrDefault(f => path.StartsWith(f.Folder, StringComparison.OrdinalIgnoreCase)) is { Folder: not null } folder
+            ? (folder.Kind, Path.GetFileNameWithoutExtension(path[folder.Folder.Length..]))
+            : null;
+
+    /// <summary>An asset as an item: a page file by its name in the page files' folder, or the logo.</summary>
+    public static (string Kind, string Name) AssetItem(string path)
+        => path.StartsWith(Pages.PageFileService.Folder + "/", StringComparison.OrdinalIgnoreCase)
+            ? ("pageFile", path[(Pages.PageFileService.Folder.Length + 1)..])
+            : ("logo", "logo");
+
     /// <summary>What an export holds, item by item, in a steady order (by kind, then name).</summary>
     public static IReadOnlyList<ExportItem> ItemsOf(GearsExport export)
     {
@@ -129,23 +147,24 @@ public sealed class ProjectImport(ProjectExport exports)
         }
         foreach (var (path, content) in export.Files)
         {
-            if (Singletons.TryGetValue(path, out var single))
+            if (SingletonKind(path) is { } single)
                 items.Add(new(single, single, content));
-            else if (Lists.TryGetValue(path, out var list))
+            else if (ListOf(path) is { } list)
             {
                 foreach (var entry in content?[list.List] as JsonArray ?? [])
                     if (entry?["name"] is JsonValue name && name.TryGetValue<string>(out var text))
                         items.Add(new(list.Kind, text, entry));
             }
-            else if (Folders.FirstOrDefault(f => path.StartsWith(f.Folder, StringComparison.OrdinalIgnoreCase)) is { Folder: not null } folder)
-                items.Add(new(folder.Kind, Path.GetFileNameWithoutExtension(path[folder.Folder.Length..]), content));
+            else if (FolderItem(path) is { } folder)
+                items.Add(new(folder.Kind, folder.Name, content));
             else
                 items.Add(new("file", path, content));
         }
         foreach (var (path, data) in export.Assets)
-            items.Add(new(path.StartsWith(Pages.PageFileService.Folder + "/", StringComparison.OrdinalIgnoreCase) ? "pageFile" : "logo",
-                path.StartsWith(Pages.PageFileService.Folder + "/", StringComparison.OrdinalIgnoreCase) ? path[(Pages.PageFileService.Folder.Length + 1)..] : "logo",
-                JsonValue.Create(data)));
+        {
+            var asset = AssetItem(path);
+            items.Add(new(asset.Kind, asset.Name, JsonValue.Create(data)));
+        }
         foreach (var q in export.SavedQueries)
             items.Add(new("query", q.Name, JsonNode.Parse(JsonSerializer.Serialize(new { q.Name, q.Definition }, GearsExport.Json))));
         return [.. items.OrderBy(i => i.Kind, StringComparer.Ordinal).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase)];

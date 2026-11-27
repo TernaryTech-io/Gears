@@ -78,6 +78,45 @@ public sealed class ProjectExport(ProjectWorkspace workspace, ModelService model
         return export;
     }
 
+    /// <summary>
+    /// What exporting <paramref name="items"/> of a project offers (Project-Export-Plan step 2): what
+    /// they use, all the way down, each to tick or untick.
+    /// </summary>
+    /// <exception cref="GearsException">An item isn't in the project.</exception>
+    public async Task<IReadOnlyList<ExportDependency>> DependenciesAsync(GearsProject project, IReadOnlyCollection<ItemRef> items, CancellationToken token = default)
+    {
+        var whole = await ExportAsync(project, token);
+        return ExportDependencies.Of(whole, Present(whole, items), NodeHost.Standard);
+    }
+
+    /// <summary>
+    /// A piece of a project: <paramref name="items"/> only (with whatever dependencies were left
+    /// ticked among them), and what they need.
+    /// </summary>
+    /// <exception cref="GearsException">Nothing's chosen, or an item isn't in the project.</exception>
+    public async Task<GearsExport> ExportPieceAsync(GearsProject project, IReadOnlyCollection<ItemRef> items, string? name = null, CancellationToken token = default)
+    {
+        if (items.Count == 0)
+            throw new GearsException(GearsError.Validation, "Choose what to export.");
+        var whole = await ExportAsync(project, token);
+        var chosen = Present(whole, items);
+        var kinds = integrations.StorageKinds(project, EnvironmentSlug.Development);
+        return ExportDependencies.Piece(whole, chosen, string.IsNullOrWhiteSpace(name) ? $"{project.Name}: {chosen.First().Name}" : name.Trim(),
+            kind => kinds.FirstOrDefault(k => string.Equals(k.Kind, kind, StringComparison.OrdinalIgnoreCase)), NodeHost.Standard);
+    }
+
+    /// <summary>The items as the export names them; refuses one it hasn't.</summary>
+    private static List<ItemRef> Present(GearsExport whole, IReadOnlyCollection<ItemRef> items)
+    {
+        var known = ProjectImport.ItemsOf(whole);
+        List<ItemRef> found = [];
+        foreach (var item in items)
+            found.Add(known.FirstOrDefault(k => k.Kind == item.Kind && string.Equals(k.Name, item.Name, StringComparison.OrdinalIgnoreCase)) is { } k
+                ? new ItemRef(k.Kind, k.Name)
+                : throw new GearsException(GearsError.NotFound, $"There's no {item.Kind} {item.Name} in the project."));
+        return found;
+    }
+
     /// <summary>Whether a path is one of the binary files that go: the logo, or a page file.</summary>
     public static bool IsAsset(string path)
         => path.StartsWith(Assets + "/", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
