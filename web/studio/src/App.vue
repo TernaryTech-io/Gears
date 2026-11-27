@@ -51,7 +51,7 @@ const nav = computed<NavItem[]>(() => [
     icon: 'shield',
     badge: licenseWarning.value ? '!' : undefined,
     children: [
-      ...(session.user?.isAdmin ? [{ label: 'Users', icon: 'users', to: '/users' }, { label: 'Export and import', icon: 'transfer', to: '/export-import' }, { label: 'Package feeds', icon: 'packages', to: '/package-feeds' }] : []),
+      ...(session.user?.isAdmin ? [{ label: 'Users', icon: 'users', to: '/users' }, { label: 'Export and import', icon: 'transfer', to: '/export-import' }, { label: 'Package feeds', icon: 'packages', to: '/package-feeds' }, { label: 'AI', icon: 'sparkles', to: '/ai' }] : []),
       { label: 'License', icon: 'license', to: '/license', badge: licenseWarning.value ? '!' : undefined }
     ]
   }

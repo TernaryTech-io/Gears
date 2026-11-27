@@ -68,6 +68,20 @@ export interface ItemRef { kind: string; name: string }
 export interface PackageFeed { name: string; source: string; userName: string | null; hasPassword: boolean }
 /** A feed to keep: a password of null keeps the one it has; `clearPassword` takes it off. */
 export interface PackageFeedInput { name: string; source: string; userName: string | null; password: string | null; clearPassword?: boolean }
+/** The APIs Gears speaks to a model: Anthropic's Messages, or OpenAI's Chat Completions (and the many that speak it). */
+export type AiProtocol = 'Messages' | 'ChatCompletions'
+/** Who may use AI. */
+export type AiAccess = 'Builders' | 'Administrators'
+/** The install's AI provider, as Administration shows it: never the key, only whether there is one. */
+export interface AiSettings { enabled: boolean; protocol: AiProtocol; baseAddress: string | null; hasKey: boolean; model: string; maxOutputTokens: number | null; access: AiAccess; monthlyTokenLimit: number | null }
+/** AI settings to keep or test: a key of null keeps the saved one; `clearKey` takes it off. */
+export interface AiSettingsInput { enabled: boolean; protocol: AiProtocol; baseAddress: string | null; apiKey: string | null; model: string; maxOutputTokens: number | null; access: AiAccess; monthlyTokenLimit: number | null; clearKey: boolean }
+/** Whether the signed-in person can use AI now, and if not, why. */
+export interface AiStatus { available: boolean; reason: string | null; model: string | null }
+/** A connection test's outcome. */
+export interface AiTestResult { answered: boolean; calledTool: boolean; reply: string | null; model: string | null; inputTokens: number; outputTokens: number; milliseconds: number; problem: string | null }
+/** This month's AI use, against the limit, by person. */
+export interface AiUsage { from: string; requests: number; inputTokens: number; outputTokens: number; limit: number | null; users: { userName: string; requests: number; inputTokens: number; outputTokens: number }[] }
 /** A node package added from a feed, and the commit. */
 export interface NodePackageAdded { id: string; version: string; feed: string; commit: string }
 export interface ExportDependency { kind: string; name: string; usedBy: string }
@@ -1410,6 +1424,16 @@ export const api = {
     request<ImportStarted>('POST', `/projects/${id}/import`, { export: document, answers, build, confirmed }),
   /** What making a new project from an export would do, on a provider (Administrators). */
   planNewImport: (document: GearsExportDocument, provider: Provider) => request<ImportPlan>('POST', '/imports/plan', { export: document, provider }),
+  /** Whether the signed-in person can use AI now. */
+  aiStatus: () => request<AiStatus>('GET', '/ai/status'),
+  /** The install's AI provider (Administrators). */
+  aiSettings: () => request<AiSettings>('GET', '/ai/settings'),
+  /** Keeps the AI provider (Administrators). */
+  saveAiSettings: (settings: AiSettingsInput) => request<AiSettings>('PUT', '/ai/settings', settings),
+  /** Tests a provider: the form as it is, or the saved settings (Administrators). */
+  testAi: (settings: AiSettingsInput | null) => request<AiTestResult>('POST', '/ai/test', { settings }),
+  /** This month's AI use (Administrators). */
+  aiUsage: () => request<AiUsage>('GET', '/ai/usage'),
   /** The install's NuGet feeds, in the order they're tried. */
   packageFeeds: () => request<PackageFeed[]>('GET', '/package-feeds'),
   /** Keeps the feeds, in order, in place of those there were (Administrators). */

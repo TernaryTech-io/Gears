@@ -286,10 +286,6 @@ public class GearsRelease : RecordBase, IGearsRecord
 }
 
 /// <summary>
-/// A project's settings that came after <see cref="GearsProject"/> (the Gears database can add
-/// tables but not yet columns): one row per project that has changed one.
-/// </summary>
-/// <summary>
 /// A NuGet feed node packages are fetched from (Project-Export-Plan step 6), the install's: an
 /// address (a v3 service index, or a folder of <c>.nupkg</c> files), and for a private one a user
 /// name and password or token, protected (see <c>ISecretProtector</c>). Tried in <see cref="Order"/>.
@@ -313,6 +309,10 @@ public class GearsPackageFeed : RecordBase, IGearsRecord
     public int Order { get; set; }
 }
 
+/// <summary>
+/// A project's settings that came after <see cref="GearsProject"/> (the Gears database can add
+/// tables but not yet columns): one row per project that has changed one.
+/// </summary>
 [DbTable("gears_project_settings")]
 public class GearsProjectSettings : RecordBase, IGearsRecord
 {
@@ -863,4 +863,69 @@ public class GearsPendingBuild : RecordBase, IGearsRecord
 
     /// <summary>When the first was saved (UTC).</summary>
     public DateTime At { get; set; }
+}
+
+/// <summary>
+/// The install's AI provider (AI-Studio-Plan step 1), one row: how Gears reaches the model (an
+/// address, a protocol, the key, protected (see <c>ISecretProtector</c>), and the model), whether
+/// it's on, who may use it, and a monthly token limit.
+/// </summary>
+[DbTable("gears_ai_settings")]
+public class GearsAiSettings : RecordBase, IGearsRecord
+{
+    /// <summary>Whether the Studio offers AI.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>The API it speaks: <c>Messages</c> (Anthropic) or <c>ChatCompletions</c> (OpenAI and compatible).</summary>
+    public string Protocol { get; set; } = "Messages";
+
+    /// <summary>The API's base address; empty for the protocol's own (api.anthropic.com, api.openai.com/v1).</summary>
+    public string? BaseAddress { get; set; }
+
+    /// <summary>The API key, protected; none for a local endpoint that takes none.</summary>
+    public string? ApiKey { get; set; }
+
+    /// <summary>The model's id, as the provider names it.</summary>
+    public string Model { get; set; } = string.Empty;
+
+    /// <summary>The most a reply may be, in tokens; none for Gears' default.</summary>
+    public int? MaxOutputTokens { get; set; }
+
+    /// <summary>Who may use it: <c>Builders</c> (anyone who can build a project) or <c>Administrators</c>.</summary>
+    public string Access { get; set; } = "Builders";
+
+    /// <summary>The most tokens (in and out) the install uses in a month; none for no limit.</summary>
+    public long? MonthlyTokenLimit { get; set; }
+
+    /// <summary>When it was last changed.</summary>
+    public DateTime Updated { get; set; }
+}
+
+/// <summary>What one AI request used (AI-Studio-Plan step 1): who, for which project and where, and its tokens.</summary>
+[DbTable("gears_ai_usage")]
+public class GearsAiUsage : RecordBase, IGearsRecord
+{
+    /// <summary>When.</summary>
+    public DateTime At { get; set; }
+
+    /// <summary>Who asked.</summary>
+    public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>Their name then, for the list.</summary>
+    public string UserName { get; set; } = string.Empty;
+
+    /// <summary>The project's id, or none (the connection test, a new project's plan).</summary>
+    public string? ProjectId { get; set; }
+
+    /// <summary>Where it was asked: <c>test</c>, <c>model-builder</c>, <c>app-builder</c>, <c>automations</c>, <c>scaffold</c>.</summary>
+    public string Where { get; set; } = string.Empty;
+
+    /// <summary>The model that answered.</summary>
+    public string Model { get; set; } = string.Empty;
+
+    /// <summary>Tokens read.</summary>
+    public long InputTokens { get; set; }
+
+    /// <summary>Tokens written.</summary>
+    public long OutputTokens { get; set; }
 }
