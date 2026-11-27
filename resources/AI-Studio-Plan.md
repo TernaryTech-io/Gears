@@ -94,6 +94,10 @@ What limits it:
    (Anthropic's C# SDK, and OpenAI's .NET SDK) behind Microsoft.Extensions.AI's `IChatClient`, as the
    user chose on 2026-11-27.
 2. The tool layer over Gears' operations, with validation feedback, and the generated reference.
+   Split in two:
+   - **2a (built):** a turn's draft, which commits as one commit marked `AI:`; the model and
+     dataset tools; and the reference.
+   - **2b:** pages, modules, the menu, the footer, workflows and queries.
 3. The chat panel and the Model Builder's chat. This is the smallest surface, and it proves the loop.
 4. App Builder chat (pages, modules, menu, footer) and Automations chat.
 5. Sample data.

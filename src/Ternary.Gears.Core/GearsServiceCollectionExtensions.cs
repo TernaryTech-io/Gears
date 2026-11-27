@@ -121,6 +121,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Sharing.NodePackageSources>();
         services.AddHttpClient(Sharing.PackageFeeds.ClientName, client => client.Timeout = TimeSpan.FromMinutes(2));
         services.TryAddSingleton<Ai.GearsAi>();
+        services.TryAddSingleton<Ai.AiDrafts>();
         // The SDKs keep their own timeouts (10 minutes a request); the client's mustn't cut them short.
         services.AddHttpClient(Ai.GearsAi.ClientName, client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan);
         return services;
