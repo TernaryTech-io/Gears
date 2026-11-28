@@ -55,8 +55,56 @@ public class AiPlansTests
         // It plans, with no project: nothing made; its tokens are the builder's, as a scaffold's.
         Assert.Empty(host.Projects.List(admin));
         Assert.Contains("propose_plan", provider.Requests[0].Body["tools"]!.ToJsonString());
-        Assert.Contains("ask at most two or three short questions", provider.Requests[0].Body["system"]!.ToJsonString());
+        Assert.Contains("with ask_builder", provider.Requests[0].Body["system"]!.ToJsonString());
         Assert.Equal(2, ai.Usage().Requests);
+    }
+
+    private const string Questions = """
+        { "questions": [
+          { "question": "Who approves the reports?", "header": "Approvals", "multiple": false,
+            "options": [ { "label": "Each report's manager", "description": "An email field on the report.", "recommended": true }, { "label": "A finance team" } ] },
+          { "question": "What should the dashboard show?", "header": "Dashboard", "multiple": true,
+            "options": [ { "label": "Totals by status", "recommended": true }, { "label": "Spending by category" }, { "label": "Top submitters" } ] } ] }
+        """;
+
+    [Fact]
+    public async Task The_planner_asks_as_cards_and_waits_knowing_the_database()
+    {
+        using var host = new GearsHost(Edition.Enterprise);
+        var admin = await host.ActivateAsync();
+        // A question with one choice is sent back to fix; then the questions, and the turn stops for the answers.
+        var provider = new FakeAiProvider(new Tool("ask_builder", """{ "questions": [ { "question": "Who?", "options": [ { "label": "Me" } ] } ] }"""),
+            new Tool("ask_builder", Questions), new Text("This text is never asked for."));
+        var ai = new GearsAi(host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>(), host.Services.GetRequiredService<ISecretProtector>(), provider);
+        ai.Save(new AiSettingsInput(true, AiProtocols.Messages, null, "sk-ant-test", "claude-opus-5-5"));
+        var plans = new AiPlans(ai, host.Services.GetRequiredService<AiNotes>(), host.Services.GetRequiredService<AiTurnLog>());
+
+        List<AiEvent> events = [];
+        var plan = await plans.TurnAsync(admin, null, "An expense tracker.", e => { events.Add(e); return Task.CompletedTask; }, TestContext.Current.CancellationToken,
+            DataSourceProvider.LiteDb);
+
+        Assert.Null(plan);
+        var asked = JsonSerializer.Deserialize<List<AiQuestion>>(Assert.Single(events, e => e.Type == "questions").Text!, AiSpecs.Json)!;
+        Assert.Equal(["Who approves the reports?", "What should the dashboard show?"], asked.Select(q => q.Question));
+        Assert.True(asked[0].Options[0].Recommended);
+        Assert.True(asked[1].Multiple);
+        // It stopped at the questions: two requests (the refused ask, then the asking), none after.
+        Assert.Equal(2, provider.Requests.Count);
+        Assert.Contains("2 to 4 choices", provider.Requests[1].Body.ToJsonString());
+        // The planner knew the database, and what it can't store.
+        var system = provider.Requests[0].Body["system"]!.ToJsonString();
+        Assert.Contains("database is LiteDB", system);
+        Assert.Contains("not many-to-many", system);
+        Assert.Contains("ask_builder", system);
+    }
+
+    [Fact]
+    public void Each_database_is_told_with_what_it_cant_store()
+    {
+        Assert.Contains("It stores everything", AiReference.Database(DataSourceProvider.SqlLite));
+        Assert.StartsWith("The project's database is PostgreSQL.", AiReference.Database(DataSourceProvider.PgSql));
+        Assert.Contains("not many-to-many", AiReference.Database(DataSourceProvider.LiteDb));
+        Assert.Contains("can't store relations between records", AiReference.Database(DataSourceProvider.MongoDb));
     }
 
     [Fact]

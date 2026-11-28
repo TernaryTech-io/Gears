@@ -1,6 +1,6 @@
 // A chat's entries as the Studio shows them (AI-Studio-Plan steps 3 and 6): what the builder said,
 // and what the AI did in reply (its steps, its text, what it saved), built up from a turn's events.
-import type { AiEvent } from '../../api'
+import type { AiEvent, AiQuestion } from '../../api'
 
 export interface AiStep { tool: string; on: string | null; result: string | null; saved: boolean | null }
 export interface AiEntry {
@@ -11,6 +11,8 @@ export interface AiEntry {
   unsaved: { issues: string[] } | null
   error: string | null
   working: boolean
+  /** The planner's questions, shown as cards to answer (AI-Build-Quality-Plan step 5). */
+  questions?: AiQuestion[] | null
 }
 
 export const userEntry = (text: string): AiEntry => ({ role: 'user', text, steps: [], saved: null, unsaved: null, error: null, working: false })
@@ -41,6 +43,7 @@ export function applyEvent(entry: AiEntry, event: AiEvent) {
     case 'saved': entry.saved = { message: event.text ?? '', changes: event.changes ?? [] }; break
     case 'unsaved': entry.unsaved = { issues: event.issues ?? [] }; break
     case 'error': entry.error = event.text ?? 'Something went wrong.'; break
+    case 'questions': entry.questions = event.text ? JSON.parse(event.text) as AiQuestion[] : null; break
     case 'done': entry.working = false; break
   }
 }

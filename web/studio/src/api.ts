@@ -82,6 +82,8 @@ export interface AiStatus { available: boolean; reason: string | null; model: st
 export interface AiTestResult { answered: boolean; calledTool: boolean; reply: string | null; model: string | null; inputTokens: number; outputTokens: number; milliseconds: number; problem: string | null }
 /** This month's AI use, against the limit, by person. */
 /** A turn in the AI turn log (administrators): how it ended, and what it used. */
+/** A question the planner asks (AI-Build-Quality-Plan step 5): its choices, one marked as recommended. */
+export interface AiQuestion { question: string; header: string | null; multiple: boolean; options: { label: string; description: string | null; recommended: boolean }[] }
 export interface AiTurnSummary {
   id: string; at: string; ended: string | null; userName: string; projectId: string | null; projectName: string | null; where: string; model: string | null
   prompt: string; outcome: 'Running' | 'Done' | 'Unsaved' | 'Failed' | 'Stopped'; toolCalls: number; inputTokens: number; outputTokens: number; error: string | null
@@ -99,7 +101,7 @@ export interface AiChatMessage { role: 'user' | 'assistant'; text: string }
  * what it did (result, saved or not), the turn's commit (saved), what stopped it (unsaved), a
  * problem (error), and the end (done).
  */
-export interface AiEvent { type: 'text' | 'tool' | 'result' | 'saved' | 'unsaved' | 'error' | 'done' | 'plan' | 'project' | 'build'; text?: string; tool?: string; saved?: boolean; commit?: string; changes?: string[]; issues?: string[] }
+export interface AiEvent { type: 'text' | 'tool' | 'result' | 'saved' | 'unsaved' | 'error' | 'done' | 'plan' | 'questions' | 'project' | 'build'; text?: string; tool?: string; saved?: boolean; commit?: string; changes?: string[]; issues?: string[] }
 /** A project's sample data (AI-Studio-Plan step 5): each model's sample records, and when they were last loaded into Development. */
 export interface SampleState { models: { model: string; records: number }[]; loadedAt: string | null; loadedRecords: number; current: boolean }
 /** A part of a new project's plan: a model, a pick list, a page or a workflow, with its details (a model's fields, a list's values). */
@@ -1499,7 +1501,7 @@ export const api = {
   aiChat: (projectId: string, turn: { place: AiPlace; history: AiChatMessage[]; message: string; context: string | null }, onEvent: (event: AiEvent) => void,
     signal?: AbortSignal) => streamEvents(`/projects/${projectId}/ai/chat`, turn, onEvent, signal),
   /** A turn of planning a new project by chat: the reply, and a `plan` event (its JSON in `text`) when the AI proposes one. */
-  aiPlan: (turn: { history: AiChatMessage[]; message: string }, onEvent: (event: AiEvent) => void, signal?: AbortSignal) =>
+  aiPlan: (turn: { history: AiChatMessage[]; message: string; provider?: Provider | null }, onEvent: (event: AiEvent) => void, signal?: AbortSignal) =>
     streamEvents('/ai/plan', turn, onEvent, signal),
   /**
    * Makes a project from a plan and builds it with the AI: a `project` event (its id in `text`) first,

@@ -28,9 +28,15 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
     if (path === '/api/license') return json(route, { state: 'Valid', readOnly: false, growthBlocked: false, edition: 'Team', organization: 'Example', limits: null, usage: { projects: 0, builderSeats: 1, editorSeats: 0, viewers: 0, seats: 1 }, offline: false })
     if (path === '/api/ai/status') return json(route, { available: true, reason: null, model: 'claude-opus-5-5' })
     if (path === '/api/projects' && request.method() === 'GET') return json(route, [])
-    if (path === '/api/providers') return json(route, [{ provider: 'SqlLite', navigations: true, references: true, migrations: true, isDefault: false }, { provider: 'PgSql', navigations: true, references: true, migrations: true, isDefault: true }])
+    if (path === '/api/projects/providers') return json(route, [{ provider: 'SqlLite', navigations: true, references: true, migrations: true, isDefault: false }, { provider: 'PgSql', navigations: true, references: true, migrations: true, isDefault: true }])
     if (path === '/api/ai/plan') {
       asked.push(request.postDataJSON())
+      // First it asks (AI-Build-Quality-Plan step 5); then it proposes.
+      if (asked.length === 1)
+        return ndjson(route, [{ type: 'tool', tool: 'ask_builder' }, { type: 'result' }, { type: 'questions', text: JSON.stringify([
+          { question: 'Who uses it?', header: 'Users', multiple: false, options: [{ label: 'The office', description: 'Dispatchers book the jobs.', recommended: true }, { label: 'Technicians' }] },
+          { question: 'What should the dashboard show?', header: 'Dashboard', multiple: true, options: [{ label: 'Open jobs', recommended: true }, { label: 'Jobs by status' }] }
+        ]) }, { type: 'done' }])
       return ndjson(route, [{ type: 'tool', tool: 'propose_plan' }, { type: 'result' }, { type: 'plan', text: JSON.stringify(plan) }, { type: 'text', text: 'Here\'s a first version.' }, { type: 'done' }])
     }
     if (path === '/api/ai/scaffold') {
@@ -57,8 +63,24 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
   await page.getByRole('textbox', { name: 'What do you want to build?' }).fill('A field desk for jobs and customers.')
   await page.getByRole('button', { name: 'Plan it' }).click()
   await expect(page).toHaveURL(/\/projects\/ai/)
+  // The database first: what was described waits for it, and goes with it.
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('A field desk for jobs and customers.')
+  await expect(page.getByRole('combobox', { name: 'Database' }).locator('option:checked')).toHaveText('SQLite (a file Gears keeps)')
+  await page.getByRole('button', { name: 'Send' }).click()
+  expect(asked[0]).toEqual({ history: [], message: 'A field desk for jobs and customers.', provider: 'SqlLite' })
+  // It asks as cards: one choice, several, or in their own words; the answers are the next message.
+  const questions = page.getByTestId('ai-questions')
+  await expect(questions.getByText('Who uses it?')).toBeVisible()
+  await expect(questions.getByText('(recommended)').first()).toBeVisible()
+  await expect(page.getByTestId('plan-database')).toHaveCount(0)
+  await expect(page.getByText('Database: SQLite').first()).toBeVisible()
+  await questions.getByText('The office').click()
+  await questions.getByText('Open jobs').click()
+  await questions.getByRole('textbox', { name: 'Your own answer: What should the dashboard show?' }).fill('jobs due this week')
+  await questions.getByRole('button', { name: 'Send answers' }).click()
   await expect(page.getByText('Here\'s a first version.')).toBeVisible()
-  expect(asked[0]).toEqual({ history: [], message: 'A field desk for jobs and customers.' })
+  expect(asked[1]).toMatchObject({ provider: 'SqlLite', message: 'My answers:\n- Who uses it? The office\n- What should the dashboard show? Open jobs; jobs due this week' })
+  await expect(questions.getByText('Answered.')).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('Field Desk')
 
   // Changed here: renamed, the dashboard left out, a field added, SQLite kept.
@@ -69,8 +91,8 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
   // Asked to change it: the chat carries the plan as it is now.
   await page.getByRole('textbox', { name: 'Message' }).fill('Add invoices later, not now.')
   await page.getByRole('button', { name: 'Send' }).click()
-  await expect.poll(() => asked.length).toBe(2)
-  expect(JSON.stringify(asked[1]!.history)).toContain('Field Desk')
+  await expect.poll(() => asked.length).toBe(3)
+  expect(JSON.stringify(asked[2]!.history)).toContain('Field Desk')
   // The new plan comes back as proposed: change it again, and make it.
   await page.getByRole('textbox', { name: 'Project name' }).fill('Field Desk Pro')
   await page.getByRole('button', { name: 'Remove Dashboard' }).click()

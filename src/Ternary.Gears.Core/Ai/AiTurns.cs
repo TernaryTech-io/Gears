@@ -66,7 +66,8 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset, AiNo
             })
             .Build();
 
-        List<ChatMessage> messages = [new(ChatRole.System, AiReference.Instructions(request.Place!)), new(ChatRole.System, notes.Remembered(user, project))];
+        List<ChatMessage> messages = [new(ChatRole.System, AiReference.Instructions(request.Place!)), new(ChatRole.System, AiReference.Database(project.Provider)),
+            new(ChatRole.System, notes.Remembered(user, project))];
         if (!string.IsNullOrWhiteSpace(request.Context))
             messages.Add(new(ChatRole.System, $"Where the builder is: {request.Context.Trim()}"));
         foreach (var said in (request.History ?? []).Where(m => !string.IsNullOrWhiteSpace(m.Text)).TakeLast(MaxHistory))

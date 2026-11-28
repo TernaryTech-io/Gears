@@ -49,6 +49,35 @@ public sealed class AiPlan
     public bool SampleData { get; set; } = true;
 }
 
+/// <summary>A choice for a question the planner asks: what it is, what it means, and whether it's the one the planner would pick.</summary>
+public sealed class AiOption
+{
+    [Description("The choice, in a few words.")]
+    public string Label { get; set; } = "";
+
+    [Description("What choosing it means, in a sentence.")]
+    public string? Description { get; set; }
+
+    [Description("Whether it's the one you'd pick (at most one per question).")]
+    public bool Recommended { get; set; }
+}
+
+/// <summary>A question the planner asks the builder, with its choices; the builder can always answer in their own words too.</summary>
+public sealed class AiQuestion
+{
+    [Description("The question, whole and on its own (it's read without the chat).")]
+    public string Question { get; set; } = "";
+
+    [Description("A word or two naming it (Users, Stages, Dashboard).")]
+    public string? Header { get; set; }
+
+    [Description("Whether several choices can be picked.")]
+    public bool Multiple { get; set; }
+
+    [Description("2 to 4 choices, the recommended one first.")]
+    public List<AiOption> Options { get; set; } = [];
+}
+
 /// <summary>
 /// Planning a new project with the AI (AI-Studio-Plan step 6): a chat with no project yet, in which
 /// the AI asks what it needs and proposes a plan (<c>propose_plan</c>), which the Studio shows for
@@ -62,8 +91,11 @@ public sealed class AiPlans(GearsAi ai, AiNotes notes, AiTurnLog log)
         records it keeps, with fields and links between them), pick lists, pages (lists, a record's page, forms, dashboards with charts),
         a menu, and workflows (automations such as an email when something happens).
 
-        - If what they want isn't clear, ask at most two or three short questions, together: who uses it, the main things it keeps track of,
-          what should happen on its own. If it's clear enough, don't ask: propose.
+        - Before proposing, ask what changes the app and isn't said, with ask_builder: 1 to 4 multiple-choice questions together (who uses it
+          and what each may do, the stages a record goes through, what happens on its own, what the dashboard should show). Give 2 to 4
+          choices each, your recommendation first and marked; the builder can always answer in their own words. Then stop: the answers
+          come as the next message. Ask in one or two rounds at most; when what they want is clear, don't ask: propose.
+        - Plan for the project's database (below): what it can't store, plan around.
         - Then call propose_plan with a good first version: the models and their main fields (a few each, the obvious ones), pick lists for
           fixed choices, the pages (a list for each main model, a page for one record where it helps, a dashboard if it suits), the
           workflows they asked for or plainly need, and sample data (yes, unless they say not).
@@ -77,7 +109,8 @@ public sealed class AiPlans(GearsAi ai, AiNotes notes, AiTurnLog log)
     /// (if it does) as a <c>plan</c> event. Nothing is saved.
     /// </summary>
     /// <exception cref="GearsException">AI isn't theirs to use.</exception>
-    public async Task<AiPlan?> TurnAsync(GearsUser user, IReadOnlyList<AiChatMessage>? history, string message, Func<AiEvent, Task> emit, CancellationToken token = default)
+    public async Task<AiPlan?> TurnAsync(GearsUser user, IReadOnlyList<AiChatMessage>? history, string message, Func<AiEvent, Task> emit, CancellationToken token = default,
+        Ternary.Data.DataSourceProvider? provider = null)
     {
         if (string.IsNullOrWhiteSpace(message))
             throw new GearsException(GearsError.Validation, "Say what you'd like to build.");
@@ -87,6 +120,19 @@ public sealed class AiPlans(GearsAi ai, AiNotes notes, AiTurnLog log)
             proposed = plan;
             return "The plan is shown to the builder to change and approve. Say one short sentence, then wait.";
         }, new AIFunctionFactoryOptions { Name = "propose_plan", Description = "Shows the builder the plan for the new project, to change and approve.", SerializerOptions = AiSpecs.Json });
+        // Questions (AI-Build-Quality-Plan step 5): shown as cards; the turn ends, and the answers are the next message.
+        List<AiQuestion>? asked = null;
+        var ask = AIFunctionFactory.Create(([Description("1 to 4 questions, each with 2 to 4 choices.")] List<AiQuestion> questions) =>
+        {
+            var problems = questions.Count is < 1 or > 4 ? ["Ask 1 to 4 questions."] : questions
+                .Where(q => string.IsNullOrWhiteSpace(q.Question) || q.Options.Count is < 2 or > 4).Select(q => $"\"{q.Question}\" needs a question and 2 to 4 choices.").ToList();
+            if (problems.Count > 0)
+                return string.Join(" ", problems);
+            asked = questions;
+            if (FunctionInvokingChatClient.CurrentContext is { } context)
+                context.Terminate = true;
+            return "The questions are shown to the builder. Stop here: their answers come as the next message.";
+        }, new AIFunctionFactoryOptions { Name = "ask_builder", Description = "Asks the builder multiple-choice questions, shown as cards, and waits for the answers.", SerializerOptions = AiSpecs.Json });
         var describe = AIFunctionFactory.Create(([Description("A topic: one of " + AiReference.TopicList + ".")] string topic) => AiReference.Topic(topic),
             new AIFunctionFactoryOptions { Name = "describe", Description = "Gears' reference on a topic, to know what it can build.", SerializerOptions = AiSpecs.Json });
 
@@ -94,6 +140,8 @@ public sealed class AiPlans(GearsAi ai, AiNotes notes, AiTurnLog log)
             .UseFunctionInvocation(configure: f => f.MaximumIterationsPerRequest = 8)
             .Build();
         List<ChatMessage> messages = [new(ChatRole.System, Instructions), new(ChatRole.System, notes.Remembered(user, null))];
+        if (provider is { } database)
+            messages.Add(new(ChatRole.System, AiReference.Database(database)));
         foreach (var said in (history ?? []).Where(m => !string.IsNullOrWhiteSpace(m.Text)).TakeLast(AiTurns.MaxHistory))
             messages.Add(new(said.Role == "assistant" ? ChatRole.Assistant : ChatRole.User, said.Text));
         messages.Add(new(ChatRole.User, message.Trim()));
@@ -102,12 +150,18 @@ public sealed class AiPlans(GearsAi ai, AiNotes notes, AiTurnLog log)
         using var recorder = log.Start(user, null, "plan", ai.Status(user).Model, message.Trim());
         try
         {
-            await foreach (var update in chat.GetStreamingResponseAsync(messages, new ChatOptions { Tools = [propose, describe, .. notes.Tools(user, null)] }, token))
+            await foreach (var update in chat.GetStreamingResponseAsync(messages, new ChatOptions { Tools = [ask, propose, describe, .. notes.Tools(user, null)] }, token))
             {
                 recorder.Read(update);
                 foreach (var content in update.Contents)
                     if (content is TextContent text && !string.IsNullOrEmpty(text.Text))
                         await emit(new AiEvent("text", text.Text));
+                    // Questions asked: the Studio shows them as cards.
+                    else if (content is FunctionResultContent && asked is not null)
+                    {
+                        await emit(new AiEvent("questions", JsonSerializer.Serialize(asked, AiSpecs.Json)));
+                        asked = null;
+                    }
                     // A plan proposed (again): the Studio shows the latest.
                     else if (content is FunctionResultContent && proposed is not null && !ReferenceEquals(proposed, shown))
                     {

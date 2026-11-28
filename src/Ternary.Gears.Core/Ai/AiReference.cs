@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Ternary.Data;
 using Ternary.Data.Query;
 using Ternary.Gears.Hosting;
 using Ternary.Gears.Modeling;
@@ -104,6 +105,26 @@ public static class AiReference
         };
     }
 
+
+    /// <summary>
+    /// The project's database and what it can't store (AI-Build-Quality-Plan step 5), told to the planner
+    /// and to every turn on a project, so the models fit it from the start.
+    /// </summary>
+    public static string Database(Ternary.Data.DataSourceProvider provider)
+    {
+        var name = provider switch
+        {
+            Ternary.Data.DataSourceProvider.PgSql => "PostgreSQL", Ternary.Data.DataSourceProvider.MsSql => "SQL Server", Ternary.Data.DataSourceProvider.MySql => "MySQL",
+            Ternary.Data.DataSourceProvider.SqlLite => "SQLite", Ternary.Data.DataSourceProvider.LiteDb => "LiteDB", Ternary.Data.DataSourceProvider.MongoDb => "MongoDB",
+            _ => provider.ToString()
+        };
+        var limits = !provider.SupportsReferences()
+            ? "It can't store relations between records: no HasOne or HasMany between models, and no datasets (keep a choice as a text property with its values in its description)."
+            : !provider.SupportsNavigations()
+                ? "It stores HasOne and HasMany relations and single-choice datasets, but not many-to-many relations (use a model between the two) or multi-select datasets."
+                : "It stores everything Gears models: relations of every kind and datasets.";
+        return $"The project's database is {name}. {limits}";
+    }
 
     /// <summary>What a page needs to look finished, in the system prompt of the places that make pages.</summary>
     private const string DesignEssentials = """
@@ -294,7 +315,7 @@ public static class AiReference
         - HasOne: this record points at one other (a Job's Customer), or picks one value of a dataset (a Job's Status). Its key is kept on this model.
         - HasMany: this record has a list of others (a Customer's Jobs). Give it inverseProperty, the HasOne on the other model that points back; both sides name each other.
         A many-to-many is a HasMany on both sides, each naming the other. Save the target model before the relation that points at it.
-        Some databases (LiteDB, MongoDB) can't store relations between records; the check says so.
+        What the project's database can't store is in the instructions (LiteDB: no many-to-many; MongoDB: no relations); the check says so too.
         """;
 
     private static string Datasets => $"""

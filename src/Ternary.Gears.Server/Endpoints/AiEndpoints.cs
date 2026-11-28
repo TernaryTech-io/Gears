@@ -15,7 +15,8 @@ namespace Ternary.Gears.Server.Endpoints;
 public sealed record AiNoteRequest(string? Text);
 
 /// <summary>A turn of the planning chat: the chat so far, and what the builder says now.</summary>
-public sealed record AiPlanRequest(IReadOnlyList<AiChatMessage>? History, string Message);
+/// <summary>A turn of planning: the chat so far, what the builder says, and the database they chose for the project.</summary>
+public sealed record AiPlanRequest(IReadOnlyList<AiChatMessage>? History, string Message, DataSourceProvider? Provider = null);
 
 /// <summary>A new project to make from an approved plan: its name, database, the plan, and whether to build it once made.</summary>
 public sealed record AiScaffoldRequest(string Name, string? Description, DataSourceProvider? Provider, string? ConnectionString, AiPlan Plan, bool Build = true);
@@ -70,7 +71,7 @@ internal static class AiEndpoints
             var user = context.CurrentUser();
             if (service.Status(user) is { Available: false } status)
                 throw new GearsException(GearsError.Forbidden, status.Reason!);
-            await StreamAsync(context, emit => plans.TurnAsync(user, request.History, request.Message, emit, token), token);
+            await StreamAsync(context, emit => plans.TurnAsync(user, request.History, request.Message, emit, token, request.Provider), token);
         });
         ai.MapPost("/scaffold", async (AiScaffoldRequest request, GearsAi service, AiTurns turns, ProjectService projects, ModelService models, LicenseService licenses,
             HttpContext context, CancellationToken token) =>

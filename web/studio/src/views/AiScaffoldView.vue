@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// "What do you want to build?" (AI-Studio-Plan step 6). The builder describes an app; the AI asks a
-// little if it must, then proposes a plan (its models, pick lists, pages, workflows, and sample data)
+// "What do you want to build?" (AI-Studio-Plan step 6). The builder chooses the database first, so the
+// plan fits it (AI-Build-Quality-Plan step 5), and describes an app; the AI asks what it needs as
+// multiple-choice cards, then proposes a plan (its models, pick lists, pages, workflows, and sample data)
 // that the builder changes here or by chatting, then approves. Gears makes the project, the AI builds
 // all of it with Gears' own tools as one change, and Gears builds it (making the tables and loading the
 // sample data) and opens it.
@@ -8,6 +9,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, errorText, type AiChatMessage, type AiPlan, type AiPlanItem, type BuildRun, type Provider, type ProviderInfo } from '../api'
 import StudioPage from '../components/StudioPage.vue'
+import AiQuestionsCard from '../components/ai/AiQuestionsCard.vue'
 import AiReply from '../components/ai/AiReply.vue'
 import { applyEvent, replyEntry, userEntry, type AiEntry } from '../components/ai/aiEntries'
 import { useAiStatus } from '../components/ai/aiStatus'
@@ -43,7 +45,7 @@ async function send(text = draft.value) {
   stop = new AbortController()
   await scrollDown()
   try {
-    await api.aiPlan({ history, message }, event => {
+    await api.aiPlan({ history, message, provider: provider.value }, event => {
       if (event.type === 'plan' && event.text) {
         plan.value = normalize(JSON.parse(event.text) as AiPlan)
         name.value = plan.value.name
@@ -91,6 +93,9 @@ const providerNames: Record<Provider, string> = { PgSql: 'PostgreSQL', MsSql: 'S
 const providerItems = computed(() => providers.value.map(p => ({ value: p.provider, label: providerNames[p.provider] + (p.provider === 'SqlLite' ? ' (a file Gears keeps)' : '') })))
 const fileProvider = computed(() => ['SqlLite', 'LiteDb'].includes(provider.value))
 const ready = computed(() => !!plan.value && !!name.value.trim() && plan.value.models.some(m => m.name.trim()) && (fileProvider.value || !!connectionString.value.trim()))
+// The database is chosen before the first message, and kept: the plan is made for it.
+const started = computed(() => entries.value.length > 0)
+const canSend = computed(() => !!draft.value.trim() && (fileProvider.value || !!connectionString.value.trim()))
 
 // ---- Making it ----
 const phase = ref<'plan' | 'making' | 'building' | 'done'>('plan')
@@ -160,7 +165,8 @@ const open = () => projectId.value && router.push({ name: 'project', params: { i
 
 onMounted(async () => {
   providers.value = await api.providers().catch(() => [])
-  if (typeof route.query.q === 'string' && route.query.q.trim()) void send(route.query.q)
+  // From the Projects page: what they described waits here, for the database to be chosen first.
+  if (typeof route.query.q === 'string' && route.query.q.trim()) draft.value = route.query.q
 })
 </script>
 
@@ -176,14 +182,27 @@ onMounted(async () => {
             </p>
             <div v-for="(entry, at) in entries" :key="at">
               <div v-if="entry.role === 'user'" class="ai-bubble ms-auto">{{ entry.text }}</div>
-              <AiReply v-else :entry="entry" />
+              <template v-else>
+                <AiReply :entry="entry" />
+                <AiQuestionsCard v-if="entry.questions?.length" :questions="entry.questions" :disabled="running || phase !== 'plan'" class="mt-2"
+                  @answer="send" />
+              </template>
             </div>
           </div>
+          <div v-if="!started" class="row g-2 mb-3" data-testid="plan-database">
+            <TFormField label="Database" description="The plan is made for it: what it can and can't store." class="col-sm-6">
+              <TSelect v-model="provider" :items="providerItems" aria-label="Database" />
+            </TFormField>
+            <TFormField v-if="!fileProvider" label="Development connection string" required class="col-12">
+              <TTextarea v-model="connectionString" :rows="2" autoresize class="font-monospace" autocomplete="off" aria-label="Development connection string" />
+            </TFormField>
+          </div>
+          <div v-else class="small text-secondary mb-2">Database: {{ providerNames[provider] }}</div>
           <div v-if="phase === 'plan'" class="d-flex gap-2 align-items-end">
             <TTextarea v-model="draft" class="flex-fill" :rows="2" autoresize :placeholder="plan ? 'Change the plan: “No workflows yet”, “Add invoices”…' : 'What do you want to build?'"
               aria-label="Message" :disabled="running" @keydown="keydown" />
             <TButton v-if="running" color="neutral" icon="player-stop" label="Stop" @click="stop?.abort()" />
-            <TButton v-else icon="send" label="Send" :disabled="!draft.trim()" @click="send()" />
+            <TButton v-else icon="send" label="Send" :disabled="!canSend" @click="send()" />
           </div>
         </TCard>
       </div>
@@ -220,12 +239,7 @@ onMounted(async () => {
               </div>
             </div>
             <TCheckbox v-model="plan.sampleData" label="Start with sample data" description="Realistic records to try it with, in Development only." />
-            <TFormField label="Database" description="Every environment of the project uses this type.">
-              <TSelect v-model="provider" :items="providerItems" aria-label="Database" />
-            </TFormField>
-            <TFormField v-if="!fileProvider" label="Development connection string" required>
-              <TTextarea v-model="connectionString" :rows="2" autoresize class="font-monospace" autocomplete="off" aria-label="Development connection string" />
-            </TFormField>
+            <div class="small text-secondary">Database: {{ providerNames[provider] }}, chosen before planning; every environment of the project uses it.</div>
             <TCheckbox v-model="build" label="Build it once it's made" description="Makes the tables and loads the sample data, so it's ready to try." />
           </fieldset>
           <div v-if="phase === 'plan'" class="d-flex justify-content-end mt-3">
