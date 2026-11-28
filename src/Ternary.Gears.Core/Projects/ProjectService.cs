@@ -197,6 +197,10 @@ public sealed class ProjectService(
         var specs = db.Find<GearsApiSpec>(q => q.ToList()).Where(k => k.ProjectId == project.Id).ToList();
         if (specs.Count > 0)
             db.Delete<GearsApiSpec>(specs);
+        var projectKey = project.Id.ToString();
+        var shares = db.Find<GearsFileShare>(q => q.Where(s => s.ProjectId == projectKey).ToList()).ToList();
+        if (shares.Count > 0)
+            db.Delete<GearsFileShare>(shares);
         var settings = StubSettings().Where(s => s.ProjectId == project.Id).ToList();
         if (settings.Count > 0)
             db.Delete<GearsProjectSettings>(settings);

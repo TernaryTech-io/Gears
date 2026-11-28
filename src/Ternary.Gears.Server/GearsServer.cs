@@ -112,6 +112,7 @@ public static class GearsServer
         api.MapPageEndpoints();
         api.MapDataSourceEndpoints();
         api.MapFileEndpoints();
+        api.MapFileShareEndpoints();
         api.MapVaultEndpoints();
         api.MapIntegrationEndpoints();
         api.MapStorageEndpoints();

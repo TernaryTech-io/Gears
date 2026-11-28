@@ -1001,3 +1001,47 @@ public class GearsAiNote : RecordBase, IGearsRecord
     /// <summary>Who wrote it (last), or whose chat it was.</summary>
     public string WrittenBy { get; set; } = string.Empty;
 }
+
+/// <summary>
+/// A link to one file of an environment (File-Viewer-Plan step 3): public, or for people signed in.
+/// Only its token's hash is kept (<see cref="Files.FileShareService"/>).
+/// </summary>
+[DbTable("gears_file_shares")]
+public class GearsFileShare : RecordBase, IGearsRecord
+{
+    /// <summary>The project (its id).</summary>
+    public string ProjectId { get; set; } = string.Empty;
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The file's id in the environment's catalog.</summary>
+    public string FileId { get; set; } = string.Empty;
+
+    /// <summary>The file's name when it was shared, for listing links.</summary>
+    public string FileName { get; set; } = string.Empty;
+
+    /// <summary>Whether it opens with no sign-in.</summary>
+    public bool Public { get; set; }
+
+    /// <summary>The SHA-256 of its token (hex).</summary>
+    public string TokenHash { get; set; } = string.Empty;
+
+    /// <summary>When it was made.</summary>
+    public DateTime Created { get; set; }
+
+    /// <summary>Who made it (their id), and their name then.</summary>
+    public string CreatedById { get; set; } = string.Empty;
+    public string CreatedBy { get; set; } = string.Empty;
+
+    /// <summary>When it stops opening; none for never.</summary>
+    public DateTime? Expires { get; set; }
+
+    /// <summary>How many times its page was opened, and when last.</summary>
+    public int Opens { get; set; }
+    public DateTime? LastOpened { get; set; }
+
+    /// <summary>When it was revoked, and by whom; none while it isn't.</summary>
+    public DateTime? Revoked { get; set; }
+    public string? RevokedBy { get; set; }
+}
