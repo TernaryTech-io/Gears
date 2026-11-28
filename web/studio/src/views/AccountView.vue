@@ -8,6 +8,11 @@ import StudioPage from '../components/StudioPage.vue'
 import TokensPanel from '../components/TokensPanel.vue'
 import { initials } from '../format'
 import { session } from '../session'
+import AiNotesCard from '../components/ai/AiNotesCard.vue'
+import { useAiStatus } from '../components/ai/aiStatus'
+
+// What the AI remembers about you (AI-Studio-Plan step 7), while AI is on.
+const aiStatus = useAiStatus()
 
 const toast = useToast()
 const name = ref(session.user?.name ?? '')
@@ -75,6 +80,8 @@ async function saveName() {
         </TCard>
       </div>
     </div>
+
+    <AiNotesCard v-if="aiStatus?.available" />
 
     <TokensPanel />
   </StudioPage>

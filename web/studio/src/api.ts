@@ -98,6 +98,8 @@ export interface SampleState { models: { model: string; records: number }[]; loa
 export interface AiPlanItem { name: string; description: string | null; details: string[] }
 /** A new project's plan (AI-Studio-Plan step 6), as the AI proposes it and the builder edits it. */
 export interface AiPlan { name: string; description: string | null; models: AiPlanItem[]; pickLists: AiPlanItem[]; pages: AiPlanItem[]; workflows: AiPlanItem[]; sampleData: boolean }
+/** A note the AI keeps (AI-Studio-Plan step 7): about you, or about a project. */
+export interface AiNote { id: string; text: string; about: 'me' | 'project'; updated: string; byAi: boolean; writtenBy: string }
 /** A node package added from a feed, and the commit. */
 export interface NodePackageAdded { id: string; version: string; feed: string; commit: string }
 export interface ExportDependency { kind: string; name: string; usedBy: string }
@@ -1493,6 +1495,16 @@ export const api = {
   /** Loads the sample data into Development again, in place of the samples loaded before (Builders). */
   loadSamples: (id: string) => request<{ summary: string }>('POST', `/projects/${id}/samples/load`),
   /** The install's AI provider (Administrators). */
+  /** The AI's notes about you. */
+  aiNotes: () => request<AiNote[]>('GET', '/ai/notes'),
+  addAiNote: (text: string) => request<AiNote>('POST', '/ai/notes', { text }),
+  updateAiNote: (noteId: string, text: string) => request<AiNote>('PUT', `/ai/notes/${noteId}`, { text }),
+  deleteAiNote: (noteId: string) => request<void>('DELETE', `/ai/notes/${noteId}`),
+  /** The AI's notes about a project (Builders). */
+  projectAiNotes: (id: string) => request<AiNote[]>('GET', `/projects/${id}/ai/notes`),
+  addProjectAiNote: (id: string, text: string) => request<AiNote>('POST', `/projects/${id}/ai/notes`, { text }),
+  updateProjectAiNote: (id: string, noteId: string, text: string) => request<AiNote>('PUT', `/projects/${id}/ai/notes/${noteId}`, { text }),
+  deleteProjectAiNote: (id: string, noteId: string) => request<void>('DELETE', `/projects/${id}/ai/notes/${noteId}`),
   aiSettings: () => request<AiSettings>('GET', '/ai/settings'),
   /** Keeps the AI provider (Administrators). */
   saveAiSettings: (settings: AiSettingsInput) => request<AiSettings>('PUT', '/ai/settings', settings),

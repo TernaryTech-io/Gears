@@ -33,7 +33,7 @@ public class AiPlansTests
         ai.Save(new AiSettingsInput(true, AiProtocols.Messages, null, "sk-ant-test", "claude-opus-5-5"));
 
         List<AiEvent> events = [];
-        var plan = await new AiPlans(ai).TurnAsync(admin, null, "A field desk for jobs and customers.", e => { events.Add(e); return Task.CompletedTask; },
+        var plan = await new AiPlans(ai, host.Services.GetRequiredService<AiNotes>()).TurnAsync(admin, null, "A field desk for jobs and customers.", e => { events.Add(e); return Task.CompletedTask; },
             TestContext.Current.CancellationToken);
 
         Assert.Equal("Field Desk", plan!.Name);

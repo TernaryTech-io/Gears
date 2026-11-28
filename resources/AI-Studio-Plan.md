@@ -113,7 +113,8 @@ What limits it:
    (a build with no model changes too), and the Model Builder shows them with Load now and Load again.
 6. "What do you want to build?": plan, approve, scaffold. **Built:** on the Projects page. The AI plans by chat and proposes a plan, which the builder edits and approves;
    Gears then makes the project, the AI builds all of it as one change (up to 200 tool calls), and Gears builds it, loading the samples, and opens it.
-7. Memory: notes in the Gears database, found by scope and keyword.
+7. Memory: notes in the Gears database, found by scope and keyword. **Built:** remember, recall and forget; each turn starts with its notes in view.
+   Your notes are on your Account page (Administration is admin-only), and a project's are in its Settings.
 8. Exit test: a scripted fake provider (no real key, no cost) scaffolds a small app end to end, and the
    result builds and runs.
 

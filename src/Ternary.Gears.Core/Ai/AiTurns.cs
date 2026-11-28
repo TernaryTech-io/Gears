@@ -31,7 +31,7 @@ public sealed record AiTurnOutcome(string Reply, string? Commit, IReadOnlyList<s
 /// as it comes; then what it changed is committed as one commit marked as AI. A turn that's
 /// stopped, or whose provider fails, saves nothing.
 /// </summary>
-public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset)
+public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset, AiNotes notes)
 {
     /// <summary>The most tool calls one turn makes before it must stop and say where it got to.</summary>
     public const int MaxToolRounds = 40;
@@ -55,7 +55,7 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset)
             throw new GearsException(GearsError.Validation, "Say what you'd like.");
         var client = ai.Client(new AiCaller(user, project.Id.ToString(), request.Place!));
         var draft = await drafts.OpenAsync(project, token);
-        var tools = toolset.For(draft, request.Place!);
+        List<AIFunction> tools = [.. toolset.For(draft, request.Place!), .. notes.Tools(user, project)];
         using var chat = new ChatClientBuilder(client)
             .UseFunctionInvocation(configure: f =>
             {
@@ -66,7 +66,7 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset)
             })
             .Build();
 
-        List<ChatMessage> messages = [new(ChatRole.System, AiReference.Instructions(request.Place!))];
+        List<ChatMessage> messages = [new(ChatRole.System, AiReference.Instructions(request.Place!)), new(ChatRole.System, notes.Remembered(user, project))];
         if (!string.IsNullOrWhiteSpace(request.Context))
             messages.Add(new(ChatRole.System, $"Where the builder is: {request.Context.Trim()}"));
         foreach (var said in (request.History ?? []).Where(m => !string.IsNullOrWhiteSpace(m.Text)).TakeLast(MaxHistory))

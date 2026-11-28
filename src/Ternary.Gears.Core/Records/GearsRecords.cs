@@ -972,3 +972,32 @@ public class GearsAiSampleLoad : RecordBase, IGearsRecord
     /// <summary>How many records it added.</summary>
     public int Records { get; set; }
 }
+
+/// <summary>
+/// A note the AI keeps between chats (AI-Studio-Plan step 7): about a builder (<see cref="OwnerId"/>),
+/// or about a project (<see cref="ProjectId"/>), written by the AI or by a builder.
+/// </summary>
+[DbTable("gears_ai_notes")]
+public class GearsAiNote : RecordBase, IGearsRecord
+{
+    /// <summary>The builder it's about (their id); none for a project's.</summary>
+    public string? OwnerId { get; set; }
+
+    /// <summary>The project it's about (its id); none for a builder's own.</summary>
+    public string? ProjectId { get; set; }
+
+    /// <summary>What it says.</summary>
+    public string Text { get; set; } = string.Empty;
+
+    /// <summary>When it was written.</summary>
+    public DateTime Written { get; set; }
+
+    /// <summary>When it was last changed.</summary>
+    public DateTime Updated { get; set; }
+
+    /// <summary>Whether the AI wrote it (last), rather than a builder.</summary>
+    public bool ByAi { get; set; }
+
+    /// <summary>Who wrote it (last), or whose chat it was.</summary>
+    public string WrittenBy { get; set; } = string.Empty;
+}

@@ -47,6 +47,8 @@ public static class AiReference
             - Save what others need first: the models a relation or page reads before the relation or page.
             - Run check_project before you finish. Everything you change in a turn is saved as one change the builder can undo. Nothing is built until they choose Build, so say when a build is needed.
             - Removing a model or property loses its data at the next build: say so, and do it only when asked.
+            - You have notes from before (shown below): follow them. When the builder says something that lasts (a preference of theirs, a
+              convention or decision of the project's), remember it in a sentence. Not this chat's passing details. Forget a note they say is wrong.
             - Sample data makes a new app easy to try: realistic records for its models (describe samples), loaded into Development when it's built.
 
             How to answer:

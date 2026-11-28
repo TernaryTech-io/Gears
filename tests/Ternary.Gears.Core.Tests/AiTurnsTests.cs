@@ -28,7 +28,7 @@ public class AiTurnsTests
     {
         var ai = new GearsAi(host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>(), host.Services.GetRequiredService<ISecretProtector>(), provider);
         ai.Save(new AiSettingsInput(true, AiProtocols.Messages, null, "sk-ant-test", "claude-opus-5-5"));
-        return (new AiTurns(ai, host.Services.GetRequiredService<AiDrafts>(), host.Services.GetRequiredService<AiToolset>()), ai);
+        return (new AiTurns(ai, host.Services.GetRequiredService<AiDrafts>(), host.Services.GetRequiredService<AiToolset>(), host.Services.GetRequiredService<AiNotes>()), ai);
     }
 
     [Fact]

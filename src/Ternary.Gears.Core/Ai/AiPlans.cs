@@ -54,7 +54,7 @@ public sealed class AiPlan
 /// the AI asks what it needs and proposes a plan (<c>propose_plan</c>), which the Studio shows for
 /// the builder to edit. Building a plan is a scaffold turn (<see cref="AiTurns"/>) on the new project.
 /// </summary>
-public sealed class AiPlans(GearsAi ai)
+public sealed class AiPlans(GearsAi ai, AiNotes notes)
 {
     /// <summary>What the AI is told while planning.</summary>
     public const string Instructions = """
@@ -93,14 +93,14 @@ public sealed class AiPlans(GearsAi ai)
         using var chat = new ChatClientBuilder(ai.Client(new AiCaller(user, null, AiReference.Places.Scaffold)))
             .UseFunctionInvocation(configure: f => f.MaximumIterationsPerRequest = 8)
             .Build();
-        List<ChatMessage> messages = [new(ChatRole.System, Instructions)];
+        List<ChatMessage> messages = [new(ChatRole.System, Instructions), new(ChatRole.System, notes.Remembered(user, null))];
         foreach (var said in (history ?? []).Where(m => !string.IsNullOrWhiteSpace(m.Text)).TakeLast(AiTurns.MaxHistory))
             messages.Add(new(said.Role == "assistant" ? ChatRole.Assistant : ChatRole.User, said.Text));
         messages.Add(new(ChatRole.User, message.Trim()));
         AiPlan? shown = null;
         try
         {
-            await foreach (var update in chat.GetStreamingResponseAsync(messages, new ChatOptions { Tools = [propose, describe] }, token))
+            await foreach (var update in chat.GetStreamingResponseAsync(messages, new ChatOptions { Tools = [propose, describe, .. notes.Tools(user, null)] }, token))
                 foreach (var content in update.Contents)
                     if (content is TextContent text && !string.IsNullOrEmpty(text.Text))
                         await emit(new AiEvent("text", text.Text));

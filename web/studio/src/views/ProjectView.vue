@@ -38,6 +38,11 @@ import ThemeDesigner from '../components/ThemeDesigner.vue'
 import { initials } from '../format'
 import { sectionOf } from '../projectSections'
 import { loadEnvironments, loadLicense, session, setHasApplication } from '../session'
+import AiNotesCard from '../components/ai/AiNotesCard.vue'
+import { useAiStatus } from '../components/ai/aiStatus'
+
+// What the AI remembers about the project (AI-Studio-Plan step 7), for its Builders while AI is on.
+const aiStatus = useAiStatus()
 
 const props = defineProps<{ id: string; section?: string }>()
 const router = useRouter()
@@ -265,6 +270,8 @@ async function destroy() {
             </div>
           </div>
         </TCard>
+
+        <AiNotesCard v-if="aiStatus?.available && isBuilder" :project-id="id" />
 
         <TCard title="Options" class="mb-0">
           <TSwitch :model-value="session.hasApplication" :disabled="!isOwner" label="Has Application"

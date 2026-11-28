@@ -11,6 +11,9 @@ using Ternary.Gears.Workspaces;
 
 namespace Ternary.Gears.Server.Endpoints;
 
+/// <summary>A note's text, to add or change.</summary>
+public sealed record AiNoteRequest(string? Text);
+
 /// <summary>A turn of the planning chat: the chat so far, and what the builder says now.</summary>
 public sealed record AiPlanRequest(IReadOnlyList<AiChatMessage>? History, string Message);
 
@@ -85,6 +88,28 @@ internal static class AiEndpoints
                 }
                 await emit(new AiEvent("done"));
             }, token);
+        });
+
+        // Notes the AI keeps (step 7): a builder's own, and a project's (its Builders').
+        ai.MapGet("/notes", (AiNotes notes, HttpContext context) => Results.Ok(notes.Mine(context.CurrentUser())));
+        ai.MapPost("/notes", (AiNoteRequest request, AiNotes notes, HttpContext context) => Results.Ok(notes.Add(context.CurrentUser(), null, request.Text ?? "")));
+        ai.MapPut("/notes/{noteId}", (string noteId, AiNoteRequest request, AiNotes notes, HttpContext context) =>
+            Results.Ok(notes.Update(context.CurrentUser(), null, noteId, request.Text ?? "")));
+        ai.MapDelete("/notes/{noteId}", (string noteId, AiNotes notes, HttpContext context) =>
+        {
+            notes.Delete(context.CurrentUser(), null, noteId);
+            return Results.NoContent();
+        });
+        var projectNotes = api.MapGroup("/projects/{id}/ai/notes").RequireAuthorization();
+        projectNotes.MapGet("", (string id, ProjectService projects, AiNotes notes, HttpContext context) => Results.Ok(notes.Of(ProjectOf(projects, context, id, ProjectRole.Builder))));
+        projectNotes.MapPost("", (string id, AiNoteRequest request, ProjectService projects, AiNotes notes, HttpContext context) =>
+            Results.Ok(notes.Add(context.CurrentUser(), ProjectOf(projects, context, id, ProjectRole.Builder), request.Text ?? "")));
+        projectNotes.MapPut("/{noteId}", (string id, string noteId, AiNoteRequest request, ProjectService projects, AiNotes notes, HttpContext context) =>
+            Results.Ok(notes.Update(context.CurrentUser(), ProjectOf(projects, context, id, ProjectRole.Builder), noteId, request.Text ?? "")));
+        projectNotes.MapDelete("/{noteId}", (string id, string noteId, ProjectService projects, AiNotes notes, HttpContext context) =>
+        {
+            notes.Delete(context.CurrentUser(), ProjectOf(projects, context, id, ProjectRole.Builder), noteId);
+            return Results.NoContent();
         });
 
         // Sample data (step 5): what the project has, and loading it into Development again (Builders).
