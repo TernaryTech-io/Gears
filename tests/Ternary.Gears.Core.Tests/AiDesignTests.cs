@@ -99,6 +99,65 @@ public class AiDesignTests
         Assert.True(draft.Files.ContainsKey(ModuleRules.PathOf("Client details")));
     }
 
+    // A page made as the AI made XPense's: charts and a table loose, headed by bold texts, a status shown by its key,
+    // a filter on a value the dataset hasn't, and no cards; and a job's page with fields of its own.
+    private const string PlainDashboard = """
+        { "page": { "name": "Overview", "data": [ { "name": "jobs", "model": "Job" },
+            { "name": "waiting", "model": "Job", "filters": [ { "field": "StatusId", "operator": "In", "values": [ "open", "In Review" ] } ] } ],
+          "components": [
+            { "type": "text", "name": "byStatusHeading", "layout": { "x": 0, "y": 0, "w": 6, "h": 5 }, "props": { "value": "**Jobs by status**" } },
+            { "type": "pieChart", "name": "byStatus", "layout": { "x": 0, "y": 5, "w": 6, "h": 40 },
+              "props": { "data": { "item": "jobs" }, "chart": { "x": { "field": "StatusId" }, "series": [ { "aggregate": "Count" } ] } } },
+            { "type": "barChart", "name": "byCustomer", "layout": { "x": 6, "y": 5, "w": 6, "h": 40 },
+              "props": { "data": { "item": "jobs" }, "chart": { "x": { "field": "CustomerId" }, "series": [ { "field": "Price", "aggregate": "Sum" } ] } } },
+            { "type": "lineChart", "name": "byMonth", "layout": { "x": 0, "y": 45, "w": 12, "h": 40 },
+              "props": { "data": { "item": "jobs" }, "chart": { "x": { "field": "Due", "bucket": "Month" }, "series": [ { "aggregate": "Count" } ] } } },
+            { "type": "table", "name": "allJobs", "layout": { "x": 0, "y": 85, "w": 12, "h": 40 }, "props": { "data": { "item": "jobs" } } },
+            { "type": "table", "name": "waitingTable", "layout": { "x": 0, "y": 125, "w": 12, "h": 40 },
+              "props": { "data": { "item": "waiting" }, "columns": [ { "field": "Title" }, { "field": "StatusId", "label": "Status" } ] } } ] } }
+        """;
+    private const string PlainJobPage = """
+        { "page": { "name": "Job", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ page.record.Title }}" },
+          "data": [ { "name": "job", "model": "Job", "one": true, "recordId": "{{ page.params.id }}", "pageRecord": true } ],
+          "components": [ { "type": "text", "name": "statusText", "layout": { "x": 0, "y": 0, "w": 12, "h": 5 }, "props": { "value": "Status: **{{ page.record.StatusId }}**" } } ] } }
+        """;
+
+    [Fact]
+    public async Task A_plain_page_is_saved_with_what_to_change_and_the_examples_have_nothing()
+    {
+        var (host, draft, tools, _) = await SetUpAsync();
+        using var _host = host;
+        await CallAsync(tools, "save_dataset", JsonNode.Parse(Models)![0]!.ToJsonString());
+        await CallAsync(tools, "save_model", Customer);
+        await CallAsync(tools, "save_model", Job);
+        static List<string> WarningsOf(string result) => [.. JsonNode.Parse(result)!["warnings"]!.AsArray().Select(w => w!.GetValue<string>())];
+
+        var job = await CallAsync(tools, "save_page", PlainJobPage);
+        Assert.Contains("\"saved\":true", job);
+        var jobWarnings = WarningsOf(job);
+        Assert.Contains(jobWarnings, w => w.Contains("doesn't place \"Job details\"", StringComparison.Ordinal));
+        Assert.Contains(jobWarnings, w => w.StartsWith("statusText shows StatusId, an id", StringComparison.Ordinal));
+
+        var overview = await CallAsync(tools, "save_page", PlainDashboard);
+        Assert.Contains("\"saved\":true", overview);
+        var warnings = WarningsOf(overview);
+        Assert.Contains(warnings, w => w.StartsWith("byStatus is loose on the page", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.StartsWith("waitingTable is loose on the page", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.Contains("byStatusHeading is a heading over byStatus: put byStatus in a container titled \"Jobs by status\"", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.StartsWith("waitingTable shows StatusId as an id", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.Contains("\"In Review\", which isn't one of JobStatus's values (open, done)", StringComparison.Ordinal));
+        Assert.DoesNotContain(warnings, w => w.Contains("\"open\"", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.Contains("has charts but no cards", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.StartsWith("allJobs shows every field, ids included", StringComparison.Ordinal) && w.Contains("CustomerId, StatusId", StringComparison.Ordinal));
+        Assert.EndsWith("(describe design has the recipes).", warnings[^1]);
+
+        // The examples are finished as they are.
+        var dashboard = await CallAsync(tools, "save_page", new JsonObject { ["page"] = JsonNode.Parse(AiReference.DashboardExample) }.ToJsonString());
+        Assert.Empty(WarningsOf(dashboard).Where(w => !w.Contains("menu", StringComparison.Ordinal)));
+        var customer = await CallAsync(tools, "save_page", new JsonObject { ["page"] = JsonNode.Parse(AiReference.RecordPageExample) }.ToJsonString());
+        Assert.Empty(WarningsOf(customer).Where(w => !w.Contains("menu", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void The_places_that_make_pages_are_told_how_pages_should_look()
     {

@@ -160,8 +160,14 @@ public sealed class AiToolset(AiChecker checker)
         draft.Files[PageRules.PathOf(page.Name)] = JsonNode.Parse(PageRules.Serialize(page));
         draft.Note("page", page.Name, existing is null ? "Add" : "Change");
         var inMenu = Contains(AiChecker.Navigation(draft).Menu, page.Name);
-        return AiChangeResult.Done(existing is null ? $"Added the page {page.Name}." : $"Saved the page {page.Name}.",
-            existing is null && !inMenu && draft.Files.ContainsKey(AppBuilderRules.NavigationPath) ? [$"{page.Name} isn't in the menu: add it with save_menu so people can reach it."] : []);
+        // How it looks (AI-Build-Quality-Plan step 3): saved, but said, so the next save fixes it.
+        var design = PageDesign.Warnings(page, draft.Model);
+        string[] warnings =
+        [
+            .. existing is null && !inMenu && draft.Files.ContainsKey(AppBuilderRules.NavigationPath) ? [$"{page.Name} isn't in the menu: add it with save_menu so people can reach it."] : Array.Empty<string>(),
+            .. design.Count > 0 ? [.. design, $"Fix these and save {page.Name} again (describe design has the recipes)."] : Array.Empty<string>()
+        ];
+        return AiChangeResult.Done(existing is null ? $"Added the page {page.Name}." : $"Saved the page {page.Name}.", warnings);
     }
 
     private static bool Contains(IEnumerable<AppMenuItem> menu, string name)
