@@ -85,6 +85,45 @@ public sealed class AiDraft
             changes.Add((kind, to, $"Rename {from} to"));
     }
 
+    // The forms made in this turn, by path, as they were made (an edit of one makes it the AI's).
+    private readonly Dictionary<string, string> madeForms = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The forms Gears makes for a new model ("&lt;Model&gt; form" and "&lt;Model&gt; details", with
+    /// "Make forms for models" on), made as the turn adds models, so its pages can place them before
+    /// it's committed (AI-Build-Quality-Plan step 2). They follow their model through the turn (a
+    /// change, a rename, a removal); one the AI has edited is left as it is. Existing models' forms
+    /// are the commit's to bring up to date, as for any model save.
+    /// </summary>
+    internal void SyncForms()
+    {
+        foreach (var (path, text) in madeForms.ToList())
+            if (!Files.TryGetValue(path, out var now) || (now?.ToJsonString() ?? "") != text)
+                madeForms.Remove(path);
+            else
+                Files.Remove(path);
+        var made = madeForms.Keys.ToHashSet(StringComparer.Ordinal);
+        madeForms.Clear();
+
+        var application = Views.AppBuilderRules.Parse<Views.AppApplication>(
+            Files.GetValueOrDefault(Views.AppBuilderRules.ApplicationPath)?.ToJsonString(), Views.AppBuilderRules.ApplicationPath);
+        if (!Pages.ModelForms.Enabled(application))
+            return;
+        var datasets = Model.Datasets.Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
+        var models = Model.Models.Where(m => m.Source is null && m.Name.Length > 0 && !datasets.Contains(m.Name)).ToList();
+        var original = OriginalModel().Models.Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var model in models.Where(m => !original.Contains(m.Name)))
+            foreach (var kind in new[] { Pages.ModelForms.Form, Pages.ModelForms.Details })
+            {
+                var path = Pages.ModuleRules.PathOf(Pages.ModelForms.NameOf(model.Name, kind));
+                if (Files.Keys.Any(k => string.Equals(k, path, StringComparison.OrdinalIgnoreCase)) && !made.Contains(path))
+                    continue;
+                var node = JsonNode.Parse(Pages.ModuleRules.Serialize(Pages.ModelForms.Make(model, kind, models)));
+                Files[path] = node;
+                madeForms[path] = node?.ToJsonString() ?? "";
+            }
+    }
+
     private static readonly JsonSerializerOptions TextOptions = new(JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
 
     private static string Text(ModelDocument model) => JsonSerializer.Serialize(model, TextOptions);

@@ -119,11 +119,18 @@ public static class AiTools
         var shapes = draft.Model.Models.Where(m => m.Shape).Select(m => m.Name).ToList();
         if (shapes.Count > 0)
             text.Append("Shapes (structures for automations): ").AppendJoin(", ", shapes).AppendLine();
+        // The modules Gears made from models apart: what a record page places (AI-Build-Quality-Plan step 2).
+        bool Made(string path) => draft.Files.GetValueOrDefault(path)?["generated"]?["model"] is not null;
+        var madeModules = draft.Files.Keys.Where(p => ProjectImport.FolderItem(p)?.Kind == "module" && Made(p)).Select(p => ProjectImport.FolderItem(p)!.Value.Name).ToList();
         foreach (var (kind, label) in new[] { ("page", "Pages"), ("module", "Modules"), ("workflow", "Workflows") })
         {
-            var names = draft.Files.Keys.Select(ProjectImport.FolderItem).Where(i => i?.Kind == kind).Select(i => i!.Value.Name).ToList();
+            var names = draft.Files.Keys.Where(p => ProjectImport.FolderItem(p)?.Kind == kind && !(kind == "module" && Made(p)))
+                .Select(p => ProjectImport.FolderItem(p)!.Value.Name).ToList();
             text.Append(label).Append(": ").Append(names.Count == 0 ? "none yet" : string.Join(", ", names)).AppendLine(".");
         }
+        if (madeModules.Count > 0)
+            text.Append("Modules Gears made from the models (a record page places them, its input recordId a record's Id, empty to make a new one): ")
+                .AppendJoin(", ", madeModules).AppendLine(".");
         return text.ToString();
     }
 
@@ -162,6 +169,7 @@ public static class AiTools
         var dropped = existing is null ? [] : existing.Properties.Where(p => !model.Properties.Any(n => AiSpecs.Same(n.Name, p.Name))).Select(p => p.Name)
             .Concat(existing.Relations.Where(r => !model.Relations.Any(n => AiSpecs.Same(n.Name, r.Name))).Select(r => r.Name)).ToList();
         draft.Model = document;
+        draft.SyncForms();
         draft.Note("model", model.Name, existing is null ? "Add" : "Change");
         return AiChangeResult.Done(existing is null ? $"Added the model {model.Name}." : $"Saved the model {model.Name}.",
             dropped.Count == 0 ? [] : [$"This removes {string.Join(", ", dropped)} from {model.Name}: their values go at the next build."]);
@@ -177,6 +185,7 @@ public static class AiTools
         if (AiChecks.Model(document, draft.Project.Provider) is { Count: > 0 } issues)
             return AiChangeResult.Refused($"{existing.Name} isn't removed.", issues);
         draft.Model = document;
+        draft.SyncForms();
         draft.Note("model", existing.Name, "Remove");
         return AiChangeResult.Done($"Removed the model {existing.Name}.", $"{existing.Name}'s records go at the next build.");
     }
@@ -200,6 +209,7 @@ public static class AiTools
         if (AiChecks.Model(document, draft.Project.Provider) is { Count: > 0 } issues)
             return AiChangeResult.Refused($"{oldName} isn't renamed.", issues);
         draft.Model = document;
+        draft.SyncForms();
         draft.Renamed("model", oldName, to.Trim());
         return AiChangeResult.Done($"Renamed the model {oldName} to {to.Trim()}; its records stay.");
     }
@@ -229,6 +239,7 @@ public static class AiTools
         if (AiChecks.Model(document, draft.Project.Provider) is { Count: > 0 } issues)
             return AiChangeResult.Refused($"{model.Name}.{oldName} isn't renamed.", issues);
         draft.Model = document;
+        draft.SyncForms();
         draft.Note("model", model.Name, "Change");
         return AiChangeResult.Done($"Renamed {model.Name}.{oldName} to {to.Trim()}; its values stay.");
     }
@@ -253,6 +264,7 @@ public static class AiTools
         if (AiChecks.Model(document, draft.Project.Provider) is { Count: > 0 } issues)
             return AiChangeResult.Refused($"{dataset.Name} isn't saved.", issues);
         draft.Model = document;
+        draft.SyncForms();
         draft.Note("dataset", dataset.Name, existing is null ? "Add" : "Change");
         return AiChangeResult.Done(existing is null ? $"Added the dataset {dataset.Name}." : $"Saved the dataset {dataset.Name}.");
     }
@@ -267,6 +279,7 @@ public static class AiTools
         if (AiChecks.Model(document, draft.Project.Provider) is { Count: > 0 } issues)
             return AiChangeResult.Refused($"{existing.Name} isn't removed.", issues);
         draft.Model = document;
+        draft.SyncForms();
         draft.Note("dataset", existing.Name, "Remove");
         return AiChangeResult.Done($"Removed the dataset {existing.Name}.");
     }

@@ -25,7 +25,7 @@ public static class AiReference
     }
 
     /// <summary>The topics <see cref="Topic"/> knows, for the describe tool's description.</summary>
-    public const string TopicList = "gears, models, properties, relations, datasets, samples, pages, components, actions, expressions, modules, menu, footer, workflows, nodes";
+    public const string TopicList = "gears, models, properties, relations, datasets, samples, pages, design, components, actions, expressions, modules, menu, footer, workflows, nodes";
 
     /// <summary>The system prompt: what Gears is, how a turn works, and what this place is for.</summary>
     public static string Instructions(string place)
@@ -64,6 +64,9 @@ public static class AiReference
             Places.Scaffold => "You're building a new project from what the builder described: its models, then its pages and menu, then its workflows.",
             _ => ""
         });
+        // Pages that look finished (AI-Build-Quality-Plan step 2): the essentials, for every model to read.
+        if (place is Places.AppBuilder or Places.Scaffold)
+            text.AppendLine(DesignEssentials);
         return text.ToString();
     }
 
@@ -85,6 +88,7 @@ public static class AiReference
             "datasets" or "dataset" => Datasets,
             "samples" or "sample" or "sample data" => Samples,
             "pages" or "page" => Pages,
+            "design" or "layout" or "dashboard" or "dashboards" => DesignTopic,
             "components" => Components,
             "actions" or "events" => Actions,
             "expressions" or "expression" => Expressions,
@@ -99,6 +103,152 @@ public static class AiReference
             _ => $"There's no topic {topic}. The topics: {TopicList}; or \"component <type>\", \"node <type>\"."
         };
     }
+
+
+    /// <summary>What a page needs to look finished, in the system prompt of the places that make pages.</summary>
+    private const string DesignEssentials = """
+
+        How pages should look (describe design has the recipes and whole examples; read it before your first page):
+        - Lay a page out in rows of "columns" (spans that add up to 12, with a tablet span), not loose components on the grid.
+        - Put each chart, list and group of fields in a "container" with a title. Never use a text as a heading above a chart.
+        - A dashboard: a row of 3 or 4 stat or trend cards, then rows of titled charts (one over time, one by a dataset, a top few),
+          then a titled table of what needs attention.
+        - A list page: an advanced table with search, its columns chosen, opening the record's page on a row click, and a New button.
+        - A record page: its title from the record; a tabbed container with the model's details module first (Gears makes
+          "<Model> details" and "<Model> form" for each model) and the related records' tables after; the form in a modal panel for Edit.
+        - Show a relation's or dataset's field (CustomerId, StatusId) with "format": "relation" (or "tag" for a status), never as a raw id.
+        """;
+
+    private static string DesignTopic => $$$"""
+        How to make pages that look finished. Lay them out in rows, put things in titled cards, and use what Gears made.
+
+        Layout:
+        - A "columns" component is a row: { "columns": [ { "id": "col1", "span": 8, "tablet": 12 }, { "id": "col2", "span": 4, "tablet": 12 } ] },
+          spans out of 12 ("fill" takes the rest), each column a slot of the same id. Put rows one after another; give a row layout { "x": 0, "y": <n>, "w": 12, "h": 1 } (it grows with what's in it).
+        - A "container" is a card: { "title": "Jobs by month" }, its components in its "body" slot. Each chart and list goes in one.
+        - Inside a slot, a component's layout is on the slot's own 12 columns: { "x": 0, "y": 0, "w": 12, "h": 40 } (charts and tables 40 rows, cards 10).
+        - A "tabbedContainer" has tabs ({ "value": "details", "label": "Details", "icon": "list-details" }), each tab a slot named by its value.
+
+        A dashboard (the app's first page):
+        - Row 1: 3 or 4 cards, span 3 (tablet 6): statCard (a Count or Sum of a data item) and trendCard (a total with how it went, by month).
+        - Row 2: span 8 and 4: something over time (lineChart, x a date with "bucket": "Month") and a breakdown by a dataset (pieChart with "donut": true).
+        - Row 3: span 8 and 4: a comparison (barChart, "orientation": "horizontal", "order": "value", "descending": true, a limit of 8 or 10) and another breakdown.
+        - Then a container with a table of what needs attention (due soon, waiting for review), with relation and tag formats.
+        - Data items filtered for what each card counts (open jobs: StatusId NotEquals "done"); charts read the whole model and group it.
+
+        A list page: a container with an advancedTable (search on, pageSize 25), its columns chosen and labelled
+        (a relation "format": "relation", a dataset "format": "tag", money "format": "currency", dates "format": "date"),
+        a rowClick that goes to the record's page with its Id, and a "New" button (in the container's header actions, or a row above) that goes to the record page with no id, or opens the form module in a modal panel.
+
+        A record page: params [{ "name": "id", "type": "text" }], a one-record data item that's the page's record, the title "{{ page.record.Title }}".
+        - A row of action buttons (Edit, and each step of its status, running a workflow).
+        - A tabbedContainer: Details holds the module "<Model> details" (input recordId "{{ page.record.Id }}"); then a tab for each kind of related record,
+          an advancedTable of a data item filtered on the key that points here ({ "field": "CustomerId", "operator": "Equals", "expression": "{{ page.record.Id }}" }).
+        - A modalPanel frame holding the module "<Model> form" (recordId the record's Id), shown by Edit: { "event": "click", "action": "controlComponent", "target": "editPanel", "method": "show" }.
+        Gears makes "<Model> form" (create, or edit the record its recordId names) and "<Model> details" (the same, to read) for every model: use them, don't rebuild their fields.
+
+        Charts: lineChart or areaChart for a value over time; barChart to compare a few things (horizontal for names); pieChart (donut) for the parts of a whole (6 or fewer);
+        stackedBarChart to split a comparison by a dataset ("splitBy"). Each: "chart": { "x": { "field": ... }, "series": [ { "field": "Price", "aggregate": "Sum", "label": "Value" } ], "limit": 12 }.
+        A Count series has no field.
+
+        Example, a dashboard for jobs (models Customer, and Job with Title, Due, Price, a Customer and a Status from the JobStatus dataset):
+        {{{DashboardExample}}}
+
+        Example, a customer's page, with its jobs:
+        {{{RecordPageExample}}}
+        """;
+
+    /// <summary>The dashboard example: the Project Tracker's, for jobs (a test saves it, so it stays right).</summary>
+    public const string DashboardExample = """
+        {
+          "name": "Dashboard",
+          "props": { "title": "Dashboard", "icon": "layout-dashboard" },
+          "data": [
+            { "name": "openJobs", "model": "Job", "filters": [ { "field": "StatusId", "operator": "NotEquals", "value": "done" } ] },
+            { "name": "jobs", "model": "Job" },
+            { "name": "dueSoon", "model": "Job", "filters": [ { "field": "Due", "operator": "LessThanOrEqual", "expression": "{{ addDays(today, 7) }}" },
+              { "field": "StatusId", "operator": "NotEquals", "value": "done" } ], "sort": { "field": "Due" } }
+          ],
+          "components": [
+            { "type": "columns", "name": "kpis", "layout": { "x": 0, "y": 0, "w": 12, "h": 1 },
+              "props": { "columns": [ { "id": "col1", "span": 3, "tablet": 6 }, { "id": "col2", "span": 3, "tablet": 6 }, { "id": "col3", "span": 3, "tablet": 6 }, { "id": "col4", "span": 3, "tablet": 6 } ] },
+              "slots": {
+                "col1": [ { "type": "statCard", "name": "openJobsCard", "layout": { "x": 0, "y": 0, "w": 12, "h": 10 },
+                  "props": { "label": "Open jobs", "data": { "item": "openJobs" }, "total": { "aggregate": "Count" }, "detail": "Not done yet", "icon": "tool", "color": "primary" } } ],
+                "col2": [ { "type": "statCard", "name": "openValueCard", "layout": { "x": 0, "y": 0, "w": 12, "h": 10 },
+                  "props": { "label": "Open work", "data": { "item": "openJobs" }, "total": { "aggregate": "Sum", "field": "Price" }, "format": "currency", "detail": "Priced, not done", "icon": "coin", "color": "info" } } ],
+                "col3": [ { "type": "trendCard", "name": "jobsTrend", "layout": { "x": 0, "y": 0, "w": 12, "h": 10 },
+                  "props": { "label": "Jobs", "data": { "item": "jobs" }, "total": { "aggregate": "Count", "trend": { "field": "Due", "bucket": "Month", "periods": 6 } },
+                    "detail": "Last six months", "icon": "calendar", "color": "success", "trendLabel": "by month" } } ],
+                "col4": [ { "type": "statCard", "name": "dueSoonCard", "layout": { "x": 0, "y": 0, "w": 12, "h": 10 },
+                  "props": { "label": "Due this week", "data": { "item": "dueSoon" }, "total": { "aggregate": "Count" }, "detail": "Open, due in 7 days", "icon": "alarm", "color": "warning" } } ]
+              } },
+            { "type": "columns", "name": "trends", "layout": { "x": 0, "y": 1, "w": 12, "h": 1 },
+              "props": { "columns": [ { "id": "col1", "span": 8, "tablet": 12 }, { "id": "col2", "span": 4, "tablet": 12 } ] },
+              "slots": {
+                "col1": [ { "type": "container", "name": "jobsByMonthBox", "layout": { "x": 0, "y": 0, "w": 12, "h": 47 }, "props": { "title": "Jobs by month" },
+                  "slots": { "body": [ { "type": "lineChart", "name": "jobsByMonth", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 },
+                    "props": { "data": { "item": "jobs" }, "chart": { "x": { "field": "Due", "bucket": "Month" }, "series": [ { "aggregate": "Count", "label": "Jobs" } ], "limit": 12 },
+                      "area": true, "legend": "hidden" } } ] } } ],
+                "col2": [ { "type": "container", "name": "jobsByStatusBox", "layout": { "x": 0, "y": 0, "w": 12, "h": 47 }, "props": { "title": "Jobs by status" },
+                  "slots": { "body": [ { "type": "pieChart", "name": "jobsByStatus", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 },
+                    "props": { "data": { "item": "jobs" }, "chart": { "x": { "field": "StatusId" }, "series": [ { "aggregate": "Count", "label": "Jobs" } ], "limit": 12 },
+                      "donut": true, "labels": "value" } } ] } } ]
+              } },
+            { "type": "columns", "name": "customers", "layout": { "x": 0, "y": 2, "w": 12, "h": 1 },
+              "props": { "columns": [ { "id": "col1", "span": 6, "tablet": 12 }, { "id": "col2", "span": 6, "tablet": 12 } ] },
+              "slots": {
+                "col1": [ { "type": "container", "name": "topCustomersBox", "layout": { "x": 0, "y": 0, "w": 12, "h": 47 }, "props": { "title": "Top customers by value" },
+                  "slots": { "body": [ { "type": "barChart", "name": "topCustomers", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 },
+                    "props": { "data": { "item": "jobs" }, "chart": { "x": { "field": "CustomerId" }, "series": [ { "field": "Price", "aggregate": "Sum", "label": "Value" } ],
+                      "limit": 8, "order": "value", "descending": true }, "orientation": "horizontal", "valueFormat": "currency" } } ] } } ],
+                "col2": [ { "type": "container", "name": "dueSoonBox", "layout": { "x": 0, "y": 0, "w": 12, "h": 47 }, "props": { "title": "Due this week" },
+                  "slots": { "body": [ { "type": "table", "name": "dueSoonTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 },
+                    "props": { "data": { "item": "dueSoon", "pageSize": 10 }, "emptyText": "Nothing due this week", "columns": [
+                      { "field": "Title" }, { "field": "CustomerId", "label": "Customer", "format": "relation" }, { "field": "Due", "format": "date" },
+                      { "field": "StatusId", "label": "Status", "format": "tag" } ] },
+                    "events": [ { "event": "rowClick", "action": "goTo", "params": { "page": "Job", "values": { "id": "{{ dueSoonTable.selectedRow.Id }}" } } } ] } ] } } ]
+              } }
+          ]
+        }
+        """;
+
+    /// <summary>The record page example: the Project Tracker's Project page, for a customer (a test saves it, so it stays right).</summary>
+    public const string RecordPageExample = """
+        {
+          "name": "Customer",
+          "props": { "title": "{{ page.record.Name }}", "icon": "building-store" },
+          "params": [ { "name": "id", "type": "text" } ],
+          "data": [
+            { "name": "customer", "model": "Customer", "one": true, "recordId": "{{ page.params.id }}", "pageRecord": true },
+            { "name": "customerJobs", "model": "Job", "filters": [ { "field": "CustomerId", "operator": "Equals", "expression": "{{ page.record.Id }}" } ],
+              "sort": { "field": "Due", "descending": true } }
+          ],
+          "components": [
+            { "type": "columns", "name": "actions", "layout": { "x": 0, "y": 0, "w": 12, "h": 1 },
+              "props": { "columns": [ { "id": "col1", "span": "fill" }, { "id": "col2", "span": 3, "tablet": 6 } ] },
+              "slots": {
+                "col2": [ { "type": "button", "name": "editButton", "layout": { "x": 0, "y": 0, "w": 12, "h": 5 }, "props": { "label": "Edit customer", "icon": "pencil" },
+                  "events": [ { "event": "click", "action": "controlComponent", "target": "editPanel", "method": "show" } ] } ]
+              } },
+            { "type": "tabbedContainer", "name": "customerTabs", "layout": { "x": 0, "y": 1, "w": 12, "h": 120 },
+              "props": { "tabs": [ { "value": "details", "label": "Details", "icon": "list-details" }, { "value": "jobs", "label": "Jobs", "icon": "tool" } ] },
+              "slots": {
+                "details": [ { "type": "module", "name": "customerDetails", "layout": { "x": 0, "y": 0, "w": 12, "h": 60 },
+                  "props": { "module": "Customer details", "inputs": { "recordId": "{{ page.record.Id }}" } } } ],
+                "jobs": [ { "type": "advancedTable", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 48 },
+                  "props": { "data": { "item": "customerJobs", "pageSize": 25 }, "columns": [
+                    { "field": "Title" }, { "field": "Due", "format": "date" }, { "field": "Price", "format": "currency" }, { "field": "StatusId", "label": "Status", "format": "tag" } ] },
+                  "events": [ { "event": "rowClick", "action": "goTo", "params": { "page": "Job", "values": { "id": "{{ jobsTable.selectedRow.Id }}" } } } ] } ]
+              } }
+          ],
+          "frames": [
+            { "type": "modalPanel", "name": "editPanel", "props": { "title": "Edit customer", "size": "large" },
+              "slots": { "body": [ { "type": "module", "name": "customerForm", "layout": { "x": 0, "y": 0, "w": 12, "h": 60 },
+                "props": { "module": "Customer form", "inputs": { "recordId": "{{ page.record.Id }}" } } } ] } }
+          ]
+        }
+        """;
 
     private static string Example(object value) => JsonSerializer.Serialize(value, new JsonSerializerOptions(AiSpecs.Json) { WriteIndented = true });
 
@@ -209,6 +359,8 @@ public static class AiReference
           Containers hold others in slots: { "slots": { "content": [ ... ] } }.
         - events: what happens, on the page or a component (describe actions).
         Ids are given to what has none. Look a component up (describe "component table") for its props, events and what others read of it.
+
+        How pages should look, with whole examples of a dashboard and a record page: describe design.
 
         Example, a list of jobs that opens a job:
         {{{JobsExample}}}
