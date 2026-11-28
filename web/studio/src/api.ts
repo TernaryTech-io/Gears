@@ -100,6 +100,15 @@ export interface AiPlanItem { name: string; description: string | null; details:
 export interface AiPlan { name: string; description: string | null; models: AiPlanItem[]; pickLists: AiPlanItem[]; pages: AiPlanItem[]; workflows: AiPlanItem[]; sampleData: boolean }
 /** A note the AI keeps (AI-Studio-Plan step 7): about you, or about a project. */
 export interface AiNote { id: string; text: string; about: 'me' | 'project'; updated: string; byAi: boolean; writtenBy: string }
+/** A share link (File-Viewer-Plan): never its token, which comes back only when it's made. */
+export interface FileShare {
+  id: string; environment: string; fileId: string; fileName: string; public: boolean; created: string; createdBy: string; expires: string | null
+  opens: number; lastOpened: string | null; revoked: string | null; revokedBy: string | null; state: 'Active' | 'Expired' | 'Revoked' | 'Off'; mine: boolean
+}
+/** A new share link, and the token for its address (/share/{token}). */
+export interface FileShareCreated { share: FileShare; token: string }
+/** The file a share link opens, for its page. */
+export interface SharedFile { name: string; size: number; type: string; public: boolean; expires: string | null }
 /** A node package added from a feed, and the commit. */
 export interface NodePackageAdded { id: string; version: string; feed: string; commit: string }
 export interface ExportDependency { kind: string; name: string; usedBy: string }
@@ -1502,6 +1511,17 @@ export const api = {
   deleteAiNote: (noteId: string) => request<void>('DELETE', `/ai/notes/${noteId}`),
   /** The AI's notes about a project (Builders). */
   projectAiNotes: (id: string) => request<AiNote[]>('GET', `/projects/${id}/ai/notes`),
+  // ---- Share links (File-Viewer-Plan) ----
+  sharing: (id: string) => request<{ publicLinks: boolean }>('GET', `/projects/${id}/sharing`),
+  setSharing: (id: string, publicLinks: boolean) => request<{ publicLinks: boolean }>('PUT', `/projects/${id}/sharing`, { publicLinks }),
+  projectShares: (id: string) => request<FileShare[]>('GET', `/projects/${id}/shares`),
+  fileShares: (id: string, kind: EnvironmentSlug, file: string) =>
+    request<FileShare[]>('GET', `/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}/shares`),
+  shareFile: (id: string, kind: EnvironmentSlug, file: string, isPublic: boolean, expiresInDays: number | null) =>
+    request<FileShareCreated>('POST', `/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}/shares`, { public: isPublic, expiresInDays }),
+  revokeShare: (id: string, share: string) => request<FileShare>('DELETE', `/projects/${id}/shares/${share}`),
+  sharedFile: (token: string) => request<SharedFile>('GET', `/shares/${encodeURIComponent(token)}`),
+  sharedFileUrl: (token: string, download = false) => `/api/shares/${encodeURIComponent(token)}/content${download ? '?download=true' : ''}`,
   addProjectAiNote: (id: string, text: string) => request<AiNote>('POST', `/projects/${id}/ai/notes`, { text }),
   updateProjectAiNote: (id: string, noteId: string, text: string) => request<AiNote>('PUT', `/projects/${id}/ai/notes/${noteId}`, { text }),
   deleteProjectAiNote: (id: string, noteId: string) => request<void>('DELETE', `/projects/${id}/ai/notes/${noteId}`),

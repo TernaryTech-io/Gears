@@ -78,7 +78,7 @@ public sealed record SharedFileView(string Name, long Size, string Type, bool Pu
 /// public one stops while the project's public links are off (<see cref="SharingSettings"/>).
 /// </summary>
 public sealed class FileShareService(IDataSourceProvider<IGearsRecord, Key> db, ProjectService projects, GroupService groups, UserService users,
-    EnvironmentCatalogs catalogs, ProjectWorkspace workspace, LicenseService licenses)
+    EnvironmentCatalogs catalogs, ProjectWorkspace workspace, LicenseService licenses, BuildQueue queue, EnvironmentService environments)
 {
     /// <summary>The expiries a link can be given, in days (none for never).</summary>
     public static readonly int[] ExpiryDays = [1, 7, 30];
@@ -88,6 +88,31 @@ public sealed class FileShareService(IDataSourceProvider<IGearsRecord, Key> db, 
 
     /// <summary>Whether the project's public links are on.</summary>
     public bool PublicLinksOn(GearsProject project) => !workspace.Exists(project) || SharingSettings.Read(workspace.Root(project)).PublicLinks;
+
+    /// <summary>
+    /// Switches the project's public links on or off (File-Viewer-Plan step 4), Builders and up: saved
+    /// in <c>.gears/sharing.json</c> as a commit to Development, with no build. Off, every public link
+    /// stops at once; back on, those that haven't expired or been revoked open again.
+    /// </summary>
+    public async Task<bool> SetPublicLinksAsync(GearsProject project, GearsUser user, bool on, CancellationToken token = default)
+    {
+        licenses.EnsureWritable();
+        projects.Get(user, project.Id, ProjectRole.Builder);
+        using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
+        {
+            await workspace.EnsureCreatedAsync(project, user, null, token);
+            var root = workspace.Root(project);
+            if (SharingSettings.Read(root).PublicLinks == on)
+                return on;
+            var head = await workspace.HeadAsync(project, token);
+            SharingSettings.Write(root, new SharingSettings { PublicLinks = on });
+            var commit = await workspace.CommitAsync(project, user, on ? "File sharing: public links on" : "File sharing: public links off", null, token);
+            // Like the File Categories, this needs no build or database change.
+            if (commit != head && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == head)
+                environments.MarkApplied(project, EnvironmentSlug.Development, commit);
+            return on;
+        }
+    }
 
     /// <summary>
     /// Shares a file <paramref name="caller"/> can see: public, or for people signed in, expiring

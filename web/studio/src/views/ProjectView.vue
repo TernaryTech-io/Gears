@@ -39,6 +39,7 @@ import { initials } from '../format'
 import { sectionOf } from '../projectSections'
 import { loadEnvironments, loadLicense, session, setHasApplication } from '../session'
 import AiNotesCard from '../components/ai/AiNotesCard.vue'
+import SharingCard from '../components/SharingCard.vue'
 import { useAiStatus } from '../components/ai/aiStatus'
 
 // What the AI remembers about the project (AI-Studio-Plan step 7), for its Builders while AI is on.
@@ -327,6 +328,8 @@ async function destroy() {
             <TButton color="neutral" variant="outline" icon="key" label="New API key" disabled />
           </div>
         </TCard>
+
+        <SharingCard :project-id="id" :is-builder="isBuilder" />
 
         <TCard v-if="isOwner" title="Project" class="mb-0">
           <form class="vstack gap-3" @submit.prevent="save">

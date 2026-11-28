@@ -9,6 +9,9 @@ namespace Ternary.Gears.Server.Endpoints;
 /// <summary>A file to share: public (no sign-in) or for people signed in, expiring after 1, 7 or 30 days, or never.</summary>
 public sealed record FileShareRequest(bool Public, int? ExpiresInDays);
 
+/// <summary>The project's sharing settings: whether public links are on.</summary>
+public sealed record SharingSettingsDto(bool PublicLinks);
+
 internal static class FileShareEndpoints
 {
     /// <summary>
@@ -16,6 +19,8 @@ internal static class FileShareEndpoints
     /// <list type="bullet">
     /// <item><c>/api/projects/{id}/environments/{kind}/files/{file}/shares</c>: a file's links, and
     /// <c>POST</c> to share it (anyone who can see it); its token comes back only then.</item>
+    /// <item><c>/api/projects/{id}/sharing</c>: whether public links are on (anyone on the project), and
+    /// <c>PUT</c> to switch them (Builders and up; a commit to Development).</item>
     /// <item><c>/api/projects/{id}/shares</c>: the project's links (people see their own; Builders and
     /// Owners everyone's), and <c>DELETE /{share}</c> to revoke one (who made it, or a Builder).</item>
     /// <item><c>/api/shares/{token}</c> and <c>/{token}/content</c>: the file a link opens, and its
@@ -37,6 +42,12 @@ internal static class FileShareEndpoints
             var (project, slug, caller) = FileEndpoints.At(projects, context, id, kind, ProjectRole.Viewer);
             return Results.Ok(await shares.CreateAsync(project, context.CurrentUser(), slug, caller, file, request.Public, request.ExpiresInDays, token));
         });
+
+        api.MapGet("/projects/{id}/sharing", (string id, ProjectService projects, FileShareService shares, HttpContext context) =>
+            Results.Ok(new SharingSettingsDto(shares.PublicLinksOn(Project(projects, context, id)))));
+        api.MapPut("/projects/{id}/sharing", async (string id, SharingSettingsDto request, ProjectService projects, FileShareService shares, HttpContext context,
+            CancellationToken token) =>
+            Results.Ok(new SharingSettingsDto(await shares.SetPublicLinksAsync(Project(projects, context, id), context.CurrentUser(), request.PublicLinks, token))));
 
         var project = api.MapGroup("/projects/{id}/shares");
         project.MapGet("", (string id, ProjectService projects, FileShareService shares, HttpContext context) =>

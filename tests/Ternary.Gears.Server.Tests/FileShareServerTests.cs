@@ -96,15 +96,22 @@ public class FileShareServerTests
         await Gone(await anyone.GetAsync("/api/shares/not-a-token"));
 
         // Public links switched off: they stop (shown as Off), and can't be made; back on, they open again.
+        // Builders switch them, as a commit with the project; a Viewer can't.
+        var sharing = $"/api/projects/{id}/sharing";
+        Assert.True((await Ok<JsonElement>(await viewer.GetAsync(sharing))).GetProperty("publicLinks").GetBoolean());
+        await Problem(await viewer.PutAsJsonAsync(sharing, new { publicLinks = false }, Json), 403, "forbidden");
         var project = app.Services.GetRequiredService<ProjectService>().Find(Key.Parse(id));
-        var root = app.Services.GetRequiredService<ProjectWorkspace>().Root(project);
-        SharingSettings.Write(root, new SharingSettings { PublicLinks = false });
+        var workspace = app.Services.GetRequiredService<ProjectWorkspace>();
+        var before = await workspace.HeadAsync(project, TestContext.Current.CancellationToken);
+        Assert.False((await Ok<JsonElement>(await owner.PutAsJsonAsync(sharing, new { publicLinks = false }, Json))).GetProperty("publicLinks").GetBoolean());
+        Assert.False(SharingSettings.Read(workspace.Root(project)).PublicLinks);
+        Assert.NotEqual(before, await workspace.HeadAsync(project, TestContext.Current.CancellationToken));
         await Gone(await anyone.GetAsync($"/api/shares/{publicToken}"));
         Assert.Equal("Off", (await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/shares"))).EnumerateArray()
             .Single(s => s.GetProperty("id").GetString() == publicId).GetProperty("state").GetString());
         await Problem(await viewer.PostAsJsonAsync($"{files}/{notes}/shares", new { @public = true, expiresInDays = 7 }, Json), 403, "forbidden");
         Assert.Equal("Remember the milk.", await viewer.GetStringAsync($"/api/shares/{signedToken}/content"));
-        SharingSettings.Write(root, new SharingSettings { PublicLinks = true });
+        await Ok<JsonElement>(await owner.PutAsJsonAsync(sharing, new { publicLinks = true }, Json));
         Assert.Equal("Remember the milk.", await anyone.GetStringAsync($"/api/shares/{publicToken}/content"));
 
         // An expired link stops.
