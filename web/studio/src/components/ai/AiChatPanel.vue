@@ -5,18 +5,9 @@
 // the AI's, which Discard or rollback undoes. Nothing is built until the builder builds. The chat
 // stays while the page is open, one per project and place.
 import { computed, nextTick, ref, watch } from 'vue'
-import { api, errorText, type AiChatMessage, type AiEvent, type AiPlace } from '../../api'
-
-interface Step { tool: string; on: string | null; result: string | null; saved: boolean | null }
-interface Entry {
-  role: 'user' | 'assistant'
-  text: string
-  steps: Step[]
-  saved: { message: string; changes: string[] } | null
-  unsaved: { issues: string[] } | null
-  error: string | null
-  working: boolean
-}
+import { api, errorText, type AiChatMessage, type AiPlace } from '../../api'
+import { applyEvent, replyEntry, userEntry, type AiEntry } from './aiEntries'
+import AiReply from './AiReply.vue'
 
 const props = defineProps<{
   projectId: string
@@ -30,9 +21,9 @@ const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ saved: [commit: string] }>()
 
 // One chat per project and place, kept while the Studio is open.
-const chats = (globalThis as { __gearsAiChats?: Map<string, Entry[]> }).__gearsAiChats ??= new Map<string, Entry[]>()
+const chats = (globalThis as { __gearsAiChats?: Map<string, AiEntry[]> }).__gearsAiChats ??= new Map<string, AiEntry[]>()
 const key = computed(() => `${props.projectId}:${props.place}`)
-const entries = ref<Entry[]>(chats.get(key.value) ?? [])
+const entries = ref<AiEntry[]>(chats.get(key.value) ?? [])
 watch(key, k => { entries.value = chats.get(k) ?? [] })
 watch(entries, list => chats.set(key.value, list), { deep: true })
 
@@ -49,44 +40,17 @@ const examples = computed(() => ({
   scaffold: []
 })[props.place])
 
-/** A tool's step, as the builder would say it; a check or a warning beside it says how it went. */
-const toolLabel = (tool: string) => ({
-  gears_overview: 'Read the project', describe: 'Look up', check_project: 'Check the project',
-  get_model: 'Read the model', save_model: 'Save the model', remove_model: 'Remove the model', rename_model: 'Rename the model', rename_property: 'Rename in',
-  get_dataset: 'Read the dataset', save_dataset: 'Save the dataset', remove_dataset: 'Remove the dataset',
-  get_page: 'Read the page', save_page: 'Save the page', remove_page: 'Remove the page', get_module: 'Read the module', save_module: 'Save the module',
-  remove_module: 'Remove the module', get_menu: 'Read the menu', save_menu: 'Save the menu', get_footer: 'Read the footer', save_footer: 'Save the footer',
-  get_workflow: 'Read the workflow', save_workflow: 'Save the workflow', remove_workflow: 'Remove the workflow'
-} as Record<string, string>)[tool] ?? tool
-const stepText = (step: Step) => step.on ? `${toolLabel(step.tool)} ${step.on}` : toolLabel(step.tool)
-
 async function scrollDown() {
   await nextTick()
   list.value?.scrollTo({ top: list.value.scrollHeight })
-}
-
-function apply(entry: Entry, event: AiEvent) {
-  switch (event.type) {
-    case 'text': entry.text += event.text ?? ''; break
-    case 'tool': entry.steps.push({ tool: event.tool ?? '', on: event.text ?? null, result: null, saved: null }); break
-    case 'result': {
-      const step = [...entry.steps].reverse().find(s => s.result === null)
-      if (step) { step.result = event.text ?? null; step.saved = event.saved ?? null }
-      break
-    }
-    case 'saved': entry.saved = { message: event.text ?? '', changes: event.changes ?? [] }; if (event.commit) emit('saved', event.commit); break
-    case 'unsaved': entry.unsaved = { issues: event.issues ?? [] }; break
-    case 'error': entry.error = event.text ?? 'Something went wrong.'; break
-    case 'done': entry.working = false; break
-  }
 }
 
 async function send(text = draft.value) {
   const message = text.trim()
   if (!message || running.value || props.blocked) return
   const history: AiChatMessage[] = entries.value.filter(e => e.text.trim()).map(e => ({ role: e.role, text: e.text }))
-  entries.value.push({ role: 'user', text: message, steps: [], saved: null, unsaved: null, error: null, working: false })
-  entries.value.push({ role: 'assistant', text: '', steps: [], saved: null, unsaved: null, error: null, working: true })
+  entries.value.push(userEntry(message))
+  entries.value.push(replyEntry())
   // The reactive one, so what the events change shows.
   const entry = entries.value[entries.value.length - 1]!
   draft.value = ''
@@ -94,7 +58,7 @@ async function send(text = draft.value) {
   stop = new AbortController()
   await scrollDown()
   try {
-    await api.aiChat(props.projectId, { place: props.place, history, message, context: props.context ?? null }, event => { apply(entry, event); void scrollDown() }, stop.signal)
+    await api.aiChat(props.projectId, { place: props.place, history, message, context: props.context ?? null }, event => { applyEvent(entry, event); if (event.type === 'saved' && event.commit) emit('saved', event.commit); void scrollDown() }, stop.signal)
   } catch (e) {
     entry.error = e instanceof DOMException && e.name === 'AbortError' ? 'Stopped. Nothing was saved.' : errorText(e, 'The AI couldn\'t be reached.')
   } finally {
@@ -128,22 +92,7 @@ function clear() {
         </div>
         <div v-for="(entry, at) in entries" :key="at" :class="['ai-entry', entry.role]">
           <div v-if="entry.role === 'user'" class="ai-bubble ms-auto">{{ entry.text }}</div>
-          <div v-else class="vstack gap-2">
-            <ul v-if="entry.steps.length" class="ai-steps list-unstyled small mb-0">
-              <li v-for="(step, s) in entry.steps" :key="s" :class="{ 'text-danger': step.saved === false }">
-                <TIcon :name="step.result === null ? 'loader-2' : step.saved === false ? 'alert-triangle' : 'check'" :class="{ 'ai-spin': step.result === null }" />
-                {{ stepText(step) }}
-                <span v-if="step.saved === false" class="d-block ms-4 text-secondary">{{ step.result }}</span>
-              </li>
-            </ul>
-            <div v-if="entry.text" class="ai-text">{{ entry.text }}</div>
-            <div v-else-if="entry.working && !entry.steps.length" class="text-secondary small"><TSpinner size="sm" /> Thinking…</div>
-            <TAlert v-if="entry.saved" color="success" icon="device-floppy" :title="entry.saved.message" description="Saved as one change. Discard or the history undoes it; build when you're ready." />
-            <TAlert v-if="entry.unsaved" color="warning" title="These changes weren't saved: Gears found problems with them.">
-              <ul class="mb-0 ps-3 small"><li v-for="issue in entry.unsaved.issues" :key="issue">{{ issue }}</li></ul>
-            </TAlert>
-            <TAlert v-if="entry.error" color="error" :title="entry.error" />
-          </div>
+          <AiReply v-else :entry="entry" />
         </div>
       </div>
       <TAlert v-if="blocked" color="info" :title="blocked" class="mb-0" />
@@ -162,8 +111,4 @@ function clear() {
 
 <style scoped>
 .ai-bubble { max-width: 85%; padding: .5rem .75rem; border-radius: var(--tblr-border-radius-lg); background: var(--tblr-primary-lt); white-space: pre-wrap; }
-.ai-text { white-space: pre-wrap; }
-.ai-steps li { display: block; }
-.ai-spin { animation: ai-spin 1s linear infinite; }
-@keyframes ai-spin { to { transform: rotate(360deg); } }
 </style>

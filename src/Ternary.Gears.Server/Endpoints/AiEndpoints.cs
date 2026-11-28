@@ -3,12 +3,19 @@ using System.Text.Json.Serialization;
 using Ternary.Data;
 using Ternary.Gears.Ai;
 using Ternary.Gears.Licensing;
+using Ternary.Gears.Modeling;
 using Ternary.Gears.Projects;
 using Ternary.Gears.Records;
 using Ternary.Gears.Server.Auth;
 using Ternary.Gears.Workspaces;
 
 namespace Ternary.Gears.Server.Endpoints;
+
+/// <summary>A turn of the planning chat: the chat so far, and what the builder says now.</summary>
+public sealed record AiPlanRequest(IReadOnlyList<AiChatMessage>? History, string Message);
+
+/// <summary>A new project to make from an approved plan: its name, database, the plan, and whether to build it once made.</summary>
+public sealed record AiScaffoldRequest(string Name, string? Description, DataSourceProvider? Provider, string? ConnectionString, AiPlan Plan, bool Build = true);
 
 /// <summary>Settings to test: the form as it is, saved or not (none: the saved settings).</summary>
 public sealed record AiTestRequest(AiSettingsInput? Settings);
@@ -43,6 +50,43 @@ internal static class AiEndpoints
             return Results.Ok(service.Usage());
         });
 
+        // "What do you want to build?" (step 6): planning by chat, with no project yet; then the project, made and built from the plan.
+        ai.MapPost("/plan", async (AiPlanRequest request, GearsAi service, AiPlans plans, HttpContext context, CancellationToken token) =>
+        {
+            var user = context.CurrentUser();
+            if (service.Status(user) is { Available: false } status)
+                throw new GearsException(GearsError.Forbidden, status.Reason!);
+            await StreamAsync(context, emit => plans.TurnAsync(user, request.History, request.Message, emit, token), token);
+        });
+        ai.MapPost("/scaffold", async (AiScaffoldRequest request, GearsAi service, AiTurns turns, ProjectService projects, ModelService models, LicenseService licenses,
+            HttpContext context, CancellationToken token) =>
+        {
+            var user = context.CurrentUser();
+            licenses.EnsureWritable();
+            if (service.Status(user) is { Available: false } status)
+                throw new GearsException(GearsError.Forbidden, status.Reason!);
+            var provider = request.Provider ?? DataSourceProvider.SqlLite;
+            if (string.IsNullOrWhiteSpace(request.ConnectionString) && provider is not (DataSourceProvider.SqlLite or DataSourceProvider.LiteDb))
+                throw new GearsException(GearsError.Validation, "Enter the Development database's connection string.");
+            var plan = request.Plan ?? throw new GearsException(GearsError.Validation, "Send the plan.");
+            var project = projects.Create(user, string.IsNullOrWhiteSpace(request.Name) ? plan.Name : request.Name.Trim(),
+                string.IsNullOrWhiteSpace(request.Description) ? plan.Description : request.Description.Trim(), provider, request.ConnectionString?.Trim());
+            await StreamAsync(context, async emit =>
+            {
+                await emit(new AiEvent("project", project.Id.ToString()));
+                var outcome = await turns.RunAsync(user, project, new AiTurnRequest(AiReference.Places.Scaffold, null, AiPlans.Message(plan),
+                    "A new, empty project, just made from the builder's plan."), e => e.Type == "done" ? Task.CompletedTask : emit(e), token);
+                // Built once made, as asked: its tables, and its sample data.
+                if (request.Build && outcome.Commit is not null)
+                {
+                    var built = await models.BuildDevelopmentAsync(project, user, confirmed: true, token);
+                    if (built.Run is { } run)
+                        await emit(new AiEvent("build", run.Id.ToString()));
+                }
+                await emit(new AiEvent("done"));
+            }, token);
+        });
+
         // Sample data (step 5): what the project has, and loading it into Development again (Builders).
         api.MapGet("/projects/{id}/samples", async (string id, ProjectService projects, AiSamples samples, HttpContext context, CancellationToken token) =>
             Results.Ok(await samples.StateAsync(ProjectOf(projects, context, id, ProjectRole.Viewer), token))).RequireAuthorization();
@@ -65,26 +109,31 @@ internal static class AiEndpoints
             licenses.EnsureWritable();
             if (service.Status(user) is { Available: false } status)
                 throw new GearsException(GearsError.Forbidden, status.Reason!);
-            context.Response.ContentType = "application/x-ndjson";
-            context.Response.Headers.CacheControl = "no-cache";
-            await context.Response.StartAsync(token);
-            async Task EmitAsync(AiEvent e)
-            {
-                await context.Response.WriteAsync(JsonSerializer.Serialize(e, Events) + "\n", token);
-                await context.Response.Body.FlushAsync(token);
-            }
-            try
-            {
-                await turns.RunAsync(user, project, request, EmitAsync, token);
-            }
-            catch (GearsException e)
-            {
-                // Once the stream has started, a problem is an event, not a status.
-                await EmitAsync(new AiEvent("error", e.Message));
-                await EmitAsync(new AiEvent("done"));
-            }
+            await StreamAsync(context, emit => turns.RunAsync(user, project, request, emit, token), token);
         }).RequireAuthorization();
         return api;
+    }
+
+    /// <summary>Streams what <paramref name="run"/> emits, one JSON event a line; once started, a problem is an event, not a status.</summary>
+    private static async Task StreamAsync(HttpContext context, Func<Func<AiEvent, Task>, Task> run, CancellationToken token)
+    {
+        context.Response.ContentType = "application/x-ndjson";
+        context.Response.Headers.CacheControl = "no-cache";
+        await context.Response.StartAsync(token);
+        async Task EmitAsync(AiEvent e)
+        {
+            await context.Response.WriteAsync(JsonSerializer.Serialize(e, Events) + "\n", token);
+            await context.Response.Body.FlushAsync(token);
+        }
+        try
+        {
+            await run(EmitAsync);
+        }
+        catch (GearsException e)
+        {
+            await EmitAsync(new AiEvent("error", e.Message));
+            await EmitAsync(new AiEvent("done"));
+        }
     }
 
     private static GearsProject ProjectOf(ProjectService projects, HttpContext context, string id, ProjectRole minimum)

@@ -1,0 +1,236 @@
+<script setup lang="ts">
+// "What do you want to build?" (AI-Studio-Plan step 6). The builder describes an app; the AI asks a
+// little if it must, then proposes a plan (its models, pick lists, pages, workflows, and sample data)
+// that the builder changes here or by chatting, then approves. Gears makes the project, the AI builds
+// all of it with Gears' own tools as one change, and Gears builds it (making the tables and loading the
+// sample data) and opens it.
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { api, errorText, type AiChatMessage, type AiPlan, type AiPlanItem, type BuildRun, type Provider, type ProviderInfo } from '../api'
+import StudioPage from '../components/StudioPage.vue'
+import AiReply from '../components/ai/AiReply.vue'
+import { applyEvent, replyEntry, userEntry, type AiEntry } from '../components/ai/aiEntries'
+import { useAiStatus } from '../components/ai/aiStatus'
+import { loadLicense } from '../session'
+
+const route = useRoute()
+const router = useRouter()
+const aiStatus = useAiStatus()
+
+// ---- Planning, by chat ----
+const entries = ref<AiEntry[]>([])
+const draft = ref('')
+const running = ref(false)
+const list = ref<HTMLElement>()
+let stop: AbortController | null = null
+
+async function scrollDown() {
+  await nextTick()
+  list.value?.scrollTo({ top: list.value.scrollHeight })
+}
+
+async function send(text = draft.value) {
+  const message = text.trim()
+  if (!message || running.value) return
+  const history: AiChatMessage[] = entries.value.filter(e => e.text.trim()).map(e => ({ role: e.role, text: e.text }))
+  // The plan as it is now, changed or not, so "make it smaller" means this one.
+  if (plan.value) history.push({ role: 'user', text: `The plan as it is now: ${JSON.stringify(plan.value)}` })
+  entries.value.push(userEntry(message))
+  entries.value.push(replyEntry())
+  const entry = entries.value[entries.value.length - 1]!
+  draft.value = ''
+  running.value = true
+  stop = new AbortController()
+  await scrollDown()
+  try {
+    await api.aiPlan({ history, message }, event => {
+      if (event.type === 'plan' && event.text) {
+        plan.value = normalize(JSON.parse(event.text) as AiPlan)
+        name.value = plan.value.name
+      } else applyEvent(entry, event)
+      void scrollDown()
+    }, stop.signal)
+  } catch (e) {
+    entry.error = e instanceof DOMException && e.name === 'AbortError' ? 'Stopped.' : errorText(e, 'The AI couldn\'t be reached.')
+  } finally {
+    entry.working = false
+    running.value = false
+    stop = null
+  }
+}
+function keydown(event: KeyboardEvent) {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    void send()
+  }
+}
+
+// ---- The plan, to change and approve ----
+const plan = ref<AiPlan | null>(null)
+const name = ref('')
+const normalize = (p: AiPlan): AiPlan => ({
+  name: p.name ?? '', description: p.description ?? null, sampleData: p.sampleData !== false,
+  ...Object.fromEntries((['models', 'pickLists', 'pages', 'workflows'] as const).map(k => [k, (p[k] ?? []).map(i => ({ name: i.name ?? '', description: i.description ?? null, details: [...(i.details ?? [])] }))]))
+} as AiPlan)
+const sections: { key: 'models' | 'pickLists' | 'pages' | 'workflows'; title: string; noun: string; details: string }[] = [
+  { key: 'models', title: 'Models', noun: 'model', details: 'Its fields, one a line' },
+  { key: 'pickLists', title: 'Pick lists', noun: 'pick list', details: 'Its values, one a line' },
+  { key: 'pages', title: 'Pages', noun: 'page', details: 'What it shows, one a line' },
+  { key: 'workflows', title: 'Workflows', noun: 'workflow', details: 'What it does, one a line' }
+]
+const detailsText = (item: AiPlanItem) => item.details.join('\n')
+const setDetails = (item: AiPlanItem, text: string) => { item.details = text.split('\n').map(l => l.trim()).filter(Boolean) }
+const add = (key: typeof sections[number]['key']) => plan.value![key].push({ name: '', description: null, details: [] })
+
+// The database: SQLite unless they choose another (which needs its connection string).
+const providers = ref<ProviderInfo[]>([])
+const provider = ref<Provider>('SqlLite')
+const connectionString = ref('')
+const build = ref(true)
+const providerNames: Record<Provider, string> = { PgSql: 'PostgreSQL', MsSql: 'SQL Server', MySql: 'MySQL', SqlLite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB' }
+const providerItems = computed(() => providers.value.map(p => ({ value: p.provider, label: providerNames[p.provider] + (p.provider === 'SqlLite' ? ' (a file Gears keeps)' : '') })))
+const fileProvider = computed(() => ['SqlLite', 'LiteDb'].includes(provider.value))
+const ready = computed(() => !!plan.value && !!name.value.trim() && plan.value.models.some(m => m.name.trim()) && (fileProvider.value || !!connectionString.value.trim()))
+
+// ---- Making it ----
+const phase = ref<'plan' | 'making' | 'building' | 'done'>('plan')
+const making = ref<AiEntry>(replyEntry())
+const projectId = ref<string | null>(null)
+const run = ref<BuildRun | null>(null)
+const error = ref('')
+
+async function make() {
+  if (!plan.value || !ready.value) return
+  phase.value = 'making'
+  error.value = ''
+  making.value = replyEntry()
+  const approved: AiPlan = { ...plan.value, name: name.value.trim(),
+    ...Object.fromEntries(sections.map(s => [s.key, plan.value![s.key].filter(i => i.name.trim())])) } as AiPlan
+  let buildId: string | null = null
+  try {
+    await api.aiScaffold({ name: approved.name, description: approved.description, provider: provider.value, connectionString: connectionString.value.trim() || null, plan: approved, build: build.value },
+      event => {
+        if (event.type === 'project') projectId.value = event.text ?? null
+        else if (event.type === 'build') buildId = event.text ?? null
+        else applyEvent(making.value, event)
+      })
+    await loadLicense()
+  } catch (e) {
+    making.value.error = errorText(e, 'The project couldn\'t be made.')
+  } finally {
+    making.value.working = false
+  }
+  if (buildId && projectId.value) {
+    phase.value = 'building'
+    await follow(projectId.value, buildId)
+  }
+  phase.value = 'done'
+}
+
+/** Waits for the build, reading it every two seconds. */
+async function follow(id: string, buildId: string) {
+  for (;;) {
+    try {
+      run.value = await api.build(id, buildId)
+    } catch (e) {
+      error.value = errorText(e, 'The build couldn\'t be read.')
+      return
+    }
+    if (!['Queued', 'Running'].includes(run.value.status)) return
+    await new Promise(r => setTimeout(r, 2000))
+  }
+}
+const built = computed(() => run.value && ['Succeeded', 'Warning'].includes(run.value.status))
+const open = () => projectId.value && router.push({ name: 'project', params: { id: projectId.value } })
+
+onMounted(async () => {
+  providers.value = await api.providers().catch(() => [])
+  if (typeof route.query.q === 'string' && route.query.q.trim()) void send(route.query.q)
+})
+</script>
+
+<template>
+  <StudioPage title="What do you want to build?" description="Describe the app in your own words. The AI proposes a plan you can change; once you approve it, it builds the project in Gears.">
+    <TAlert v-if="aiStatus && !aiStatus.available" color="info" :title="aiStatus.reason ?? 'AI isn\'t available.'" />
+    <div v-else class="row g-3">
+      <div :class="plan ? 'col-lg-5' : 'col-lg-8 mx-auto'">
+        <TCard title="Plan it together" class="h-100">
+          <div ref="list" class="ai-plan-chat vstack gap-3 mb-3" aria-live="polite">
+            <p v-if="!entries.length" class="text-secondary mb-0">
+              Say what it's for, who uses it, and what it keeps track of. For example: "A field service desk: customers, jobs with a status and a technician, and an email to the customer when a job is done."
+            </p>
+            <div v-for="(entry, at) in entries" :key="at">
+              <div v-if="entry.role === 'user'" class="ai-bubble ms-auto">{{ entry.text }}</div>
+              <AiReply v-else :entry="entry" />
+            </div>
+          </div>
+          <div v-if="phase === 'plan'" class="d-flex gap-2 align-items-end">
+            <TTextarea v-model="draft" class="flex-fill" :rows="2" autoresize :placeholder="plan ? 'Change the plan: “No workflows yet”, “Add invoices”…' : 'What do you want to build?'"
+              aria-label="Message" :disabled="running" @keydown="keydown" />
+            <TButton v-if="running" color="neutral" icon="player-stop" label="Stop" @click="stop?.abort()" />
+            <TButton v-else icon="send" label="Send" :disabled="!draft.trim()" @click="send()" />
+          </div>
+        </TCard>
+      </div>
+
+      <div v-if="plan" class="col-lg-7">
+        <TCard title="The plan" :subtitle="phase === 'plan' ? 'Change anything here, or ask in the chat.' : undefined">
+          <fieldset :disabled="phase !== 'plan'" class="vstack gap-3">
+            <TFormField label="Project name">
+              <TInput v-model="name" aria-label="Project name" />
+            </TFormField>
+            <TFormField label="What it's for">
+              <TTextarea v-model="plan.description" :rows="2" autoresize aria-label="What it's for" />
+            </TFormField>
+            <div v-for="section in sections" :key="section.key">
+              <div class="d-flex align-items-center justify-content-between mb-2">
+                <h4 class="mb-0">{{ section.title }}</h4>
+                <TButton size="sm" variant="ghost" color="neutral" icon="plus" :label="`Add a ${section.noun}`" @click="add(section.key)" />
+              </div>
+              <p v-if="!plan[section.key].length" class="small text-secondary mb-0">None.</p>
+              <div v-for="(item, at) in plan[section.key]" :key="at" class="plan-item">
+                <div class="d-flex gap-2">
+                  <TInput v-model="item.name" size="sm" class="plan-name" :aria-label="`${section.noun} ${at + 1}'s name`" />
+                  <TInput :model-value="item.description ?? ''" size="sm" class="flex-fill" placeholder="What it's for" :aria-label="`${section.noun} ${at + 1}'s description`"
+                    @update:model-value="v => item.description = String(v ?? '') || null" />
+                  <TButton size="sm" variant="ghost" color="error" icon="trash" square :aria-label="`Remove ${item.name || `${section.noun} ${at + 1}`}`" @click="plan[section.key].splice(at, 1)" />
+                </div>
+                <TTextarea :model-value="detailsText(item)" :rows="1" autoresize class="small mt-1" :placeholder="section.details" :aria-label="`${item.name || section.noun}'s details`"
+                  @update:model-value="v => setDetails(item, String(v ?? ''))" />
+              </div>
+            </div>
+            <TCheckbox v-model="plan.sampleData" label="Start with sample data" description="Realistic records to try it with, in Development only." />
+            <TFormField label="Database" description="Every environment of the project uses this type.">
+              <TSelect v-model="provider" :items="providerItems" aria-label="Database" />
+            </TFormField>
+            <TFormField v-if="!fileProvider" label="Development connection string" required>
+              <TTextarea v-model="connectionString" :rows="2" autoresize class="font-monospace" autocomplete="off" aria-label="Development connection string" />
+            </TFormField>
+            <TCheckbox v-model="build" label="Build it once it's made" description="Makes the tables and loads the sample data, so it's ready to try." />
+          </fieldset>
+          <div v-if="phase === 'plan'" class="d-flex justify-content-end mt-3">
+            <TButton icon="sparkles" label="Make the project" :disabled="!ready || running" @click="make" />
+          </div>
+        </TCard>
+
+        <TCard v-if="phase !== 'plan'" title="Making it" class="mt-3">
+          <AiReply :entry="making" saved-note="Saved as the project's first change." />
+          <div v-if="phase === 'building' || run" class="mt-3 small">
+            <TSpinner v-if="phase === 'building'" size="sm" /> {{ phase === 'building' ? 'Building: the tables, and the sample data…' : built ? 'Built.' : 'The build didn\'t finish: open the project to see why.' }}
+          </div>
+          <TAlert v-if="error" color="error" :title="error" class="mt-3" />
+          <div v-if="phase === 'done' && projectId" class="d-flex justify-content-end mt-3">
+            <TButton icon="arrow-right" label="Open the project" @click="open" />
+          </div>
+        </TCard>
+      </div>
+    </div>
+  </StudioPage>
+</template>
+
+<style scoped>
+.ai-plan-chat { max-height: 60vh; overflow: auto; }
+.ai-bubble { max-width: 85%; padding: .5rem .75rem; border-radius: var(--tblr-border-radius-lg); background: var(--tblr-primary-lt); white-space: pre-wrap; width: fit-content; }
+.plan-item { padding: .5rem 0; border-bottom: 1px solid var(--tblr-border-color); }
+.plan-name { width: 12rem; }
+</style>

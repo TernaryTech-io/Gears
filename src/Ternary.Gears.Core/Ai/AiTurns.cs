@@ -36,6 +36,9 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset)
     /// <summary>The most tool calls one turn makes before it must stop and say where it got to.</summary>
     public const int MaxToolRounds = 40;
 
+    /// <summary>The most a new project's scaffold makes.</summary>
+    public const int MaxScaffoldRounds = 200;
+
     /// <summary>The most earlier messages a turn sends.</summary>
     public const int MaxHistory = 30;
 
@@ -56,7 +59,8 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset)
         using var chat = new ChatClientBuilder(client)
             .UseFunctionInvocation(configure: f =>
             {
-                f.MaximumIterationsPerRequest = MaxToolRounds;
+                // A new project's scaffold makes everything at once.
+                f.MaximumIterationsPerRequest = request.Place == AiReference.Places.Scaffold ? MaxScaffoldRounds : MaxToolRounds;
                 // A tool's failure goes back to the model, said plainly, so it can try again.
                 f.IncludeDetailedErrors = true;
             })

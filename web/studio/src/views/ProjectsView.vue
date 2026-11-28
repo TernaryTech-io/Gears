@@ -1,8 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { api, errorText, type Project } from '../api'
 import StudioPage from '../components/StudioPage.vue'
+import { useAiStatus } from '../components/ai/aiStatus'
 import { session } from '../session'
+
+// "What do you want to build?" (AI-Studio-Plan step 6): with AI on, it starts a project from a description.
+const router = useRouter()
+const aiStatus = useAiStatus()
+const idea = ref('')
+function start() {
+  if (idea.value.trim()) router.push({ name: 'ai-scaffold', query: { q: idea.value.trim() } })
+}
+function ideaKeydown(event: KeyboardEvent) {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    start()
+  }
+}
 
 const projects = ref<Project[] | null>(null)
 const error = ref('')
@@ -44,6 +60,16 @@ onMounted(async () => {
         <TStatCard label="Viewers" :value="license.usage.viewers" :detail="limit(license.limits?.maxViewers)" icon="eye" color="warning" />
       </div>
     </div>
+
+    <TCard v-if="aiStatus?.available && !atLimit" class="ai-start">
+      <h3 class="mb-1">What do you want to build?</h3>
+      <p class="text-secondary mb-3">Describe it in your own words. The AI proposes a plan you can change, then builds the project in Gears.</p>
+      <div class="d-flex gap-2 align-items-end">
+        <TTextarea v-model="idea" class="flex-fill" :rows="2" autoresize aria-label="What do you want to build?"
+          placeholder="A field service desk: customers, jobs with a status and a technician, and an email when a job is done." @keydown="ideaKeydown" />
+        <TButton icon="sparkles" label="Plan it" :disabled="!idea.trim()" @click="start" />
+      </div>
+    </TCard>
 
     <TAlert v-if="error" color="error" :title="error" class="mb-0" />
     <div v-else-if="projects === null" class="row row-cards">

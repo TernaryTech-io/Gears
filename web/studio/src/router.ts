@@ -11,6 +11,7 @@ const router = createRouter({
     { path: '/', redirect: '/projects' },
     { path: '/projects', name: 'projects', component: () => import('./views/ProjectsView.vue') },
     { path: '/projects/new', name: 'new-project', component: () => import('./views/NewProjectView.vue') },
+    { path: '/projects/ai', name: 'ai-scaffold', component: () => import('./views/AiScaffoldView.vue') },
     // The app runtime: a project's pages in an environment, in their own frame.
     { path: '/projects/:id/app/:environment?/:page?', name: 'app', component: () => import('./views/AppView.vue'), props: true, meta: { bare: true } },
     // A project's sections: /projects/{id}/model, /data, … Older ?tab= links go to the section.

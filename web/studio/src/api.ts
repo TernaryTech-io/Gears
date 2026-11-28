@@ -91,9 +91,13 @@ export interface AiChatMessage { role: 'user' | 'assistant'; text: string }
  * what it did (result, saved or not), the turn's commit (saved), what stopped it (unsaved), a
  * problem (error), and the end (done).
  */
-export interface AiEvent { type: 'text' | 'tool' | 'result' | 'saved' | 'unsaved' | 'error' | 'done'; text?: string; tool?: string; saved?: boolean; commit?: string; changes?: string[]; issues?: string[] }
+export interface AiEvent { type: 'text' | 'tool' | 'result' | 'saved' | 'unsaved' | 'error' | 'done' | 'plan' | 'project' | 'build'; text?: string; tool?: string; saved?: boolean; commit?: string; changes?: string[]; issues?: string[] }
 /** A project's sample data (AI-Studio-Plan step 5): each model's sample records, and when they were last loaded into Development. */
 export interface SampleState { models: { model: string; records: number }[]; loadedAt: string | null; loadedRecords: number; current: boolean }
+/** A part of a new project's plan: a model, a pick list, a page or a workflow, with its details (a model's fields, a list's values). */
+export interface AiPlanItem { name: string; description: string | null; details: string[] }
+/** A new project's plan (AI-Studio-Plan step 6), as the AI proposes it and the builder edits it. */
+export interface AiPlan { name: string; description: string | null; models: AiPlanItem[]; pickLists: AiPlanItem[]; pages: AiPlanItem[]; workflows: AiPlanItem[]; sampleData: boolean }
 /** A node package added from a feed, and the commit. */
 export interface NodePackageAdded { id: string; version: string; feed: string; commit: string }
 export interface ExportDependency { kind: string; name: string; usedBy: string }
@@ -1243,6 +1247,36 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   return data as T
 }
 
+/**
+ * Posts `body` and reads the answer as it streams: one JSON event a line, each given to `onEvent`
+ * (AI-Studio-Plan step 3). A problem before it starts (no access, AI off) is thrown as other calls' are.
+ */
+async function streamEvents(path: string, body: unknown, onEvent: (event: AiEvent) => void, signal?: AbortSignal): Promise<void> {
+  const response = await fetch(`/api${path}`, {
+    method: 'POST', signal, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  })
+  if (!response.ok || !response.body) {
+    const text = await response.text()
+    const data = text ? JSON.parse(text) : undefined
+    throw new ApiError(response.status, data?.error ?? 'error', data?.title ?? `Request failed (${response.status}).`, data)
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
+    let at: number
+    while ((at = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, at).trim()
+      buffer = buffer.slice(at + 1)
+      if (line) onEvent(JSON.parse(line) as AiEvent)
+    }
+    if (done) break
+  }
+  if (buffer.trim()) onEvent(JSON.parse(buffer) as AiEvent)
+}
+
 /** Each project's app stub, once read: the app's name in its address. */
 const appStubs = new Map<string, Promise<string>>()
 /** A project's app stub, read once (and again after it changes); the project's id, which Gears redirects, if it can't be read. */
@@ -1442,32 +1476,18 @@ export const api = {
    * A turn of a chat in a project (Builders): streamed back as it goes, one event a line, each given
    * to `onEvent`. A problem before it starts (no access, AI off) is thrown as other calls' are.
    */
-  aiChat: async (projectId: string, turn: { place: AiPlace; history: AiChatMessage[]; message: string; context: string | null }, onEvent: (event: AiEvent) => void,
-    signal?: AbortSignal): Promise<void> => {
-    const response = await fetch(`/api/projects/${projectId}/ai/chat`, {
-      method: 'POST', signal, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(turn)
-    })
-    if (!response.ok || !response.body) {
-      const text = await response.text()
-      const data = text ? JSON.parse(text) : undefined
-      throw new ApiError(response.status, data?.error ?? 'error', data?.title ?? `Request failed (${response.status}).`, data)
-    }
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    for (;;) {
-      const { value, done } = await reader.read()
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
-      let at: number
-      while ((at = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, at).trim()
-        buffer = buffer.slice(at + 1)
-        if (line) onEvent(JSON.parse(line) as AiEvent)
-      }
-      if (done) break
-    }
-    if (buffer.trim()) onEvent(JSON.parse(buffer) as AiEvent)
-  },
+  aiChat: (projectId: string, turn: { place: AiPlace; history: AiChatMessage[]; message: string; context: string | null }, onEvent: (event: AiEvent) => void,
+    signal?: AbortSignal) => streamEvents(`/projects/${projectId}/ai/chat`, turn, onEvent, signal),
+  /** A turn of planning a new project by chat: the reply, and a `plan` event (its JSON in `text`) when the AI proposes one. */
+  aiPlan: (turn: { history: AiChatMessage[]; message: string }, onEvent: (event: AiEvent) => void, signal?: AbortSignal) =>
+    streamEvents('/ai/plan', turn, onEvent, signal),
+  /**
+   * Makes a project from a plan and builds it with the AI: a `project` event (its id in `text`) first,
+   * then the turn's, then a `build` event (the build's id) when it's built as asked.
+   */
+  aiScaffold: (request: { name: string; description: string | null; provider: Provider; connectionString: string | null; plan: AiPlan; build: boolean },
+    onEvent: (event: AiEvent) => void, signal?: AbortSignal) => streamEvents('/ai/scaffold', request, onEvent, signal),
+  /** The install's AI provider (Administrators). */
   /** The project's sample data, and when it was last loaded into Development. */
   samples: (id: string) => request<SampleState>('GET', `/projects/${id}/samples`),
   /** Loads the sample data into Development again, in place of the samples loaded before (Builders). */

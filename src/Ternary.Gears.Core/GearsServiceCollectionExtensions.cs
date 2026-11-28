@@ -125,6 +125,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Ai.AiChecker>();
         services.TryAddSingleton<Ai.AiToolset>();
         services.TryAddSingleton<Ai.AiTurns>();
+        services.TryAddSingleton<Ai.AiPlans>();
         services.TryAddSingleton<Ai.AiSamples>();
         services.AddSingleton<Modeling.IDevelopmentBuilt>(sp => sp.GetRequiredService<Ai.AiSamples>());
         // The SDKs keep their own timeouts (10 minutes a request); the client's mustn't cut them short.
