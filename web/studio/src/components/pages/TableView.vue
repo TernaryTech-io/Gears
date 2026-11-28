@@ -324,7 +324,11 @@ function select(keys: string[]) {
 }
 function clickRow(row: Record<string, unknown>) {
   if (props.preview) return
-  if (selection.value === 'single') select([row.__key as string])
+  // The row clicked is the selected row, so a Row click handler reads it ({{ table.selectedRow.Id }}), whether or
+  // not the table shows a selection; only Single shows it chosen.
+  if (selection.value !== 'multiple') select([row.__key as string])
+  // Said at once, so the Row click's handlers read the row (a watcher would say it after them).
+  publish()
   emit('rowClick', plain(row))
 }
 const multiple = computed({
@@ -413,9 +417,10 @@ watch(page, () => {
 onBeforeUnmount(() => clearTimeout(timer))
 
 // What others read of it.
-watch(() => [selected.value, rows.value, page.value, total.value], () => emit('state', {
-  selectedRow: selectedRows.value[0] ?? null, selectedRows: selectedRows.value, page: page.value, total: total.value, rows: rows.value.map(plain)
-}), { immediate: true })
+function publish() {
+  emit('state', { selectedRow: selectedRows.value[0] ?? null, selectedRows: selectedRows.value, page: page.value, total: total.value, rows: rows.value.map(plain) })
+}
+watch(() => [selected.value, rows.value, page.value, total.value], publish, { immediate: true })
 
 const summary = computed(() => {
   if (!result.value) return ''

@@ -52,7 +52,9 @@ function apply(navigation: AppNavigation) {
     menu: arrange(all, navigation.menu),
     hidden: navigation.hidden.filter(n => names.has(n)),
     access: Object.fromEntries(Object.entries(navigation.access).filter(([n]) => names.has(n))),
-    files
+    files,
+    // Kept as saved: left out, the switch showed off and the next save turned breadcrumbs off.
+    ...(navigation.breadcrumbs !== undefined ? { breadcrumbs: navigation.breadcrumbs } : {})
   }
   saved.value = JSON.stringify(nav.value)
 }
