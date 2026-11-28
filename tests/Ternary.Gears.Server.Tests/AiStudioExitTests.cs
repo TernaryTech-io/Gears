@@ -86,13 +86,19 @@ public class AiStudioExitTests
             new Tool("save_dataset", """{ "dataset": { "name": "JobStatus", "values": [ { "value": "open", "display": "Open" }, { "value": "done", "display": "Done" } ] } }"""),
             new Tool("save_model", """{ "model": { "name": "Customer", "properties": [ { "name": "Name", "type": "String", "required": true, "maxLength": 100 } ] } }"""),
             new Tool("save_model", Job(priority: false)),
+            new Text("Made JobStatus, Customer and Job."),
             new Tool("save_samples", """{ "model": "Customer", "records": [ { "ref": "acme", "Name": "Acme Plumbing" }, { "ref": "birch", "Name": "Birch & Co" } ] }"""),
             new Tool("save_samples", Jobs(priority: false)),
-            // A page that goes to one not made yet: refused, and the fix.
+            new Text("Added two customers and three jobs."),
+            // The Jobs page goes to one not made yet: refused, and the fix.
             new Tool("save_page", JobsPage), new Tool("save_page", JobPage), new Tool("save_page", JobsPage),
+            new Text("Made Jobs, and the Job page it opens."),
+            new Text("The Job page is made already."),
             new Tool("save_menu", """{ "menu": { "menu": [ { "name": "Jobs" } ], "hidden": [ "Job" ] } }"""),
+            new Text("Jobs is in the menu; Job is hidden."),
             new Tool("save_workflow", Remind),
             new Tool("remember", """{ "text": "Jobs are scheduled by the day, not the hour.", "about": "project" }"""),
+            new Text("Made Remind."),
             new Tool("check_project", "{}"),
             new Text("Field Desk: customers and their jobs, a Jobs page that opens each job, a Remind workflow, and samples to try."),
             // The follow-up chat in the Model Builder.
@@ -118,7 +124,10 @@ public class AiStudioExitTests
         // The refused page, then its fix: what Gears said came back to the AI.
         var refused = made.First(e => e.GetProperty("type").GetString() == "result" && e.TryGetProperty("saved", out var s) && s.ValueKind == JsonValueKind.False);
         Assert.Contains("Job", refused.GetProperty("text").GetString());
-        Assert.Equal("AI: Add the dataset JobStatus, add the model Customer, add the model Job and 6 more", TextOf(made, "saved"));
+        // Built step by step (AI-Build-Quality-Plan step 6): each step that changed something, its own change.
+        Assert.Equal(["AI: Add the dataset JobStatus, add the model Customer, add the model Job", "AI: Add the sample data for Customer, add the sample data for Job",
+            "AI: Add the page Job, add the page Jobs", "AI: Change the menu", "AI: Add the workflow Remind"],
+            made.Where(e => e.GetProperty("type").GetString() == "saved").Select(e => e.GetProperty("text").GetString()));
 
         var built = await RunSucceedsAsync(builder, id, JsonDocument.Parse($$"""{ "run": { "id": "{{TextOf(made, "build")}}" } }""").RootElement);
         Assert.Contains("Loaded the sample data: 2 Customer, 3 Job.", built.GetProperty("log").GetString());
@@ -133,7 +142,10 @@ public class AiStudioExitTests
         Assert.Equal(["Fix the boiler"], Column(await ReadAsync("Job", "job", new Dictionary<string, object> { ["$record"] = boiler }), "Title"));
         var workflows = await Ok<JsonElement>(await builder.GetAsync($"/api/projects/{id}/workflows"));
         Assert.Equal("Remind", workflows.GetProperty("pipelines")[0].GetProperty("name").GetString());
-        Assert.Equal("Jobs are scheduled by the day, not the hour.", (await Ok<JsonElement>(await builder.GetAsync($"/api/projects/{id}/ai/notes")))[0].GetProperty("text").GetString());
+        // The note it kept, and what the project is for, from the plan.
+        var kept = (await Ok<JsonElement>(await builder.GetAsync($"/api/projects/{id}/ai/notes"))).EnumerateArray().Select(n => n.GetProperty("text").GetString()).ToList();
+        Assert.Contains("Jobs are scheduled by the day, not the hour.", kept);
+        Assert.Contains("What Field Desk is for, as planned: Jobs for customers, scheduled by the day.", kept);
 
         // ---- Refined by chat in the Model Builder: it starts with the note, and is one more change ----
         var before = provider.Requests.Count;
@@ -152,7 +164,8 @@ public class AiStudioExitTests
         // ---- Each AI change is its own commit, marked as the AI's ----
         var history = await Ok<JsonElement>(await builder.GetAsync($"/api/projects/{id}/commits"));
         var subjects = history.EnumerateArray().Select(c => c.GetProperty("subject").GetString()).ToList();
-        Assert.Equal(2, subjects.Count(s => s!.StartsWith(AiDrafts.Mark, StringComparison.Ordinal)));
+        // The build's five steps that changed something, and the chat's one.
+        Assert.Equal(6, subjects.Count(s => s!.StartsWith(AiDrafts.Mark, StringComparison.Ordinal)));
 
         // ---- The month's tokens, and a limit that stops the chats ----
         var usage = await Ok<JsonElement>(await admin.GetAsync("/api/ai/usage"));

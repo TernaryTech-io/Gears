@@ -127,6 +127,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Ai.AiToolset>();
         services.TryAddSingleton<Ai.AiTurns>();
         services.TryAddSingleton<Ai.AiTurnLog>();
+        services.TryAddSingleton<Ai.AiBuilds>();
         services.TryAddSingleton<Ai.AiPlans>();
         services.TryAddSingleton<Ai.AiNotes>();
         services.TryAddSingleton<Ai.AiSamples>();

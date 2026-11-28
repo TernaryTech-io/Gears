@@ -16,8 +16,15 @@ const plan = {
   workflows: [], sampleData: true
 }
 
+const titles: Record<string, string> = { s1: 'The pick lists and models', s2: 'The sample data', s3: 'A last check' }
+const step = (id: string, state: string, more: Record<string, unknown> = {}) => ({
+  id, kind: id, title: titles[id], instructions: `Do ${titles[id]}.`, state, summary: null, error: null, commit: null, turnId: null, ...more
+})
+const build = (state: string, steps: unknown[]) => ({ id: 'b1', projectId: 'p9', name: 'Field Desk Pro', state, steps, created: at, buildRun: null })
+
 test('A described app becomes a plan, then a project', async ({ page }) => {
   const asked: Record<string, unknown>[] = []
+  const runs: Record<string, unknown>[] = []
   let made: Record<string, unknown> | null = null
   let reads = 0
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
@@ -41,13 +48,34 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
     }
     if (path === '/api/ai/scaffold') {
       made = request.postDataJSON()
+      // A staged build (AI-Build-Quality-Plan step 6): the models are made; the sample data fails, and the build waits.
       return ndjson(route, [
         { type: 'project', text: 'p9' },
+        { type: 'staged', text: JSON.stringify(build('Running', [step('s1', 'Pending'), step('s2', 'Pending'), step('s3', 'Pending')])) },
+        { type: 'step', text: JSON.stringify(step('s1', 'Running')) },
         { type: 'tool', tool: 'save_model', text: 'Customer' }, { type: 'result', saved: true, text: 'Added the model Customer.' },
+        { type: 'text', text: 'Made Customer and Job.' },
+        { type: 'saved', text: 'AI: Add the model Customer, add the model Job', commit: 'abc', changes: [] },
+        { type: 'step', text: JSON.stringify(step('s1', 'Done', { summary: 'Made Customer and Job.', commit: 'abc' })) },
+        { type: 'step', text: JSON.stringify(step('s2', 'Running')) },
+        { type: 'error', text: 'The provider had a problem. overloaded Nothing was saved.' },
+        { type: 'step', text: JSON.stringify(step('s2', 'Failed', { error: 'The provider had a problem. overloaded' })) },
+        { type: 'done' }
+      ])
+    }
+    // Carried on: the sample data step changed and run, then the last check, and Gears' build.
+    if (path === '/api/projects/p9/ai/builds/b1/run') {
+      runs.push(request.postDataJSON())
+      return ndjson(route, [
+        { type: 'step', text: JSON.stringify(step('s2', 'Running')) },
         { type: 'tool', tool: 'save_samples', text: 'Customer' }, { type: 'result', saved: true, text: 'Saved 3 sample records for Customer.' },
+        { type: 'step', text: JSON.stringify(step('s2', 'Done', { summary: 'Added three customers.' })) },
+        { type: 'step', text: JSON.stringify(step('s3', 'Running')) },
         { type: 'text', text: 'Field Desk is ready to try.' },
-        { type: 'saved', text: 'AI: Add the model Customer and 5 more', commit: 'abc', changes: [] },
-        { type: 'build', text: 'r1' }, { type: 'done' }
+        { type: 'step', text: JSON.stringify(step('s3', 'Done', { summary: 'Field Desk is ready to try.' })) },
+        { type: 'build', text: 'r1' },
+        { type: 'staged', text: JSON.stringify(build('Done', [step('s1', 'Done'), step('s2', 'Done'), step('s3', 'Done')])) },
+        { type: 'done' }
       ])
     }
     if (path === '/api/projects/p9/builds/r1')
@@ -98,8 +126,21 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
   await page.getByRole('button', { name: 'Remove Dashboard' }).click()
   await page.getByRole('button', { name: 'Make the project' }).click()
 
-  await expect(page.getByText('Field Desk is ready to try.')).toBeVisible()
-  await expect(page.getByText('Save the sample data for Customer')).toBeVisible()
+  // Made step by step: the models are done; the sample data failed, and the build waits.
+  const steps = page.getByTestId('ai-build-steps')
+  await expect(steps.getByText('1 of 3 steps through · paused')).toBeVisible()
+  await expect(steps.locator('[data-state="Done"]')).toContainText('Made Customer and Job.')
+  const failed = steps.locator('[data-state="Failed"]')
+  await expect(failed).toContainText('The provider had a problem. overloaded')
+  await expect(page.getByText('The build is paused')).toBeVisible()
+  // Changed and run: it carries on, through the last check, and Gears builds it.
+  await failed.getByRole('button', { name: 'Change' }).click()
+  await steps.getByRole('textbox', { name: 'What The sample data should do' }).fill('Three customers, no jobs.')
+  await steps.getByRole('button', { name: 'Run with these' }).click()
+  await expect(steps.getByText('3 of 3 steps through')).toBeVisible()
+  expect(runs).toEqual([{ action: 'change', step: 's2', instructions: 'Three customers, no jobs.', build: true }])
+  await steps.getByRole('button', { name: '3. A last check' }).click()
+  await expect(steps.getByText('Field Desk is ready to try.').first()).toBeVisible()
   // The plan folds away while it's made, and opens again on asking; the feed scrolls within itself, and folds too.
   await expect(page.getByRole('textbox', { name: 'Project name' })).toBeHidden()
   await page.getByRole('button', { name: 'Show the plan' }).click()
@@ -116,4 +157,43 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
   await expect(page.getByText('Built.')).toBeVisible()
   await page.getByRole('button', { name: 'Open the project' }).click()
   await expect(page).toHaveURL(/\/projects\/p9/)
+})
+
+test('A paused build opens from its project, and a stopped step is skipped', async ({ page }) => {
+  const runs: Record<string, unknown>[] = []
+  await page.route(url => url.pathname.startsWith('/api/'), async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/setup') return json(route, { complete: true, mode: 'Dev' })
+    if (path === '/api/auth/me') return json(route, { id: 'u1', email: 'pat@example.com', name: 'Pat Builder', isAdmin: true, disabled: false, mustChangePassword: false, hasPassword: true, externalLogins: [] })
+    if (path === '/api/license') return json(route, { state: 'Valid', readOnly: false, growthBlocked: false, edition: 'Team', organization: 'Example', limits: null, usage: { projects: 1, builderSeats: 1, editorSeats: 0, viewers: 0, seats: 1 }, offline: false })
+    if (path === '/api/ai/status') return json(route, { available: true, reason: null, model: 'claude-opus-5-5' })
+    if (path === '/api/projects/p9/ai/builds/latest')
+      return json(route, build('Paused', [step('s1', 'Done', { summary: 'Made Customer and Job.' }), step('s2', 'Stopped', { error: 'It was stopped before it finished; nothing of this step was saved.' }), step('s3', 'Pending')]))
+    if (path === '/api/projects/p9/ai/builds/b1/run') {
+      runs.push(request.postDataJSON())
+      return ndjson(route, [
+        { type: 'step', text: JSON.stringify(step('s2', 'Skipped')) },
+        { type: 'step', text: JSON.stringify(step('s3', 'Running')) }, { type: 'text', text: 'All checked.' },
+        { type: 'step', text: JSON.stringify(step('s3', 'Done', { summary: 'All checked.' })) },
+        { type: 'staged', text: JSON.stringify(build('Done', [step('s1', 'Done'), step('s2', 'Skipped'), step('s3', 'Done')])) }, { type: 'done' }
+      ])
+    }
+    return json(route, request.method() === 'GET' ? [] : {}, request.method() === 'GET' ? 200 : 404)
+  })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  page.setDefaultTimeout(15_000)
+  await page.goto('/projects/ai?project=p9')
+
+  await expect(page.getByText('Making Field Desk Pro')).toBeVisible()
+  const steps = page.getByTestId('ai-build-steps')
+  await expect(steps.getByText('1 of 3 steps through · paused')).toBeVisible()
+  const stopped = steps.locator('[data-state="Stopped"]')
+  await expect(stopped).toContainText('stopped before it finished')
+  // No chat and no plan: only the build.
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveCount(0)
+  await stopped.getByRole('button', { name: 'Skip' }).click()
+  await expect(steps.getByText('3 of 3 steps through')).toBeVisible()
+  await expect(steps.locator('[data-state="Skipped"]')).toContainText('The sample data')
+  expect(runs).toEqual([{ action: 'skip', step: 's2', build: true }])
 })

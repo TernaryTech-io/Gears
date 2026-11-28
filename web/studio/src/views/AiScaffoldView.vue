@@ -7,8 +7,9 @@
 // sample data) and opens it.
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, errorText, type AiChatMessage, type AiPlan, type AiPlanItem, type BuildRun, type Provider, type ProviderInfo } from '../api'
+import { api, errorText, type AiBuildView, type AiChatMessage, type AiEvent, type AiPlan, type AiPlanItem, type BuildRun, type Provider, type ProviderInfo } from '../api'
 import StudioPage from '../components/StudioPage.vue'
+import AiBuildSteps from '../components/ai/AiBuildSteps.vue'
 import AiQuestionsCard from '../components/ai/AiQuestionsCard.vue'
 import AiReply from '../components/ai/AiReply.vue'
 import { applyEvent, replyEntry, userEntry, type AiEntry } from '../components/ai/aiEntries'
@@ -116,35 +117,67 @@ const projectId = ref<string | null>(null)
 const run = ref<BuildRun | null>(null)
 const error = ref('')
 
-async function make() {
-  if (!plan.value || !ready.value) return
+// The staged build (AI-Build-Quality-Plan step 6): its steps, each with what it's doing, and which runs now.
+const staged = ref<AiBuildView | null>(null)
+const stepEntries = ref<Record<string, AiEntry>>({})
+const buildRunning = ref(false)
+let currentStep: string | null = null
+let buildId: string | null = null
+function onBuildEvent(event: AiEvent) {
+  if (event.type === 'project') projectId.value = event.text ?? null
+  else if (event.type === 'build') buildId = event.text ?? null
+  else if (event.type === 'staged' && event.text) staged.value = JSON.parse(event.text) as AiBuildView
+  else if (event.type === 'step' && event.text) {
+    const step = JSON.parse(event.text) as AiBuildView['steps'][number]
+    if (staged.value) staged.value.steps = staged.value.steps.map(s => (s.id === step.id ? step : s))
+    if (step.state === 'Running') {
+      currentStep = step.id
+      stepEntries.value[step.id] = replyEntry()
+    } else if (stepEntries.value[step.id]) stepEntries.value[step.id]!.working = false
+    if (staged.value && (step.state === 'Failed' || step.state === 'Stopped')) staged.value.state = 'Paused'
+  } else applyEvent(currentStep && stepEntries.value[currentStep] ? stepEntries.value[currentStep]! : making.value, event)
+  void followFeed()
+}
+/** Runs the build (made, or carried on), then follows Gears' build if one started. */
+async function runBuild(go: () => Promise<void>) {
   phase.value = 'making'
-  planOpen.value = false
   makingOpen.value = true
   error.value = ''
-  making.value = replyEntry()
-  const approved: AiPlan = { ...plan.value, name: name.value.trim(),
-    ...Object.fromEntries(sections.map(s => [s.key, plan.value![s.key].filter(i => i.name.trim())])) } as AiPlan
-  let buildId: string | null = null
+  buildId = null
+  buildRunning.value = true
   try {
-    await api.aiScaffold({ name: approved.name, description: approved.description, provider: provider.value, connectionString: connectionString.value.trim() || null, plan: approved, build: build.value },
-      event => {
-        if (event.type === 'project') projectId.value = event.text ?? null
-        else if (event.type === 'build') buildId = event.text ?? null
-        else applyEvent(making.value, event)
-        void followFeed()
-      })
+    await go()
     await loadLicense()
   } catch (e) {
     making.value.error = errorText(e, 'The project couldn\'t be made.')
   } finally {
     making.value.working = false
+    buildRunning.value = false
+    currentStep = null
+    Object.values(stepEntries.value).forEach(e => { e.working = false })
   }
   if (buildId && projectId.value) {
     phase.value = 'building'
     await follow(projectId.value, buildId)
   }
   phase.value = 'done'
+}
+
+async function make() {
+  if (!plan.value || !ready.value) return
+  planOpen.value = false
+  making.value = replyEntry()
+  const approved: AiPlan = { ...plan.value, name: name.value.trim(),
+    ...Object.fromEntries(sections.map(s => [s.key, plan.value![s.key].filter(i => i.name.trim())])) } as AiPlan
+  await runBuild(() => api.aiScaffold({ name: approved.name, description: approved.description, provider: provider.value,
+    connectionString: connectionString.value.trim() || null, plan: approved, build: build.value }, onBuildEvent))
+}
+
+/** A paused build carried on: a step retried, skipped or changed, or what's left run. */
+async function act(action: 'retry' | 'skip' | 'change' | 'continue', step?: string, instructions?: string) {
+  if (!projectId.value || !staged.value || buildRunning.value) return
+  making.value = replyEntry()
+  await runBuild(() => api.aiBuildRun(projectId.value!, staged.value!.id, { action, step, instructions, build: build.value }, onBuildEvent))
 }
 
 /** Waits for the build, reading it every two seconds. */
@@ -161,9 +194,24 @@ async function follow(id: string, buildId: string) {
   }
 }
 const built = computed(() => run.value && ['Succeeded', 'Warning'].includes(run.value.status))
+const paused = computed(() => staged.value && staged.value.state !== 'Done')
 const open = () => projectId.value && router.push({ name: 'project', params: { id: projectId.value } })
 
+// Opened for a project (?project=): its staged build, to see or carry on.
+const resumed = ref(false)
 onMounted(async () => {
+  if (typeof route.query.project === 'string') {
+    resumed.value = true
+    projectId.value = route.query.project
+    try {
+      staged.value = await api.aiLatestBuild(route.query.project)
+      phase.value = 'done'
+      if (!staged.value) error.value = 'This project wasn\'t built from a plan.'
+    } catch (e) {
+      error.value = errorText(e, 'The build couldn\'t be read.')
+    }
+    return
+  }
   providers.value = await api.providers().catch(() => [])
   // From the Projects page: what they described waits here, for the database to be chosen first.
   if (typeof route.query.q === 'string' && route.query.q.trim()) draft.value = route.query.q
@@ -174,7 +222,7 @@ onMounted(async () => {
   <StudioPage title="What do you want to build?" description="Describe the app in your own words. The AI proposes a plan you can change; once you approve it, it builds the project in Gears.">
     <TAlert v-if="aiStatus && !aiStatus.available" color="info" :title="aiStatus.reason ?? 'AI isn\'t available.'" />
     <div v-else class="row g-3">
-      <div :class="plan ? 'col-lg-5' : 'col-lg-8 mx-auto'">
+      <div v-if="!resumed" :class="plan ? 'col-lg-5' : 'col-lg-8 mx-auto'">
         <TCard title="Plan it together" class="h-100">
           <div ref="list" class="ai-plan-chat vstack gap-3 mb-3" aria-live="polite">
             <p v-if="!entries.length" class="text-secondary mb-0">
@@ -207,8 +255,8 @@ onMounted(async () => {
         </TCard>
       </div>
 
-      <div v-if="plan" class="col-lg-7">
-        <TCard title="The plan" :subtitle="phase === 'plan' ? 'Change anything here, or ask in the chat.' : undefined" flush>
+      <div v-if="plan || resumed" :class="plan ? 'col-lg-7' : 'col-lg-8 mx-auto'">
+        <TCard v-if="plan" title="The plan" :subtitle="phase === 'plan' ? 'Change anything here, or ask in the chat.' : undefined" flush>
           <template #actions>
             <TButton size="sm" variant="ghost" color="neutral" square :icon="planOpen ? 'chevron-up' : 'chevron-down'" :aria-label="planOpen ? 'Hide the plan' : 'Show the plan'"
               :aria-expanded="planOpen" @click="planOpen = !planOpen" />
@@ -248,19 +296,23 @@ onMounted(async () => {
           </div>
         </TCard>
 
-        <TCard v-if="phase !== 'plan'" title="Making it" class="mt-3" flush>
+        <TCard v-if="phase !== 'plan'" :title="resumed && staged ? `Making ${staged.name}` : 'Making it'" :class="{ 'mt-3': !!plan }" flush>
           <template #actions>
             <TButton size="sm" variant="ghost" color="neutral" square :icon="makingOpen ? 'chevron-up' : 'chevron-down'"
               :aria-label="makingOpen ? 'Hide what it\'s doing' : 'Show what it\'s doing'" :aria-expanded="makingOpen" @click="makingOpen = !makingOpen" />
           </template>
           <div class="card-body">
           <div v-show="makingOpen" ref="feed" class="ai-feed" data-testid="making-feed" aria-live="polite">
-            <AiReply :entry="making" saved-note="Saved as the project's first change." />
+            <AiBuildSteps v-if="staged" :build="staged" :entries="stepEntries" :running="buildRunning" @act="act" />
+            <AiReply v-if="!staged || making.text || making.error || making.steps.length" :entry="making" saved-note="Saved as the project's first change." />
           </div>
           <div v-if="phase === 'building' || run" class="mt-3 small">
             <TSpinner v-if="phase === 'building'" size="sm" /> {{ phase === 'building' ? 'Building: the tables, and the sample data…' : built ? 'Built.' : 'The build didn\'t finish: open the project to see why.' }}
           </div>
           <TAlert v-if="error" color="error" :title="error" class="mt-3" />
+          <div v-if="phase === 'done' && paused && !buildRunning" class="small text-secondary mt-3">
+            The build is paused: retry, skip or change the step that stopped, or carry on later from the project.
+          </div>
           <div v-if="phase === 'done' && projectId" class="d-flex justify-content-end mt-3">
             <TButton icon="arrow-right" label="Open the project" @click="open" />
           </div>
@@ -273,7 +325,7 @@ onMounted(async () => {
 
 <style scoped>
 .ai-plan-chat { max-height: 60vh; overflow: auto; }
-.ai-feed { max-height: 22rem; overflow: auto; overscroll-behavior: contain; }
+.ai-feed { max-height: 32rem; overflow: auto; overscroll-behavior: contain; }
 .ai-bubble { max-width: 85%; padding: .5rem .75rem; border-radius: var(--tblr-border-radius-lg); background: var(--tblr-primary-lt); white-space: pre-wrap; width: fit-content; }
 .plan-item { padding: .5rem 0; border-bottom: 1px solid var(--tblr-border-color); }
 .plan-name { width: 12rem; }

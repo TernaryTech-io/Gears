@@ -15,6 +15,9 @@ namespace Ternary.Gears.Server.Endpoints;
 public sealed record AiNoteRequest(string? Text);
 
 /// <summary>A turn of the planning chat: the chat so far, and what the builder says now.</summary>
+/// <summary>Carrying on a staged build: continue, retry, skip or change (a step, with its new instructions), and whether Gears builds it once through.</summary>
+public sealed record AiBuildRunRequest(string? Action, string? Step, string? Instructions, bool Build = true);
+
 /// <summary>A turn of planning: the chat so far, what the builder says, and the database they chose for the project.</summary>
 public sealed record AiPlanRequest(IReadOnlyList<AiChatMessage>? History, string Message, DataSourceProvider? Provider = null);
 
@@ -73,7 +76,7 @@ internal static class AiEndpoints
                 throw new GearsException(GearsError.Forbidden, status.Reason!);
             await StreamAsync(context, emit => plans.TurnAsync(user, request.History, request.Message, emit, token, request.Provider), token);
         });
-        ai.MapPost("/scaffold", async (AiScaffoldRequest request, GearsAi service, AiTurns turns, ProjectService projects, ModelService models, LicenseService licenses,
+        ai.MapPost("/scaffold", async (AiScaffoldRequest request, GearsAi service, AiBuilds builds, ProjectService projects, LicenseService licenses,
             HttpContext context, CancellationToken token) =>
         {
             var user = context.CurrentUser();
@@ -86,21 +89,35 @@ internal static class AiEndpoints
             var plan = request.Plan ?? throw new GearsException(GearsError.Validation, "Send the plan.");
             var project = projects.Create(user, string.IsNullOrWhiteSpace(request.Name) ? plan.Name : request.Name.Trim(),
                 string.IsNullOrWhiteSpace(request.Description) ? plan.Description : request.Description.Trim(), provider, request.ConnectionString?.Trim());
+            // A staged build (AI-Build-Quality-Plan step 6): the plan kept, and built step by step, each step its own change.
+            var staged = builds.Start(user, project, plan);
             await StreamAsync(context, async emit =>
             {
                 await emit(new AiEvent("project", project.Id.ToString()));
-                var outcome = await turns.RunAsync(user, project, new AiTurnRequest(AiReference.Places.Scaffold, null, AiPlans.Message(plan),
-                    "A new, empty project, just made from the builder's plan."), e => e.Type == "done" ? Task.CompletedTask : emit(e), token);
-                // Built once made, as asked: its tables, and its sample data.
-                if (request.Build && outcome.Commit is not null)
-                {
-                    var built = await models.BuildDevelopmentAsync(project, user, confirmed: true, token);
-                    if (built.Run is { } run)
-                        await emit(new AiEvent("build", run.Id.ToString()));
-                }
+                await emit(new AiEvent("staged", JsonSerializer.Serialize(staged, AiSpecs.Json)));
+                await builds.RunAsync(user, project, staged.Id, null, emit, request.Build, token);
                 await emit(new AiEvent("done"));
             }, token);
         });
+
+        // A project's staged build: where it is, and carrying on (again, past a step, or with a step changed).
+        api.MapGet("/projects/{id}/ai/builds/latest", (string id, ProjectService projects, AiBuilds builds, HttpContext context) =>
+            builds.Latest(ProjectOf(projects, context, id, ProjectRole.Builder)) is { } latest ? Results.Ok(latest) : Results.NoContent()).RequireAuthorization();
+        api.MapPost("/projects/{id}/ai/builds/{build}/run", async (string id, string build, AiBuildRunRequest request, GearsAi service, ProjectService projects, AiBuilds builds,
+            LicenseService licenses, HttpContext context, CancellationToken token) =>
+        {
+            var user = context.CurrentUser();
+            licenses.EnsureWritable();
+            if (service.Status(user) is { Available: false } status)
+                throw new GearsException(GearsError.Forbidden, status.Reason!);
+            var project = ProjectOf(projects, context, id, ProjectRole.Builder);
+            await StreamAsync(context, async emit =>
+            {
+                var view = await builds.RunAsync(user, project, build, new AiBuildAction(request.Action ?? "continue", request.Step, request.Instructions), emit, request.Build, token);
+                await emit(new AiEvent("staged", JsonSerializer.Serialize(view, AiSpecs.Json)));
+                await emit(new AiEvent("done"));
+            }, token);
+        }).RequireAuthorization();
 
         // Notes the AI keeps (step 7): a builder's own, and a project's (its Builders').
         ai.MapGet("/notes", (AiNotes notes, HttpContext context) => Results.Ok(notes.Mine(context.CurrentUser())));

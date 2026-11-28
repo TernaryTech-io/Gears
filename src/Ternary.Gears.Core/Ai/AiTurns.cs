@@ -12,7 +12,8 @@ public sealed record AiChatMessage(string Role, string Text);
 /// what the builder says now, and what they have open (the model, the page), for the model to
 /// know what "this" means.
 /// </summary>
-public sealed record AiTurnRequest(string Place, IReadOnlyList<AiChatMessage>? History, string Message, string? Context = null);
+/// <param name="MaxRounds">The most tool calls it makes; the place's own most when none (a staged build's step has its own, AI-Build-Quality-Plan step 6).</param>
+public sealed record AiTurnRequest(string Place, IReadOnlyList<AiChatMessage>? History, string Message, string? Context = null, int? MaxRounds = null);
 
 /// <summary>
 /// What a turn tells the Studio as it goes: <c>text</c> (more of the reply), <c>tool</c> (a tool
@@ -23,7 +24,9 @@ public sealed record AiEvent(string Type, string? Text = null, string? Tool = nu
     IReadOnlyList<string>? Changes = null, IReadOnlyList<string>? Issues = null);
 
 /// <summary>How a turn ended: the reply, and its commit (none when nothing changed or it wasn't saved).</summary>
-public sealed record AiTurnOutcome(string Reply, string? Commit, IReadOnlyList<string> Changes);
+/// <param name="Error">Why it failed or wasn't saved (the provider, a conflict, Gears' checks); none when it worked.</param>
+/// <param name="TurnId">The turn in the turn log.</param>
+public sealed record AiTurnOutcome(string Reply, string? Commit, IReadOnlyList<string> Changes, string? Error = null, string? TurnId = null);
 
 /// <summary>
 /// Runs a chat's turn (AI-Studio-Plan step 3): the model, given the place's tools over a draft of
@@ -60,7 +63,7 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset, AiNo
             .UseFunctionInvocation(configure: f =>
             {
                 // A new project's scaffold makes everything at once.
-                f.MaximumIterationsPerRequest = request.Place == AiReference.Places.Scaffold ? MaxScaffoldRounds : MaxToolRounds;
+                f.MaximumIterationsPerRequest = request.MaxRounds ?? (request.Place == AiReference.Places.Scaffold ? MaxScaffoldRounds : MaxToolRounds);
                 // A tool's failure goes back to the model, said plainly, so it can try again.
                 f.IncludeDetailedErrors = true;
             })
@@ -110,10 +113,11 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset, AiNo
             recorder.Finish("Failed", e);
             await emit(new AiEvent("error", $"{GearsAi.Describe(e)} Nothing was saved."));
             await emit(new AiEvent("done"));
-            return new(reply.ToString(), null, []);
+            return new(reply.ToString(), null, [], GearsAi.Describe(e), recorder.Id);
         }
 
         string? commit = null;
+        string? failed = null;
         IReadOnlyList<string> changes = [];
         if (draft.Changed)
         {
@@ -122,6 +126,7 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset, AiNo
                 var committed = await drafts.CommitAsync(draft, user, token);
                 if (committed.Issues.Count > 0)
                 {
+                    failed = $"Gears found problems with its changes: {string.Join(" ", committed.Issues)}";
                     recorder.Finish("Unsaved", note: $"Gears found problems with its changes:\n{string.Join("\n", committed.Issues)}");
                     await emit(new AiEvent("unsaved", "These changes weren't saved: Gears found problems with them.", Changes: committed.Changes, Issues: committed.Issues));
                 }
@@ -135,13 +140,14 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset, AiNo
             }
             catch (GearsException e) when (e.Error == GearsError.Conflict)
             {
-                recorder.Finish("Unsaved", note: "The project changed while it worked (someone saved), so nothing was saved.");
+                failed = "The project changed while it worked (someone saved), so nothing was saved.";
+                recorder.Finish("Unsaved", note: failed);
                 await emit(new AiEvent("error", "The project changed while I worked (someone saved), so nothing was saved. Ask again and I'll start from what's there now."));
             }
         }
         recorder.Finish("Done");
         await emit(new AiEvent("done"));
-        return new(reply.ToString(), commit, changes);
+        return new(reply.ToString(), commit, changes, failed, recorder.Id);
     }
 
     /// <summary>What a tool call is on, for the Studio to show: the name it's given, or its item's.</summary>

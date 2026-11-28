@@ -1003,6 +1003,28 @@ public class GearsAiNote : RecordBase, IGearsRecord
 }
 
 /// <summary>
+/// A staged build of a new project (AI-Build-Quality-Plan step 6, <see cref="Ai.AiBuilds"/>): the
+/// approved plan, its steps (as JSON) and where it is.
+/// </summary>
+[DbTable("gears_ai_builds")]
+public class GearsAiBuild : RecordBase, IGearsRecord
+{
+    public string ProjectId { get; set; } = string.Empty;
+    public string UserId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    /// <summary>The plan, as JSON.</summary>
+    public string Plan { get; set; } = "{}";
+    /// <summary>Its steps, as a JSON list of <see cref="Ai.AiBuildStep"/>.</summary>
+    public string Steps { get; set; } = "[]";
+    /// <summary>Running, Paused, Building or Done.</summary>
+    public string State { get; set; } = "Running";
+    public DateTime Created { get; set; }
+    public DateTime Updated { get; set; }
+    /// <summary>Gears' build of the project once every step is through.</summary>
+    public string? BuildRun { get; set; }
+}
+
+/// <summary>
 /// An AI turn in the turn log (AI-Build-Quality-Plan step 4, <see cref="Ai.AiTurnLog"/>): who, where,
 /// the model, the prompt, its steps (as JSON), the reply, how it ended and the tokens.
 /// </summary>

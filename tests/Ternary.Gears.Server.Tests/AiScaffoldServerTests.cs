@@ -11,8 +11,9 @@ namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
 /// AI-Studio-Plan step 6, through the running server: "What do you want to build?". A planning turn
-/// proposes a plan (no project yet); the approved plan makes the project, the AI builds all of it as
-/// one change, and Gears builds it, so its pages read its sample data. Real builds; needs the
+/// proposes a plan (no project yet); the approved plan makes the project, the AI builds it step by
+/// step (AI-Build-Quality-Plan step 6), each step its own change, and Gears builds it, so its pages
+/// read its sample data. Real builds; needs the
 /// package feed. A minute or two.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -37,16 +38,24 @@ public class AiScaffoldServerTests
         var provider = new FakeAiProvider(
             // Planning.
             new Tool("propose_plan", Plan), new Text("Here's a first version."),
-            // Building it.
+            // Building it, step by step: the models,
             new Tool("save_model", """{ "model": { "name": "Customer", "properties": [ { "name": "Name", "type": "String", "required": true, "maxLength": 100 } ] } }"""),
             new Tool("save_model", """{ "model": { "name": "Job", "properties": [ { "name": "Title", "type": "String", "required": true, "maxLength": 200 } ], "relations": [ { "name": "Customer", "kind": "HasOne", "target": "Customer" } ] } }"""),
+            new Text("Made Customer and Job."),
+            // the sample data,
             new Tool("save_samples", """{ "model": "Customer", "records": [ { "ref": "acme", "Name": "Acme Plumbing" } ] }"""),
             new Tool("save_samples", """{ "model": "Job", "records": [ { "Title": "Fix the boiler", "Customer": "acme" }, { "Title": "Fit a sink", "Customer": "acme" } ] }"""),
+            new Text("Added a customer and two jobs."),
+            // the page,
             new Tool("save_page", """
                 { "page": { "name": "Jobs", "data": [ { "name": "jobs", "model": "Job", "filters": [] } ],
                   "components": [ { "type": "table", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "jobs", "pageSize": 25 } } } ] } }
                 """),
+            new Text("Made the Jobs page."),
+            // the menu,
             new Tool("save_menu", """{ "menu": { "menu": [ { "name": "Jobs" } ] } }"""),
+            new Text("Put Jobs in the menu."),
+            // and the last check.
             new Tool("check_project", "{}"),
             new Text("Field Desk has customers and their jobs, a Jobs page in the menu, and samples to try."));
         using var app = new GearsApp(Edition.Enterprise, services => services.AddHttpClient(GearsAi.ClientName).ConfigurePrimaryHttpMessageHandler(() => provider));
@@ -59,17 +68,23 @@ public class AiScaffoldServerTests
         Assert.Equal("Field Desk", plan.GetProperty("name").GetString());
         Assert.Empty((await Ok<JsonElement>(await owner.GetAsync("/api/projects"))).EnumerateArray());
 
-        // Approved: the project's made, built by the AI as one change, then built.
+        // Approved: the project's made, built by the AI step by step, each step its own change, then built.
         var made = Events(await (await owner.PostAsJsonAsync("/api/ai/scaffold", new { name = "Field Desk", provider = "SqlLite", plan, build = true }, Json)).Content.ReadAsStringAsync());
-        Assert.Equal(["project"], made.Take(1).Select(e => e.GetProperty("type").GetString()));
+        Assert.Equal(["project", "staged"], made.Take(2).Select(e => e.GetProperty("type").GetString()));
         var id = TextOf(made, "project")!;
-        Assert.Equal("AI: Add the model Customer, add the model Job, add the sample data for Customer and 3 more", TextOf(made, "saved"));
+        Assert.Equal(["AI: Add the model Customer, add the model Job", "AI: Add the sample data for Customer, add the sample data for Job", "AI: Add the page Jobs", "AI: Change the menu"],
+            made.Where(e => e.GetProperty("type").GetString() == "saved").Select(e => e.GetProperty("text").GetString()));
         Assert.Null(TextOf(made, "error"));
         var buildId = TextOf(made, "build")!;
         Assert.Equal("done", made[^1].GetProperty("type").GetString());
 
-        // What the scaffold turn was told: the plan, to build.
-        Assert.Contains("Build this new project, Field Desk", provider.Requests[2].Body["messages"]!.ToJsonString());
+        // What the first step was told: the plan, and its part of it.
+        Assert.Contains("step 1 of 5: The pick lists and models", provider.Requests[2].Body["messages"]!.ToJsonString());
+        // The build, kept: every step done; carrying it on has nothing left to do.
+        var latest = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/ai/builds/latest"));
+        Assert.Equal("Done", latest.GetProperty("state").GetString());
+        Assert.All(latest.GetProperty("steps").EnumerateArray(), s => Assert.Equal("Done", s.GetProperty("state").GetString()));
+        Assert.Equal(5, latest.GetProperty("steps").GetArrayLength());
 
         var run = await RunSucceedsAsync(owner, id, JsonDocument.Parse($$"""{ "run": { "id": "{{buildId}}" } }""").RootElement);
         Assert.Contains("Loaded the sample data: 1 Customer, 2 Job.", run.GetProperty("log").GetString());

@@ -7,7 +7,8 @@ import { useRouter } from 'vue-router'
 import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
 import {
   api, errorText, projectRoles,
-  type DirectoryUser, type Member, type Project, type ProjectRole, type ProjectWorkerInfo
+  type DirectoryUser, type Member, type Project, type ProjectRole, type ProjectWorkerInfo,
+  type AiBuildView
 } from '../api'
 import CodePanel from '../components/CodePanel.vue'
 import DatabasePanel from '../components/DatabasePanel.vue'
@@ -83,6 +84,9 @@ const memberColumns = computed<TableColumn<Member>[]>(() => [
   ...(isOwner.value ? [{ key: 'actions', label: '', align: 'end' as const }] : [])
 ])
 
+const stoppedBuild = ref<AiBuildView | null>(null)
+const stoppedAt = computed(() => stoppedBuild.value?.steps.find(s => s.state !== 'Done' && s.state !== 'Skipped')?.title ?? null)
+const stoppedTitle = computed(() => (stoppedAt.value ? `The AI's build of this project stopped at: ${stoppedAt.value}.` : "The AI's build of this project isn't finished."))
 async function load() {
   try {
     project.value = await api.project(props.id)
@@ -98,6 +102,8 @@ async function load() {
     scriptSeconds.value = settings?.scriptSeconds ?? 5
     domainsDraft.value = [...(settings?.frameDomains ?? [])]
     projectWorker.value = await api.projectWorker(props.id).catch(() => null)
+    // A staged build the AI didn't finish (AI-Build-Quality-Plan step 6): said, to carry on.
+    stoppedBuild.value = isBuilder.value ? await api.aiLatestBuild(props.id).then(b => (b && Array.isArray(b.steps) && b.state !== 'Done' ? b : null)).catch(() => null) : null
   } catch (e) {
     error.value = errorText(e, 'The project could not be loaded.')
   }
@@ -165,6 +171,11 @@ async function destroy() {
     </template>
 
     <TAlert v-if="error" color="error" :title="error" class="mb-0 flex-shrink-0" />
+    <TAlert v-if="stoppedBuild" color="info" icon="sparkles" class="mb-0 flex-shrink-0" data-testid="stopped-build"
+      :title="stoppedTitle"
+      description="Retry, skip or change that step, and it carries on.">
+      <TButton size="sm" icon="player-play" label="Carry on" :to="{ name: 'ai-scaffold', query: { project: id } }" class="mt-2" />
+    </TAlert>
 
     <template v-if="project">
       <ModelDesigner v-if="current.id === 'model'" :key="`model-${id}`" :project-id="id" @saved="load" />

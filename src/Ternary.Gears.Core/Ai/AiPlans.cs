@@ -183,8 +183,19 @@ public sealed class AiPlans(GearsAi ai, AiNotes notes, AiTurnLog log)
     /// <summary>A plan as the scaffold turn is told it: what to build, in the order to build it.</summary>
     public static string Message(AiPlan plan)
     {
+        var text = new StringBuilder("Build this new project, ").Append(plan.Name.Trim()).AppendLine(", as planned and approved by the builder.").Append(Describe(plan));
+        text.AppendLine().AppendLine("""
+            Build it in this order: the pick lists and models (the ones others link to first), then the sample data, then the pages
+            (each list's rows open the record's page where there is one, with goTo) and the menu (every page in it or hidden), then the
+            workflows. Look up what you use with describe first. Run check_project at the end, and say in a few lines what you built.
+            """);
+        return text.ToString();
+    }
+
+    /// <summary>The plan, said: its name and purpose, its pick lists, models, pages and workflows, and sample data.</summary>
+    public static string Describe(AiPlan plan)
+    {
         var text = new StringBuilder();
-        text.Append("Build this new project, ").Append(plan.Name.Trim()).AppendLine(", as planned and approved by the builder.");
         if (!string.IsNullOrWhiteSpace(plan.Description))
             text.AppendLine(plan.Description.Trim());
         void Section(string title, IEnumerable<AiPlanItem> items)
@@ -210,11 +221,6 @@ public sealed class AiPlans(GearsAi ai, AiNotes notes, AiTurnLog log)
         text.AppendLine().AppendLine(plan.SampleData
             ? "Sample data: yes. Add realistic samples for each model (a handful to a couple of dozen), linked, after the models."
             : "Sample data: no.");
-        text.AppendLine().AppendLine("""
-            Build it in this order: the pick lists and models (the ones others link to first), then the sample data, then the pages
-            (each list's rows open the record's page where there is one, with goTo) and the menu (every page in it or hidden), then the
-            workflows. Look up what you use with describe first. Run check_project at the end, and say in a few lines what you built.
-            """);
         return text.ToString();
     }
 }

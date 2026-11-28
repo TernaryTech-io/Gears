@@ -84,6 +84,13 @@ export interface AiTestResult { answered: boolean; calledTool: boolean; reply: s
 /** A turn in the AI turn log (administrators): how it ended, and what it used. */
 /** A question the planner asks (AI-Build-Quality-Plan step 5): its choices, one marked as recommended. */
 export interface AiQuestion { question: string; header: string | null; multiple: boolean; options: { label: string; description: string | null; recommended: boolean }[] }
+/** A step of a staged build (AI-Build-Quality-Plan step 6). */
+export interface AiBuildStep {
+  id: string; kind: string; title: string; instructions: string; state: 'Pending' | 'Running' | 'Done' | 'Failed' | 'Stopped' | 'Skipped'
+  summary: string | null; error: string | null; commit: string | null; turnId: string | null
+}
+/** A staged build: its steps, and where it is. */
+export interface AiBuildView { id: string; projectId: string; name: string; state: 'Running' | 'Paused' | 'Building' | 'Done'; steps: AiBuildStep[]; created: string; buildRun: string | null }
 export interface AiTurnSummary {
   id: string; at: string; ended: string | null; userName: string; projectId: string | null; projectName: string | null; where: string; model: string | null
   prompt: string; outcome: 'Running' | 'Done' | 'Unsaved' | 'Failed' | 'Stopped'; toolCalls: number; inputTokens: number; outputTokens: number; error: string | null
@@ -101,7 +108,7 @@ export interface AiChatMessage { role: 'user' | 'assistant'; text: string }
  * what it did (result, saved or not), the turn's commit (saved), what stopped it (unsaved), a
  * problem (error), and the end (done).
  */
-export interface AiEvent { type: 'text' | 'tool' | 'result' | 'saved' | 'unsaved' | 'error' | 'done' | 'plan' | 'questions' | 'project' | 'build'; text?: string; tool?: string; saved?: boolean; commit?: string; changes?: string[]; issues?: string[] }
+export interface AiEvent { type: 'text' | 'tool' | 'result' | 'saved' | 'unsaved' | 'error' | 'done' | 'plan' | 'questions' | 'project' | 'build' | 'staged' | 'step'; text?: string; tool?: string; saved?: boolean; commit?: string; changes?: string[]; issues?: string[] }
 /** A project's sample data (AI-Studio-Plan step 5): each model's sample records, and when they were last loaded into Development. */
 export interface SampleState { models: { model: string; records: number }[]; loadedAt: string | null; loadedRecords: number; current: boolean }
 /** A part of a new project's plan: a model, a pick list, a page or a workflow, with its details (a model's fields, a list's values). */
@@ -1509,6 +1516,11 @@ export const api = {
    */
   aiScaffold: (request: { name: string; description: string | null; provider: Provider; connectionString: string | null; plan: AiPlan; build: boolean },
     onEvent: (event: AiEvent) => void, signal?: AbortSignal) => streamEvents('/ai/scaffold', request, onEvent, signal),
+  /** A project's latest staged build (AI-Build-Quality-Plan step 6); null when it has none. */
+  aiLatestBuild: async (id: string) => (await request<AiBuildView | undefined>('GET', `/projects/${id}/ai/builds/latest`)) ?? null,
+  /** Carries a staged build on: continue, or a step retried, skipped or changed. */
+  aiBuildRun: (id: string, build: string, action: { action: 'continue' | 'retry' | 'skip' | 'change'; step?: string; instructions?: string; build?: boolean },
+    onEvent: (event: AiEvent) => void, signal?: AbortSignal) => streamEvents(`/projects/${id}/ai/builds/${build}/run`, action, onEvent, signal),
   /** The install's AI provider (Administrators). */
   /** The project's sample data, and when it was last loaded into Development. */
   samples: (id: string) => request<SampleState>('GET', `/projects/${id}/samples`),
