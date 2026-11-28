@@ -131,6 +131,11 @@ public class GearsAiTests
         Assert.StartsWith("The provider refused the key.", refused.Problem);
         var openAi = await Ai(host, new FakeAiProvider(new Failure(HttpStatusCode.Unauthorized, "Incorrect API key provided"))).TestAsync(Admin, OpenAi(), CancellationToken.None);
         Assert.StartsWith("The provider refused the key.", openAi.Problem);
+        Assert.Contains("Incorrect API key provided", openAi.Problem);
+        // OpenAI says why after its first line ("HTTP 400 (invalid_request_error: )"): that's shown too.
+        var rejected = await Ai(host, new FakeAiProvider(new Failure(HttpStatusCode.BadRequest, "Unsupported value: 'temperature'."))).TestAsync(Admin, OpenAi(), CancellationToken.None);
+        Assert.Contains("HTTP 400", rejected.Problem);
+        Assert.Contains("Unsupported value: 'temperature'.", rejected.Problem);
 
         Assert.Contains("Enter the API key", (await ai.TestAsync(Admin, Anthropic(key: null), CancellationToken.None)).Problem);
     }

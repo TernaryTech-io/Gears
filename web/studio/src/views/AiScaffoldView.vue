@@ -94,6 +94,18 @@ const ready = computed(() => !!plan.value && !!name.value.trim() && plan.value.m
 
 // ---- Making it ----
 const phase = ref<'plan' | 'making' | 'building' | 'done'>('plan')
+// Both cards fold; the plan folds away once it's being made, so the feed is in view.
+const planOpen = ref(true)
+const makingOpen = ref(true)
+// The feed of what it's doing scrolls within itself, following the newest step unless scrolled up to read.
+const feed = ref<HTMLElement>()
+async function followFeed() {
+  const el = feed.value
+  if (!el) return
+  const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+  await nextTick()
+  if (atEnd) el.scrollTo({ top: el.scrollHeight })
+}
 const making = ref<AiEntry>(replyEntry())
 const projectId = ref<string | null>(null)
 const run = ref<BuildRun | null>(null)
@@ -102,6 +114,8 @@ const error = ref('')
 async function make() {
   if (!plan.value || !ready.value) return
   phase.value = 'making'
+  planOpen.value = false
+  makingOpen.value = true
   error.value = ''
   making.value = replyEntry()
   const approved: AiPlan = { ...plan.value, name: name.value.trim(),
@@ -113,6 +127,7 @@ async function make() {
         if (event.type === 'project') projectId.value = event.text ?? null
         else if (event.type === 'build') buildId = event.text ?? null
         else applyEvent(making.value, event)
+        void followFeed()
       })
     await loadLicense()
   } catch (e) {
@@ -174,7 +189,12 @@ onMounted(async () => {
       </div>
 
       <div v-if="plan" class="col-lg-7">
-        <TCard title="The plan" :subtitle="phase === 'plan' ? 'Change anything here, or ask in the chat.' : undefined">
+        <TCard title="The plan" :subtitle="phase === 'plan' ? 'Change anything here, or ask in the chat.' : undefined" flush>
+          <template #actions>
+            <TButton size="sm" variant="ghost" color="neutral" square :icon="planOpen ? 'chevron-up' : 'chevron-down'" :aria-label="planOpen ? 'Hide the plan' : 'Show the plan'"
+              :aria-expanded="planOpen" @click="planOpen = !planOpen" />
+          </template>
+          <div v-show="planOpen" class="card-body">
           <fieldset :disabled="phase !== 'plan'" class="vstack gap-3">
             <TFormField label="Project name">
               <TInput v-model="name" aria-label="Project name" />
@@ -211,16 +231,25 @@ onMounted(async () => {
           <div v-if="phase === 'plan'" class="d-flex justify-content-end mt-3">
             <TButton icon="sparkles" label="Make the project" :disabled="!ready || running" @click="make" />
           </div>
+          </div>
         </TCard>
 
-        <TCard v-if="phase !== 'plan'" title="Making it" class="mt-3">
-          <AiReply :entry="making" saved-note="Saved as the project's first change." />
+        <TCard v-if="phase !== 'plan'" title="Making it" class="mt-3" flush>
+          <template #actions>
+            <TButton size="sm" variant="ghost" color="neutral" square :icon="makingOpen ? 'chevron-up' : 'chevron-down'"
+              :aria-label="makingOpen ? 'Hide what it\'s doing' : 'Show what it\'s doing'" :aria-expanded="makingOpen" @click="makingOpen = !makingOpen" />
+          </template>
+          <div class="card-body">
+          <div v-show="makingOpen" ref="feed" class="ai-feed" data-testid="making-feed" aria-live="polite">
+            <AiReply :entry="making" saved-note="Saved as the project's first change." />
+          </div>
           <div v-if="phase === 'building' || run" class="mt-3 small">
             <TSpinner v-if="phase === 'building'" size="sm" /> {{ phase === 'building' ? 'Building: the tables, and the sample data…' : built ? 'Built.' : 'The build didn\'t finish: open the project to see why.' }}
           </div>
           <TAlert v-if="error" color="error" :title="error" class="mt-3" />
           <div v-if="phase === 'done' && projectId" class="d-flex justify-content-end mt-3">
             <TButton icon="arrow-right" label="Open the project" @click="open" />
+          </div>
           </div>
         </TCard>
       </div>
@@ -230,6 +259,7 @@ onMounted(async () => {
 
 <style scoped>
 .ai-plan-chat { max-height: 60vh; overflow: auto; }
+.ai-feed { max-height: 22rem; overflow: auto; overscroll-behavior: contain; }
 .ai-bubble { max-width: 85%; padding: .5rem .75rem; border-radius: var(--tblr-border-radius-lg); background: var(--tblr-primary-lt); white-space: pre-wrap; width: fit-content; }
 .plan-item { padding: .5rem 0; border-bottom: 1px solid var(--tblr-border-color); }
 .plan-name { width: 12rem; }

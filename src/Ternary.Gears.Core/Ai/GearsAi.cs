@@ -262,9 +262,12 @@ public sealed class GearsAi(IDataSourceProvider<IGearsRecord, Key> db, ISecretPr
         // An SDK wraps a connection's failure (Anthropic's says only "I/O exception"): its cause says more.
         var unreachable = status == 0 && Causes(e).Any(c => c is HttpRequestException or System.Net.Sockets.SocketException or IOException or TimeoutException or TaskCanceledException);
         var shown = unreachable ? Causes(e).Last() : e;
-        var first = (shown.Message ?? shown.GetType().Name).Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? shown.GetType().Name;
-        if (first.Length > 300)
-            first = first[..300] + "…";
+        // A provider's answer can say why on a later line (OpenAI's: "HTTP 400 (type: code)", a blank line,
+        // then the message), so all of it is kept for those; anything else keeps its first line.
+        var lines = (shown.Message ?? shown.GetType().Name).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var first = (status != 0 ? string.Join(" ", lines) : lines.FirstOrDefault()) is { Length: > 0 } text ? text : shown.GetType().Name;
+        if (first.Length > 500)
+            first = first[..500] + "…";
         var hint = status switch
         {
             401 or 403 => "The provider refused the key. ",

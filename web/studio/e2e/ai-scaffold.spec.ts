@@ -78,6 +78,16 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
 
   await expect(page.getByText('Field Desk is ready to try.')).toBeVisible()
   await expect(page.getByText('Save the sample data for Customer')).toBeVisible()
+  // The plan folds away while it's made, and opens again on asking; the feed scrolls within itself, and folds too.
+  await expect(page.getByRole('textbox', { name: 'Project name' })).toBeHidden()
+  await page.getByRole('button', { name: 'Show the plan' }).click()
+  await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('Field Desk Pro')
+  const feed = page.getByTestId('making-feed')
+  expect(await feed.evaluate(el => getComputedStyle(el).overflowY)).toBe('auto')
+  await page.getByRole('button', { name: 'Hide what it\'s doing' }).click()
+  await expect(feed).toBeHidden()
+  await page.getByRole('button', { name: 'Show what it\'s doing' }).click()
+  await expect(feed).toBeVisible()
   expect(made).toMatchObject({ name: 'Field Desk Pro', provider: 'SqlLite', build: true, connectionString: null })
   expect((made!.plan as typeof plan).pages.map(p => p.name)).toEqual(['Jobs'])
   // Built, then opened.
