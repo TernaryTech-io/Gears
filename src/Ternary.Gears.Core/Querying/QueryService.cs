@@ -43,7 +43,9 @@ public sealed class QueryService(ModelService models, ProjectWorkspace workspace
         if (commit is null)
             return null;
         var spec = await workspace.ReadSpecAtAsync(project, commit, token);
-        return (ModelMapper.Read(spec, commit), project.Provider, JoinTables.Parse(await workspace.ReadModelSnapshotAsync(project, commit, token)));
+        // Its datasets apart from its models, as Development's are: a dataset's key filters by its values (AI-Build-Quality-Plan step 1), and joins it as a dataset.
+        var document = Datasets.Split(ModelMapper.Read(spec, commit), await workspace.ReadDatasetsAtAsync(project, commit, token));
+        return (document, project.Provider, JoinTables.Parse(await workspace.ReadModelSnapshotAsync(project, commit, token)));
     }
 
     /// <summary>
