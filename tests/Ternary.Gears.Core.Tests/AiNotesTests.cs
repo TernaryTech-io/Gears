@@ -67,7 +67,7 @@ public class AiNotesTests
             new Text("Noted: jobs are scheduled by the day."));
         var ai = new GearsAi(host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>(), host.Services.GetRequiredService<ISecretProtector>(), provider);
         ai.Save(new AiSettingsInput(true, AiProtocols.Messages, null, "sk-ant-test", "claude-opus-5-5"));
-        var turns = new AiTurns(ai, host.Services.GetRequiredService<AiDrafts>(), host.Services.GetRequiredService<AiToolset>(), notes);
+        var turns = new AiTurns(ai, host.Services.GetRequiredService<AiDrafts>(), host.Services.GetRequiredService<AiToolset>(), notes, host.Services.GetRequiredService<AiTurnLog>());
 
         var outcome = await turns.RunAsync(pat, desk, new AiTurnRequest(AiReference.Places.ModelBuilder, null, "We schedule jobs by the day, always."), _ => Task.CompletedTask,
             TestContext.Current.CancellationToken);

@@ -54,6 +54,15 @@ public class AiChatServerTests
         // What it used is the owner's, in the Model Builder.
         var usage = await Ok<JsonElement>(await owner.GetAsync("/api/ai/usage"));
         Assert.Equal(2, usage.GetProperty("requests").GetInt32());
+        // The turn log (AI-Build-Quality-Plan step 4): the turn, for administrators only.
+        var turns = await Ok<JsonElement>(await owner.GetAsync("/api/ai/turns"));
+        var logged = turns.EnumerateArray().Single();
+        Assert.Equal(("Done", "model-builder", "A customer list, please."), (logged.GetProperty("outcome").GetString(), logged.GetProperty("where").GetString(), logged.GetProperty("prompt").GetString()));
+        var whole = await Ok<JsonElement>(await owner.GetAsync($"/api/ai/turns/{logged.GetProperty("id").GetString()}"));
+        Assert.Equal(["tool", "result", "text"], whole.GetProperty("steps").EnumerateArray().Select(s => s.GetProperty("kind").GetString()));
+        Assert.Equal(saved.GetProperty("commit").GetString(), whole.GetProperty("commit").GetString());
+        await Problem(await viewer.GetAsync("/api/ai/turns"), 403, "forbidden");
+        await Problem(await owner.GetAsync("/api/ai/turns/nothing"), 404, "not_found");
 
         // A place there isn't: said in the stream, which still ends.
         var odd = await (await owner.PostAsJsonAsync($"/api/projects/{id}/ai/chat", new { place = "kitchen", message = "Hi" }, Json)).Content.ReadAsStringAsync();

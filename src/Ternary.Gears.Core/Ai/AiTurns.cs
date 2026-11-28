@@ -31,7 +31,7 @@ public sealed record AiTurnOutcome(string Reply, string? Commit, IReadOnlyList<s
 /// as it comes; then what it changed is committed as one commit marked as AI. A turn that's
 /// stopped, or whose provider fails, saves nothing.
 /// </summary>
-public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset, AiNotes notes)
+public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset, AiNotes notes, AiTurnLog log)
 {
     /// <summary>The most tool calls one turn makes before it must stop and say where it got to.</summary>
     public const int MaxToolRounds = 40;
@@ -74,10 +74,13 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset, AiNo
         messages.Add(new(ChatRole.User, request.Message.Trim()));
 
         var reply = new System.Text.StringBuilder();
+        // The turn log (AI-Build-Quality-Plan step 4): each step, and how it ended.
+        using var recorder = log.Start(user, project, request.Place!, ai.Status(user).Model, request.Message.Trim());
         try
         {
             await foreach (var update in chat.GetStreamingResponseAsync(messages, new ChatOptions { Tools = [.. tools] }, token))
             {
+                recorder.Read(update);
                 foreach (var content in update.Contents)
                 {
                     switch (content)
@@ -103,6 +106,7 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset, AiNo
         }
         catch (Exception e) when (e is not GearsException)
         {
+            recorder.Finish("Failed", e);
             await emit(new AiEvent("error", $"{GearsAi.Describe(e)} Nothing was saved."));
             await emit(new AiEvent("done"));
             return new(reply.ToString(), null, []);
@@ -116,19 +120,25 @@ public sealed class AiTurns(GearsAi ai, AiDrafts drafts, AiToolset toolset, AiNo
             {
                 var committed = await drafts.CommitAsync(draft, user, token);
                 if (committed.Issues.Count > 0)
+                {
+                    recorder.Finish("Unsaved", note: $"Gears found problems with its changes:\n{string.Join("\n", committed.Issues)}");
                     await emit(new AiEvent("unsaved", "These changes weren't saved: Gears found problems with them.", Changes: committed.Changes, Issues: committed.Issues));
+                }
                 else
                 {
                     commit = committed.Commit;
+                    recorder.Finish("Done", commit: commit);
                     changes = committed.Changes;
                     await emit(new AiEvent("saved", committed.Message, Commit: commit, Changes: changes));
                 }
             }
             catch (GearsException e) when (e.Error == GearsError.Conflict)
             {
+                recorder.Finish("Unsaved", note: "The project changed while it worked (someone saved), so nothing was saved.");
                 await emit(new AiEvent("error", "The project changed while I worked (someone saved), so nothing was saved. Ask again and I'll start from what's there now."));
             }
         }
+        recorder.Finish("Done");
         await emit(new AiEvent("done"));
         return new(reply.ToString(), commit, changes);
     }

@@ -54,7 +54,7 @@ public sealed class AiPlan
 /// the AI asks what it needs and proposes a plan (<c>propose_plan</c>), which the Studio shows for
 /// the builder to edit. Building a plan is a scaffold turn (<see cref="AiTurns"/>) on the new project.
 /// </summary>
-public sealed class AiPlans(GearsAi ai, AiNotes notes)
+public sealed class AiPlans(GearsAi ai, AiNotes notes, AiTurnLog log)
 {
     /// <summary>What the AI is told while planning.</summary>
     public const string Instructions = """
@@ -98,9 +98,13 @@ public sealed class AiPlans(GearsAi ai, AiNotes notes)
             messages.Add(new(said.Role == "assistant" ? ChatRole.Assistant : ChatRole.User, said.Text));
         messages.Add(new(ChatRole.User, message.Trim()));
         AiPlan? shown = null;
+        // The turn log (AI-Build-Quality-Plan step 4).
+        using var recorder = log.Start(user, null, "plan", ai.Status(user).Model, message.Trim());
         try
         {
             await foreach (var update in chat.GetStreamingResponseAsync(messages, new ChatOptions { Tools = [propose, describe, .. notes.Tools(user, null)] }, token))
+            {
+                recorder.Read(update);
                 foreach (var content in update.Contents)
                     if (content is TextContent text && !string.IsNullOrEmpty(text.Text))
                         await emit(new AiEvent("text", text.Text));
@@ -110,11 +114,14 @@ public sealed class AiPlans(GearsAi ai, AiNotes notes)
                         shown = proposed;
                         await emit(new AiEvent("plan", JsonSerializer.Serialize(proposed, AiSpecs.Json)));
                     }
+            }
         }
         catch (Exception e) when (e is not GearsException and not OperationCanceledException)
         {
+            recorder.Finish("Failed", e);
             await emit(new AiEvent("error", GearsAi.Describe(e)));
         }
+        recorder.Finish("Done");
         await emit(new AiEvent("done"));
         return proposed;
     }

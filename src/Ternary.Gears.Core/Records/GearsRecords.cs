@@ -1003,6 +1003,38 @@ public class GearsAiNote : RecordBase, IGearsRecord
 }
 
 /// <summary>
+/// An AI turn in the turn log (AI-Build-Quality-Plan step 4, <see cref="Ai.AiTurnLog"/>): who, where,
+/// the model, the prompt, its steps (as JSON), the reply, how it ended and the tokens.
+/// </summary>
+[DbTable("gears_ai_turns")]
+public class GearsAiTurn : RecordBase, IGearsRecord
+{
+    public DateTime At { get; set; }
+    public DateTime? Ended { get; set; }
+    public string UserId { get; set; } = string.Empty;
+    public string UserName { get; set; } = string.Empty;
+    public string? ProjectId { get; set; }
+    public string? ProjectName { get; set; }
+
+    /// <summary>Where: a chat's place (model-builder, app-builder, automations, scaffold), or plan.</summary>
+    public string Where { get; set; } = string.Empty;
+    public string? Model { get; set; }
+    public string Prompt { get; set; } = string.Empty;
+
+    /// <summary>Its steps, as a JSON list of <see cref="Ai.AiTurnStep"/>.</summary>
+    public string Steps { get; set; } = "[]";
+    public string? Reply { get; set; }
+
+    /// <summary>Running, Done, Unsaved, Failed or Stopped.</summary>
+    public string Outcome { get; set; } = "Running";
+    public string? Error { get; set; }
+    public string? Commit { get; set; }
+    public int ToolCalls { get; set; }
+    public long InputTokens { get; set; }
+    public long OutputTokens { get; set; }
+}
+
+/// <summary>
 /// A link to one file of an environment (File-Viewer-Plan step 3): public, or for people signed in.
 /// Only its token's hash is kept (<see cref="Files.FileShareService"/>).
 /// </summary>

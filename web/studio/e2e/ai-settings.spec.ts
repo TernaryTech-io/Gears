@@ -28,6 +28,24 @@ test('The AI provider is tested, saved with a key that never comes back, and its
       tested = request.postDataJSON().settings
       return json(route, { answered: true, calledTool: true, reply: 'The connection works.', model: 'claude-opus-5-5', inputTokens: 100, outputTokens: 18, milliseconds: 1400, problem: null })
     }
+    // The turn log (AI-Build-Quality-Plan step 4): a failed scaffold, and a chat that worked.
+    if (path === '/api/ai/turns') {
+      const failed = { id: 't1', at: '2026-11-28T10:00:00Z', ended: '2026-11-28T10:02:30Z', userName: 'Pat Admin', projectId: 'p1', projectName: 'Expenses', where: 'scaffold',
+        model: 'gemini-3-pro', prompt: 'An expense tracker.', outcome: 'Failed', toolCalls: 41, inputTokens: 250000, outputTokens: 12000,
+        error: 'HTTP 400 (INVALID_ARGUMENT: ) Function call is missing a thought_signature.\n\nSystem.ClientModel.ClientResultException: ...' }
+      const done = { ...failed, id: 't2', where: 'app-builder', model: 'claude-opus-5-5', prompt: 'Add a dashboard.', outcome: 'Done', toolCalls: 6, error: null }
+      const asked = new URL(request.url()).searchParams.get('outcome')
+      return json(route, asked === 'Failed' ? [failed] : [failed, done])
+    }
+    if (path === '/api/ai/turns/t1')
+      return json(route, {
+        turn: { id: 't1', at: '2026-11-28T10:00:00Z', ended: '2026-11-28T10:02:30Z', userName: 'Pat Admin', projectId: 'p1', projectName: 'Expenses', where: 'scaffold', model: 'gemini-3-pro',
+          prompt: 'An expense tracker.', outcome: 'Failed', toolCalls: 41, inputTokens: 250000, outputTokens: 12000, error: 'HTTP 400 (INVALID_ARGUMENT: ) Function call is missing a thought_signature.' },
+        steps: [{ kind: 'tool', name: 'save_model', text: '{"model":{"name":"Expense"}}', at: '2026-11-28T10:00:05Z' },
+          { kind: 'result', name: null, text: '{"saved":true}', at: '2026-11-28T10:00:06Z' },
+          { kind: 'error', name: null, text: 'HTTP 400 (INVALID_ARGUMENT: ) Function call is missing a thought_signature.', at: '2026-11-28T10:02:30Z' }],
+        reply: null, commit: null
+      })
     if (path === '/api/ai/usage')
       return json(route, { from: '2026-11-01T00:00:00Z', requests: 2, inputTokens: 100, outputTokens: 18, limit: 1000000, users: [{ userName: 'Pat Admin', requests: 2, inputTokens: 100, outputTokens: 18 }] })
     return json(route, request.method() === 'GET' ? [] : {}, request.method() === 'GET' ? 200 : 404)
@@ -63,5 +81,17 @@ test('The AI provider is tested, saved with a key that never comes back, and its
 
   // This month's use, against the limit.
   await expect(page.getByTestId('ai-usage')).toContainText('2 requests, 118 tokens of 1,000,000')
-  await expect(page.getByRole('cell', { name: 'Pat Admin' })).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'Pat Admin' }).first()).toBeVisible()
+
+  // The turns: a failed one shows its error, and opens whole.
+  const turns = page.getByTestId('ai-turns')
+  await expect(turns.getByText('missing a thought_signature').first()).toBeVisible()
+  await expect(turns.getByText('Add a dashboard.')).toBeVisible()
+  await turns.getByLabel('Show').selectOption({ label: 'Failed' })
+  await expect(turns.getByText('Add a dashboard.')).toHaveCount(0)
+  await turns.getByRole('button', { name: 'Open the turn: An expense tracker.' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New project: Failed' })
+  await expect(dialog.getByText('Steps (3)')).toBeVisible()
+  await expect(dialog.getByText('save_model')).toBeVisible()
+  await expect(dialog.getByText('{"model":{"name":"Expense"}}')).toBeVisible()
 })

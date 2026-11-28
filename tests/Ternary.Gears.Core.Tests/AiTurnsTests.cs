@@ -28,7 +28,8 @@ public class AiTurnsTests
     {
         var ai = new GearsAi(host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>(), host.Services.GetRequiredService<ISecretProtector>(), provider);
         ai.Save(new AiSettingsInput(true, AiProtocols.Messages, null, "sk-ant-test", "claude-opus-5-5"));
-        return (new AiTurns(ai, host.Services.GetRequiredService<AiDrafts>(), host.Services.GetRequiredService<AiToolset>(), host.Services.GetRequiredService<AiNotes>()), ai);
+        return (new AiTurns(ai, host.Services.GetRequiredService<AiDrafts>(), host.Services.GetRequiredService<AiToolset>(), host.Services.GetRequiredService<AiNotes>(),
+            host.Services.GetRequiredService<AiTurnLog>()), ai);
     }
 
     [Fact]
@@ -76,6 +77,20 @@ public class AiTurnsTests
         Assert.DoesNotContain(first["tools"]!.AsArray(), t => t!["name"]!.GetValue<string>() == "save_page");
         // Each request's tokens are the builder's, in the Model Builder.
         Assert.Equal(4, ai.Usage().Requests);
+
+        // The turn log (AI-Build-Quality-Plan step 4): the turn, whole, for administrators.
+        var log = host.Services.GetRequiredService<AiTurnLog>();
+        var listed = Assert.Single(log.List(project.Id.ToString()));
+        Assert.Equal(("Done", "model-builder", "claude-opus-5-5", "Jobs for customers, please.", 3), (listed.Outcome, listed.Where, listed.Model, listed.Prompt, listed.ToolCalls));
+        Assert.Equal(("Field Desk", admin.Name), (listed.ProjectName, listed.UserName));
+        Assert.True(listed.InputTokens > 0 && listed.Ended is not null);
+        var turn = log.Get(listed.Id);
+        Assert.Equal(["tool", "result", "tool", "result", "tool", "result", "text"], turn.Steps.Select(s => s.Kind));
+        Assert.Equal("save_model", turn.Steps[0].Name);
+        Assert.Contains("\"Job\"", turn.Steps[0].Text);
+        Assert.Contains("There's no model or dataset named Customer", turn.Steps[1].Text);
+        Assert.Equal("I added a Customer and a Job that belongs to one. Build to make the tables.", turn.Steps[^1].Text);
+        Assert.Equal((outcome.Commit, turn.Steps[^1].Text), (turn.Commit, turn.Reply));
     }
 
     [Fact]
@@ -98,6 +113,13 @@ public class AiTurnsTests
         Assert.EndsWith("Nothing was saved.", error.Text);
         Assert.DoesNotContain(events, e => e.Type == "saved");
         Assert.False(host.Services.GetRequiredService<ProjectWorkspace>().Exists(project));
+        // The log keeps why: the provider's answer, in full, after the step that came before.
+        var log = host.Services.GetRequiredService<AiTurnLog>();
+        var failed = Assert.Single(log.List(outcome: "failed"));
+        Assert.StartsWith("The provider had a problem.", failed.Error);
+        Assert.Contains("overloaded", failed.Error);
+        Assert.Equal(["tool", "result", "error"], log.Get(failed.Id).Steps.Select(s => s.Kind));
+        Assert.Empty(log.List(outcome: "Done"));
 
         await Assert.ThrowsAsync<GearsException>(() => turns.RunAsync(admin, project, new AiTurnRequest("kitchen", null, "Hi"), _ => Task.CompletedTask));
     }

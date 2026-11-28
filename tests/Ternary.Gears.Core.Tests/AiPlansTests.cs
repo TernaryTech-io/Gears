@@ -33,7 +33,7 @@ public class AiPlansTests
         ai.Save(new AiSettingsInput(true, AiProtocols.Messages, null, "sk-ant-test", "claude-opus-5-5"));
 
         List<AiEvent> events = [];
-        var plan = await new AiPlans(ai, host.Services.GetRequiredService<AiNotes>()).TurnAsync(admin, null, "A field desk for jobs and customers.", e => { events.Add(e); return Task.CompletedTask; },
+        var plan = await new AiPlans(ai, host.Services.GetRequiredService<AiNotes>(), host.Services.GetRequiredService<AiTurnLog>()).TurnAsync(admin, null, "A field desk for jobs and customers.", e => { events.Add(e); return Task.CompletedTask; },
             TestContext.Current.CancellationToken);
 
         Assert.Equal("Field Desk", plan!.Name);
@@ -42,6 +42,16 @@ public class AiPlansTests
         Assert.Equal(["open", "done"], shown.PickLists.Single().Details);
         Assert.Equal("Here's a first version: change it here, or tell me.", string.Concat(events.Where(e => e.Type == "text").Select(e => e.Text)));
         Assert.Equal("done", events[^1].Type);
+        // The turn log has it, as planning, with its tool call (AI-Build-Quality-Plan step 4); and a turn older than 30 days goes at the next.
+        var log = host.Services.GetRequiredService<AiTurnLog>();
+        var logged = Assert.Single(log.List());
+        Assert.Equal(("plan", "Done", null), (logged.Where, logged.Outcome, logged.ProjectId));
+        Assert.Contains(log.Get(logged.Id).Steps, s => s.Kind == "tool" && s.Name == "propose_plan");
+        var db = host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>();
+        db.Insert(new GearsAiTurn { At = DateTime.UtcNow.AddDays(-31), UserId = admin.Id.ToString(), UserName = admin.Name, Where = "plan", Prompt = "Old", Outcome = "Done" });
+        Assert.Equal(2, log.List().Count);
+        log.Start(admin, null, "plan", null, "New").Finish("Done");
+        Assert.DoesNotContain(log.List(), t => t.Prompt == "Old");
         // It plans, with no project: nothing made; its tokens are the builder's, as a scaffold's.
         Assert.Empty(host.Projects.List(admin));
         Assert.Contains("propose_plan", provider.Requests[0].Body["tools"]!.ToJsonString());

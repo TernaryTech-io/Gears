@@ -52,6 +52,17 @@ internal static class AiEndpoints
             context.RequireAdmin();
             return Results.Ok(service.Usage());
         });
+        // The turn log (AI-Build-Quality-Plan step 4), for administrators: the turns (a project's, or an outcome's), and one whole.
+        ai.MapGet("/turns", (string? project, string? outcome, int? take, AiTurnLog log, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            return Results.Ok(log.List(project, outcome, take ?? 100));
+        });
+        ai.MapGet("/turns/{turn}", (string turn, AiTurnLog log, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            return Results.Ok(log.Get(turn));
+        });
 
         // "What do you want to build?" (step 6): planning by chat, with no project yet; then the project, made and built from the plan.
         ai.MapPost("/plan", async (AiPlanRequest request, GearsAi service, AiPlans plans, HttpContext context, CancellationToken token) =>

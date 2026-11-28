@@ -81,6 +81,14 @@ export interface AiStatus { available: boolean; reason: string | null; model: st
 /** A connection test's outcome. */
 export interface AiTestResult { answered: boolean; calledTool: boolean; reply: string | null; model: string | null; inputTokens: number; outputTokens: number; milliseconds: number; problem: string | null }
 /** This month's AI use, against the limit, by person. */
+/** A turn in the AI turn log (administrators): how it ended, and what it used. */
+export interface AiTurnSummary {
+  id: string; at: string; ended: string | null; userName: string; projectId: string | null; projectName: string | null; where: string; model: string | null
+  prompt: string; outcome: 'Running' | 'Done' | 'Unsaved' | 'Failed' | 'Stopped'; toolCalls: number; inputTokens: number; outputTokens: number; error: string | null
+}
+/** A turn's step: the reply's text, a tool called (its input), what it gave back, an error, or a note. */
+export interface AiTurnStep { kind: 'text' | 'tool' | 'result' | 'error' | 'note'; name: string | null; text: string | null; at: string }
+export interface AiTurnView { turn: AiTurnSummary; steps: AiTurnStep[]; reply: string | null; commit: string | null }
 export interface AiUsage { from: string; requests: number; inputTokens: number; outputTokens: number; limit: number | null; users: { userName: string; requests: number; inputTokens: number; outputTokens: number }[] }
 /** Where a chat is: which builder, and so which tools it has. */
 export type AiPlace = 'model-builder' | 'app-builder' | 'automations' | 'scaffold'
@@ -1533,6 +1541,8 @@ export const api = {
   testAi: (settings: AiSettingsInput | null) => request<AiTestResult>('POST', '/ai/test', { settings }),
   /** This month's AI use (Administrators). */
   aiUsage: () => request<AiUsage>('GET', '/ai/usage'),
+  aiTurns: (outcome?: string | null) => request<AiTurnSummary[]>('GET', `/ai/turns${outcome ? `?outcome=${encodeURIComponent(outcome)}` : ''}`),
+  aiTurn: (id: string) => request<AiTurnView>('GET', `/ai/turns/${encodeURIComponent(id)}`),
   /** The install's NuGet feeds, in the order they're tried. */
   packageFeeds: () => request<PackageFeed[]>('GET', '/package-feeds'),
   /** Keeps the feeds, in order, in place of those there were (Administrators). */
