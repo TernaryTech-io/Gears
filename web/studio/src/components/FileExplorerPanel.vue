@@ -9,6 +9,7 @@ import { useToast, type ContextMenuItem, type ExplorerItem, type ExplorerLocatio
 import { api, type ExplorerActionView, type RecordModel } from '../api'
 import { gearsExplorerProvider } from '../explorerProvider'
 import { actionMenu, runAction } from '../explorerActions'
+import { viewExplorerFile } from '../fileViewer'
 import { environmentName, session } from '../session'
 import ExplorerInfo from './ExplorerInfo.vue'
 import FilesPanel from './FilesPanel.vue'
@@ -59,9 +60,8 @@ const menu = (items: ExplorerItem[]): ContextMenuItem[][] => [
     : []),
   ...actionMenu(actions.value, items, run)
 ]
-function open(item: ExplorerItem) {
-  window.open(api.fileContentUrl(props.projectId, session.environment, item.id), '_blank', 'noopener')
-}
+// A file opens in the viewer, beside the others in its folder.
+const open = (item: ExplorerItem, at: ExplorerLocation) => viewExplorerFile(provider, item, at)
 const title = computed(() => `${environmentName(session.environment)}'s files`)
 </script>
 

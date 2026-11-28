@@ -10,6 +10,7 @@
 import { computed, ref } from 'vue'
 import type { AddableFileType, FileAnswer, FileValue } from '../../api'
 import { errorText } from '../../api'
+import { viewLinks } from '../../fileViewer'
 import { acceptAttribute, answerFor, fileProblem, fileSize, fileType, fileValueOf, fileValuesOf, type ClassifySetting } from '../../files'
 import FileClassifyDialog from './FileClassifyDialog.vue'
 
@@ -126,6 +127,10 @@ function dropped(event: DragEvent) {
 function picked(event: Event) {
   void take(Array.from((event.target as HTMLInputElement).files ?? []))
 }
+// A file opens in the viewer, beside the field's others.
+function view(file: FileValue) {
+  viewLinks(shown.value.map(f => ({ id: f.id, name: f.name, href: props.href!(f), size: f.size, type: f.type })), file.id)
+}
 function remove(file: FileValue) {
   problem.value = ''
   keep(shown.value.filter(f => f.id !== file.id))
@@ -139,7 +144,7 @@ function remove(file: FileValue) {
     <div v-for="file in shown" :key="file.id" class="file-input-file">
       <TIcon name="file" class="file-input-icon" />
       <div class="file-input-text">
-        <a v-if="href && !preview" :href="href(file)" class="file-input-name text-truncate" :download="file.name">{{ file.name }}</a>
+        <a v-if="href && !preview" :href="href(file)" class="file-input-name text-truncate" @click.prevent="view(file)">{{ file.name }}</a>
         <span v-else class="file-input-name text-truncate">{{ file.name }}</span>
         <span class="small text-secondary text-truncate">{{ fileSize(file.size) }} · {{ fileType(file.type) }}</span>
       </div>

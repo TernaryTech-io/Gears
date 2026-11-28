@@ -9,6 +9,7 @@
 import { computed, ref, watch } from 'vue'
 import { api, errorText, type AddableFileType, type EnvironmentSlug, type FileAnswer, type JsonValue, type LinkedFile } from '../../api'
 import { answerFor, classifyOf, fileSize, fileType } from '../../files'
+import { viewLinks } from '../../fileViewer'
 import FileClassifyDialog from './FileClassifyDialog.vue'
 
 const props = defineProps<{ preview: boolean; prop: (key: string) => JsonValue | undefined; projectId: string; environment: EnvironmentSlug }>()
@@ -22,6 +23,12 @@ const canAdd = computed(() => props.prop('canAdd') !== false && !props.preview)
 const canUnlink = computed(() => props.prop('canUnlink') !== false && !props.preview)
 
 const files = ref<LinkedFile[]>([])
+// A file opens in the viewer, beside the record's others.
+function view(id: string) {
+  const seen = new Set<string>()
+  const each = files.value.filter(f => !seen.has(f.file.id) && seen.add(f.file.id))
+  viewLinks(each.map(f => ({ id: f.file.id, name: f.file.fileName, href: api.fileContentUrl(props.projectId, props.environment, f.file.id), size: f.file.size, type: f.file.mimeType })), id)
+}
 const loading = ref(false)
 const busy = ref<string | null>(null)
 const error = ref('')
@@ -139,7 +146,7 @@ defineExpose({ refresh })
       <li v-for="f in files" :key="`${f.file.id}-${f.property ?? ''}`" class="d-flex align-items-center gap-2 py-1 border-bottom">
         <TIcon name="file" class="text-secondary" />
         <div class="flex-grow-1 text-break">
-          <a v-if="!preview" :href="api.fileContentUrl(projectId, environment, f.file.id)" target="_blank" rel="noopener">{{ f.file.fileName }}</a>
+          <a v-if="!preview" :href="api.fileContentUrl(projectId, environment, f.file.id)" @click.prevent="view(f.file.id)">{{ f.file.fileName }}</a>
           <span v-else>{{ f.file.fileName }}</span>
           <div class="small text-secondary">{{ fileType(f.file.mimeType) }} · {{ fileSize(f.file.size) }}<template v-if="f.property"> · {{ f.property }}</template></div>
         </div>

@@ -9,6 +9,7 @@ import { useToast, type TabItem, type TableColumn } from '@ternarytech-io/gears-
 import { api, errorText, formatDate, hasFileStatus, type RecordModel, type StoredFile } from '../api'
 import FileTypeModal from './FileTypeModal.vue'
 import { fileSize, fileType, fileTypeLabel } from '../files'
+import { viewLinks } from '../fileViewer'
 import { environmentName, session } from '../session'
 
 const props = defineProps<{ projectId: string; canEdit: boolean; canPurge: boolean }>()
@@ -169,6 +170,10 @@ function purge(file: StoredFile) {
   act(file, () => api.purgeFile(props.projectId, session.environment, file.id), `${file.fileName} couldn't be purged.`)
 }
 const download = (file: StoredFile) => api.fileContentUrl(props.projectId, session.environment, file.id)
+// A file opens in the viewer, beside the others on the page.
+function view(file: StoredFile) {
+  viewLinks(pageRows.value.map(f => ({ id: f.id, name: f.fileName, href: download(f), size: f.size, type: f.mimeType })), file.id)
+}
 </script>
 
 <template>
@@ -220,7 +225,8 @@ const download = (file: StoredFile) => api.fileContentUrl(props.projectId, sessi
           <TTable :rows="pageRows" :columns="columns" row-key="id" :loading="loading" class="mb-0"
             :empty="search || tagFilter ? 'No files match.' : tab === 'deleted' ? 'Nothing is deleted.' : 'No files here yet.'">
             <template #fileName-cell="{ row }">
-              <div class="fw-medium text-break">{{ row.fileName }}</div>
+              <a v-if="tab !== 'deleted'" :href="download(row)" class="fw-medium text-break d-block" @click.prevent="view(row)">{{ row.fileName }}</a>
+              <div v-else class="fw-medium text-break">{{ row.fileName }}</div>
               <div class="small text-secondary">
                 {{ fileType(row.mimeType) }}
                 <template v-if="row.storage"> · <TIcon name="server-2" /> in {{ row.storage }}</template>

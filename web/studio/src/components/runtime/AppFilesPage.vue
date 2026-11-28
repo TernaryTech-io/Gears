@@ -8,6 +8,7 @@ import { useToast, type ContextMenuItem, type ExplorerItem, type ExplorerLocatio
 import { api, appAddress, type EnvironmentSlug, type ExplorerActionView } from '../../api'
 import { appExplorerProvider } from '../../explorerProvider'
 import { actionMenu, runAction } from '../../explorerActions'
+import { viewExplorerFile } from '../../fileViewer'
 
 const props = defineProps<{ projectId: string; environment: EnvironmentSlug; api: string; title: string; running: boolean; environmentName: string }>()
 
@@ -34,8 +35,9 @@ const menu = (items: ExplorerItem[]): ContextMenuItem[][] => actionMenu(actions.
   reload.value++
 })
 
-function open(item: ExplorerItem) {
-  if (address.value) window.open(`${address.value}${props.api}/files/${encodeURIComponent(item.id)}`, '_blank', 'noopener')
+// A file opens in the viewer, beside the others in its folder.
+function open(item: ExplorerItem, at: ExplorerLocation) {
+  if (provider.value) void viewExplorerFile(provider.value, item, at)
 }
 </script>
 

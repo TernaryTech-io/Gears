@@ -204,6 +204,15 @@ async function serve(page: Page, items: Item[], options: { files?: boolean; runn
       return json(route, { fileId: it.id, model, record, property })
     }
 
+    // A file's content (File-Viewer-Plan step 2), from the Studio's route or the app's: a CSV's
+    // rows, or a line of text naming the file.
+    const content = new RegExp(`^(?:${studio}files/([^/]+)/content|${ofApp}files/([^/]+))$`).exec(path)
+    if (method === 'GET' && content) {
+      const it = find(content[1] ?? content[2]!)
+      if (!it) return route.fulfill({ status: 404 })
+      return route.fulfill({ status: 200, contentType: it.mimeType ?? 'application/octet-stream', body: it.name.endsWith('.csv') ? 'Item,Amount\nTaxi,12.50\n' : `The text of ${it.name}.` })
+    }
+
     // Anything else the pages read in passing: nothing there.
     unknown.push(`${method} ${path}`)
     return json(route, method === 'GET' ? [] : {}, method === 'GET' ? 200 : 404)
@@ -386,6 +395,41 @@ test('the app\'s Files page is the explorer over the app\'s own routes', async (
 
   expect(errors).toEqual([])
   expect(unknown.filter(u => u.includes('/storage/') || u.includes('/files'))).toEqual([])
+})
+
+test('opening a file shows it in the viewer, beside its folder\'s others, in the Studio and the app', async ({ page }) => {
+  const items = world()
+  items.push(item('expenses.csv', '', null, false, { mimeType: 'text/csv' }))
+  const unknown = await serve(page, items, { files: true })
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  await signedIn(page, '/projects/p1/files')
+  const notesId = items.find(i => i.name === 'notes.txt')!.id
+
+  // Opened, it's shown rather than downloaded, with the folder's other file beside it.
+  await row(page, 'notes.txt').dblclick()
+  const notes = page.getByRole('dialog', { name: 'notes.txt' })
+  await expect(notes.getByText('The text of notes.txt.')).toBeVisible()
+  await expect(notes.getByText('2 of 2')).toBeVisible()
+  // Download is still a download, of the same content.
+  const download = notes.getByRole('link', { name: 'Download' })
+  await expect(download).toHaveAttribute('download', 'notes.txt')
+  await expect(download).toHaveAttribute('href', `/api/projects/p1/environments/development/files/${notesId}/content`)
+  // The arrow keys step through; a CSV is a table; Escape closes.
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.getByRole('dialog', { name: 'expenses.csv' }).getByRole('cell', { name: 'Taxi' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  // The app's Files page opens it the same way, through the app's own route.
+  await page.goto('/projects/p1/app/development/$files')
+  await row(page, 'notes.txt').dblclick()
+  const inApp = page.getByRole('dialog', { name: 'notes.txt' })
+  await expect(inApp.getByText('The text of notes.txt.')).toBeVisible()
+  await expect(inApp.getByRole('link', { name: 'Download' })).toHaveAttribute('href', `/apps/development/shop/api/shop/files/${notesId}`)
+
+  expect(errors).toEqual([])
+  expect(unknown.filter(u => u.includes('/content') || u.includes(`/files/${notesId}`))).toEqual([])
 })
 
 test('the app\'s Files page waits for the app to run', async ({ page }) => {
