@@ -1,4 +1,4 @@
-# AI in the Studio: a plan (2026-11-27, being decided)
+# AI in the Studio: a plan (2026-11-27, decided; all 8 steps built)
 
 The goal: say what you want ("a field service desk: customers, jobs, technicians, a schedule, an
 invoice email when a job closes") and get a project that is close to finished: its model, pages,
@@ -116,7 +116,8 @@ What limits it:
 7. Memory: notes in the Gears database, found by scope and keyword. **Built:** remember, recall and forget; each turn starts with its notes in view.
    Your notes are on your Account page (Administration is admin-only), and a project's are in its Settings.
 8. Exit test: a scripted fake provider (no real key, no cost) scaffolds a small app end to end, and the
-   result builds and runs.
+   result builds and runs. **Built:** AiStudioExitTests, which covers settings and the test, the plan, the scaffold with a refusal and its fix,
+   the build and samples, both pages read, a follow-up chat starting from its note, the rebuild, two AI commits, usage, and the limit.
 
 Tests use a fake provider that plays back scripted responses, so they're repeatable and free. A manual
 check against a real provider happens before release.
