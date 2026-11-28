@@ -37,7 +37,8 @@ const menu = (items: ExplorerItem[]): ContextMenuItem[][] => actionMenu(actions.
 
 // A file opens in the viewer, beside the others in its folder.
 function open(item: ExplorerItem, at: ExplorerLocation) {
-  if (provider.value) void viewExplorerFile(provider.value, item, at)
+  // The app reads its own File Storage: the same files, shared from the environment.
+  if (provider.value) void viewExplorerFile(provider.value, item, at, i => ({ projectId: props.projectId, environment: props.environment, fileId: i.id }))
 }
 </script>
 

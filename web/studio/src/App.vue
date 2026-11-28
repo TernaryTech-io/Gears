@@ -7,7 +7,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { useCommandPalette, type CommandGroup, type NavItem } from '@ternarytech-io/gears-ui'
 import TFileViewer from '@ternarytech-io/gears-ui/components/TFileViewer.vue'
 import { api, type Project } from './api'
-import { fileViewer } from './fileViewer'
+import { fileViewer, type StudioFile } from './fileViewer'
+import SharePanel from './components/SharePanel.vue'
 import { initials } from './format'
 import { sectionGroups } from './projectSections'
 import { session, signOut } from './session'
@@ -109,5 +110,9 @@ async function logout() {
     </TShell>
     <TCommandPalette :groups="searchGroups" placeholder="Search pages and projects…" />
     <TToaster />
-    <TFileViewer v-model="fileViewer.index" :files="fileViewer.files" />
+    <TFileViewer v-model="fileViewer.index" v-model:panel="fileViewer.panel" :files="fileViewer.files" :share="f => !!(f as StudioFile).share">
+      <template #panel="{ file, close }">
+        <SharePanel :target="(file as StudioFile).share!" :file-name="file.name" @close="close" />
+      </template>
+    </TFileViewer>
 </template>

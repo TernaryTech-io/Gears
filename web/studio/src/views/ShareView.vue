@@ -6,7 +6,7 @@
 import { computed, onMounted, ref } from 'vue'
 import TFileViewer from '@ternarytech-io/gears-ui/components/TFileViewer.vue'
 import { api, ApiError, type SharedFile } from '../api'
-import type { ViewerFile } from '../fileViewer'
+import type { ViewerFile } from '@ternarytech-io/gears-ui'
 
 const props = defineProps<{ token: string }>()
 

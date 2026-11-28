@@ -56,8 +56,11 @@ const json = (route: Route, body: unknown, status = 200) =>
  * `items`: the Studio's routes under /api/projects/p1/environments/development/, and the app's
  * under /apps/development/shop/api/shop/. Requests nothing here answers are kept in `unknown`.
  */
-async function serve(page: Page, items: Item[], options: { files?: boolean; running?: boolean } = {}) {
+async function serve(page: Page, items: Item[], options: { files?: boolean; running?: boolean; publicLinks?: boolean; sent?: string[] } = {}) {
   const unknown: string[] = []
+  // The share links made here, and what was sent about them (into options.sent).
+  const shares: Record<string, unknown>[] = []
+  const sent = options.sent ?? []
   const readOnlyDrive = (drive: string) => drive === 'Share'
   const find = (id: string) => items.find(i => i.id === decodeURIComponent(id))
   const app = { kind: 'development', status: options.running === false ? 'Stopped' : 'Running', commit: 'abc', started: at, message: null, wanted: true, address: '/apps/development/shop/', stub: 'shop' }
@@ -211,6 +214,31 @@ async function serve(page: Page, items: Item[], options: { files?: boolean; runn
       const it = find(content[1] ?? content[2]!)
       if (!it) return route.fulfill({ status: 404 })
       return route.fulfill({ status: 200, contentType: it.mimeType ?? 'application/octet-stream', body: it.name.endsWith('.csv') ? 'Item,Amount\nTaxi,12.50\n' : `The text of ${it.name}.` })
+    }
+
+    // Share links (File-Viewer-Plan step 6): the switch, a file's links, a new one, revoking.
+    if (path === '/api/projects/p1/sharing') return json(route, { publicLinks: options.publicLinks ?? true })
+    const shared = new RegExp(`^${studio}files/([^/]+)/shares$`).exec(path)
+    if (shared) {
+      const fileId = decodeURIComponent(shared[1]!)
+      if (method === 'POST') {
+        const { public: isPublic, expiresInDays } = request.postDataJSON() as { public: boolean; expiresInDays: number | null }
+        const made = {
+          id: `s${shares.length + 1}`, environment: 'development', fileId, fileName: find(fileId)!.name, public: isPublic, created: at, createdBy: 'Ada Admin',
+          expires: expiresInDays ? `2026-12-0${expiresInDays === 1 ? 1 : 7}T10:00:00Z` : null, opens: 0, lastOpened: null, revoked: null, revokedBy: null, state: 'Active', mine: true
+        }
+        shares.unshift(made)
+        sent.push(`POST ${fileId} ${isPublic} ${expiresInDays}`)
+        return json(route, { share: made, token: `tok-${made.id}` })
+      }
+      return json(route, shares.filter(s => s.fileId === fileId))
+    }
+    const revoking = /^\/api\/projects\/p1\/shares\/(\w+)$/.exec(path)
+    if (revoking && method === 'DELETE') {
+      const share = shares.find(s => s.id === revoking[1])!
+      Object.assign(share, { state: 'Revoked', revoked: at, revokedBy: 'Ada Admin' })
+      sent.push(`DELETE ${share.id}`)
+      return json(route, share)
     }
 
     // Anything else the pages read in passing: nothing there.
@@ -430,6 +458,56 @@ test('opening a file shows it in the viewer, beside its folder\'s others, in the
 
   expect(errors).toEqual([])
   expect(unknown.filter(u => u.includes('/content') || u.includes(`/files/${notesId}`))).toEqual([])
+})
+
+test('a file is shared from the viewer: a link to copy, and its links with Revoke', async ({ page }) => {
+  const items = world()
+  const sent: string[] = []
+  const unknown = await serve(page, items, { files: true, sent })
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  await signedIn(page, '/projects/p1/files')
+  const notesId = items.find(i => i.name === 'notes.txt')!.id
+
+  await row(page, 'notes.txt').dblclick()
+  const viewer = page.getByRole('dialog', { name: 'notes.txt' })
+  await viewer.getByRole('button', { name: 'Share' }).click()
+  const panel = viewer.getByTestId('share-panel')
+  await expect(panel.getByText('None yet.')).toBeVisible()
+
+  // Anyone with the link: a week unless chosen; the link is shown once, to copy.
+  await panel.getByText('Anyone with the link').click()
+  await expect(panel.getByLabel('Expires').locator('option:checked')).toHaveText('In a week')
+  await panel.getByRole('button', { name: 'Make a link' }).click()
+  await expect(panel.getByRole('textbox', { name: 'The link' })).toHaveValue(/\/share\/tok-s1$/)
+  await expect(panel.getByText('Anyone with the link').first()).toBeVisible()
+  // Another, signed in, never expiring.
+  await panel.getByRole('button', { name: 'Make another link' }).click()
+  await panel.getByText('People signed in').first().click()
+  await expect(panel.getByLabel('Expires').locator('option:checked')).toHaveText('Never')
+  await panel.getByRole('button', { name: 'Make a link' }).click()
+  await expect(panel.getByRole('textbox', { name: 'The link' })).toHaveValue(/\/share\/tok-s2$/)
+  await expect(panel.locator('.share-link')).toHaveCount(2)
+
+  // Revoking one.
+  await panel.locator('.share-link').filter({ hasText: 'Anyone with the link' }).getByRole('button', { name: /Revoke/ }).click()
+  await expect(panel.locator('.share-link').filter({ hasText: 'Anyone with the link' }).getByText('Revoked')).toBeVisible()
+  expect(sent).toEqual([`POST ${notesId} true 7`, `POST ${notesId} false null`, 'DELETE s1'])
+
+  // Escape closes the panel, then the viewer.
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+  await expect(viewer).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  // The app's Files page shares the same file: its links are there too.
+  await page.goto('/projects/p1/app/development/$files')
+  await row(page, 'notes.txt').dblclick()
+  await page.getByRole('dialog', { name: 'notes.txt' }).getByRole('button', { name: 'Share' }).click()
+  await expect(page.getByTestId('share-panel').locator('.share-link')).toHaveCount(2)
+  expect(errors).toEqual([])
+  expect(unknown.filter(u => u.includes('share'))).toEqual([])
 })
 
 test('the app\'s Files page waits for the app to run', async ({ page }) => {
