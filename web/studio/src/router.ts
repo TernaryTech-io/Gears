@@ -31,6 +31,8 @@ const router = createRouter({
     // An environment's API documentation: open to anyone (it shows only what's published, or a
     // member's view when signed in), so it neither asks for a sign-in nor sends anyone elsewhere.
     { path: '/docs/:environment/:stub', name: 'docs', component: () => import('./views/DocsView.vue'), props: true, meta: { open: true, bare: true } },
+    // A share link's page (File-Viewer-Plan step 5): open to anyone; the link itself decides who sees the file.
+    { path: '/share/:token', name: 'share', component: () => import('./views/ShareView.vue'), props: true, meta: { open: true, bare: true } },
     // Only in `npm run dev`: every component on one page, with fixed data (the density tests' page).
     ...(import.meta.env.DEV
       ? [{ path: '/kitchen-sink', name: 'kitchen-sink', component: () => import('./kitchen-sink/KitchenSinkView.vue'), meta: { bare: true, harness: true } }]
