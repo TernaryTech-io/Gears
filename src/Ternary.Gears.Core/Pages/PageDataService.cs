@@ -122,7 +122,8 @@ public sealed record PageDataField(string Name, QueryFieldType Type, bool Nullab
     bool File = false, PropertyForm? Form = null, bool Multiple = false, bool Generated = false);
 
 /// <summary>What a relation's key points to: a model or a dataset, and the property that names its records.</summary>
-public sealed record PageDataRelation(string Target, string Display, bool Dataset);
+/// <param name="Values">A dataset's values (data value and display value), which its key's filters name (AI-Build-Quality-Plan step 1).</param>
+public sealed record PageDataRelation(string Target, string Display, bool Dataset, IReadOnlyList<PageDataChoice>? Values = null);
 
 /// <summary>A model a data component can be bound to, with its fields.</summary>
 public sealed record PageDataModel(string Name, IReadOnlyList<PageDataField> Fields);
@@ -944,8 +945,9 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     private static PageDataRelation? RelationOf(string name, ModelDocument document)
         => document.Models.FirstOrDefault(m => m.Name == name && m.Source is null) is { } target
             ? new PageDataRelation(target.Name, DisplayOf(target), false)
-            : document.Datasets.Any(d => d.Name == name)
-                ? new PageDataRelation(name, Datasets.DisplayProperty, true)
+            : document.Datasets.FirstOrDefault(d => d.Name == name) is { } dataset
+                ? new PageDataRelation(name, Datasets.DisplayProperty, true,
+                    [.. dataset.Values.Select(v => new PageDataChoice(v.Value, string.IsNullOrEmpty(v.Display) ? v.Value : v.Display))])
                 : null;
 
     private static PageDataQuery? Describe(SavedQuery query)

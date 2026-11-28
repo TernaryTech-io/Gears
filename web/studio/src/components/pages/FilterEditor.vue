@@ -3,6 +3,8 @@
 // (one, two for Between, or a list), another component's, or (a data item's) an expression's, such
 // as {{ page.record.Id }} (Page-Records-Plan step 3). While a component's or an expression's value
 // is empty, the filter is skipped, matches nothing, or matches an empty field, as When empty says.
+// A dataset's field (StatusId) takes the dataset's values, chosen from its list: Gears turns them
+// into each environment's record ids when the rows are read (AI-Build-Quality-Plan step 1).
 import { computed } from 'vue'
 import type { DataFilter, FilterOperator, PageComponent, PageDataField } from '../../api'
 import { useBuilder } from './builder'
@@ -49,6 +51,17 @@ const componentItems = computed(() => [...builder.all()]
   .map(l => l.component)
   .filter(c => c.id !== props.self && builder.types.get(c.type)?.events.some(e => e.name === 'change'))
   .map(c => ({ label: c.name, value: c.name, description: builder.types.get(c.type)?.label })))
+// A dataset's values to choose from; one saved before (a record id, or a value since removed) stays listed.
+const datasetValues = computed(() => (field.value?.relation?.dataset ? field.value.relation.values ?? null : null))
+const datasetItems = computed(() => {
+  const items = (datasetValues.value ?? []).map(v => ({ label: v.name && v.name !== v.key ? `${v.name} (${v.key})` : v.key, value: v.key }))
+  const given = [props.filter.value, ...(props.filter.values ?? [])].filter((v): v is string => !!v && !items.some(i => i.value === v))
+  return [...items, ...given.map(v => ({ label: `${v} (not one of its values)`, value: v }))]
+})
+function toggleValue(value: string, on: boolean) {
+  const now = props.filter.values ?? []
+  set({ values: on ? [...now.filter(v => v !== value), value] : now.filter(v => v !== value) })
+}
 const placeholder = computed(() => {
   switch (field.value?.type) {
     case 'Date': return 'YYYY-MM-DD'
@@ -85,6 +98,12 @@ const placeholder = computed(() => {
         </div>
         <div class="small text-secondary">Its value filters the rows as it changes.</div>
       </template>
+      <div v-else-if="datasetValues && listValues(filter.operator)" class="vstack gap-1" role="group" aria-label="Values">
+        <TCheckbox v-for="item in datasetItems" :key="item.value" :model-value="(filter.values ?? []).includes(item.value)" :label="item.label"
+          :disabled="disabled" @update:model-value="(on: boolean) => toggleValue(item.value, on)" />
+      </div>
+      <TSelect v-else-if="datasetValues" :model-value="filter.value || null" :items="datasetItems" size="sm" placeholder="Choose a value" :disabled="disabled"
+        aria-label="Value" @update:model-value="v => set({ value: v ?? null })" />
       <TInputTags v-else-if="listValues(filter.operator)" :model-value="filter.values ?? []" size="sm" placeholder="Add a value…" :disabled="disabled"
         aria-label="Values" @update:model-value="(v: string[]) => set({ values: v })" />
       <div v-else-if="twoValues(filter.operator)" class="d-flex align-items-center gap-1">

@@ -84,6 +84,33 @@ public class AiSamplesServerTests
         Assert.All(Column(jobs, "StatusId"), key => Assert.False(string.IsNullOrEmpty(key)));
         Assert.Equal(2, Column(jobs, "CustomerId").Distinct().Count());
 
+        // Dataset filters by value (AI-Build-Quality-Plan step 1): StatusId takes the dataset's values (or display
+        // values, in any case), which Gears turns into this database's records; a record's id still works.
+        async Task<List<string?>> TitlesWhereAsync(object filter)
+            => [.. Column(await Ok<JsonElement>(await owner.PostAsJsonAsync(data, new
+            {
+                definition = new { id = "d-where", name = "where", model = "Job", filters = new[] { filter } }, skip = 0, take = 25
+            }, Json)), "Title").Order()];
+        Assert.Equal(["Bleed the radiators", "Fix the boiler"], await TitlesWhereAsync(new { field = "StatusId", @operator = "Equals", value = "open" }));
+        Assert.Equal(["Fit a sink"], await TitlesWhereAsync(new { field = "StatusId", @operator = "Equals", value = "DONE" }));
+        Assert.Equal(["Fit a sink"], await TitlesWhereAsync(new { field = "StatusId", @operator = "NotEquals", value = "open" }));
+        Assert.Equal(3, (await TitlesWhereAsync(new { field = "StatusId", @operator = "In", values = new[] { "open", "Done" } })).Count);
+        Assert.Empty(await TitlesWhereAsync(new { field = "StatusId", @operator = "Equals", value = "closed" }));
+        var doneId = Column(jobs, "StatusId")[Column(jobs, "Title").IndexOf("Fit a sink")];
+        Assert.Equal(["Fit a sink"], await TitlesWhereAsync(new { field = "StatusId", @operator = "Equals", value = doneId }));
+        // The Query Builder's (and a saved query's) filters too.
+        var run = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/query/run", new
+        {
+            source = "Job", filter = new { kind = "group", logic = "And", children = new object[] { new { kind = "condition", field = "StatusId", @operator = "Equals", value = "done" } } }
+        }, Json));
+        Assert.Equal(1, run.GetProperty("result").GetProperty("rows").GetArrayLength());
+        // The Page Builder lists the dataset's values for the field.
+        var schema = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/page-builder/data"));
+        var status = schema.GetProperty("sources")[0].GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "Job")
+            .GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "StatusId").GetProperty("relation");
+        Assert.Equal([("open", "Open"), ("done", "Done")],
+            status.GetProperty("values").EnumerateArray().Select(v => (v.GetProperty("key").GetString(), v.GetProperty("name").GetString())));
+
         // The next turn changes the jobs' samples: a build with no model changes loads them in place of the three.
         provider.Then(new Tool("save_samples", """{ "model": "Job", "records": [ { "Title": "Service the van", "Customer": "birch", "Status": "open" } ] }"""),
             new Text("One job now."));

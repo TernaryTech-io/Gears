@@ -1168,7 +1168,8 @@ export interface ChartMapping {
   limit: number; order: 'x' | 'value'; descending: boolean
 }
 /** What a relation's key points to: a model or a dataset, and the property that names its records. */
-export interface PageDataRelation { target: string; display: string; dataset: boolean }
+/** What a relation's key points to; a dataset's values (key: its data value, name: its display), which its filters name. */
+export interface PageDataRelation { target: string; display: string; dataset: boolean; values?: { key: string; name: string | null }[] | null }
 export interface PageDataField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[]; relation?: PageDataRelation | null
   /** A database's key that the database makes, which forms and tables don't edit. */
   generated?: boolean

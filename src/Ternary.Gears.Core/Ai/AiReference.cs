@@ -198,7 +198,9 @@ public static class AiReference
         - props: { "title": "..." } (the title can hold {{ }} expressions).
         - params: values its address gives it ([{ "name": "id", "type": "text" }]), read as {{ page.params.id }}.
         - data: data items, the rows its components read. Each: a name, and a model (of the Project Database) or a shared saved query ("query": its id).
-          filters: [{ "field": "Status", "operator": "Equals", "value": "open" }], or with "expression": "{{ page.params.status }}" (and "whenEmpty": Skip, None or Empty).
+          filters: [{ "field": "Due", "operator": "LessThan", "expression": "{{ today }}" }] (and "whenEmpty": Skip, None or Empty), or a fixed "value" ("values" for In and NotIn).
+          A relation is filtered on its key field: CustomerId by a Customer's Id ({{ page.params.id }}); a dataset's, StatusId, by the dataset's
+          values as they're written in it: { "field": "StatusId", "operator": "In", "values": ["open", "scheduled"] }. Gears finds their records.
           Operators: {{{string.Join(", ", Enum.GetNames<FilterOperator>())}}}. sort: { "field": "Due", "descending": true }.
           One record: "one": true, "recordId": "{{ page.params.id }}"; with "pageRecord": true it's read anywhere on the page as {{ page.record.Name }}.
         - components: what's on it, each with a type (describe components), a name (camelCase, unique on the page: jobsTable), a layout, props and events.
