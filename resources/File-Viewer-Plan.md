@@ -104,7 +104,9 @@ directly:
    - An authenticated link sends people to sign in first, then checks they can see the file.
    - An expired, revoked or switched-off link shows a plain "this link no longer works", with no
      file details.
-6. **Share in the viewer.** Share opens a small dialog:
+6. **Share in the viewer.** Share opens a panel beside the file, inside the viewer (built as a
+   panel, not a dialog, because a dialog over the viewer would compete with it for Escape and for
+   being on top):
    - public or signed-in (public is greyed out, with the reason, while the switch is off);
    - expiry;
    - Copy link;
@@ -120,7 +122,7 @@ directly:
 
 - **Download from a share page:** allowed by default. A per-link "view only" option could come
   later. It can't stop someone saving what they can see.
-- **Where the app's files are read:** the app's Files page reads through the running app. Step 3
-  checks that Gears can read the same files through the environment catalogs while the app is
-  stopped. If it can't, a link to an app file needs the app running.
+- **Where the app's files are read (settled in step 7):** the app's Files page lists and uploads
+  the same files, by the same ids, that Gears reads through the environment catalogs. A link to an
+  app file works whether or not the app is running.
 - **Opens are counted per load, not per person,** and IP addresses aren't kept.

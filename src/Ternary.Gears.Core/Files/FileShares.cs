@@ -184,7 +184,12 @@ public sealed class FileShareService(IDataSourceProvider<IGearsRecord, Key> db, 
     public async Task<SharedFileView> DescribeAsync(string secret, GearsUser? viewer, bool count, CancellationToken token = default)
     {
         var (share, project, caller) = Resolve(secret, viewer);
-        var file = await SeeAsync(project, new EnvironmentSlug(share.Environment), caller, share.FileId, token) ?? throw Dead();
+        var slug = new EnvironmentSlug(share.Environment);
+        StoredFileInfo? file;
+        try { file = await SeeAsync(project, slug, caller, share.FileId, token); }
+        catch (GearsException e) when (!share.Public && e.Message == Gone) { if (await ThereAsync(project, slug, share.FileId, token)) throw NoAccess(); throw; }
+        if (file is null)
+            throw Dead();
         if (count)
         {
             share.Opens++;
@@ -198,7 +203,10 @@ public sealed class FileShareService(IDataSourceProvider<IGearsRecord, Key> db, 
     public async Task<OpenedFile> OpenAsync(string secret, GearsUser? viewer, ByteRange? range, CancellationToken token = default)
     {
         var (share, project, caller) = Resolve(secret, viewer);
-        var opened = await Open(project, new EnvironmentSlug(share.Environment), caller, share.FileId, range, token);
+        var slug = new EnvironmentSlug(share.Environment);
+        OpenedFile opened;
+        try { opened = await Open(project, slug, caller, share.FileId, range, token); }
+        catch (GearsException e) when (!share.Public && e.Message == Gone) { if (await ThereAsync(project, slug, share.FileId, token)) throw NoAccess(); throw; }
         if (opened.Info.DeletedAt is null)
             return opened;
         await opened.Content.DisposeAsync();
@@ -231,9 +239,20 @@ public sealed class FileShareService(IDataSourceProvider<IGearsRecord, Key> db, 
         }
         if (viewer is null)
             throw new GearsException(GearsError.Unauthorized, "Sign in to open this file.");
-        return (share, project, CallerOf(project, slug, viewer)
-            ?? throw new GearsException(GearsError.Forbidden, "You don't have access to this file."));
+        return (share, project, CallerOf(project, slug, viewer) ?? throw NoAccess());
     }
+
+    /// <summary>
+    /// Whether a link's file is still there (not deleted), whoever may see it: a signed-in link's file
+    /// that someone can't see (its category's grants) is theirs to be told so, not that the link is gone.
+    /// </summary>
+    private async Task<bool> ThereAsync(GearsProject project, EnvironmentSlug slug, string fileId, CancellationToken token)
+    {
+        try { return await SeeAsync(project, slug, new FileCaller(ProjectRole.Owner, []), fileId, token) is not null; }
+        catch (GearsException) { return false; }
+    }
+
+    private static GearsException NoAccess() => new(GearsError.Forbidden, "You don't have access to this file.");
 
     private GearsUser? Sharer(GearsFileShare share)
     {
