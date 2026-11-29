@@ -12,7 +12,7 @@ const environments = [
   { slug: 'production', name: 'Production', description: null, order: 1, configured: true, isDefault: false, connectionString: null, appliedCommit: '9876543210', appliedAt: at, resultLimit: 2000 }
 ]
 
-async function serve(page: Page) {
+async function serve(page: Page, behind = false) {
   const apps: Record<string, { status: string; commit: string | null; wanted: boolean }> = {
     development: { status: 'Stopped', commit: null, wanted: false },
     production: { status: 'Running', commit: '9876543210', wanted: true }
@@ -67,6 +67,21 @@ async function serve(page: Page) {
         ? json(route, { run: { id: 'r1', title: 'Start the Worker', status: 'Running', commit: 'abcdef1234', started: at, finished: null, log: null } })
         : json(route, workerInfo(instance[1]))
     }
+    const versions = path.match(/^\/api\/projects\/p1\/environments\/(\w+)\/versions$/)
+    if (versions) return json(route, {
+      gears: '1.4.0', ternaryData: { pinned: behind ? '1.0.0-dev.20261101' : '1.0.0-dev.20261128', shipped: '1.0.0-dev.20261128' },
+      parts: behind && versions[1] === 'development' ? [{ part: 'Api', commit: '1111111aaa', running: true, workerId: '' }, { part: 'Worker', commit: null, running: false, workerId: 'west-2' }] : []
+    })
+    if (path === '/api/projects/p1/build') {
+      if (method === 'POST') { calls.push('POST build'); return json(route, { run: { id: 'r1', title: 'Build', status: 'Running', commit: null, started: at, finished: null, log: null }, changes: [] }) }
+      return json(route, { builtCommit: 'abcdef1234', saves: behind ? 2 : 0, since: null, changes: [], needsConfirmation: false, needed: behind })
+    }
+    if (path === '/api/projects/p1/environments/development/update') {
+      calls.push('POST update')
+      return json(route, { run: { id: 'r1', title: 'Update Development database', status: 'Running', commit: null, started: at, finished: null, log: null } })
+    }
+    if (path === '/api/projects/p1/environments/production/promotion')
+      return json(route, { target: 'production', source: 'development', commit: 'abcdef1234', current: '9876543210', commits: [], migrations: null, configured: true, upToDate: false })
     if (path === '/api/projects/p1/builds/r1') return json(route, { id: 'r1', title: 'Start the app', status: 'Succeeded', commit: 'abcdef1234', started: at, finished: at, log: 'Started.' })
     return json(route, [])
   })
@@ -120,6 +135,28 @@ test('The Workers card counts the running Workers and starts and stops the ones 
   await page.screenshot({ path: test.info().outputPath('dashboard.png') })
 })
 
+test('The Versions card flags what\'s behind, each with its fix', async ({ page }) => {
+  const calls = await serve(page, true)
+  await page.goto('/projects/p1')
+
+  const card = page.getByTestId('dashboard-versions')
+  await expect(card).toContainText('4 behind')
+  await expect(page.getByTestId('version-gears')).toContainText('1.4.0')
+  await expect(page.getByTestId('version-gears-ui')).toContainText(/\d+\.\d+\.\d+/)
+  await expect(page.getByTestId('version-ternary-data')).toContainText('This Gears ships 1.0.0-dev.20261128')
+  await expect(page.getByTestId('version-saves')).toContainText('2 not built')
+  await expect(page.getByTestId('version-app')).toContainText('1111111')
+  await expect(page.getByTestId('version-app')).toContainText('Behind the latest save')
+  await expect(page.getByTestId('version-worker-west-2')).toContainText('Not running')
+
+  await page.getByTestId('version-ternary-data').getByRole('button', { name: 'Update' }).click()
+  await page.getByTestId('version-saves').getByRole('button', { name: 'Build' }).click()
+  await page.getByTestId('version-app').getByRole('button', { name: 'Restart' }).click()
+  await page.getByTestId('version-worker-west-2').getByRole('button', { name: 'Start' }).click()
+  await expect.poll(() => calls).toEqual(['POST update', 'POST build', 'POST development/start', 'POST development worker west-2/start'])
+  await page.screenshot({ path: test.info().outputPath('dashboard.png'), fullPage: true })
+})
+
 test('The dashboard follows the environment selected in the top bar', async ({ page }) => {
   await serve(page)
   await page.addInitScript(() => localStorage.setItem('gears-studio:environment:p1', 'production'))
@@ -129,4 +166,9 @@ test('The dashboard follows the environment selected in the top bar', async ({ p
   await expect(heading.getByRole('heading', { name: 'Production' })).toBeVisible()
   await expect(heading).toContainText('v1')
   await expect(page.getByTestId('dashboard-app')).toContainText('Running 9876543')
+  // Not Development: its database waits for a promotion, and nothing here builds or updates.
+  await expect(page.getByTestId('version-database')).toContainText('Development has changes not promoted here.')
+  await expect(page.getByTestId('version-database').getByRole('link', { name: 'Promote' })).toHaveAttribute('href', '/projects/p1/environments')
+  await expect(page.getByTestId('version-saves')).toHaveCount(0)
+  await expect(page.getByTestId('version-running')).toContainText('Up to date')
 })

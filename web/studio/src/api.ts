@@ -893,6 +893,13 @@ export interface NodeCatalogInfo {
   packages?: PalettePackage[]; complete?: boolean
 }
 export interface MigrationStep { category: string; operation: string; succeeded: boolean; changed: boolean; pending: string[] | null; script: string | null }
+/** What runs where in an environment (Project-Dashboard-Plan step 4): Gears' version, the project's
+ * Ternary.Data pin beside the one this Gears ships, and the parts wanted running that are behind its commit. */
+export interface EnvironmentVersions {
+  gears: string
+  ternaryData: { pinned: string | null; shipped: string | null }
+  parts: { part: 'Api' | 'Worker'; commit: string | null; running: boolean; workerId: string }[]
+}
 export interface PromotionPlan {
   target: EnvironmentSlug
   source: EnvironmentSlug
@@ -1877,6 +1884,7 @@ export const api = {
     appStubs.set(id, Promise.resolve(saved.stub))
     return saved
   },
+  versions: (id: string, kind: EnvironmentSlug) => request<EnvironmentVersions>('GET', `/projects/${id}/environments/${kind}/versions`),
   releases: (id: string, kind: EnvironmentSlug) => request<ReleaseInfo[]>('GET', `/projects/${id}/environments/${kind}/releases`),
   startApp: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/app/start`),
   stopApp: (id: string, kind: EnvironmentSlug) => request<AppInfo>('POST', `/projects/${id}/environments/${kind}/app/stop`),

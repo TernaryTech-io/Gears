@@ -7,6 +7,7 @@ import { useRouter } from 'vue-router'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, formatDate, type AppInfo, type AppStatus, type BuildRun, type ReleaseInfo } from '../../api'
 import BuildLog from '../BuildLog.vue'
+import DashboardVersions from './DashboardVersions.vue'
 import DashboardWorkers from './DashboardWorkers.vue'
 import { environmentIcon, session } from '../../session'
 
@@ -145,6 +146,9 @@ async function stopApp() {
         </TCard>
       </div>
       <DashboardWorkers :project-id="projectId" :kind="kind" :can-build="canBuild" />
+      <div class="col-lg-6">
+        <DashboardVersions :project-id="projectId" :kind="kind" :can-build="canBuild" />
+      </div>
     </div>
   </div>
 </template>

@@ -1,5 +1,9 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { readFileSync } from 'node:fs'
+
+// The Gears UI version the Studio is built with, for the project dashboard's Versions card.
+const gearsUi = JSON.parse(readFileSync(new URL('./node_modules/@ternarytech-io/gears-ui/package.json', import.meta.url), 'utf8')).version as string
 
 // Builds into the server's wwwroot, so one deployable serves the API and the Studio.
 // `npm run dev` proxies /api to the server started with `dotnet run` (launchSettings: port 5180).
@@ -7,6 +11,7 @@ export default defineConfig({
   plugins: [
     vue()
   ],
+  define: { __GEARS_UI_VERSION__: JSON.stringify(gearsUi) },
   // Gears UI ships its sources (.vue and .ts); Vite compiles them with the app instead of
   // pre-bundling them.
   optimizeDeps: { exclude: ['@ternarytech-io/gears-ui'] },

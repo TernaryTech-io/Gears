@@ -136,6 +136,22 @@ internal static class ModelEndpoints
         environment.MapGet("/releases", (string id, string kind, ProjectService projects, EnvironmentService environments, HttpContext context) =>
             Results.Ok(environments.Releases(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(kind))));
 
+        // What runs where (Project-Dashboard-Plan step 4): Gears' version, the project's Ternary.Data beside
+        // the one this Gears ships, and the parts wanted running that are behind the environment's commit
+        // (Development's head there), which a build, promotion or restart brings up.
+        environment.MapGet("/versions", async (string id, string kind, ProjectService projects, ProjectWorkspace workspace, Hosting.AppHostManager hosts,
+            HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            var (pinned, shipped) = workspace.TernaryDataVersions(access.Project);
+            return Results.Ok(new
+            {
+                gears = Licensing.LicenseService.GearsVersion,
+                ternaryData = new { pinned, shipped },
+                parts = await hosts.OutOfDateAsync(access.Project, Kind(kind), token)
+            });
+        });
+
         // The most rows a page's component reads at once (Owners).
         environment.MapPut("/result-limit", (string id, string kind, ResultLimitRequest request, ProjectService projects, EnvironmentService environments, HttpContext context) =>
             Results.Ok(environments.SetResultLimit(Access(projects, context, id, ProjectRole.Owner).Project, Kind(kind), request.ResultLimit)));

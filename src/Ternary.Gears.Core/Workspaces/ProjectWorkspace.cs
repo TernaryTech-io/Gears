@@ -997,6 +997,23 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         _checkedFeed = (file, written);
     }
 
+    /// <summary>
+    /// The Ternary.Data version the project pins (its <c>Directory.Packages.props</c>), and the one this
+    /// Gears writes into projects, which Update Development brings it to (Project-Dashboard-Plan step 4).
+    /// Null when it isn't known: no repository or pin yet, or no package feed set.
+    /// </summary>
+    public (string? Pinned, string? Shipped) TernaryDataVersions(GearsProject project)
+    {
+        var file = Path.Combine(Root(project), "Directory.Packages.props");
+        var pinned = Exists(project) && File.Exists(file) && CorePackageVersion().Match(File.ReadAllText(file)) is { Success: true } match
+            ? match.Groups[1].Value
+            : null;
+        string? shipped;
+        try { shipped = TernaryDataVersion(); }
+        catch (GearsException) { shipped = null; }
+        return (pinned, shipped);
+    }
+
     /// <summary>The configured version, or the newest Ternary.Data.Core package in a folder feed.</summary>
     private string TernaryDataVersion()
     {
