@@ -147,14 +147,27 @@ public sealed class S3StorageProvider : IStorageProvider, IStorageUploads, IDisp
         try
         {
             var key = RequireKey(entry.Id);
-            var head = await HeadAsync(key, token) ?? throw new FileStorageException($"{entry.Id} is gone.");
-            var (start, length) = StorageStreams.Clamp(head.ContentLength, range?.Offset ?? 0, range?.Length);
-            if (length == 0)
-                return new MemoryStream([], writable: false);
             var request = new GetObjectRequest { BucketName = _bucket, Key = key };
-            if (start != 0 || length != head.ContentLength)
-                request.ByteRange = new Amazon.S3.Model.ByteRange(start, start + length - 1);
-            var response = await _client.GetObjectAsync(request, token);
+            // Its size from the entry when it's known: no HEAD first. A HEAD has no body to say why it's refused, and some
+            // proxies before an S3 service (a CDN, a tunnel) pass one on as a GET, which breaks its signature: a 403 for nothing.
+            if (range is { } part)
+            {
+                var total = entry.Size ?? (await HeadAsync(key, token) ?? throw new FileStorageException($"{entry.Id} is gone.")).ContentLength;
+                var (start, length) = StorageStreams.Clamp(total, part.Offset, part.Length);
+                if (length == 0)
+                    return new MemoryStream([], writable: false);
+                if (start != 0 || length != total)
+                    request.ByteRange = new Amazon.S3.Model.ByteRange(start, start + length - 1);
+            }
+            GetObjectResponse response;
+            try
+            {
+                response = await _client.GetObjectAsync(request, token);
+            }
+            catch (AmazonS3Exception e) when (e.StatusCode == HttpStatusCode.NotFound)
+            {
+                throw new FileStorageException($"{entry.Id} is gone.");
+            }
             return StorageStreams.OwnedBy(response.ResponseStream, response);
         }
         catch (Exception e) when (e is AmazonServiceException or HttpRequestException)
