@@ -53,6 +53,8 @@ const inputs = new Set(['textInput', 'textArea', 'codeEditor', 'richTextEditor',
 const toggles = new Set(['checkbox', 'switch'])
 /** The inputs whose value is a number (or nothing). */
 const numbers = new Set(['numberInput', 'rating'])
+// Inputs choosing from options, which Set value can name by an option's label.
+const choosers = new Set(['select', 'radioGroup', 'listBox', 'multiSelect'])
 /** The inputs whose value is a list. */
 const lists = new Set(['multiSelect', 'tags', 'checkboxGroup', 'checkboxTree', 'switchGroup', 'dateRange', 'datePicker'])
 
@@ -457,14 +459,38 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
   const choices = reactive<Record<string, JsonValue>>({})
   const askedChoices = new Set<string>()
   function choiceOptions(model: string, field: string): JsonValue {
+    void loadChoices(model, field)
+    return choices[`${model}.${field}`] ?? []
+  }
+  /** A relation's choices, read once (each model and field). */
+  const choiceReads = new Map<string, Promise<void>>()
+  function loadChoices(model: string, field: string): Promise<void> {
     const key = `${model}.${field}`
-    if (!askedChoices.has(key)) {
+    if (!choiceReads.has(key)) {
       askedChoices.add(key)
-      api.pageDataChoices(data.projectId, data.environment, model, field)
+      choiceReads.set(key, api.pageDataChoices(data.projectId, data.environment, model, field)
         .then(r => { choices[key] = r.choices.map(c => ({ value: c.key, label: c.name ?? c.key })) })
-        .catch(() => { choices[key] = [] })
+        .catch(() => { choices[key] = [] }))
     }
-    return choices[key] ?? []
+    return choiceReads.get(key)!
+  }
+  /**
+   * A chooser's value given by its option's name (a dataset's "Approved", a customer's name) rather
+   * than its own value (the record's key): each turned into the option's value, matched in any case;
+   * a value that's an option's already, or matches none, stays. A form's relation field's options are
+   * read first. (AI-Build-Quality-Plan step 1's lookup, for Set value.)
+   */
+  async function byOption(component: PageComponent, given: JsonValue): Promise<JsonValue> {
+    const at = formFieldOf(component)
+    if (at?.field?.relation && at.model) await loadChoices(at.model, at.field.name)
+    const options = (prop(component, 'options') as { value?: JsonValue; label?: JsonValue }[] | undefined) ?? []
+    if (!Array.isArray(options) || options.length === 0) return given
+    const one = (v: JsonValue): JsonValue => {
+      if (v === null || v === '' || options.some(o => String(o.value) === String(v))) return v
+      const name = String(v).trim().toLowerCase()
+      return options.find(o => String(o.label ?? '').trim().toLowerCase() === name)?.value ?? v
+    }
+    return Array.isArray(given) ? given.map(one) : one(given)
   }
   /** What a form says of one of its inputs' properties (View mode, the model's Required, a relation's choices); undefined to leave it to the input. */
   function formProp(input: PageComponent, key: string): JsonValue | undefined {
@@ -1121,6 +1147,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
         const typed = numbers.has(component.type) || (component.type === 'slider' && !Array.isArray(next)) ? (next === '' || next === null ? null : Number(next))
           : toggles.has(component.type) ? next === true || next === 'true'
             : component.type === 'timeInput' ? normalTime(next) : component.type === 'dateTimeInput' ? utcText(next) : next
+        if (choosers.has(component.type)) return byOption(component, typed).then(v => setValue(component, v))
         return inputs.has(component.type) ? setValue(component, typed) : set(component, 'value', next)
       }
       case 'clearValue': return setValue(component, lists.has(component.type) || (component.type === 'listBox' && prop(component, 'multiple') === true) ? []

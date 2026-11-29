@@ -72,6 +72,31 @@ public sealed class ImportNodeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_dataset_key_given_by_its_value_is_saved_as_its_records_key()
+    {
+        // AI-Build-Quality-Plan step 1, for workflows: StatusId "Approved" (a workflow's Set values) is the status's record.
+        var models = Models();
+        var statuses = models.Get("TestTicketStatus");
+        var saved = models.Insert(statuses, [(IRecord)models.New(statuses, new JsonObject { ["Value"] = "open", ["DisplayValue"] = "Open" }),
+            (IRecord)models.New(statuses, new JsonObject { ["Value"] = "approved", ["DisplayValue"] = "Approved" })]);
+        var approved = saved[1].Id;
+
+        var ran = await RunAsync(models, new JsonObject { ["model"] = "TestTicket" },
+            new JsonObject { ["Title"] = "Leak", ["StatusId"] = "Approved" }, new JsonObject { ["Title"] = "Draught", ["StatusId"] = "OPEN" });
+        Assert.True(ran.Kept.All(k => k.Model == "Success"), string.Join(" ", ran.Items.Select(i => i.Message)));
+        var tickets = models.Query(models.Get("TestTicket")).Cast<TestTicket>().ToDictionary(t => t.Title);
+        Assert.Equal(approved, tickets["Leak"].StatusId);
+        Assert.Equal(saved[0].Id, tickets["Draught"].StatusId);
+
+        // A key stays a key; a value the dataset hasn't fails, saying which it has.
+        var keyed = await RunAsync(models, new JsonObject { ["model"] = "TestTicket" }, new JsonObject { ["Title"] = "Tap", ["StatusId"] = approved.ToString() });
+        Assert.Equal("Success", Assert.Single(keyed.Kept).Model);
+        var wrong = await RunAsync(models, new JsonObject { ["model"] = "TestTicket" }, new JsonObject { ["Title"] = "Roof", ["StatusId"] = "Rejected" });
+        Assert.Equal("Failure", Assert.Single(wrong.Kept).Model);
+        Assert.Contains("\"Rejected\" isn't one of TestTicketStatus's values (open, approved)", wrong.Message);
+    }
+
+    [Fact]
     public async Task Import_creates_a_record_from_a_value_and_the_item_points_to_it()
     {
         var models = Models();

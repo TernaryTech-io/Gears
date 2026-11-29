@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
@@ -173,13 +174,60 @@ public sealed class GearsModels
                 continue;
             try
             {
-                property.Info.SetValue(instance, value is null ? null : value.Deserialize(property.Type, Json));
+                // A record's key comes as its text (a relation's key, a dataset's, as filters and ToJson give it).
+                if (value is JsonValue text && text.TryGetValue<string>(out var key) && (property.Type == typeof(Key) || Nullable.GetUnderlyingType(property.Type) == typeof(Key)))
+                    property.Info.SetValue(instance, key.Length == 0 ? (property.Type == typeof(Key) ? default(Key) : null)
+                        : Key.TryParse(key, out var parsed) ? parsed : throw new JsonException($"\"{key}\" isn't a record's key."));
+                else
+                    property.Info.SetValue(instance, value is null ? null : value.Deserialize(property.Type, Json));
             }
             catch (JsonException e)
             {
                 throw new JsonException($"{model.Name}.{property.Name} can't hold {value?.ToJsonString()}: {e.Message}", e);
             }
         }
+    }
+
+    /// <summary>
+    /// <paramref name="values"/> with each dataset key given by the dataset's value (a status's
+    /// <c>Approved</c>, for <c>StatusId</c>) turned into its record's key, as filters take them
+    /// (AI-Build-Quality-Plan step 1): matched by the data value, then the display value, in any case.
+    /// A key given as a key stays; the same object when nothing changes. Without a database (a dry
+    /// run) they stay as they are.
+    /// </summary>
+    /// <exception cref="JsonException">A value isn't one of its dataset's.</exception>
+    public JsonObject WithDatasetKeys(GearsModel model, JsonObject values)
+    {
+        JsonObject? changed = null;
+        foreach (var (name, value) in values.ToList())
+        {
+            if (value is not JsonValue given || !given.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text)
+                || model.Property(name) is not { } property || property.Name == nameof(IRecord.Id) || !property.Name.EndsWith("Id", StringComparison.Ordinal)
+                || (property.Type != typeof(Key) && Nullable.GetUnderlyingType(property.Type) != typeof(Key)) || Key.TryParse(text, out _))
+                continue;
+            // A dataset: the relation's class has a data value and a display value.
+            if (model.Type.GetProperty(property.Name[..^2]) is not { } relation || Find(relation.PropertyType.Name) is not { } dataset
+                || dataset.Property(Modeling.Datasets.ValueProperty) is not { } valueProperty || dataset.Property(Modeling.Datasets.DisplayProperty) is not { } displayProperty)
+                continue;
+            List<(string Key, string? Value, string? Display)> records;
+            try
+            {
+                records = [.. Query(dataset).OfType<IRecord>().Select(r => (r.Id.ToString(), System.Convert.ToString(valueProperty.Info.GetValue(r), CultureInfo.InvariantCulture),
+                    displayProperty.Info.GetValue(r)?.ToString()))];
+            }
+            catch (InvalidOperationException)
+            {
+                // No database to read (an Execute step's dry run).
+                continue;
+            }
+            var wanted = text.Trim();
+            var found = records.FirstOrDefault(r => string.Equals(r.Value, wanted, StringComparison.OrdinalIgnoreCase)).Key
+                ?? records.FirstOrDefault(r => string.Equals(r.Display, wanted, StringComparison.OrdinalIgnoreCase)).Key
+                ?? throw new JsonException($"{model.Name}.{property.Name}: \"{wanted}\" isn't one of {dataset.Name}'s values ({string.Join(", ", records.Select(r => r.Value))}).");
+            changed ??= values.DeepClone().AsObject();
+            changed[name] = found;
+        }
+        return changed ?? values;
     }
 
     /// <summary>An instance's values as JSON (a record's key as its text).</summary>

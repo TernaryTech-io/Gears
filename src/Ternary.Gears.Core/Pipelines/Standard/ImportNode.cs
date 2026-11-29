@@ -107,6 +107,15 @@ public sealed class ImportNode(GearsModels models) : Node<ImportSettings>
             values = found;
         else
             return Failure($"The item has no values in {Settings.From.Trim()} to save.");
+        // A dataset key given by the dataset's value (StatusId "Approved") is saved as its record's key.
+        try
+        {
+            values = models.WithDatasetKeys(model, values);
+        }
+        catch (JsonException e)
+        {
+            return Failure(e.Message);
+        }
 
         try
         {

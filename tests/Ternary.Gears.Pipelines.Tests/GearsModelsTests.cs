@@ -34,6 +34,27 @@ public class TestCustomer : RecordBase, ITestShop
     public DateOnly? Since { get; set; }
 }
 
+// A dataset, as Gears generates one (its data value and display value), and a record picking one of its values.
+public class TestTicketStatus : RecordBase, ITestShop
+{
+    [Required, MaxLength(255)]
+    public string Value { get; set; } = string.Empty;
+
+    [MaxLength(255)]
+    public string? DisplayValue { get; set; }
+}
+
+public class TestTicket : RecordBase, ITestShop
+{
+    [Required, MaxLength(100)]
+    public string Title { get; set; } = string.Empty;
+
+    public Key? StatusId { get; set; }
+
+    [DbHasOne(InverseRelation = DbRelationType.SingleSided)]
+    public TestTicketStatus? Status { get; set; }
+}
+
 public class TestStatement
 {
     [Required, MaxLength(20)]
