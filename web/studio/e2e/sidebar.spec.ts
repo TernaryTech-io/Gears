@@ -57,3 +57,24 @@ test('With a project, its entry and menus are at the top and Administration move
   await expect(sidebar.getByRole('link', { name: 'License' })).toBeInViewport()
   await sidebar.screenshot({ path: test.info().outputPath('sidebar.png') })
 })
+
+test('On a short screen, the project\'s menus scroll on their own and the footer keeps its place', async ({ page }) => {
+  await serve(page)
+  await page.setViewportSize({ width: 1280, height: 560 })
+  await page.goto('/projects/p1/settings')
+  const sidebar = page.locator('aside.navbar-vertical')
+  for (const group of ['Schema Builder', 'File Storage', 'Api Builder'])
+    await sidebar.getByRole('button', { name: group }).click()
+
+  const menus = sidebar.locator('.navbar-collapse > .navbar-nav')
+  const scroll = () => menus.evaluate(e => ({ top: e.scrollTop, overflows: e.scrollHeight > e.clientHeight }))
+  expect((await scroll()).overflows).toBe(true)
+  await menus.hover()
+  await page.mouse.wheel(0, 400)
+  await expect.poll(async () => (await scroll()).top).toBeGreaterThan(0)
+  // The whole menu area doesn't scroll, so Administration and Account stay where they are.
+  expect(await sidebar.locator('.navbar-collapse').evaluate(e => e.scrollTop)).toBe(0)
+  await expect(sidebar.getByRole('link', { name: 'Account' })).toBeInViewport()
+  await expect(sidebar.getByRole('button', { name: 'Administration' })).toBeInViewport()
+  await sidebar.screenshot({ path: test.info().outputPath('sidebar.png') })
+})

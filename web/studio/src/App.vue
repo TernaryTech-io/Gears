@@ -127,5 +127,13 @@ async function logout() {
 
 <style>
 /* The project's entry heads its container: its name, set apart from the menu groups below. */
+/* Each container scrolls on its own (Tabler scrolls them together): the menus at the top, and the
+   footer (Administration, Account), which keeps its place. Not when folded, whose groups open as
+   flyouts outside the sidebar, nor on small screens, where the sidebar is a top bar. */
+@media (min-width: 992px) {
+  .t-shell > .navbar-vertical:not(.navbar-folded) .navbar-collapse { overflow: hidden; }
+  .t-shell > .navbar-vertical:not(.navbar-folded) .navbar-collapse > .navbar-nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+  .t-shell > .navbar-vertical:not(.navbar-folded) .navbar-footer { flex-shrink: 0; max-height: 50%; overflow-y: auto; scrollbar-width: thin; }
+}
 .studio-in-project .navbar-collapse > .navbar-nav > .nav-item:first-child .nav-link-title { font-weight: 600; }
 </style>
