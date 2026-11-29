@@ -18,6 +18,17 @@ async function serve(page: Page) {
     production: { status: 'Running', commit: '9876543210', wanted: true }
   }
   const calls: string[] = []
+  const recently = new Date().toISOString()
+  const workers = [
+    { id: 'main', runBy: 'Gears', enabled: true, pools: [], settings: {}, status: 'Running', commit: 'abcdef1234', started: at, message: null, wanted: true, reports: [] },
+    { id: 'west-2', runBy: 'Gears', enabled: true, pools: ['imports'], settings: {}, status: 'Stopped', commit: null, started: null, message: null, wanted: false, reports: [] },
+    { id: 'azure', runBy: 'Elsewhere', enabled: true, pools: [], settings: {}, status: 'Stopped', commit: null, started: null, message: null, wanted: false,
+      reports: [{ machine: 'az-01', processId: 42, pools: ['default'], lastSeen: recently, started: at }] }
+  ]
+  const workerInfo = (kind: string) => ({
+    kind, status: 'Running', commit: 'abcdef1234', started: at, message: null, wanted: true, hasWorker: true, environmentCommit: 'abcdef1234',
+    pipelines: [], unreadable: [], workers: [], instances: workers, saved: true
+  })
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const path = new URL(route.request().url()).pathname
     const method = route.request().method()
@@ -42,6 +53,19 @@ async function serve(page: Page) {
       }
       if (app[2] === '/stop') apps[kind] = { status: 'Stopped', commit: null, wanted: false }
       return json(route, { kind, ...apps[kind], started: apps[kind].commit ? at : null, message: null, address: `/apps/${kind}/project-tracker/`, stub: 'project-tracker' })
+    }
+    const worker = path.match(/^\/api\/projects\/p1\/environments\/(\w+)\/worker$/)
+    if (worker) return json(route, workerInfo(worker[1]))
+    const instance = path.match(/^\/api\/projects\/p1\/environments\/(\w+)\/workers\/([\w-]+)\/(start|stop)$/)
+    if (instance) {
+      const w = workers.find(x => x.id === instance[2])!
+      calls.push(`${method} ${instance[1]} worker ${w.id}/${instance[3]}`)
+      Object.assign(w, instance[3] === 'start'
+        ? { status: 'Running', commit: 'abcdef1234', started: at, wanted: true }
+        : { status: 'Stopped', commit: null, started: null, wanted: false })
+      return instance[3] === 'start'
+        ? json(route, { run: { id: 'r1', title: 'Start the Worker', status: 'Running', commit: 'abcdef1234', started: at, finished: null, log: null } })
+        : json(route, workerInfo(instance[1]))
     }
     if (path === '/api/projects/p1/builds/r1') return json(route, { id: 'r1', title: 'Start the app', status: 'Succeeded', commit: 'abcdef1234', started: at, finished: at, log: 'Started.' })
     return json(route, [])
@@ -73,6 +97,26 @@ test('Opening a project lands on its dashboard, headed by the environment, and s
   await app.getByRole('button', { name: 'Stop' }).click()
   await expect(app).toContainText('Not running')
   expect(calls).toEqual(['POST development/start', 'POST development/stop'])
+  await page.screenshot({ path: test.info().outputPath('dashboard.png') })
+})
+
+test('The Workers card counts the running Workers and starts and stops the ones Gears runs', async ({ page }) => {
+  const calls = await serve(page)
+  await page.goto('/projects/p1')
+
+  const card = page.getByTestId('dashboard-workers')
+  await expect(card).toContainText('3 Workers, 2 running')
+  await expect(page.getByTestId('worker-main')).toContainText('abcdef1')
+  await expect(page.getByTestId('worker-azure')).toContainText('Reporting')
+  // One that runs elsewhere is started there, not here.
+  await expect(page.getByTestId('worker-azure').getByRole('button')).toHaveCount(0)
+
+  await card.getByRole('button', { name: 'Start the Worker west-2' }).click()
+  await expect(card).toContainText('3 Workers, 3 running')
+  await card.getByRole('button', { name: 'Stop the Worker main' }).click()
+  await expect(card).toContainText('3 Workers, 2 running')
+  expect(calls).toEqual(['POST development worker west-2/start', 'POST development worker main/stop'])
+  await expect(card.getByRole('link', { name: 'Manage' })).toHaveAttribute('href', '/projects/p1/environments')
   await page.screenshot({ path: test.info().outputPath('dashboard.png') })
 })
 

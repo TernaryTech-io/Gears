@@ -7,6 +7,7 @@ import { useRouter } from 'vue-router'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, formatDate, type AppInfo, type AppStatus, type BuildRun, type ReleaseInfo } from '../../api'
 import BuildLog from '../BuildLog.vue'
+import DashboardWorkers from './DashboardWorkers.vue'
 import { environmentIcon, session } from '../../session'
 
 const props = defineProps<{ projectId: string; canBuild: boolean }>()
@@ -143,6 +144,7 @@ async function stopApp() {
           <BuildLog v-if="appRun" :key="appRun" class="mt-3" :project-id="projectId" :run-id="appRun" @finished="started" />
         </TCard>
       </div>
+      <DashboardWorkers :project-id="projectId" :kind="kind" :can-build="canBuild" />
     </div>
   </div>
 </template>
