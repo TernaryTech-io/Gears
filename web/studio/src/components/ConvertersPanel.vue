@@ -5,7 +5,8 @@
 // output's options (number styles; date styles, exact formats and a date pattern; for text, a
 // pattern to extract and a casing). Properties use them on their Conversions tab. Builders change
 // them; saved together to .gears/converters.json at the head of Development, and promoted with
-// the project's files. The Advanced path (a script) comes later. The Test panel runs the Converter
+// the project's files. The Advanced path (a script) comes later. Under its name, its steps are tabs:
+// Prepare the value, Read the value (with a text output's format) and Test the value, which runs the Converter
 // as it's being edited (saved or not) on sample values, one per line, on the server's engine, and
 // shows each value's result or why it failed, and the steps it went through.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -76,6 +77,26 @@ const path = computed(() => `converters[${selected.value}]`)
 const issue = (key: string) => issues.value.find(i => i.path === `${path.value}.${key}` || i.path.startsWith(`${path.value}.${key}[`))?.message
 const hasIssues = (index: number) => issues.value.some(i => i.path === `converters[${index}]` || i.path.startsWith(`converters[${index}].`))
 
+// ---- The selected Converter's steps, a tab each: prepare the value, read it, test it ----
+type StepTab = 'prepare' | 'read' | 'test'
+const tab = ref<StepTab>('prepare')
+// Which tab each setting is on, so a tab says how many problems it holds after a save.
+const tabKeys: Record<Exclude<StepTab, 'test'>, string[]> = {
+  prepare: ['replace', 'trim'],
+  read: ['culture', 'numberStyles', 'dateStyles', 'dateFormats', 'datePattern', 'extract', 'casing']
+}
+const issuesOn = (step: Exclude<StepTab, 'test'>) => tabKeys[step].filter(key => issues.value.some(i =>
+  i.path === `${path.value}.${key}` || i.path.startsWith(`${path.value}.${key}[`) || i.path.startsWith(`${path.value}.${key}.`))).length
+const stepTabs = computed(() => {
+  const count = (n: number) => n || undefined
+  const failed = tested.value?.filter(r => !r.success).length ?? 0
+  return [
+    { label: 'Prepare the value', value: 'prepare', badge: count(issuesOn('prepare')) },
+    { label: 'Read the value', value: 'read', badge: count(issuesOn('read')) },
+    { label: 'Test the value', value: 'test', badge: failed ? `${failed} failed` : undefined }
+  ]
+})
+
 async function save() {
   saving.value = true
   error.value = ''
@@ -93,7 +114,12 @@ async function save() {
     if (e instanceof ApiError && Array.isArray(e.body?.issues)) {
       issues.value = e.body.issues as ConverterIssue[]
       const first = issues.value.map(i => /^converters\[(\d+)\]/.exec(i.path)?.[1]).find(Boolean)
-      if (first !== undefined) selected.value = Number(first)
+      if (first !== undefined) {
+        selected.value = Number(first)
+        // The tab with the first of its problems.
+        if (issuesOn('prepare')) tab.value = 'prepare'
+        else if (issuesOn('read')) tab.value = 'read'
+      }
       error.value = 'Some Converters have problems. Nothing was saved.'
     } else error.value = errorText(e, 'The Converters couldn\'t be saved.')
   } finally {
@@ -157,9 +183,10 @@ function setOutput(c: ConverterDefinition, output: PropertyType) {
 /** "AllowThousands" as "Allow thousands". */
 const words = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, s => s.toUpperCase()).replace(/ ([A-Z])(?=[a-z])/g, (_, l: string) => ` ${l.toLowerCase()}`)
 
+// The culture's name is in its label, so the search finds en-US and de-DE as well as English and German.
 const cultureItems = computed<SelectItem<string>[]>(() => [
   { label: 'Invariant', value: '', description: 'Not tied to a language or country: 1,234.5 and ISO dates' },
-  ...(options.value?.cultures ?? []).map(c => ({ label: `${c.label}`, value: c.name, description: c.name }))
+  ...(options.value?.cultures ?? []).map(c => ({ label: `${c.label} · ${c.name}`, value: c.name }))
 ])
 const numberStyleItems = computed<SelectItem<string>[]>(() => (options.value?.numberStyles ?? []).map(s => ({ label: words(s), value: s })))
 const dateStyleItems = computed<SelectItem<string>[]>(() => (options.value?.dateStyles ?? []).map(s => ({ label: words(s), value: s })))
@@ -316,8 +343,12 @@ function summary(c: ConverterDefinition) {
               <template v-else>Not used yet: properties pick it on their Conversions tab, in Models.</template>
             </div>
 
-            <!-- 1. Prepare the value -->
-            <h4 class="converters-title">1. Prepare the value</h4>
+            <!-- Its steps, a tab each: prepare the value, read it, test it -->
+            <div class="border-bottom converters-tabs">
+              <TTabs v-model="tab" :items="stepTabs" size="sm" />
+            </div>
+
+            <template v-if="tab === 'prepare'">
             <div class="small text-secondary">Characters found as typed (not a pattern), removed or replaced in order.</div>
             <div v-for="(r, ri) in converter.replace" :key="ri" class="d-flex flex-wrap align-items-start gap-2">
               <TInput v-model="r.find" :disabled="!canEdit" placeholder="Characters" class="converters-find font-monospace" :aria-label="`Find ${ri + 1}`"
@@ -333,9 +364,9 @@ function summary(c: ConverterDefinition) {
                 @click="converter.replace.push({ find: '', with: null })" />
               <TCheckbox v-model="converter.trim" label="Trim white space at the ends" :disabled="!canEdit" class="mb-0" />
             </div>
+            </template>
 
-            <!-- 2. Read it -->
-            <h4 class="converters-title mt-2">2. Read it</h4>
+            <template v-else-if="tab === 'read'">
             <TFormField v-if="isNumber(converter.output) || isDate(converter.output)" label="Culture"
               description="How the incoming value is written: 1.234,50 in de-DE is 1,234.50 in en-US." :error="issue('culture')">
               <TSelectMenu :model-value="converter.culture ?? ''" :items="cultureItems" :disabled="!canEdit" placeholder="Invariant"
@@ -379,20 +410,19 @@ function summary(c: ConverterDefinition) {
               {{ converter.output === 'Bool' ? 'Read as yes or no: true, yes, y, 1 and on; false, no, n, 0 and off, in any case.' : 'Read as a GUID, with or without dashes and braces.' }}
             </div>
 
-            <!-- 3. The output -->
+            <!-- Then the output -->
             <template v-if="converter.output === 'String'">
-              <h4 class="converters-title mt-2">3. Format it</h4>
+              <h4 class="converters-title mt-2">Then format it</h4>
               <TFormField label="Casing" :error="issue('casing')">
                 <TSelect :model-value="converter.casing ?? ''" :items="casingItems" :disabled="!canEdit" aria-label="Casing"
                   @update:model-value="v => converter!.casing = (v || null) as ConverterCasing | null" />
               </TFormField>
             </template>
             <div v-else class="small text-secondary">Stored as the property's type: nothing more to format.</div>
+            </template>
 
-            <!-- Test -->
-            <h4 class="converters-title mt-2">Test</h4>
-            <div class="converters-test">
-              <TFormField label="Sample values" description="One per line, up to 50. Tested as you type, with the settings above, saved or not.">
+            <div v-else class="converters-test">
+              <TFormField label="Sample values" description="One per line, up to 50. Tested as you type, with the settings on the other tabs, saved or not.">
                 <TTextarea v-model="sampleText" :rows="5" class="font-monospace" placeholder="1.234,50 €&#10;-12,5&#10;n/a" />
               </TFormField>
               <div class="converters-results">
@@ -447,6 +477,8 @@ function summary(c: ConverterDefinition) {
 .converters-item:hover { background: var(--tblr-bg-surface-secondary); }
 .converters-item.active { background: var(--tblr-active-bg, var(--tblr-bg-surface-secondary)); box-shadow: inset 3px 0 0 var(--tblr-primary); }
 .converters-editor { display: flex; flex-direction: column; min-width: 0; }
+/* The tabs run to the editor's edges, as the query's steps do. */
+.converters-tabs { margin-inline: -1rem; padding-inline: 1rem; }
 .converters-title { margin: 0; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tblr-secondary); }
 .converters-find { width: 12rem; max-width: 100%; }
 .converters-action { width: 10rem; }

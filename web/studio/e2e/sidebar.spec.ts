@@ -46,6 +46,8 @@ test('With a project, its entry and menus are at the top and Administration move
   await page.goto('/projects/p1/settings')
   const sidebar = page.locator('aside.navbar-vertical')
   await expect(sidebar.getByRole('link', { name: 'Project Tracker' })).toHaveAttribute('href', '/projects/p1')
+  // Set apart from the menu groups below it.
+  await expect(sidebar.getByRole('link', { name: 'Project Tracker' }).locator('.nav-link-title')).toHaveCSS('font-weight', '600')
   const { top, footer } = await entries(page)
   expect(top.slice(0, 3)).toEqual(['Project Tracker', 'Schema Builder', 'File Storage'])
   expect(top).not.toContain('Administration')
