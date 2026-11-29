@@ -164,7 +164,16 @@ export const sectionGroups: SectionGroup[] = [
   }
 ]
 
-export const projectSections: ProjectSection[] = sectionGroups.flatMap(g => g.sections)
+/**
+ * The project's dashboard (Project-Dashboard-Plan step 2): where opening a project lands. It isn't in
+ * a menu group; the project's entry at the top of the sidebar goes to it.
+ */
+export const overviewSection: ProjectSection = {
+  id: 'overview', label: 'Overview', icon: 'box',
+  description: 'A summary of the environment selected in the top bar: its app, Workers, versions and recent changes.'
+}
+
+export const projectSections: ProjectSection[] = [overviewSection, ...sectionGroups.flatMap(g => g.sections)]
 
 // Earlier section ids, kept so old links still open.
 const renamed: Record<string, string> = {}

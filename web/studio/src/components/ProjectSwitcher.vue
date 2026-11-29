@@ -11,14 +11,15 @@ const route = useRoute()
 const projects = ref<Project[]>([])
 
 const current = computed(() => route.name === 'project' ? session.project : null)
-const section = computed(() => route.name === 'project' && route.params.section ? String(route.params.section) : 'model')
+// Another project opens at the same section, or at its dashboard from this one's.
+const section = computed(() => route.name === 'project' && route.params.section ? String(route.params.section) : null)
 
 const items = computed<DropdownItem[][]>(() => [
   [{ type: 'label', label: 'Projects' }],
   projects.value.map(p => ({
     label: p.name,
     icon: 'box',
-    to: `/projects/${p.id}/${section.value}`,
+    to: section.value ? `/projects/${p.id}/${section.value}` : `/projects/${p.id}`,
     trailingIcon: p.id === current.value?.id ? 'check' : undefined
   })),
   [

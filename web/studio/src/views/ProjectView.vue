@@ -23,6 +23,7 @@ import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
 import GroupsPanel from '../components/GroupsPanel.vue'
 import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
+import ProjectDashboard from '../components/dashboard/ProjectDashboard.vue'
 import NavigationBuilder from '../components/NavigationBuilder.vue'
 import PageBuilder from '../components/PageBuilder.vue'
 import PipelinesPanel from '../components/PipelinesPanel.vue'
@@ -163,7 +164,9 @@ async function destroy() {
 </script>
 
 <template>
-  <StudioPage :flush="current.workspace" :title="current.workspace ? undefined : current.label" :description="current.workspace ? undefined : current.description">
+  <!-- The dashboard brings its own heading: the environment's name. -->
+  <StudioPage :flush="current.workspace" :title="current.workspace || current.id === 'overview' ? undefined : current.label"
+    :description="current.workspace || current.id === 'overview' ? undefined : current.description">
     <!-- The work sections put their actions here (the model builder's save and build). -->
     <template #actions>
       <div v-if="current.workspace" id="project-actions" class="d-flex align-items-center gap-2" />
@@ -178,7 +181,8 @@ async function destroy() {
     </TAlert>
 
     <template v-if="project">
-      <ModelDesigner v-if="current.id === 'model'" :key="`model-${id}`" :project-id="id" @saved="load" />
+      <ProjectDashboard v-if="current.id === 'overview'" :key="`overview-${id}`" :project-id="id" :can-build="isBuilder" />
+      <ModelDesigner v-else-if="current.id === 'model'" :key="`model-${id}`" :project-id="id" @saved="load" />
 
       <ModelDesigner v-else-if="current.id === 'datasets'" :key="`datasets-${id}`" mode="datasets" :project-id="id" @saved="load" />
 
