@@ -80,3 +80,15 @@ test('On a short screen, the project\'s menus scroll on their own and the footer
   await expect(sidebar.getByRole('button', { name: 'Administration' })).toBeInViewport()
   await sidebar.screenshot({ path: test.info().outputPath('sidebar.png') })
 })
+
+test('Schema Builder has no Event Triggers: old links open Workflows, whose Record changed trigger covers it', async ({ page }) => {
+  await serve(page)
+  await page.goto('/projects/p1/settings')
+  const sidebar = page.locator('aside.navbar-vertical')
+  await sidebar.getByRole('button', { name: 'Schema Builder' }).click()
+  await expect(sidebar.getByRole('link', { name: 'Models' })).toBeVisible()
+  await expect(sidebar.getByRole('link', { name: 'Event Triggers' })).toHaveCount(0)
+
+  await page.goto('/projects/p1/triggers')
+  await expect(page).toHaveURL(/\/projects\/p1\/workflows$/)
+})

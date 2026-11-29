@@ -307,10 +307,9 @@ dataset is a class on the base interface (`Priority : IHelpdesk`), and its optio
 ### Sub Feature: Event Triggers
 
 - **Stub (milestone 1, 2026-11-01):** the menu entry and a placeholder page.
-- **Planned:**
-  - model triggers: On Create (before the new record is saved), On Before Save (custom
-    validation), On After Save (more logic, such as updating another record) and On Delete;
-  - query triggers: On Before Execute and On After Execute.
+- **Removed 2026-11-29 (Trigger-Models-Plan step 1):** Automation's Record changed trigger covers
+  it: a workflow starts when a model's records are created, updated or deleted. Old links open
+  Workflows.
 
 ### Sub Feature: Code
 

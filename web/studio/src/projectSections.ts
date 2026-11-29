@@ -29,17 +29,6 @@ export const sectionGroups: SectionGroup[] = [
       { id: 'datasets', label: 'Datasets', icon: 'list-details', workspace: true },
       { id: 'data', label: 'Queries', icon: 'table', workspace: true },
       {
-        id: 'triggers', label: 'Event Triggers', icon: 'bolt',
-        description: 'Logic that runs when records change or queries run.',
-        planned: [
-          'Models: On Create, before a new record is saved',
-          'Models: On Before Save, for validation before the change is committed',
-          'Models: On After Save, to run more logic, such as updating another record',
-          'Models: On Delete',
-          'Queries: On Before Execute and On After Execute'
-        ]
-      },
-      {
         id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
         description: 'Data from outside the Project Database: files now, other databases and APIs later. The model of each is built in Models.'
       },
@@ -175,8 +164,9 @@ export const overviewSection: ProjectSection = {
 
 export const projectSections: ProjectSection[] = [overviewSection, ...sectionGroups.flatMap(g => g.sections)]
 
-// Earlier section ids, kept so old links still open.
-const renamed: Record<string, string> = {}
+// Earlier section ids, kept so old links still open. Event Triggers went when the workflows' Record
+// changed trigger covered it (Trigger-Models-Plan step 1).
+const renamed: Record<string, string> = { triggers: 'workflows' }
 
 export function sectionOf(id: string | undefined): ProjectSection {
   const key = id && (renamed[id] ?? id)
