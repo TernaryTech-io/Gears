@@ -82,6 +82,16 @@ async function serve(page: Page, behind = false) {
     }
     if (path === '/api/projects/p1/environments/production/promotion')
       return json(route, { target: 'production', source: 'development', commit: 'abcdef1234', current: '9876543210', commits: [], migrations: null, configured: true, upToDate: false })
+    if (path === '/api/projects/p1/commits') return json(route, [
+      { commit: 'c2c2c2c2c2', author: 'Pat Builder', date: '2026-11-29T09:00:00-05:00', subject: 'Build' },
+      { commit: 'c1c1c1c1c1', author: 'Sam Saver', date: '2026-11-28T09:00:00-05:00', subject: 'Add the Order model' }
+    ])
+    if (path === '/api/projects/p1/builds') return json(route, [
+      { id: 'b3', title: 'Start the Development app', status: 'Succeeded', commit: null, started: '2026-11-29T16:00:00', finished: '2026-11-29T16:01:00', log: null },
+      { id: 'b2', title: 'Build', status: 'Failed', commit: null, started: '2026-11-29T15:00:00', finished: '2026-11-29T15:01:00', log: null },
+      { id: 'b1', title: 'Build', status: 'Warning', commit: 'c2c2c2c2c2', started: '2026-11-29T14:00:00', finished: '2026-11-29T14:01:00', log: null },
+      { id: 'b0', title: 'Save model', status: 'Succeeded', commit: 'c1c1c1c1c1', started: '2026-11-28T14:00:00', finished: '2026-11-28T14:01:00', log: null }
+    ])
     if (path === '/api/projects/p1/builds/r1') return json(route, { id: 'r1', title: 'Start the app', status: 'Succeeded', commit: 'abcdef1234', started: at, finished: at, log: 'Started.' })
     return json(route, [])
   })
@@ -157,6 +167,31 @@ test('The Versions card flags what\'s behind, each with its fix', async ({ page 
   await page.screenshot({ path: test.info().outputPath('dashboard.png'), fullPage: true })
 })
 
+test('Recent changes merge Development\'s saves and builds, newest first, without app starts', async ({ page }) => {
+  await serve(page)
+  await page.goto('/projects/p1')
+
+  const card = page.getByTestId('dashboard-changes')
+  const changes = card.getByTestId('change')
+  await expect(changes).toHaveCount(3)
+  // A failed build that committed nothing; the build that made c2 with how it ended; the save.
+  await expect(changes.nth(0)).toContainText('Build')
+  await expect(changes.nth(0)).toContainText('Failed')
+  await expect(changes.nth(0)).toContainText('Nothing committed')
+  await expect(changes.nth(1)).toContainText('c2c2c2c')
+  await expect(changes.nth(1)).toContainText('Warning')
+  await expect(changes.nth(2)).toContainText('Add the Order model')
+  await expect(changes.nth(2)).toContainText('Sam Saver')
+  await expect(card).not.toContainText('Start the Development app')
+  await expect(card.getByRole('link', { name: 'History' })).toHaveAttribute('href', '/projects/p1/history')
+
+  // Both themes.
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.screenshot({ path: test.info().outputPath('dashboard-dark.png'), fullPage: true })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.screenshot({ path: test.info().outputPath('dashboard-light.png'), fullPage: true })
+})
+
 test('The dashboard follows the environment selected in the top bar', async ({ page }) => {
   await serve(page)
   await page.addInitScript(() => localStorage.setItem('gears-studio:environment:p1', 'production'))
@@ -171,4 +206,9 @@ test('The dashboard follows the environment selected in the top bar', async ({ p
   await expect(page.getByTestId('version-database').getByRole('link', { name: 'Promote' })).toHaveAttribute('href', '/projects/p1/environments')
   await expect(page.getByTestId('version-saves')).toHaveCount(0)
   await expect(page.getByTestId('version-running')).toContainText('Up to date')
+  // Its changes are its releases.
+  const changes = page.getByTestId('dashboard-changes').getByTestId('change')
+  await expect(changes).toHaveCount(1)
+  await expect(changes.first()).toContainText('v1 · Promotion')
+  await expect(page.getByTestId('dashboard-changes').getByRole('link', { name: 'Releases' })).toHaveAttribute('href', '/projects/p1/environments')
 })
