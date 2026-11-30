@@ -53,7 +53,8 @@ function applyId() {
 /** A model stored in the Project Database, or a Database Data Source's (not a file's: those are read, not stored). */
 const isStored = (m: RecordModel) => !m.shape && !m.source
 const modelsFor = (f: NodeSettingField) => (props.choices?.models ?? [])
-  .filter(m => m.name && (f.picks === 'anyModel' ? true : f.picks === 'model' ? isStored(m) : f.picks === 'shape' ? m.shape : isStored(m) || m.shape))
+  .filter(m => m.name && (f.picks === 'anyModel' ? true : f.picks === 'model' ? isStored(m) : f.picks === 'shape' ? m.shape
+    : f.picks === 'fileType' ? m.fileType : isStored(m) || m.shape))
 /** A picker's items; the value it has stays listed (shown as missing) when it's gone, so it isn't lost unseen. */
 function pickItems(f: NodeSettingField) {
   const current = setting(f.name)

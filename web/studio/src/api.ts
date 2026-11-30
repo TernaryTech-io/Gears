@@ -750,7 +750,7 @@ export interface NodeSettingField {
   name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
   /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
   picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings'
-    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | 'pipeline' | 'code' | 'credential' | 'option' | 'storage' | null
+    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | 'pipeline' | 'code' | 'credential' | 'option' | 'storage' | 'fileType' | null
   of?: string | null
   /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. For a credential: the shapes' keys. */
   kinds?: string | null
@@ -1047,7 +1047,7 @@ export interface ExplorerDetailsView {
 }
 /** An automation the File Explorer's Run workflow… can run (an Explorer action trigger), and what it takes. */
 export interface ExplorerActionView {
-  kind: 'pipeline' | 'workflow'; automation: string; nodeId: string; label: string; role: ProjectRole; takes: 'Files' | 'Folders' | 'Either'; fileTypes: string[]
+  kind: 'pipeline' | 'workflow'; automation: string; nodeId: string; label: string; role: ProjectRole; takes: 'Files' | 'Folders'; fileTypes: string[]
 }
 /** What an Explorer action started: a workflow's run per item, or a pipeline's one run. */
 export interface ExplorerActionResultView {

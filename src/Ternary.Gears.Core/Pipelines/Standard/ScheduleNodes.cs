@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using System.Text.Json.Nodes;
 using Ternary.Gears.Records;
 
 namespace Ternary.Gears.Pipelines.Standard;
@@ -71,6 +72,10 @@ public sealed class PageActionSettings
 {
     [Display(Name = "Who may run it", Description = "The least role in the environment that may run it from a page; the server checks it.")]
     public ProjectRole Role { get; set; } = ProjectRole.Viewer;
+
+    [Picks(SettingPicks.AnyModel)]
+    [Display(Name = "Model", Description = "What the rows it's passed are: a model, a file type or a shape. Shapes the steps after it and its test data, and rows that don't fit fail here.")]
+    public string? Model { get; set; }
 }
 
 /// <summary>
@@ -87,8 +92,15 @@ public sealed class PageActionTriggerNode : Node<PageActionSettings>
     public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
 }
 
-/// <summary>What an Explorer action takes: files, folders, or either.</summary>
-public enum ExplorerActionTakes { Files, Folders, Either }
+/// <summary>What an Explorer action takes: files or folders.</summary>
+public enum ExplorerActionTakes
+{
+    Files,
+    Folders,
+    /// <summary>Either, from before Trigger-Models-Plan step 2: read as Files, and no longer offered.</summary>
+    [System.ComponentModel.Browsable(false)]
+    Either
+}
 
 /// <summary>The Explorer action trigger's settings.</summary>
 public sealed class ExplorerActionSettings
@@ -99,12 +111,40 @@ public sealed class ExplorerActionSettings
     [Display(Name = "Who may run it", Description = "The least role that may run it from the File Explorer; the server checks it.")]
     public ProjectRole Role { get; set; } = ProjectRole.Editor;
 
-    [Display(Name = "Takes", Description = "What it runs on: files, folders, or either.")]
+    [Display(Name = "Takes", Description = "What it runs on: files or folders.")]
     public ExplorerActionTakes Takes { get; set; } = ExplorerActionTakes.Files;
 
-    [Picks(SettingPicks.Names)]
-    [Display(Name = "File types", Description = "Only files of these types (Unclassified for files with none); any type when it's empty.")]
+    [Picks(SettingPicks.FileType)]
+    [ShownWhen(nameof(Takes), ExplorerActionTakes.Files)]
+    [Display(Name = "File type", Description = "Only files of this type, whose fields the item holds; any file when it's empty.")]
+    public string? FileType { get; set; }
+
+    /// <summary>The types it took before Trigger-Models-Plan step 2: read as <see cref="FileType"/> (the first), and no longer offered.</summary>
+    [System.ComponentModel.Browsable(false)]
     public List<string> FileTypes { get; set; } = [];
+
+    /// <summary>What it takes: Either, from before, is Files.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ExplorerActionTakes Taking => Takes == ExplorerActionTakes.Folders ? ExplorerActionTakes.Folders : ExplorerActionTakes.Files;
+
+    /// <summary>The file type it's for: <see cref="FileType"/>, else the first of the old list; null for any (and for folders).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Type => Taking == ExplorerActionTakes.Folders ? null
+        : FileType is { } one && one.Trim().Length > 0 ? one.Trim()
+        : FileTypes.Select(f => f.Trim()).FirstOrDefault(f => f.Length > 0);
+
+    /// <summary>How a node saved before Trigger-Models-Plan step 2 is read now, for the pipeline's checks; null when it's current.</summary>
+    public static string? Legacy(JsonObject settings)
+    {
+        List<string> notes = [];
+        if (settings["takes"] is JsonValue takes && takes.TryGetValue<string>(out var taken) && string.Equals(taken, "either", StringComparison.OrdinalIgnoreCase))
+            notes.Add("It took files or folders, and now takes files: choose Folders for folders");
+        var types = (settings["fileTypes"] as JsonArray ?? []).Select(t => t?.ToString().Trim() ?? "").Where(t => t.Length > 0).ToList();
+        // One type reads as it did; several now mean the first.
+        if (types.Count > 1 && string.IsNullOrWhiteSpace(settings["fileType"]?.ToString()))
+            notes.Add($"It took {string.Join(", ", types)} files, and now takes {types[0]} files only: choose its file type");
+        return notes.Count == 0 ? null : string.Join(". ", notes) + ".";
+    }
 }
 
 /// <summary>

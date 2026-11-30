@@ -106,6 +106,8 @@ public static partial class PipelineChecks
             if (node.Stage is { } stage && pipeline.Stages.Count > 0 && !pipeline.Stages.Any(s => s.Id == stage))
                 Warn(path, $"The stage {stage} isn't one of the pipeline's.");
             if (string.IsNullOrWhiteSpace(node.Type)) { Error(path, "The node has no type."); continue; }
+            if (node.Type == "ExplorerActionTrigger" && Standard.ExplorerActionSettings.Legacy(node.Settings) is { } legacy)
+                Warn(path, legacy);
             if (find is null)
                 continue;
             if (find(node.Type) is null)

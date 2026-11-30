@@ -139,7 +139,9 @@ public enum SettingPicks
     /// <summary>One of the values an integration's options source gives (<see cref="PicksAttribute.Source"/>): a bucket, a site, a folder.</summary>
     Option,
     /// <summary>One of the project's storages (<c>.gears/storage.json</c>), by name.</summary>
-    Storage
+    Storage,
+    /// <summary>A file type: a model marked as one, by name (Trigger-Models-Plan step 2).</summary>
+    FileType
 }
 
 /// <summary>
@@ -412,8 +414,9 @@ public sealed class NodeTypeRegistry
         object? initial = null;
         try { initial = Activator.CreateInstance(settingsType); }
         catch (MissingMethodException) { }
+        // A setting kept only so saved flows still read ([Browsable(false)]) isn't offered.
         return [.. settingsType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.CanWrite)
+            .Where(p => p.CanWrite && p.GetCustomAttribute<System.ComponentModel.BrowsableAttribute>() is not { Browsable: false })
             .Select(p =>
             {
                 var display = p.GetCustomAttribute<DisplayAttribute>();
@@ -423,7 +426,8 @@ public sealed class NodeTypeRegistry
                     picks is null ? null : JsonNamingPolicy.CamelCase.ConvertName(picks.Picks.ToString()),
                     picks?.Of is { } of ? JsonNamingPolicy.CamelCase.ConvertName(of) : null, picks?.Kinds, DefaultOf(p, initial),
                     (Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType) is { IsEnum: true } choice
-                        ? [.. Enum.GetNames(choice).Select(JsonNamingPolicy.CamelCase.ConvertName)] : null,
+                        ? [.. Enum.GetNames(choice).Where(n => choice.GetField(n)!.GetCustomAttribute<System.ComponentModel.BrowsableAttribute>() is not { Browsable: false })
+                            .Select(JsonNamingPolicy.CamelCase.ConvertName)] : null,
                     p.GetCustomAttribute<ShownWhenAttribute>() is { } when
                         ? new SettingCondition(JsonNamingPolicy.CamelCase.ConvertName(when.Setting),
                             [.. when.Values.Select(v => JsonNamingPolicy.CamelCase.ConvertName(v.ToString()!))])

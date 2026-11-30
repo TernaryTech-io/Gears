@@ -11,9 +11,17 @@ namespace Ternary.Gears.Pipelines.Standard;
 /// </summary>
 [NodeType("Manual", Key = "ManualTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
     Description = "Starts a run by hand: from the Studio, or the API. The values it's started with go on.")]
-public sealed class ManualTriggerNode : Node<NoSettings>
+public sealed class ManualTriggerNode : Node<ManualTriggerSettings>
 {
     public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+}
+
+/// <summary>The Manual trigger's settings (Trigger-Models-Plan step 2).</summary>
+public sealed class ManualTriggerSettings
+{
+    [Picks(SettingPicks.AnyModel)]
+    [Display(Name = "Model", Description = "What the values it's started with are: a model, a file type or a shape. Shapes the steps after it and its test data, and a run whose values don't fit fails here.")]
+    public string? Model { get; set; }
 }
 
 /// <summary>The method a web hook takes.</summary>
@@ -230,7 +238,7 @@ public enum RecordChange { Any, Created, Updated, Deleted }
 public sealed class RecordChangedSettings
 {
     [Required, Picks(SettingPicks.Model)]
-    [Display(Name = "Model", Description = "Whose records.")]
+    [Display(Name = "Model", Description = "Whose records: a model, or a file type (its records change as files are classified and their fields filled in).")]
     public string? Model { get; set; }
 
     [Display(Name = "Change", Description = "Which changes start a run.")]

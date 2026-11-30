@@ -63,6 +63,21 @@ holds, the steps after it can pick its fields, and test data can be generated fo
   against the model's definition. That's the project's model JSON, so it works on the server's
   workflow runner and in the Worker. A failure names the property and the problem.
 
+## Found while building
+
+- **Step 2:**
+  - **No new picker was needed.** The existing `AnyModel` picker already lists file types (they're
+    models flagged `fileType`), so Manual and Page action use it. Record changed's `Model` picker
+    lists stored models, which include file types. The Explorer action's file type uses a new
+    `FileType` picker, which lists file types only.
+  - **File type records do raise Record changed.** The File Explorer's Set type and its fields
+    write through the same model layer as workflow writes, so a file type's record being created
+    or changed starts a run. Taking a file's type off deletes the old type's record, and that
+    raises nothing.
+  - **Older Explorer actions:** a saved `Either` reads as Files, and a list of several types reads
+    as the first; the pipeline's checks warn about both. A list of one type reads as before,
+    without a warning. Both settings stay readable but aren't offered (`[Browsable(false)]`).
+
 ## Steps
 
 1. **Remove Schema Builder › Event Triggers.** Its entry, and its stub text.

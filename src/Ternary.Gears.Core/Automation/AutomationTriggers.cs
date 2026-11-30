@@ -275,7 +275,7 @@ public sealed class AutomationTriggers(PipelineService pipelines, WorkflowServic
             .Select(t => (t, s: ExplorerSettings(t.Node)))
             .Where(x => role >= x.s.Role)
             .Select(x => new ExplorerActionInfo(x.t.Kind, x.t.Definition.Name, x.t.Node.Id, string.IsNullOrWhiteSpace(x.s.Label) ? x.t.Definition.Name : x.s.Label.Trim(),
-                x.s.Role, x.s.Takes, [.. x.s.FileTypes.Select(f => f.Trim()).Where(f => f.Length > 0)]))
+                x.s.Role, x.s.Taking, x.s.Type is { } type ? [type] : []))
             .OrderBy(a => a.Label, StringComparer.OrdinalIgnoreCase)];
 
     private static ExplorerActionSettings ExplorerSettings(NodeDefinition node)
@@ -304,14 +304,15 @@ public sealed class AutomationTriggers(PipelineService pipelines, WorkflowServic
             throw new GearsException(GearsError.Validation, "Choose the files or folders to run it on.");
         if (kind == Workflow && items.Count > MaxExplorerItems)
             throw new GearsException(GearsError.Validation, $"A workflow runs on at most {MaxExplorerItems} items at once.");
-        var types = settings.FileTypes.Select(f => f.Trim()).Where(f => f.Length > 0).ToList();
+        // Either and a list of types, from before Trigger-Models-Plan step 2, are Files and the first type.
+        var types = settings.Type is { } only ? new List<string> { only } : [];
         foreach (var item in items)
         {
             var file = item["file"] as JsonObject;
             var label = (file ?? item["folder"] as JsonObject)?["name"]?.GetValue<string>() ?? "An item";
-            if (file is null && settings.Takes == ExplorerActionTakes.Files)
+            if (file is null && settings.Taking == ExplorerActionTakes.Files)
                 throw new GearsException(GearsError.Validation, $"{t.Definition.Name} runs on files, and {label} is a folder.");
-            if (file is not null && settings.Takes == ExplorerActionTakes.Folders)
+            if (file is not null && settings.Taking == ExplorerActionTakes.Folders)
                 throw new GearsException(GearsError.Validation, $"{t.Definition.Name} runs on folders, and {label} is a file.");
             var type = file?["fileType"]?.GetValue<string>();
             if (file is not null && types.Count > 0 && !types.Any(x => string.Equals(x, type ?? Ternary.Data.DbFileTypeAttribute.Unclassified, StringComparison.OrdinalIgnoreCase)))
