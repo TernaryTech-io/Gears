@@ -180,7 +180,8 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
             </table>
             <div class="small text-secondary">The steps after it read these as <code v-pre>{{ file.name }}</code>.</div>
           </div>
-          <TFormField label="Starting values (JSON)" :error="sampleError" hint="An object, or a list of them for several items.">
+          <TFormField label="Starting values (JSON)" :error="sampleError"
+            hint="An object, or a list of them for several items. Saved with the flow as its test data: Execute step and Run start from it, real runs never do.">
             <TTextarea class="font-monospace" :rows="8" :model-value="sample" :disabled="readOnly" :placeholder="sends ? 'Example fills this in' : '{ &quot;Account&quot;: &quot;A-1&quot; }'"
               @update:model-value="v => emit('update:sample', v ?? '')" />
           </TFormField>

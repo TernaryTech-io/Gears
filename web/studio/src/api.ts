@@ -722,6 +722,8 @@ export interface RetryPolicy { attempts: number; delaySeconds: number; whenQuiet
 export interface PipelineNode {
   id: string; type: string; name?: string | null; stage?: string | null; worker: string
   settings: Record<string, unknown>; retry: RetryPolicy; position?: { x: number; y: number } | null
+  /** A first step's test data (Trigger-Models-Plan step 4): an object or a list of them, saved with the flow; real runs never read it. */
+  testData?: Record<string, unknown> | Record<string, unknown>[] | null
 }
 /** A node's output connected to another node. */
 export interface PipelineConnection { from: string; output: string; to: string }

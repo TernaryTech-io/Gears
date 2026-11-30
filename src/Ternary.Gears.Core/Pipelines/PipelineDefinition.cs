@@ -92,6 +92,13 @@ public sealed class NodeDefinition
 
     /// <summary>Where the canvas draws it. The engine ignores it.</summary>
     public NodePosition? Position { get; set; }
+
+    /// <summary>
+    /// For a first step: the values it's tested with (Trigger-Models-Plan step 4), an object or a list
+    /// of them, saved with the flow. Execute step and the Studio's Run start from them; real runs
+    /// never read them. Null for none.
+    /// </summary>
+    public JsonNode? TestData { get; set; }
 }
 
 /// <summary>A node's place on the canvas.</summary>

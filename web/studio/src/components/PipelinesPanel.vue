@@ -278,6 +278,8 @@ function discard() {
     return
   }
   pipeline.value = copy(loaded.value)
+  // Test data as typed goes back to what's saved, too.
+  samples.value = {}
   issues.value = []
   selected.value = null
   open(savedName.value, true)
@@ -480,8 +482,33 @@ function addNode(key: string) {
 const modalOpen = ref(false)
 const modalNode = ref<string | null>(null)
 const executions = ref<Record<string, Execution>>({})
-/** A first step's starting values, as JSON, by node. */
+/**
+ * A first step's starting values as they're typed, by node: its test data, saved with the flow
+ * (Trigger-Models-Plan step 4). What parses goes into the node, so it's saved like a setting;
+ * what doesn't stays here until it does.
+ */
 const samples = ref<Record<string, string>>({})
+const nodeById = (id: string) => pipeline.value?.nodes.find(n => n.id === id)
+const testDataText = (id: string) => {
+  const data = nodeById(id)?.testData
+  return data == null ? '' : JSON.stringify(data, null, 2)
+}
+function setSample(id: string, text: string) {
+  samples.value[id] = text
+  const node = nodeById(id)
+  if (!node) return
+  if (!text.trim()) {
+    delete node.testData
+    return
+  }
+  try {
+    const parsed = JSON.parse(text)
+    const objects = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v)
+    if (objects(parsed) || (Array.isArray(parsed) && parsed.every(objects))) node.testData = parsed
+  } catch {
+    // Kept as typed until it parses.
+  }
+}
 const running = ref<string | null>(null)
 function openNode(id: string) {
   modalNode.value = id
@@ -505,7 +532,7 @@ function itemsFrom(c: { from: string; output: string }) {
   return done ? done.result.items.filter(i => (i.output ?? '').toLowerCase() === c.output.toLowerCase()).map(i => ({ output: i.output, state: i.state })) : null
 }
 function sampleStates(id: string): StepState[] {
-  const text = samples.value[id]?.trim()
+  const text = (samples.value[id] ?? testDataText(id)).trim()
   if (!text) return []
   const parsed = JSON.parse(text)
   return (Array.isArray(parsed) ? parsed : [parsed]).map(values => ({ values }))
@@ -596,6 +623,13 @@ const runExample = computed(() => {
     if (sends) return { node: nodeLabel(n.id), values: sends }
   }
   return null
+})
+// The Run dialog starts from a trigger's test data (its first item), when there's no value typed yet.
+watch(runOpen, open => {
+  if (!open || runValues.value.trim()) return
+  const data = pipeline.value?.nodes.map(n => n.testData).find(d => d != null)
+  const first = Array.isArray(data) ? data[0] : data
+  if (first) runValues.value = JSON.stringify(first, null, 2)
 })
 async function runWorkflow() {
   if (!isWorkflow.value) return runPipeline()
@@ -1003,7 +1037,7 @@ async function packageAdded() {
       </div>
       <NodeModal v-model:open="modalOpen" :pipeline="pipeline" :node-id="modalNode" :node-types="nodeTypes" :issues="issues" :read-only="readOnly"
         :choices="choices" :project-id="projectId" :executions="executions" :running="running" :input="modalInput"
-        :sample="modalNode ? samples[modalNode] ?? '' : ''" @update:sample="v => modalNode && (samples[modalNode] = v)"
+        :sample="modalNode ? samples[modalNode] ?? testDataText(modalNode) : ''" @update:sample="v => modalNode && setSample(modalNode, v)"
         :run="modalRun" :can-decide="canEdit" @decided="decided" @execute="id => execute(id)" @remove="removeFromModal" />
 
       <!-- Run: the values it starts with -->
