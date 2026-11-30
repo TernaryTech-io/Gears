@@ -22,7 +22,7 @@ const nodeTypes = [
     settings: [field('model', 'Model', { picks: 'anyModel' }), { ...field('runs', 'Runs'), type: 'choice', options: ['oncePerRow', 'onceForAllRows'], default: 'oncePerRow' }],
     assembly: null, kind: 'Trigger', standard: true },
   { key: 'SetValues', name: 'Set values', category: 'Transform & Map', description: 'Sets values.', gather: 'Item', changesShape: true, outputs: ['Success', 'Failure'],
-    settings: [], assembly: null, kind: 'Transform', standard: true }
+    settings: [{ ...field('values', 'Values', { picks: 'assignments' }), type: 'json' }], assembly: null, kind: 'Transform', standard: true }
 ]
 const workflow = {
   name: 'greet', description: null, stages: [], connections: [{ from: 'start', output: 'Success', to: 'set' }],
@@ -210,4 +210,43 @@ test('With two triggers into a step, Execute step runs over the source shown, an
   const runs = page.getByRole('dialog').getByRole('combobox', { name: 'Runs' })
   await expect(runs).toBeVisible()
   expect(await runs.locator('option').allInnerTexts()).toEqual(['Once per row', 'Once for all rows'])
+})
+
+test('A {{ }} field completes the input\'s names, shows its value, and inserts a field', async ({ page }) => {
+  await serve(page)
+  await page.goto('/projects/p1/workflows')
+  await page.getByRole('button', { name: 'mail', exact: true }).click()
+  await page.getByText('Greet', { exact: true }).first().dblclick()
+  const dialog = page.getByRole('dialog')
+  // The Page action's test data is the input, before anything is executed.
+  await dialog.getByRole('combobox', { name: 'From' }).selectOption({ label: 'From a page · Success' })
+  await dialog.getByRole('button', { name: 'Add a value' }).click()
+  const value = dialog.getByRole('combobox', { name: 'Value 1 value' })
+
+  // {{ closes itself; the names are the input's, a list's first item too.
+  await value.click()
+  await value.pressSequentially('{{')
+  await expect(value).toHaveValue('{{  }}')
+  await value.pressSequentially('ro')
+  const menu = dialog.locator('.flow-expression-menu')
+  await expect(menu.getByRole('option').first()).toContainText('rows')
+  await menu.getByRole('option', { name: /rows\[0\]/ }).click()
+  await value.pressSequentially('.')
+  await expect(menu.getByRole('option', { name: /Name/ })).toBeVisible()
+  await value.press('Enter')
+  await expect(value).toHaveValue('{{ rows[0].Name }}')
+
+  // Its value on the first item; a name the input hasn't, said so.
+  const result = dialog.getByTestId('expression-result').first()
+  await expect(result).toContainText('"Felix Nguyen"')
+  await value.fill('{{ values.rows[0].Name }}')
+  await expect(result).toContainText('The input has no value named values: it has rows')
+
+  // Insert field puts {{ path }} in.
+  await value.fill('Hello ')
+  await dialog.getByRole('button', { name: 'Insert field' }).first().click()
+  await page.getByRole('menuitem', { name: /rows\[0\]\.Name/ }).click()
+  await expect(value).toHaveValue('Hello {{ rows[0].Name }}')
+  await expect(result).toContainText('"Hello Felix Nguyen"')
+  await dialog.screenshot({ path: test.info().outputPath('expression.png') })
 })

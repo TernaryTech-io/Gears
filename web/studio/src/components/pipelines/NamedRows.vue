@@ -4,6 +4,7 @@
 // just names (a Script node's outputs, `field` null). Rows are added at the bottom and removed
 // by their own button; `expressions` checks each value as a {{ }} expression.
 import { ExpressionError, hasExpression, read as readExpression } from '../pages/expressions'
+import FlowExpressionInput from './FlowExpressionInput.vue'
 
 type Row = Record<string, unknown>
 
@@ -16,7 +17,9 @@ const props = withDefaults(defineProps<{
   /** What the rows are, for screen readers: "Value", "Case". */
   noun?: string
   readOnly?: boolean
-}>(), { field: 'value', namePlaceholder: 'Name', valuePlaceholder: '{{ }}', addLabel: 'Add', noun: 'Row', readOnly: false })
+  /** The node's first input item, for the values' completion and preview. */
+  sample?: Record<string, unknown> | null
+}>(), { sample: null, field: 'value', namePlaceholder: 'Name', valuePlaceholder: '{{ }}', addLabel: 'Add', noun: 'Row', readOnly: false })
 
 const rows = defineModel<(Row | string)[]>({ default: () => [] })
 
@@ -48,8 +51,8 @@ const duplicate = (index: number) => {
       <div class="d-flex gap-2 align-items-start">
         <TInput class="named-row-name" :model-value="nameOf(row)" :placeholder="namePlaceholder" :disabled="readOnly" :aria-label="`${noun} ${i + 1} name`"
           @update:model-value="v => update(i, 'name', String(v ?? ''))" />
-        <TTextarea v-if="field" class="flex-grow-1 font-monospace" :rows="1" autoresize :model-value="valueOf(row)" :placeholder="valuePlaceholder" :disabled="readOnly"
-          :aria-label="`${noun} ${i + 1} ${field}`" @update:model-value="v => update(i, 'value', String(v ?? ''))" />
+        <FlowExpressionInput v-if="field" class="flex-grow-1" :rows="1" :sample="sample" :model-value="valueOf(row)" :placeholder="valuePlaceholder" :disabled="readOnly"
+          :aria-label="`${noun} ${i + 1} ${field}`" @update:model-value="v => update(i, 'value', v)" />
         <TButton v-if="!readOnly" size="sm" variant="ghost" color="neutral" icon="x" square :aria-label="`Remove ${noun.toLowerCase()} ${i + 1}`" @click="remove(i)" />
       </div>
       <div v-if="field && problem(valueOf(row))" class="small text-danger mt-1">{{ problem(valueOf(row)) }}</div>

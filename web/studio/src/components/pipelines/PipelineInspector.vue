@@ -12,6 +12,7 @@ import { ExpressionError, hasExpression, read as readExpression } from '../pages
 import ConversionGrid, { type PropertyConverters } from './ConversionGrid.vue'
 import MappingGrid, { type MapEntry } from './MappingGrid.vue'
 import NamedRows from './NamedRows.vue'
+import FlowExpressionInput from './FlowExpressionInput.vue'
 import OptionPicker from './OptionPicker.vue'
 import CodeField from '../pages/CodeField.vue'
 import { STRIDE } from './layout'
@@ -22,7 +23,9 @@ const props = withDefaults(defineProps<{
   section?: 'all' | 'parameters' | 'settings'; embedded?: boolean
   /** Which it is: a pipeline (.gears/pipelines) or a workflow (.gears/workflows). */
   kind?: 'pipeline' | 'workflow'
-}>(), { section: 'all', embedded: false, kind: 'pipeline' })
+  /** The node's first input item (Trigger-Models-Plan step 8), for its {{ }} fields' completion and preview. */
+  sample?: Record<string, unknown> | null
+}>(), { section: 'all', embedded: false, kind: 'pipeline', sample: null })
 const shows = (part: 'parameters' | 'settings') => props.section === 'all' || props.section === part
 const emit = defineEmits<{ remove: [id: string] }>()
 
@@ -372,19 +375,19 @@ function moveStage(index: number, by: number) {
             @update:model-value="v => setSetting(f.name, v || undefined)" />
           <TFormField v-else-if="f.picks === 'expression'" :label="f.label" :description="f.description ?? undefined" :required="f.required"
             :error="expressionProblem(setting(f.name))" hint="Worked out for each item, by its values' names: {{ Amount > 0 }}">
-            <TTextarea class="font-monospace" :rows="2" autoresize :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly"
+            <FlowExpressionInput :sample="sample" :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly" :aria-label="f.label"
               :placeholder="'{{ }}'" @update:model-value="v => setSetting(f.name, v)" />
           </TFormField>
           <TFormField v-else-if="f.picks === 'template'" :label="f.label" :description="f.description ?? undefined" :required="f.required" :error="templateProblem(setting(f.name))">
-            <TTextarea class="font-monospace" :rows="2" autoresize :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly"
+            <FlowExpressionInput :sample="sample" :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly" :aria-label="f.label"
               @update:model-value="v => setSetting(f.name, v)" />
           </TFormField>
           <TFormField v-else-if="f.picks === 'message'" :label="f.label" :description="f.description ?? undefined" :required="f.required" :error="messageProblem(setting(f.name))">
-            <TTextarea :rows="6" autoresize style="min-height: 9rem" :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly" :aria-label="f.label"
+            <FlowExpressionInput message :sample="sample" :model-value="(setting(f.name) as string | undefined) ?? ''" :disabled="readOnly" :aria-label="f.label"
               @update:model-value="v => setSetting(f.name, v)" />
           </TFormField>
           <TFormField v-else-if="rowsOf(f)" :label="f.label" :description="f.description ?? undefined" :required="f.required">
-            <NamedRows :field="rowsOf(f)!.field" :name-placeholder="rowsOf(f)!.name" :value-placeholder="rowsOf(f)!.value" :add-label="rowsOf(f)!.add" :noun="rowsOf(f)!.noun"
+            <NamedRows :sample="sample" :field="rowsOf(f)!.field" :name-placeholder="rowsOf(f)!.name" :value-placeholder="rowsOf(f)!.value" :add-label="rowsOf(f)!.add" :noun="rowsOf(f)!.noun"
               :read-only="readOnly" :model-value="listOf<Record<string, unknown> | string>(f)" @update:model-value="v => setSetting(f.name, v.length ? v : undefined)" />
           </TFormField>
           <TFormField v-else-if="f.picks === 'script'" :label="f.label" :description="f.description ?? undefined" :required="f.required">

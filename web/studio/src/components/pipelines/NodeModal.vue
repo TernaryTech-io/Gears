@@ -87,6 +87,28 @@ const source = ref(0)
 watch(() => props.nodeId, () => { source.value = 0 })
 const sources = computed(() => props.input?.kind === 'from' ? props.input.sources : [])
 const current = computed(() => sources.value[source.value] ?? sources.value[0] ?? null)
+// ---- The first input item, for the {{ }} fields (Trigger-Models-Plan step 8) ----
+type Values = Record<string, unknown>
+const isValues = (v: unknown): v is Values => !!v && typeof v === 'object' && !Array.isArray(v)
+/** The first item of test data (an object, or a list of them). */
+const firstOf = (data: unknown): Values | null => isValues(data) ? data : Array.isArray(data) && isValues(data[0]) ? data[0] : null
+/**
+ * What the node gets: the source shown's items from the last execution; else, from a first step
+ * before it, its test data or (a trigger with a model) its shape; for a first step, its own starting values.
+ */
+const inputSample = computed<Values | null>(() => {
+  if (props.input?.kind === 'first') {
+    try { return firstOf(props.sample.trim() ? JSON.parse(props.sample) : null) ?? (isValues(sends.value) ? sends.value : null) } catch { return null }
+  }
+  const shown = current.value
+  if (!shown) return null
+  const executed = shown.items?.[0]?.state.values
+  if (isValues(executed)) return executed
+  const before = props.pipeline.nodes.find(n => n.id === shown.id)
+  if (before && !props.pipeline.connections.some(c => c.to === before.id)) return firstOf(before.testData) ?? null
+  return null
+})
+
 function executeShown() {
   if (!node.value) return
   const shown = sources.value.length > 1 ? current.value : null
@@ -268,7 +290,7 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
             </div>
           </div>
           <PipelineInspector embedded :section="tab === 'parameters' ? 'parameters' : 'settings'" :pipeline="pipeline" :node="node" :node-types="nodeTypes"
-            :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" />
+            :issues="issues" :read-only="readOnly" :choices="choices" :project-id="projectId" :sample="inputSample" />
         </div>
       </section>
 
