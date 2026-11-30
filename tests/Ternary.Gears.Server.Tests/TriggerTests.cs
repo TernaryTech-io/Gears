@@ -131,14 +131,27 @@ public class TriggerTests
             workflow = new
             {
                 name = "count",
-                nodes = new object[] { new { id = "page", type = "PageActionTrigger" } },
+                nodes = new object[] { new { id = "page", type = "PageActionTrigger", settings = new { runs = "onceForAllRows" } } },
                 connections = Array.Empty<object>()
             }
         }, Json));
         var counted = await Ok<JsonElement>(await viewer.PostAsJsonAsync($"{env}/page-actions/run", new { kind = "workflow", name = "count", rows = new[] { new { number = "A" }, new { number = "B" } } }, Json));
         Assert.Equal("Completed", counted.GetProperty("status").GetString());
-        // Its last step's first item: the rows it was given.
+        // Once for all rows: its last step's first item holds the rows it was given.
         Assert.Equal(2, counted.GetProperty("result").GetProperty("rows").GetArrayLength());
+
+        // Once per row (the default, Trigger-Models-Plan step 7): a run each, its item the row's values and the
+        // action's; the page gets each run's result.
+        await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/workflows", new
+        {
+            workflow = new { name = "each", nodes = new object[] { new { id = "page", type = "PageActionTrigger" } }, connections = Array.Empty<object>() }
+        }, Json));
+        var each = await Ok<JsonElement>(await viewer.PostAsJsonAsync($"{env}/page-actions/run",
+            new { kind = "workflow", name = "each", rows = new[] { new { number = "A" }, new { number = "B" } }, values = new { batch = "Q4" } }, Json));
+        Assert.Equal(("Completed", 2), (each.GetProperty("status").GetString(), each.GetProperty("items").GetInt32()));
+        Assert.Equal([("A", "Q4"), ("B", "Q4")], each.GetProperty("result").EnumerateArray()
+            .Select(r => (r.GetProperty("number").GetString(), r.GetProperty("batch").GetString())));
+        Assert.False(each.GetProperty("result")[0].TryGetProperty("rows", out _));
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync($"{env}/page-actions/run", new { kind = "workflow", name = "stamp" }, Json)).StatusCode);
 
         await Ok<JsonElement>(await owner.PostAsync($"{env}/worker/stop", null));

@@ -78,10 +78,12 @@ public sealed class TriggerItemsTests
         Assert.Equal(("Customer", 3), (manual.Model, manual.Items.Count));
         Assert.Equal(manual.Items[0].ToJsonString(), manual.Sends!.ToJsonString());
 
-        // A workflow gets the rows together; a pipeline an item per row.
+        // Once per row (the default): an item per row, the row's values; once for all rows: one item holding them.
         var page = TriggerItems.Make(document, "PageActionTrigger", Settings("Expense"), 4, 1, pipeline: false);
-        Assert.Equal(4, Assert.Single(page.Items)["rows"]!.AsArray().Count);
-        Assert.Equal(4, TriggerItems.Make(document, "PageActionTrigger", Settings("Expense"), 4, 1, pipeline: true).Items.Count);
+        Assert.Equal(4, page.Items.Count);
+        Assert.NotNull(page.Items[0]["Title"]);
+        var together = TriggerItems.Make(document, "PageActionTrigger", new JsonObject { ["model"] = "Expense", ["runs"] = "onceForAllRows" }, 4, 1, pipeline: true);
+        Assert.Equal(4, Assert.Single(together.Items)["rows"]!.AsArray().Count);
 
         var changed = TriggerItems.Make(document, "RecordChangedTrigger", new JsonObject { ["model"] = "Expense", ["change"] = "updated" }, 2, 1, pipeline: false);
         var first = changed.Items[0];

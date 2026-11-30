@@ -360,8 +360,25 @@ public sealed class AutomationTriggers(PipelineService pipelines, WorkflowServic
             .Select(t => new PageActionInfo(t.Kind, t.Definition.Name, t.Node.Id, RoleOf(t.Node)))
             .OrderBy(a => a.Automation, StringComparer.OrdinalIgnoreCase)];
 
-    private static ProjectRole RoleOf(NodeDefinition node)
-        => ((PageActionSettings)NodeTypeRegistry.ReadSettings(NodeHost.Standard.Find("PageActionTrigger")!, node.Settings)!).Role;
+    private static ProjectRole RoleOf(NodeDefinition node) => PageSettings(node).Role;
+
+    private static PageActionSettings PageSettings(NodeDefinition node)
+        => (PageActionSettings)NodeTypeRegistry.ReadSettings(NodeHost.Standard.Find("PageActionTrigger")!, node.Settings)!;
+
+    /// <summary>The most rows a workflow runs once per row on at once.</summary>
+    public const int MaxRowRuns = 100;
+
+    /// <summary>A row's item, once per row: the action's values, then the row's (a row that isn't an object is its <c>value</c>).</summary>
+    private static JsonObject RowItem(JsonObject? values, JsonNode? row)
+    {
+        var item = (JsonObject?)values?.DeepClone() ?? [];
+        if (row is JsonObject fields)
+            foreach (var (name, value) in fields)
+                item[name] = value?.DeepClone();
+        else
+            item["value"] = row?.DeepClone();
+        return item;
+    }
 
     /// <summary>
     /// Runs an automation from a page (decision 42), if the caller's role there is at least its
@@ -378,11 +395,34 @@ public sealed class AutomationTriggers(PipelineService pipelines, WorkflowServic
         var t = (await TriggersAsync(project, environment, "PageActionTrigger", token))
             .FirstOrDefault(x => x.Kind == kind && string.Equals(x.Definition.Name, request.Name, StringComparison.OrdinalIgnoreCase))
             ?? throw new GearsException(GearsError.NotFound, $"There's no {kind} {request.Name} with a Page action trigger in {environments.Info(project, environment).Name}.");
-        var needed = RoleOf(t.Node);
-        if (role < needed)
-            throw new GearsException(GearsError.Forbidden, $"Only a {needed} or above may run {t.Definition.Name}.");
+        var settings = PageSettings(t.Node);
+        if (role < settings.Role)
+            throw new GearsException(GearsError.Forbidden, $"Only a {settings.Role} or above may run {t.Definition.Name}.");
         var rows = request.Rows ?? [];
         var by = string.IsNullOrWhiteSpace(user.Name) ? user.Email : user.Name;
+        var perRow = settings.Runs == PageActionRuns.OncePerRow && rows.Count > 0;
+
+        if (kind == Workflow && perRow)
+        {
+            // Once per row: a run each, in order; the page gets each run's result, and a failure says which.
+            if (rows.Count > MaxRowRuns)
+                throw new GearsException(GearsError.Validation, $"{t.Definition.Name} runs once per row, on at most {MaxRowRuns} rows at once: choose fewer.");
+            var results = new JsonArray();
+            List<string> errors = [];
+            string? lastRun = null;
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var reply = new WorkflowReply();
+                var run = await runner.RunAsync(project, environment, user, t.Definition, RowItem(request.Values, rows[i]), "Page action", t.Node.Id, reply, token);
+                lastRun = run.Id;
+                results.Add(run.Status == "Failed" ? null
+                    : reply.Status is not null ? reply.Body?.DeepClone() : run.Trace?.LastOrDefault(s => s.Items.Count > 0)?.Items[0].State["values"]?.DeepClone());
+                if (run.Status == "Failed")
+                    errors.Add($"Row {i + 1}: {run.Error}");
+            }
+            return new PageActionResult(Workflow, lastRun, errors.Count == 0 ? "Completed" : "Failed", results,
+                errors.Count == 0 ? null : $"{errors.Count} of {rows.Count} runs failed. {string.Join(" ", errors.Take(3))}", rows.Count);
+        }
 
         if (kind == Workflow)
         {
@@ -398,8 +438,12 @@ public sealed class AutomationTriggers(PipelineService pipelines, WorkflowServic
         var file = Path.Combine(Path.GetTempPath(), $"gears-rows-{Guid.NewGuid():N}.json");
         try
         {
-            List<string> args = ["start", t.Definition.Name, "--node", t.Node.Id, "--values", (request.Values ?? []).ToJsonString(), "--by", user.Id.ToString()];
-            if (rows.Count > 0)
+            // Once for all rows: one item, holding them.
+            var values = (JsonObject?)request.Values?.DeepClone() ?? [];
+            if (!perRow && rows.Count > 0)
+                values["rows"] = rows.DeepClone();
+            List<string> args = ["start", t.Definition.Name, "--node", t.Node.Id, "--values", values.ToJsonString(), "--by", user.Id.ToString()];
+            if (perRow)
             {
                 await File.WriteAllTextAsync(file, rows.ToJsonString(), token);
                 args.AddRange(["--rows-file", file]);
@@ -409,7 +453,7 @@ public sealed class AutomationTriggers(PipelineService pipelines, WorkflowServic
             var started = await hosts.WorkerCommandAsync(project, environment, args, token);
             if (!started.TryGetProperty("runId", out var id) || !Guid.TryParse(id.GetString(), out var runId))
                 throw new GearsException(GearsError.Conflict, started.TryGetProperty("error", out var e) ? e.GetString() ?? "It didn't start." : "It didn't start.");
-            var items = Math.Max(rows.Count, 1);
+            var items = perRow ? rows.Count : 1;
             runs.Record(project, environment, runId, t.Definition.Name, "Started", t.Node.Id, items, $"From a page, with {items} {(items == 1 ? "item" : "items")}", by);
             return new PageActionResult(Pipeline, runId.ToString(), "Running", null, null, items);
         }

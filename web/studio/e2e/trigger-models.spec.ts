@@ -19,7 +19,8 @@ const nodeTypes = [
       field('fileType', 'File type', { picks: 'fileType', when: { setting: 'takes', values: ['files'] } })
     ] },
   { key: 'PageActionTrigger', name: 'Page action', category: 'Triggers', description: 'Starts a run from a page.', gather: 'Item', changesShape: false, outputs: ['Success'],
-    settings: [field('model', 'Model', { picks: 'anyModel' })], assembly: null, kind: 'Trigger', standard: true },
+    settings: [field('model', 'Model', { picks: 'anyModel' }), { ...field('runs', 'Runs'), type: 'choice', options: ['oncePerRow', 'onceForAllRows'], default: 'oncePerRow' }],
+    assembly: null, kind: 'Trigger', standard: true },
   { key: 'SetValues', name: 'Set values', category: 'Transform & Map', description: 'Sets values.', gather: 'Item', changesShape: true, outputs: ['Success', 'Failure'],
     settings: [], assembly: null, kind: 'Transform', standard: true }
 ]
@@ -202,4 +203,11 @@ test('With two triggers into a step, Execute step runs over the source shown, an
   await output.getByRole('tab', { name: 'JSON' }).click()
   const shown = JSON.parse(await output.locator('pre').innerText())
   expect(shown).toEqual([{ rows: [{ Name: 'Felix Nguyen' }], greeted: true }])
+
+  // The Page action runs once per row, or once for all rows.
+  await page.keyboard.press('Escape')
+  await page.getByText('From a page', { exact: true }).first().dblclick()
+  const runs = page.getByRole('dialog').getByRole('combobox', { name: 'Runs' })
+  await expect(runs).toBeVisible()
+  expect(await runs.locator('option').allInnerTexts()).toEqual(['Once per row', 'Once for all rows'])
 })

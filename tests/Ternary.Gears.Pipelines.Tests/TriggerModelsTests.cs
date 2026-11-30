@@ -20,9 +20,27 @@ public sealed class TriggerModelsTests
     {
         Assert.Equal(("anyModel", false), (Field("ManualTrigger", "model").Picks, Field("ManualTrigger", "model").Required));
         Assert.Equal("anyModel", Field("PageActionTrigger", "model").Picks);
+        var runs = Field("PageActionTrigger", "runs");
+        Assert.Equal(["oncePerRow", "onceForAllRows"], runs.Options!);
+        Assert.Equal("oncePerRow", runs.Default!.GetValue<string>());
         Assert.Equal(("model", true), (Field("RecordChangedTrigger", "model").Picks, Field("RecordChangedTrigger", "model").Required));
         // Schedule has none: its runs send when they were due.
         Assert.DoesNotContain(Type("ScheduleTrigger").Settings, f => f.Name == "model");
+    }
+
+    [Fact]
+    public void A_page_action_run_once_per_row_says_so_when_a_step_still_reads_rows()
+    {
+        NodeDefinition Node(string id, string type, JsonObject settings) => new() { Id = id, Type = type, Settings = settings };
+        PipelineDefinition Flow(JsonObject trigger) => new()
+        {
+            Name = "mail",
+            Nodes = [Node("page", "PageActionTrigger", trigger), Node("email", "SetValues", new JsonObject { ["values"] = new JsonArray(new JsonObject { ["name"] = "who", ["value"] = "{{ rows[0].Name }}" }) })],
+            Connections = [new NodeConnection { From = "page", Output = "Success", To = "email" }]
+        };
+        var warning = Assert.Single(PipelineChecks.Check(Flow([]), NodeHost.Standard), i => i.Path == "nodes[page]");
+        Assert.Contains("runs once per row, so email reads the row's values ({{ Name }}), not rows", warning.Message);
+        Assert.DoesNotContain(PipelineChecks.Check(Flow(new JsonObject { ["runs"] = "onceForAllRows" }), NodeHost.Standard), i => i.Path == "nodes[page]");
     }
 
     [Fact]

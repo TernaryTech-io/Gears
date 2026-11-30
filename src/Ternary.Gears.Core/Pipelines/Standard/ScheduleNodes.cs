@@ -67,6 +67,15 @@ public sealed class ScheduleTriggerNode : Node<ScheduleSettings>
     public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
 }
 
+/// <summary>How a page action runs on the rows it's passed (Trigger-Models-Plan decision 9).</summary>
+public enum PageActionRuns
+{
+    /// <summary>Each row its own run (a workflow) or item (a pipeline), holding the row's values.</summary>
+    OncePerRow,
+    /// <summary>One run, or one item, holding them all as <c>rows</c>.</summary>
+    OnceForAllRows
+}
+
 /// <summary>The Page action trigger's settings.</summary>
 public sealed class PageActionSettings
 {
@@ -76,14 +85,18 @@ public sealed class PageActionSettings
     [Picks(SettingPicks.AnyModel)]
     [Display(Name = "Model", Description = "What the rows it's passed are: a model, a file type or a shape. Shapes the steps after it and its test data, and rows that don't fit fail here.")]
     public string? Model { get; set; }
+
+    [Display(Name = "Runs", Description = "Once per row: each row its own run, whose values are the row's ({{ Name }}). Once for all rows: one run with them all as rows ({{ rows[0].Name }}), for a summary or a bulk action.")]
+    public PageActionRuns Runs { get; set; } = PageActionRuns.OncePerRow;
 }
 
 /// <summary>
 /// Timers &amp; Triggers: a run started from an app's page, by its "Run automation" action
-/// (decision 42), with the rows it passes (a table's selected rows). A workflow gets one item
-/// holding <c>rows</c> and the action's values, and its last step's first item (or a Respond
-/// node's body) goes back to the page. A pipeline gets an item per row. Only callers with the
-/// role it names may run it (decision 43).
+/// (decision 42), with the rows it passes (a table's selected rows). Once per row (the default):
+/// a workflow runs for each row, its item the row's values and the action's, and the page gets
+/// each run's result as a list; a pipeline gets an item per row. Once for all rows: one item
+/// holding <c>rows</c> and the action's values, and a workflow's last step's first item (or a
+/// Respond node's body) goes back to the page. Only callers with the role it names may run it (decision 43).
 /// </summary>
 [NodeType("Page action", Key = "PageActionTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
     Description = "Starts a run from an app's page, on the rows it passes (a table's selected rows).")]

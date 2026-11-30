@@ -79,6 +79,10 @@ public static partial class PipelineChecks
     /// <summary>Whether a pipeline's (or a node's) name can be a file name and part of a node key: letters, digits, <c>-</c> and <c>_</c>.</summary>
     public static bool IsName(string? name) => name is not null && NamePattern().IsMatch(name);
 
+    /// <summary>An expression reading <c>rows</c>.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"\{\{[^}]*\brows\b")]
+    private static partial System.Text.RegularExpressions.Regex RowsExpression();
+
     /// <summary>The most items a node's test data holds.</summary>
     public const int MaxTestItems = 50;
 
@@ -123,6 +127,11 @@ public static partial class PipelineChecks
                 Error(path, testData);
             if (node.Type == "ExplorerActionTrigger" && Standard.ExplorerActionSettings.Legacy(node.Settings) is { } legacy)
                 Warn(path, legacy);
+            // Once per row (the default since Trigger-Models-Plan step 7), there's no rows: a step reading it reads nothing.
+            if (node.Type == "PageActionTrigger" && !(node.Settings["runs"] is System.Text.Json.Nodes.JsonValue runs && runs.TryGetValue<string>(out var how)
+                    && string.Equals(how, "onceForAllRows", StringComparison.OrdinalIgnoreCase))
+                && pipeline.Nodes.FirstOrDefault(n => n != node && RowsExpression().IsMatch(n.Settings.ToJsonString())) is { } reader)
+                Warn(path, $"It runs once per row, so {reader.Name ?? reader.Id} reads the row's values ({{{{ Name }}}}), not rows: choose Once for all rows to keep rows.");
             if (find is null)
                 continue;
             if (find(node.Type) is null)

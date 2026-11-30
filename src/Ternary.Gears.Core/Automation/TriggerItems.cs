@@ -33,7 +33,8 @@ public static class TriggerItems
 
     /// <summary>
     /// <paramref name="count"/> items the trigger could send, from the project's models. A Page
-    /// action's workflow gets one item holding them all as <c>rows</c>; its pipeline (<paramref name="pipeline"/>) an item per row.
+    /// action sends an item per row, or (once for all rows) one holding them all as <c>rows</c>,
+    /// for a pipeline (<paramref name="pipeline"/>) and a workflow alike.
     /// </summary>
     /// <exception cref="GearsException">It isn't a trigger with a model, or there's no model by the name its settings give.</exception>
     public static TriggerItemsResult Make(ModelDocument document, string type, JsonObject settings, int count, int seed, bool pipeline)
@@ -60,7 +61,10 @@ public static class TriggerItems
         List<JsonObject> items = type switch
         {
             "ManualTrigger" => records,
-            "PageActionTrigger" => pipeline ? records : [new JsonObject { ["rows"] = new JsonArray([.. records]) }],
+            // Once per row (the default), each item is a row; once for all rows, one item holds them.
+            "PageActionTrigger" => settings["runs"] is JsonValue runs && runs.TryGetValue<string>(out var how) && string.Equals(how, "onceForAllRows", StringComparison.OrdinalIgnoreCase)
+                ? [new JsonObject { ["rows"] = new JsonArray([.. records]) }]
+                : records,
             "RecordChangedTrigger" => [.. records.Select(r => new JsonObject
             {
                 ["model"] = model!.Name,
