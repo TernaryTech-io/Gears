@@ -21,6 +21,9 @@ public sealed record GroupsRequest(IReadOnlyList<AutomationGroupEntry>? Groups);
 /// <summary>Execute step: the pipeline as drawn, the node to run, and its input states (none for a first step).</summary>
 public sealed record StepRequest(PipelineDefinition Pipeline, string Node, List<System.Text.Json.Nodes.JsonObject>? Inputs);
 
+/// <summary>A trigger's items (Trigger-Models-Plan step 3): its type and settings, how many, the seed, and whether it's a pipeline's.</summary>
+public sealed record TriggerItemsRequest(string? Type, System.Text.Json.Nodes.JsonObject? Settings, int? Count, int? Seed, string? Kind);
+
 internal static class PipelineEndpoints
 {
     /// <summary>
@@ -49,6 +52,19 @@ internal static class PipelineEndpoints
             var definition = AutomationTemplates.Create(found, request.Name, request.Values ?? []);
             return Results.Ok(new { pipeline = definition, issues = PipelineChecks.Check(definition, NodeHost.Standard) });
         });
+
+        // What a trigger with a model sends, and test data for it (Trigger-Models-Plan step 3): items made
+        // by rules from Development's models at its head. Anyone on the project; nothing is saved.
+        api.MapPost("/projects/{id}/automation/trigger-items", async (string id, TriggerItemsRequest request, ProjectService projects, Modeling.ModelService models,
+            HttpContext context, CancellationToken token) =>
+        {
+            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
+            if (string.IsNullOrWhiteSpace(request.Type))
+                throw new GearsException(GearsError.Validation, "Say which trigger.");
+            var document = (await models.ReadAsync(project, token, shapes: true)).Document;
+            return Results.Ok(TriggerItems.Make(document, request.Type.Trim(), request.Settings ?? [], request.Count ?? 3, request.Seed ?? 1,
+                pipeline: string.Equals(request.Kind, "pipeline", StringComparison.OrdinalIgnoreCase)));
+        }).RequireAuthorization();
 
         // Their groups and the workflows' (.gears/groups.json): read by anyone on the project, in an
         // environment; arranged by Builders on Development, committed at once.

@@ -185,6 +185,12 @@ public sealed class FileExplorer(EnvironmentCatalogs catalogs, ProjectFiles file
                 }
             });
         }
+        // A file of a file type holds its fields too (Trigger-Models-Plan step 3), as the trigger's test data shows them.
+        var files = items.Select(i => i["file"] as System.Text.Json.Nodes.JsonObject).OfType<System.Text.Json.Nodes.JsonObject>().ToList();
+        var fields = await types.FieldsAsync(project, slug, [.. files.Select(f => (f["id"]!.GetValue<string>(), (string?)f["fileType"]?.GetValue<string>()))], token);
+        foreach (var file in files)
+            if (fields.TryGetValue(file["id"]!.GetValue<string>(), out var values))
+                file["fields"] = values;
         return items;
     }
 

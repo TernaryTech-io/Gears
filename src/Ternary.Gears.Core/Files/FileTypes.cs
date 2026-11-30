@@ -121,6 +121,24 @@ public sealed class FileTypes(EnvironmentCatalogs catalogs, NodeHost host, Licen
     }
 
     /// <summary>
+    /// Files' fields, by their ids (Trigger-Models-Plan step 3: an Explorer action's items hold them):
+    /// each file of a file type with its record's values; Unclassified files and ones with no record aren't listed.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, JsonObject>> FieldsAsync(GearsProject project, EnvironmentSlug slug, IReadOnlyList<(string Id, string? Type)> files,
+        CancellationToken token = default)
+    {
+        Dictionary<string, JsonObject> fields = new(StringComparer.Ordinal);
+        var typed = files.Where(f => !string.IsNullOrWhiteSpace(f.Type) && EnvironmentCatalogs.TryKey(f.Id) is not null).ToList();
+        if (typed.Count == 0)
+            return fields;
+        await using var scope = await host.CreateAsync(project, slug, dryRun: false, log, token);
+        foreach (var (id, type) in typed)
+            if (scope.Models.Find(type!) is { } model && IsFileType(model) && scope.Models.Fetch(model, EnvironmentCatalogs.TryKey(id)!) is { } record)
+                fields[id] = Values(model, record);
+        return fields;
+    }
+
+    /// <summary>
     /// Sets a file's type and fills in its fields: its record in the type's table is made or
     /// changed (keyed by the file's id), one in its old type's is removed, and the catalog names
     /// the type. Unclassified (or none) takes the file's type off.
