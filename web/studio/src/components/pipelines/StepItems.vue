@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Items as a step gets or gives them, for the node modal's Input and Output: by output when there
 // are several, as a table (a column per value, a field needing review marked with its message)
-// or as JSON. Long lists show their first rows; the count says how many there are.
+// or as JSON. Long lists show their first rows; the count says how many there are. The JSON is each
+// item's values, as {{ }} reads them (Trigger-Models-Plan decision 12); its fields' results are the table's.
 import { computed, ref, watch } from 'vue'
 import type { StepState } from '../../api'
 
@@ -30,7 +31,7 @@ const fieldOf = (item: ShownItem, column: string) => {
 const otherProblems = (item: ShownItem) => Object.entries(item.state.fields ?? {})
   .filter(([k, f]) => f.status === 'needsReview' && !columns.value.some(c => c.toLowerCase() === k.toLowerCase()))
 const text = (value: unknown) => value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
-const json = computed(() => JSON.stringify(shown.value.slice(0, MAX).map(i => i.state), null, 2))
+const json = computed(() => JSON.stringify(shown.value.slice(0, MAX).map(i => i.state.values ?? {}), null, 2))
 </script>
 
 <template>

@@ -537,9 +537,12 @@ function sampleStates(id: string): StepState[] {
   const parsed = JSON.parse(text)
   return (Array.isArray(parsed) ? parsed : [parsed]).map(values => ({ values }))
 }
-/** A node's input: its sample values for a first step, else what its connections brought (null until they've all been executed). */
-function inputsOf(id: string): StepState[] | null {
-  const parents = parentsOf(id)
+/**
+ * A node's input: its sample values for a first step, else what its connections brought (null until
+ * they've all been executed); with `from`, only that connection's.
+ */
+function inputsOf(id: string, from?: { id: string; output: string }): StepState[] | null {
+  const parents = parentsOf(id).filter(c => !from || (c.from === from.id && c.output === from.output))
   if (!parents.length) return sampleStates(id)
   const items = parents.map(itemsFrom)
   return items.some(i => i === null) ? null : items.flatMap(i => i!.map(x => x.state))
@@ -553,13 +556,13 @@ const modalInput = computed<StepInput | null>(() => {
     : { kind: 'first' }
 })
 /** Executes a node on the server over its input, executing the steps before it first when they haven't been. */
-async function execute(id: string, depth = 0) {
+async function execute(id: string, depth = 0, from?: { id: string; output: string }) {
   if (!pipeline.value || depth > 25) return
-  let inputs = inputsOf(id)
+  let inputs = inputsOf(id, from)
   if (inputs === null) {
-    for (const c of parentsOf(id))
+    for (const c of parentsOf(id).filter(c => !from || c.from === from.id))
       if (!executions.value[c.from]) await execute(c.from, depth + 1)
-    inputs = inputsOf(id)
+    inputs = inputsOf(id, from)
     if (inputs === null) return // one before it couldn't be executed
   }
   running.value = id
@@ -1038,7 +1041,7 @@ async function packageAdded() {
       <NodeModal v-model:open="modalOpen" :pipeline="pipeline" :node-id="modalNode" :node-types="nodeTypes" :issues="issues" :read-only="readOnly"
         :choices="choices" :project-id="projectId" :executions="executions" :running="running" :input="modalInput" :kind="isWorkflow ? 'workflow' : 'pipeline'"
         :sample="modalNode ? samples[modalNode] ?? testDataText(modalNode) : ''" @update:sample="v => modalNode && setSample(modalNode, v)"
-        :run="modalRun" :can-decide="canEdit" @decided="decided" @execute="id => execute(id)" @remove="removeFromModal" />
+        :run="modalRun" :can-decide="canEdit" @decided="decided" @execute="(id, from) => execute(id, 0, from)" @remove="removeFromModal" />
 
       <!-- Run: the values it starts with -->
       <TModal v-model:open="runOpen" :title="`Run ${pipeline.name}`"

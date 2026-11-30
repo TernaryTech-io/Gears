@@ -41,7 +41,8 @@ const props = defineProps<{
   kind?: 'pipeline' | 'workflow'
 }>()
 const open = defineModel<boolean>('open', { default: false })
-const emit = defineEmits<{ execute: [id: string]; remove: [id: string]; 'update:sample': [text: string]; decided: [] }>()
+/** Execute step: the node, and with several sources the one shown, whose items alone it runs over (Trigger-Models-Plan decision 10). */
+const emit = defineEmits<{ execute: [id: string, from?: { id: string; output: string }]; remove: [id: string]; 'update:sample': [text: string]; decided: [] }>()
 /** The run item whose path the Output side shows, if one. */
 const pathItem = ref<string | null>(null)
 watch(() => [props.nodeId, props.run?.runId], () => { pathItem.value = null })
@@ -86,6 +87,11 @@ const source = ref(0)
 watch(() => props.nodeId, () => { source.value = 0 })
 const sources = computed(() => props.input?.kind === 'from' ? props.input.sources : [])
 const current = computed(() => sources.value[source.value] ?? sources.value[0] ?? null)
+function executeShown() {
+  if (!node.value) return
+  const shown = sources.value.length > 1 ? current.value : null
+  emit('execute', node.value.id, shown ? { id: shown.id, output: shown.output } : undefined)
+}
 const sampleError = computed(() => {
   if (!props.sample.trim()) return undefined
   try {
@@ -184,7 +190,7 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
         </div>
         <div class="ms-auto d-flex align-items-center gap-2">
           <TTooltip :text="executable ? 'Run it over the input, on the server. A dry run: nothing is written.' : info?.workerOnly ? 'Code runs only in the Worker.' : 'Your own node types run only in the Worker.'">
-            <TButton icon="player-play" label="Execute step" :loading="running === node.id" :disabled="!executable || busy || readOnly || !!sampleError" @click="emit('execute', node.id)" />
+            <TButton icon="player-play" label="Execute step" :loading="running === node.id" :disabled="!executable || busy || readOnly || !!sampleError" @click="executeShown" />
           </TTooltip>
           <TButton v-if="!readOnly" variant="ghost" color="error" icon="trash" aria-label="Remove the node" @click="emit('remove', node.id)" />
         </div>

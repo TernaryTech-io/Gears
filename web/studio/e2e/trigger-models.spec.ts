@@ -18,6 +18,8 @@ const nodeTypes = [
       { ...field('takes', 'Takes'), type: 'choice', options: ['files', 'folders'], default: 'files' },
       field('fileType', 'File type', { picks: 'fileType', when: { setting: 'takes', values: ['files'] } })
     ] },
+  { key: 'PageActionTrigger', name: 'Page action', category: 'Triggers', description: 'Starts a run from a page.', gather: 'Item', changesShape: false, outputs: ['Success'],
+    settings: [field('model', 'Model', { picks: 'anyModel' })], assembly: null, kind: 'Trigger', standard: true },
   { key: 'SetValues', name: 'Set values', category: 'Transform & Map', description: 'Sets values.', gather: 'Item', changesShape: true, outputs: ['Success', 'Failure'],
     settings: [], assembly: null, kind: 'Transform', standard: true }
 ]
@@ -32,11 +34,24 @@ const review = {
   name: 'review', description: null, stages: [], connections: [],
   nodes: [{ id: 'picked', type: 'ExplorerActionTrigger', name: 'Picked', worker: 'default', settings: { takes: 'files' }, retry: { attempts: 1, delaySeconds: 5, whenQuiet: false }, position: { x: 40, y: 40 } }]
 }
+const retry = { attempts: 1, delaySeconds: 5, whenQuiet: false }
+// Two triggers into one step: Manual with no test data, and a Page action with its rows.
+const mail = {
+  name: 'mail', description: null, stages: [],
+  connections: [{ from: 'start', output: 'Success', to: 'set' }, { from: 'page', output: 'Success', to: 'set' }],
+  nodes: [
+    { id: 'start', type: 'ManualTrigger', name: 'Start', worker: 'default', settings: {}, retry, position: { x: 40, y: 40 } },
+    { id: 'page', type: 'PageActionTrigger', name: 'From a page', worker: 'default', settings: { model: 'Customer' }, retry, position: { x: 40, y: 240 },
+      testData: { rows: [{ Name: 'Felix Nguyen' }] } },
+    { id: 'set', type: 'SetValues', name: 'Greet', worker: 'default', settings: {}, retry, position: { x: 320, y: 140 } }
+  ]
+}
 const customer = (n: number) => ({ Id: `${n}`.padStart(32, '0'), Name: `Ada ${n}`, Email: `ada${n}@example.com` })
 
 async function serve(page: Page) {
   const asked: { count?: number; seed?: number; settings?: Record<string, unknown> }[] = []
   const saved: unknown[] = []
+  const steps: { node: string; inputs: { values: Record<string, unknown> }[] }[] = []
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -54,8 +69,20 @@ async function serve(page: Page) {
       ] }, provider: 'SqlLite', canEdit: true, build: { builtCommit: 'abc', saves: 0, since: null, changes: [], needsConfirmation: false } })
     if (path === '/api/projects/p1/nodes') return json(route, { commit: 'abc', described: true, since: null, builtAt: null, nodeTypes, pipelines: [], unreadable: [], packages: [] })
     if (path === '/api/projects/p1/workflows')
-      return json(route, { commit: 'abc', pipelines: [{ name: 'greet', description: null, nodes: 2, connections: 1, workers: [] }, { name: 'review', description: null, nodes: 1, connections: 0, workers: [] }], unreadable: [] })
+      return json(route, { commit: 'abc', pipelines: [{ name: 'greet', description: null, nodes: 2, connections: 1, workers: [] }, { name: 'review', description: null, nodes: 1, connections: 0, workers: [] },
+        { name: 'mail', description: null, nodes: 3, connections: 2, workers: [] }], unreadable: [] })
     if (path === '/api/projects/p1/workflows/greet' && request.method() === 'GET') return json(route, { commit: 'abc', pipeline: workflow, issues: [] })
+    if (path === '/api/projects/p1/workflows/mail' && request.method() === 'GET') return json(route, { commit: 'abc', pipeline: mail, issues: [] })
+    if (path === '/api/projects/p1/pipelines/step') {
+      const body = request.postDataJSON() as { node: string; inputs: { values: Record<string, unknown> }[] }
+      steps.push(body)
+      const inputs = body.inputs.length ? body.inputs : [{ values: {} }]
+      return json(route, {
+        outcomes: inputs.map((_, i) => ({ input: i, outcome: 'Success', output: 'Success', message: null })),
+        items: inputs.map((s, i) => ({ input: i, output: 'Success', state: { values: body.node === 'set' ? { ...s.values, greeted: true } : s.values, fields: body.node === 'set' ? { greeted: { status: 'ok' } } : {} }, source: null, emitted: false })),
+        total: inputs.length, writes: [], log: [], milliseconds: 3
+      })
+    }
     if (path === '/api/projects/p1/workflows/review' && request.method() === 'GET') return json(route, { commit: 'abc', pipeline: review, issues: [] })
     if (path === '/api/projects/p1/workflows/greet' && request.method() === 'PUT') {
       const body = request.postDataJSON() as { workflow: unknown }
@@ -81,7 +108,7 @@ async function serve(page: Page) {
   })
   await page.setViewportSize({ width: 1440, height: 1000 })
   page.setDefaultTimeout(15_000)
-  return { asked, saved }
+  return { asked, saved, steps }
 }
 
 test('A Manual trigger picks its model, shows what it sends, and generates test data saved with the flow', async ({ page }) => {
@@ -155,4 +182,24 @@ test('An Explorer action takes files or folders, and one file type whose fields 
   // Folders: no file type to pick.
   await takes.selectOption({ index: 1 })
   await expect(dialog.getByRole('combobox', { name: 'File type' })).toHaveCount(0)
+})
+
+test('With two triggers into a step, Execute step runs over the source shown, and the JSON is the values', async ({ page }) => {
+  const { steps } = await serve(page)
+  await page.goto('/projects/p1/workflows')
+  await page.getByRole('button', { name: 'mail', exact: true }).click()
+  await page.getByText('Greet', { exact: true }).first().dblclick()
+  const dialog = page.getByRole('dialog')
+
+  // The Page action's rows: picked as the source, then executed alone.
+  await dialog.getByRole('combobox', { name: 'From' }).selectOption({ label: 'From a page · Success' })
+  await dialog.getByRole('button', { name: 'Execute step' }).click()
+  await expect.poll(() => steps.find(s => s.node === 'set')?.inputs.length).toBe(1)
+  expect(steps.find(s => s.node === 'set')!.inputs[0].values).toEqual({ rows: [{ Name: 'Felix Nguyen' }] })
+
+  // The output as JSON: the values, as {{ }} reads them, without the item's wrapper.
+  const output = dialog.getByRole('region', { name: 'Output' })
+  await output.getByRole('tab', { name: 'JSON' }).click()
+  const shown = JSON.parse(await output.locator('pre').innerText())
+  expect(shown).toEqual([{ rows: [{ Name: 'Felix Nguyen' }], greeted: true }])
 })
