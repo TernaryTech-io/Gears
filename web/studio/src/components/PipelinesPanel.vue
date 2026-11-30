@@ -1036,7 +1036,7 @@ async function packageAdded() {
         </nav>
       </div>
       <NodeModal v-model:open="modalOpen" :pipeline="pipeline" :node-id="modalNode" :node-types="nodeTypes" :issues="issues" :read-only="readOnly"
-        :choices="choices" :project-id="projectId" :executions="executions" :running="running" :input="modalInput"
+        :choices="choices" :project-id="projectId" :executions="executions" :running="running" :input="modalInput" :kind="isWorkflow ? 'workflow' : 'pipeline'"
         :sample="modalNode ? samples[modalNode] ?? testDataText(modalNode) : ''" @update:sample="v => modalNode && setSample(modalNode, v)"
         :run="modalRun" :can-decide="canEdit" @decided="decided" @execute="id => execute(id)" @remove="removeFromModal" />
 

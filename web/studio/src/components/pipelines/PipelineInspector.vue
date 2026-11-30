@@ -55,10 +55,12 @@ const isStored = (m: RecordModel) => !m.shape && !m.source
 const modelsFor = (f: NodeSettingField) => (props.choices?.models ?? [])
   .filter(m => m.name && (f.picks === 'anyModel' ? true : f.picks === 'model' ? isStored(m) : f.picks === 'shape' ? m.shape
     : f.picks === 'fileType' ? m.fileType : isStored(m) || m.shape))
+const modelGroups = ['Models', 'External Data Sources', 'File Types', 'Shapes']
+const groupOf = (m: RecordModel) => m.shape ? 'Shapes' : m.source ? 'External Data Sources' : m.fileType ? 'File Types' : 'Models'
 /** A picker's items; the value it has stays listed (shown as missing) when it's gone, so it isn't lost unseen. */
 function pickItems(f: NodeSettingField) {
   const current = setting(f.name)
-  let items: { label: string; value: string; description?: string; icon?: string }[]
+  let items: { label: string; value: string; description?: string; icon?: string; group?: string }[]
   if (f.picks === 'property') {
     const owner = f.of ? String(setting(f.of) ?? '') : ''
     const model = (props.choices?.models ?? []).find(m => m.name === owner)
@@ -68,8 +70,12 @@ function pickItems(f: NodeSettingField) {
   else if (f.picks === 'file')
     items = (props.choices?.files ?? []).map(name => ({ label: name, value: name, icon: 'file' }))
   else
-    items = modelsFor(f).map(m => ({ label: m.name, value: m.name, icon: m.shape ? 'shape' : m.source ? 'plug-connected' : 'table',
-      description: m.shape ? 'Shape' : m.source ? m.source : undefined }))
+    // Grouped (Trigger-Models-Plan step 5): Models, External Data Sources, File Types, Shapes.
+    items = modelsFor(f)
+      .map(m => ({ m, group: modelGroups.indexOf(groupOf(m)) }))
+      .sort((a, b) => a.group - b.group)
+      .map(({ m }) => ({ label: m.name, value: m.name, icon: m.shape ? 'shape' : m.source ? 'plug-connected' : m.fileType ? 'file-description' : 'table',
+        description: m.source ? m.source : undefined, group: groupOf(m) }))
   if (typeof current === 'string' && current && !items.some(i => i.value === current))
     items.unshift({ label: current, value: current, description: 'Not found', icon: 'alert-triangle' })
   return [{ label: 'None', value: '' }, ...items]

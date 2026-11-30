@@ -6,7 +6,7 @@
 // one that hasn't been executes it first); a first step runs once, with sample values if it's given
 // any. Execute step runs Gears' own node types on the server, as a dry run.
 import { computed, ref, watch } from 'vue'
-import { api, appStubOf, errorText, type RunNodeProfile, type EnvironmentSlug, type JsonValue, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type StepResult, type WorkItemStatus } from '../../api'
+import { api, appStubOf, errorText, type TriggerItemsResult, type RunNodeProfile, type EnvironmentSlug, type JsonValue, type NodeTypeInfo, type PipelineChoices, type PipelineDefinition, type PipelineIssue, type StepResult, type WorkItemStatus } from '../../api'
 import { session } from '../../session'
 import PipelineInspector from './PipelineInspector.vue'
 import StepItems, { type ShownItem } from './StepItems.vue'
@@ -37,6 +37,8 @@ const props = defineProps<{
   run?: ShownRun | null
   /** Whether the viewer may decide held items. */
   canDecide?: boolean
+  /** Whether it's a pipeline's or a workflow's: a Page action sends a workflow its rows together. */
+  kind?: 'pipeline' | 'workflow'
 }>()
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ execute: [id: string]; remove: [id: string]; 'update:sample': [text: string]; decided: [] }>()
@@ -95,8 +97,49 @@ const sampleError = computed(() => {
   }
 })
 
+// A trigger with a model (Trigger-Models-Plan step 5): what it sends follows its model, asked of the
+// server as its settings change; Generate test data makes items in that shape.
+const modelTriggers = new Set(['manualtrigger', 'pageactiontrigger', 'recordchangedtrigger', 'exploreractiontrigger'])
+const takesModel = computed(() => !!node.value && modelTriggers.has(node.value.type.toLowerCase()))
+const shaped = ref<TriggerItemsResult | null>(null)
+const shapeError = ref('')
+let shapeTimer: ReturnType<typeof setTimeout> | undefined
+const shapeKey = computed(() => takesModel.value && open.value && node.value ? `${node.value.type}|${JSON.stringify(node.value.settings)}|${props.kind}` : '')
+watch(shapeKey, key => {
+  clearTimeout(shapeTimer)
+  if (!key) { shaped.value = null; return }
+  shapeTimer = setTimeout(async () => {
+    try {
+      shaped.value = await api.triggerItems(props.projectId, { type: node.value!.type, settings: node.value!.settings, count: 1, seed: 1, kind: props.kind })
+      shapeError.value = ''
+    } catch (e) {
+      shaped.value = null
+      shapeError.value = errorText(e, 'What it sends couldn\'t be worked out.')
+    }
+  }, 300)
+}, { immediate: true })
+const testCount = ref(3)
+let seed = 0
+const generating = ref(false)
+async function generate() {
+  if (!node.value) return
+  if (props.sample.trim() && !confirm('Replace its test data with new records?')) return
+  generating.value = true
+  try {
+    const made = await api.triggerItems(props.projectId, { type: node.value.type, settings: node.value.settings, count: testCount.value, seed: ++seed, kind: props.kind })
+    shapeError.value = ''
+    emit('update:sample', JSON.stringify(made.items.length === 1 ? made.items[0] : made.items, null, 2))
+  } catch (e) {
+    shapeError.value = errorText(e, 'Test data couldn\'t be made.')
+  } finally {
+    generating.value = false
+  }
+}
+
 // A trigger that says what it sends: its fields (each a path, its kind and an example), and an example to start with.
-const sends = computed(() => info.value?.sends ?? null)
+const sends = computed(() => (takesModel.value ? shaped.value?.sends : null) ?? info.value?.sends ?? null)
+/** A field the steps after it read, as an expression shows it. */
+const firstField = computed(() => sentFields.value.find(f => f.kind !== 'list')?.path ?? null)
 const sentFields = computed(() => sends.value ? fieldsOf(sends.value) : [])
 function fieldsOf(value: JsonValue, path = ''): { path: string; kind: string; example: string }[] {
   if (value && typeof value === 'object' && !Array.isArray(value))
@@ -160,14 +203,25 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
         <TEmpty v-if="run" icon="route" title="Each item's own way in"
           description="This node's items in the run are on the right. Open one to see the values it arrived with, and what each node before it changed." />
         <div v-else-if="input?.kind === 'first'" class="p-3 vstack gap-2 overflow-auto">
-          <p v-if="sends" class="small text-secondary mb-0">
+          <p v-if="takesModel" class="small text-secondary mb-0">
+            Nothing comes before it: a run starts here with what it sends{{ shaped?.model ? `, in ${shaped.model}'s shape` : '' }}. Generate test data in that shape, or write your own.
+          </p>
+          <p v-else-if="sends" class="small text-secondary mb-0">
             Nothing comes before it: a run starts here with the item it sends. Fill in an example to test the steps after it, and change its values to a real file's.
           </p>
           <p v-else class="small text-secondary mb-0">Nothing comes before it: it runs once, with an empty item, as a run starts it. Give it values to start with, if it reads them.</p>
+          <TAlert v-if="shapeError" color="warning" :title="shapeError" class="mb-0" />
+          <div v-else-if="takesModel && shaped?.note" class="small text-secondary" data-testid="trigger-note">{{ shaped.note }}</div>
+          <div v-if="takesModel && sends" class="d-flex align-items-end gap-2" data-testid="generate-test-data">
+            <TFormField label="Records" class="mb-0" style="width: 6rem">
+              <TInput v-model.number="testCount" type="number" min="1" max="50" size="sm" :disabled="readOnly" aria-label="How many records" />
+            </TFormField>
+            <TButton size="sm" icon="wand" label="Generate test data" :loading="generating" :disabled="readOnly || !(testCount >= 1 && testCount <= 50)" @click="generate" />
+          </div>
           <div v-if="sends" class="vstack gap-1">
             <div class="d-flex align-items-center gap-2">
               <span class="small fw-medium">What it sends</span>
-              <TButton class="ms-auto" size="sm" variant="outline" color="neutral" icon="wand" label="Example" :disabled="readOnly"
+              <TButton v-if="!takesModel" class="ms-auto" size="sm" variant="outline" color="neutral" icon="wand" label="Example" :disabled="readOnly"
                 title="Fill Starting values with an example of the item, in its shape" @click="fillExample" />
             </div>
             <table class="table table-sm small mb-0 sent-fields">
@@ -178,7 +232,7 @@ const when = computed(() => execution.value ? new Date(execution.value.at).toLoc
                 </tr>
               </tbody>
             </table>
-            <div class="small text-secondary">The steps after it read these as <code v-pre>{{ file.name }}</code>.</div>
+            <div v-if="firstField" class="small text-secondary">The steps after it read these as <code>{{ '{' + '{ ' + firstField + ' }' + '}' }}</code>.</div>
           </div>
           <TFormField label="Starting values (JSON)" :error="sampleError"
             hint="An object, or a list of them for several items. Saved with the flow as its test data: Execute step and Run start from it, real runs never do.">

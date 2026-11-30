@@ -725,6 +725,8 @@ export interface PipelineNode {
   /** A first step's test data (Trigger-Models-Plan step 4): an object or a list of them, saved with the flow; real runs never read it. */
   testData?: Record<string, unknown> | Record<string, unknown>[] | null
 }
+/** What a trigger with a model sends (Trigger-Models-Plan step 3): test records put as it puts real ones; `sends` is the first. */
+export interface TriggerItemsResult { model: string | null; sends: Record<string, JsonValue> | null; items: Record<string, JsonValue>[]; note: string | null }
 /** A node's output connected to another node. */
 export interface PipelineConnection { from: string; output: string; to: string }
 /** A pipeline as it's saved in .gears/pipelines/{name}.json. */
@@ -1954,6 +1956,9 @@ export const api = {
     }
   },
   /** Runs a workflow as drawn on Development, by hand (Builders): it writes for real, and returns the run with its trace. */
+  /** What a trigger with a model sends, and test data for it, from Development's models; nothing is saved. */
+  triggerItems: (id: string, ask: { type: string; settings: Record<string, unknown>; count?: number; seed?: number; kind?: 'pipeline' | 'workflow' }) =>
+    request<TriggerItemsResult>('POST', `/projects/${id}/automation/trigger-items`, ask),
   runWorkflow: (id: string, workflow: PipelineDefinition, values?: Record<string, unknown>) =>
     request<WorkflowRunInfo>('POST', `/projects/${id}/workflows/run`, { workflow, values }),
   /** A project's workflow runs, newest first, without their traces. */
