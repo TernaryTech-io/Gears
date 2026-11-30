@@ -164,6 +164,45 @@ public sealed class GearsModels
         return instance;
     }
 
+    /// <summary>
+    /// What keeps <paramref name="values"/> from fitting <paramref name="model"/> (Trigger-Models-Plan
+    /// step 9, a Manual or Page action trigger's run check): a required value missing or empty, a
+    /// value its property's type can't hold, text longer than its property allows. Names match
+    /// ignoring case; values the model hasn't are let be. A key given as text (a dataset's value)
+    /// isn't checked here: the Import node reads it against the dataset. None when it fits.
+    /// </summary>
+    public static IReadOnlyList<string> Misfits(GearsModel model, JsonObject values)
+    {
+        List<string> missing = [];
+        List<string> wrong = [];
+        foreach (var property in model.Properties.Where(p => p.Name != nameof(IRecord.Id)))
+        {
+            var value = values.FirstOrDefault(v => string.Equals(v.Key, property.Name, StringComparison.OrdinalIgnoreCase)).Value;
+            if (value is null || value is JsonValue blank && blank.TryGetValue<string>(out var empty) && empty.Length == 0)
+            {
+                if (property.Required)
+                    missing.Add(property.Name);
+                continue;
+            }
+            var isKey = property.Type == typeof(Key) || Nullable.GetUnderlyingType(property.Type) == typeof(Key);
+            if (isKey && value is JsonValue keyText && keyText.TryGetValue<string>(out _))
+                continue;
+            try
+            {
+                var read = value.Deserialize(property.Type, Json);
+                if (property.MaxLength is { } most && read is string text && text.Length > most)
+                    wrong.Add($"{property.Name} is {text.Length} characters long, more than its {most}");
+            }
+            catch (Exception e) when (e is JsonException or NotSupportedException or InvalidOperationException)
+            {
+                wrong.Add($"{property.Name} can't hold {Shorten(value.ToJsonString())}: it takes {Standard.Correction.Describe(property.Type)}");
+            }
+        }
+        return [.. missing.Count == 0 ? [] : new[] { $"{string.Join(", ", missing)} {(missing.Count == 1 ? "is" : "are")} required" }, .. wrong];
+    }
+
+    private static string Shorten(string json) => json.Length > 40 ? json[..39] + "…" : json;
+
     /// <summary>Sets <paramref name="values"/> on an instance of the model; the <c>Id</c> isn't set from them.</summary>
     /// <exception cref="JsonException">A value doesn't fit its property's type.</exception>
     public static void Set(GearsModel model, object instance, JsonObject values)

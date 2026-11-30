@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ternary.Gears.Expressions;
+using Ternary.Gears.Pipelines.Data;
 
 namespace Ternary.Gears.Pipelines.Standard;
 
@@ -11,9 +12,39 @@ namespace Ternary.Gears.Pipelines.Standard;
 /// </summary>
 [NodeType("Manual", Key = "ManualTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
     Description = "Starts a run by hand: from the Studio, or the API. The values it's started with go on.")]
-public sealed class ManualTriggerNode : Node<ManualTriggerSettings>
+public sealed class ManualTriggerNode(GearsModels? models = null) : Node<ManualTriggerSettings>
 {
-    public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+    public override Task<NodeResult> RunAsync(NodeContext context)
+        => Task.FromResult(TriggerFit.Problem(models, Settings.Model, context.State.Values, rows: false) is { } problem ? Failure(problem) : Success());
+}
+
+/// <summary>
+/// The run check of a trigger with a model (Trigger-Models-Plan step 9): the values a Manual or Page
+/// action run starts with must fit its model (<see cref="GearsModels.Misfits"/>), or the run fails
+/// at the trigger, saying why. No model, no check.
+/// </summary>
+internal static class TriggerFit
+{
+    /// <summary>The most rows a failure names.</summary>
+    private const int Named = 3;
+
+    /// <summary>Why the values don't fit; null when they do. With <paramref name="rows"/>, each of their <c>rows</c> is checked instead.</summary>
+    public static string? Problem(GearsModels? models, string? model, JsonObject values, bool rows)
+    {
+        if (models is null || string.IsNullOrWhiteSpace(model))
+            return null;
+        if (models.Find(model.Trim()) is not { } found)
+            return $"There's no model, file type or shape {model.Trim()} any more: choose its model again.";
+        if (!rows)
+            return GearsModels.Misfits(found, values) is { Count: > 0 } misfits ? $"The values don't fit {found.Name}: {string.Join("; ", misfits)}." : null;
+        var problems = (values["rows"] as JsonArray ?? []).Select((row, i) => (Row: i + 1, Misfits: row is JsonObject fields
+                ? GearsModels.Misfits(found, fields) : [$"it isn't an object of values"]))
+            .Where(r => r.Misfits.Count > 0).ToList();
+        return problems.Count == 0 ? null
+            : $"{problems.Count} {(problems.Count == 1 ? "row doesn't" : "rows don't")} fit {found.Name}: "
+              + string.Join(" ", problems.Take(Named).Select(p => $"Row {p.Row}: {string.Join("; ", p.Misfits)}."))
+              + (problems.Count > Named ? $" And {problems.Count - Named} more." : "");
+    }
 }
 
 /// <summary>The Manual trigger's settings (Trigger-Models-Plan step 2).</summary>

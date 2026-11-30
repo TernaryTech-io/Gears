@@ -125,6 +125,8 @@ public sealed class WorkflowRunner(NodeHost host, IDataSourceProvider<IGearsReco
             foreach (var entry in workflow.EntryNodes().Where(n => startAt is null || n.Id == startAt))
                 arrived[entry.Id].Add((WorkState.Of(values), null));
             var steps = 0;
+            // A trigger refusing what it's started with (its run check, Trigger-Models-Plan step 9), with nothing on its Failure: the run fails, saying why.
+            string? refused = null;
             foreach (var node in order)
             {
                 var items = arrived[node.Id];
@@ -173,11 +175,17 @@ public sealed class WorkflowRunner(NodeHost host, IDataSourceProvider<IGearsReco
                         Send(i, state, from, source ?? run.Source, true);
                     if (run.Result.Outcome is NodeOutcome.Success or NodeOutcome.Failure)
                         Send(i, run.State, output, run.Source, false);
+                    if (run.Result.Outcome == NodeOutcome.Failure && refused is null && NodeHost.Standard.Find(node.Type)?.Kind == NodeKind.Trigger
+                        && !workflow.From(node.Id, nameof(NodeOutcome.Failure)).Any())
+                        refused = run.Result.Message ?? $"{node.Name ?? node.Id} refused what the run started with.";
                 }
                 trace.Add(new WorkflowStepTrace(node.Id, node.Type, at, (long)Stopwatch.GetElapsedTime(watch).TotalMilliseconds,
                     [.. items.Take(TraceItems).Select((item, i) => new StepItem(i, null, NodeHost.Json(item.State), item.Source, false))], items.Count,
                     outcomes, sent, total));
+                if (refused is not null)
+                    break;
             }
+            error = refused;
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {

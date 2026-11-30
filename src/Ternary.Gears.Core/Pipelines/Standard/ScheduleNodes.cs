@@ -100,9 +100,12 @@ public sealed class PageActionSettings
 /// </summary>
 [NodeType("Page action", Key = "PageActionTrigger", Category = "Triggers", Kind = NodeKind.Trigger,
     Description = "Starts a run from an app's page, on the rows it passes (a table's selected rows).")]
-public sealed class PageActionTriggerNode : Node<PageActionSettings>
+public sealed class PageActionTriggerNode(Data.GearsModels? models = null) : Node<PageActionSettings>
 {
-    public override Task<NodeResult> RunAsync(NodeContext context) => Task.FromResult(Success());
+    // Once per row, the item is the row (and the action's values); once for all rows, each of its rows is checked.
+    public override Task<NodeResult> RunAsync(NodeContext context)
+        => Task.FromResult(TriggerFit.Problem(models, Settings.Model, context.State.Values, rows: Settings.Runs == PageActionRuns.OnceForAllRows) is { } problem
+            ? Failure(problem) : Success());
 }
 
 /// <summary>What an Explorer action takes: files or folders.</summary>
