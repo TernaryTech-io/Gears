@@ -63,6 +63,36 @@ holds, the steps after it can pick its fields, and test data can be generated fo
   against the model's definition. That's the project's model JSON, so it works on the server's
   workflow runner and in the Worker. A failure names the property and the problem.
 
+## Revision: writing {{ }} in workflows (the user, 2026-11-29)
+
+The user couldn't get a value from a Page action's rows into an Email node.
+
+**What went wrong:**
+- **Two triggers fed the node** (Manual and Page action). Execute step ran over both sources' items
+  together. Manual's empty item gave the subject "This is a test message !".
+- **The Body used `{{ values.rows[0].Name }}`.** Expressions read an item's values directly, so it's
+  `{{ rows[0].Name }}`. The Input pane's JSON shows each item as `{ "values": { … } }`, which made
+  the `values.` prefix look right.
+- **The fields are plain text boxes:** no completion, no preview, no list of fields.
+
+**Decisions:**
+
+9. **Page action gets a setting:** "Once per row" (the default) or "Once for all rows".
+   - Per row: each selected row starts its own run, and the item is the row (`{{ Name }}`).
+   - For all rows: one run, and the item holds `rows` (`{{ rows[0].Name }}`). This is for a
+     summary or a bulk action.
+   - A pipeline already gets one item per row.
+10. **Execute step runs over the source shown.** With several sources, the Input pane's source
+    picker decides which items run, so what's on the left is what runs.
+11. **The `{{ }}` fields in workflows get completion, a live preview and a field picker.**
+    - Typing `{{` closes it and offers the input's names and the functions.
+    - Under each field, its value on the first input item shows, or what's wrong.
+    - An "Insert field" menu lists the input's fields.
+    - The names come from what the node gets: the last execution of the steps before it, else
+      the trigger's test data, else its model's shape.
+12. **The Input and Output JSON show the values only:** what expressions read. The fields' results
+    (Ok, Needs review) stay in the Table view.
+
 ## Found while building
 
 - **Step 2:**
@@ -105,6 +135,12 @@ holds, the steps after it can pick its fields, and test data can be generated fo
    - Generate test data (how many, then generate; replacing asks first).
    - Explorer action's new settings.
    - Playwright tests.
-6. **The run check.**
+6. **Execute step and the JSON view** (decisions 10 and 12): the source shown is what runs, and
+   the JSON shows the values only. Playwright tests.
+7. **Page action, once per row or for all rows** (decision 9). The setting, the page action's runs
+   and the reply to the page, the test data's shape, and server tests.
+8. **Completion, preview and field picker** (decision 11). The Page Builder's expression engine
+   (`expressions.ts`, `completionAt`) is reused, with the node's input as the names. Playwright tests.
+9. **The run check.**
    - Manual and Page action values against the model, on the server's runner and in the Worker.
    - Server tests: a missing required value, a wrong type, and rows that fit.
