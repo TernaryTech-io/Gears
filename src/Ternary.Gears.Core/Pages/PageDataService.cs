@@ -181,13 +181,17 @@ public sealed record PageDataRequest(string? Page, string? Item, DataItem? Defin
 /// <summary>A page of rows, the values in <paramref name="Columns"/>' order, and how many match in all.</summary>
 /// <param name="Related">For each key column asked for: its keys on this page, and the names of the records they point to.</param>
 /// <param name="Included">
-/// For each relation the item includes: the records its rows' keys point to, by key, each by
-/// field (Related-Records-Plan). A key without a record isn't there. A relation the reader may
-/// not read is left out.
+/// For each relation the item includes (Related-Records-Plan): a has-one's records by the key
+/// that points to them, each by field (a key without a record isn't there); a has-many's
+/// <see cref="PageDataIncludedList"/> by the row's key (a row without any isn't there). A
+/// relation the reader may not read is left out.
 /// </param>
 public sealed record PageDataResult(IReadOnlyList<QueryColumn> Columns, IReadOnlyList<object?[]> Rows, long? Total,
     IReadOnlyDictionary<string, Dictionary<string, string?>>? Related = null,
-    IReadOnlyDictionary<string, Dictionary<string, Dictionary<string, object?>>>? Included = null);
+    IReadOnlyDictionary<string, Dictionary<string, object>>? Included = null);
+
+/// <summary>A row's has-many records, as a data item includes them: at most <see cref="PageDataService.MaxIncludedPerRow"/>, and whether it has more.</summary>
+public sealed record PageDataIncludedList(IReadOnlyList<Dictionary<string, object?>> Records, bool More);
 
 /// <summary>A relation key's choices for an editor: the related model (or dataset) and field asked for.</summary>
 public sealed record PageDataChoicesRequest(string Model, string Field);
@@ -217,6 +221,9 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     /// <summary>The most relations one data item includes.</summary>
     public const int MaxIncludes = 10;
 
+    /// <summary>The most records of a has-many one row includes.</summary>
+    public const int MaxIncludedPerRow = 100;
+
     /// <summary>How bindings and saved queries are read.</summary>
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { AllowOutOfOrderMetadataProperties = true };
 
@@ -225,11 +232,12 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     public async Task<PageDataSchema> SchemaAsync(GearsProject project, CancellationToken token = default, ModelDocument? draft = null)
     {
         var document = draft ?? (await models.ReadAsync(project, token)).Document;
+        var joinTables = JoinTables.Parse(await workspace.ReadModelSnapshotAsync(project, null, token));
         List<PageDataSource> sources = [new(null, ProjectDatabase, "Database",
-            [.. document.Models.Where(m => m.Source is null && m.Name.Length > 0).Select(m => ModelOf(m, document))])];
+            [.. document.Models.Where(m => m.Source is null && m.Name.Length > 0).Select(m => ModelOf(m, document, joinTables))])];
         // A database's models whose tables Check again marked missing aren't read.
         sources.AddRange(document.DataSources.Select(s => new PageDataSource(s.Name, s.Name, s.Kind.ToString(),
-            [.. document.Models.Where(m => m.Source == s.Name && m.Name.Length > 0 && !m.Missing && !m.Embedded).Select(m => ModelOf(m, document))],
+            [.. document.Models.Where(m => m.Source == s.Name && m.Name.Length > 0 && !m.Missing && !m.Embedded).Select(m => ModelOf(m, document, joinTables))],
             s is { Kind: DataSourceKind.Database, Database.ReadOnly: false })));
         List<PageDataQuery> described = [];
         foreach (var query in saved.ForPages(project))
@@ -365,34 +373,41 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
 
     /// <summary>
     /// The records a page's rows' relations point to, for each relation the item includes
-    /// (Related-Records-Plan step 1): one <c>In</c> read of the target per relation, with all of
-    /// its fields, by key. The target is read as the item's own model is: the caller must be able
-    /// to read it (one they can't is left out), and a File model's grants narrow it.
+    /// (Related-Records-Plan steps 1 and 2), each read as the item's own model is: the caller must
+    /// be able to read the target (one they can't is left out), and a File model's grants narrow it.
+    /// <list type="bullet">
+    /// <item>A has-one: one <c>In</c> read of the target by the rows' keys, all of its fields; by key.</item>
+    /// <item>A has-many: the item's model joined along the relation for the rows' keys (a key the
+    /// targets hold, or a many-to-many's join table), and the matches counted; by the row's key, at
+    /// most <see cref="MaxIncludedPerRow"/> each, <see cref="QueryRunner.MaxRows"/> in all, with
+    /// whether there are more.</item>
+    /// </list>
     /// </summary>
-    private async Task<Dictionary<string, Dictionary<string, Dictionary<string, object?>>>> IncludedAsync(GearsProject project, EnvironmentSlug environment,
+    private async Task<Dictionary<string, Dictionary<string, object>>> IncludedAsync(GearsProject project, EnvironmentSlug environment,
         string? source, string modelName, QueryResult result, List<string> include, Func<IReadOnlyList<string>, Task>? mayRead, Func<QueryModel, Task>? limit,
         CancellationToken token)
     {
-        Dictionary<string, Dictionary<string, Dictionary<string, object?>>> found = [];
+        Dictionary<string, Dictionary<string, object>> found = [];
         DataSourceOptions? options = null;
-        IReadOnlyList<RecordModel> siblings;
+        List<IncludeRead> includes;
         if (source is null)
-            siblings = [.. (await DocumentAsync(project, environment, token)).Models.Where(m => m.Source is null)];
+        {
+            var document = await DocumentAsync(project, environment, token);
+            if (document.Models.FirstOrDefault(m => m.Name == modelName && m.Source is null) is not { } own)
+                return found;
+            includes = IncludesOf(own, document, await JoinTablesAsync(project, environment, token));
+        }
         else
         {
             options = (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source);
-            if (options is not { Kind: DataSourceKind.Database, Models: { } models })
+            if (options is not { Kind: DataSourceKind.Database, Models: { } models } || models.FirstOrDefault(m => m.Name == modelName) is not { } own)
                 return found;
-            siblings = [.. models];
+            includes = DatabaseIncludesOf(own, models);
         }
-        if (siblings.FirstOrDefault(m => m.Name == modelName) is not { } model)
-            return found;
-        var includes = IncludesOf(model, siblings, options is not null);
         var names = result.Columns.Select(c => c.Name).ToList();
         foreach (var name in include.Distinct(StringComparer.Ordinal).Take(MaxIncludes))
         {
-            var (relation, targetKey) = includes.FirstOrDefault(i => i.Include.Name == name);
-            if (relation is null || names.IndexOf(relation.Key) is var index && index < 0)
+            if (includes.FirstOrDefault(i => i.Include.Name == name) is not { } relation || names.IndexOf(relation.Include.Key) is var index && index < 0)
                 continue;
             var keys = result.Rows.Select(r => KeyText(r[index])).Where(k => k.Length > 0).Distinct().Take(QueryRunner.MaxRows).ToList();
             if (keys.Count == 0)
@@ -400,63 +415,126 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 found[name] = [];
                 continue;
             }
-            var read = new QueryModel
-            {
-                Source = relation.Target,
-                Filter = new FilterGroup { Children = [new FilterCondition { Field = targetKey, Operator = FilterOperator.In, Values = keys }] },
-                Take = QueryRunner.MaxRows
-            };
-            QueryResult records;
+            async Task<QueryResult> Run(QueryModel read) => options is null
+                ? (await queries.RunAsync(project, read, environment, token, limit)).Result
+                : (await databases.RunAsync(project, environment, options, read, token)).Result;
+            FilterGroup Keyed(string field) => new() { Children = [new FilterCondition { Field = field, Operator = FilterOperator.In, Values = keys }] };
             try
             {
                 if (mayRead is not null)
-                    await mayRead([relation.Target]);
-                records = options is null
-                    ? (await queries.RunAsync(project, read, environment, token, limit)).Result
-                    : (await databases.RunAsync(project, environment, options, read, token)).Result;
+                    await mayRead([relation.Include.Target]);
+                if (!relation.Include.Many)
+                {
+                    var records = await Run(new QueryModel { Source = relation.Include.Target, Filter = Keyed(relation.TargetKey), Take = QueryRunner.MaxRows });
+                    var columns = records.Columns.Select(c => c.Name).ToList();
+                    var at = columns.IndexOf(relation.TargetKey);
+                    if (at >= 0)
+                        found[name] = records.Rows.Where(r => KeyText(r[at]).Length > 0).GroupBy(r => KeyText(r[at]))
+                            .ToDictionary(g => g.Key, g => (object)Record(columns, g.First(), null));
+                    continue;
+                }
+                // The many side: counted per row, then read in one go, the rows' keys in order.
+                QueryJoin Join() => new() { Name = name, Source = relation.Include.Target, Relation = relation.Relation, Kind = JoinKind.Inner };
+                var counts = await Run(new QueryModel
+                {
+                    Source = modelName, Joins = [Join()], Filter = Keyed(relation.Include.Key),
+                    GroupBy = [new QueryGroup(relation.Include.Key)], Aggregates = [new QueryAggregate(AggregateFunction.Count, Name: "n")]
+                });
+                var rows = await Run(new QueryModel
+                {
+                    Source = modelName, Joins = [Join()], Filter = Keyed(relation.Include.Key),
+                    Sort = [new QuerySort(relation.Include.Key)], Take = QueryRunner.MaxRows
+                });
+                var lists = counts.Rows.Where(r => KeyText(r[0]).Length > 0)
+                    .ToDictionary(r => KeyText(r[0]), r => (Count: Convert.ToInt64(r[1], System.Globalization.CultureInfo.InvariantCulture), Records: new List<Dictionary<string, object?>>()));
+                var columnsOf = rows.Columns.Select(c => c.Name).ToList();
+                var keyAt = columnsOf.IndexOf(relation.Include.Key);
+                foreach (var row in rows.Rows)
+                    if (keyAt >= 0 && lists.TryGetValue(KeyText(row[keyAt]), out var list) && list.Records.Count < MaxIncludedPerRow)
+                        list.Records.Add(Record(columnsOf, row, name + "."));
+                found[name] = lists.ToDictionary(l => l.Key, l => (object)new PageDataIncludedList(l.Value.Records, l.Value.Count > l.Value.Records.Count));
             }
             catch (GearsException e) when (e.Error == GearsError.Forbidden)
             {
                 // Not the reader's to see: the rows come without it.
-                continue;
             }
-            var columns = records.Columns.Select(c => c.Name).ToList();
-            var at = columns.IndexOf(targetKey);
-            if (at < 0)
-                continue;
-            found[name] = records.Rows.Where(r => KeyText(r[at]).Length > 0).GroupBy(r => KeyText(r[at]))
-                .ToDictionary(g => g.Key, g => columns.Select((c, i) => (c, i)).ToDictionary(x => x.c, x => g.First()[x.i]));
         }
         return found;
     }
 
-    /// <summary>
-    /// The relations a model's data item can include, each with its target's key field: the Project
-    /// Database's has-ones to another of its models (by <see cref="ModelMapper.ForeignKeyOf"/>), or a
-    /// Database Data Source's foreign keys to a model of the same database with one key. Not a
-    /// dataset's (its key's name already comes with <c>Related</c>), and not a file's.
-    /// </summary>
-    private static List<(PageDataInclude Include, string TargetKey)> IncludesOf(RecordModel model, IEnumerable<RecordModel> siblings, bool database)
+    /// <summary>A row's values by field: all of them, or a join's (named <c>{prefix}Field</c>), without the prefix.</summary>
+    private static Dictionary<string, object?> Record(List<string> columns, object?[] row, string? prefix)
     {
-        List<(PageDataInclude, string)> found = [];
-        foreach (var relation in model.Relations.Where(r => r.Kind == RelationKind.HasOne && r.Name.Length > 0))
+        Dictionary<string, object?> record = [];
+        for (var i = 0; i < columns.Count; i++)
+            if (prefix is null)
+                record[columns[i]] = row[i];
+            else if (columns[i].StartsWith(prefix, StringComparison.Ordinal))
+                record[columns[i][prefix.Length..]] = row[i];
+        return record;
+    }
+
+    /// <summary>A relation a data item can include, and how it's read: a has-one by its target's key, a has-many along its join relation.</summary>
+    private sealed record IncludeRead(PageDataInclude Include, string TargetKey, string? Relation = null);
+
+    /// <summary>
+    /// The relations a Project Database model's data item can include: its has-ones to another of
+    /// its models (by <see cref="ModelMapper.ForeignKeyOf"/>), and its has-manys to them as queries
+    /// join them (<see cref="QueryRelations.Of"/>: a key the targets hold, or a many-to-many's join
+    /// table, which needs <paramref name="joinTables"/>). Not a dataset's (a key's name comes with
+    /// <c>Related</c>), not one other models hold, and not a list stored with the record.
+    /// </summary>
+    private static List<IncludeRead> IncludesOf(RecordModel model, ModelDocument document, IReadOnlyList<JoinTable> joinTables)
+    {
+        bool IsModel(string name) => document.Models.Any(m => m.Name == name && m.Source is null);
+        List<IncludeRead> found = [];
+        foreach (var relation in model.Relations.Where(r => r.Kind == RelationKind.HasOne && r.Name.Length > 0 && IsModel(r.Target)))
+            if (ModelMapper.ForeignKeyOf(relation) is { } key)
+                found.Add(new(new PageDataInclude(relation.Name, relation.Target, key), "Id"));
+        foreach (var many in QueryRelations.Of(document, model.Name, joinTables).Where(r => r.Many && !r.Name.Contains('.') && IsModel(r.Target)))
+            if (many.Link is not null || many.On is [{ From: "Id" }])
+                found.Add(new(new PageDataInclude(many.Name, many.Target, "Id", Many: true), "Id", many.Name));
+        return found;
+    }
+
+    /// <summary>
+    /// The relations a Database Data Source's model's data item can include: its foreign keys to a
+    /// model of the same database with one key, and the has-manys that are another's foreign key
+    /// back to it (<see cref="QueryRelations.OfDatabase"/>), by one key column.
+    /// </summary>
+    private static List<IncludeRead> DatabaseIncludesOf(RecordModel model, IReadOnlyList<RecordModel> models)
+    {
+        List<IncludeRead> found = [];
+        foreach (var relation in model.Relations.Where(r => r.Kind == RelationKind.HasOne && r.Name.Length > 0 && !r.Missing))
         {
-            if (!database)
-            {
-                if (ModelMapper.ForeignKeyOf(relation) is { } key && siblings.Any(m => m.Name == relation.Target && m.Source is null))
-                    found.Add((new PageDataInclude(relation.Name, relation.Target, key), "Id"));
-                continue;
-            }
-            if (relation.Missing || relation.ForeignKey is not { Length: > 0 } foreign
-                || !model.Properties.Any(p => p.Name == foreign && !p.Missing)
-                || siblings.FirstOrDefault(m => m.Name == relation.Target && !m.Missing) is not { } target)
+            if (relation.ForeignKey is not { Length: > 0 } foreign || !model.Properties.Any(p => p.Name == foreign && !p.Missing)
+                || models.FirstOrDefault(m => m.Name == relation.Target && !m.Missing) is not { } target)
                 continue;
             var keys = target.Properties.Where(p => p.Key is not null && !p.Missing).ToList();
             if (keys.Count == 1)
-                found.Add((new PageDataInclude(relation.Name, relation.Target, foreign), keys[0].Name));
+                found.Add(new(new PageDataInclude(relation.Name, relation.Target, foreign), keys[0].Name));
+        }
+        // A database's has-manys are mostly the other side of another table's foreign key, which this
+        // model doesn't list: named by that model in the plural (CrmContacts), and by the key's
+        // relation too when that model has several back to this one (CrmContactsByAccount).
+        var many = QueryRelations.OfDatabase(models, model.Name).Where(r => r.Many && r.On.Count == 1).ToList();
+        HashSet<string> taken = [.. model.Properties.Select(p => p.Name), .. model.Relations.Select(r => r.Name), .. found.Select(f => f.Include.Name)];
+        foreach (var relation in many)
+        {
+            var dot = relation.Name.IndexOf('.');
+            var plural = relation.Target.EndsWith('s') ? relation.Target : relation.Target + "s";
+            var name = dot < 0 ? relation.Name
+                : many.Count(r => r.Target == relation.Target && r.Name.Contains('.')) > 1 ? $"{plural}By{relation.Name[(dot + 1)..]}" : plural;
+            if (dot >= 0 && !taken.Add(name))
+                continue;
+            found.Add(new(new PageDataInclude(name, relation.Target, relation.On[0].From, Many: true), relation.On[0].To, relation.Name));
         }
         return found;
     }
+
+    /// <summary>The join tables of <paramref name="environment"/>'s database, from the model snapshot at its commit, for many-to-manys.</summary>
+    private async Task<IReadOnlyList<JoinTable>> JoinTablesAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
+        => JoinTables.Parse(await workspace.ReadModelSnapshotAsync(project, environment.IsDevelopment ? null : environments.Info(project, environment).AppliedCommit, token));
 
     /// <summary>A key's value as text, as rows and their related records are matched by: invariant, empty for none.</summary>
     private static string KeyText(object? value) => value switch
@@ -1034,7 +1112,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             : throw new GearsException(GearsError.Validation, $"{environment} has nothing deployed yet.");
     }
 
-    private static PageDataModel ModelOf(RecordModel model, ModelDocument document)
+    private static PageDataModel ModelOf(RecordModel model, ModelDocument document, IReadOnlyList<JoinTable> joinTables)
         => model.Source is not null && document.DataSources.FirstOrDefault(s => s.Name == model.Source) is { Kind: DataSourceKind.Database }
             ? DatabaseModelOf(model, document)
             : new(model.Name,
@@ -1052,7 +1130,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 ? ModelMapper.ForeignKeysOf(document, model).DistinctBy(k => k.Name).Select(k =>
                     new PageDataField(k.Name, QueryFieldType.Key, true, QueryValues.OperatorsFor(QueryFieldType.Key), RelationOf(k.Target, document)))
                 : []
-        ], model.Source is null ? [.. IncludesOf(model, document.Models, database: false).Select(i => i.Include)] : null);
+        ], model.Source is null ? [.. IncludesOf(model, document, joinTables).Select(i => i.Include)] : null);
 
     /// <summary>
     /// A Database Data Source's model: its columns (not those Check again marked missing), each
@@ -1072,7 +1150,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                     target is var (to, _, display) ? new PageDataRelation(to.Name, display, false) : null,
                     Form: p.Form is { IsEmpty: false } ? p.Form : null, Generated: DatabaseCode.MadeByDatabase(model, p));
             })
-        ], [.. IncludesOf(model, document.Models.Where(m => m.Source == model.Source), database: true).Select(i => i.Include)]);
+        ], [.. DatabaseIncludesOf(model, [.. document.Models.Where(m => m.Source == model.Source)]).Select(i => i.Include)]);
 
     private static PageDataRelation? RelationOf(string name, ModelDocument document)
         => document.Models.FirstOrDefault(m => m.Name == name && m.Source is null) is { } target

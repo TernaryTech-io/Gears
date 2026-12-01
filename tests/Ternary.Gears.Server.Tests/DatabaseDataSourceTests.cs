@@ -199,6 +199,19 @@ public class DatabaseDataSourceTests
         var included = withAccounts.GetProperty("included").GetProperty(include.GetProperty("name").GetString()!);
         Assert.Equal(["1", "2"], included.EnumerateObject().Select(p => p.Name).Order());
         Assert.Equal("Birch Co", included.GetProperty("2").GetProperty("FullName").GetString());
+        // From the account: its contacts, the other side of that foreign key, named for them (step 2).
+        var accountIncludes = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmAccount")
+            .GetProperty("includes").EnumerateArray().Select(i => $"{i.GetProperty("name").GetString()}:{i.GetProperty("target").GetString()}:{i.GetProperty("many").GetBoolean()}");
+        Assert.Equal(["CrmContacts:CrmContact:True"], accountIncludes);
+        var withContacts = await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
+        {
+            definition = new { id = "i2", name = "accounts", source = "CRM Database", model = "CrmAccount", include = new[] { "CrmContacts" } },
+            skip = 0, take = 25
+        }, Json));
+        var contactsOf = withContacts.GetProperty("included").GetProperty("CrmContacts");
+        Assert.Equal(["ann@acme.test"], contactsOf.GetProperty("1").GetProperty("records").EnumerateArray().Select(r => r.GetProperty("Email").GetString()));
+        Assert.False(contactsOf.GetProperty("1").GetProperty("more").GetBoolean());
+        Assert.Equal(["bob@birch.test"], contactsOf.GetProperty("2").GetProperty("records").EnumerateArray().Select(r => r.GetProperty("Email").GetString()));
 
         // Step 6: the app's API answers it through its generated code, on the Vault's connection
         // string. Its own pages read it (keys only once it's included); a read-only connection isn't written.

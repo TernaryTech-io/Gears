@@ -123,8 +123,24 @@ workflow run from the page gets `7`, not the client, and a title can't say
    - Tests: `TriggerFitTests` (a ticket's Status record let be and not set), `PageDataTests` (the
      schema's includes, the save checks, a Viewer reading a saved item's suppliers, none for
      groups), `DatabaseDataSourceTests` (a contact's account, from the CRM database).
-2. **Include, has-many.** Lists by the back key or the join table, 100 per row and `More`, and the
-   overall cap. Tests: server tests (one-to-many and many-to-many; the cap).
+2. **Include, has-many.** *Built.*
+   - **Read as a join:** the item's model joined along the relation (`QueryRelations`, as the
+     Query Builder joins), for the rows' keys. This covers the key the targets hold (through an
+     inverse, or a single-sided has-many's kept key) and a many-to-many through EF's join table.
+     One grouped read counts each row's matches; one read (sorted by the row's key, at most
+     `QueryRunner.MaxRows`) gives the records. Each row keeps at most 100, without the join's
+     prefix.
+   - **Returned** in `Included[relation][row key]` as `{ records: [...], more }`. `more` is true
+     when the count is higher than the records given (past 100, or past the overall cap). A row
+     with none isn't there.
+   - **What's offered:** the Project Database's own has-manys to another of its models (not a
+     multi-select dataset's, nor the other side of a relation another model holds: add the
+     inverse to the model for that). A Database Data Source's tables rarely list their has-manys,
+     so the other side of another table's foreign key is offered, named by that model in the
+     plural (`CrmContacts`), plus `By{Relation}` when there are several (`CrmContactsByAccount`).
+   - Tests: `IncludeManyTests` (Project's Tasks, Notes and Members; a Person's Projects; 101 tasks
+     give 100 and `more`, as a Viewer reads a saved page), `DatabaseDataSourceTests` (an account's
+     contacts).
 3. **Include in the page.** Add the Page Builder's Include list, merge rows in the runtime, drop
    included values before a save, and add suggestions. Test: e2e (a title from
    `page.record.Client.Name`, a count of `page.record.Tasks`, a page action's row carrying
