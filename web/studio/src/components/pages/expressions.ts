@@ -13,8 +13,15 @@ import { DATE_FUNCTIONS, DATE_NAMES } from './dates.ts'
 
 export interface ExpressionFunction { name: string; least: number; most: number; signature: string; description: string; run: (...args: unknown[]) => unknown }
 
-/** What a name gives: the page's state (a component's values, a data item's, a variable, page, user, app). */
-export type NameReader = (name: string) => unknown
+/**
+ * One record of a model by its key, for record('Client', id) (Related-Records-Plan step 4): the
+ * record by field, or null (none, or not loaded yet). `source` is an External Data Source's name,
+ * null for the Project Database. The page gives it (step 5); without one, record gives null.
+ */
+export type RecordReader = (model: string, key: string, source: string | null) => unknown
+
+/** What a name gives: the page's state (a component's values, a data item's, a variable, page, user, app); and `records`, what record() reads. */
+export type NameReader = ((name: string) => unknown) & { records?: RecordReader }
 
 export class ExpressionError extends Error {}
 
@@ -147,6 +154,12 @@ export const FUNCTIONS: ExpressionFunction[] = [
   },
   { name: 'lower', least: 1, most: 1, signature: 'lower(text)', description: 'The text in lower case.', run: v => display(v).toLowerCase() },
   { name: 'upper', least: 1, most: 1, signature: 'upper(text)', description: 'The text in upper case.', run: v => display(v).toUpperCase() },
+  {
+    // Worked out by evaluate, through the page's RecordReader.
+    name: 'record', least: 2, most: 3, signature: "record('Model', key, 'Data source'?)",
+    description: "One record of a model by its key: record('Client', page.record.ClientId).Email. A third value names an External Data Source. Null when there's none.",
+    run: () => null
+  },
   {
     name: 'round', least: 1, most: 2, signature: 'round(number, decimals?)', description: 'The number rounded, to that many decimals.',
     run: (v, decimals) => {
@@ -297,6 +310,7 @@ function parse(tokens: Token[]): Node {
           while (take(','))
           expect(')')
         }
+        if (node.name === 'record') recordArguments(args)
         node = { kind: 'call', fn: node.name, args }
       } else return node
     }
@@ -332,6 +346,20 @@ function parse(tokens: Token[]): Node {
   const node = conditional()
   if (peek().kind !== 'end') throw new ExpressionError(`an expression can't go on with ${peek().value} there.`)
   return node
+}
+
+/** record's model, and its data source when it has one, are written as text, so what a page reads is known when it's saved. */
+function recordArguments(args: Node[]) {
+  const text = (n: Node | undefined) => n?.kind === 'literal' && typeof n.value === 'string' && n.value.trim().length > 0
+  if (args.length && !text(args[0])) throw new ExpressionError("record's model is written as text: record('Client', id).")
+  if (args.length > 2 && !text(args[2])) throw new ExpressionError("record's data source is written as text: record('Contact', id, 'CRM').")
+}
+
+/** A key as record reads it: text or a number, as text; null for none. */
+function keyOf(v: unknown): string | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : null
+  if (typeof v === 'string') return v.trim() || null
+  return null
 }
 
 const cache = new Map<string, Template | ExpressionError>()
@@ -381,6 +409,11 @@ function evaluate(node: Node, names: NameReader): unknown {
       const fn = functions.get(node.fn)
       if (!fn) throw new ExpressionError(`there's no function ${node.fn}.`)
       if (node.args.length < fn.least || node.args.length > fn.most) throw new ExpressionError(`${fn.name} takes ${fn.least === fn.most ? fn.least : `${fn.least} to ${fn.most}`} values: ${fn.signature}.`)
+      if (fn.name === 'record') {
+        const args = node.args.map(a => evaluate(a, names))
+        const key = keyOf(args[1])
+        return key === null ? null : names.records?.(String(args[0]), key, args.length > 2 ? String(args[2]) : null) ?? null
+      }
       return fn.run(...node.args.map(a => evaluate(a, names)))
     }
     case 'unary': {
@@ -458,6 +491,51 @@ export function completionAt(text: string, caret: number): { path: string[]; par
   const path = (match[1] ?? '').split('.').map(s => s.trim()).filter(Boolean)
   const partial = match[2] ?? ''
   return { path, partial, from: caret - partial.length }
+}
+
+/**
+ * The completion of a record() call at `caret` (Related-Records-Plan step 4): its model's name
+ * inside its first quotes, its data source's inside its third value's, or a field after the
+ * call's closing ) and a dot. Null elsewhere (completionAt then has the names).
+ */
+export function recordCompletionAt(text: string, caret: number):
+  { kind: 'model' | 'source' | 'field'; model: string | null; source: string | null; partial: string; from: number } | null {
+  const open = text.lastIndexOf('{{', caret)
+  if (open < 0 || text.lastIndexOf('}}', caret - 1) > open) return null
+  const before = text.slice(open + 2, caret)
+  const model = /\brecord\(\s*'([^']*)$/.exec(before)
+  if (model) return { kind: 'model', model: null, source: null, partial: model[1]!, from: caret - model[1]!.length }
+  // The key may call or index ((…) and […] a level deep); its data source is the third value.
+  const key = String.raw`(?:[^(),'\[\]]|'[^']*'|\([^()]*\)|\[[^\[\]]*\])*`
+  const source = new RegExp(String.raw`\brecord\(\s*'([^']+)'\s*,${key},\s*'([^']*)$`).exec(before)
+  if (source) return { kind: 'source', model: source[1]!, source: null, partial: source[2]!, from: caret - source[2]!.length }
+  const field = new RegExp(String.raw`\brecord\(\s*'([^']+)'\s*,${key}(?:,\s*'([^']*)'\s*)?\)\s*\.\s*([\p{L}_$][\p{L}\p{N}_$]*)?$`, 'u').exec(before)
+  if (field) return { kind: 'field', model: field[1]!, source: field[2] ?? null, partial: field[3] ?? '', from: caret - (field[3] ?? '').length }
+  return null
+}
+
+/** The models record() reads in text with expressions, each once (its data source null for the Project Database); throws an ExpressionError when it doesn't read. */
+export function recordsIn(text: string): { model: string; source: string | null }[] {
+  const found = new Map<string, { model: string; source: string | null }>()
+  const walk = (node: Node): void => {
+    switch (node.kind) {
+      case 'call':
+        if (node.fn === 'record' && node.args[0]?.kind === 'literal') {
+          const model = String(node.args[0].value)
+          const source = node.args[2]?.kind === 'literal' ? String(node.args[2].value) : null
+          found.set(`${source ?? ''}|${model}`, { model, source })
+        }
+        node.args.forEach(walk)
+        break
+      case 'member': walk(node.target); if (node.index) walk(node.index); break
+      case 'unary': walk(node.operand); break
+      case 'binary': walk(node.left); walk(node.right); break
+      case 'conditional': walk(node.test); walk(node.then); walk(node.else); break
+      case 'list': node.items.forEach(walk); break
+    }
+  }
+  for (const part of read(text).parts) if ('node' in part) walk(part.node)
+  return [...found.values()]
 }
 
 /** The names an expression reads (not the functions it calls), each once; throws an ExpressionError when it doesn't read. */

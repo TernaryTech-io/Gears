@@ -22,14 +22,17 @@ public sealed class ExpressionTests
     {
         var expected = Cases["cases"]!.AsArray().First(c => (string)c!["expression"]! == expression)!;
         var names = Ternary.Gears.Expressions.Expressions.NamesOf(Cases["names"]!.AsObject());
+        // record('Model', key, 'Source'?): the cases' records, by Source/Model then key.
+        RecordReader records = (model, key, source) => Cases["records"]?[source is null ? model : $"{source}/{model}"]?[key] is { } found
+            ? Ternary.Gears.Expressions.Expressions.FromJson(found) : null;
         if (expected["error"] is { } error)
         {
-            var thrown = Assert.Throws<ExpressionException>(() => Ternary.Gears.Expressions.Expressions.Evaluate(expression, names));
+            var thrown = Assert.Throws<ExpressionException>(() => Ternary.Gears.Expressions.Expressions.Evaluate(expression, names, records));
             Assert.Contains((string)error!, thrown.Message);
             Assert.NotNull(Ternary.Gears.Expressions.Expressions.Check(expression));
             return;
         }
-        var result = Ternary.Gears.Expressions.Expressions.ToJson(Ternary.Gears.Expressions.Expressions.Evaluate(expression, names));
+        var result = Ternary.Gears.Expressions.Expressions.ToJson(Ternary.Gears.Expressions.Expressions.Evaluate(expression, names, records));
         Assert.Equal(expected["result"]?.ToJsonString() ?? "null", result?.ToJsonString() ?? "null");
     }
 

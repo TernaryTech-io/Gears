@@ -559,7 +559,7 @@ public class PageRulesTests
         Assert.Equal("an expression can't have = there (it isn't JavaScript).", Check("{{ chosen = 1 }}"));
         Assert.Equal("an expression can't have { there (it isn't JavaScript).", Check("{{ {a: 1} }}"));
         Assert.Equal("only Gears' functions can be called, by name: count(list).", Check("{{ window.alert(1) }}"));
-        Assert.Equal("there's no function eval. Expressions have format, date, count, sum, join, includes, lower, upper, round, addDays, addMonths, addYears, startOf, endOf, daysBetween, formatDate.", Check("{{ eval('x') }}"));
+        Assert.Equal("there's no function eval. Expressions have format, date, count, sum, join, includes, lower, upper, record, round, addDays, addMonths, addYears, startOf, endOf, daysBetween, formatDate.", Check("{{ eval('x') }}"));
         Assert.Equal("there's no component, data item or variable named window.", Check("{{ window.location }}"));
         Assert.Equal("there's no component, data item or variable named constructor.", Check("{{ constructor }}"));
         Assert.Equal("an expression can't go on with orders there.", Check("{{ user orders }}"));

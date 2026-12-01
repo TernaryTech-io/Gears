@@ -95,6 +95,12 @@ test('The expression field suggests records, forms, modules and dates', async ({
   expect(await offered(page, title, '{{ page.record.Tasks.')).toEqual(['length'])
   expect(await offered(page, title, '{{ summary1.taskTable.selectedRow.Pro')).toEqual(expect.arrayContaining(['Project', 'ProjectId']))
   expect(await offered(page, title, '{{ summary1.taskTable.selectedRow.Project.')).toEqual(expect.arrayContaining(['Name', 'Status']))
+  // record(): a model's name in its quotes, then after the call, the model's fields (Related-Records-Plan step 4).
+  expect(await offered(page, title, "{{ record('")).toEqual(expect.arrayContaining(['Project', 'Task']))
+  expect(await offered(page, title, "{{ record('Ta")).toEqual(['Task'])
+  expect(await offered(page, title, "{{ record('Task', page.record.Id).")).toEqual(expect.arrayContaining(['Title', 'ProjectId']))
+  expect(await offered(page, title, "{{ record('Project', record('Task', page.params.id).ProjectId).Na")).toEqual(['Name'])
+  expect(await offered(page, title, '{{ rec')).toEqual(expect.arrayContaining(["record('Model', key, 'Data source'?)"]))
   // Gears' names and the date functions.
   expect(await offered(page, title, '{{ tod')).toEqual(expect.arrayContaining(['today']))
   expect(await offered(page, title, '{{ addD')).toEqual(expect.arrayContaining(['addDays(date, days)']))

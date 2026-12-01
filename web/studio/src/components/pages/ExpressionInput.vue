@@ -7,7 +7,7 @@ import { computed, nextTick, ref } from 'vue'
 import type { DataItem, ModuleDocument, PageComponent } from '../../api'
 import { useBuilder } from './builder'
 import { fieldsFor, usePageData, visibleItems } from './pageData'
-import { ExpressionError, FUNCTIONS, GLOBALS, asKind, completionAt, display, evaluateText, hasExpression, namesIn, read } from './expressions'
+import { ExpressionError, FUNCTIONS, GLOBALS, asKind, completionAt, display, evaluateText, hasExpression, namesIn, read, recordCompletionAt } from './expressions'
 
 const props = withDefaults(defineProps<{
   modelValue: string
@@ -150,6 +150,20 @@ function suggestionsFor(path: string[]): Suggestion[] {
   return value && typeof value === 'object' ? Object.keys(value).map(k => ({ label: k, detail: '', insert: k })) : []
 }
 
+/**
+ * Inside a record() call (Related-Records-Plan step 4): a model's name (the Project Database's,
+ * then its databases'), a database's name for its third value, or after it, the model's fields.
+ */
+function recordSuggestions(spot: NonNullable<ReturnType<typeof recordCompletionAt>>): Suggestion[] {
+  const sources = (data?.schema.value?.sources ?? []).filter(s => s.kind === 'Database')
+  if (spot.kind === 'model')
+    return sources.flatMap(s => s.models.map(m => ({ label: m.name, detail: s.label, insert: m.name,
+      description: s.name ? `Add its data source as the third value: record('${m.name}', id, '${s.name}').` : undefined })))
+  if (spot.kind === 'source')
+    return sources.filter(s => s.name && s.models.some(m => m.name === spot.model)).map(s => ({ label: s.name!, detail: 'Database', insert: s.name! }))
+  return fieldSuggestions({ source: spot.source, model: spot.model, query: null })
+}
+
 // ---- Completion ----
 const open = ref(false)
 const active = ref(0)
@@ -159,10 +173,11 @@ function update() {
   const el = field.value
   if (!el || props.disabled) return close()
   const caret = el.selectionStart ?? 0
-  const spot = completionAt(el.value, caret)
+  const inRecord = recordCompletionAt(el.value, caret)
+  const spot = inRecord ?? completionAt(el.value, caret)
   if (!spot) return close()
   const partial = spot.partial.toLowerCase()
-  const found = suggestionsFor(spot.path)
+  const found = (inRecord ? recordSuggestions(inRecord) : suggestionsFor((spot as { path: string[] }).path))
     .filter(s => s.insert.toLowerCase().startsWith(partial) || (partial.length > 1 && s.insert.toLowerCase().includes(partial)))
     .sort((a, b) => Number(!a.insert.toLowerCase().startsWith(partial)) - Number(!b.insert.toLowerCase().startsWith(partial)) || (partial ? a.insert.length - b.insert.length : 0))
     .slice(0, 50)

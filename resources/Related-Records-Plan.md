@@ -162,8 +162,23 @@ workflow run from the page gets `7`, not the client, and a title can't say
      `page.record.Tasks`, a table without the included columns, a page action's row carrying
      `Client` and `Tasks` to a workflow), `e2e/suggestions.spec.ts` (included relations and their
      fields), and the server tests reading `{ key, many, values }`.
-4. **`record` in the language.** Add it to both checkers and evaluators (shared expression
-   cases), with completion of model names and fields.
+4. **`record` in the language.** *Built.*
+   - **Both evaluators** (`expressions.ts`, `Expressions.cs`) and the page checker
+     (`PageExpressions`) have `record('Model', key, 'Data source'?)`. Its model, and its data source
+     when given, must be written as text (refused when read: "record's model is written as text").
+     A key is text or a number (trimmed); none, or an empty one, gives null.
+   - **It reads through a reader the host gives:** in the Studio, `NameReader.records`; on the
+     server, `Expressions.Evaluate(text, names, RecordReader)` (held for the synchronous run).
+     Without one, `record` gives null. Pages give theirs in step 5, workflows in step 6.
+   - **What's named:** `recordsIn(text)` (Studio) lists the models and data sources a text's calls
+     name, for step 5's save. `Expressions.RecordCalls(text, names, records?)` (server) lists each
+     call's model, source and key as far as they can be worked out, for step 6's reads first.
+   - **Completion in the page's expression field:** inside `record('`, the models of the Project
+     Database and its databases; in the third value, the databases that have the model; after
+     `record(…).`, the model's fields. A workflow's `{{ }}` fields get theirs in step 6, with its reads.
+   - Tests: 14 shared cases (`ExpressionCases.json`'s `records`: by key, a number key, none, a
+     database's, the text rules), `recordsIn` in `npm run test:expressions`, `RecordExpressionTests`
+     (the checker's rules, no reader, `RecordCalls` with a second round), `e2e/suggestions.spec.ts`.
 5. **`record` in pages.** Record the models a page names when it's saved, and add the
    `page-data/record` route with its access checks, the per-page cache with re-evaluation, and
    actions waiting for it. Tests: server tests (a model the page doesn't name refused), e2e (a

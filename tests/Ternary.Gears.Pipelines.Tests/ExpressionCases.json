@@ -1,5 +1,5 @@
 {
-  "about": "The {{ }} expressions' shared cases: the Studio's expressions.ts (npm run test:expressions) and the server's Expressions.cs (ExpressionTests) must give each one's result, or an error containing its error text. format() and date() show values in the reader's culture, and today, now and a moment's day depend on the time zone, so they're tested on each side alone.",
+  "about": "The {{ }} expressions' shared cases (records: what record('Model', key, 'Source'?) reads, by Source/Model then key): the Studio's expressions.ts (npm run test:expressions) and the server's Expressions.cs (ExpressionTests) must give each one's result, or an error containing its error text. format() and date() show values in the reader's culture, and today, now and a moment's day depend on the time zone, so they're tested on each side alone.",
   "names": {
     "name": "Ada Lovelace",
     "total": 1234.5,
@@ -15,7 +15,15 @@
     "spaced": " 7 ",
     "due": "2026-01-31",
     "leap": "2024-02-29",
-    "at": "2026-03-15T10:30:00Z"
+    "at": "2026-03-15T10:30:00Z",
+    "clientKey": "c1"
+  },
+  "records": {
+    "Client": {
+      "c1": { "Id": "c1", "Name": "Acme Ltd", "Email": "hello@acme.test" },
+      "7": { "Id": 7, "Name": "Seven Co" }
+    },
+    "CRM/Contact": { "k1": { "ContactId": "k1", "Email": "ann@acme.test" } }
   },
   "cases": [
     { "expression": "{{ name }}", "result": "Ada Lovelace" },
@@ -133,6 +141,20 @@
     { "expression": "{{ addDays(due, 'x') }}", "result": null },
     { "expression": "{{ formatDate(none, 'yyyy') }}", "result": "" },
     { "expression": "{{ addDays(due, 1) > due }}", "result": true },
-    { "expression": "{{ addDays(due) }}", "error": "addDays takes 2 values" }
+    { "expression": "{{ addDays(due) }}", "error": "addDays takes 2 values" },
+    { "expression": "{{ record('Client', 'c1').Name }}", "result": "Acme Ltd" },
+    { "expression": "Hello {{ record('Client', clientKey).Name }}", "result": "Hello Acme Ltd" },
+    { "expression": "{{ record('Client', ' c1 ').Email }}", "result": "hello@acme.test" },
+    { "expression": "{{ record('Client', 7).Name }}", "result": "Seven Co" },
+    { "expression": "{{ record('Client', none) }}", "result": null },
+    { "expression": "{{ record('Client', '') }}", "result": null },
+    { "expression": "{{ record('Client', 'nobody') }}", "result": null },
+    { "expression": "{{ record('Client', 'nobody').Name ?? 'none' }}", "result": "none" },
+    { "expression": "{{ record('Contact', 'k1', 'CRM').Email }}", "result": "ann@acme.test" },
+    { "expression": "{{ record('Contact', 'k1').Email }}", "result": null },
+    { "expression": "{{ record(name, 'c1') }}", "error": "record's model is written as text" },
+    { "expression": "{{ record('', 'c1') }}", "error": "record's model is written as text" },
+    { "expression": "{{ record('Client', 'c1', name) }}", "error": "record's data source is written as text" },
+    { "expression": "{{ record('Client') }}", "error": "record takes 2 to 3 values" }
   ]
 }

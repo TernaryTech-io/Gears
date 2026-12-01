@@ -9,6 +9,13 @@ namespace Ternary.Gears.Expressions;
 public sealed class ExpressionException(string message) : Exception(message);
 
 /// <summary>
+/// One record of a model by its key, for <c>record('Client', id)</c> (Related-Records-Plan step 4):
+/// the record by field, or null when there's none. <paramref name="source"/> names an External
+/// Data Source; null for the Project Database.
+/// </summary>
+public delegate object? RecordReader(string model, string key, string? source);
+
+/// <summary>
 /// The pages' expressions (<c>{{ }}</c>), worked out on the server: in pipelines' nodes (Map,
 /// Rule) and, later, workflows. The same small language the Studio reads
 /// (<c>web/studio/src/components/pages/expressions.ts</c>), with the same results for the same
@@ -36,7 +43,32 @@ public static class Expressions
     /// list); otherwise the text with each expression's value in it.
     /// </summary>
     /// <exception cref="ExpressionException">It doesn't read, or calls what it can't.</exception>
-    public static object? Evaluate(string text, Func<string, object?> names)
+    public static object? Evaluate(string text, Func<string, object?> names) => Evaluate(text, names, null);
+
+    /// <summary>
+    /// Works out text with expressions, <c>record('Client', id)</c> reading through
+    /// <paramref name="records"/> (Related-Records-Plan step 4); without one, it gives null.
+    /// </summary>
+    /// <exception cref="ExpressionException">It doesn't read, or calls what it can't.</exception>
+    public static object? Evaluate(string text, Func<string, object?> names, RecordReader? records)
+    {
+        var outer = _records;
+        _records = records;
+        try
+        {
+            return EvaluateRead(text, names);
+        }
+        finally
+        {
+            _records = outer;
+        }
+    }
+
+    /// <summary>What <c>record()</c> reads through, while <see cref="Evaluate(string, Func{string, object?}, RecordReader?)"/> works one out (it's synchronous).</summary>
+    [ThreadStatic]
+    private static RecordReader? _records;
+
+    private static object? EvaluateRead(string text, Func<string, object?> names)
     {
         var template = Read(text);
         if (template.Whole)
@@ -285,6 +317,8 @@ public static class Expressions
             ? string.Equals(s, v, StringComparison.OrdinalIgnoreCase) : Equals(item, a[1]))),
         new("lower", 1, 1, "lower(text)", a => Display(a[0]).ToLowerInvariant()),
         new("upper", 1, 1, "upper(text)", a => Display(a[0]).ToUpperInvariant()),
+        // Worked out by Run, through the RecordReader it's given.
+        new("record", 2, 3, "record('Model', key, 'Data source'?)", _ => null),
         new("round", 1, 2, "round(number, decimals?)", a =>
             a[0] is null or "" ? null : NumberOrNull(Math.Round(ToNumber(a[0]), Decimals(a.Length > 1 ? a[1] : null, 0), MidpointRounding.AwayFromZero))),
         // Dates (ExpressionDates, as the Studio's dates.ts).
@@ -543,6 +577,8 @@ public static class Expressions
                         throw new ExpressionException($"there's no function {name.Value}.");
                     if (arguments.Count < f.Least || arguments.Count > f.Most)
                         throw new ExpressionException($"{f.Name} takes {(f.Least == f.Most ? $"{f.Least}" : $"{f.Least} to {f.Most}")} values: {f.Signature}.");
+                    if (f.Name == "record")
+                        RecordArguments(arguments);
                     node = new Call(name.Value, arguments);
                 }
                 else
@@ -594,6 +630,89 @@ public static class Expressions
         }
     }
 
+    /// <summary>record's model, and its data source when it has one, are written as text, so what's read is known before it runs.</summary>
+    private static void RecordArguments(List<Node> arguments)
+    {
+        static bool IsText(Node? node) => node is Literal { Value: string text } && text.Trim().Length > 0;
+        if (!IsText(arguments[0]))
+            throw new ExpressionException("record's model is written as text: record('Client', id).");
+        if (arguments.Count > 2 && !IsText(arguments[2]))
+            throw new ExpressionException("record's data source is written as text: record('Contact', id, 'CRM').");
+    }
+
+    /// <summary>A key as record reads it: text or a number, as text; null for none.</summary>
+    private static string? KeyOf(object? v) => v switch
+    {
+        double d when double.IsFinite(d) => Display(d),
+        string s when s.Trim().Length > 0 => s.Trim(),
+        _ => null
+    };
+
+    /// <summary>
+    /// The calls to <c>record()</c> in text with expressions (Related-Records-Plan step 6): each
+    /// call's model, data source (null for the Project Database) and key, worked out with
+    /// <paramref name="names"/> (and <paramref name="records"/>, for a key read from another record);
+    /// a key that can't be worked out yet is left out.
+    /// </summary>
+    /// <exception cref="ExpressionException">It doesn't read.</exception>
+    public static IReadOnlyList<(string Model, string? Source, string Key)> RecordCalls(string text, Func<string, object?> names, RecordReader? records = null)
+    {
+        List<(string, string?, string)> found = [];
+        void Walk(Node node)
+        {
+            switch (node)
+            {
+                case Call call:
+                    call.Arguments.ForEach(Walk);
+                    if (call.Function == "record" && call.Arguments[0] is Literal { Value: string model })
+                    {
+                        object? key;
+                        var outer = _records;
+                        _records = records;
+                        try
+                        {
+                            key = Run(call.Arguments[1], names);
+                        }
+                        catch (ExpressionException)
+                        {
+                            key = null;
+                        }
+                        finally
+                        {
+                            _records = outer;
+                        }
+                        if (KeyOf(key) is { } text)
+                            found.Add((model, call.Arguments.Count > 2 && call.Arguments[2] is Literal { Value: string source } ? source : null, text));
+                    }
+                    break;
+                case MemberNode m:
+                    Walk(m.Target);
+                    if (m.Index is not null)
+                        Walk(m.Index);
+                    break;
+                case Unary u:
+                    Walk(u.Operand);
+                    break;
+                case Binary b:
+                    Walk(b.Left);
+                    Walk(b.Right);
+                    break;
+                case Conditional c:
+                    Walk(c.Test);
+                    Walk(c.Then);
+                    Walk(c.Else);
+                    break;
+                case ListNode l:
+                    l.Items.ForEach(Walk);
+                    break;
+            }
+        }
+        foreach (var part in Read(text, MaxMessageLength).Parts)
+            if (part.Node is not null)
+                Walk(part.Node);
+        return [.. found.Distinct()];
+    }
+
     // ---- Working out ----
 
     private static object? Run(Node node, Func<string, object?> names)
@@ -615,6 +734,11 @@ public static class Expressions
                     throw new ExpressionException($"there's no function {call.Function}.");
                 if (call.Arguments.Count < f.Least || call.Arguments.Count > f.Most)
                     throw new ExpressionException($"{f.Name} takes {(f.Least == f.Most ? $"{f.Least}" : $"{f.Least} to {f.Most}")} values: {f.Signature}.");
+                if (f.Name == "record")
+                {
+                    var values = call.Arguments.Select(a => Run(a, names)).ToList();
+                    return KeyOf(values[1]) is { } key ? _records?.Invoke((string)values[0]!, key, values.Count > 2 ? (string?)values[2] : null) : null;
+                }
                 return f.Run([.. call.Arguments.Select(a => Run(a, names))]);
             }
             case Unary unary:

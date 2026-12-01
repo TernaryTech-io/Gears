@@ -4,14 +4,17 @@
 // npm run test:expressions
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { ExpressionError, evaluateText } from '../src/components/pages/expressions.ts'
+import { ExpressionError, evaluateText, recordsIn, type NameReader } from '../src/components/pages/expressions.ts'
 
 const file = fileURLToPath(new URL('../../../tests/Ternary.Gears.Pipelines.Tests/ExpressionCases.json', import.meta.url))
-const { names, cases } = JSON.parse(readFileSync(file, 'utf8')) as {
+const { names, records, cases } = JSON.parse(readFileSync(file, 'utf8')) as {
   names: Record<string, unknown>
+  records: Record<string, Record<string, unknown>>
   cases: { expression: string; result?: unknown; error?: string }[]
 }
-const read = (name: string) => names[name] ?? Object.entries(names).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1]
+const read: NameReader = (name: string) => names[name] ?? Object.entries(names).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1]
+// record('Model', key, 'Source'?): the cases' records, by Source/Model then key.
+read.records = (model, key, source) => records[source === null ? model : `${source}/${model}`]?.[key] ?? null
 
 let failed = 0
 for (const c of cases) {
@@ -32,6 +35,13 @@ for (const c of cases) {
   }
 }
 console.log(`${cases.length - failed} of ${cases.length} cases pass.`)
+
+// The models a page's record() calls name, for the page-data route to allow (Related-Records-Plan step 4).
+const named = JSON.stringify(recordsIn("{{ record('Client', id).Name }} and {{ record('Contact', record('Client', id).ContactId, 'CRM') }} {{ record('Client', 2) }}"))
+if (named !== JSON.stringify([{ model: 'Client', source: null }, { model: 'Contact', source: 'CRM' }])) {
+  failed++
+  console.log(`FAIL recordsIn: got ${named}`)
+}
 
 // The Studio's own, which depend on where it runs (Page-Records-Plan step 1): today is this
 // machine's day, now this moment in UTC, and a moment's day is this machine's.

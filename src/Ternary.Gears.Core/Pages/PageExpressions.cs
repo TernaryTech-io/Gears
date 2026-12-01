@@ -41,6 +41,8 @@ public static class PageExpressions
         new("includes", 2, 2, "includes(list, value)", "Whether a list holds the value (text matched case aside): includes(user.groups, 'Finance')."),
         new("lower", 1, 1, "lower(text)", "The text in lower case."),
         new("upper", 1, 1, "upper(text)", "The text in upper case."),
+        new("record", 2, 3, "record('Model', key, 'Data source'?)",
+            "One record of a model by its key: record('Client', page.record.ClientId).Email. A third value names an External Data Source. Null when there's none."),
         new("round", 1, 2, "round(number, decimals?)", "The number rounded, to that many decimals."),
         new("addDays", 2, 2, "addDays(date, days)", "The date that many days later (or earlier, with a negative number): addDays(today, -30)."),
         new("addMonths", 2, 2, "addMonths(date, months)", "The date that many months later or earlier, kept within the month: addMonths(today, -3)."),
@@ -125,6 +127,15 @@ public static class PageExpressions
                     return $"there's no function {call.Function}. Expressions have {string.Join(", ", Functions.Select(f => f.Name))}.";
                 if (call.Arguments.Count < function.Least || call.Arguments.Count > function.Most)
                     return $"{function.Name} takes {(function.Least == function.Most ? $"{function.Least}" : $"{function.Least} to {function.Most}")} value{(function.Most == 1 ? "" : "s")}: {function.Signature}.";
+                // record's model and data source are written as text, so what a page reads is known when it's saved (Related-Records-Plan step 4).
+                if (call.Function == "record")
+                {
+                    static bool IsText(Node node) => node is Literal { Text: { } text } && text.Trim().Length > 0;
+                    if (!IsText(call.Arguments[0]))
+                        return "record's model is written as text: record('Client', id).";
+                    if (call.Arguments.Count > 2 && !IsText(call.Arguments[2]))
+                        return "record's data source is written as text: record('Contact', id, 'CRM').";
+                }
                 return call.Arguments.Select(a => CheckNode(a, scope)).FirstOrDefault(p => p is not null);
             case Name or Member:
                 if (PathOf(node) is { } path)
@@ -209,7 +220,8 @@ public static class PageExpressions
     private sealed class ExpressionException(string message) : Exception(message);
 
     internal abstract record Node;
-    internal sealed record Literal : Node;
+    /// <summary>A value written out; <see cref="Text"/> when it's text (record's model and data source are).</summary>
+    internal sealed record Literal(string? Text = null) : Node;
     internal sealed record Name(string Value) : Node;
     internal sealed record Member(Node Target, string? Name, Node? Index) : Node;
     internal sealed record Call(string Function, List<Node> Arguments) : Node;
@@ -418,7 +430,7 @@ public static class PageExpressions
                     return new Literal();
                 case Kind.Text:
                     at++;
-                    return new Literal();
+                    return new Literal(token.Value);
                 case Kind.Name:
                     at++;
                     return token.Value is "true" or "false" or "null" ? new Literal() : new Name(token.Value);
