@@ -128,6 +128,13 @@ public sealed class DataItem
     /// <summary>For a page's own one-record item: the page's record, read anywhere on the page (its modules and footer too) as <c>{{ page.record.Field }}</c>. One per page.</summary>
     public bool PageRecord { get; set; }
 
+    /// <summary>
+    /// With a model: the relations (by name, <c>Client</c>) whose records each row carries next to
+    /// its key, as <c>row.Client</c> (Related-Records-Plan). <see langword="null"/> for none.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Include { get; set; }
+
     /// <summary>The field <see cref="One"/> finds its record by.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string KeyField => string.IsNullOrWhiteSpace(RecordField) ? "Id" : RecordField.Trim();

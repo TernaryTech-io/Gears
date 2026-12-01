@@ -169,7 +169,9 @@ public sealed class GearsModels
     /// step 9, a Manual or Page action trigger's run check): a required value missing or empty, a
     /// value its property's type can't hold, text longer than its property allows. Names match
     /// ignoring case; values the model hasn't are let be. A key given as text (a dataset's value)
-    /// isn't checked here: the Import node reads it against the dataset. None when it fits.
+    /// isn't checked here: the Import node reads it against the dataset. A relation's record (or
+    /// list), as a page's data item includes it (Related-Records-Plan), is let be: it's the
+    /// relation's key that's saved. None when it fits.
     /// </summary>
     public static IReadOnlyList<string> Misfits(GearsModel model, JsonObject values)
     {
@@ -182,6 +184,12 @@ public sealed class GearsModels
             {
                 if (property.Required)
                     missing.Add(property.Name);
+                continue;
+            }
+            if (IsRelation(property.Type))
+            {
+                if (value is not (JsonObject or JsonArray))
+                    wrong.Add($"{property.Name} can't hold {Shorten(value.ToJsonString())}: it takes a {(typeof(IRecord).IsAssignableFrom(property.Type) ? "record" : "list of records")}");
                 continue;
             }
             var isKey = property.Type == typeof(Key) || Nullable.GetUnderlyingType(property.Type) == typeof(Key);
@@ -201,15 +209,24 @@ public sealed class GearsModels
         return [.. missing.Count == 0 ? [] : new[] { $"{string.Join(", ", missing)} {(missing.Count == 1 ? "is" : "are")} required" }, .. wrong];
     }
 
+    /// <summary>A relation's property: a record (<c>Client</c>) or a list of them (<c>Tasks</c>), which values don't set.</summary>
+    public static bool IsRelation(Type type)
+        => typeof(IRecord).IsAssignableFrom(type)
+            || type != typeof(string) && type.IsGenericType && type.GetGenericArguments() is [var item] && typeof(IRecord).IsAssignableFrom(item)
+                && typeof(System.Collections.IEnumerable).IsAssignableFrom(type);
+
     private static string Shorten(string json) => json.Length > 40 ? json[..39] + "…" : json;
 
-    /// <summary>Sets <paramref name="values"/> on an instance of the model; the <c>Id</c> isn't set from them.</summary>
+    /// <summary>
+    /// Sets <paramref name="values"/> on an instance of the model; the <c>Id</c> isn't set from them,
+    /// nor a relation's record or list (a page's included one): its key sets it.
+    /// </summary>
     /// <exception cref="JsonException">A value doesn't fit its property's type.</exception>
     public static void Set(GearsModel model, object instance, JsonObject values)
     {
         foreach (var (name, value) in values)
         {
-            if (model.Property(name) is not { } property || property.Name == nameof(IRecord.Id))
+            if (model.Property(name) is not { } property || property.Name == nameof(IRecord.Id) || IsRelation(property.Type))
                 continue;
             try
             {

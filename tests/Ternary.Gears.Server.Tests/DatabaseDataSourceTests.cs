@@ -187,6 +187,18 @@ public class DatabaseDataSourceTests
         var accountField = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmContact")
             .GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "AccountId");
         Assert.Equal(("CrmAccount", "FullName"), (accountField.GetProperty("relation").GetProperty("target").GetString(), accountField.GetProperty("relation").GetProperty("display").GetString()));
+        // Its foreign key's relation can be included (Related-Records-Plan step 1): each contact's account, whole, by its key.
+        var include = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmContact")
+            .GetProperty("includes").EnumerateArray().Single();
+        Assert.Equal(("CrmAccount", "AccountId", false), (include.GetProperty("target").GetString(), include.GetProperty("key").GetString(), include.GetProperty("many").GetBoolean()));
+        var withAccounts = await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
+        {
+            definition = new { id = "i1", name = "contacts", source = "CRM Database", model = "CrmContact", include = new[] { include.GetProperty("name").GetString() } },
+            skip = 0, take = 25
+        }, Json));
+        var included = withAccounts.GetProperty("included").GetProperty(include.GetProperty("name").GetString()!);
+        Assert.Equal(["1", "2"], included.EnumerateObject().Select(p => p.Name).Order());
+        Assert.Equal("Birch Co", included.GetProperty("2").GetProperty("FullName").GetString());
 
         // Step 6: the app's API answers it through its generated code, on the Vault's connection
         // string. Its own pages read it (keys only once it's included); a read-only connection isn't written.

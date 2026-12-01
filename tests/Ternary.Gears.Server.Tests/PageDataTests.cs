@@ -127,6 +127,12 @@ public class PageDataTests
             var r = field.GetProperty("relation");
             return $"{r.GetProperty("target").GetString()}/{r.GetProperty("display").GetString()}/{r.GetProperty("dataset").GetBoolean()}";
         }
+        // Its has-one to a model can be included, not its dataset's (Related-Records-Plan step 1); a file's model has none.
+        Assert.Equal(["Supplier/Supplier/SupplierId"], sources[0].GetProperty("models")[0].GetProperty("includes").EnumerateArray()
+            .Select(i => $"{i.GetProperty("name").GetString()}/{i.GetProperty("target").GetString()}/{i.GetProperty("key").GetString()}"));
+        Assert.Equal(0, sources[0].GetProperty("models")[1].GetProperty("includes").GetArrayLength());
+        Assert.True(sources[1].GetProperty("models")[0].GetProperty("includes").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined
+            || !sources[1].GetProperty("models")[0].TryGetProperty("includes", out _));
         Assert.Equal(["CustomerName", "Email", "TotalSpent"], sources[1].GetProperty("models")[0].GetProperty("fields").EnumerateArray().Select(f => f.GetProperty("name").GetString()));
         Assert.Equal(["Cheap products"], schema.GetProperty("queries").EnumerateArray().Select(q => q.GetProperty("name").GetString()));
 
@@ -177,6 +183,15 @@ public class PageDataTests
             400, "validation", "chooses one of the page's data items now");
         await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(filters: [new { field = "Name", @operator = "Contains", component = "gone" }])), Json),
             400, "validation", "there's no component named gone");
+        // An item includes its model's relations, not a dataset's or a field; a file's model and a saved query include none.
+        object Including(string? model, string? source, string? query, params string[] include)
+            => new { id = "d-products", name = "products", model, source, query, filters = Array.Empty<object>(), include };
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Including("Product", null, null, "Supplier", "Priority")), Json),
+            400, "validation", "It includes Priority, which isn't a relation of Product it can include (Supplier)");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Including("Customer", "Customer List", null, "Account")), Json),
+            400, "validation", "Customer has no relations it can include");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Including(null, null, cheapId, "Supplier")), Json),
+            400, "validation", "A saved query includes no relations");
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Products", Page(
             Item(filters: [new { field = "Name", @operator = "Contains", component = "search" }], sort: new { field = "Price", descending = true }),
             columns: [new { field = "Name", label = "Product" }, new { field = "Price" }]), Json));
@@ -202,7 +217,8 @@ public class PageDataTests
                 {
                     Item(), Item(name: "customers", model: "Customer", source: "Customer List"), Item(name: "cheap", model: null, query: cheapId),
                     Item(name: "totals", model: null, query: totalsId),
-                    Item(name: "searched", filters: [new { field = "Name", @operator = "Contains", component = "search" }], sort: new { field = "Name", descending = false })
+                    Item(name: "searched", filters: [new { field = "Name", @operator = "Contains", component = "search" }], sort: new { field = "Name", descending = false }),
+                    new { id = "d-withSupplier", name = "withSupplier", model = "Product", filters = Array.Empty<object>(), include = new[] { "Supplier" } }
                 },
                 components = new object[]
                 {
@@ -304,6 +320,20 @@ public class PageDataTests
         Assert.Equal(["Top"], related.GetProperty("PriorityId").EnumerateObject().Select(p => p.Value.GetString()));
         Assert.False(related.TryGetProperty("Name", out _));
         Assert.Equal(Column(named, "SupplierId").Single(), related.GetProperty("SupplierId").EnumerateObject().Single().Name);
+        // Included: each row's supplier, whole, by its key; a row without one has none (Related-Records-Plan step 1).
+        var withSupplier = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "withSupplier", skip = 0, take = 25 }, Json));
+        Assert.Equal(4, withSupplier.GetProperty("rows").GetArrayLength());
+        var suppliersIncluded = withSupplier.GetProperty("included").GetProperty("Supplier");
+        var supplierKey = Column(named, "SupplierId").Single()!;
+        Assert.Equal([supplierKey], suppliersIncluded.EnumerateObject().Select(p => p.Name));
+        Assert.Equal("Leaf & Co", suppliersIncluded.GetProperty(supplierKey).GetProperty("CompanyName").GetString());
+        Assert.Equal(supplierKey, suppliersIncluded.GetProperty(supplierKey).GetProperty("Id").ToString());
+        // Not for a chart's groups; nor for an item that includes nothing.
+        var groupedWithSupplier = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new
+        {
+            page = "Catalog", item = "withSupplier", skip = 0, take = 12, groupBy = new[] { new { field = "InStock" } }, aggregates = new[] { new { function = "Count", name = "v0" } }
+        }, Json));
+        Assert.True(!groupedWithSupplier.TryGetProperty("included", out var none) || none.ValueKind == JsonValueKind.Null);
         var second = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new
         {
             page = "Catalog", item = "products", sort = new[] { new { field = "Name", descending = false } }, skip = 2, take = 2

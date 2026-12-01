@@ -1,0 +1,140 @@
+# Related records on pages: a plan (2026-12-01, decided)
+
+A page's data gives a relation's key (`ClientId: 7`), never the record it points to. So a
+workflow run from the page gets `7`, not the client, and a title can't say
+`{{ page.record.Client.Name }}`. Two additions fix this:
+
+- **Include:** a data item (on a page or in a module) can include the records its relations
+  point to. Each row then has the whole record next to its key
+  (`ClientId: 7, Client: { Id: 7, Name: …, Email: … }`) or, for a has-many relation, the list
+  (`Tasks: [ … ]`).
+- **`record` in `{{ }}`:** an expression can load one record of a model by its key, such as
+  `{{ record('Client', page.record.ClientId) }}`. This works anywhere an expression does, in
+  pages and in workflows, so a page action can pass a whole record to a workflow trigger even
+  when it isn't one of the page's data items.
+
+## What there is today
+
+- **Data items** read a model's rows (or one record, Page-Records-Plan step 2) as columns and
+  values. A relation shows only as its key column (`ClientId`). A has-many relation doesn't show
+  at all.
+- **Names of related records:** a component can ask for `Related` key columns. The server then
+  looks up each key's record by its display property (one `In` query per column, at most 20
+  columns, for the Project Database or a Database Data Source) and returns `key → name`.
+  Tables use this to show "Acme" instead of `7`. No other fields are returned.
+- **Page actions** (`runAutomation`) send `rows` and `values`, which the page works out from
+  expressions (`{{ ordersTable.selectedRows }}`). The server passes them to the trigger as they
+  are and checks them against the trigger's model (Trigger-Models-Plan step 9).
+- **The `{{ }}` language** is synchronous on both sides (the Studio's `expressions.ts`, the
+  server's `Expressions.cs`) and works only on what it's given. It has no function that loads
+  data.
+- **Reading in the app:** the page-data route reads only the items saved on the page, by the
+  page's name and the item's. The browser can't ask for an arbitrary model. Any new lookup must
+  keep that rule.
+
+## Decisions (the user, 2026-12-01)
+
+1. **Include reaches has-one relations and has-many lists**, one level: Order includes `Client`,
+   Project includes `Tasks`, but not `Client.Region`.
+2. **The function is `record('Client', id)`**, named for what it does: it reads any record by its
+   key, not only a relation's.
+3. **Workflows and pipelines get `record` too**, read on the server as the run's user.
+
+## Proposed
+
+1. **Include, on a data item.** A model's item (rows or one record) has **Include**: a list of
+   its relations (Client, Owner, Tasks), chosen in the Page Builder. For each one, the server
+   reads the related records of the rows it returns, with all of the target's fields, using the
+   same rules and access checks as the item's own model:
+   - **Has-one:** one `In` query on the target's key. The row gets `Client: {…}`, or `null` when
+     the key has no record. The key stays (`ClientId`).
+   - **Has-many:** one `In` query on the target's key back to the row (`Task.ProjectId In (…)`),
+     or through the join table for a many-to-many (named from the EF model snapshot, as
+     Query Joins does). The row gets `Tasks: [ … ]`, at most **100 per row**, in the target's
+     natural order. When there are more, the row also gets `TasksMore: true`, so a page can say
+     so. An empty list is `[]`.
+   - **Returned** as `Included: { Client: { "7": {…} }, Tasks: { "3": [ … ] } }`, by relation and
+     then by the row's key, like `Related`. The page sets `row.Client` and `row.Tasks` from it.
+   - **Read anywhere rows are read:** `{{ ordersTable.selectedRow.Client.Email }}`,
+     `{{ page.record.Client.Name }}`, `{{ count(page.record.Tasks) }}`, a repeater's
+     `item.Client.Name`, transforms, and a page action's `rows`. A workflow then gets
+     `{ …, ClientId: 7, Client: {…} }` per row.
+   - **The trigger's model check** accepts an included relation's record, or list, as that
+     relation's value. The relations are already properties of the model.
+   - **Saving:** forms and Editable tables send only the model's own fields. Included records
+     and lists are dropped before a write, so a save never changes a client or its tasks.
+   - **Suggestions:** the expression field lists an included relation's fields
+     (`selectedRow.Client.`), as it does a one-record item's.
+   - **Sources:** the Project Database and Database Data Sources (whose relations come from their
+     foreign keys, both directions). CSV and Excel sources have no relations. A saved query has
+     none either, because its joins already do this. Embedded relations (a document database's)
+     are already in the row.
+   - **Limits:** at most 10 included relations per item. A has-many's reads are capped at
+     `QueryRunner.MaxRows` in all, so a page of 500 rows doesn't read 50,000 tasks: past that,
+     each row's list stops early and is marked `More`.
+2. **`record(model, key)` in `{{ }}`.** This function gives one record of a model by its key, for
+   example `{{ record('Client', page.record.ClientId) }}` or
+   `{{ record('Client', ordersTable.selectedRow.ClientId).Email }}`. A third argument names an
+   External Data Source: `record('Client', id, 'CRM')`. With no key, or no such record, it
+   gives `null`. It's a function, so components or fields named `record` (and `page.record`)
+   aren't affected.
+   - **Checked when saved**, like other expressions: the model is text written as is (`'Client'`,
+     not an expression), it exists in that source, and a key is given.
+   - **In pages, it loads, then the expression updates:** the first time, it gives `null` and the
+     page loads the record. The expression is then worked out again, like a component's value
+     changing. Records are kept per page by source, model and key, so the same call doesn't load
+     twice. A form's save or a data item's reload of that model clears them.
+   - **In page actions, it waits:** before an action runs, the page works out its parameters,
+     waits for any `record` still loading, and works them out again. So a workflow trigger gets
+     the record, not `null`.
+   - **What a page can read:** when the page is saved, Gears records the models its expressions
+     name in `record` calls (its modules' and footer's too). The new route
+     (`page-data/record`) reads only those models, by key, for that page, with the same access
+     checks as a data item. A page can't be used to read every model.
+   - **In workflows and pipelines,** the server's evaluator reads the record as the run's user
+     (a schedule's or web hook's run reads as the automation's owner, as its other reads do),
+     from the environment's Project Database or the named source. Because the evaluator is
+     synchronous, a node's `{{ }}` fields are scanned before they're worked out: the `record`
+     calls whose arguments are known are read first (one `In` query per model), and the
+     evaluator is given them. A call whose key depends on another `record` is read in a second
+     round. Reads are kept for the run, by model and key.
+   - **Completion:** model names inside the quotes, then the model's fields after
+     `record('Client', …).`, in pages and in workflows' `{{ }}` fields.
+
+## Steps (proposed)
+
+1. **Include, has-one, on the server.** *Built.*
+   - **The item:** `DataItem.Include` (relation names; left out of the page's JSON when none).
+   - **What can be included:** the page data schema's models list theirs
+     (`PageDataModel.Includes`: name, target, key, many). For the Project Database, these are
+     has-ones to another of its models. For a Database Data Source, they're foreign keys to a
+     model of the same database with one key. A relation to a dataset isn't offered, because its
+     name already comes with `Related`. A file's model has none.
+   - **The read:** `PageDataResult.Included` gives `{ relation: { key: { field: value } } }`.
+     There's one `In` read of the target per relation, with all its fields, at most 10, and not
+     for a chart's groups. The target is read as the item's own model is: the reader's model
+     access is checked (a relation they may not read is left out, not refused), and for the
+     Project Database a File model's grants narrow it.
+   - **Checks when saved:** the item includes only its model's includable relations, at most
+     10. A saved query includes none ("its joins add the related fields").
+   - **The trigger's model check** (`GearsModels.Misfits`) lets a relation's record or list be;
+     anything else there is refused ("it takes a record"). `GearsModels.Set` doesn't set them,
+     because the key sets the relation.
+   - Tests: `TriggerFitTests` (a ticket's Status record let be and not set), `PageDataTests` (the
+     schema's includes, the save checks, a Viewer reading a saved item's suppliers, none for
+     groups), `DatabaseDataSourceTests` (a contact's account, from the CRM database).
+2. **Include, has-many.** Lists by the back key or the join table, 100 per row and `More`, and the
+   overall cap. Tests: server tests (one-to-many and many-to-many; the cap).
+3. **Include in the page.** Add the Page Builder's Include list, merge rows in the runtime, drop
+   included values before a save, and add suggestions. Test: e2e (a title from
+   `page.record.Client.Name`, a count of `page.record.Tasks`, a page action's row carrying
+   `Client` to a workflow).
+4. **`record` in the language.** Add it to both checkers and evaluators (shared expression
+   cases), with completion of model names and fields.
+5. **`record` in pages.** Record the models a page names when it's saved, and add the
+   `page-data/record` route with its access checks, the per-page cache with re-evaluation, and
+   actions waiting for it. Tests: server tests (a model the page doesn't name refused), e2e (a
+   page action passing `record('Client', …)` to a workflow's Page action trigger).
+6. **`record` in workflows and pipelines.** Add the pre-read of a node's `{{ }}` fields, reading
+   as the run's user, kept for the run. Add the App docs and the workflow docs. Tests: Core
+   tests (a Set node with `record(…)`, a second round, a missing record giving `null`).

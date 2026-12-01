@@ -25,6 +25,18 @@ public sealed class TriggerFitTests
         Assert.Equal(["Name is 101 characters long, more than its 100"], GearsModels.Misfits(customer, new JsonObject { ["name"] = new string('a', 101) }));
         // A dataset's value, as a page or a person gives it: read against the dataset later, not refused here.
         Assert.Empty(GearsModels.Misfits(Models.Get("TestTicket"), new JsonObject { ["Title"] = "Roof", ["StatusId"] = "approved" }));
+        // A relation's record, as a page's data item includes it (Related-Records-Plan step 1): let be, and not set; its key is.
+        var ticket = Models.Get("TestTicket");
+        var withStatus = new JsonObject
+        {
+            ["Title"] = "Roof", ["StatusId"] = "approved",
+            ["Status"] = new JsonObject { ["Id"] = "6650f0c2a1b2c3d4e5f60718", ["Value"] = "Approved", ["Somewhere"] = 1 }
+        };
+        Assert.Empty(GearsModels.Misfits(ticket, withStatus));
+        Assert.Equal(["Status can't hold \"open\": it takes a record"], GearsModels.Misfits(ticket, new JsonObject { ["Title"] = "Roof", ["Status"] = "open" }));
+        var made = (TestTicket)Activator.CreateInstance(typeof(TestTicket))!;
+        GearsModels.Set(ticket, made, new JsonObject { ["Title"] = "Roof", ["Status"] = withStatus["Status"]!.DeepClone() });
+        Assert.Equal(("Roof", null), (made.Title, made.Status));
         // A shape is checked as a model is.
         Assert.Equal(["PlanNumber is required"], GearsModels.Misfits(Models.Get("TestStatement"), []));
     }

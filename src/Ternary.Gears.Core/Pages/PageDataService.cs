@@ -126,7 +126,18 @@ public sealed record PageDataField(string Name, QueryFieldType Type, bool Nullab
 public sealed record PageDataRelation(string Target, string Display, bool Dataset, IReadOnlyList<PageDataChoice>? Values = null);
 
 /// <summary>A model a data component can be bound to, with its fields.</summary>
-public sealed record PageDataModel(string Name, IReadOnlyList<PageDataField> Fields);
+/// <param name="Includes">The relations a data item reading it can include (Related-Records-Plan); none for a file's.</param>
+public sealed record PageDataModel(string Name, IReadOnlyList<PageDataField> Fields, IReadOnlyList<PageDataInclude>? Includes = null);
+
+/// <summary>
+/// A relation a data item can include: its records come with each row, as <c>row.Client</c>
+/// (Related-Records-Plan step 1).
+/// </summary>
+/// <param name="Name">The relation (<c>Client</c>), which the row's value is named by.</param>
+/// <param name="Target">The model it points to.</param>
+/// <param name="Key">The row's field holding the target's key (<c>ClientId</c>).</param>
+/// <param name="Many">A has-many's list (step 2); a has-one's record otherwise.</param>
+public sealed record PageDataInclude(string Name, string Target, string Key, bool Many = false);
 
 /// <summary>A data source: the Project Database (<paramref name="Name"/> <see langword="null"/>) or an External Data Source, with its models.</summary>
 /// <param name="Kind"><c>Database</c>, <c>Csv</c> or <c>Xlsx</c>.</param>
@@ -169,8 +180,14 @@ public sealed record PageDataRequest(string? Page, string? Item, DataItem? Defin
 
 /// <summary>A page of rows, the values in <paramref name="Columns"/>' order, and how many match in all.</summary>
 /// <param name="Related">For each key column asked for: its keys on this page, and the names of the records they point to.</param>
+/// <param name="Included">
+/// For each relation the item includes: the records its rows' keys point to, by key, each by
+/// field (Related-Records-Plan). A key without a record isn't there. A relation the reader may
+/// not read is left out.
+/// </param>
 public sealed record PageDataResult(IReadOnlyList<QueryColumn> Columns, IReadOnlyList<object?[]> Rows, long? Total,
-    IReadOnlyDictionary<string, Dictionary<string, string?>>? Related = null);
+    IReadOnlyDictionary<string, Dictionary<string, string?>>? Related = null,
+    IReadOnlyDictionary<string, Dictionary<string, Dictionary<string, object?>>>? Included = null);
 
 /// <summary>A relation key's choices for an editor: the related model (or dataset) and field asked for.</summary>
 public sealed record PageDataChoicesRequest(string Model, string Field);
@@ -196,6 +213,9 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
 {
     /// <summary>The Project Database, as data sources are listed.</summary>
     public const string ProjectDatabase = "Project Database";
+
+    /// <summary>The most relations one data item includes.</summary>
+    public const int MaxIncludes = 10;
 
     /// <summary>How bindings and saved queries are read.</summary>
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { AllowOutOfOrderMetadataProperties = true };
@@ -337,8 +357,114 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 ? await RelatedAsync(project, environment, query.Source, result, asked, token)
                 : await DatabaseRelatedAsync(project, environment, source, query.Source, result, asked, token)
             : null;
-        return new PageDataResult(result.Columns, result.Rows, result.Total, related);
+        var included = string.IsNullOrEmpty(item.Query) && item.Include is { Count: > 0 } include && !Summarizes(request)
+            ? await IncludedAsync(project, environment, source, query.Source, result, include, mayRead, limit, token)
+            : null;
+        return new PageDataResult(result.Columns, result.Rows, result.Total, related, included);
     }
+
+    /// <summary>
+    /// The records a page's rows' relations point to, for each relation the item includes
+    /// (Related-Records-Plan step 1): one <c>In</c> read of the target per relation, with all of
+    /// its fields, by key. The target is read as the item's own model is: the caller must be able
+    /// to read it (one they can't is left out), and a File model's grants narrow it.
+    /// </summary>
+    private async Task<Dictionary<string, Dictionary<string, Dictionary<string, object?>>>> IncludedAsync(GearsProject project, EnvironmentSlug environment,
+        string? source, string modelName, QueryResult result, List<string> include, Func<IReadOnlyList<string>, Task>? mayRead, Func<QueryModel, Task>? limit,
+        CancellationToken token)
+    {
+        Dictionary<string, Dictionary<string, Dictionary<string, object?>>> found = [];
+        DataSourceOptions? options = null;
+        IReadOnlyList<RecordModel> siblings;
+        if (source is null)
+            siblings = [.. (await DocumentAsync(project, environment, token)).Models.Where(m => m.Source is null)];
+        else
+        {
+            options = (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source);
+            if (options is not { Kind: DataSourceKind.Database, Models: { } models })
+                return found;
+            siblings = [.. models];
+        }
+        if (siblings.FirstOrDefault(m => m.Name == modelName) is not { } model)
+            return found;
+        var includes = IncludesOf(model, siblings, options is not null);
+        var names = result.Columns.Select(c => c.Name).ToList();
+        foreach (var name in include.Distinct(StringComparer.Ordinal).Take(MaxIncludes))
+        {
+            var (relation, targetKey) = includes.FirstOrDefault(i => i.Include.Name == name);
+            if (relation is null || names.IndexOf(relation.Key) is var index && index < 0)
+                continue;
+            var keys = result.Rows.Select(r => KeyText(r[index])).Where(k => k.Length > 0).Distinct().Take(QueryRunner.MaxRows).ToList();
+            if (keys.Count == 0)
+            {
+                found[name] = [];
+                continue;
+            }
+            var read = new QueryModel
+            {
+                Source = relation.Target,
+                Filter = new FilterGroup { Children = [new FilterCondition { Field = targetKey, Operator = FilterOperator.In, Values = keys }] },
+                Take = QueryRunner.MaxRows
+            };
+            QueryResult records;
+            try
+            {
+                if (mayRead is not null)
+                    await mayRead([relation.Target]);
+                records = options is null
+                    ? (await queries.RunAsync(project, read, environment, token, limit)).Result
+                    : (await databases.RunAsync(project, environment, options, read, token)).Result;
+            }
+            catch (GearsException e) when (e.Error == GearsError.Forbidden)
+            {
+                // Not the reader's to see: the rows come without it.
+                continue;
+            }
+            var columns = records.Columns.Select(c => c.Name).ToList();
+            var at = columns.IndexOf(targetKey);
+            if (at < 0)
+                continue;
+            found[name] = records.Rows.Where(r => KeyText(r[at]).Length > 0).GroupBy(r => KeyText(r[at]))
+                .ToDictionary(g => g.Key, g => columns.Select((c, i) => (c, i)).ToDictionary(x => x.c, x => g.First()[x.i]));
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// The relations a model's data item can include, each with its target's key field: the Project
+    /// Database's has-ones to another of its models (by <see cref="ModelMapper.ForeignKeyOf"/>), or a
+    /// Database Data Source's foreign keys to a model of the same database with one key. Not a
+    /// dataset's (its key's name already comes with <c>Related</c>), and not a file's.
+    /// </summary>
+    private static List<(PageDataInclude Include, string TargetKey)> IncludesOf(RecordModel model, IEnumerable<RecordModel> siblings, bool database)
+    {
+        List<(PageDataInclude, string)> found = [];
+        foreach (var relation in model.Relations.Where(r => r.Kind == RelationKind.HasOne && r.Name.Length > 0))
+        {
+            if (!database)
+            {
+                if (ModelMapper.ForeignKeyOf(relation) is { } key && siblings.Any(m => m.Name == relation.Target && m.Source is null))
+                    found.Add((new PageDataInclude(relation.Name, relation.Target, key), "Id"));
+                continue;
+            }
+            if (relation.Missing || relation.ForeignKey is not { Length: > 0 } foreign
+                || !model.Properties.Any(p => p.Name == foreign && !p.Missing)
+                || siblings.FirstOrDefault(m => m.Name == relation.Target && !m.Missing) is not { } target)
+                continue;
+            var keys = target.Properties.Where(p => p.Key is not null && !p.Missing).ToList();
+            if (keys.Count == 1)
+                found.Add((new PageDataInclude(relation.Name, relation.Target, foreign), keys[0].Name));
+        }
+        return found;
+    }
+
+    /// <summary>A key's value as text, as rows and their related records are matched by: invariant, empty for none.</summary>
+    private static string KeyText(object? value) => value switch
+    {
+        null => "",
+        IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+        _ => value.ToString() ?? ""
+    };
 
     /// <summary>
     /// A database model's rows with their <c>Id</c>: the key columns' values as text, a composite's
@@ -355,16 +481,10 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         var keys = model.Properties.Where(p => p.Key is not null && !p.Missing).OrderBy(p => p.Key).Select(p => names.IndexOf(p.Name)).ToList();
         if (keys.Count == 0 || keys.Contains(-1) || names.Contains("Id"))
             return result;
-        static string Text(object? value) => value switch
-        {
-            null => "",
-            IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
-            _ => value.ToString() ?? ""
-        };
         return result with
         {
             Columns = [new QueryColumn("Id", QueryFieldType.Text), .. result.Columns],
-            Rows = [.. result.Rows.Select(row => (object?[])[string.Join(",", keys.Select(i => Text(row[i]))), .. row])]
+            Rows = [.. result.Rows.Select(row => (object?[])[string.Join(",", keys.Select(i => KeyText(row[i]))), .. row])]
         };
     }
 
@@ -655,6 +775,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                     Issue("Its saved query is gone, or isn't shared. Choose a shared query made in Queries.");
                     continue;
                 }
+                if (item.Include is { Count: > 0 })
+                    Issue("A saved query includes no relations: its joins add the related fields.");
                 var model = schema.Sources.FirstOrDefault(s => s.Name == query.Source)?.Models.FirstOrDefault(m => m.Name == query.Model);
                 items[item] = (item, query.Summarizes ? null : query.Fields ?? model?.Fields, query,
                     query.Summarizes ? $"{query.Name}'s columns" : query.Fields is not null ? query.Name : query.Model);
@@ -680,6 +802,16 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             }
             if (item.Sort is { } itemSort && bound.Fields.All(f => f.Name != itemSort.Field))
                 Issue($"Its sort's field {itemSort.Field} isn't in {bound.Name}.");
+            if (item.Include is { Count: > 0 } include)
+            {
+                var names = include.Distinct(StringComparer.Ordinal).ToList();
+                if (names.Count > MaxIncludes)
+                    Issue($"It includes {names.Count} relations; it can include at most {MaxIncludes}.");
+                foreach (var name in names.Where(n => bound.Includes?.Any(i => i.Name == n) != true))
+                    Issue(bound.Includes is not { Count: > 0 }
+                        ? $"It includes {name}, but {bound.Name} has no relations it can include."
+                        : $"It includes {name}, which isn't a relation of {bound.Name} it can include ({string.Join(", ", bound.Includes.Select(i => i.Name))}).");
+            }
             if (item.One)
             {
                 if (bound.Fields.FirstOrDefault(f => f.Name == item.KeyField) is not { } key)
@@ -920,7 +1052,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 ? ModelMapper.ForeignKeysOf(document, model).DistinctBy(k => k.Name).Select(k =>
                     new PageDataField(k.Name, QueryFieldType.Key, true, QueryValues.OperatorsFor(QueryFieldType.Key), RelationOf(k.Target, document)))
                 : []
-        ]);
+        ], model.Source is null ? [.. IncludesOf(model, document.Models, database: false).Select(i => i.Include)] : null);
 
     /// <summary>
     /// A Database Data Source's model: its columns (not those Check again marked missing), each
@@ -940,7 +1072,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                     target is var (to, _, display) ? new PageDataRelation(to.Name, display, false) : null,
                     Form: p.Form is { IsEmpty: false } ? p.Form : null, Generated: DatabaseCode.MadeByDatabase(model, p));
             })
-        ]);
+        ], [.. IncludesOf(model, document.Models.Where(m => m.Source == model.Source), database: true).Select(i => i.Include)]);
 
     private static PageDataRelation? RelationOf(string name, ModelDocument document)
         => document.Models.FirstOrDefault(m => m.Name == name && m.Source is null) is { } target
