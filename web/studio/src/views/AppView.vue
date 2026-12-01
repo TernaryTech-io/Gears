@@ -208,7 +208,7 @@ function switchEnvironment(slug: EnvironmentSlug) {
       <template v-if="footer && catalog && runtime" #footer>
         <BuiltPage :key="`footer-${environment}-${runtime.commit}`" :page="footer" :catalog="catalog" :project-id="id" :environment="environment"
           :result-limit="runtime.resultLimit ?? 2000" :models="runtime.models" :read-only="readOnly" :modules="[]"
-          :scripts="false" :groups="runtime.groups ?? []" :page-record="pageRecord" class="app-footer" />
+          :scripts="false" :groups="runtime.groups ?? []" :page-record="pageRecord" footer class="app-footer" />
       </template>
     </TAppLayout>
   </TThemeScope>

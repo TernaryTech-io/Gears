@@ -179,10 +179,29 @@ workflow run from the page gets `7`, not the client, and a title can't say
    - Tests: 14 shared cases (`ExpressionCases.json`'s `records`: by key, a number key, none, a
      database's, the text rules), `recordsIn` in `npm run test:expressions`, `RecordExpressionTests`
      (the checker's rules, no reader, `RecordCalls` with a second round), `e2e/suggestions.spec.ts`.
-5. **`record` in pages.** Record the models a page names when it's saved, and add the
-   `page-data/record` route with its access checks, the per-page cache with re-evaluation, and
-   actions waiting for it. Tests: server tests (a model the page doesn't name refused), e2e (a
-   page action passing `record('Client', …)` to a workflow's Page action trigger).
+5. **`record` in pages.** *Built.*
+   - **What a page may read is worked out from the saved page,** not kept apart:
+     `PageDataService.RecordsNamed` walks every text of the saved page (or module, or the footer)
+     for `record()` calls (`PageExpressions.RecordsIn`). Saving a page, module or footer checks each
+     one names a model of the Project Database or of a database ("record reads Robot, and Project
+     Database has no model Robot"; a file's source is refused).
+   - **The route** `POST …/page-data/record` (`{ page | module | footer, model, source, keys }`,
+     at most 100 keys) gives `{ records: { key: { field: value } } }`, a key without a record (or one
+     that can't be an id) left out. For a saved page, module or footer (Viewer, with the page's
+     groups, model access and File grants as a data item's), only a model it names (403
+     otherwise). Without one, the builder's canvas: Builders, in Development.
+   - **The page** (`pageRuntime`): `names(from)` gives expressions their names and `records`. A
+     record not read yet gives null and is asked for: the calls of one pass go together, a request
+     per model, and the expressions reading it are worked out again when it comes. Records are
+     kept for the page; a save to the model (`refreshModel`) forgets them. A module asks as the
+     module, the footer as the footer; a module's inputs are the page's.
+   - **Actions wait:** a handler's values are worked out; if a record is still being read, the
+     handler waits for it and works them out again.
+   - **The canvas** reads no records (as it has no `page.record`): `record()` gives null there.
+   - Tests: `IncludeManyTests` (pages naming a model there isn't, a file's source, an expression
+     for a model; a Viewer reading what the page names, refused what it doesn't or without a page; the
+     canvas's; 100 keys at most), `e2e/related-records.spec.ts` (a title from `record('Client', …)`,
+     a page action waiting for a slower record and passing both to a workflow, one read per record).
 6. **`record` in workflows and pipelines.** Add the pre-read of a node's `{{ }}` fields, reading
    as the run's user, kept for the run. Add the App docs and the workflow docs. Tests: Core
    tests (a Set node with `record(…)`, a second round, a missing record giving `null`).

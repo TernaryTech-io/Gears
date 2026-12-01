@@ -93,6 +93,55 @@ public static class PageExpressions
         return null;
     }
 
+    /// <summary>
+    /// The models <c>record()</c> reads in text with expressions (Related-Records-Plan step 5), with
+    /// their data source (null for the Project Database). None when it doesn't read.
+    /// </summary>
+    public static IEnumerable<(string Model, string? Source)> RecordsIn(string text)
+    {
+        List<Node> nodes;
+        try
+        {
+            nodes = Read(text).Nodes;
+        }
+        catch (ExpressionException)
+        {
+            yield break;
+        }
+        Stack<Node> left = new(nodes);
+        while (left.Count > 0)
+        {
+            switch (left.Pop())
+            {
+                case Call call:
+                    if (call.Function == "record" && call.Arguments is [Literal { Text: { } model }, _, ..])
+                        yield return (model.Trim(), call.Arguments.Count > 2 && call.Arguments[2] is Literal { Text: { } source } ? source.Trim() : null);
+                    call.Arguments.ForEach(left.Push);
+                    break;
+                case Member member:
+                    left.Push(member.Target);
+                    if (member.Index is not null)
+                        left.Push(member.Index);
+                    break;
+                case Unary unary:
+                    left.Push(unary.Operand);
+                    break;
+                case Binary binary:
+                    left.Push(binary.Left);
+                    left.Push(binary.Right);
+                    break;
+                case Conditional conditional:
+                    left.Push(conditional.Test);
+                    left.Push(conditional.Then);
+                    left.Push(conditional.Else);
+                    break;
+                case ListNode list:
+                    list.Items.ForEach(left.Push);
+                    break;
+            }
+        }
+    }
+
     /// <summary>The expressions in text, and whether there's text outside them.</summary>
     internal static (List<Node> Nodes, bool Outside) Read(string text)
     {

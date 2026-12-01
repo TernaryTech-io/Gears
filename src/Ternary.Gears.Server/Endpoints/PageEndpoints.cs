@@ -17,6 +17,16 @@ public sealed record PageDto(string Commit, PageDocument Page);
 /// <summary>Saves a page: a new one without <paramref name="OriginalName"/>, otherwise that one (renamed if <c>page.name</c> differs).</summary>
 public sealed record SavePageRequest(PageDocument? Page, string? OriginalName);
 
+/// <summary>
+/// Records for <c>record('Model', key, 'Source'?)</c> (Related-Records-Plan step 5): of the saved
+/// <paramref name="Page"/>, <paramref name="Module"/> or <paramref name="Footer"/> whose expressions
+/// name the model, or none of them on the builder's canvas; by their keys, at most 100.
+/// </summary>
+public sealed record PageRecordsRequest(string? Page, string? Module, bool Footer, string Model, string? Source, List<string>? Keys);
+
+/// <summary>The records asked for, by key; a key without a record isn't there.</summary>
+public sealed record PageRecordsResult(Dictionary<string, Dictionary<string, object?>> Records);
+
 /// <summary>Saving the footer: the footer, as a page.</summary>
 public sealed record SaveFooterRequest(PageDocument? Footer);
 
@@ -89,6 +99,56 @@ internal static class PageEndpoints
                     item = await pages.DataItemAsync(project, environment, request.Page, request.Item, request.Component, token);
             }
             return Results.Ok(await data.QueryAsync(project, environment, item, request, token, mayRead, limit, ReaderOf(context, project, environment, groups, request.TimeZone)));
+        }).RequireAuthorization();
+
+        // record('Model', key) (Related-Records-Plan step 5): records of a model by key, for a saved
+        // page, module or footer whose expressions name that model (Viewer, as its data items are),
+        // or on the builder's canvas any model's (Builder, Development only).
+        api.MapPost("/projects/{id}/environments/{kind}/page-data/record", async (string id, string kind, PageRecordsRequest request, ProjectService projects,
+            PageDataService data, PageService pages, ModuleService modules, HttpContext context, CancellationToken token) =>
+        {
+            var environment = HostingEndpoints.Kind(kind);
+            if (string.IsNullOrWhiteSpace(request.Model))
+                throw new GearsException(GearsError.Validation, "Name the model record reads.");
+            var model = request.Model.Trim();
+            var source = string.IsNullOrWhiteSpace(request.Source) ? null : request.Source.Trim();
+            GearsProject project;
+            Func<IReadOnlyList<string>, Task>? mayRead = null;
+            Func<Ternary.Data.Query.QueryModel, Task>? limit = null;
+            if (string.IsNullOrEmpty(request.Page) && string.IsNullOrEmpty(request.Module) && !request.Footer)
+            {
+                project = Access(projects, context, id, ProjectRole.Builder).Project;
+                if (!environment.IsDevelopment)
+                    throw new GearsException(GearsError.Validation, "An unsaved page's records are read from Development. Save the page to read them elsewhere.");
+            }
+            else
+            {
+                var access = Access(projects, context, id, ProjectRole.Viewer);
+                project = access.Project;
+                mayRead = MayRead(access, environment, context);
+                limit = LimitFiles(access, environment, context);
+                PageDocument named;
+                if (!string.IsNullOrEmpty(request.Module))
+                {
+                    if (!await UsesModuleAsync(access, environment, request.Module, pages, context, token))
+                        throw new GearsException(GearsError.NotFound, $"There's no module named {request.Module} in {environment}.");
+                    named = (await modules.InAsync(project, environment, token)).FirstOrDefault(m => string.Equals(m.Name, request.Module, StringComparison.OrdinalIgnoreCase))?.AsPage()
+                        ?? throw new GearsException(GearsError.NotFound, $"There's no module named {request.Module} in {environment}.");
+                }
+                else if (request.Footer)
+                    named = await pages.FooterInAsync(project, environment, token)
+                        ?? throw new GearsException(GearsError.NotFound, $"There's no footer in {environment}.");
+                else
+                {
+                    if (!(await OpensAsync(access, environment, context, token))(request.Page!))
+                        throw new GearsException(GearsError.NotFound, $"There's no page named {request.Page} in {environment}.");
+                    named = await pages.PageInAsync(project, environment, request.Page!, token);
+                }
+                // Only what its expressions name: a page isn't a way to read every model.
+                if (!PageDataService.RecordsNamed(named).Contains((model, source)))
+                    throw new GearsException(GearsError.Forbidden, $"{named.Name} doesn't read {model}{(source is null ? "" : $" from {source}")} with record().");
+            }
+            return Results.Ok(new PageRecordsResult(await data.RecordsAsync(project, environment, model, source, request.Keys ?? [], token, mayRead, limit)));
         }).RequireAuthorization();
 
         // Files kept with the pages (.gears/assets/pages): listed for anyone, changed by Builders, and

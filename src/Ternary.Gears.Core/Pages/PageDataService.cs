@@ -544,6 +544,106 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     private async Task<IReadOnlyList<JoinTable>> JoinTablesAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
         => JoinTables.Parse(await workspace.ReadModelSnapshotAsync(project, environment.IsDevelopment ? null : environments.Info(project, environment).AppliedCommit, token));
 
+    /// <summary>The most records one read of <see cref="RecordsAsync"/> gives.</summary>
+    public const int MaxRecordKeys = 100;
+
+    /// <summary>
+    /// The models a page's (or a module's, or the footer's) expressions read with <c>record()</c>,
+    /// with their data source (null for the Project Database), from every text it holds: what the
+    /// page-data route lets it read by key (Related-Records-Plan step 5).
+    /// </summary>
+    public static IReadOnlySet<(string Model, string? Source)> RecordsNamed(PageDocument page)
+    {
+        HashSet<(string, string?)> found = [];
+        Stack<JsonNode?> left = new([JsonSerializer.SerializeToNode(page, Json)]);
+        while (left.Count > 0)
+            switch (left.Pop())
+            {
+                case JsonObject o:
+                    foreach (var (_, v) in o)
+                        left.Push(v);
+                    break;
+                case JsonArray a:
+                    foreach (var v in a)
+                        left.Push(v);
+                    break;
+                case JsonValue v when v.TryGetValue<string>(out var text) && text.Contains("record(", StringComparison.Ordinal):
+                    found.UnionWith(PageExpressions.RecordsIn(text));
+                    break;
+            }
+        return found;
+    }
+
+    /// <summary>Why <c>record()</c> can't read <paramref name="model"/> of <paramref name="source"/>; null when it can.</summary>
+    private static string? RecordProblem(PageDataSchema schema, string model, string? source)
+    {
+        if (schema.Sources.FirstOrDefault(s => s.Name == source) is not { } found)
+            return $"record reads {model} from {source}, and there's no External Data Source {source}.";
+        if (found.Kind != "Database")
+            return $"record reads {model} from {source}, a file: it reads a model of the Project Database or of a database, by key.";
+        return found.Models.Any(m => m.Name == model) ? null
+            : $"record reads {model}, and {found.Label} has no model {model}.";
+    }
+
+    /// <summary>
+    /// Records of a model by their keys, for <c>record('Model', key)</c> (Related-Records-Plan step 5):
+    /// the Project Database's by Id, a database's by its one key, all of their fields; by key (a key
+    /// without a record isn't there). Read as a data item's model is: <paramref name="mayRead"/>
+    /// refuses a model the reader can't read, and <paramref name="limit"/> narrows a File model.
+    /// </summary>
+    /// <exception cref="GearsException">The model isn't there, it's a file's, a database's has no single key, or more than <see cref="MaxRecordKeys"/> are asked for.</exception>
+    public async Task<Dictionary<string, Dictionary<string, object?>>> RecordsAsync(GearsProject project, EnvironmentSlug environment, string model, string? source,
+        IReadOnlyList<string> keys, CancellationToken token = default, Func<IReadOnlyList<string>, Task>? mayRead = null, Func<QueryModel, Task>? limit = null)
+    {
+        var asked = keys.Select(k => k?.Trim() ?? "").Where(k => k.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        if (asked.Count > MaxRecordKeys)
+            throw new GearsException(GearsError.Validation, $"record reads at most {MaxRecordKeys} records at once.");
+        if (asked.Count == 0)
+            return [];
+        string key;
+        QueryResult result;
+        QueryModel Read(string field) => new()
+        {
+            Source = model,
+            Filter = new FilterGroup { Children = [new FilterCondition { Field = field, Operator = FilterOperator.In, Values = asked }] },
+            Take = asked.Count
+        };
+        if (source is null)
+        {
+            if ((await DocumentAsync(project, environment, token)).Models.All(m => m.Name != model || m.Source is not null))
+                throw new GearsException(GearsError.NotFound, $"The Project Database has no model {model} in {environment}.");
+            if (mayRead is not null)
+                await mayRead([model]);
+            key = "Id";
+            // A key that can't be a record's id finds none, rather than refusing the others.
+            asked = [.. asked.Where(k => Ternary.Data.Key.TryParse(k, out _))];
+            if (asked.Count == 0)
+                return [];
+            (_, result) = await queries.RunAsync(project, Read(key), environment, token, limit);
+        }
+        else
+        {
+            var options = (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source)
+                ?? throw new GearsException(GearsError.NotFound, $"There's no External Data Source {source} in {environment}.");
+            if (options.Kind != DataSourceKind.Database)
+                throw new GearsException(GearsError.Validation, $"{source} is a file: record reads a model of the Project Database or of a database.");
+            var found = options.Models?.FirstOrDefault(m => m.Name == model && !m.Missing)
+                ?? throw new GearsException(GearsError.NotFound, $"{source} has no model {model} in {environment}.");
+            var keyed = found.Properties.Where(p => p.Key is not null && !p.Missing).ToList();
+            if (keyed.Count != 1)
+                throw new GearsException(GearsError.Validation, $"{model} has {(keyed.Count == 0 ? "no key" : "a key of several columns")}: record reads a model by one key.");
+            if (mayRead is not null)
+                await mayRead([model]);
+            key = keyed[0].Name;
+            var query = Read(key);
+            result = WithKeys(options, query, (await databases.RunAsync(project, environment, options, query, token)).Result);
+        }
+        var columns = result.Columns.Select(c => c.Name).ToList();
+        var at = columns.IndexOf(key);
+        return at < 0 ? [] : result.Rows.Where(r => KeyText(r[at]).Length > 0).GroupBy(r => KeyText(r[at]))
+            .ToDictionary(g => g.Key, g => Record(columns, g.First(), null));
+    }
+
     /// <summary>A key's value as text, as rows and their related records are matched by: invariant, empty for none.</summary>
     private static string KeyText(object? value) => value switch
     {
@@ -906,6 +1006,14 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                     Issue($"It finds its record by {key.Name}, which can't be compared as equal.");
             }
             items[item] = (item, bound.Fields, null, bound.Name);
+        }
+
+        // What its record() calls read: a model of the Project Database or of a database (Related-Records-Plan step 5).
+        foreach (var (model, source) in RecordsNamed(page))
+        {
+            schema ??= await SchemaAsync(project, token);
+            if (RecordProblem(schema, model, source) is { } problem)
+                issues.Add(new(page.Name, "record", problem));
         }
 
         foreach (var (component, visible, _) in PageRules.Scopes(page))

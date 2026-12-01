@@ -56,7 +56,7 @@ if (child && page) {
       let value: unknown = input.default ?? null
       if (typeof raw === 'string' && hasExpression(raw)) {
         try {
-          value = evaluateText(raw, n => parent.readName(n, props.component))
+          value = evaluateText(raw, parent.names(props.component))
         } catch (e) {
           console.warn(`Page ${parent.page.name}: ${props.component.name}'s input ${input.name}: ${e instanceof Error ? e.message : 'its expression failed'}.`)
         }

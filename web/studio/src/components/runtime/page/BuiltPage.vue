@@ -26,6 +26,8 @@ const props = defineProps<{
   groups?: string[]
   /** For the app's footer: the shown page's record ({{ page.record }}). */
   pageRecord?: Record<string, unknown> | null
+  /** It's the app's footer: its record() calls are read as the footer's. */
+  footer?: boolean
 }>()
 /** `heading`: the page's Title, worked out (it can read the page's values), for the app's header; null for none. */
 const emit = defineEmits<{ heading: [title: string | null]; record: [record: Record<string, unknown> | null] }>()
@@ -40,6 +42,7 @@ const runtime = createPageRuntime(props.page, props.catalog, {
   projectId: props.projectId, environment: props.environment, resultLimit: props.resultLimit, models: props.models, readOnly: props.readOnly ?? null,
   modules: props.modules ?? [], scripts: props.scripts !== false, scriptSeconds: props.scriptSeconds ?? 5,
   pageRecord: () => props.pageRecord ?? null,
+  footer: props.footer,
   // The address's values, and Go to: a page of the app (its values in the address), or a URL; here or in a new tab.
   query: () => Object.fromEntries(Object.entries(route.query).map(([k, v]) => [k, String(Array.isArray(v) ? v[0] ?? '' : v ?? '')])),
   navigate: to => {

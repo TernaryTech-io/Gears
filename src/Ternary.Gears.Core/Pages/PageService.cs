@@ -53,6 +53,11 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
     /// <exception cref="GearsException">There's no such page, component or data item there (<see cref="GearsError.NotFound"/>), or the component doesn't read it.</exception>
     public async Task<DataItem> DataItemAsync(GearsProject project, EnvironmentSlug environment, string page, string item, string? component = null,
         CancellationToken token = default)
+        => FindDataItem(await PageInAsync(project, environment, page, token), item, component, environment);
+
+    /// <summary>A saved page as <paramref name="environment"/> has it (Development's head, or another environment's commit).</summary>
+    /// <exception cref="GearsException">There's no such page there (<see cref="GearsError.NotFound"/>).</exception>
+    public async Task<PageDocument> PageInAsync(GearsProject project, EnvironmentSlug environment, string page, CancellationToken token = default)
     {
         PageDocument? found;
         if (environment.IsDevelopment)
@@ -63,9 +68,15 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
                 ?? throw new GearsException(GearsError.NotFound, $"{environment} has nothing deployed yet.");
             found = (await AtCommitAsync(project, commit, token)).Pages.FirstOrDefault(p => string.Equals(p.Name, page, StringComparison.OrdinalIgnoreCase));
         }
-        if (found is null)
-            throw new GearsException(GearsError.NotFound, $"There's no page named {page} in {environment}.");
-        return FindDataItem(found, item, component, environment);
+        return found ?? throw new GearsException(GearsError.NotFound, $"There's no page named {page} in {environment}.");
+    }
+
+    /// <summary>The app's footer as <paramref name="environment"/> has it; null when there's none.</summary>
+    public async Task<PageDocument?> FooterInAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token = default)
+    {
+        if (environment.IsDevelopment)
+            return (await FooterAsync(project, token)).Footer;
+        return environments.Info(project, environment).AppliedCommit is { } commit ? (await FooterAtAsync(project, commit, token)).Footer : null;
     }
 
     /// <summary>
@@ -194,6 +205,9 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
         var pages = (await ListAsync(project, token)).Pages;
         if (PageRules.CheckLinks(new PageDocument { Name = "", Components = footer.Components }, pages) is { Count: > 0 } links)
             throw new GearsException(GearsError.Validation, Describe([.. links.Select(l => l with { Page = FooterRules.Name })]));
+        // What its record() calls read (Related-Records-Plan step 5).
+        if (await data.CheckAsync(project, new PageDocument { Name = FooterRules.Name, Components = footer.Components }, token) is { Count: > 0 } bindings)
+            throw new GearsException(GearsError.Validation, Describe(bindings));
         return await ChangeAsync(project, user, root =>
         {
             if (PageRules.CheckFrameDomains(footer, Views.AppBuilderRules.ReadApplication(root).FrameDomains) is { Count: > 0 } framed)

@@ -1867,6 +1867,12 @@ export const api = {
   // Included relations come back as columns of their own (withIncluded).
   pageData: async (id: string, kind: EnvironmentSlug, body: PageDataRequest) =>
     withIncluded(await request<PageDataResult>('POST', `/projects/${id}/environments/${kind}/page-data`, { ...body, timeZone: localZone() })),
+  /**
+   * Records of a model by key, for record('Model', key) (Related-Records-Plan step 5): of the saved
+   * page, module or footer that names the model, or (none of them) on the builder's canvas.
+   */
+  pageRecords: (id: string, kind: EnvironmentSlug, body: { page?: string | null; module?: string | null; footer?: boolean; model: string; source: string | null; keys: string[] }) =>
+    request<{ records: Record<string, Record<string, unknown>> }>('POST', `/projects/${id}/environments/${kind}/page-data/record`, body),
   pageDataChoices: (id: string, kind: EnvironmentSlug, model: string, field: string) =>
     request<PageDataChoices>('POST', `/projects/${id}/environments/${kind}/page-data/choices`, { model, field }),
   pages: (id: string, environment?: EnvironmentSlug) =>

@@ -122,5 +122,47 @@ public class IncludeManyTests
         // At most 100 a row, and it says there are more.
         Assert.Equal(100, Field("Tasks", "Big", "Summary").Count);
         Assert.True(More("Tasks", "Big"));
+
+        // record('Model', key) (Related-Records-Plan step 5): a page names the models it reads, and
+        // its readers read only those, by key. One naming a model there isn't doesn't save.
+        var pages = $"/api/projects/{id}/pages";
+        object PageReading(string name, string title) => new
+        {
+            page = new { name, @params = new[] { new { name = "person", type = "text" } }, props = new { title }, data = Array.Empty<object>(), components = Array.Empty<object>() }
+        };
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Bad", PageReading("Bad", "{{ record('Robot', page.params.person).Name }}"), Json),
+            400, "validation", "record reads Robot, and Project Database has no model Robot");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Bad", PageReading("Bad", "{{ record('Person', page.params.person, 'CRM').Name }}"), Json),
+            400, "validation", "there's no External Data Source CRM");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Bad", PageReading("Bad", "{{ record(page.params.person, 'x') }}"), Json),
+            400, "validation", "record's model is written as text");
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Person", PageReading("Person", "{{ record('Person', page.params.person).Name }}"), Json));
+
+        var record = $"/api/projects/{id}/environments/development/page-data/record";
+        var people = await Ok<JsonElement>(await viewer.PostAsJsonAsync(record, new
+        {
+            page = "Person", model = "Person", keys = new[] { Key31Text(), "nobody" }
+        }, Json));
+        string Key31Text() => read.GetProperty("included").GetProperty("Members").GetProperty("values").GetProperty(keys["Gemini"])
+            .GetProperty("records")[0].GetProperty("Id").ToString();
+        // Bo's key (Gemini's one member): Bo, and no record for a key there isn't.
+        Assert.Equal(["Bo"], people.GetProperty("records").EnumerateObject().Select(p => p.Value.GetProperty("Name").GetString()));
+        // Not a model the page names, nor without a page (that's the canvas's, for Builders).
+        await Problem(await viewer.PostAsJsonAsync(record, new { page = "Person", model = "Task", keys = new[] { "x" } }, Json), 403, "forbidden");
+        await Problem(await viewer.PostAsJsonAsync(record, new { model = "Person", keys = new[] { "x" } }, Json), 403, "forbidden");
+        await Problem(await viewer.PostAsJsonAsync(record, new { page = "Nowhere", model = "Person", keys = new[] { "x" } }, Json), 404, "not_found");
+        var canvas = await Ok<JsonElement>(await owner.PostAsJsonAsync(record, new { model = "Task", keys = new[] { launch.GetProperty("Id").ToString() } }, Json));
+        Assert.Equal("Launch", canvas.GetProperty("records").EnumerateObject().Single().Value.GetProperty("Summary").GetString());
+        await ProblemSays(await owner.PostAsJsonAsync(record, new { model = "Task", keys = Enumerable.Range(0, 101).Select(i => $"k{i}") }, Json),
+            400, "validation", "at most 100");
+    }
+
+    /// <summary>Asserts a problem response with this status and error code, whose message says <paramref name="says"/>.</summary>
+    private static async Task ProblemSays(HttpResponseMessage response, int status, string error, string says)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True((int)response.StatusCode == status, $"Expected {status}, got {(int)response.StatusCode}: {body}");
+        Assert.Equal(error, JsonDocument.Parse(body).RootElement.GetProperty("error").GetString());
+        Assert.Contains(says, body, StringComparison.Ordinal);
     }
 }
