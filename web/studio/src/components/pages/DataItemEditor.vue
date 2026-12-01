@@ -5,6 +5,8 @@
 // its own filter and sort. A model's item can load one record instead (Page-Records-Plan step 2):
 // the one its Record id names ({{ page.params.id }}), found by Id or another field, read as
 // {{ name.record.Field }}; one of the page's own can be the page's record ({{ page.record.Field }}).
+// A model's item can include its relations (Related-Records-Plan step 3): each row then carries the
+// related record (row.Client) or list (row.Tasks, row.TasksMore) as well as the key.
 import { computed, ref, watch } from 'vue'
 import type { DataFilter, DataItem } from '../../api'
 import { useBuilder } from './builder'
@@ -35,7 +37,7 @@ function applyName() {
 
 /** Reads other data: its filters and sort start over, and so do the columns of the components reading it. */
 function reread(change: Partial<DataItem>) {
-  builder.setItem(props.item.id, { ...change, filters: [], sort: null })
+  builder.setItem(props.item.id, { ...change, filters: [], sort: null, include: null })
   for (const { component } of builder.usersOf(props.item.id)) {
     const columns = component.props?.columns
     if (Array.isArray(columns) && columns.length) builder.setProp(component.id, 'columns', [])
@@ -94,6 +96,21 @@ function choosePageRecord(on: boolean) {
   builder.setItem(props.item.id, { pageRecord: on })
 }
 
+// ---- Included relations ----
+const includes = computed(() => (props.item.query ? [] : source.value?.models.find(m => m.name === props.item.model)?.includes ?? []))
+const includeItems = computed(() => includes.value.map(i => ({ label: i.name, value: i.name, description: i.many ? `${i.target} list` : i.target })))
+/** What it includes that its model can't (any more). */
+const missingIncludes = computed(() => (props.item.include ?? []).filter(n => !includes.value.some(i => i.name === n)))
+function chooseIncludes(value: unknown) {
+  const next = Array.isArray(value) ? value.map(String) : []
+  builder.setItem(props.item.id, { include: next.length ? next : null })
+}
+/** How a row reads the first one it includes, for the hint. */
+const includeHint = computed(() => {
+  const first = includes.value.find(i => (props.item.include ?? []).includes(i.name))
+  return first ? (first.many ? `row.${first.name} (a list), row.${first.name}More` : `row.${first.name}.Field`) : null
+})
+
 // ---- The sort ----
 const sort = computed(() => props.item.sort ?? null)
 function addSort() {
@@ -146,6 +163,13 @@ function addSort() {
             description="Read anywhere on the page, its modules and footer too, as {{ page.record.Name }}." @update:model-value="v => choosePageRecord(!!v)" />
           <div class="small text-secondary">Read it as <code v-pre>{{</code> <code>{{ item.pageRecord ? 'page' : item.name }}.record.Field</code> <code v-pre>}}</code>; <code>{{ item.name }}.found</code> says whether there's one.</div>
         </template>
+        <TFormField v-if="includes.length || item.include?.length" label="Include" class="mb-0"
+          description="Related records each row carries, as well as their key. A list holds at most 100.">
+          <TSelectMenu :model-value="item.include ?? []" :items="includeItems" multiple size="sm" placeholder="None" :disabled="disabled"
+            aria-label="Include" @update:model-value="chooseIncludes" />
+        </TFormField>
+        <div v-if="missingIncludes.length" class="small text-danger">{{ item.model }} can't include {{ missingIncludes.join(', ') }} now.</div>
+        <div v-else-if="includeHint" class="small text-secondary">A row reads it as <code>{{ includeHint }}</code>{{ item.one ? `, the record as ${item.pageRecord ? 'page' : item.name}.record.${includeHint.slice(4)}` : '' }}.</div>
         <FilterEditor v-for="(f, i) in filters" :key="i" :filter="f" :fields="fields" :disabled="disabled" :label="filters.length > 1 ? `Filter ${i + 1}` : 'Filter'"
           expressions :from="owner"
           @change="next => setFilters(filters.map((x, j) => (j === i ? next : x)), `${item.id}.filter${i}`)"

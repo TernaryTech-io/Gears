@@ -374,6 +374,8 @@ public static class AiReference
           values as they're written in it: { "field": "StatusId", "operator": "In", "values": ["open", "scheduled"] }. Gears finds their records.
           Operators: {{{string.Join(", ", Enum.GetNames<FilterOperator>())}}}. sort: { "field": "Due", "descending": true }.
           One record: "one": true, "recordId": "{{ page.params.id }}"; with "pageRecord": true it's read anywhere on the page as {{ page.record.Name }}.
+          Include: "include": ["Customer", "Jobs"] (a model's relations, at most 10): each row also carries the related record ({{ page.record.Customer.Name }})
+          or list, at most 100 ({{ count(page.record.Jobs) }}; JobsMore says there are more). A page action's rows then pass them whole to a workflow.
         - components: what's on it, each with a type (describe components), a name (camelCase, unique on the page: jobsTable), a layout, props and events.
           The layout is on a grid of {{{ComponentCatalog.Columns}}} columns, in rows of {{{ComponentCatalog.RowHeight}}}px: { "x": 0, "y": 0, "w": 12, "h": 40 }. Place them so they don't overlap.
           A data component reads a data item through its props: { "data": { "item": "jobs", "pageSize": 25 } }.

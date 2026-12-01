@@ -37,17 +37,34 @@ const typeLabel: Record<string, string> = { text: 'text', number: 'number', bool
 
 // In a List view's template (or its own handlers): its row, item and index, and the row's fields.
 const list = computed(() => (props.from ? builder.listAround(props.from.id) : null))
-const rowFields = computed(() => {
+const listItem = computed(() => {
   const binding = list.value?.props?.data
   const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
-  const item = name && list.value ? (visibleItems(builder.page.value).get(list.value.id) ?? []).find(i => i.name === name) : null
-  return item ? fieldsFor(data?.schema.value ?? null, item) : []
+  return name && list.value ? (visibleItems(builder.page.value).get(list.value.id) ?? []).find(i => i.name === name) ?? null : null
 })
 
 // ---- Records, forms and modules (Page-Records-Plan step 5): what their values hold ----
-/** A data item's fields, as suggestions. */
-const fieldSuggestions = (item: DataItem | null | undefined): Suggestion[] =>
+/** A data item's (or a model's) fields, as suggestions. */
+const fieldSuggestions = (item: Pick<DataItem, 'source' | 'model' | 'query'> | null | undefined): Suggestion[] =>
   item ? fieldsFor(data?.schema.value ?? null, item).map(f => ({ label: f.name, detail: String(f.type).toLowerCase(), insert: f.name })) : []
+/**
+ * What a row of a data item holds, `rest` deep: its fields and the relations it includes
+ * (Related-Records-Plan step 3); then an included record's fields, or a list's length.
+ */
+function recordPath(item: DataItem | null | undefined, rest: string[]): Suggestion[] {
+  if (!item) return []
+  const includes = item.query ? [] : data?.schema.value?.sources.find(s => s.name === (item.source ?? null))?.models.find(m => m.name === item.model)?.includes ?? []
+  const chosen = includes.filter(i => (item.include ?? []).includes(i.name))
+  if (!rest.length)
+    return [...fieldSuggestions(item), ...chosen.flatMap(i => i.many
+      ? [{ label: i.name, detail: `${i.target} list`, insert: i.name, description: `Its ${i.target} records, at most 100.` },
+        { label: `${i.name}More`, detail: 'yes/no', insert: `${i.name}More`, description: `Whether it has more ${i.target} records than ${i.name} holds.` }]
+      : [{ label: i.name, detail: i.target, insert: i.name, description: `Its ${i.target} record (null when there's none).` }])]
+  const relation = rest.length === 1 ? chosen.find(i => i.name === rest[0]) : null
+  if (!relation) return []
+  return relation.many ? [{ label: 'length', detail: 'number', insert: 'length' }]
+    : fieldSuggestions({ source: item.source ?? null, model: relation.target, query: null })
+}
 /** The data item a component reads (a table, a form, a list), among the items it can read. */
 function boundItem(component: PageComponent, readable: DataItem[]): DataItem | null {
   const binding = component.props?.data
@@ -86,13 +103,12 @@ function componentPath(component: PageComponent, rest: string[], readable: DataI
   }
   const state = builder.types.get(component.type)?.state ?? []
   if (!rest.length) return state.map(s => ({ label: s.name, detail: typeLabel[s.type] ?? s.type, insert: s.name, description: s.description }))
-  if (rest.length === 1 && ROW_MEMBERS.includes(rest[0]!)) return fieldSuggestions(boundItem(component, readable))
+  if (rest.length >= 1 && ROW_MEMBERS.includes(rest[0]!)) return recordPath(boundItem(component, readable), rest.slice(1))
   return []
 }
 
 function suggestionsFor(path: string[]): Suggestion[] {
-  if (path.length === 1 && path[0] === 'item' && list.value)
-    return rowFields.value.map(f => ({ label: f.name, detail: String(f.type).toLowerCase(), insert: f.name }))
+  if (path.length >= 1 && path[0] === 'item' && list.value) return recordPath(listItem.value, path.slice(1))
   if (!path.length) {
     return [
       ...(list.value ? [
@@ -113,8 +129,8 @@ function suggestionsFor(path: string[]): Suggestion[] {
     if (root === 'page' && rest.length === 1 && rest[0] === 'params')
       return (builder.page.value.params ?? []).map(p => ({ label: p.name, detail: typeLabel[p.type] ?? p.type, insert: p.name }))
     // The page's record: its item's fields.
-    if (root === 'page' && rest.length === 1 && rest[0] === 'record')
-      return fieldSuggestions((builder.page.value.data ?? []).find(i => i.one && i.pageRecord))
+    if (root === 'page' && rest.length >= 1 && rest[0] === 'record')
+      return recordPath((builder.page.value.data ?? []).find(i => i.one && i.pageRecord), rest.slice(1))
     return []
   }
   const component = components.value.find(c => c.name.toLowerCase() === root.toLowerCase())
@@ -124,7 +140,7 @@ function suggestionsFor(path: string[]): Suggestion[] {
   if (item) {
     if (!rest.length) return builder.catalog.dataItem.state.map(s => ({ label: s.name, detail: typeLabel[s.type] ?? s.type, insert: s.name, description: s.description }))
     // One record's: its fields.
-    if (rest.length === 1 && rest[0] === 'record' && item.one) return fieldSuggestions(item)
+    if (rest.length >= 1 && rest[0] === 'record' && item.one) return recordPath(item, rest.slice(1))
     return []
   }
   // A variable (or deeper in anything): the keys its value has as the page opens.

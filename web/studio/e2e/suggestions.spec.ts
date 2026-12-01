@@ -3,7 +3,8 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 
 // The expression field's suggestions (Page-Records-Plan step 5): as {{ }} is typed, it offers what
 // can be read: the page's record's fields, a one-record item's, a form's values and record, a
-// module's components (and theirs), user, and the date functions. A small fake Gears server
+// module's components (and theirs), user, and the date functions; and the relations a data item
+// includes, then their fields (Related-Records-Plan step 3). A small fake Gears server
 // answers here, with a Project page in the Page Builder.
 
 const at = '2026-11-20T10:00:00Z'
@@ -13,14 +14,17 @@ const field = (name: string, type = 'Text') => ({ name, type, nullable: true, op
 const schema = {
   sources: [{
     name: null, label: 'Project Database', kind: 'Database', writable: true,
-    models: [{ name: 'Project', fields: [field('Id', 'Key'), field('Name'), field('Status')] }, { name: 'Task', fields: [field('Id', 'Key'), field('Title'), field('ProjectId', 'Key')] }]
+    models: [
+      { name: 'Project', fields: [field('Id', 'Key'), field('Name'), field('Status')], includes: [{ name: 'Tasks', target: 'Task', key: 'Id', many: true }] },
+      { name: 'Task', fields: [field('Id', 'Key'), field('Title'), field('ProjectId', 'Key')], includes: [{ name: 'Project', target: 'Project', key: 'ProjectId', many: false }] }
+    ]
   }],
   queries: []
 }
 const projectPage = {
   name: 'Project', params: [{ name: 'id', type: 'text' }],
   data: [
-    { id: 'd-project', name: 'project', source: null, model: 'Project', query: null, one: true, recordId: '{{ page.params.id }}', pageRecord: true, filters: [] },
+    { id: 'd-project', name: 'project', source: null, model: 'Project', query: null, one: true, recordId: '{{ page.params.id }}', pageRecord: true, filters: [], include: ['Tasks'] },
     { id: 'd-tasks', name: 'tasks', source: null, model: 'Task', query: null, filters: [] }
   ],
   components: [
@@ -30,7 +34,7 @@ const projectPage = {
 }
 const summary = {
   name: 'Summary', width: 6, height: 20,
-  data: [{ id: 'd-t', name: 'items', source: null, model: 'Task', query: null, filters: [] }],
+  data: [{ id: 'd-t', name: 'items', source: null, model: 'Task', query: null, filters: [], include: ['Project'] }],
   components: [{ id: 't', type: 'table', name: 'taskTable', layout: { x: 0, y: 0, w: 6, h: 20 }, props: { data: { item: 'items', pageSize: 10 } } }]
 }
 
@@ -86,6 +90,11 @@ test('The expression field suggests records, forms, modules and dates', async ({
   expect(await offered(page, title, '{{ summary1.')).toEqual(expect.arrayContaining(['hidden', 'taskTable']))
   expect(await offered(page, title, '{{ summary1.taskTable.')).toEqual(expect.arrayContaining(['selectedRow', 'rows']))
   expect(await offered(page, title, '{{ summary1.taskTable.selectedRow.')).toEqual(expect.arrayContaining(['Title', 'ProjectId']))
+  // What an item includes: a list (and whether it has more), and a record's fields.
+  expect(await offered(page, title, '{{ page.record.')).toEqual(expect.arrayContaining(['Tasks', 'TasksMore']))
+  expect(await offered(page, title, '{{ page.record.Tasks.')).toEqual(['length'])
+  expect(await offered(page, title, '{{ summary1.taskTable.selectedRow.Pro')).toEqual(expect.arrayContaining(['Project', 'ProjectId']))
+  expect(await offered(page, title, '{{ summary1.taskTable.selectedRow.Project.')).toEqual(expect.arrayContaining(['Name', 'Status']))
   // Gears' names and the date functions.
   expect(await offered(page, title, '{{ tod')).toEqual(expect.arrayContaining(['today']))
   expect(await offered(page, title, '{{ addD')).toEqual(expect.arrayContaining(['addDays(date, days)']))

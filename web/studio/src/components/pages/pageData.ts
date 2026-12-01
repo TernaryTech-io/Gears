@@ -202,14 +202,15 @@ export interface ShownColumn { field: string; label: string; type: FieldType | n
  * The columns shown, in order: the listed ones that aren't hidden (marked missing when their field
  * is gone), then every field not listed, apart from keys (Id and relations' keys).
  */
-export function shownColumns(fields: { name: string; type: FieldType | null }[], columns: DataColumn[]): ShownColumn[] {
+export function shownColumns(fields: { name: string; type: FieldType | null; included?: boolean }[], columns: DataColumn[]): ShownColumn[] {
   const byName = new Map(fields.map(f => [f.name, f]))
   const listed = new Set(columns.map(c => c.field))
   return [
     ...columns.filter(c => !c.hidden).map(c => ({
       field: c.field, label: c.label || labelOf(c.field, byName.get(c.field)?.type), type: byName.get(c.field)?.type ?? null, missing: !byName.has(c.field), settings: c
     })),
-    ...fields.filter(f => !listed.has(f.name) && f.type !== 'Key')
+    // Keys and included relations' records only when they're chosen.
+    ...fields.filter(f => !listed.has(f.name) && f.type !== 'Key' && !f.included)
       .map(f => ({ field: f.name, label: labelOf(f.name), type: f.type, missing: false, settings: { field: f.name } }))
   ]
 }

@@ -196,7 +196,7 @@ public class DatabaseDataSourceTests
             definition = new { id = "i1", name = "contacts", source = "CRM Database", model = "CrmContact", include = new[] { include.GetProperty("name").GetString() } },
             skip = 0, take = 25
         }, Json));
-        var included = withAccounts.GetProperty("included").GetProperty(include.GetProperty("name").GetString()!);
+        var included = withAccounts.GetProperty("included").GetProperty(include.GetProperty("name").GetString()!).GetProperty("values");
         Assert.Equal(["1", "2"], included.EnumerateObject().Select(p => p.Name).Order());
         Assert.Equal("Birch Co", included.GetProperty("2").GetProperty("FullName").GetString());
         // From the account: its contacts, the other side of that foreign key, named for them (step 2).
@@ -208,7 +208,7 @@ public class DatabaseDataSourceTests
             definition = new { id = "i2", name = "accounts", source = "CRM Database", model = "CrmAccount", include = new[] { "CrmContacts" } },
             skip = 0, take = 25
         }, Json));
-        var contactsOf = withContacts.GetProperty("included").GetProperty("CrmContacts");
+        var contactsOf = withContacts.GetProperty("included").GetProperty("CrmContacts").GetProperty("values");
         Assert.Equal(["ann@acme.test"], contactsOf.GetProperty("1").GetProperty("records").EnumerateArray().Select(r => r.GetProperty("Email").GetString()));
         Assert.False(contactsOf.GetProperty("1").GetProperty("more").GetBoolean());
         Assert.Equal(["bob@birch.test"], contactsOf.GetProperty("2").GetProperty("records").EnumerateArray().Select(r => r.GetProperty("Email").GetString()));

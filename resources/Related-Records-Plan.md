@@ -141,10 +141,27 @@ workflow run from the page gets `7`, not the client, and a title can't say
    - Tests: `IncludeManyTests` (Project's Tasks, Notes and Members; a Person's Projects; 101 tasks
      give 100 and `more`, as a Viewer reads a saved page), `DatabaseDataSourceTests` (an account's
      contacts).
-3. **Include in the page.** Add the Page Builder's Include list, merge rows in the runtime, drop
-   included values before a save, and add suggestions. Test: e2e (a title from
-   `page.record.Client.Name`, a count of `page.record.Tasks`, a page action's row carrying
-   `Client` to a workflow).
+3. **Include in the page.** *Built.*
+   - **The result says how to match:** `Included[relation]` is now `{ key, many, values }`, where
+     `key` is the row's field its records are found by (`ClientId`, or the row's `Id` for a list).
+   - **Rows carry them:** the Studio's `api.pageData` adds each included relation as a column of
+     its own (`withIncluded`): `Client` (the record, or null), `Tasks` (the list, or []) and
+     `TasksMore`. Every reader of rows then has them: tables' selected rows, `page.record`, a
+     one-record item's `record`, a List view's `item`, transformers, scripts' `read`, and a
+     page action's `rows`.
+   - **Tables** don't show those columns unless one is chosen in the column settings (as with keys).
+   - **Saves:** forms and Editable tables already send only the model's fields, over the app's own
+     copy of the record, so included values never reach a write. Nothing to drop.
+   - **The Page Builder:** a model's item has Include (a multi-select of what its model can
+     include), with a hint of how a row reads it. Changing the model clears it.
+   - **Suggestions:** after a row, a form's record or values, `page.record`, a one-record item's
+     `record` or a List view's `item`, the included relations are offered (a list's `More` too).
+     After one of them, a record's fields are offered; after a list, `length`.
+   - **The AI builder's reference** (`AiReference`) describes `include`.
+   - Tests: `e2e/related-records.spec.ts` (the title from `page.record.Client.Name` and a count of
+     `page.record.Tasks`, a table without the included columns, a page action's row carrying
+     `Client` and `Tasks` to a workflow), `e2e/suggestions.spec.ts` (included relations and their
+     fields), and the server tests reading `{ key, many, values }`.
 4. **`record` in the language.** Add it to both checkers and evaluators (shared expression
    cases), with completion of model names and fields.
 5. **`record` in pages.** Record the models a page names when it's saved, and add the

@@ -183,12 +183,19 @@ public sealed record PageDataRequest(string? Page, string? Item, DataItem? Defin
 /// <param name="Included">
 /// For each relation the item includes (Related-Records-Plan): a has-one's records by the key
 /// that points to them, each by field (a key without a record isn't there); a has-many's
-/// <see cref="PageDataIncludedList"/> by the row's key (a row without any isn't there). A
-/// relation the reader may not read is left out.
+/// <see cref="PageDataIncludedList"/> by the row's key (a row without any isn't there); each
+/// saying which field it's found by. A relation the reader may not read is left out.
 /// </param>
 public sealed record PageDataResult(IReadOnlyList<QueryColumn> Columns, IReadOnlyList<object?[]> Rows, long? Total,
     IReadOnlyDictionary<string, Dictionary<string, string?>>? Related = null,
-    IReadOnlyDictionary<string, Dictionary<string, object>>? Included = null);
+    IReadOnlyDictionary<string, PageDataIncluded>? Included = null);
+
+/// <summary>
+/// A relation's records, as a data item includes them: which of the row's fields they're found by
+/// (<paramref name="Key"/>: <c>ClientId</c> for a has-one, the row's key for a has-many), and by its value.
+/// </summary>
+/// <param name="Values">A has-one's record (by field), or a has-many's <see cref="PageDataIncludedList"/>, by the key's value.</param>
+public sealed record PageDataIncluded(string Key, bool Many, Dictionary<string, object> Values);
 
 /// <summary>A row's has-many records, as a data item includes them: at most <see cref="PageDataService.MaxIncludedPerRow"/>, and whether it has more.</summary>
 public sealed record PageDataIncludedList(IReadOnlyList<Dictionary<string, object?>> Records, bool More);
@@ -383,11 +390,11 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     /// whether there are more.</item>
     /// </list>
     /// </summary>
-    private async Task<Dictionary<string, Dictionary<string, object>>> IncludedAsync(GearsProject project, EnvironmentSlug environment,
+    private async Task<Dictionary<string, PageDataIncluded>> IncludedAsync(GearsProject project, EnvironmentSlug environment,
         string? source, string modelName, QueryResult result, List<string> include, Func<IReadOnlyList<string>, Task>? mayRead, Func<QueryModel, Task>? limit,
         CancellationToken token)
     {
-        Dictionary<string, Dictionary<string, object>> found = [];
+        Dictionary<string, PageDataIncluded> found = [];
         DataSourceOptions? options = null;
         List<IncludeRead> includes;
         if (source is null)
@@ -412,7 +419,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             var keys = result.Rows.Select(r => KeyText(r[index])).Where(k => k.Length > 0).Distinct().Take(QueryRunner.MaxRows).ToList();
             if (keys.Count == 0)
             {
-                found[name] = [];
+                found[name] = new(relation.Include.Key, relation.Include.Many, []);
                 continue;
             }
             async Task<QueryResult> Run(QueryModel read) => options is null
@@ -429,8 +436,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                     var columns = records.Columns.Select(c => c.Name).ToList();
                     var at = columns.IndexOf(relation.TargetKey);
                     if (at >= 0)
-                        found[name] = records.Rows.Where(r => KeyText(r[at]).Length > 0).GroupBy(r => KeyText(r[at]))
-                            .ToDictionary(g => g.Key, g => (object)Record(columns, g.First(), null));
+                        found[name] = new(relation.Include.Key, false, records.Rows.Where(r => KeyText(r[at]).Length > 0).GroupBy(r => KeyText(r[at]))
+                            .ToDictionary(g => g.Key, g => (object)Record(columns, g.First(), null)));
                     continue;
                 }
                 // The many side: counted per row, then read in one go, the rows' keys in order.
@@ -452,7 +459,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 foreach (var row in rows.Rows)
                     if (keyAt >= 0 && lists.TryGetValue(KeyText(row[keyAt]), out var list) && list.Records.Count < MaxIncludedPerRow)
                         list.Records.Add(Record(columnsOf, row, name + "."));
-                found[name] = lists.ToDictionary(l => l.Key, l => (object)new PageDataIncludedList(l.Value.Records, l.Value.Count > l.Value.Records.Count));
+                found[name] = new(relation.Include.Key, true,
+                    lists.ToDictionary(l => l.Key, l => (object)new PageDataIncludedList(l.Value.Records, l.Value.Count > l.Value.Records.Count)));
             }
             catch (GearsException e) when (e.Error == GearsError.Forbidden)
             {

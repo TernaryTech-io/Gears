@@ -103,10 +103,10 @@ public class IncludeManyTests
             .ToDictionary(r => r[titles.IndexOf("Title")].GetString()!, r => r[titles.IndexOf("Id")].ToString());
         var included = read.GetProperty("included");
         List<string?> Field(string relation, string project, string field)
-            => included.GetProperty(relation).TryGetProperty(keys[project], out var list)
+            => included.GetProperty(relation).GetProperty("values").TryGetProperty(keys[project], out var list)
                 ? [.. list.GetProperty("records").EnumerateArray().Select(r => r.GetProperty(field).GetString()).Order()]
                 : [];
-        bool More(string relation, string project) => included.GetProperty(relation).GetProperty(keys[project]).GetProperty("more").GetBoolean();
+        bool More(string relation, string project) => included.GetProperty(relation).GetProperty("values").GetProperty(keys[project]).GetProperty("more").GetBoolean();
 
         Assert.Equal(["Land", "Launch"], Field("Tasks", "Apollo", "Summary"));
         Assert.False(More("Tasks", "Apollo"));
@@ -116,7 +116,7 @@ public class IncludeManyTests
         Assert.Empty(Field("Tasks", "Gemini", "Summary"));
         Assert.Empty(Field("Members", "Quiet", "Name"));
         // A task's own fields, without the join's name; its key back to the project too.
-        var launch = included.GetProperty("Tasks").GetProperty(keys["Apollo"]).GetProperty("records").EnumerateArray()
+        var launch = included.GetProperty("Tasks").GetProperty("values").GetProperty(keys["Apollo"]).GetProperty("records").EnumerateArray()
             .Single(r => r.GetProperty("Summary").GetString() == "Launch");
         Assert.Equal(keys["Apollo"], launch.GetProperty("ProjectId").ToString());
         // At most 100 a row, and it says there are more.

@@ -323,7 +323,9 @@ public class PageDataTests
         // Included: each row's supplier, whole, by its key; a row without one has none (Related-Records-Plan step 1).
         var withSupplier = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "withSupplier", skip = 0, take = 25 }, Json));
         Assert.Equal(4, withSupplier.GetProperty("rows").GetArrayLength());
-        var suppliersIncluded = withSupplier.GetProperty("included").GetProperty("Supplier");
+        var suppliersIncluded = withSupplier.GetProperty("included").GetProperty("Supplier").GetProperty("values");
+        Assert.Equal(("SupplierId", false), (withSupplier.GetProperty("included").GetProperty("Supplier").GetProperty("key").GetString(),
+            withSupplier.GetProperty("included").GetProperty("Supplier").GetProperty("many").GetBoolean()));
         var supplierKey = Column(named, "SupplierId").Single()!;
         Assert.Equal([supplierKey], suppliersIncluded.EnumerateObject().Select(p => p.Name));
         Assert.Equal("Leaf & Co", suppliersIncluded.GetProperty(supplierKey).GetProperty("CompanyName").GetString());

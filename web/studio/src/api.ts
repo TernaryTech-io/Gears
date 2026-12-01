@@ -1163,6 +1163,8 @@ export interface DataItem {
   recordField?: string | null
   /** A page's one-record item that's the page's record: {{ page.record.Field }} anywhere on the page. */
   pageRecord?: boolean
+  /** With a model: the relations whose records each row carries (Related-Records-Plan): row.Client, row.Tasks (and row.TasksMore). */
+  include?: string[] | null
 }
 /** A component's data: the data item it reads, rows per page (0: none), and a filter and sort of its own. */
 export interface DataBinding { item: string | null; pageSize: number; filter: DataFilter | null; sort: DataSort | null }
@@ -1207,7 +1209,10 @@ export interface PageDataField { name: string; type: FieldType; nullable: boolea
   multiple?: boolean
   /** Its Form tab: how an input for it starts. */
   form?: PropertyForm | null }
-export interface PageDataModel { name: string; fields: PageDataField[] }
+/** A relation a data item can include: a has-one's record by `key` (ClientId), or a has-many's list (`many`) by the row's key. */
+export interface PageDataInclude { name: string; target: string; key: string; many: boolean }
+/** `includes`: the relations a data item reading it can include; none for a file's model. */
+export interface PageDataModel { name: string; fields: PageDataField[]; includes?: PageDataInclude[] | null }
 /** A data source: the Project Database (`name` null) or an External Data Source. */
 /** `writable`: a database on a read-write connection, whose records forms and Editable tables save through the app. */
 export interface PageDataSource { name: string | null; label: string; kind: 'Database' | 'Csv' | 'Xlsx'; models: PageDataModel[]; writable?: boolean }
@@ -1245,9 +1250,49 @@ export interface PageDataRequest {
   related?: string[]
 }
 export interface PageDataResult {
-  columns: { name: string; type: FieldType | null }[]; rows: unknown[][]; total: number | null
+  /** `included`: a column the page adds for an included relation (see withIncluded); tables show it only when it's chosen. */
+  columns: { name: string; type: FieldType | null; included?: boolean }[]; rows: unknown[][]; total: number | null
   /** For each key column asked for: its keys and the names of the records they point to. */
   related?: Record<string, Record<string, string | null>> | null
+  /**
+   * For each relation the data item includes: the field its records are found by (`key`), and
+   * by that field's value a has-one's record, or a has-many's records and whether there are more.
+   */
+  included?: Record<string, PageDataIncluded> | null
+}
+export interface PageDataIncluded {
+  key: string; many: boolean
+  values: Record<string, Record<string, unknown> | { records: Record<string, unknown>[]; more: boolean }>
+}
+
+/**
+ * A page of rows with each included relation as a column of its own (Related-Records-Plan step 3):
+ * a has-one's record (null when its key has none), or a has-many's list ([] when it has none) and
+ * `{Relation}More`, whether there are more. Rows are then read as any column is: row.Client.Name.
+ */
+export function withIncluded(result: PageDataResult): PageDataResult {
+  const included = Object.entries(result.included ?? {})
+  if (!included.length) return result
+  const columns = [...result.columns]
+  const added: { at: number; included: PageDataIncluded; more: boolean }[] = []
+  for (const [name, relation] of included) {
+    const at = result.columns.findIndex(c => c.name === relation.key)
+    if (at < 0 || columns.some(c => c.name === name)) continue
+    columns.push({ name, type: null, included: true })
+    added.push({ at, included: relation, more: false })
+    if (relation.many && !columns.some(c => c.name === `${name}More`)) {
+      columns.push({ name: `${name}More`, type: null, included: true })
+      added.push({ at, included: relation, more: true })
+    }
+  }
+  const keyText = (v: unknown) => (v === null || v === undefined ? '' : String(v))
+  const rows = result.rows.map(row => [...row, ...added.map(a => {
+    const found = a.included.values[keyText(row[a.at])] as Record<string, unknown> | { records: Record<string, unknown>[]; more: boolean } | undefined
+    if (!a.included.many) return found ?? null
+    const list = found as { records: Record<string, unknown>[]; more: boolean } | undefined
+    return a.more ? !!list?.more : list?.records ?? []
+  })])
+  return { ...result, columns, rows }
 }
 /** A record as the app's API returns it: camelCase properties, plus id. */
 export type AppRecord = Record<string, unknown> & { id: string }
@@ -1819,8 +1864,9 @@ export const api = {
   pageDataSchema: (id: string) => request<PageDataSchema>('GET', `/projects/${id}/page-builder/data`),
   /** A page of a table's rows, from an environment's data. */
   // The reader's time zone goes with each read, for a saved query's date placeholders (Page-Records-Plan step 4).
-  pageData: (id: string, kind: EnvironmentSlug, body: PageDataRequest) =>
-    request<PageDataResult>('POST', `/projects/${id}/environments/${kind}/page-data`, { ...body, timeZone: localZone() }),
+  // Included relations come back as columns of their own (withIncluded).
+  pageData: async (id: string, kind: EnvironmentSlug, body: PageDataRequest) =>
+    withIncluded(await request<PageDataResult>('POST', `/projects/${id}/environments/${kind}/page-data`, { ...body, timeZone: localZone() })),
   pageDataChoices: (id: string, kind: EnvironmentSlug, model: string, field: string) =>
     request<PageDataChoices>('POST', `/projects/${id}/environments/${kind}/page-data/choices`, { model, field }),
   pages: (id: string, environment?: EnvironmentSlug) =>
