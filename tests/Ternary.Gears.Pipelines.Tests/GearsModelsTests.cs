@@ -154,6 +154,42 @@ public sealed class GearsModelsTests : IAsyncLifetime
         Assert.Null(models.Find("Nowhere"));
     }
 
+    /// <summary>
+    /// Related-Records-Plan step 6: record('Model', key) in a step's {{ }} fields reads the run's
+    /// models by key, as JSON values; kept for the step; null for a key that isn't there or can't be
+    /// one, a shape, a model there isn't, or another data source's. A step's reader reaches every
+    /// expression its code works out, after awaits too, and goes with the step.
+    /// </summary>
+    [Fact]
+    public async Task Record_reads_the_runs_models_by_key_in_a_steps_expressions()
+    {
+        var models = new GearsModels(_services, [typeof(ITestShop)], [typeof(TestStatement)]);
+        var customer = models.Get("TestCustomer");
+        var ada = models.Insert(customer, [(IRecord)models.New(customer, new JsonObject { ["name"] = "Ada", ["balance"] = 12.5m })])[0];
+        var names = Ternary.Gears.Expressions.Expressions.NamesOf(new JsonObject { ["customerId"] = ada.Id.ToString() });
+        var reader = GearsRecords.Reader(models);
+
+        object? Run(string text) => Ternary.Gears.Expressions.Expressions.Evaluate(text, names, reader);
+        Assert.Equal("Ada", Run("{{ record('TestCustomer', customerId).Name }}"));
+        Assert.Equal(12.5, Run("{{ record('TestCustomer', customerId).Balance }}"));
+        Assert.Equal("Hello Ada", Run("Hello {{ record('TestCustomer', customerId).Name }}"));
+        Assert.Null(Run("{{ record('TestCustomer', '0123456789abcdef01234567') }}"));
+        Assert.Null(Run("{{ record('TestCustomer', 'not a key') }}"));
+        Assert.Null(Run("{{ record('TestStatement', customerId) }}"));
+        Assert.Null(Run("{{ record('Nowhere', customerId) }}"));
+        Assert.Null(Run("{{ record('TestCustomer', customerId, 'CRM') }}"));
+
+        // A step's reader: every expression its code works out, after an await too; then gone.
+        using (Ternary.Gears.Expressions.Expressions.UseRecords(GearsRecords.ReaderFor(new ServiceCollection().AddSingleton(models).BuildServiceProvider())))
+        {
+            await Task.Yield();
+            Assert.Equal("Ada", Ternary.Gears.Pipelines.Standard.ValuePaths.Evaluate("{{ record('TestCustomer', customerId).Name }}", names)!.GetValue<string>());
+        }
+        Assert.Null(Ternary.Gears.Expressions.Expressions.Evaluate("{{ record('TestCustomer', customerId) }}", names));
+        // Without the run's models (a check), there's no reader.
+        Assert.Null(GearsRecords.ReaderFor(new ServiceCollection().BuildServiceProvider()));
+    }
+
     [Fact]
     public void Definitions_beside_the_build_are_read_and_converters_ordered_for_a_source()
     {

@@ -1,4 +1,4 @@
-# Related records on pages: a plan (2026-12-01, decided)
+# Related records on pages: a plan (2026-12-01, decided; all 6 steps built)
 
 A page's data gives a relation's key (`ClientId: 7`), never the record it points to. So a
 workflow run from the page gets `7`, not the client, and a title can't say
@@ -91,13 +91,11 @@ workflow run from the page gets `7`, not the client, and a title can't say
      name in `record` calls (its modules' and footer's too). The new route
      (`page-data/record`) reads only those models, by key, for that page, with the same access
      checks as a data item. A page can't be used to read every model.
-   - **In workflows and pipelines,** the server's evaluator reads the record as the run's user
-     (a schedule's or web hook's run reads as the automation's owner, as its other reads do),
-     from the environment's Project Database or the named source. Because the evaluator is
-     synchronous, a node's `{{ }}` fields are scanned before they're worked out: the `record`
-     calls whose arguments are known are read first (one `In` query per model), and the
-     evaluator is given them. A call whose key depends on another `record` is read in a second
-     round. Reads are kept for the run, by model and key.
+   - **In workflows and pipelines,** a step reads the record as the run's other reads do,
+     through the run's models (`GearsModels`, whose read by key is synchronous), from the
+     environment's Project Database or the named database. Reads are kept for the step, by model
+     and key. (Planned as a pre-read of a step's fields; not needed, since the run's models read
+     synchronously. See step 6.)
    - **Completion:** model names inside the quotes, then the model's fields after
      `record('Client', …).`, in pages and in workflows' `{{ }}` fields.
 
@@ -202,6 +200,24 @@ workflow run from the page gets `7`, not the client, and a title can't say
      for a model; a Viewer reading what the page names, refused what it doesn't or without a page; the
      canvas's; 100 keys at most), `e2e/related-records.spec.ts` (a title from `record('Client', …)`,
      a page action waiting for a slower record and passing both to a workflow, one read per record).
-6. **`record` in workflows and pipelines.** Add the pre-read of a node's `{{ }}` fields, reading
-   as the run's user, kept for the run. Add the App docs and the workflow docs. Tests: Core
-   tests (a Set node with `record(…)`, a second round, a missing record giving `null`).
+6. **`record` in workflows and pipelines.** *Built.*
+   - **No pre-read:** a step's code gets `GearsModels` (the server's workflow runs and the
+     Worker's pipelines both have it), whose `Fetch(model, key)` is synchronous. So
+     `GearsRecords.Reader` reads as the expression is worked out: the model by name, if it's
+     stored and in that data source (the third value, matched to its record interface's
+     `[DatabaseDataSource]`), the key as the Project Database's 24 hex digits or a database's key
+     column's type; the record as its JSON values; null otherwise. Kept for the step.
+   - **Every step has one:** where the engine runs a step (`PipelineRuntime`'s items and sets,
+     `NodeHost`'s on the server), `Expressions.UseRecords(GearsRecords.ReaderFor(services))`
+     holds it for the step's code (an `AsyncLocal`, so it reaches what the step works out after an
+     await), and any `Evaluate`, `Render` or `Test` there reads with it. Without the run's models
+     (a check), there's none, and `record` gives null. `Expressions.RecordCalls` (step 4's, for a
+     pre-read) is gone.
+   - **Completion in workflow `{{ }}` fields** (`FlowExpressionInput`): as in pages, from the
+     project's data sources (`projectSchema`, read once per project).
+   - **Docs:** the functions' descriptions (completion, the AI builder's list) have `record`; the
+     AI reference's workflows section shows it.
+   - Tests: `GearsModelsTests` (by key on SQLite, kept; null for a key there isn't or can't be, a
+     shape, a model there isn't, another data source; a step's reader across an await, then gone),
+     `RecordInWorkflowTests` (a workflow's Set step greeting the customer whose key it starts
+     with), `e2e/trigger-models.spec.ts` (completion of a model and its fields).

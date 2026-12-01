@@ -63,6 +63,11 @@ async function serve(page: Page) {
     if (path === '/api/projects/p1/environments')
       return json(route, [{ slug: 'development', name: 'Development', description: null, order: 0, configured: true, isDefault: true, connectionString: null, appliedCommit: 'abc', appliedAt: at, resultLimit: 2000 }])
     if (path === '/api/projects/p1/app-builder') return json(route, { hasApplication: true })
+    // What record() completes in a {{ }} field (Related-Records-Plan step 6).
+    if (path === '/api/projects/p1/page-builder/data')
+      return json(route, { sources: [{ name: null, label: 'Project Database', kind: 'Database', models: [
+        { name: 'Customer', fields: [{ name: 'Id', type: 'Key', nullable: false, operators: [] }, { name: 'Email', type: 'Text', nullable: true, operators: [] }] }
+      ] }], queries: [] })
     if (path === '/api/projects/p1/model')
       return json(route, { document: { interface: 'IShop', models: [
         { name: 'Statement', shape: true, properties: [] }, { name: 'Invoice', fileType: true, properties: [] },
@@ -241,6 +246,18 @@ test('A {{ }} field completes the input\'s names, shows its value, and inserts a
   await expect(result).toContainText('"Felix Nguyen"')
   await value.fill('{{ values.rows[0].Name }}')
   await expect(result).toContainText('The input has no value named values: it has rows')
+
+  // record(): the project's models in its quotes, then after the call the model's fields.
+  await value.fill('')
+  await value.pressSequentially("{{record('Cu")
+  await expect(menu.getByRole('option', { name: /Customer/ })).toBeVisible()
+  await value.press('Enter')
+  await value.pressSequentially("', rows[0].CustomerId).Em")
+  await expect(menu.getByRole('option', { name: /Email/ })).toBeVisible()
+  await value.press('Enter')
+  await expect(value).toHaveValue("{{ record('Customer', rows[0].CustomerId).Email }}")
+  // Worked out here, it reads no records: null until it runs.
+  await expect(result).toContainText('null')
 
   // Insert field puts {{ path }} in.
   await value.fill('Hello ')

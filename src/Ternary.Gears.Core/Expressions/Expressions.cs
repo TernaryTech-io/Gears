@@ -43,7 +43,7 @@ public static class Expressions
     /// list); otherwise the text with each expression's value in it.
     /// </summary>
     /// <exception cref="ExpressionException">It doesn't read, or calls what it can't.</exception>
-    public static object? Evaluate(string text, Func<string, object?> names) => Evaluate(text, names, null);
+    public static object? Evaluate(string text, Func<string, object?> names) => EvaluateRead(text, names);
 
     /// <summary>
     /// Works out text with expressions, <c>record('Client', id)</c> reading through
@@ -52,21 +52,29 @@ public static class Expressions
     /// <exception cref="ExpressionException">It doesn't read, or calls what it can't.</exception>
     public static object? Evaluate(string text, Func<string, object?> names, RecordReader? records)
     {
-        var outer = _records;
-        _records = records;
-        try
-        {
+        using (UseRecords(records))
             return EvaluateRead(text, names);
-        }
-        finally
-        {
-            _records = outer;
-        }
     }
 
-    /// <summary>What <c>record()</c> reads through, while <see cref="Evaluate(string, Func{string, object?}, RecordReader?)"/> works one out (it's synchronous).</summary>
-    [ThreadStatic]
-    private static RecordReader? _records;
+    /// <summary>What <c>record()</c> reads through here: a step's (Related-Records-Plan step 6), for the expressions it works out.</summary>
+    private static readonly AsyncLocal<RecordReader?> Records = new();
+
+    /// <summary>
+    /// Has <c>record()</c> read through <paramref name="reader"/> in what runs here (a step's code,
+    /// awaited) until it's disposed (Related-Records-Plan step 6): every expression worked out
+    /// there, whichever way, reads its records with it.
+    /// </summary>
+    public static IDisposable UseRecords(RecordReader? reader)
+    {
+        var outer = Records.Value;
+        Records.Value = reader;
+        return new Restore(() => Records.Value = outer);
+    }
+
+    private sealed class Restore(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
+    }
 
     private static object? EvaluateRead(string text, Func<string, object?> names)
     {
@@ -648,71 +656,6 @@ public static class Expressions
         _ => null
     };
 
-    /// <summary>
-    /// The calls to <c>record()</c> in text with expressions (Related-Records-Plan step 6): each
-    /// call's model, data source (null for the Project Database) and key, worked out with
-    /// <paramref name="names"/> (and <paramref name="records"/>, for a key read from another record);
-    /// a key that can't be worked out yet is left out.
-    /// </summary>
-    /// <exception cref="ExpressionException">It doesn't read.</exception>
-    public static IReadOnlyList<(string Model, string? Source, string Key)> RecordCalls(string text, Func<string, object?> names, RecordReader? records = null)
-    {
-        List<(string, string?, string)> found = [];
-        void Walk(Node node)
-        {
-            switch (node)
-            {
-                case Call call:
-                    call.Arguments.ForEach(Walk);
-                    if (call.Function == "record" && call.Arguments[0] is Literal { Value: string model })
-                    {
-                        object? key;
-                        var outer = _records;
-                        _records = records;
-                        try
-                        {
-                            key = Run(call.Arguments[1], names);
-                        }
-                        catch (ExpressionException)
-                        {
-                            key = null;
-                        }
-                        finally
-                        {
-                            _records = outer;
-                        }
-                        if (KeyOf(key) is { } text)
-                            found.Add((model, call.Arguments.Count > 2 && call.Arguments[2] is Literal { Value: string source } ? source : null, text));
-                    }
-                    break;
-                case MemberNode m:
-                    Walk(m.Target);
-                    if (m.Index is not null)
-                        Walk(m.Index);
-                    break;
-                case Unary u:
-                    Walk(u.Operand);
-                    break;
-                case Binary b:
-                    Walk(b.Left);
-                    Walk(b.Right);
-                    break;
-                case Conditional c:
-                    Walk(c.Test);
-                    Walk(c.Then);
-                    Walk(c.Else);
-                    break;
-                case ListNode l:
-                    l.Items.ForEach(Walk);
-                    break;
-            }
-        }
-        foreach (var part in Read(text, MaxMessageLength).Parts)
-            if (part.Node is not null)
-                Walk(part.Node);
-        return [.. found.Distinct()];
-    }
-
     // ---- Working out ----
 
     private static object? Run(Node node, Func<string, object?> names)
@@ -737,7 +680,7 @@ public static class Expressions
                 if (f.Name == "record")
                 {
                     var values = call.Arguments.Select(a => Run(a, names)).ToList();
-                    return KeyOf(values[1]) is { } key ? _records?.Invoke((string)values[0]!, key, values.Count > 2 ? (string?)values[2] : null) : null;
+                    return KeyOf(values[1]) is { } key ? Records.Value?.Invoke((string)values[0]!, key, values.Count > 2 ? (string?)values[2] : null) : null;
                 }
                 return f.Run([.. call.Arguments.Select(a => Run(a, names))]);
             }

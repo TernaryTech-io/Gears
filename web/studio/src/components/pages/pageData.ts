@@ -337,6 +337,16 @@ export function createPageData(projectId: string): PageDataContext {
   return { projectId, schema, error, reload }
 }
 
+const projectSchemas = new Map<string, Promise<PageDataSchema | null>>()
+/** What data components can be bound to in a project, read once (null when it can't be): for record()'s completion outside the Page Builder. */
+export function projectSchema(projectId: string): Promise<PageDataSchema | null> {
+  if (!projectSchemas.has(projectId)) projectSchemas.set(projectId, api.pageDataSchema(projectId).catch(() => {
+    projectSchemas.delete(projectId)
+    return null
+  }))
+  return projectSchemas.get(projectId)!
+}
+
 export function usePageData(): PageDataContext | null {
   return inject(pageDataKey, null)
 }

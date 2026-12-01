@@ -163,6 +163,8 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
         var items = inputs.Select(i => new SetItem(new WorkItem { RunId = runId, Pipeline = pipeline.Name, NodeId = node.Id, SourceType = i.Source?.Type, SourceId = i.Source?.Id },
             i.State.Clone())).ToList();
         var context = new SetContext(runId, pipeline.Name, node.Id, items, services.ServiceProvider, scope.Log, token);
+        // record() in its {{ }} fields reads the run's models (Related-Records-Plan step 6).
+        using var records = Expressions.Expressions.UseRecords(Pipelines.Data.GearsRecords.ReaderFor(services.ServiceProvider));
         try
         {
             var instance = ActivatorUtilities.CreateInstance(services.ServiceProvider, type.Type);
@@ -195,6 +197,8 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
         var state = input.Clone();
         var context = new NodeContext(item, state, new InMemoryWorkStore(), services.ServiceProvider, scope.Log, token);
         NodeResult result;
+        // record() in its {{ }} fields reads the run's models (Related-Records-Plan step 6).
+        using var records = Expressions.Expressions.UseRecords(Pipelines.Data.GearsRecords.ReaderFor(services.ServiceProvider));
         try
         {
             var instance = ActivatorUtilities.CreateInstance(services.ServiceProvider, type.Type);

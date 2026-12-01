@@ -520,7 +520,8 @@ public static class AiReference
           "connections": [ { "from": "trigger", "output": "success", "to": "mail" } ]
         }
         The first node is its trigger. describe nodes lists them by category; look each up (describe "node <type>") for its settings and outputs
-        before you use it. Settings can hold {{ }} expressions over the item that reaches the node ({{ item.Title }}).
+        before you use it. Settings can hold {{ }} expressions over the item that reaches the node ({{ item.Title }}),
+        and read a record by its key: {{ record('Customer', CustomerId).Email }} (a third value names a database: record('Contact', id, 'CRM')).
         A connection goes from a node's output (success, or another it names) to the next node.
         """;
 

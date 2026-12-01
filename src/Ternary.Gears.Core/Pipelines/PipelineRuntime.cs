@@ -528,6 +528,8 @@ public sealed class PipelineWorker
         var state = input.Clone();
         await using var scope = _runtime.Services.CreateAsyncScope();
         var context = new NodeContext(item, state, _runtime.Store, scope.ServiceProvider, _log, cancellation);
+        // record() in its {{ }} fields reads the run's models (Related-Records-Plan step 6).
+        using var records = Expressions.Expressions.UseRecords(Data.GearsRecords.ReaderFor(scope.ServiceProvider));
         try
         {
             var instance = Create<INode>(scope.ServiceProvider, type, node);
@@ -557,6 +559,8 @@ public sealed class PipelineWorker
         }
         await using var scope = _runtime.Services.CreateAsyncScope();
         var context = new SetContext(first.RunId, first.Pipeline, first.NodeId, scoped, scope.ServiceProvider, _log, cancellation);
+        // record() in its {{ }} fields reads the run's models (Related-Records-Plan step 6).
+        using var records = Expressions.Expressions.UseRecords(Data.GearsRecords.ReaderFor(scope.ServiceProvider));
         try
         {
             var instance = Create<ISetNode>(scope.ServiceProvider, type, node);

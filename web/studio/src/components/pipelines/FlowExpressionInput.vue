@@ -6,8 +6,11 @@
 // steps before it, else its trigger's test data, else its model's shape. Without one, only the
 // functions are offered, and it says how to get one.
 import { computed, nextTick, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import type { DropdownItem } from '@ternarytech-io/gears-ui'
-import { ExpressionError, FUNCTIONS, display, evaluateText, hasExpression, namesIn, read } from '../pages/expressions'
+import type { PageDataSchema } from '../../api'
+import { projectSchema } from '../pages/pageData'
+import { ExpressionError, FUNCTIONS, display, evaluateText, hasExpression, namesIn, read, recordCompletionAt } from '../pages/expressions'
 
 const props = withDefaults(defineProps<{
   modelValue: string
@@ -81,6 +84,32 @@ const example = (v: unknown) => {
   return shown.length > 80 ? `${shown.slice(0, 79)}…` : shown
 }
 
+// ---- record('Model', key) (Related-Records-Plan step 6): the project's models and their fields ----
+// What the Page Builder's data offers (the Project Database's and its databases' models), read once
+// per project for all the fields (projectSchema), the first time one completes inside record().
+const route = useRoute()
+const schema = ref<PageDataSchema | null>(null)
+function loadSchema() {
+  const id = String(route.params.id ?? '')
+  if (!id || schema.value) return
+  void projectSchema(id).then(found => {
+    schema.value = found
+    // Offered as soon as they're there.
+    if (found && open.value === false && document.activeElement === field.value) update()
+  })
+}
+function recordSuggestions(spot: NonNullable<ReturnType<typeof recordCompletionAt>>): Suggestion[] {
+  loadSchema()
+  const sources = (schema.value?.sources ?? []).filter(s => s.kind === 'Database')
+  if (spot.kind === 'model')
+    return sources.flatMap(s => s.models.map(m => ({ label: m.name, detail: s.label, insert: m.name,
+      description: s.name ? `Add its data source as the third value: record('${m.name}', id, '${s.name}').` : undefined })))
+  if (spot.kind === 'source')
+    return sources.filter(s => s.name && s.models.some(m => m.name === spot.model)).map(s => ({ label: s.name!, detail: 'Database', insert: s.name! }))
+  return (sources.find(s => s.name === spot.source)?.models.find(m => m.name === spot.model)?.fields ?? [])
+    .map(f => ({ label: f.name, detail: String(f.type).toLowerCase(), insert: f.name }))
+}
+
 function suggestionsFor(path: Segment[]): Suggestion[] {
   if (!path.length)
     return [...membersOf(props.sample), ...FUNCTIONS.map(f => ({ label: f.signature, detail: 'function', insert: `${f.name}(`, description: f.description }))]
@@ -100,10 +129,11 @@ function update() {
   const el = field.value
   if (!el || props.disabled) return close()
   caretAt = el.selectionStart
-  const spot = spotAt(el.value, el.selectionStart ?? 0)
+  const inRecord = recordCompletionAt(el.value, el.selectionStart ?? 0)
+  const spot = inRecord ?? spotAt(el.value, el.selectionStart ?? 0)
   if (!spot) return close()
   const partial = spot.partial.toLowerCase()
-  const found = suggestionsFor(spot.path)
+  const found = (inRecord ? recordSuggestions(inRecord) : suggestionsFor((spot as { path: Segment[] }).path))
     .filter(s => s.insert.toLowerCase().startsWith(partial) || (partial.length > 1 && s.insert.toLowerCase().includes(partial)))
     .slice(0, 50)
   if (!found.length || (found.length === 1 && found[0]!.insert === spot.partial)) return close()
