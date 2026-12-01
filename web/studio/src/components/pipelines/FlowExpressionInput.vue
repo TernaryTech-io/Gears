@@ -24,8 +24,13 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   ariaLabel?: string
   invalid?: boolean
-}>(), { sample: null, multiline: true, message: false, rows: 2, placeholder: undefined, disabled: false, ariaLabel: undefined, invalid: false })
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+  /** In the expand dialog: a tall field, without its own Expand. */
+  expanded?: boolean
+}>(), { sample: null, multiline: true, message: false, rows: 2, placeholder: undefined, disabled: false, ariaLabel: undefined, invalid: false, expanded: false })
+const emit = defineEmits<{ 'update:modelValue': [value: string]; done: [] }>()
+/** Expand: the same field in a dialog with room to write it, changing the value as it's typed. */
+const expanding = ref(false)
+const large = ref<{ focus: () => void } | null>(null)
 const field = ref<HTMLTextAreaElement | null>(null)
 
 interface Suggestion { label: string; detail: string; insert: string; description?: string }
@@ -182,6 +187,9 @@ function onKeydown(event: KeyboardEvent) {
     if (event.key === ' ' && event.ctrlKey) {
       event.preventDefault()
       update()
+    } else if (event.key === 'Enter' && event.ctrlKey && props.expanded) {
+      event.preventDefault()
+      emit('done')
     }
     return
   }
@@ -194,9 +202,21 @@ function onKeydown(event: KeyboardEvent) {
     void accept(suggestions.value[active.value]!)
   } else if (event.key === 'Escape') {
     event.preventDefault()
+    // Closes the suggestions, not the dialog around it.
+    event.stopPropagation()
     close()
   }
 }
+
+/** The caret to the end of the field (the dialog's, as it opens). */
+function focus() {
+  const el = field.value
+  if (!el) return
+  el.focus()
+  el.setSelectionRange(el.value.length, el.value.length)
+  caretAt = el.value.length
+}
+defineExpose({ focus })
 
 // ---- Insert field: each of the input's values, by its path ----
 const paths = computed(() => {
@@ -246,10 +266,14 @@ const result = computed<{ problem: string } | { value: string; type: string } | 
 <template>
   <div class="flow-expression">
     <div class="position-relative">
-      <textarea ref="field" :value="modelValue" :rows="message ? 6 : rows" :placeholder="placeholder" :disabled="disabled" :aria-label="ariaLabel"
-        :class="['form-control', message ? 'flow-expression-message' : 'font-monospace flow-expression-field', { 'is-invalid': invalid || (result && 'problem' in result) }]"
+      <textarea ref="field" :value="modelValue" :rows="expanded ? 14 : message ? 6 : rows" :placeholder="placeholder" :disabled="disabled" :aria-label="ariaLabel"
+        :class="['form-control', message ? 'flow-expression-message' : 'font-monospace flow-expression-field', { 'is-invalid': invalid || (result && 'problem' in result), 'flow-expression-expandable': !expanded, 'flow-expression-expanded': expanded }]"
         spellcheck="false" autocomplete="off" role="combobox" :aria-expanded="open" @input="onInput" @keydown="onKeydown" @click="update" @keyup="caretAt = field?.selectionStart ?? null"
         @blur="close" />
+      <button v-if="!expanded && !disabled" type="button" class="flow-expression-expand" :title="`Expand ${ariaLabel ?? 'the field'}`"
+        :aria-label="`Expand ${ariaLabel ?? 'the field'}`" @mousedown.prevent @click="expanding = true">
+        <TIcon name="arrows-maximize" />
+      </button>
       <div v-if="open" class="dropdown-menu show flow-expression-menu" role="listbox">
         <button v-for="(s, i) in suggestions" :key="s.label" type="button" role="option" :aria-selected="i === active"
           :class="['dropdown-item flow-expression-option', { active: i === active }]" :title="s.description" @mousedown.prevent="accept(s)">
@@ -268,6 +292,14 @@ const result = computed<{ problem: string } | { value: string; type: string } | 
         <TButton size="sm" variant="ghost" color="neutral" icon="code-plus" label="Insert field" class="flow-expression-insert" />
       </TDropdown>
     </div>
+    <TModal v-if="!expanded" v-model:open="expanding" :title="ariaLabel ?? 'Expression'" size="lg" @after-enter="large?.focus()">
+      <FlowExpressionInput v-if="expanding" ref="large" :model-value="modelValue" :sample="sample" :multiline="multiline" :message="message" :placeholder="placeholder"
+        :aria-label="ariaLabel" :invalid="invalid" expanded @update:model-value="v => emit('update:modelValue', v)" @done="expanding = false" />
+      <template #footer>
+        <span class="me-auto small text-secondary">Ctrl+Space suggests names; Ctrl+Enter is Done.</span>
+        <TButton label="Done" @click="expanding = false" />
+      </template>
+    </TModal>
   </div>
 </template>
 
@@ -275,6 +307,14 @@ const result = computed<{ problem: string } | { value: string; type: string } | 
 .flow-expression { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
 .flow-expression-field { font-size: 0.8125rem; resize: vertical; min-height: 2.5rem; }
 .flow-expression-message { resize: vertical; min-height: 9rem; }
+.flow-expression-expandable { padding-right: 1.75rem; }
+/* The red border says it's wrong; its icon would sit under Expand. */
+.flow-expression-expandable.is-invalid { background-image: none; }
+.flow-expression-expand { position: absolute; top: 0.125rem; right: 0.125rem; display: flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem;
+  padding: 0; border: 0; border-radius: var(--tblr-border-radius-sm); background: transparent; color: var(--tblr-secondary); font-size: 0.875rem; opacity: 0.6; }
+.flow-expression-expand:hover, .flow-expression-expand:focus-visible, .flow-expression:focus-within .flow-expression-expand { opacity: 1; }
+.flow-expression-expand:hover { background: var(--tblr-bg-surface-secondary); color: var(--tblr-body-color); }
+textarea.flow-expression-expanded { min-height: 16rem; }
 .flow-expression-menu { position: absolute; top: 100%; left: 0; min-width: 14rem; width: max-content; max-width: 22rem; max-height: 15rem; overflow-y: auto; z-index: 1060; margin-top: 2px; padding: 0.25rem 0; }
 .flow-expression-option { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.5rem; font-size: 0.75rem; }
 .flow-expression-detail { margin-left: auto; color: var(--tblr-secondary); font-size: 0.6875rem; white-space: nowrap; }

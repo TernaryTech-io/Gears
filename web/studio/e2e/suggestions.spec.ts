@@ -106,3 +106,32 @@ test('The expression field suggests records, forms, modules and dates', async ({
   expect(await offered(page, title, '{{ addD')).toEqual(expect.arrayContaining(['addDays(date, days)']))
   expect(await offered(page, title, '{{ user.')).toEqual(expect.arrayContaining(['email', 'groups']))
 })
+
+test('Expand opens the expression field in a dialog with room, completing names there', async ({ page }) => {
+  await serve(page)
+  await page.goto('/projects/p1/pages')
+  const title = page.getByRole('combobox', { name: 'Title' }).first()
+  await expect(title).toBeVisible()
+  await title.fill('Hi')
+
+  await page.getByRole('button', { name: 'Expand Title' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Title' })
+  const large = dialog.getByRole('combobox', { name: 'Title' })
+  // The same value, the caret at its end.
+  await expect(large).toBeFocused()
+  await expect(large).toHaveValue('Hi')
+  await large.pressSequentially(' {{page.record.Na')
+  await expect(dialog.getByRole('listbox').getByRole('option', { name: /Name/ })).toBeVisible()
+  // Escape closes the suggestions, not the dialog.
+  await large.press('Escape')
+  await expect(dialog.getByRole('listbox')).toBeHidden()
+  await expect(dialog).toBeVisible()
+  await large.press('Control+Space')
+  await large.press('Enter')
+  await expect(large).toHaveValue('Hi {{ page.record.Name }}')
+  // The field changes as it's typed; a one-line field's Enter is Done.
+  await expect(title).toHaveValue('Hi {{ page.record.Name }}')
+  await large.press('Enter')
+  await expect(dialog).toBeHidden()
+  await expect(title).toHaveValue('Hi {{ page.record.Name }}')
+})
