@@ -663,6 +663,26 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
         }
     }
 
+    /// <summary>
+    /// The server's loggers, for an environment's work store, without EF's failed commands and
+    /// queries: an environment whose Worker hasn't run yet has no work tables, and every read of
+    /// its Workers, hosts or runs (the Environment page asks often) would log an error the caller
+    /// expects and handles (<see cref="NoWorkTables"/>). Other failures still reach the caller.
+    /// </summary>
+    private static ILoggerFactory WorkStoreLoggers(ILoggerFactory server)
+        => LoggerFactory.Create(logging => logging
+            .SetMinimumLevel(LogLevel.Trace) // the server's own filters decide the rest
+            .AddProvider(new ForwardedLoggers(server))
+            .AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Critical)
+            .AddFilter("Microsoft.EntityFrameworkCore.Query", LogLevel.Critical));
+
+    // Hands each category to the server's loggers, which stay the server's (not disposed with the work store).
+    private sealed class ForwardedLoggers(ILoggerFactory server) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => server.CreateLogger(categoryName);
+        public void Dispose() { }
+    }
+
     /// <summary>The environment's work store, on its database, with the work classes as its build has them.</summary>
     private async Task<IWorkStore> StoreAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
         => (await OpenAsync(project, environment, token)).Store;
@@ -693,7 +713,7 @@ public sealed class PipelineRuns(ModelLibraries libraries, EnvironmentService en
                 ["TernaryData:DataSources:Database:ConnectionString"] = connection
             }).Build();
             var services = new ServiceCollection();
-            services.AddSingleton(loggers);
+            services.AddSingleton(_ => WorkStoreLoggers(loggers));
             services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
             services.AddSingleton<IConfiguration>(configuration);
             models.RegisterWorkStore(services, configuration);

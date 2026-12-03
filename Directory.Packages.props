@@ -44,4 +44,24 @@
     <PackageVersion Include="xunit.v3" Version="3.2.2" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
+  <ItemGroup Label="Ternary">
+    <PackageVersion Include="Ternary.Code.Core" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.Api" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.Query" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.Code" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.Conversion" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.Core" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.LiteDb" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.MongoDb" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.MsSql" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.MySql.csproj" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.PgSql" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.SqlLite" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.DuckDb" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.Snowflake" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.Cosmos" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.Csv" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.Spreadsheet" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Cmd" Version="10.0.4" />
+  </ItemGroup>
 </Project>

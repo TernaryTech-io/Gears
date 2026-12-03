@@ -11,7 +11,7 @@
     <Project Path="tests/Ternary.Gears.Pipelines.Tests/Ternary.Gears.Pipelines.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Server.Tests/Ternary.Gears.Server.Tests.csproj" />
   </Folder>
-  <Folder Name="/Ternary.Code/">
+  <!--<Folder Name="/Ternary.Code/">
     <Project Path="../Ternary.Code/src/Ternary.Code.Core/Ternary.Code.Core.csproj" />
   </Folder>
   <Folder Name="/Ternary.Data/">
@@ -25,5 +25,5 @@
     <Project Path="../Ternary.Data/src/Ternary.Data.MySql/Ternary.Data.MySql.csproj" />
     <Project Path="../Ternary.Data/src/Ternary.Data.PgSql/Ternary.Data.PgSql.csproj" />
     <Project Path="../Ternary.Data/src/Ternary.Data.SqlLite/Ternary.Data.SqlLite.csproj" />
-  </Folder>
+  </Folder>-->
 </Solution>

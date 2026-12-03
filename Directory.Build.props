@@ -8,7 +8,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!-- CS1591: missing XML comments. Public members are still expected to have them. -->
     <NoWarn>$(NoWarn);1591</NoWarn>
-    <Authors>Jacob Dahlke</Authors>
+    <Authors>Terary Technology</Authors>
+    <Company>Ternary Technology, LLC</Company>
     <Copyright>Copyright 2026-present Ternary Technology, LLC</Copyright>
   </PropertyGroup>
 </Project>
