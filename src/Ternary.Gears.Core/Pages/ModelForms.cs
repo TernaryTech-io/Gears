@@ -141,6 +141,8 @@ public static class ModelForms
             props["accept"] = accept;
         if (input.Type == "fileInput" && form?.MaxSize is { } maxSize)
             props["maxSize"] = maxSize;
+        if (input.Type == "fileInput" && form?.Storage is { Length: > 0 } storage)
+            props["storage"] = storage;
         if (input.Type == "fileInput" && p.Array)
             props["multiple"] = true;
         // The pickers keep to the least and most (the form checks them either way).

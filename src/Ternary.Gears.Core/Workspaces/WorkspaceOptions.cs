@@ -31,6 +31,12 @@ public sealed class WorkspaceOptions
     /// </summary>
     public string HostsPath { get; set; } = Path.Combine("data", "hosts");
 
+    /// <summary>
+    /// The folder for the Workers Gears generates, by project slug and environment: each is
+    /// written outside the repository and built with the node packages at the environment's commit.
+    /// </summary>
+    public string WorkersPath { get; set; } = Path.Combine("data", "workers");
+
     /// <summary>How long a starting app may take to answer before the start fails.</summary>
     public TimeSpan AppStartTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
@@ -48,6 +54,13 @@ public sealed class WorkspaceOptions
 
     /// <summary>The <c>dotnet</c> executable.</summary>
     public string Dotnet { get; set; } = "dotnet";
+
+    /// <summary>
+    /// The most MSBuild workers one of Gears' builds, tests or packs uses (<c>-maxCpuCount</c>); 0
+    /// for MSBuild's own choice (one per processor). Several builds can run at once (projects,
+    /// environments), so each is kept to a few.
+    /// </summary>
+    public int BuildCpuCount { get; set; } = 4;
 
     /// <summary>The <c>git</c> executable.</summary>
     public string Git { get; set; } = "git";

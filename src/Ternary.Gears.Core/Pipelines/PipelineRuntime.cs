@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -17,6 +18,9 @@ public sealed class WorkerSettings
     public const string DefaultName = "default";
 
     public string Name { get; set; } = DefaultName;
+
+    /// <summary>The Worker process it runs in (<see cref="WorkerConfiguration.Id"/>), when it was started with one; its heartbeat says so.</summary>
+    public string? WorkerId { get; set; }
 
     /// <summary>Items run at once.</summary>
     public int Concurrency { get; set; } = 4;
@@ -74,13 +78,68 @@ public sealed class PipelineRuntime
 
     internal DateTime Now => Time.GetUtcNow().UtcDateTime;
 
+    /// <summary>
+    /// Deletes the states of runs older than their pipeline keeps them (<see cref="PipelineDefinition.KeepStatesDays"/>),
+    /// once they're over. How many runs' states it deleted.
+    /// </summary>
+    public async Task<int> DeleteOldStatesAsync(CancellationToken cancellation = default)
+    {
+        var deleted = 0;
+        var now = Now;
+        foreach (var pipeline in Pipelines.Where(p => p.KeepStatesDays is > 0))
+            deleted += (await Store.DeleteStatesAsync(pipeline.Name, now.AddDays(-pipeline.KeepStatesDays!.Value), now, cancellation)).Count;
+        return deleted;
+    }
+
     /// <summary>Starts a run: its first items are queued at their entry nodes.</summary>
     public async Task<WorkRun> StartAsync(string pipelineName, IEnumerable<WorkSeed> seeds, string? startedBy = null,
         string? commit = null, CancellationToken cancellation = default)
     {
         var pipeline = Pipeline(pipelineName);
+        var run = new WorkRun { Pipeline = pipeline.Name, Commit = commit, StartedBy = startedBy, Started = Now };
+        var (items, states) = Seed(pipeline, run, seeds);
+        await Store.CreateRunAsync(run, cancellation);
+        await Store.EnqueueAsync(items, states, cancellation);
+        return run;
+    }
+
+    /// <summary>What <see cref="AddAsync"/> starts its runs as: they collect the items added to a pipeline.</summary>
+    public const string AddedBy = "gears:added";
+
+    /// <summary>
+    /// Adds items to a pipeline's queue (the Add to pipeline node): they join its open run of
+    /// added items, and its workers take them with their next batch. Once that run has finished
+    /// everything it had, the next items start a new one. Returns the run they joined.
+    /// </summary>
+    public async Task<WorkRun> AddAsync(string pipelineName, IEnumerable<WorkSeed> seeds, CancellationToken cancellation = default)
+    {
+        var pipeline = Pipeline(pipelineName);
+        var list = seeds.ToList();
+        // One at a time per pipeline, so items added at once (a worker runs several) find the same run.
+        // (Two Worker processes adding at the same moment can still start a run each.)
+        var gate = _adding.GetOrAdd(pipeline.Name, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellation);
+        try
+        {
+            if (await Store.GetOpenRunAsync(pipeline.Name, AddedBy, cancellation) is not { } run)
+                return await StartAsync(pipeline.Name, list, AddedBy, cancellation: cancellation);
+            var (items, states) = Seed(pipeline, run, list);
+            await Store.EnqueueAsync(items, states, cancellation);
+            // It may have finished its last items meanwhile: it's running again, for these.
+            await Store.SetRunStatusAsync(run.Id, RunStatus.Completed, RunStatus.Running, cancellation);
+            return run;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _adding = new(StringComparer.OrdinalIgnoreCase);
+
+    private (List<WorkItem> Items, List<StateEntry> States) Seed(PipelineDefinition pipeline, WorkRun run, IEnumerable<WorkSeed> seeds)
+    {
         var now = Now;
-        var run = new WorkRun { Pipeline = pipeline.Name, Commit = commit, StartedBy = startedBy, Started = now };
         var items = new List<WorkItem>();
         var states = new List<StateEntry>();
         string? onlyEntry = null;
@@ -97,9 +156,7 @@ public sealed class PipelineRuntime
             items.Add(item);
             states.Add(new StateEntry { ItemId = item.Id, Input = true, Kind = StateKind.Whole, Json = seed.State.ToJson() });
         }
-        await Store.CreateRunAsync(run, cancellation);
-        await Store.EnqueueAsync(items, states, cancellation);
-        return run;
+        return (items, states);
     }
 
     /// <summary>
@@ -129,7 +186,7 @@ public sealed class PipelineRuntime
 /// <summary>What an item gets at a node, one at a time or in a set: its state, and ways to say where it goes.</summary>
 public abstract class ItemScope
 {
-    private readonly List<SourceRef> _imports = [];
+    private readonly List<ImportRecord> _imports = [];
 
     private protected ItemScope(WorkItem item, WorkState state)
     {
@@ -157,11 +214,24 @@ public abstract class ItemScope
     /// </summary>
     public void HandOff(SourceRef target) => HandedOffTo = target;
 
-    /// <summary>Records that the item's record was written to a target, for reruns and rollback.</summary>
-    public void RecordImport(SourceRef target) => _imports.Add(target);
+    /// <summary>
+    /// Records that the item's record was written to a target, for reruns and rollback: whether
+    /// the write created it, and if it changed one, its values before (so a rollback restores them).
+    /// </summary>
+    public void RecordImport(SourceRef target, bool created = false, JsonObject? before = null)
+        => _imports.Add(new(target, created, before?.ToJsonString()));
 
     internal SourceRef? HandedOffTo { get; private set; }
-    internal IReadOnlyList<SourceRef> Imports => _imports;
+    internal IReadOnlyList<ImportRecord> Imports => _imports;
+
+    private readonly List<(string Property, ProfileKind Kind, string Key)> _profile = [];
+
+    /// <summary>Adds a measure of the item to its run's profile at this node (Analyze's, decision 38).</summary>
+    public void AddToProfile(string property, ProfileKind kind, string key = "") => _profile.Add((property, kind, key));
+
+    internal IReadOnlyList<(string Property, ProfileKind Kind, string Key)> Profiled => _profile;
+
+    internal sealed record ImportRecord(SourceRef Target, bool Created, string? Before);
 }
 
 /// <summary>What a node type's code gets for one item: the item, its state, and ways to emit new items.</summary>
@@ -201,6 +271,16 @@ public sealed class NodeContext : ItemScope
         => Source is null ? [] : [.. (await _store.GetLineageAsync(Source.Type, Source.Id, Cancellation))
             .Where(l => l.Kind == LineageKind.Import && l.TargetType is not null && l.TargetId is not null)
             .Select(l => new SourceRef(l.TargetType!, l.TargetId!)).Distinct()];
+
+    /// <summary>
+    /// The imports of this item's source record at this node earlier in this run, by items a rerun
+    /// replaced (oldest first): so a rerun updates what it wrote rather than writing it again, and
+    /// keeps what the run first did to it (made it, or its values before) for a rollback.
+    /// </summary>
+    public async Task<IReadOnlyList<LineageEntry>> EarlierImportsInRunAsync()
+        => Source is null ? [] : [.. (await _store.GetLineageAsync(Source.Type, Source.Id, Cancellation))
+            .Where(l => l.Kind == LineageKind.Import && l.RunId == RunId && l.NodeId == NodeId && l.ItemId != ItemId && l.TargetType is not null && l.TargetId is not null)
+            .OrderBy(l => l.Created)];
 
     internal IReadOnlyList<Emission> Emitted => _emitted;
 }
@@ -269,6 +349,10 @@ public sealed class PipelineWorker
     private readonly ConcurrentQueue<Finished> _finished = new();
     private readonly SemaphoreSlim _saving = new(1, 1);
     private readonly DateTime _started;
+    private DateTime _statesChecked;
+
+    /// <summary>How often an idle worker deletes the states its pipelines no longer keep.</summary>
+    public static readonly TimeSpan DeleteStatesEvery = TimeSpan.FromHours(1);
 
     internal PipelineWorker(PipelineRuntime runtime, WorkerSettings settings, string owner)
     {
@@ -310,6 +394,19 @@ public sealed class PipelineWorker
                 _log.LogError(ex, "A work cycle failed; trying again after the poll interval.");
                 done = 0;
             }
+            if (done == 0 && _runtime.Now - _statesChecked >= DeleteStatesEvery)
+            {
+                _statesChecked = _runtime.Now;
+                try
+                {
+                    if (await _runtime.DeleteOldStatesAsync(cancellation) is > 0 and var runs)
+                        _log.LogInformation("Deleted the states of {Runs} runs older than their pipelines keep them.", runs);
+                }
+                catch (Exception ex) when (!cancellation.IsCancellationRequested)
+                {
+                    _log.LogWarning(ex, "Old states couldn't be deleted; trying again in {Every}.", DeleteStatesEvery);
+                }
+            }
             if (done == 0)
                 try { await Task.Delay(Settings.PollInterval, _runtime.Time, cancellation); }
                 catch (OperationCanceledException) { break; }
@@ -329,7 +426,7 @@ public sealed class PipelineWorker
         var now = _runtime.Now;
         await store.HeartbeatAsync(new WorkerHost
         {
-            Owner = Owner, Worker = Settings.Name, Machine = Environment.MachineName, ProcessId = Environment.ProcessId,
+            Owner = Owner, Worker = Settings.Name, WorkerId = Settings.WorkerId, Machine = Environment.MachineName, ProcessId = Environment.ProcessId,
             Version = typeof(PipelineRuntime).Assembly.GetName().Version?.ToString(), Started = _started, LastSeen = now
         }, cancellation);
         await store.ReleaseExpiredAsync(now, cancellation);
@@ -431,6 +528,8 @@ public sealed class PipelineWorker
         var state = input.Clone();
         await using var scope = _runtime.Services.CreateAsyncScope();
         var context = new NodeContext(item, state, _runtime.Store, scope.ServiceProvider, _log, cancellation);
+        // record() in its {{ }} fields reads the run's models (Related-Records-Plan step 6).
+        using var records = Expressions.Expressions.UseRecords(Data.GearsRecords.ReaderFor(scope.ServiceProvider));
         try
         {
             var instance = Create<INode>(scope.ServiceProvider, type, node);
@@ -460,6 +559,8 @@ public sealed class PipelineWorker
         }
         await using var scope = _runtime.Services.CreateAsyncScope();
         var context = new SetContext(first.RunId, first.Pipeline, first.NodeId, scoped, scope.ServiceProvider, _log, cancellation);
+        // record() in its {{ }} fields reads the run's models (Related-Records-Plan step 6).
+        using var records = Expressions.Expressions.UseRecords(Data.GearsRecords.ReaderFor(scope.ServiceProvider));
         try
         {
             var instance = Create<ISetNode>(scope.ServiceProvider, type, node);
@@ -568,8 +669,13 @@ public sealed class PipelineWorker
             RunId = item.RunId, Pipeline = item.Pipeline, NodeId = item.NodeId, Kind = kind, ItemId = item.Id, TargetItemId = targetItem,
             SourceType = source?.Type, SourceId = source?.Id, TargetType = target?.Type, TargetId = target?.Id, Created = now
         };
-        foreach (var target in scope.Imports)
-            lineage.Add(Link(LineageKind.Import, scope.Source, target));
+        foreach (var import in scope.Imports)
+        {
+            var link = Link(LineageKind.Import, scope.Source, import.Target);
+            link.TargetCreated = import.Created;
+            link.Before = import.Before;
+            lineage.Add(link);
+        }
         var carriesOn = scope.Source;
         if (scope.HandedOffTo is { } handOff)
         {
@@ -601,7 +707,8 @@ public sealed class PipelineWorker
         }
 
         var counts = state.Fields.Select(f => new FieldTally(item.RunId, item.NodeId, f.Key, f.Value.Status, 1)).ToList();
-        return new Finished(new WorkCompletion(Owner, item, next, states) { Lineage = lineage, Counts = counts });
+        var profile = scope.Profiled.Select(p => new ProfileTally(item.RunId, item.NodeId, p.Property, p.Kind, p.Key, 1)).ToList();
+        return new Finished(new WorkCompletion(Owner, item, next, states) { Lineage = lineage, Counts = counts, Profile = profile });
     }
 
     private static WorkItem Child(WorkItem parent, string nodeId, int depth, SourceRef? source, DateTime now) => new()

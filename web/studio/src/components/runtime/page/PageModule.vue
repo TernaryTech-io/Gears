@@ -29,7 +29,9 @@ if (design && page) {
   provide(designKey, { ...design, editable: false })
   provide(dataScopeKey, { visible: computed(() => visibleItems(page)), pageItems: computed(() => page.data ?? []), page: computed(() => null) })
 }
-const child = page && !design ? createPageRuntime(page, parent.catalog, { ...parent.data, query: () => ({}), refreshModel: model => parent.refreshModel(model), module: page.name }) : null
+const child = page && !design ? createPageRuntime(page, parent.catalog, { ...parent.data, query: () => ({}), refreshModel: model => parent.refreshModel(model), module: page.name,
+  // The page's record reaches its modules ({{ page.record }}).
+  pageRecord: () => parent.pageRecord() }) : null
 
 if (child && page) {
   provide(pageRuntimeKey, child)
@@ -54,7 +56,7 @@ if (child && page) {
       let value: unknown = input.default ?? null
       if (typeof raw === 'string' && hasExpression(raw)) {
         try {
-          value = evaluateText(raw, n => parent.readName(n, props.component))
+          value = evaluateText(raw, parent.names(props.component))
         } catch (e) {
           console.warn(`Page ${parent.page.name}: ${props.component.name}'s input ${input.name}: ${e instanceof Error ? e.message : 'its expression failed'}.`)
         }

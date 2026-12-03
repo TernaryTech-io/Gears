@@ -40,8 +40,9 @@ public sealed class GearsHost : IDisposable
             ["EnvironmentsPath"] = Path.Combine(WorkFolder, "environments"),
             ["DeploymentsPath"] = Path.Combine(WorkFolder, "deployments"),
             ["HostsPath"] = Path.Combine(WorkFolder, "hosts"),
+            ["WorkersPath"] = Path.Combine(WorkFolder, "workers"),
             ["TemplatesPath"] = Path.Combine(GearsRoot, "src", "Ternary.Gears.Templates", "content"),
-            ["PackageFeed"] = Path.Combine(GearsRoot, "artifacts", "packages")
+            ["PackageFeed"] = PackageFeed
         }).Build();
         Services = new ServiceCollection()
             .AddLogging(b => b.SetMinimumLevel(LogLevel.Warning))
@@ -53,8 +54,14 @@ public sealed class GearsHost : IDisposable
 
     public ServiceProvider Services { get; }
 
+    /// <summary>The temp SQLite file, when the host made one.</summary>
+    public string? DatabaseFile => _file;
+
     /// <summary>This test run's repositories and environment databases.</summary>
     public string WorkFolder { get; }
+
+    /// <summary>The package feed: GEARS_PACKAGE_FEED, or artifacts/packages (build/pack-local.ps1).</summary>
+    public static string PackageFeed => Environment.GetEnvironmentVariable("GEARS_PACKAGE_FEED") is { Length: > 0 } feed ? feed : Path.Combine(GearsRoot, "artifacts", "packages");
 
     /// <summary>The Ternary.Gears folder (templates, artifacts/packages), found above the test output.</summary>
     public static string GearsRoot { get; } = FindGearsRoot();

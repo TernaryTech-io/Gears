@@ -1,0 +1,1 @@
+.\build\pack-local.ps1

@@ -13,12 +13,13 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createReusableTemplate, useLocalStorage } from '@vueuse/core'
+import { useToast } from '@ternarytech-io/gears-ui'
 import type { PanelListItem, TabItem } from '@ternarytech-io/gears-ui'
 import TAdvancedSelect from '@ternarytech-io/gears-ui/components/TAdvancedSelect.vue'
 import TSortable from '@ternarytech-io/gears-ui/components/TSortable.vue'
 import {
-  api, ApiError, formats,
-  type BuildRun, type DatasetModel, type ModelChange, type ModelDocument, type ModelIssue,
+  api, ApiError, errorText, formats,
+  type BuildRun, type SampleState, type DatasetModel, type ModelChange, type ModelDocument, type ModelIssue,
   type ProjectModel, type PropertyModel, type PropertyType, type RecordModel, type RelationModel, type TextFormat
 } from '../api'
 import { checkValue, typeLabel } from '../values'
@@ -32,11 +33,18 @@ import { apiAddress, apiBase, interfaceSegment } from '../apiAddress'
 import { addToProjectDatabase, copyDiffers, draftModel, isDocumentProvider, projectCopyOf, projectDatabase, shapesList, updateCopy, relationKindLabel, sourceColumns, sourceIcon, sourceInterface, sourceLabel } from '../dataSources'
 import { draftKey as draftKeyOf, normalize, readDraft as readStoredDraft, type Draft } from '../modelDraft'
 import BuildLog from './BuildLog.vue'
+import SaveBuildGroup from './SaveBuildGroup.vue'
+import { projectSaved } from '../projectBuild'
 import DatasetEditor from './DatasetEditor.vue'
 import PropertyFormTab from './PropertyFormTab.vue'
 import PropertyConversionsTab from './PropertyConversionsTab.vue'
 import SchemaCheckModal from './SchemaCheckModal.vue'
 import ModelImportDialog from './ModelImportDialog.vue'
+import ModelAccessDialog from './ModelAccessDialog.vue'
+import ExportPieceModal from './sharing/ExportPieceModal.vue'
+import ImportPieceModal from './sharing/ImportPieceModal.vue'
+import AiChatPanel from './ai/AiChatPanel.vue'
+import { useAiStatus } from './ai/aiStatus'
 
 const props = withDefaults(defineProps<{ projectId: string; mode?: 'models' | 'datasets' }>(), { mode: 'models' })
 const router = useRouter()
@@ -53,6 +61,8 @@ const saved = ref('')
 const sel = ref<{ m: number | null; member: Member | null }>({ m: null, member: null })
 const modelSearch = ref('')
 const inspectorTab = ref<'properties' | 'form' | 'conversions'>('properties')
+// The selected model's access per User Group, in a dialog of its own (it saves without a build).
+const accessOpen = ref(false)
 const issues = ref<ModelIssue[]>([])
 const error = ref('')
 const changes = ref<ModelChange[]>([])
@@ -236,6 +246,19 @@ async function load() {
 }
 onMounted(load)
 
+// The storages a File property can keep its files in (Development's, as the Model Builder edits Development).
+const storageNames = ref<string[]>([])
+onMounted(async () => { storageNames.value = (await api.storages(props.projectId, 'development').catch(() => null))?.storages.map(s => s.storage.name) ?? [] })
+/** The project's File Categories, for a file type's category (the reserved ones hold only the system's own types). */
+const categoryNames = ref<string[]>([])
+onMounted(async () => { categoryNames.value = (await api.fileCategories(props.projectId).catch(() => null))?.categories.map(c => c.name) ?? [] })
+function storageItems(p: PropertyModel) {
+  const current = p.form?.storage
+  const names = current && !storageNames.value.includes(current) ? [current, ...storageNames.value] : storageNames.value
+  return [{ label: 'App files (the Project Database)', value: '' },
+    ...names.map(n => ({ label: n, value: n, description: storageNames.value.includes(n) ? undefined : 'Not on the Storages page' }))]
+}
+
 // ---- Selection and tree ----
 function select(m: number | null, member: Member | null = null) {
   sel.value = { m, member }
@@ -251,10 +274,20 @@ function isSelected(row: Row) {
 const visibleModels = computed(() => sourceModels.value
   .filter(({ m }) => m.name.toLowerCase().includes(modelSearch.value.trim().toLowerCase())))
 const modelItems = computed<PanelListItem<number>[]>(() => visibleModels.value.map(({ m, index }) => ({
-  value: index, label: m.name || 'Unnamed model', icon: m.shape ? 'shape' : m.embedded ? 'box-model-2' : 'table', trailing: String(m.properties.length + m.relations.length),
+  value: index, label: m.name || 'Unnamed model', icon: m.shape ? 'shape' : m.fileType ? 'file-description' : m.embedded ? 'box-model-2' : 'table',
+  trailing: String(m.properties.length + m.relations.length),
   description: m.embedded ? 'Embedded' : undefined,
   invalid: hasIssueUnder(`models[${index}]`)
 })))
+/** The list in two groups when there are file types: the models, then the file types (whose records describe files). */
+const modelGroups = computed(() => {
+  const fileTypes = new Set(visibleModels.value.filter(({ m }) => m.fileType).map(({ index }) => index))
+  if (!fileTypes.size) return [{ label: null, items: modelItems.value }]
+  return [
+    { label: 'Models', items: modelItems.value.filter(i => !fileTypes.has(i.value)) },
+    { label: 'File types', items: modelItems.value.filter(i => fileTypes.has(i.value)) }
+  ].filter(g => g.items.length)
+})
 
 // ---- The list: properties and relations in one order ----
 function memberOf(row: Row): PropertyModel | RelationModel {
@@ -324,6 +357,41 @@ function addModel() {
 }
 // ---- New from file: models read from a CSV or workbook, reviewed, then added to the draft ----
 const importOpen = ref(false)
+// Export and Import (Project-Export-Plan step 5): the model selected, as saved, and what it uses; or an export into the project.
+const exportOpen = ref(false)
+const importPieceOpen = ref(false)
+// Ask AI (AI-Studio-Plan step 3): a chat that works on the models, offered while AI is the builder's to use.
+const aiStatus = useAiStatus()
+const aiOpen = ref(false)
+const aiContext = computed(() => props.mode === 'datasets'
+  ? `The Model Builder's datasets${selectedDataset.value !== null && doc.value.datasets[selectedDataset.value] ? `, with the dataset ${doc.value.datasets[selectedDataset.value]!.name} open` : ''}.`
+  : `The Model Builder${record.value ? `, with the model ${record.value.name} open` : ''}.`)
+// It works on what's saved, so the builder's own changes come first.
+// Sample data (step 5): records the AI wrote, loaded into Development at a build; loaded again on asking.
+const toast = useToast()
+const samples = ref<SampleState | null>(null)
+onMounted(readSamples)
+const loadingSamples = ref(false)
+async function readSamples() {
+  const state = await api.samples(props.projectId).catch(() => null)
+  samples.value = Array.isArray(state?.models) ? state : null
+}
+async function loadSamples() {
+  loadingSamples.value = true
+  try {
+    const loaded = await api.loadSamples(props.projectId)
+    toast.add({ title: `Loaded the sample data: ${loaded.summary}.`, color: 'success', icon: 'check' })
+    await readSamples()
+  } catch (e) {
+    toast.add({ title: errorText(e, 'The sample data couldn\'t be loaded.'), color: 'error', icon: 'alert-triangle' })
+  } finally {
+    loadingSamples.value = false
+  }
+}
+const samplesText = computed(() => samples.value?.models.map(m => `${m.model} (${m.records})`).join(', ') ?? '')
+const aiBlocked = computed(() => dirty.value ? 'Save or discard your changes first: the AI works on what\'s saved.' : null)
+const exportable = computed(() => !!record.value && !source.value && !!model.value?.document.models.some(m => m.name === record.value!.name))
+const exportItems = computed(() => record.value ? [{ kind: record.value.shape ? 'shape' : record.value.fileType ? 'fileType' : 'model', name: record.value.name }] : [])
 function addImported(models: RecordModel[], datasets: DatasetModel[]) {
   const first = doc.value.models.length
   if (isShapes.value) {
@@ -458,7 +526,7 @@ function setAccept(p: PropertyModel, choice: string) {
   const accept = choice === 'custom' ? (acceptOf(p) === 'custom' ? p.form!.accept! : '.pdf') : choice
   p.form = { ...p.form, accept: accept || null }
 }
-function setFormSetting(p: PropertyModel, key: 'accept' | 'maxSize', value: string | number | null) {
+function setFormSetting(p: PropertyModel, key: 'accept' | 'maxSize' | 'storage', value: string | number | null) {
   p.form = { ...p.form, [key]: value === '' ? null : value }
 }
 /** Number rows with Double or Decimal have advanced settings. */
@@ -737,11 +805,13 @@ async function review() {
 async function save() {
   busy.value = true
   try {
-    const result = await api.saveModel(props.projectId, doc.value, needsConfirmation.value, text(message.value))
+    // Saved, not built (Project-Build-Plan step 1): Build compiles it and updates the database.
+    const result = await api.saveModel(props.projectId, doc.value, false, text(message.value), false)
     reviewOpen.value = false
     clearDraft()
     if (result.run) {
       runId.value = result.run.id
+      runKind.value = 'Save'
       runDone.value = false
       buildOpen.value = true
     }
@@ -758,9 +828,27 @@ async function finished(run: BuildRun) {
   runDone.value = true
   if (run.status === 'Succeeded' || run.status === 'Warning') {
     await load()
+    await projectSaved(props.projectId)
     emit('saved')
   }
 }
+
+// ---- The status: built, or saved and waiting for Build (the shared [ Save | Build | Discard ]) ----
+const runKind = ref<'Save'>('Save')
+const pendingSaves = computed(() => model.value?.build?.saves ?? 0)
+const builtCommit = computed(() => model.value?.build?.builtCommit ?? null)
+async function built(run: BuildRun) {
+  if (run.status === 'Succeeded' || run.status === 'Warning') {
+    await load()
+    void readSamples()
+    emit('saved')
+  }
+}
+/** What the status says: unsaved, saved and not built, or built at a commit. */
+const status = computed(() => dirty.value ? 'Draft · not saved'
+  : pendingSaves.value ? `Saved · ${pendingSaves.value} ${pendingSaves.value === 1 ? 'save' : 'saves'} not built`
+  : builtCommit.value ? `Built · ${builtCommit.value.slice(0, 7)}`
+  : doc.value.baseCommit ? `Saved · ${doc.value.baseCommit.slice(0, 7)}` : 'Nothing saved yet')
 
 // Closing the build window keeps the run going; once it's done, closing forgets it.
 watch(buildOpen, open => {
@@ -838,6 +926,12 @@ const slideoverOpen = computed({
           :title="addModelTitle" @click="addModel" />
         <TButton v-if="!source || isShapes" block size="sm" color="neutral" variant="outline" icon="file-import" label="New from file…" :disabled="!canEdit"
           :title="isShapes ? 'Shapes made from a sample CSV, XLSX, JSON or YAML file' : 'Models made from a CSV, XLSX, JSON, YAML or DBML file'" @click="importOpen = true" />
+        <div v-if="!source || isShapes" class="d-flex gap-2">
+          <TButton class="flex-fill" size="sm" color="neutral" variant="ghost" icon="package-import" label="Import…" :disabled="!canEdit || dirty"
+            :title="dirty ? 'Save or discard your changes first' : 'From a Gears export: models, file types, and what they use'" @click="importPieceOpen = true" />
+          <TButton class="flex-fill" size="sm" color="neutral" variant="ghost" icon="package-export" label="Export…" :disabled="!exportable || dirty"
+            :title="exportable ? `${record?.name} as a Gears export, with what it uses` : 'Select a saved model to export it'" @click="exportOpen = true" />
+        </div>
         <TInput v-if="sourceModels.length > 1" v-model="modelSearch" icon="search" size="sm" placeholder="Search models…" aria-label="Search models" />
       </div>
     </template>
@@ -854,7 +948,13 @@ const slideoverOpen = computed({
       </p>
       <p v-else-if="!sourceModels.length" class="p-3 small text-secondary mb-0">No models yet. A model is one kind of record, such as Product or Ticket.</p>
       <p v-else-if="!modelItems.length" class="p-3 small text-secondary mb-0">No models match.</p>
-      <TPanelList v-else :model-value="sel.m ?? undefined" :items="modelItems" @update:model-value="m => m !== undefined && select(m)" />
+      <template v-else>
+        <template v-for="group in modelGroups" :key="group.label ?? 'all'">
+          <div v-if="group.label" class="model-group-label">{{ group.label }}</div>
+          <TPanelList :model-value="sel.m ?? undefined" :items="group.items" :aria-label="group.label ?? undefined"
+            @update:model-value="m => m !== undefined && select(m)" />
+        </template>
+      </template>
       <p v-if="selectedSource?.kind === 'Database'" class="px-3 pb-3 small text-secondary mb-0">
         <template v-if="documentSource">
           Its models implement <code>{{ sourceInterface(selectedSource.name) }}</code> and read its collections live,
@@ -881,6 +981,13 @@ const slideoverOpen = computed({
       <p v-else-if="doc.interface" class="px-3 pb-3 small text-secondary mb-0">
         Every model implements <code>{{ doc.interface }}</code>.
       </p>
+      <div v-if="!source && samples?.models.length" class="px-3 pb-3 small text-secondary" data-testid="sample-data">
+        Sample data: {{ samplesText }}.
+        <template v-if="samples.loadedAt && samples.current"> Loaded into Development {{ new Date(samples.loadedAt).toLocaleString() }}.</template>
+        <template v-else> It loads into Development when it's built.</template>
+        <TButton v-if="canEdit" size="xs" variant="ghost" color="neutral" icon="database-import" :label="samples.current ? 'Load again' : 'Load now'" class="ms-1"
+          :loading="loadingSamples" title="Puts the sample records in Development, in place of the ones loaded before; other records stay" @click="loadSamples" />
+      </div>
       <p v-if="apiExample" class="px-3 pb-3 small text-secondary mb-0">
         With an Api Key, the API serves {{ record ? record.name : 'them' }} at <code class="text-break">{{ apiExample }}</code>
         <TCopyButton v-if="record" :text="apiExample" size="xs" variant="ghost" icon-only label="Copy the address" class="ms-1" />
@@ -889,10 +996,11 @@ const slideoverOpen = computed({
 
     <Teleport defer to="#project-actions">
       <template v-if="model?.canEdit">
-        <span class="small text-secondary text-nowrap">{{ dirty ? 'Draft · not built yet' : doc.baseCommit ? `Saved · ${doc.baseCommit.slice(0, 7)}` : 'Nothing saved yet' }}</span>
-        <TButton v-if="runId && !runDone" color="neutral" loading label="Building…" @click="buildOpen = true" />
-        <TButton color="neutral" icon="arrow-back-up" :disabled="!dirty || busy || !canEdit" label="Discard" @click="discard" />
-        <TButton icon="device-floppy" :loading="busy" :disabled="!dirty || !canEdit" label="Save and build" @click="review" />
+        <span class="small text-secondary text-nowrap" aria-live="polite">{{ status }}</span>
+        <TButton v-if="aiStatus?.available" color="neutral" variant="outline" icon="sparkles" label="Ask AI" @click="aiOpen = true" />
+        <TButton v-if="runId && !runDone" color="neutral" loading label="Saving…" @click="buildOpen = true" />
+        <!-- [ Save | Build | Discard ] (Project-Build-Plan): saving keeps the changes; building compiles them and updates the database. -->
+        <SaveBuildGroup :project-id="projectId" :dirty="dirty" :busy="busy && !buildOpen" :can-edit="canEdit" @save="review" @discard="discard" @built="built" />
       </template>
     </Teleport>
 
@@ -998,7 +1106,12 @@ const slideoverOpen = computed({
               <TInput :model-value="property.form?.accept ?? ''" :disabled="!canEdit" placeholder=".pdf, .docx"
                 @update:model-value="v => setFormSetting(property!, 'accept', String(v ?? '').trim() || '.pdf')" />
             </TFormField>
-            <TFormField label="Largest file" description="Empty for File Storage's own limit." :error="issue(`${memberPath}.form.maxSize`)">
+            <TFormField label="Storage" description="Where its files go: App files take up to 100 MB a file; a storage, what its own limit allows."
+              :error="issue(`${memberPath}.form.storage`)">
+              <TSelect :model-value="property.form?.storage ?? ''" :items="storageItems(property)" :disabled="!canEdit" aria-label="Storage"
+                @update:model-value="v => setFormSetting(property!, 'storage', v ? String(v) : null)" />
+            </TFormField>
+            <TFormField label="Largest file" :description="property.form?.storage ? 'Empty for the storage\'s own limit.' : 'Up to 100 MB. Empty for that.'" :error="issue(`${memberPath}.form.maxSize`)">
               <TInput type="number" min="1" :model-value="property.form?.maxSize ?? null" :disabled="!canEdit" placeholder="No limit"
                 @update:model-value="v => setFormSetting(property!, 'maxSize', v == null || v === '' ? null : Number(v))">
                 <template #trailing><span class="small text-secondary">MB</span></template>
@@ -1111,6 +1224,14 @@ const slideoverOpen = computed({
             <TFormField label="Description">
               <TInput :model-value="record.description ?? ''" :disabled="!canEdit" placeholder="What this model holds"
                 @update:model-value="v => record!.description = text(String(v))" />
+            </TFormField>
+            <TSwitch v-if="!record.source && !record.shape" :model-value="!!record.fileType" :disabled="!canEdit" label="File type"
+              :description="record.fileType ? 'Its records describe files: one per file, keyed by its file. Files are given this type, and their fields, on the Files page.' : 'Make it a file type, whose records describe files (a Contract with its Counterparty and Signed on).'"
+              @update:model-value="v => { record!.fileType = v || undefined; if (!v) record!.fileCategory = null }" />
+            <TFormField v-if="record.fileType" label="File Category" :error="issue(`${modelPath}.fileCategory`)"
+              :description="categoryNames.length ? 'Access to its files is given by category.' : 'Make a category under Schema › File Categories first.'">
+              <TSelect :model-value="record.fileCategory ?? undefined" :items="categoryNames.map(n => ({ label: n, value: n }))" :disabled="!canEdit || !categoryNames.length"
+                placeholder="Choose a category" aria-label="File Category" @update:model-value="v => record!.fileCategory = (v as string | undefined) ?? null" />
             </TFormField>
           </div>
 
@@ -1228,6 +1349,8 @@ const slideoverOpen = computed({
               :disabled="!selectedSource?.database" @click="checkOpen = true" />
             <TButton v-else size="sm" color="neutral" icon="plus" label="Property" @click="addProperty" />
             <TButton v-if="model.references && !record.source && !record.shape" size="sm" color="neutral" icon="link" :disabled="!projectModels.length" label="Relation" @click="addRelation" />
+            <TButton v-if="!record.shape && !record.embedded" size="sm" color="neutral" variant="ghost" icon="lock" label="Access"
+              title="Which User Groups may create, read, change and delete its records" @click="accessOpen = true" />
             <TButton size="sm" color="error" variant="ghost" icon="trash" class="ms-auto" label="Remove model" @click="removeModel" />
           </div>
         </div>
@@ -1276,6 +1399,12 @@ const slideoverOpen = computed({
       </div>
     </TSlideover>
 
+    <ModelAccessDialog v-if="record" v-model:open="accessOpen" :project-id="projectId" :model="record.name" :can-edit="canEdit" />
+
+    <ExportPieceModal v-model:open="exportOpen" :project-id="projectId" :items="exportItems" />
+    <ImportPieceModal v-model:open="importPieceOpen" :project-id="projectId" @imported="load" />
+    <AiChatPanel v-if="aiStatus?.available" v-model:open="aiOpen" :project-id="projectId" place="model-builder" :context="aiContext" :blocked="aiBlocked"
+      @saved="load(); readSamples()" />
     <ModelImportDialog v-model:open="importOpen" :project-id="projectId" :taken="[...allModels, ...doc.datasets.map(d => d.name)]" @add="addImported" />
 
     <SchemaCheckModal v-if="schemaLocked" v-model:open="checkOpen" :project-id="projectId" :source="selectedSource ?? null"
@@ -1289,20 +1418,19 @@ const slideoverOpen = computed({
             <span><strong>{{ c.target }}</strong>: {{ c.description }}</span>
           </li>
         </ul>
-        <TAlert v-if="needsConfirmation" color="warning" class="mb-0">
-          <TCheckbox v-model="acknowledged" label="I understand these changes affect existing data." class="mb-0" />
-        </TAlert>
+        <TAlert v-if="needsConfirmation" color="warning" class="mb-0" title="Some changes affect existing data."
+          description="Saving keeps them; Build asks you to confirm them before it changes the database." />
         <TFormField label="Commit message" hint="Optional">
           <TInput v-model="message" placeholder="Describes the change in the project's history" />
         </TFormField>
       </form>
       <template #footer>
         <TButton color="neutral" variant="ghost" label="Cancel" @click="reviewOpen = false" />
-        <TButton type="submit" form="review-form" :loading="busy" :disabled="needsConfirmation && !acknowledged" label="Save, build and migrate" />
+        <TButton type="submit" form="review-form" :loading="busy" label="Save" />
       </template>
     </TModal>
 
-    <TModal v-model:open="buildOpen" title="Build" size="lg">
+    <TModal v-model:open="buildOpen" :title="runKind" size="lg">
       <BuildLog v-if="runId" :project-id="projectId" :run-id="runId" @finished="finished" />
       <template #footer>
         <TButton color="neutral" :label="runDone ? 'Close' : 'Hide (keeps running)'" @click="buildOpen = false" />
@@ -1312,6 +1440,11 @@ const slideoverOpen = computed({
 </template>
 
 <style scoped>
+/* The model list's groups: Models, and File types. */
+.model-group-label {
+  padding: 0.75rem 1rem 0.25rem; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--tblr-secondary);
+}
 /* The Datasets section's work area scrolls on its own. */
 .datasets-panel { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 /* The list, and with the inspector docked, the settings beside it on wide screens. */

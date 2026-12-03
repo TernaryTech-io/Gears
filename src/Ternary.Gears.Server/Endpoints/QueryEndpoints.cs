@@ -33,6 +33,9 @@ internal static class QueryEndpoints
     /// the environment's connection (<see cref="DatabaseReads"/>): any member may run builder
     /// queries on its models; queries written by hand need a Builder and only read.
     /// </remarks>
+    private static IEnumerable<object> Fields(QuerySource source)
+        => source.Fields.Select(f => new { f.Name, f.Type, f.Nullable, operators = QueryValues.OperatorsFor(f.Type) });
+
     public static RouteGroupBuilder MapQueryEndpoints(this RouteGroupBuilder api)
     {
         var project = api.MapGroup("/projects/{id}").RequireAuthorization();
@@ -56,8 +59,10 @@ internal static class QueryEndpoints
                     sources = DatabaseReads.Schema(source).Select(s => new
                     {
                         s.Name,
-                        fields = s.Fields.Select(f => new { f.Name, f.Type, f.Nullable, operators = QueryValues.OperatorsFor(f.Type) })
-                    })
+                        fields = Fields(s),
+                        relations = QueryRelations.OfDatabase(source.Models ?? [], s.Name)
+                    }),
+                    datasets = Array.Empty<object>()
                 });
             }
             var dialect = QuerySchema.DialectOf(access.Project.Provider);
@@ -72,28 +77,49 @@ internal static class QueryEndpoints
                 sources = sources.Select(s => new
                 {
                     s.Source.Name,
-                    fields = s.Source.Fields.Select(f => new { f.Name, f.Type, f.Nullable, operators = QueryValues.OperatorsFor(f.Type) })
+                    fields = Fields(s.Source),
+                    relations = s.Relations
+                }),
+                // Joined by a dataset property's relation, not queried on their own.
+                datasets = (await queries.DatasetsAsync(access.Project, environment ?? EnvironmentSlug.Development, token)).Select(d => new
+                {
+                    d.Name,
+                    fields = Fields(d)
                 })
             });
         });
 
-        query.MapPost("/translate", async (string id, EnvironmentSlug? environment, string? dataSource, QueryModel model, ProjectService projects, QueryService queries,
-            DatabaseReads databases, HttpContext context, CancellationToken token) =>
+        // Placeholders in filter values ({{ user.email }}, {{ addDays(today, -30) }}) are worked out for the caller (Page-Records-Plan step 4).
+        query.MapPost("/translate", async (string id, EnvironmentSlug? environment, string? dataSource, string? timeZone, QueryModel model, ProjectService projects, QueryService queries,
+            DatabaseReads databases, GroupService groups, HttpContext context, CancellationToken token) =>
         {
             var project = Access(projects, context, id).Project;
             var slug = environment ?? EnvironmentSlug.Development;
+            model = QueryPlaceholders.Resolve(model, PageEndpoints.ReaderOf(context, project, slug, groups, timeZone));
             return Results.Ok(Translation(string.IsNullOrEmpty(dataSource)
                 ? await queries.TranslateAsync(project, model, slug, token)
                 : DatabaseReads.Translate(await databases.SourceAsync(project, slug, dataSource, token), model)));
         });
 
-        query.MapPost("/run", async (string id, EnvironmentSlug? environment, string? dataSource, QueryModel model, ProjectService projects, QueryService queries,
-            DatabaseReads databases, HttpContext context, CancellationToken token) =>
+        query.MapPost("/run", async (string id, EnvironmentSlug? environment, string? dataSource, string? timeZone, QueryModel model, ProjectService projects, QueryService queries,
+            DatabaseReads databases, GroupService groups, HttpContext context, CancellationToken token) =>
         {
-            var project = Access(projects, context, id).Project;
+            var access = Access(projects, context, id);
+            var project = access.Project;
             var slug = environment ?? EnvironmentSlug.Development;
+            model = QueryPlaceholders.Resolve(model, PageEndpoints.ReaderOf(context, project, slug, groups, timeZone));
+            // A model limited to User Groups is read only by them, and the files only as the File
+            // Category grants let the caller see them (S6b step 4c): once its joins are worked out.
+            var mayRead = PageEndpoints.MayRead(access, slug, context);
+            var limit = PageEndpoints.LimitFiles(access, slug, context);
+            if (!string.IsNullOrEmpty(dataSource))
+                await mayRead([model.Source, .. model.Joins.Select(j => j.Source)]);
             var (translated, result) = string.IsNullOrEmpty(dataSource)
-                ? await queries.RunAsync(project, model, slug, token)
+                ? await queries.RunAsync(project, model, slug, token, async expanded =>
+                {
+                    await mayRead([expanded.Source, .. expanded.Joins.Select(j => j.Source)]);
+                    await limit(expanded);
+                })
                 : await databases.RunAsync(project, slug, await databases.SourceAsync(project, slug, dataSource, token), model, token);
             return Results.Ok(new { query = Translation(translated), result });
         });

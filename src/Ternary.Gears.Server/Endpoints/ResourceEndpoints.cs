@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using Ternary.Data;
 using Ternary.Gears.Licensing;
 using Ternary.Gears.Projects;
+using Ternary.Gears.Records;
 using Ternary.Gears.Server.Auth;
 using Ternary.Gears.Users;
 
@@ -138,6 +139,24 @@ internal static class ResourceEndpoints
             service.RemoveMember(context.CurrentUser(), ParseKey(id, "project"), ParseKey(userId, "user"));
             return Results.NoContent();
         });
+
+        // User Groups, per environment (File-Storage-Plan S6a): anyone on the project sees them; Owners manage them.
+        var groups = projects.MapGroup("/{id}/environments/{kind}/groups");
+        groups.MapGet("", (string id, string kind, GroupService service, HttpContext context) =>
+            Results.Ok(service.List(context.CurrentUser(), ParseKey(id, "project"), Slug(kind))));
+        groups.MapPost("", (string id, string kind, GroupRequest request, GroupService service, HttpContext context) =>
+            Results.Ok(service.Add(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), request.Name, request.Description)));
+        groups.MapPut("/{groupId}", (string id, string kind, string groupId, GroupRequest request, GroupService service, HttpContext context) =>
+            Results.Ok(service.Update(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), ParseKey(groupId, "group"), request.Name, request.Description)));
+        groups.MapDelete("/{groupId}", (string id, string kind, string groupId, GroupService service, HttpContext context) =>
+        {
+            service.Delete(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), ParseKey(groupId, "group"));
+            return Results.NoContent();
+        });
+        groups.MapPut("/{groupId}/members/{userId}", (string id, string kind, string groupId, string userId, GroupService service, HttpContext context) =>
+            Results.Ok(service.AddMember(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), ParseKey(groupId, "group"), ParseKey(userId, "user"))));
+        groups.MapDelete("/{groupId}/members/{userId}", (string id, string kind, string groupId, string userId, GroupService service, HttpContext context) =>
+            Results.Ok(service.RemoveMember(context.CurrentUser(), ParseKey(id, "project"), Slug(kind), ParseKey(groupId, "group"), ParseKey(userId, "user"))));
         return api;
     }
 
@@ -164,6 +183,9 @@ internal static class ResourceEndpoints
         });
         return api;
     }
+
+    private static EnvironmentSlug Slug(string kind)
+        => EnvironmentSlug.TryParse(kind, out var value) ? value : throw new GearsException(GearsError.NotFound, $"No environment {kind}.");
 
     private static Key ParseKey(string id, string what)
         => Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, $"No such {what}.");

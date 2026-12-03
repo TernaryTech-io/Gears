@@ -32,11 +32,16 @@ public sealed class GearsDefinitions
 
     /// <summary>The definitions in <paramref name="folder"/>; a missing file is none.</summary>
     /// <exception cref="InvalidOperationException">A file isn't what it should be.</exception>
-    public static GearsDefinitions Load(string folder) => new()
+    public static GearsDefinitions Load(string folder)
+        => From(name => Path.Combine(folder, name) is var path && File.Exists(path) ? File.ReadAllText(path) : null);
+
+    /// <summary>The definitions <paramref name="read"/> gives by file name (null for a missing one): a commit's, say.</summary>
+    /// <exception cref="InvalidOperationException">A file isn't what it should be.</exception>
+    public static GearsDefinitions From(Func<string, string?> read) => new()
     {
-        Converters = Read(folder, ConvertersFileName, ConvertersJson.Parse) ?? new(),
-        DataSources = Read(folder, DataSourcesFileName, json => JsonSerializer.Deserialize<List<DataSourceOptions>>(json, Json)) ?? [],
-        Shapes = Read(folder, ShapesFileName, json => JsonSerializer.Deserialize<List<RecordModel>>(json, Json)) ?? []
+        Converters = Read(read, ConvertersFileName, ConvertersJson.Parse) ?? new(),
+        DataSources = Read(read, DataSourcesFileName, json => JsonSerializer.Deserialize<List<DataSourceOptions>>(json, Json)) ?? [],
+        Shapes = Read(read, ShapesFileName, json => JsonSerializer.Deserialize<List<RecordModel>>(json, Json)) ?? []
     };
 
     /// <summary>The ones beside the running Worker.</summary>
@@ -75,14 +80,13 @@ public sealed class GearsDefinitions
             .DistinctBy(d => d.Name)];
     }
 
-    private static T? Read<T>(string folder, string name, Func<string, T?> parse) where T : class
+    private static T? Read<T>(Func<string, string?> read, string name, Func<string, T?> parse) where T : class
     {
-        var path = Path.Combine(folder, name);
-        if (!File.Exists(path))
+        if (read(name) is not { } text)
             return null;
         try
         {
-            return parse(File.ReadAllText(path));
+            return parse(text);
         }
         catch (JsonException e)
         {

@@ -31,6 +31,8 @@ public static class GearsServer
         var options = builder.Configuration.GetSection(GearsServerOptions.Section).Get<GearsServerOptions>() ?? new GearsServerOptions();
         services.Configure<GearsServerOptions>(builder.Configuration.GetSection(GearsServerOptions.Section));
 
+        // The integrations shipped with Gears, before anything reads the standard node types.
+        Ternary.Gears.Integrations.ShippedIntegrations.Add(typeof(Ternary.Gears.Integrations.S3.S3Integration).Assembly);
         services.AddGearsCore(builder.Configuration);
         services.AddSingleton<Workspaces.ISecretProtector, DataProtectionSecretProtector>();
         // Workspace folders default to the data folder.
@@ -45,12 +47,17 @@ public static class GearsServer
                 workspaces.DeploymentsPath = Path.Combine(options.DataPath, "deployments");
             if (section[nameof(Workspaces.WorkspaceOptions.HostsPath)] is null)
                 workspaces.HostsPath = Path.Combine(options.DataPath, "hosts");
+            if (section[nameof(Workspaces.WorkspaceOptions.WorkersPath)] is null)
+                workspaces.WorkersPath = Path.Combine(options.DataPath, "workers");
         });
         services.AddGearsAuth();
         services.AddSingleton<TernarySignIn>();
         services.AddHostedService<CheckInService>();
         services.AddHostedService<AppResumeService>();
         services.AddHostedService<ViewCleanupService>();
+        services.AddHostedService<ScheduleService>();
+        services.AddHostedService<FileEventService>();
+        services.AddHostedService<StorageCleanupService>();
         services.AddHttpForwarder();
         services.AddProblemDetails();
         services.Configure<JsonOptions>(json =>
@@ -95,15 +102,23 @@ public static class GearsServer
         api.MapHostingEndpoints();
         api.MapWorkerEndpoints();
         api.MapPipelineEndpoints();
+        api.MapWorkflowEndpoints();
         api.MapRuntimeEndpoints();
         api.MapAppBuilderEndpoints();
         api.MapApiBuilderEndpoints();
         api.MapApiDocsEndpoints();
         api.MapConverterEndpoints();
+        api.MapFileCategoryEndpoints();
         api.MapPageEndpoints();
         api.MapDataSourceEndpoints();
         api.MapFileEndpoints();
+        api.MapFileShareEndpoints();
         api.MapVaultEndpoints();
+        api.MapIntegrationEndpoints();
+        api.MapStorageEndpoints();
+        api.MapMailEndpoints();
+        api.MapSharingEndpoints();
+        api.MapAiEndpoints();
         api.MapLicenseEndpoints();
         api.MapFallback(() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "No such API endpoint."));
 
@@ -112,6 +127,7 @@ public static class GearsServer
 
         // Published API documentation, for anyone.
         app.MapPublicApiDocs();
+        app.MapWebHookEndpoints();
 
         // Everything else is the Studio (a single-page app).
         app.MapFallbackToFile("index.html");

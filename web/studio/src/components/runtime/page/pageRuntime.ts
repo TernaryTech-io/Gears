@@ -9,13 +9,13 @@ import { inject, nextTick, reactive, watch, type InjectionKey } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import {
   api, ApiError, appData, errorText, type ComponentCatalog, type ComponentEventHandler, type ComponentType, type DataItem, type EnvironmentSlug, type JsonValue,
-  type FileValue, type ModuleDocument, type PageComponent, type PageDataResult, type PageDocument, type PropertyDefinition, type RuntimeModel
+  type AddableFileType, type FileAnswer, type FileValue, type ModuleDocument, type PageComponent, type PageDataResult, type PageDocument, type PropertyDefinition, type RuntimeModel
 } from '../../../api'
-import { labelOf, visibleItems } from '../../pages/pageData'
+import { EXPR_VALUE, RECORD_VALUE, expressionValue, labelOf, rowObjects, visibleItems } from '../../pages/pageData'
 import { sourceOf, urlOf } from '../../pages/media/media'
 import { listKeyOf, stepsOf } from '../../pages/slots'
 import { rulesOf, validate } from '../../pages/validation'
-import { asKind, display, evaluateText, hasExpression, truthy } from '../../pages/expressions'
+import { asKind, display, evaluateText, hasExpression, truthy, type NameReader } from '../../pages/expressions'
 import { moment, normalTime, timeSeconds, usesHour12, utcText } from '../../pages/dateTimes'
 import { toastLook, toastPlace } from '../../pages/look'
 import { escapeHtml } from '../../pages/html'
@@ -36,7 +36,7 @@ export type PageRuntime = ReturnType<typeof createPageRuntime>
 export type PageHost = Pick<PageRuntime,
   'page' | 'catalog' | 'data' | 'types' | 'definition' | 'prop' | 'hidden' | 'setHidden' | 'collapsed' | 'steps' | 'step' | 'value' | 'setValue'
   | 'problem' | 'check' | 'registerFocus' | 'registerTable' | 'registerChart' | 'tableState' | 'valueOfName' | 'call' | 'fire' | 'readName'
-  | 'linkOf' | 'follow' | 'reloads' | 'htmlClick' | 'goToPath' | 'forms' | 'openForm' | 'registerModule' | 'refreshModel' | 'files'>
+  | 'linkOf' | 'follow' | 'reloads' | 'htmlClick' | 'goToPath' | 'forms' | 'openForm' | 'registerModule' | 'refreshModel' | 'files' | 'pageRecord' | 'names'>
 export const pageRuntimeKey: InjectionKey<PageHost> = Symbol('page-runtime')
 
 export function usePageRuntime(): PageHost {
@@ -53,6 +53,8 @@ const inputs = new Set(['textInput', 'textArea', 'codeEditor', 'richTextEditor',
 const toggles = new Set(['checkbox', 'switch'])
 /** The inputs whose value is a number (or nothing). */
 const numbers = new Set(['numberInput', 'rating'])
+// Inputs choosing from options, which Set value can name by an option's label.
+const choosers = new Set(['select', 'radioGroup', 'listBox', 'multiSelect'])
 /** The inputs whose value is a list. */
 const lists = new Set(['multiSelect', 'tags', 'checkboxGroup', 'checkboxTree', 'switchGroup', 'dateRange', 'datePicker'])
 
@@ -74,8 +76,8 @@ export interface PageDataTarget {
   navigate?: (to: { page?: string; url?: string; values?: Record<string, string>; newTab?: boolean }) => void
   /** A page of the app's address, with values for its address (a Link's href). */
   href?: (to: { page: string; values?: Record<string, string> }) => string
-  /** Who's signed in, and whether the app is light or dark (for expressions' user and app). */
-  user?: () => { name: string; email: string } | null
+  /** Who's signed in (with their User Groups in the environment), and whether the app is light or dark (for expressions' user and app). */
+  user?: () => { name: string; email: string; groups?: string[] } | null
   theme?: () => 'light' | 'dark'
   /** The environment's modules, for the page's Module components. */
   modules?: ModuleDocument[]
@@ -86,6 +88,10 @@ export interface PageDataTarget {
   /** Whether Run script handlers run (the project's Settings), and how long one may, in seconds. */
   scripts?: boolean
   scriptSeconds?: number
+  /** In a module or the app's footer: the page's record (its item marked so), for {{ page.record }}. */
+  pageRecord?: () => Record<string, unknown> | null
+  /** The app's footer: its record() calls are read as the footer's. */
+  footer?: boolean
 }
 
 /** What Confirm is asking, while it's open; `answer` closes it. */
@@ -96,7 +102,11 @@ export interface Confirming { title: string; message: string; okLabel: string; c
  * component reading it is loading, the last error of a load, and how many rows its filters give
  * (worked out when something listens to it: an event handler now; null until then).
  */
-export interface DataItemState { loading: boolean; error: string | null; total: number | null }
+export interface DataItemState {
+  loading: boolean; error: string | null; total: number | null
+  /** One record's (Page-Records-Plan step 2): the record, by field (null while it loads or when there's none), and whether there's one. */
+  record?: Record<string, unknown> | null; found?: boolean | null
+}
 
 /** What the runtime calls on a chart, card, image grid or PDF viewer (those of its methods it has). */
 export interface ComponentControl { refresh?: () => void; setPage?: (page: number) => void; download?: () => void }
@@ -185,7 +195,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     evaluating.add(id)
     try {
       // HTML's values go in escaped.
-      return asKind(property.kind, evaluateText(text, name => readName(name, component), property.kind === 'Html' ? escapeHtml : undefined)) as JsonValue
+      return asKind(property.kind, evaluateText(text, names(component), property.kind === 'Html' ? escapeHtml : undefined)) as JsonValue
     } catch (e) {
       report(`${where}: ${errorText(e, 'its expression failed')}`)
       return property.default ?? undefined
@@ -201,15 +211,78 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     }
     if (name === 'user') {
       const user = data.user?.()
-      return { name: user?.name ?? null, email: user?.email ?? null }
+      return { name: user?.name ?? null, email: user?.email ?? null, groups: user?.groups ?? [] }
     }
     if (name === 'app') return { environment: data.environment, theme: data.theme?.() ?? 'light' }
     return stateOf(name, from)
   }
+  // ---- record('Model', key) (Related-Records-Plan step 5) ----
+  // Read through the server for this page (or module, or footer), which reads only the models its
+  // expressions name; kept by data source, model and key. A record not read yet gives null, and the
+  // expressions reading it are worked out again when it comes (recordCache is reactive).
+  const recordCache = reactive<Record<string, Record<string, unknown> | null>>({})
+  const recordWanted = new Map<string, { model: string; source: string | null; keys: Set<string> }>()
+  const recordAsked = new Set<string>()
+  let recordBatch: Promise<void> | null = null
+  const recordId = (model: string, key: string, source: string | null) => `${source ?? ''}|${model}|${key}`
+  function readRecord(model: string, key: string, source: string | null): unknown {
+    const id = recordId(model, key, source)
+    if (id in recordCache) return recordCache[id]
+    if (!recordAsked.has(id)) {
+      recordAsked.add(id)
+      const group = `${source ?? ''}|${model}`
+      const wanted = recordWanted.get(group) ?? { model, source, keys: new Set<string>() }
+      wanted.keys.add(key)
+      recordWanted.set(group, wanted)
+      // The calls of one pass of working out go together, a request per model (of at most 100 keys).
+      recordBatch ??= Promise.resolve().then(loadRecords)
+    }
+    return null
+  }
+  async function loadRecords() {
+    const groups = [...recordWanted.values()]
+    recordWanted.clear()
+    recordBatch = null
+    const target = data.module ? { module: data.module } : data.footer ? { footer: true } : { page: page.name }
+    await Promise.all(groups.flatMap(g => {
+      const keys = [...g.keys]
+      return Array.from({ length: Math.ceil(keys.length / 100) }, (_, i) => keys.slice(i * 100, i * 100 + 100)).map(async chunk => {
+        let found: Record<string, Record<string, unknown>> = {}
+        try {
+          found = (await api.pageRecords(data.projectId, data.environment, { ...target, model: g.model, source: g.source, keys: chunk })).records
+        } catch (e) {
+          report(`record('${g.model}', …)${g.source ? ` from ${g.source}` : ''}: ${errorText(e, "it couldn't be read")}`)
+        }
+        for (const key of chunk) {
+          const id = recordId(g.model, key, g.source)
+          recordCache[id] = found[key] ?? null
+          recordAsked.delete(id)
+        }
+      })
+    }))
+  }
+  /** Waits for the records being read (an action's values that read one are then worked out again). */
+  async function recordsRead(): Promise<boolean> {
+    if (!recordAsked.size) return false
+    while (recordAsked.size) {
+      const waiting = recordBatch
+      await (waiting ?? new Promise(resolve => setTimeout(resolve, 20)))
+    }
+    return true
+  }
+  /** Forgets a model's records (after a save to it), so they're read again. */
+  function forgetRecords(model: string) {
+    for (const id of Object.keys(recordCache)) if (id.split('|')[1] === model) delete recordCache[id]
+  }
+  /** What an expression reads where `from` is: its names (readName), and record()'s records. */
+  function names(from: PageComponent | null): NameReader {
+    return Object.assign((name: string) => readName(name, from), { records: readRecord })
+  }
+
   /** Works out text with expressions for a handler on `from`; null (reported) when it fails. */
   function evaluate(text: string, from: PageComponent | null, what: string): JsonValue {
     try {
-      const v = evaluateText(text, name => readName(name, from))
+      const v = evaluateText(text, names(from))
       return (v === undefined ? null : v) as JsonValue
     } catch (e) {
       report(`${what}: ${errorText(e, 'its expression failed')}`)
@@ -360,10 +433,14 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
    * Deleting is File Storage's: hidden, and kept until a Builder purges it.
    */
   const unsaved = new Map<string, Set<string>>()
+  let addable: Promise<AddableFileType[]> | null = null
   const files = {
-    upload: async (file: File, component: PageComponent): Promise<FileValue> => {
+    upload: async (file: File, component: PageComponent, answer?: FileAnswer | null): Promise<FileValue> => {
       const field = typeof component.props?.field === 'string' && component.props.field ? component.props.field : component.name
-      const stored = await api.uploadFile(data.projectId, data.environment, file, [field])
+      // Its property's storage (the Form tab), else App files.
+      const storage = typeof component.props?.storage === 'string' && component.props.storage ? component.props.storage : null
+      // Classified at upload (Fixed or Ask): with its type and fields.
+      const stored = await api.uploadFile(data.projectId, data.environment, file, [field], storage, undefined, answer)
       const form = formOf.get(component.id)
       if (form) {
         if (!unsaved.has(form.id)) unsaved.set(form.id, new Set())
@@ -371,7 +448,9 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       }
       return { id: stored.id, name: stored.fileName, size: stored.size, type: stored.mimeType }
     },
-    href: (file: FileValue) => api.fileContentUrl(data.projectId, data.environment, file.id)
+    href: (file: FileValue) => api.fileContentUrl(data.projectId, data.environment, file.id),
+    /** The file types the person may add here, read once for the page. */
+    addable: (): Promise<AddableFileType[]> => (addable ??= api.addableFileTypes(data.projectId, data.environment).catch(e => { addable = null; throw e }))
   }
   /** Deletes stored files, as a record let them go; one that's already gone is fine. */
   function deleteFiles(ids: Iterable<string>) {
@@ -445,14 +524,38 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
   const choices = reactive<Record<string, JsonValue>>({})
   const askedChoices = new Set<string>()
   function choiceOptions(model: string, field: string): JsonValue {
+    void loadChoices(model, field)
+    return choices[`${model}.${field}`] ?? []
+  }
+  /** A relation's choices, read once (each model and field). */
+  const choiceReads = new Map<string, Promise<void>>()
+  function loadChoices(model: string, field: string): Promise<void> {
     const key = `${model}.${field}`
-    if (!askedChoices.has(key)) {
+    if (!choiceReads.has(key)) {
       askedChoices.add(key)
-      api.pageDataChoices(data.projectId, data.environment, model, field)
+      choiceReads.set(key, api.pageDataChoices(data.projectId, data.environment, model, field)
         .then(r => { choices[key] = r.choices.map(c => ({ value: c.key, label: c.name ?? c.key })) })
-        .catch(() => { choices[key] = [] })
+        .catch(() => { choices[key] = [] }))
     }
-    return choices[key] ?? []
+    return choiceReads.get(key)!
+  }
+  /**
+   * A chooser's value given by its option's name (a dataset's "Approved", a customer's name) rather
+   * than its own value (the record's key): each turned into the option's value, matched in any case;
+   * a value that's an option's already, or matches none, stays. A form's relation field's options are
+   * read first. (AI-Build-Quality-Plan step 1's lookup, for Set value.)
+   */
+  async function byOption(component: PageComponent, given: JsonValue): Promise<JsonValue> {
+    const at = formFieldOf(component)
+    if (at?.field?.relation && at.model) await loadChoices(at.model, at.field.name)
+    const options = (prop(component, 'options') as { value?: JsonValue; label?: JsonValue }[] | undefined) ?? []
+    if (!Array.isArray(options) || options.length === 0) return given
+    const one = (v: JsonValue): JsonValue => {
+      if (v === null || v === '' || options.some(o => String(o.value) === String(v))) return v
+      const name = String(v).trim().toLowerCase()
+      return options.find(o => String(o.label ?? '').trim().toLowerCase() === name)?.value ?? v
+    }
+    return Array.isArray(given) ? given.map(one) : one(given)
   }
   /** What a form says of one of its inputs' properties (View mode, the model's Required, a relation's choices); undefined to leave it to the input. */
   function formProp(input: PageComponent, key: string): JsonValue | undefined {
@@ -653,6 +756,18 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
   function valueOfName(name: string): JsonValue | undefined {
     const component = byName.get(name.toLowerCase())
     // In a module, a data item's filter can take one of its inputs (a variable).
+    // A one-record item's Record id, worked out where it is ($record:{id}, for its readers' requests).
+    if (name.startsWith(`${RECORD_VALUE}:`)) {
+      const at = items.find(i => i.item.id === name.slice(RECORD_VALUE.length + 1))
+      return at ? recordIdOf(at) : undefined
+    }
+    // A filter's expression, worked out where its item is ($expr:{id}:{n}).
+    if (name.startsWith(`${EXPR_VALUE}:`)) {
+      const [, id, n] = name.split(':')
+      const at = items.find(i => i.item.id === id)
+      const filter = at?.item.filters?.[Number(n)]
+      return at && filter?.expression ? filterValueOf(at, filter.expression) : undefined
+    }
     if (!component) return (page.variables ?? []).some(v => v.name === name) ? variables[name] as JsonValue : undefined
     return inputs.has(component.type) ? value(component) : prop(component, 'value')
   }
@@ -711,11 +826,25 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       }
     }
   }
-  /** The values an item's filters take from components, by name. */
+  /** The values an item's filters take from components, by name, and from expressions, as $expr{n}. */
   function valuesOf(item: DataItem): Record<string, JsonValue> {
     const found: Record<string, JsonValue> = {}
     for (const f of item.filters ?? []) if (f.component) { const v = valueOfName(f.component); if (v !== undefined) found[f.component] = v }
+    const at = items.find(i => i.item.id === item.id)
+    if (at) (item.filters ?? []).forEach((f, i) => { if (f.expression) found[expressionValue(i)] = filterValueOf(at, f.expression) })
     return found
+  }
+  /** A filter's expression's value, worked out where its item is: text, a number, yes or no, or a list of them; null when it's empty or fails. */
+  function filterValueOf(at: { item: DataItem; owner: PageComponent | null }, expression: string): JsonValue {
+    try {
+      const v = evaluateText(expression, names(at.owner))
+      if (v === undefined || v === null || v === '') return null
+      if (Array.isArray(v)) return v.filter(x => x !== null && x !== undefined && x !== '').map(x => (typeof x === 'object' ? JSON.stringify(x) : x)) as JsonValue
+      return typeof v === 'object' ? JSON.stringify(v) : v as JsonValue
+    } catch (e) {
+      report(`${at.item.name}'s filter on ${expression}: ${errorText(e, 'its expression failed')}`)
+      return null
+    }
   }
   /** Works out how many rows an item's filters give (its total), as one of its reads. A total it can't have (a query that groups) is left out. */
   async function count(at: { item: DataItem; owner: PageComponent | null }) {
@@ -734,8 +863,64 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       done()
     }
   }
+  // ---- One record (Page-Records-Plan step 2): an item loads its record itself, by its Record id. ----
+  /** A one-record item's Record id, worked out where it is: text or a number; null when it's empty or fails. */
+  function recordIdOf(at: { item: DataItem; owner: PageComponent | null }): JsonValue {
+    if (!at.item.recordId) return null
+    try {
+      const v = evaluateText(at.item.recordId, names(at.owner))
+      return v === undefined || v === null || v === '' ? null : typeof v === 'number' ? v : typeof v === 'string' ? v.trim() || null : String(v)
+    } catch (e) {
+      report(`${at.item.name}'s Record id: ${errorText(e, 'its expression failed')}`)
+      return null
+    }
+  }
+  /** Loads a one-record item's record: load when there's one, notFound when there's none (or no id), error when it fails. */
+  async function loadRecord(at: { item: DataItem; owner: PageComponent | null }) {
+    const state = itemState[at.item.id]!
+    const id = recordIdOf(at)
+    const done = reading([at.item], 'record')
+    try {
+      if (id === null) {
+        state.record = null
+        state.found = false
+      } else {
+        const result = await api.pageData(data.projectId, data.environment, {
+          page: page.name, item: at.item.name, component: at.owner?.name ?? null, values: { ...valuesOf(at.item), [RECORD_VALUE]: id },
+          filter: null, sort: [], skip: 0, take: 1, ...(data.module ? { module: data.module } : {})
+        })
+        const row = rowObjects(result)[0] ?? null
+        if (row) delete row.__row
+        state.record = row
+        state.found = !!row
+      }
+      done()
+      if (!state.found) fireItem(at.item.id, 'notFound')
+    } catch (e) {
+      state.record = null
+      state.found = false
+      done(errorText(e, 'The record couldn\'t be read.'))
+    }
+  }
+  const ones = items.filter(at => at.item.one)
+  for (const at of ones) {
+    itemState[at.item.id]!.record = null
+    itemState[at.item.id]!.found = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // When it opens, and again when its Record id, its filters' values or a refresh change it.
+    watch(() => JSON.stringify([recordIdOf(at), valuesOf(at.item), versions[at.item.id] ?? 0]), () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => void loadRecord(at), 0)
+    }, { immediate: true })
+  }
+  /** The page's record: its own item marked so, else the one its host passes (a module's page, the app's page for its footer). */
+  function pageRecord(): Record<string, unknown> | null {
+    const own = ones.find(at => at.item.pageRecord && !at.owner)
+    return own ? itemState[own.item.id]?.record ?? null : data.pageRecord?.() ?? null
+  }
+
   /** Items with handlers have their total worked out: when the page opens (after its components start reading), and when their filters' values change. */
-  const listened = items.filter(at => at.item.events?.length)
+  const listened = items.filter(at => at.item.events?.length && !at.item.one)
   setTimeout(() => listened.forEach(at => void count(at)), 0)
   for (const at of listened) {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -761,6 +946,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
   }
   /** Refreshes the items reading a model of the Project Database (after a save to it). */
   function refreshModel(model: string) {
+    forgetRecords(model)
     for (const { item } of items) if (!item.source && !item.query && item.model === model) void refreshItem(item)
     // A module's save refreshes the page's data on the model too.
     data.refreshModel?.(model)
@@ -794,7 +980,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
    * component's values (as its type declares them), or a data item's state.
    */
   function stateOf(name: string, from: PageComponent | null = null): JsonValue | Record<string, unknown> | undefined {
-    if (name === 'page') return { params: params() }
+    if (name === 'page') return { params: params(), record: pageRecord() }
     const variable = (page.variables ?? []).find(v => v.name === name)
     if (variable) return variables[variable.name]
     const component = byName.get(name.toLowerCase())
@@ -829,7 +1015,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
   /** Whether a handler's Only when holds: its expression's value is set (not empty, 0, false or null). One that fails doesn't hold. */
   function holds(when: string, from: PageComponent | null): boolean {
     try {
-      return truthy(evaluateText(when, name => readName(name, from)))
+      return truthy(evaluateText(when, names(from)))
     } catch (e) {
       report(`Only when ${when}: ${errorText(e, 'it failed')}; the handler didn't run.`)
       return false
@@ -889,7 +1075,9 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
    * targets are its components and the data items it can read).
    */
   async function perform(handler: ComponentEventHandler, from: PageComponent | null): Promise<'ok' | 'failed' | 'cancelled'> {
-    const params_ = handlerValues(handler, from)
+    let params_ = handlerValues(handler, from)
+    // Its values read a record still being read: worked out again once it's there.
+    if (await recordsRead()) params_ = handlerValues(handler, from)
     switch (handler.action) {
       case 'controlComponent': {
         if (!handler.target || !handler.method) return 'failed'
@@ -958,6 +1146,25 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
           return 'failed'
         }
       }
+      case 'runAutomation': {
+        // A workflow or a pipeline with a Page action trigger (decision 42), as the signed-in person; the server checks their role.
+        const name = text(params_.name)
+        const rows = Array.isArray(params_.rows) ? params_.rows : params_.rows && typeof params_.rows === 'object' ? [params_.rows] : null
+        const values = params_.values && typeof params_.values === 'object' && !Array.isArray(params_.values) ? params_.values as Record<string, unknown> : null
+        try {
+          const run = await api.runPageAction(data.projectId, data.environment, { kind: text(params_.kind) || 'workflow', name, rows, values, model: text(params_.model) || null })
+          if (run.status === 'Failed') {
+            toast.add({ title: `${name} failed.`, description: run.error ?? undefined, color: 'error', position: toastPlace(prop(null, 'toastPosition')) })
+            return 'failed'
+          }
+          const into = text(params_.result)
+          if (into && (page.variables ?? []).some(v => v.name === into && !v.input)) variables[into] = copy((run.result ?? null) as JsonValue)
+          return 'ok'
+        } catch (e) {
+          toast.add({ title: `${name || 'The automation'} couldn't run.`, description: errorText(e, ''), color: 'error', position: toastPlace(prop(null, 'toastPosition')) })
+          return 'failed'
+        }
+      }
       case 'download': {
         const href = urlOf(sourceOf(params_.src), data.projectId, data.environment)
         if (!href) return 'ok'
@@ -1008,6 +1215,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
         const typed = numbers.has(component.type) || (component.type === 'slider' && !Array.isArray(next)) ? (next === '' || next === null ? null : Number(next))
           : toggles.has(component.type) ? next === true || next === 'true'
             : component.type === 'timeInput' ? normalTime(next) : component.type === 'dateTimeInput' ? utcText(next) : next
+        if (choosers.has(component.type)) return byOption(component, typed).then(v => setValue(component, v))
         return inputs.has(component.type) ? setValue(component, typed) : set(component, 'value', next)
       }
       case 'clearValue': return setValue(component, lists.has(component.type) || (component.type === 'listBox' && prop(component, 'multiple') === true) ? []
@@ -1137,7 +1345,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       // A value, as an expression reads it: ordersTable.selectedRow, page.params.ticket, item.Name.
       get: path => {
         if (typeof path !== 'string' || !path.trim() || path.length > 500 || /[{}]/.test(path)) throw new Error('get takes a path, such as ordersTable.selectedRow.')
-        return evaluateText(`{{ ${path} }}`, n => readName(n, from))
+        return evaluateText(`{{ ${path} }}`, names(from))
       },
       call: async (target, method, params) => {
         const n = name(target, 'A component')
@@ -1266,6 +1474,6 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     page, catalog, data, types, typeOf, definition, prop, hidden, setHidden, collapsed, steps, step, value, setValue, problem, check, registerFocus,
     registerTable, registerChart, tableState, valueOfName, call, fire,
     itemState, versions, reading, refreshItem, variables, params, stateOf, readName, confirming, linkOf, follow, reloads, htmlClick, goToPath,
-    forms, openForm, registerModule, componentNames, refreshModel, dispose, transform, files
+    forms, openForm, registerModule, componentNames, refreshModel, dispose, transform, files, pageRecord, names
   }
 }

@@ -40,4 +40,23 @@ public class WorkspacePackagesTests
         // Current: nothing to do.
         Assert.Null(workspace.UpdatePackages(project));
     }
+
+    [Fact]
+    public async Task UpdatePackages_moves_a_workers_project_off_the_old_engine_package()
+    {
+        using var host = new GearsHost(Edition.Enterprise);
+        var admin = await host.ActivateAsync();
+        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.SqlLite);
+        var workspace = host.Services.GetRequiredService<ProjectWorkspace>();
+        // As a project the app's start left half moved: its package versions name Core, its Worker's project still the old package.
+        var worker = Path.Combine(workspace.Root(project), "src", $"{project.RootNamespace}.Worker");
+        Directory.CreateDirectory(worker);
+        var csproj = Path.Combine(worker, $"{project.RootNamespace}.Worker.csproj");
+        File.WriteAllText(csproj, """<Project><ItemGroup><PackageReference Include="Ternary.Gears.Runtime" /></ItemGroup></Project>""");
+
+        Assert.Contains("Moved the Worker off Ternary.Gears.Runtime", workspace.UpdatePackages(project));
+        Assert.Contains("\"Ternary.Gears.Core\"", File.ReadAllText(csproj));
+        Assert.DoesNotContain("Ternary.Gears.Runtime", File.ReadAllText(csproj));
+        Assert.Null(workspace.UpdatePackages(project));
+    }
 }

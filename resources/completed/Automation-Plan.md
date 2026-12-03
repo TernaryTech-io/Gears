@@ -1276,8 +1276,42 @@ beside the developer's own node types. The list isn't complete: more can come la
 5. **Code, Import and the exit.**
    - **The Code node:** the C# editor and template, the generated class, and compile errors
      shown on the node.
-   - **Import:** create, update or upsert, by lineage or a key.
+   - **Import:** create, update or upsert, by lineage or a key. *Built in A7 step 5 by a key
+     (2026-11-19); lineage remains here.*
    - The exit test.
+
+   *The Code node was built in node projects step 5. Lineage and the exit built 2026-11-20,
+   awaiting review:*
+   - **Import by lineage:**
+     - **Find by:** a new setting for Update and Upsert, either Key (as before) or Lineage.
+     - **What Lineage finds:** the record this item's source record was saved as before, in
+       any run (`PreviousImportsAsync`), so a rerun updates it rather than making another. A key
+       that changed (a new account number) doesn't matter.
+     - **Every save is recorded:** a real save is recorded in lineage (`RecordImport`), whatever
+       Find by says. A dry run's made-up record isn't.
+     - **What fails, and says why:**
+       - Update with no earlier save;
+       - an item with no source record;
+       - a record that was saved but is gone;
+       - a source record saved as more than one record of the model.
+     - **Upsert creates** when lineage finds nothing.
+     - **Where it applies:**
+       - an item retried or rerun;
+       - rows whose source is their key elsewhere (a database's rows, without a project copy).
+     - **Where a key is the match:**
+       - A file read again is stored as new source records, so lineage won't match its rows.
+       - Workflows keep no lineage between runs (each has its own work store).
+   - **Settings that depend on a hidden one hide too:** Import's Key shows only when Find by
+     does (Update or Upsert) and is Key. The inspector now follows a condition's own condition.
+   - **The exit test** (`A4ExitTests`, Server, Integration, a real Worker):
+     - a CSV with four customers is read by Data Source into CustomerRecord, with German money
+       converted;
+     - Map trims holders to StatementLine's 10 characters;
+     - Validate holds Grace (her balance doesn't read), and a Rule holds Joan (negative);
+     - a Code node adds a reference, using `Models.StatementLine`;
+     - Import saves Ada and Alan, with their references.
+   - **Tests:** `ImportNodeTests` (Pipelines) gains Find by lineage across two runs: creating,
+     then updating Ada's record despite a new account number, and the two Update failures.
 
 **Later** (after A5, or when the functionality exists):
 - Organize's Split, Combine, Classify, Filter and Deduplicate.
@@ -1309,11 +1343,275 @@ showed until the Worker was built against a fed package):
 **Steps:**
 1. The node project template (`gears-node`), and `gears nodes push` to send its package to the
    server. The server keeps the packages per project and records their node types.
+
+   *Built 2026-11-20, awaiting review (decisions 29 and 30):*
+   - **The template** (`Ternary.Gears.Templates/content/gears-node`):
+     - a class library referencing `Ternary.Gears.Core` at the project's version;
+     - its own `Directory.Build.props`, `Directory.Packages.props` (no central versions) and
+       `nuget.config` with the Gears feed, so it builds the same inside a clone or outside;
+     - an example node type (`Nodes/GreetingNode.cs`) and a README.
+   - **`IGearsNodeServices`** (Core): a package's way to register the services its node types
+     take, now that the Worker's `Program.cs` isn't the developer's. The Worker calls each one
+     it finds before it runs anything.
+   - **The CLI:**
+     - `gears nodes new <Name> [folder] [--project]` asks the server for the template's files
+       (so the engine version and feed are the server's) and writes `gears-node.json` with the
+       server and project. Inside a clone, it's the clone's project. No token is kept there.
+     - `gears nodes push [--package file]` finds `gears-node.json` here or above, runs
+       `dotnet pack -c Release`, sends the package and follows the run.
+     - `gears nodes packages` lists them with their node types; `gears nodes remove <id>`.
+   - **What the server checks** (`NodePackageFile`), without loading anything:
+     - a `.nupkg` of at most 25 MB, at most 5,000 files and 200 MB unpacked;
+     - a NuGet id and version;
+     - assemblies for net10.0 (or net9.0, net8.0, netstandard2.1 or 2.0);
+     - a dependency on `Ternary.Gears.Core`;
+     - no id or assembly named like Gears' own packages (`Ternary.Gears.*`, `Ternary.Data.*`,
+       `Ternary.Code.*`) or the project's (`{Namespace}.Models`, `.Worker`, `.Api`).
+   - **Kept in git:** `.gears/nodes/{Id}.nupkg`, one per package; pushing it again (any version)
+     replaces it, and git keeps the history. The commit is "Push the node package {Id}
+     {Version}" on Development, which has it at once (no database change).
+   - **Kept only once it works:** the push's run writes the file, builds the Worker with it and
+     lists the node types. If the build or the listing fails, or the package has no node types,
+     the working copy is put back and the run says "Nothing was kept."
+   - **The generated Worker** (`GeneratedWorker`, decision 30):
+     - written under `Gears:Workspaces:WorkersPath` (`data/workers/{slug}/{environment}`);
+     - the template's `GearsWorker.cs` and `GearsWork.cs`, the data and databases files, and a
+       generated `Program.cs`;
+     - it references the checkout's Models project, its pipelines and definitions, and the
+       packages' assemblies directly (`nodes/{Id}/*.dll`), with their other dependencies as
+       package references. A package pushed again at the same version is never NuGet's cached
+       copy;
+     - stopper `Directory.*` files, so nothing above the folder applies;
+     - only changed files are written, and a package is unpacked again only when it changed.
+   - **Listing node types now uses the generated Worker:** after a push or a removal, and on
+     `nodes/refresh` (`gears nodes list --refresh`), so a project with no Worker of its own gets
+     its packages' node types in the palette. A Worker still in the repository has its own code
+     compiled in (without its Gears-owned files and `Program.cs`) until step 2 moves it.
+   - **Endpoints:** `GET /api/projects/{id}/nodes/packages` (Viewers); `POST` (the package's
+     bytes) and `DELETE …/packages/{packageId}` (Builders), each answering 202 with the run;
+     `GET …/nodes/template?name=` (Builders).
+   - **Tests:**
+     - `NodePackageTests` (Core): a package read from its nuspec, nine refusals each saying
+       why, only `lib/{framework}` assemblies taken out, and the generated Worker's project,
+       with incremental writes, a removed package, and an in-repository Worker.
+     - `NodePackageTests` (Server, Integration): `gears nodes new`, then `push` with two node
+       types, committed and in the catalog with the standard ones; Viewers refused; a package
+       with no node types not kept; 1.1.0 replacing 1.0.0; `remove`.
+   - **Still on the in-repository Worker until step 2:** starting the Worker, runs, and
+     promotion's build.
+   - **Fixed on the way (workflows):**
+     - Under load (several builds at once), a promoted workflow's first web hook ran out of its
+       30 seconds while the Testing commit's models compiled.
+     - A run's 30 seconds now start once its services are ready. The compile has its own
+       2-minute limit and says so when it's passed.
+     - A promotion also compiles the commit's models in the background when it has workflows
+       (`ModelLibraries.WarmAt`), as a save does for Development.
 2. The Worker in the background: no Build button. Gears generates it when it's missing, and
    builds it with the pushed packages when one of them or the definitions change.
+
+   *Built 2026-11-20, awaiting review (decisions 31 and 32):*
+   - **Every project with a repository has a Worker:** "Add a Worker" is gone (`POST
+     /api/projects/{id}/worker` with it). `GET …/worker` answers `hasWorker` (the project has a
+     repository), `inRepository` (a Worker from before decision 30 is still in its code) and
+     `movesTo`.
+   - **Starting it** (the Environment page, and a wanted Worker after a new commit or a Gears
+     restart) writes and builds the generated Worker for the environment's checkout:
+     Development's working copy, or the environment's commit. It runs from its output, and
+     what it lists is that commit's catalog. Runs still need it running (decision 32).
+   - **Promotion** builds the target's generated Worker when the commit has pipelines, and
+     checks them against its node types. A commit with no pipelines needs no Worker; before,
+     one with pipelines and no Worker in its code wasn't promoted.
+   - **The move** (`POST …/worker/move`, Builders; Settings › Worker, "Move to a node project"):
+     - It lists the node types as they are, with the Worker's code compiled in.
+     - It writes `nodes/{Namespace}.Nodes` from the template, without the example. The project
+       references the Models project, so its node types keep using the models by type (the
+       generated Worker leaves out the package's dependency on them, since it has their
+       project).
+     - It copies the Worker's own `.cs` files (not Gears' files, `Program.cs`, the project file,
+       `bin` or `obj`). Other files are named in the log and left out.
+     - When `Program.cs` registered services, `NodeServices.cs` gets an empty
+       `IGearsNodeServices` with the old `Program.cs` in a comment, and the log says to move
+       the registrations.
+     - It packs the project on the server into `.gears/nodes`, and removes
+       `src/{Namespace}.Worker` and its solution line.
+     - It's committed only once the generated Worker lists every node type it had. Otherwise
+       the working copy is put back, the new folder is removed, and the log says "Nothing was
+       changed."
+   - **`gears nodes push` in a clone** works without `gears-node.json`: the clone's project, and
+     the `.csproj` in the current folder.
+   - **The server's data folder** now holds the generated Workers (`{DataPath}/workers`), like
+     its other folders.
+   - **The Studio:**
+     - Settings › Worker describes the Worker Gears makes, and offers the move when one is in
+       the code.
+     - The Environment page's Worker card no longer points to Settings.
+     - The node list says the project's own node types come from node packages.
+   - **Tests:**
+     - `WorkerHostingTests` (Server): no Worker to move at first; a Worker in the code (with a
+       service in `Program.cs`) runs in the generated one; the move keeps Greet and SplitNames,
+       commits the package and the node project, takes the Worker out of the code, and the
+       Worker starts again.
+     - `PipelineRunTests` now uses a node project in the clone (`gears nodes new`, `push`, then
+       `pull`).
+     - `WorkerDefinitionsTests` keeps a Worker in the code. `ExtractTests` and
+       `ExternalDatabaseTests` need no Worker added.
+     - A browser check:
+       - Settings › Worker with no Add button;
+       - the move offer, with the answer stubbed, and a refused move showing the server's
+         reason;
+       - the Worker card's Start, and the node list's note;
+       - dark theme, and no page errors.
+       - Fixed on the way: the move button was squeezed off the card.
 3. The palette from Core's standard nodes and the pushed packages, with no build needed.
+
+   *Built 2026-11-20, awaiting review:*
+   - **A package's node types are recorded once:** each time a Worker build is kept (a push, a
+     move, a refresh, a start, a promotion), the node types of each package at that commit go
+     in `gears_node_packages`. They're keyed by the package file's git blob id, which changes
+     exactly when the file does.
+   - **The palette** (`NodeCatalogs.PaletteAsync`; `GET …/nodes`) needs no build. It's built
+     from:
+     - Gears' own node types;
+     - the node types recorded for each package file at the environment's commit (Development's
+       head), so the same file at any commit, or committed again, is listed at once;
+     - a Worker still in the repository's own types, from the commit's catalog (Development:
+       the last one).
+   - **What it says:**
+     - each node type names its package (`package`);
+     - each package lists its node types, or says no Worker has been built with it yet (`read`
+       false: committed with a code push, say);
+     - `complete` is false while a package, or a Worker in the repository, waits for a build.
+   - **Pipeline checks** use the palette, so a pipeline with a package's node type checks clean
+     at a commit no Worker was built for. Node types aren't checked while the palette isn't
+     complete, as before a first build.
+   - **The Studio's node list** shows each node type's package under it. Its footer lists the
+     packages with their node type counts, or "not read yet" with a **Read them** button (the
+     refresh, which builds the Worker).
+   - **Tests:** `NodePackageTests` (Server, Integration) also covers:
+     - each node type's package, and the package's version and node types;
+     - after a removal, the same file committed again directly is listed at once, and a
+       pipeline using its node type checks clean;
+     - another build of the package, committed directly, is "not read yet" until a refresh
+       reads it.
+   - **A changed check:** a project with no node packages and no Worker in its code has only
+     Gears' own node types. A pipeline's other node types are now reported when it's saved,
+     where before the first build they weren't checked. It's still saved
+     (`PipelineEndpointTests`).
+   - **Browser check:** the node list with a package's node type, one package read and one
+     not, with the footer and Read them; dark theme; no page errors. With the answer stubbed;
+     the real flow is in `NodePackageTests`.
 4. Pipelines without default stages, and a "Run pipeline" node.
+
+   *Built 2026-11-20, awaiting review (decision 33):*
+   - **No default stages:** a new pipeline already started without them (A7's canvas), and
+     "Use the five stages" stays an option. The empty page no longer describes the stages.
+   - **Add to pipeline** (`AddToPipeline`, Core, `Pipelines/Standard/AddToPipelineNode.cs`):
+     - **Settings:** Pipeline (a picker of Development's pipelines), Start at (an entry node;
+       the only one by default), From (a value such as a web hook's `body`; the item's own
+       values when empty), and Into (`added` by default).
+     - **What it does:** the item's values join the other pipeline's queue, with the item's
+       source record. The item goes on at once, with `added` holding the pipeline and the run.
+     - **Execute step** adds nothing. A missing value, an unknown pipeline, or a Worker that
+       isn't running fails and says why.
+   - **The queue** (`PipelineRuntime.AddAsync`):
+     - Added items join the pipeline's open run of added items (started by `gears:added`), and
+       its workers take them with their next claim.
+     - Once that run has finished everything, the next items start a new run. A run that
+       finished just as items arrived is set running again.
+     - Adds to one pipeline are made one at a time within a Worker, so items added together
+       share a run. Two Worker processes adding at the same moment could still start a run
+       each.
+     - `IWorkStore.GetOpenRunAsync` finds the open run (in memory and in the database).
+   - **Where it adds** (`IGearsPipelines`):
+     - in the Worker, its own runtime (`RuntimePipelines`, registered by `GearsWorker.cs`);
+     - in a workflow, the environment's running Worker, through a new `gears-work add`
+       command.
+   - **Tests:**
+     - `AddToPipelineTests` (Pipelines):
+       - added items share the open run, and a new run starts after it finishes;
+       - a pipeline adds both its items to another, which keeps their sources, in one run;
+       - Execute step, a missing value, and unreachable pipelines.
+     - `AddToPipelineTests` (Server, Integration, a real Worker):
+       - with the Worker stopped, the node fails with "Worker isn't running";
+       - started, a web hook replies 202 with the run, and the Worker saves both orders.
+   - **Browser check:**
+     - the empty page's new text;
+     - the node's modal: the Pipeline picker lists Development's pipelines and keeps the pick,
+       with Start at, From and Into below it;
+     - dark theme, and no page errors.
+     - Into shows empty when unset, though it's `added`, as Import's Into does: text settings
+       don't show their default yet.
+   - **Also:** `ImportNodeTests`' upsert failed once in a full run and passed six times
+     alone. It runs two items at once on SQLite, which can refuse a write while another holds
+     the file. The test now says the node's messages when it fails.
 5. The A4 step 5 Code node is generated into the background Worker, as before.
+
+   *Built 2026-11-20, awaiting review (decision 23):*
+   - **The node** (`CodeNode`, Core, key `Code`):
+     - **Settings:** Code (C#, a lambda over the node's context, starting from the template) and
+       Outputs (besides Success and Failure, as Script's).
+     - **In the palette at once:** it's in Core, so it needs no build. It's marked `WorkerOnly`.
+     - **What it does:** it finds the class Gears generated for it in the Worker and runs it.
+     - **Without that class it fails and says why:**
+       - outside the Worker: "Code nodes run only in the Worker";
+       - in a Worker built before the node was added: build it again.
+   - **The generated class** (`CodeNodes.Source`):
+     - **Where:** one per Code node, in the generated Worker's `CodeNodes` folder; the ones for
+       removed nodes are deleted.
+     - **Not `Nodes/Generated`:** Windows doesn't tell that from the packages' `nodes/`, whose
+       cleanup deleted it.
+     - **Its shape:**
+       - `[CodeFor(pipeline, node)]`, deriving from `CodeBody`;
+       - its constructor sets a `Func<NodeContext, Task<NodeResult>>` from the code, and
+         `RunAsync` calls it;
+       - a plain lambda and an `async` one both work.
+     - **What the code has:**
+       - the node's `Success()`, `Output()`, `Failure()`, `Skip()` and `Review()`;
+       - `context.State`;
+       - `context.Services` for DI;
+       - the project's models as `Models.{Name}`. That's an alias, because importing their
+         namespace would let a model named Task clash.
+     - **Line numbers:** `#line 1 "{pipeline}.{node}.code"` numbers the code's own lines from 1,
+       in the Worker's build too.
+     - **Class names:** `Code_{pipeline}_{node}_{hash}`, so `a-b` and `a_b` stay apart.
+     - **Registration:** the Worker template registers `CodeBodies.FromAssemblies`.
+   - **Compile errors on the node:**
+     - **When:** a pipeline's save and check compile its Code nodes with the models, as the
+       server compiled them. `CompiledModels.Compilation` is kept for this, so it's quick once
+       the models are compiled.
+     - **Where they show:** each error is an issue on `nodes[{id}].settings.code`, such as
+       "Line 3: The name 'x' does not exist… (CS0103)", at most five per node. The node's modal
+       shows it with its parameters.
+     - **The save:** a pipeline with errors is still saved, as one with an unknown node type is.
+       The Worker's build won't compile it, though.
+     - **Models that don't compile:** the code isn't checked, and the node gets a warning.
+   - **Where it doesn't run:**
+     - **Execute step:** refuses it with "runs only in the Worker… Start a run to try it". The
+       modal says why.
+     - **Workflows:** the server runs them, so Code isn't in their palette. A workflow with one
+       gets an error on the node: "use Script".
+   - **Tests:**
+     - `CodeNodeTests` (Pipelines):
+       - the generated classes compiled and run: a sync body using a model, an async one
+         routing to an output;
+       - the check's line and message;
+       - a body that returns nothing, and the template compiling as it is;
+       - the failures without a class;
+       - class names.
+     - `NodePackageTests` (Core): a class per Code node in `CodeNodes`, and a removed node's class
+       deleted.
+     - `CodeNodeTests` (Server, Integration, a real Worker):
+       - a mistake shows on the node with its line;
+       - Execute step and a workflow refuse it;
+       - fixed, the Worker's build compiles it, and runs size and save two orders.
+   - **Browser check:**
+     - the modal shows the error with its line above the C# editor;
+     - Execute step is disabled, and the output pane says it runs only in the Worker;
+     - the palette marks Code as standard and Worker-only;
+     - dark theme, and no page errors.
+   - **Two small things seen, not changed:**
+     - the first-step input's "Starting values (JSON)" runs into its hint with no space;
+     - in dark theme the active tab stays light.
 
 ### A5: Watching and correcting
 
@@ -1323,6 +1621,409 @@ showed until the Worker was built against a fed package):
 
 **Exit:** 100k rows, a Gate where 2% are corrected and approved, a mistake in a Map fixed and that
 node rerun, and the run's history shows each person's part.
+
+**Steps** (a review after each; decisions 34–37):
+1. **Runs in the Studio.**
+   - **Where they're read:** the server reads an environment's work tables directly
+     (decision 34).
+   - **Pages:**
+     - a pipeline's runs;
+     - a run drawn on its canvas, with live counts per node and errors and held items marked;
+     - a node's items;
+     - an item: its source record, its path, its state at each node with what changed, its
+       messages and its lineage.
+   - **Actions:** Run (with starting values) and Cancel, from the Studio.
+
+   *Built 2026-11-20, awaiting review:*
+   - **The server opens the work tables itself** (`PipelineRuns`, Core):
+     - **The classes:** the work tables' classes are per project, so `ModelLibraries` compiles
+       the template's `GearsWork.cs` and its data source with the models.
+       `CompiledModels.RegisterWorkStore` registers Core's database store, as the Worker does.
+     - **The store:** one is kept open per environment, and opened again when the models or the
+       connection change.
+     - **Before anything has run:** an environment has no work tables then, so it lists no runs,
+       and a run or item there is "not found".
+   - **The store gains:**
+     - `ListRunsAsync` (newest first);
+     - `GetOutputCountsAsync` (by node and output: the canvas's counts);
+     - `GetNodeItemsAsync` (a page of a node's items, in a status or any).
+   - **Endpoints** (`/projects/{id}/environments/{kind}/runs`):
+     - `GET ?pipeline=`: the runs;
+     - `GET /{runId}`: counts by node and status, by output, and field results. It used to ask
+       the Worker; it reads the database now, in the same shape plus `outputs`.
+     - `GET /{runId}/items?node=&status=&skip=&take=`: a page of items, each with the state it
+       arrived with;
+     - `GET /items/{itemId}`: its path, each node with the state it arrived and left with, and
+       its source record's lineage;
+     - `POST /{runId}/cancel`, for Builders.
+     - Starting a run still goes through the running Worker (decision 32).
+   - **The Studio (pipelines):**
+     - **Run:** starts a saved pipeline in the environment's Worker, with starting values.
+     - **Runs:** lists the environment's runs of the pipeline.
+     - **A run on the canvas:**
+       - each node shows its counts per output and its state (ok, held, failed);
+       - a bar shows how many went through, are held, failed, or are to go;
+       - it reads the counts again every 2 s while there's work;
+       - Refresh, Cancel and Clear.
+     - **A node's window, with a run shown:** the Output side lists the node's items in the run,
+       filtered by status with counts, 50 at a time, each with its message and values.
+     - **An item:** opens its path in place of the list, with Back. Each node shows its status,
+       output, try, times and what it changed (before and after), with fields needing review
+       and its values as JSON. Lineage shows where its source record went. The Input side says
+       to open an item, instead of offering Execute step's input.
+     - **Browser check** (a real Worker):
+       - Run with starting values: the bar counts the held item;
+       - the Runs list has both runs;
+       - the canvas shows a run's counts;
+       - Import's items show one done from Row 1, and its path shows both nodes and the import
+         in its lineage;
+       - dark theme, and no page errors.
+     - **Seen, not changed:** a run whose only item is held reads Running at first, and
+       Completed once a worker sees nothing left to do. Held items are acted on in step 2.
+   - **Tests:** `PipelineRunsTests` (Server, Integration, a real Worker):
+     - nothing listed before anything has run;
+     - two runs, read with the Worker stopped:
+       - the list;
+       - the counts by output;
+       - the held item, with its message and values;
+       - an unknown status refused;
+       - the saved item's path, its source record, and its lineage to the Order it became;
+       - cancelling a finished run.
+2. **Reviews and the Gate node.**
+   - **Reviews:** every held item (decision 35), with its reason, its values and the fields to
+     correct.
+   - **Actions:** approve, reject or correct, for one item, a selection or all at a node.
+   - **The Gate node:** holds every item, or those matching a condition.
+   - **The audit:** who did what, against the run.
+
+   *Built 2026-11-20, awaiting review:*
+   - **The Gate node** (Core, Correction & Validation):
+     - **Settings:** Holds when (an expression; empty holds every item) and Reason (a
+       template).
+     - **What it does:** it holds what its condition picks for review; the rest go on by
+       Success. A condition that doesn't read fails the item.
+   - **Decisions** (`HeldItems`, Core):
+     - **Approve:** the item leaves by Success, or another connected output.
+       - The values it left its node with go on, with any corrections.
+       - Corrected fields are Ok, "corrected by"; fields still needing review are Ok,
+         "approved by", so a later Validate doesn't hold it again.
+     - **Reject:** it fails by Failure, with "Rejected by {name}: {why}".
+     - **Correct and run again:** the item leaves its node as `Corrected`, and arrives there
+       again with its corrected values, so Validate or Rule checks it again.
+     - **How a decision is saved:**
+       - The server takes the items first (`TakeHeldAsync`: Review to Running under its own
+         lease), then saves them through the store's usual complete, as a worker would.
+       - An item someone else decided meanwhile is skipped.
+       - If the server stops in between, the lease runs out and the node runs the item again.
+       - The new items carry their state as their input, so the held item's own stays as it
+         was.
+     - **The run:** running again when items go on; completed when nothing is left to do.
+   - **Server:**
+     - `GET /environments/{kind}/held?pipeline=`: held items by run and node;
+     - `POST …/runs/{runId}/held` (Builders): a decision on chosen items, or every one held at
+       a node (at most 100,000), with corrections, a reason and an output;
+     - `GET …/runs/{runId}/history`: who started, cancelled or decided what.
+   - **The audit:** `GearsRunEvent`, in the Gears database, since every action goes through the
+     server.
+     - **What's recorded:** Started (from the Studio or the API), Cancelled, Approved, Rejected
+       and Corrected, with the node, how many, the corrections and the reason, by name.
+     - **Run lists:** they name the person who started a run, not their id.
+   - **The Studio:**
+     - **"N held":** a button on the pipeline lists its held items in the environment, by run and
+       node. One opens that run, and that node's window.
+     - **The node's items, with a run shown:** held ones can be checked. The actions are Approve
+       or Reject the chosen ones, or Approve all or Reject all held here, with an optional why.
+     - **A held item's path:** its values can be edited. The actions are Approve (corrected), or
+       Correct and run the node again, or Reject.
+     - **History:** a button on the run bar lists its history.
+   - **Tests:**
+     - `HeldItemsTests` (Pipelines):
+       - the Gate holds what its condition picks;
+       - approved with a correction, it goes on and is saved, and nobody else can take it;
+       - rejected, it fails by Failure with the reason;
+       - corrected, the Rule runs it again and it passes, its field Ok;
+       - approving by Failure is refused.
+     - `ReviewTests` (Server, Integration, a real Worker):
+       - two orders held at the gate, listed by run;
+       - one approved with its number corrected and saved; one rejected (all held at its gate);
+       - deciding again skips it;
+       - a decision without items or a node is refused;
+       - each run's history.
+   - **Browser check** (a real Worker):
+     - "2 held" lists both;
+     - one opened, its number corrected and approved;
+     - "1 held" left, and that one checked and rejected from the list with a why;
+     - the saved orders are N-1 and the corrected one;
+     - the rejected run's history;
+     - dark theme, and no page errors.
+   - **Fixed along the way:** the history's times were UTC shown as local time (read back from
+     the database without their kind). They're sent as UTC now, and `ReviewTests` checks it.
+   - **Seen, not changed:** an expression setting's hint ("Worked out for each item…") sits
+     above its box, right-aligned. Rule's does the same.
+   - **Open (who may do what):** decisions are for Builders, as starting and cancelling are. A
+     reviewer role may come with the plan's open question on roles.
+3. **Rerun and roll back.**
+   - **Rerun from a node:** a run's, a node's, or chosen items, with the state they had there.
+   - **Roll back a node:** items return to their state before it.
+   - **Roll back an import:** created records are deleted, and updated ones get their earlier
+     values back (decision 37).
+   - **History:** these and the step 2 actions also go to the environment's History.
+   - **Retention:** states are deleted after each pipeline's time.
+
+   *Built 2026-11-21, awaiting review:*
+   - **Two new item statuses:**
+     - **Replaced:** a rerun took its place at its node, or it came after one that did.
+     - **Rolled back:** its node, or one before it, was undone.
+     - Neither counts on the canvas or in the field totals: the server takes back the field
+       results the workers counted for them, so a run's numbers count only what stands.
+   - **Rerun** (`Replays`, Core):
+     - **What it covers:** a node's items in a run (those chosen, or every finished one: done,
+       failed, skipped, cancelled, held or rolled back), and every item made from them after.
+     - **What it does:** those items are replaced. New items arrive at the node with the state the
+       old ones arrived with, and the nodes after run again in the Worker.
+     - **An item a person corrected** (step 2's "run again") isn't rerun: the newer copy at the
+       node stands for it.
+     - **Refused** while an item after them is running.
+   - **Rollback:**
+     - **What it does:** the same items are marked rolled back and their lineage removed. A
+       rolled-back item keeps its state from before the node, so it can be rerun.
+     - **The records** (decision 37), undone by the server in the Project Database:
+       - **Created ones:** deleted.
+       - **Changed ones:** get their earlier values back. Import keeps a record's values from
+         before it changed them, with its lineage (two new lineage columns: created, before).
+       - **Newest first,** so a record written twice ends with its values from before the first.
+       - **Left as they are:** records in a Database Data Source (Gears can't roll them back),
+         and records changed before Gears kept earlier values. The result lists them.
+       - **Refused** when another import wrote the record since (another run, or a later item):
+         that one is rolled back first.
+   - **Reruns don't write twice:**
+     - **Import set to Create:** on a rerun, it updates the record this run already made for
+       that source record, rather than making another.
+     - **What the run first did stands:** the new import keeps the first try's "created" and
+       "values before". Rolling back after a rerun deletes a record the run made, or restores
+       its values from before the run.
+     - **The replaced tries' links:** a rollback removes them with the record, so Find by
+       Lineage finds one record afterwards.
+   - **Retention:**
+     - **The setting:** Keep states for (days), in the pipeline's settings. Empty keeps them for
+       good.
+     - **What's deleted:** an idle Worker deletes, once an hour, the states of runs that are
+       over (not running, with nothing to do or held) and older than that.
+     - **What stays:** the run, its items' outcomes, counts and lineage, and its history.
+     - **The run says so:** "States deleted" on the run bar. Rerun and rollback are refused
+       for it.
+   - **Server:**
+     - `POST …/runs/{runId}/rerun` and `…/rollback` (Builders), with a node and optional items;
+     - `GET /environments/{kind}/run-history`: what people did to the environment's runs, newest
+       first;
+     - **The run's history** gains Reran and Rolled back, with how many items after, and the
+       records deleted, restored or left.
+     - **Older work tables:** the server adds the new columns to tables an older Worker made
+       when it opens them.
+   - **The Studio:**
+     - **The node's items, with a run shown:** any finished item can be chosen.
+       - Run again N / Roll back N for the chosen ones;
+       - Run all N again / Roll back all at the node.
+       - A rollback asks first. The toast says what was deleted, restored or left.
+     - **An item's path:** each finished step offers "Run again from here" and "Roll back to
+       before this".
+     - **History › Automation:** what people did to the current environment's runs (started,
+       cancelled, decided, reran, rolled back), with the run and the details.
+   - **Tests:**
+     - `ReplaysTests` (Pipelines, in memory):
+       - a rerun from a node: what came after is replaced, the new item arrives with the old
+         one's state, and the counts stay at two;
+       - a rollback of every item at a node, with its imports to undo, then a rerun;
+       - a change keeps the values before;
+       - running items after refuse it, and an item from another node is refused;
+       - old runs' states deleted after the pipeline's days, and newer ones kept.
+     - `WorkStoreTests` (SQLite and SQL Server; PostgreSQL wasn't running): the same on the
+       database store, with the lineage queries and deleting states.
+     - `RerunTests` (Server, Integration, a real Worker):
+       - a Map saves ten times the total; fixed, and rerun, the order is updated, not made
+         twice;
+       - rolled back from the Map, the order is deleted; rerun, it's made again;
+       - another pipeline's update is rolled back, and the order has its total back; the first
+         run's rollback is refused meanwhile;
+       - an unknown node is refused;
+       - each run's history and the environment's.
+   - **Not done:**
+     - **Record changed workflows:** a rollback's deletes and restores don't start them.
+     - **Items without a source record:** for them, a rerun of Import set to Create makes the
+       record again. Find by Key or Lineage avoids that.
+4. **Analyze's profile:** per source model, the values that need attention (decisions 38–40).
+
+   *Built 2026-11-21, awaiting review:*
+   - **What's measured** (`ValueProfiler`, Core), per property:
+     - how many items had it, and how many were missing (null) or empty;
+     - its values, most common first: up to 100 distinct ones each, and past that counted as
+       "more", so a column of ids doesn't make a row per value;
+     - its formats: digits as 9, a run of capitals as A and of small letters as a (2026-01-31 is
+       9999-99-99), up to 30;
+     - its range (numbers, numbers in text, and dates), and its shortest and longest text;
+     - **against a target** (decision 39), the values that won't fit it, by why: longer than its
+       max length, not a whole number, a number, a date (and so on), missing or empty but
+       required, or not in the target at all.
+   - **What needs attention:** values that won't fit; some empty or missing; mixed formats (the
+     most common under 90%). Those properties are listed first.
+   - **The Analyze node** (Core, Extract):
+     - **Settings:** Target (a model or shape; empty profiles the values only) and From (a value
+       holding them, such as a web hook's body).
+     - **What it does:** it profiles each item and sends it on unchanged.
+     - **How counts are kept:** workers add the counts to the run's profile as they save items,
+       as with field results.
+   - **Where a run's profile is kept** (decision 40): `gears_work_profile` in the environment's
+     database, a row per worker, node, property and measure. Counts are added; Min, Max and the
+     lengths keep the furthest seen. The template's `GearsWork.cs` declares it.
+   - **A model's profile** (decision 38): the server reads a Project Database model's table (the
+     first 50,000 rows), against a model or shape when one is chosen.
+   - **Server:**
+     - `GET …/runs/{runId}/profile?node=`: each Analyze node's profile, with its target;
+     - `GET /environments/{kind}/profile?model=&target=`: a model's.
+   - **The Studio:**
+     - **An Analyze node's window, with a run shown:** Profile and Items tabs.
+       - Profile lists each property: how full, how many distinct, the most common value, its
+         format, range and length, and how many won't fit.
+       - Open one for its values, formats and reasons.
+     - **Queries:** Profile beside Run, for a Project Database model, in a wide window: a table of
+       the same, with "Compare with" (any model or shape) and Profile again.
+   - **Tests:**
+     - `ProfilingTests` (Pipelines): formats; why values won't fit; values past the limit;
+       Analyze over four items against a shape.
+     - `WorkStoreTests` (SQLite and SQL Server): a profile over several batches, adding up and
+       keeping the extremes.
+     - `ProfileTests` (Server, Integration, a real Worker): three rows through Analyze against
+       Order. The bad row's run profile says why each value won't fit. The saved rows'
+       model, profiled with and without Order, and unknown models refused.
+   - **Browser check** (a real Worker):
+     - the bad row's run: the Analyze node's profile shows three properties that won't fit;
+       Total opens to "not a whole number"; Items lists its item;
+     - Queries: Row's profile read 3 rows, and compared with Order marks all three properties;
+     - dark theme, and no page errors.
+   - **Fixed along the way:**
+     - The table didn't fit the node window's Output pane, so the window shows a stacked list
+       instead.
+     - A date without a time showed with its midnight.
+   - **Not done:**
+     - A rerun through Analyze counts its items again: the profile isn't taken back as field
+       results are.
+     - A model's profile covers Project Database models, not Database Data Sources' (read them
+       live in Queries).
+5. **Triggers.**
+   - **Schedule**, for pipelines and workflows, fired by the server (decision 36).
+   - **Page action:** D11c's "run a workflow on the selected rows".
+   - **Manual** for pipelines: the Run of step 1, from the canvas.
+
+   *Built 2026-11-21, awaiting review (decisions 36, 41–43):*
+   - **The Schedule trigger** (Core, Triggers):
+     - **Every:** so many minutes or hours (on the clock: every 15 runs at :00, :15, :30, :45); a day,
+       weekdays, a day of the week or of the month (a shorter month's last day), at a time; or a
+       cron expression (five fields, with lists, ranges and steps).
+     - **Time zone:** as Europe/London; UTC when empty. Summer time is followed: a time the
+       clock skips doesn't happen.
+     - **The item it sends on** holds `scheduledFor`, the time it was due.
+     - **Problems** (a time that isn't one, a bad cron field, an unknown zone) are named, and
+       such a schedule doesn't fire.
+   - **The server fires them** (`AutomationTriggers`, `ScheduleService`):
+     - **When:** every 20 seconds it checks every project's environments whose Schedules are on
+       (Development included, decision 41).
+     - **What it starts:** a workflow runs on the server; a pipeline starts in the environment's
+       running Worker, from that node, and its history says "By its schedule".
+     - **Counting:** a schedule seen for the first time counts from then.
+     - **Missed:** a time missed by more than five minutes (the server was stopped) isn't made
+       up; it's kept as missed. A pipeline's time with the Worker stopped is missed too, with why.
+     - **Its state** (last due, last run, what happened) is kept in the Gears database
+       (`gears_schedules`).
+   - **The Schedules switch:** per environment, on by default, kept by Gears rather than in git.
+   - **The Page action trigger** (Core, Triggers): Who may run it (a role, Viewer by default,
+     decision 43).
+   - **Running one from a page** (decision 42):
+     - **The action:** Run automation, a page action: the automation (Development's pipelines
+       and workflows with a Page action trigger, listed), Rows (such as
+       `{{ ordersTable.selectedRows }}`), the rows' model, and Result in.
+     - **A workflow** runs on the server with `rows` and the values. Its result (a Respond
+       node's body, or the last step's first item) goes in the variable for Then.
+     - **A pipeline** starts in the running Worker with an item per row. With a model, each
+       row's Id is its source record. The Worker's `start` takes `--rows-file`, so many rows fit.
+     - **Who may:** the server checks the caller's role against the trigger's (403 below it).
+     - **What the person sees:** a failure shows a notification, and If it fails runs.
+   - **Server:**
+     - `GET/PUT /environments/{kind}/schedules`: the schedules (next three times, last result)
+       and the switch (Builders);
+     - `POST …/schedules/run`: Run now, for Builders, recorded as its last run, by hand;
+     - `GET …/page-actions` and `POST …/page-actions/run`.
+   - **The Studio:**
+     - **Automation › Schedules:** each schedule with what it says, its next times and its last
+       result (missed ones marked), Run now, and the environment's switch.
+     - **The App Builder:** the Run automation action's form.
+   - **Tests:**
+     - `ScheduleTests` (Pipelines): minutes and hours on the clock; days, weekdays, weeks and
+       months; a time zone and summer time; cron; problems.
+     - `TriggerTests` (Server, Integration, a real Worker):
+       - a workflow's schedule ticked: counted from first sight, fired when due (its record
+         saved with the time), then a missed time kept;
+       - the switch off stops it;
+       - a pipeline's schedule run by hand misses while the Worker is stopped;
+       - a page action: refused for a Viewer, run for an Editor with two rows (an item each),
+         and its history;
+       - a workflow's page action gives back its rows.
+   - **Browser check** (a real Worker):
+     - Schedules lists the workflow with its next times; Run now runs it and shows it as its
+       last run; the switch stops them;
+     - an app page's button runs the pipeline on the two chosen orders, and Then's notification
+       shows; the Worker saves those two;
+     - dark theme, and no page errors.
+   - **Fixed along the way:** Run now wasn't shown as the schedule's last run.
+   - **Not done:** a page action can't start a pipeline while the Worker is stopped (as with Run);
+     it fails with why.
+6. **The exit test:**
+   - 100k rows;
+   - a Gate where 2% are corrected and approved;
+   - a mistake in a Map fixed, and that node rerun;
+   - the run's history showing each person's part.
+
+   *Built 2026-11-21, awaiting review; the A5 exit test passes at 100,000 rows:*
+   - **`A5ExitTests`** (Server, a Scale test, run on its own; `GEARS_EXIT_ROWS` for fewer rows):
+     - a CSV of 100,000 rows is extracted, mapped (the Map's label lacking the account), put
+       through a Gate holding every 50th row, and saved;
+     - a fixer corrects the Map and reruns it on every row: the lines are updated, not made
+       twice;
+     - a reviewer corrects the held lines' reference and approves them all;
+     - the history shows Started, Reran (by the fixer, 100,000 items, 198,000 after them
+       replaced) and Approved (by the reviewer, 2,000, with the correction).
+   - **At 100,000 rows, on SQLite:**
+
+     | Stage | Took |
+     |---|---|
+     | First pass: 98,000 saved, 2,000 held | 16 min |
+     | Rerun of the Map (the request) | 65 s |
+     | Second pass: the lines updated | 29 min |
+     | Approval: 2,000 saved | 30 s |
+
+   - **Found and fixed on the way:**
+     - **SQLite readers locked out:** an environment's SQLite database is put in WAL mode when its
+       work tables are made. A large write (an extract, a batch of saves) locked the Gears
+       server's reads out until they gave up.
+     - **Import retries a busy database:** "database is locked" and deadlocks are tried again
+       (up to 8 times) rather than failing the item.
+     - **A rerun covers up to 1,000,000 items:** it was 200,000. A Map's 100,000 rows have
+       300,000 items with those after them.
+     - **A rerun at scale is ten times faster** (747 s to 65 s):
+       - a node's items are read in one query (paging by offset grew with the square of them);
+       - for many, the run's items and links are read once and followed in memory, rather than
+         a level and a slice at a time.
+       - `ReplayScaleTests` (Pipelines, Scale, with `GEARS_REPLAY_ROWS`) times each part.
+     - **The Gears database gains a newer Gears' columns at start:** it only added missing
+       tables. Step 5's Schedules switch broke every read of an environment's settings on an
+       existing database, and with it the node list. `GearsDatabaseUpgradeTests` (Core).
+     - **An old Worker in the code moves off `Ternary.Gears.Runtime` when an app starts,** in its
+       project as well as the package versions (it failed to build with NU1010).
+   - **Seen, not changed:**
+     - A model save brings an in-repository Worker's Gears files up to the template even when
+       the package feed's `Ternary.Gears.Core` is older than the template needs. The build then
+       fails on types it doesn't have; `build/pack-local.ps1` fixes it.
+     - The second pass is slower than the first: Import updates (a read and a write per
+       record) rather than inserting.
 
 ### A6: Connectors and credentials
 
@@ -1355,8 +2056,9 @@ of A4 step 5 and A5. The canvas work below applies to Pipelines too.
   - **The node list is in the right nav bar,** which folds itself away when not in use. No
     second left nav.
   - **Add:** a round (+) in the bottom-right corner, larger than the zoom buttons. It opens a
-    "What happens next?" list by kind: AI, Action in an app, Data transformation, Flow, Core,
-    Human review, and Add another trigger.
+    "Add a next step" list by kind: External Connections, Map & Transform, Rules & Routing, Core,
+    Validations, Timers & Triggers, and AI (names chosen 2026-11-19 rather than n8n's; they may
+    change).
   - **Groups:** draw a group around nodes, as a labelled divider. It's only for looks and
     doesn't change how anything runs.
   - **Zoom:** the canvas should feel infinite. Raise Vue Flow's zoom limits (`min-zoom`,
@@ -1376,10 +2078,477 @@ of A4 step 5 and A5. The canvas work below applies to Pipelines too.
 **Exit:** a web hook from another system creates a record, calls an API and replies, in under a
 second, and the run's trace shows every step.
 
+**Steps** (2026-11-19), each with a review:
+1. **The canvas, for both builders.**
+   - The standard nodes come from Core on the server, with no Worker or build.
+   - The left nav folds; the node list moves into a right nav bar that folds itself away.
+   - The round (+) opens "Add a next step".
+   - Groups; unbounded zoom and panning.
+   - A new pipeline starts without stages.
+
+   *Built 2026-11-19, awaiting review:*
+   - **Standard nodes without a Worker:** `NodeCatalogs.Standard` describes Core's own node
+     types. `GET /nodes` always lists them (marked `standard`), with the Worker's own after them
+     once it's built.
+   - **Kinds:** `[NodeType(Kind = NodeKind.…)]` places a node type in an "Add a next step"
+     list. The enum and the lists it shows:
+     - App (the default): External Connections;
+     - Transform: Map & Transform;
+     - Flow: Rules & Routing;
+     - Core: Core;
+     - HumanReview: Validations;
+     - Trigger: Timers & Triggers;
+     - Ai: AI, listed last.
+
+     The standard nodes are:
+     - Data Source: Core;
+     - External Database and External API: App;
+     - Conversion and Map: Transform;
+     - Rule: Flow;
+     - Validate: HumanReview.
+     
+     A Worker built before kinds is placed by its category.
+   - **The right nav bar:** the node list (`NodePanel.vue`) and the inspector.
+     - The node list lies over the canvas's right edge. The (+) or N opens it. It folds after
+       a node is added or once the pointer leaves it, unless it's pinned.
+     - The inspector opens when a node is selected, and can be hidden.
+     - The left palette is gone.
+   - **Adding from the list** puts the node after the selected one, connected from its Success.
+   - **The canvas:**
+     - The Studio's menu folds on Pipelines and Workflows.
+     - Zoom runs from 0.05 to 4.
+     - Lanes are drawn only when the pipeline has stages; without them, Tidy up lays out a
+       column per step.
+   - **Groups** (`groups` in the pipeline file, left out when there are none):
+     - drawn with Group;
+     - renamed by double-clicking the label;
+     - six colors, resized from the corner;
+     - moved with the nodes inside them.
+   - **Tests:**
+     - `PipelineTests`: groups round-trip, and the standard kinds.
+     - `PipelineEndpointTests`: standard nodes before a build, and with one.
+     - A browser check: the folded menu, the kinds, the fold after adding, auto-connect, a
+       group drawn, named and dragged with its nodes, zoom from 0.05 to 4, and the saved file.
+2. **The node modal.** Input, Parameters and Settings, Output. Execute step runs a standard node
+   on the server against the input shown (sample rows, or the output of the step before).
+
+   Decided 2026-11-19 (the user): Execute step runs **on the server**, as a **dry run**.
+   - **The server's models:** the standard nodes need the project's model classes for Map's
+     types, Validate's rules, and the extract nodes' copies. So the server compiles the Models
+     project's own source (Gears' generated classes and the developer's partials) in memory with
+     Roslyn, from Development's working copy, and loads it in a collectible context, cached until
+     the source changes. The database registrations the Worker generates (`GearsWorkDatabases`)
+     are compiled with it, so External Database reads the same databases, with connection
+     strings from the Vault.
+   - **Dry run:** `GearsModels.DryRun` stores nothing. Inserts get made-up keys, and the result
+     says what would have been written ("would add 30 CrmAccountRecord").
+   - **A developer's own node types** run only in the Worker, so they can't be executed here.
+
+   - **2a, the server:** `ModelLibraries` (the compile), `StepRunner` (one node over the input
+     states, with the item's result and what it emitted), `POST /pipelines/step`, and tests.
+     *2a built 2026-11-19, awaiting review:*
+     - `ModelLibraries` compiles `src/{Ns}.Models` (without its build output) and the generated
+       `GearsWorkDatabases.cs` with Roslyn. It uses the server's own framework and Ternary.Data
+       assemblies, and the same implicit usings and nullable settings as the template. The
+       library is kept, by a hash of its source, in a collectible load context; a new compile
+       unloads the old one. Source that doesn't compile is a 400 with its first errors.
+     - `StepRunner` builds the services the Worker registers:
+       - the `.gears` definitions;
+       - `GearsModels.Of(…, dryRun: true)`;
+       - Development's File Storage through `ProjectFiles`;
+       - the Database Data Sources with Development's Vault connection strings.
+
+       It then runs the node over each input state, or once with an empty state for a first
+       step. It returns each input's outcome, the items sent on (each with its output, and
+       whether it was emitted), what would have been written, the warnings logged, and the
+       time. It caps at 200 inputs and 200 items returned, with a 60-second limit. A
+       developer's node type or a set node is a 400.
+     - `POST /api/projects/{id}/pipelines/step` (Builders): `{ pipeline, node, inputs }`.
+     - **Fixed on the way:** `WorkState.Of(values)` resolved to the generic `Of<TRecord>`, so the
+       extract nodes' states were shaped "JsonObject". They now have no shape until Map gives
+       them one.
+     - **Tests:** `StepTests` (Server, no Worker) covers the CSV read with its Converters and the
+       dry-run count (nothing stored), Map over that output, Validate holding Grace, a
+       developer's node type refused, and an unknown node.
+   - **2b, the modal:**
+     - Double-clicking a node opens it: Input on the left, Parameters and Settings in the
+       middle with Execute step, Output on the right.
+     - The input is the output of the step before, from its last execution, or the sample
+       values typed for a first step.
+     - Each step's last output is kept for the session, and the canvas shows each node's count.
+
+     *2b built 2026-11-19, awaiting review:*
+     - **Opening a node:** `NodeModal.vue` opens on a double-click, or Enter on the selected
+       node. It has three panes:
+       - Input, from the steps before it, with a source picker when there are several;
+       - Parameters and Settings tabs: `PipelineInspector` in `section` mode, `embedded`;
+       - Output: a badge per outcome, the messages, "Would add 2 in CustomerRecord", any
+         warnings, then the items.
+       
+       `StepItems.vue` shows the items per output as a table or as JSON. A field that needs
+       review is shaded, with its message on hover.
+     - **Execute step** first executes any step before this one that hasn't been. Executions
+       are kept until another pipeline is opened. A first step runs once, with optional
+       starting values (JSON).
+     - **The canvas** shows the item count on each output, and a mark for how the step went
+       (all through, some held, some failed). The mark is faded once the node's settings
+       change since it ran, and the modal shows "Changed since".
+     - **The side panel** now holds only the pipeline's own settings: name, description and
+       stages. It's closed by default, and nodes open in the modal.
+     - **Browser check** (no Worker):
+       - Opening Validate says Map has to be executed first.
+       - Execute step runs Data Source, Map and Validate: 2 Success, 1 Review. The input is
+         Map's three rows, with the holders trimmed; the output is the two that went on.
+       - The counts on the canvas, then Enter on the Data Source: "Would add 2", and nothing
+         stored.
+       - Dark theme, and no page errors.
+3. **Workflows.**
+   - `.gears/workflows`, the Workflows page on the same canvas.
+   - The server's executor with its limits and queue, a Manual trigger.
+   - Runs with their traces, and the data previews on the canvas's sides.
+
+   - **3a, the server.**
+     *Built 2026-11-19, awaiting review:*
+     - **Files:** `AutomationFiles` is the shared base, over a folder and a noun.
+       `PipelineService` uses `.gears/pipelines`, and `WorkflowService` uses `.gears/workflows`.
+       Workflows have the same format, checks, commits and promotion as pipelines.
+     - **The Manual trigger** (`ManualTrigger`, Timers & Triggers) is a standard node. The
+       item it sends on holds the values the run started with.
+     - **`NodeHost`** is shared by Execute step and workflow runs. It sets up the node
+       services (`NodeScope`) and runs one node over one item. A run that writes also gets the
+       Project Database, on Development's database, as an existing one: nothing is migrated or
+       created. It's registered by a generated `GearsServerDatabases`, compiled with the models.
+     - **`WorkflowRunner`:**
+       - It checks the workflow against the standard node types (a developer's type is a
+         problem here).
+       - It needs a node nothing comes into, and orders the nodes so each runs after every
+         node feeding it. A loop is refused for now.
+       - It runs each node over every item that reached it, and sends the items on along the
+         connections from their outputs, emitted items included.
+       - **Limits:** 30 seconds, 1,000 steps (a node over one item), and per project 2 runs at
+         once with 8 waiting. Beyond that it's 429 (`GearsError.Busy`).
+       - Runs are on Development, with the workflow as drawn, and they write for real.
+       - Each run is a `GearsWorkflowRun` (`gears_workflow_runs`): its trigger, status
+         (Running, Completed or Failed), who started it, its times, its error, and its trace.
+         The trace keeps each step's input and output, up to 50 items each. The newest 50
+         runs of a workflow are kept.
+     - **Endpoints:** `/api/projects/{id}/workflows`:
+       - list, get, check, save and delete, as pipelines have;
+       - `POST /run` with `{ workflow, values }` (Builders);
+       - `GET /runs?workflow=` (without the traces) and `GET /runs/{runId}` (with its trace).
+     - **Tests:** `WorkflowTests` (Server, no Worker):
+       - The workflow is saved in its own folder.
+       - A Manual, Data Source, Map and Validate run stores Ada and Alan for real. Its trace
+         has four steps, with Grace held.
+       - The run is kept, and read back with its trace.
+       - A Rule fails a negative Amount from the starting values.
+       - A loop and a developer's node type are refused.
+   - **3b, the Studio:**
+     - The Workflows page, on the pipeline canvas and node modal.
+     - Run with starting values. The run's counts are drawn on the canvas, and opening a
+       node shows its trace.
+     - A runs list, with one run's trace.
+     - The canvas's sides preview the data: the trigger's input on the left, the last
+       step's output on the right.
+
+     *Built 2026-11-19, awaiting review:*
+     - **One panel, two kinds:** `PipelinesPanel` takes `kind="workflow"` for the Workflows
+       page, and uses the same canvas, node modal and Execute step.
+       - The files go through `api.automation('workflows')`.
+       - A new workflow starts at a Manual trigger.
+       - The node list has only Gears' own node types, and says so.
+     - **Run** asks for starting values (JSON) and runs the workflow as drawn. The trace is
+       drawn on the canvas: each step becomes that node's execution, so the counts and the
+       node modal's Input and Output show the run. A bar above the canvas says how it went
+       (Clear removes it).
+     - **Runs** opens a slide-over with the kept runs (status, time, trigger, length, error).
+       Picking one draws it on the canvas.
+     - **In and Out** (the right nav bar, for pipelines too) open panels over the canvas's
+       sides. In is what the first steps sent; Out is what reached the last steps, from the
+       executions or the run shown.
+     - **Fixed on the way:**
+       - Escape closes the node modal when the focus is still on the canvas.
+       - A kept run's times come back as UTC: they read as local time in the runs list.
+     - **Browser check** (no Worker):
+       - The menu folds, and there's no "add by key".
+       - Run completes, with these counts on the nodes: Manual 1, Data Source 1 and 3, Map 3,
+         Validate 2. Ada and Alan are stored for real.
+       - In shows the trigger's item; Out shows the two that Validate let through.
+       - Map's modal shows its three rows in and out, from the run.
+       - The kept run is listed and drawn again, and a new workflow has its Manual trigger.
+       - Dark theme, and no page errors.
+4. **Triggers and core nodes:** Web hook, Record changed and File arrived; HTTP request, Respond,
+   Script (Jint), Notify and Email, the user's core node list, and Run in worker / Run pipeline.
+
+   Split 2026-11-19:
+   - **4a, workflows in every environment, the Web hook trigger, and Respond.**
+     - **Environments:** a triggered run uses its environment's commit: the workflow file,
+       the `.gears` definitions and the Models source there, compiled for that environment.
+       It also uses the environment's database, Vault and File Storage.
+     - **The address:** `/hooks/{environment}/{stub}/{path}`, beside `/apps/` and `/docs/`. The
+       Web hook trigger sets the path and method, and one check:
+       - none;
+       - a secret in a header, compared in constant time;
+       - a signature (HMAC SHA-256 or SHA-1 of the body, in a header, `sha256=` allowed);
+       - an Api Key (an API Builder key of the project).
+       
+       The secrets are named Vault secrets. A request that fails its check gets 401, and is
+       logged without its body.
+     - **The run's values:** `body` (JSON, or the text), `query`, `headers` (without
+       Authorization and Cookie), and `method`.
+     - **Replying:** the trigger's Respond setting decides it.
+       - When it's done (the default): 200 with the last step's first item. A failed run gets
+         500 with the error.
+       - At once: 202, and the run goes on in the background.
+       - From a Respond node: its status and body (an expression), taken from the first one
+         reached; 204 when none is reached.
+
+     *4a built 2026-11-19, awaiting review:*
+     - **Any environment:**
+       - `NodeHost.CreateAsync(project, environment, …)` reads another environment's
+         definitions at its commit.
+       - `ModelLibraries.GetAtAsync` compiles its Models source there, cached per environment
+         by commit.
+       - The run uses the environment's own database, Vault and File Storage.
+       - `GearsDefinitions.From` reads definitions from any source.
+     - **`WorkflowRunner`** runs in an environment from one trigger (`startAt`). A
+       `WorkflowReply` is registered in the run's services for the Respond node. Runs record
+       their environment.
+     - **New standard nodes:**
+       - `WebHookTrigger` (Timers & Triggers), with path, method, check, secret, header,
+         algorithm and reply;
+       - `Respond` (Core), with a status, a body expression (the item's values when it's
+         empty), and a content type. The first one reached answers.
+     - **`WebHooks`** finds the environment's workflow with that path and method (the method
+       is a 404 when only the path matches) and checks the call:
+       - a secret, in constant time;
+       - an HMAC, hex with an optional `sha256=` prefix, or base64;
+       - an Api Key of that project and environment.
+       
+       A refusal is logged without the body. The run's values are `body`, `query`, `headers`
+       (without Authorization, Cookie or Proxy-Authorization) and `method`. Bodies are capped
+       at 1 MB.
+     - **The endpoint:** `/hooks/{environment}/{stub}/{**path}`, anonymous, beside
+       `/apps/` and `/docs/`.
+     - **The Studio:** the Web hook trigger's modal shows its address in the current
+       environment, with a copy button.
+     - **Tests:**
+       - `WebHookTests` (no Worker):
+         - a secret check with Rule and two Respond nodes (201 with 10, and 422);
+         - a wrong or missing secret gives 401, a wrong method or unknown path gives 404;
+         - a signed GitHub-style hook echoes the call when done (no Authorization in the
+           headers), and a bad signature gives 401;
+         - at once gives 202, and the run is kept;
+         - the runs are named by their trigger.
+       - `WebHookEnvironmentTests` (Integration, a promotion):
+         - Testing's address and Testing's secret work, and Development's secret is refused;
+         - Map and Validate against Order as compiled at Testing's commit give 201, or 422
+           for a number that's too long;
+         - the runs record Testing.
+       - A browser check: the address in the modal, and calling it gives 201 with "A-7".
+     - **Noted:** in expressions, nested members match case exactly (`body.Amount`), while
+       top-level names don't.
+
+   - **4b, Record changed and File arrived.** A file uploaded to File Storage, or a record
+     written through the app's API, starts the workflows that listen for it.
+
+     Decided 2026-11-19 (the user): **proxy now, app hook later.** Record changed fires for the
+     writes Gears sees: API calls through its proxy (Api Keys, the App Builder's pages) and
+     workflows' own writes. A save hook in Ternary.Data, reporting every write the app makes,
+     comes later. The core nodes start with the planned set, and the user's list follows.
+
+     *4b built 2026-11-19, awaiting review:*
+     - **The File arrived trigger** filters by a name or a `*`/`?` pattern, and by a data
+       source. Its values hold `file`: id, name, size, data source, and who uploaded it. It's
+       raised by uploads to File Storage and by External Data Source file uploads.
+     - **The Record changed trigger** takes a model (its class name; the API route's `order-line`
+       matches `OrderLine`) and a change (any, created, updated or deleted). Its values are
+       `model`, `change`, `ids` and `records` (the records only for Gears' own writes). It's
+       raised:
+       - by the proxy, after a write it forwarded succeeds (not a relation's; the id from the
+         path when there is one);
+       - by `GearsModels.Written`, which runs that write have, for workflows' inserts and
+         updates, one event per write with all its records.
+     - **`AutomationEvents`** starts every matching workflow in the environment, in the
+       background. A run's events carry its depth, and beyond 3 runs deep an event starts
+       nothing, so a workflow writing what it listens for stops.
+     - **Fixed on the way:** saving a workflow (or a pipeline) restarted the running app,
+       because a new commit restarts what's running unless only files it doesn't read changed.
+       Now the app skips workflows and pipelines, and the Worker skips workflows
+       (`AppHostManager.Unread`).
+     - **Tests:**
+       - `EventTriggerTests` (no Worker):
+         - a CSV upload starts the `*.csv` workflow, with the file in its values, and a
+           `.txt` starts nothing;
+         - a workflow's two copies start a Created workflow, with both ids and records;
+         - a workflow that writes its own trigger's model runs three times and stops;
+         - file name patterns.
+       - `AppHostingTests` (Integration): saving a workflow leaves the app running, and a
+         product created through the proxy starts the Record changed workflow.
+
+   - **4c, the core nodes:** HTTP request, Script (Jint), Set values, Branch, Notify and Email,
+     Run pipeline (hand off to the Worker), and the user's core node list. Split 2026-11-19:
+     - **4c-1, nodes that need nothing new from the server:**
+       - **Set values** (Map & Transform): a list of names (`customer.name` reaches inside),
+         each with a value, a `{{ }}` expression or text. *Keep the rest* is on by default;
+         turning it off keeps only the values set.
+       - **Branch** (Rules & Routing): named cases, each with a condition. The item leaves
+         by the first case that holds, or by Otherwise. Each case is an output.
+       - **Script** (Core): JavaScript in Jint, with a time limit, a memory limit and a cap
+         on statements. The item's values are `item`. `gears` gives `log`, `output(name)`,
+         `fail(message)` and `emit(values, output)`. It has no access to the network, files
+         or .NET.
+       - **HTTP request** (External Connections):
+         - a method, an address, query values, headers and a body, all of which take `{{ }}`;
+         - authentication from a Vault secret: Bearer, Basic, or a header;
+         - the response kept in a value (`response` by default) with its status, headers and
+           body;
+         - a status outside 2xx is a Failure unless that's turned off;
+         - a timeout.
+
+         Execute step (a dry run) sends only GET and HEAD. The other methods show the
+         request they'd send.
+       *4c-1 built 2026-11-19, awaiting review:*
+       - **The nodes** are in Core (`Pipelines/Standard/CoreNodes.cs`), so the server and the
+         Worker both run them:
+         - **Set values** (`SetValues`): the values are worked out on the item as it came in.
+           A name matches one that's already there, ignoring case.
+         - **Branch** (`Branch`): First or All. With All, a copy of the item leaves by each
+           case that holds. A case's output exists as soon as it's named
+           (`OutputsFrom` now also reads objects' `name`).
+         - **Script** (`Script`): Jint 4.18, strict mode.
+           - Limits: 1–30 s (5 by default), 32 MB, 5 million statements, recursion depth 256.
+           - No CLR access, no `require`, and no network or files.
+           - `gears.log` lines are the step's message.
+           - Errors give the script's own line number.
+         - **HTTP request** (`HttpRequest`):
+           - Credentials come from `IGearsSecrets` (the environment's Vault).
+           - `NodeRunOptions.DryRun` marks an Execute step.
+           - The server's pooled `IHttpClientFactory` client is named `Gears.HttpRequest`.
+           - Responses are capped at 5 MB. A JSON body is parsed; anything else is kept as
+             text.
+           - Authorization, Cookie and the auth header never appear in a trace.
+       - **Settings:**
+         - New pickers: assignments, cases, script, pairs, secret, names and template (text
+           with optional `{{ }}`).
+         - `[ShownWhen]` shows a setting only for some values of another; for example, User
+           only for Basic.
+       - **The Studio:**
+         - `NamedRows` edits values, cases, headers, query values and outputs, checking each
+           expression.
+         - Script uses the Monaco code field.
+         - Secrets are picked from Development's Vault.
+         - Fields hide by `when`. A Branch card's handles follow its cases.
+       - **Tests:**
+         - `CoreNodeTests` (Pipelines):
+           - Set values, keeping or dropping the rest;
+           - Branch, First and All, and the check that an output isn't a case;
+           - Script changing, replacing, routing and emitting;
+           - ten failures, including the sandbox, the time limit and memory;
+           - HTTP with a Bearer secret, query, headers and a JSON template;
+           - error statuses, kept or allowed;
+           - bad addresses and missing secrets;
+           - a dry run.
+         - `CoreNodeWorkflowTests` (Server, no Worker):
+           - a web hook through all four nodes to a fake CRM and back;
+           - the trace has Branch's output and the script's log, and no token;
+           - Execute step doesn't send the POST.
+         - A browser check:
+           - the HTTP request calls a second workflow's hook on the same server: 201 "CRM-N-1
+             large", and a small order goes by Otherwise;
+           - the modals' rows, cases and Script editor;
+           - Header authentication hides User;
+           - Execute step shows the POST unsent;
+           - dark theme, and no page errors.
+       - **Noted:** the HTTP request can reach any address the server can, including internal
+         ones. A list of allowed hosts per environment can come later if that's needed.
+     - **4c-2, nodes that need the server's help:** Notify, Email (a mail server set up for
+       each environment), and Run pipeline (hand off to the Worker). The user's list follows.
+       Decided at 4c-1's review (2026-11-19):
+       - **Email:** each environment has its own mail server (SMTP), set up on a new
+         Environment › Mail page, with the password as a secret in its Vault.
+       - **Notify:** posts to a chat channel's incoming web hook (Teams, Slack, Discord or
+         Google Chat), whose address is a Vault secret. No Studio inbox.
+       - **Run pipeline** moves to the background Worker step, so it's built where pipelines
+         are run.
+
+       *4c-2 built 2026-11-19, awaiting review:*
+       - **Mail servers** (`Mail/MailServers.cs`, table `gears_mail_servers`):
+         - kept by Gears, not in git, one per environment, so promotion doesn't bring them;
+         - server, port, security (Automatic, STARTTLS, TLS or None), an optional user with
+           the password's Vault secret, and the From address and name;
+         - sent with MailKit 4.18.2 (MIT), with a 30 s limit and at most 50 addresses;
+         - a test email goes to the signed-in user;
+         - `GET`, `PUT` and `DELETE /api/projects/{id}/environments/{env}/mail`, and
+           `POST …/mail/test`: Viewers read, Builders change and test.
+       - **Email** (`Email`, External Connections):
+         - To, Cc, Bcc and Reply to take `{{ }}`: text split by commas, or a list's items;
+         - a subject, and a body in text or HTML; in HTML, values are encoded, so an item
+           can't add markup;
+         - what was sent goes in a value (`email` by default) with its message id;
+         - Execute step doesn't send: it shows the email a run would send.
+       - **Notify** (`Notify`, External Connections):
+         - a title and a message, each with `{{ }}`;
+         - Teams gets an Adaptive Card; Slack, Discord and Google Chat get their text
+           formats;
+         - the web hook's address works as a password, so messages name the service, never
+           the address;
+         - only https addresses; Execute step doesn't post.
+       - **Messages:** `Expressions.Render` works out text up to 100,000 characters (an
+         expression is at most 2,000), with each value optionally encoded. The new
+         `message` picker is a larger box that checks each `{{ }}` in it.
+       - **The Studio:** the Mail page under Environment, after Vault.
+       - **Tests:**
+         - `CoreNodeTests` (Pipelines): Email composed from the item, with long HTML
+           encoded; Execute step; no recipients and a refusal; Notify's formats for each
+           service, the Teams card, failures that don't show the address, and Execute step.
+         - `MailWorkflowTests` (Server), against a small SMTP server in the test:
+           - a bad From address is refused, and a missing password secret is reported;
+           - the test email signs in with the Vault's password;
+           - a web hook's order is emailed (Bcc kept out of the headers) and posted to
+             a chat web hook;
+           - no password or hook address in the run kept;
+           - Execute step sends and posts nothing;
+           - with the mail server removed, the Email node fails and says where to set one up.
+         - A browser check, against an SMTP sink in the script:
+           - the Mail page set up with sign-in off, saved, and a test email received;
+           - a web hook's order emailed with the name HTML-encoded;
+           - the Email modal's large Body box flags an expression that doesn't read;
+           - Execute step sends nothing;
+           - the Notify modal shows its service and Vault secret;
+           - a reload keeps sign-in off; dark theme, and no page errors.
+5. **The exit test.** No standard node wrote a record yet, so Import comes forward from A4
+   step 5 (without lineage, which stays there with the Code node).
+
+   *Built 2026-11-19, awaiting review; the A7 exit test passes.*
+   - **Import** (`Import`, Core, `Pipelines/Standard/ImportNode.cs`):
+     - saves the item's values (or a value's, such as a web hook's `body`) as a record of a
+       Project Database model;
+     - Create, Update or Upsert; Update and Upsert find the record by a key property, and
+       more than one match is a Failure;
+     - the saved record, with its Id, goes in a value (`record` by default), and the item
+       points to it (`HandOff`);
+     - the write starts Record changed workflows (the depth guard of 4b still applies);
+     - Execute step writes nothing: a created record gets a made-up Id, and Update or
+       Upsert says what a run would do.
+   - **No compile wait on the first run:** the server compiles a project's models the first
+     time a workflow needs them (2–7 s). `ModelLibraries.Warm` now does it in the background
+     after a model build and after a workflow's save, for projects with workflows.
+   - **Tests:**
+     - `ImportNodeTests` (Pipelines, SQLite): create from `body`, with the item pointing to
+       the record; update and upsert by a key; six failures, each saying why; Execute step.
+     - `WorkflowExitTests` (Server, no Worker): a web hook upserts an Order, posts it with a
+       Vault token to a shipping API, and replies 201 with the order's number and the tracking
+       number. Both calls answer in under a second (521 ms and 81 ms here, after the save's
+       warm-up); the records are in the Project Database, the API got each one's Id, and the
+       trace shows hook, save, ship and reply, each Success, without the token. The same
+       order again updates its record.
+
 ### Later
 
 - A Workflow step that waits for a person, or for a time, measured in days.
-- Pipelines started by a workflow, and the other way around.
+- Pipelines started by a workflow (the Run pipeline node, with the background Worker; moved
+  from 4c-2), and the other way around.
 - Moving the canvas into Gears UI, if pages ever need it.
 - States in File Storage instead of the database, for very large runs.
 
@@ -1451,14 +2620,72 @@ Decided 2026-11-19 (the user):
     nav, previews of the data on each side, the node list in an auto-folding right nav bar, a
     large round (+), groups, unbounded zoom, and an n8n-style modal for a node's configuration.
 
+Decided 2026-11-20 (the user):
+29. **Pushed node packages are kept in the project's git,** as `.nupkg` files under
+    `.gears/nodes/`. Each environment runs the packages at its commit, so promoting the commit
+    promotes them, as with pipelines.
+30. **The Worker leaves the repo.** Gears generates it in a server-side folder for each
+    environment's commit and builds it with that commit's packages. Node types in an existing
+    `src/{Namespace}.Worker` move to a node project, which Gears offers to do.
+31. **The move puts the node project in the repo,** at `nodes/{Namespace}.Nodes`. Gears packs it
+    and commits the package to `.gears/nodes`. The source stays versioned with the project, and
+    it can use the project's models by type. After a change, its developer runs
+    `gears nodes push` there.
+32. **Only the Environment page starts the Worker.** A run on a Worker that isn't running is
+    refused, as now. Runs don't start it.
+
+Decided 2026-11-20 (the user, step 4):
+33. **"Add to pipeline", not "Run pipeline".**
+    - The item is queued in the other pipeline, and that pipeline's workers pick it up with
+      their next batch.
+    - In a workflow, the node adds the item and the workflow goes on at once, with the run it
+      joined in a value. A web hook can reply "added" straight away.
+
+Decided 2026-11-20 for A5 (the user):
+34. **The server reads and changes runs in the environment's database.** It opens the work
+    tables directly, through Core's database store, so runs show while the Worker is stopped.
+    A correction requeues items, and the Worker's next claim picks them up.
+35. **Reviews cover every held item, plus a Gate node.**
+    - **Held items:** whatever Validate, Rule or any node's Review result held.
+    - **The Gate node:** holds items for approval, or only those matching a condition.
+    - **What a person can do:** approve, reject, or correct values, for one item, a selection
+      or all.
+36. **The Gears server fires Schedule triggers.**
+    - **A workflow:** the server runs it.
+    - **A pipeline:** the server starts it in the environment's running Worker. A stopped Worker
+      misses the time, and that's logged (decision 32).
+37. **Rolling back an import deletes and restores.**
+    - **Created records:** deleted.
+    - **Updated records:** get their earlier values back. Import keeps a record's values from
+      before it changed them, with its lineage.
+
+Decided 2026-11-21 for A5 step 4 (the user):
+38. **Analyze profiles in two places.**
+    - **A node, per run:** an Analyze node in a pipeline profiles each item as it passes, and the
+      workers add to the run's running counts, as with field results.
+    - **The Studio, on a model:** a Profile button on a Project Database model has the server
+      read its table and profile it on demand.
+39. **Analyze compares with a target.** An optional target model or shape: per property, it
+    counts the values that won't fit (too long, the wrong type, missing where required).
+40. **A run's profile is kept in the environment's database,** in a work table of its own
+    (`gears_work_profile`) beside the counts. The server reads it as it reads runs.
+
+Decided 2026-11-21 for A5 step 5 (the user):
+41. **Schedules fire in every environment they're in,** Development included. Each environment
+    has a Schedules switch (on by default, not in git) to stop them there.
+42. **A page action starts workflows and pipelines.** A "Run automation" page action names a
+    workflow or a pipeline with a Page action trigger and passes the selected rows.
+    - **A workflow** runs on the server and can give the page a result for Then.
+    - **A pipeline** starts in the running Worker, an item per row.
+43. **The Page action trigger says who may run it:** a role (Viewer by default). The server
+    checks the caller's role in that environment.
+
 ## Open questions
 
 - **A workflow's hand-off to the worker host:** does a "Run in worker" node end the workflow, or
   wait for the result (with a limit), so a web hook can reply with it?
 - **A worker host for workflows only:** a project with workflows and no pipelines needs no worker
   host, unless a workflow uses a developer's node type.
-- **Pushed node packages:** where the server keeps them (File Storage, or the project's git),
-  whether they're versioned per environment, and whether they're promoted with the commit.
 - **Core nodes:** the user's list, to come.
 
 - **Scale targets:** how many records the largest migration had, how many workers, and how long

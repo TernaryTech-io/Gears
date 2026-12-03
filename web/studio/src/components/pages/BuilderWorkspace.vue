@@ -4,6 +4,8 @@
 // Modules and Outline tabs on the left, the canvas in the middle and the inspector on the right.
 // As the Module Builder (`kind` module) it works on a module the same way, as a page (modules.ts):
 // its components, data items, variables and inputs, saved to .gears/modules/.
+// While the theme has a footer, the Page Builder lists it first (`FooterKey`): the Application's
+// footer, built like a page but holding components only, saved to .gears/footer.json.
 // Save and Discard sit in the top bar; each save is a commit to Development. Keyboard: Ctrl+Z and
 // Ctrl+Y (or Ctrl+Shift+Z) undo and redo, Ctrl+S saves, Ctrl+D duplicates, Delete deletes, Escape
 // selects the container of the selection.
@@ -25,6 +27,12 @@ import { asResult, rowObjectsOf, transformApi, transformError } from './transfor
 import { evaluateText } from './expressions'
 import { ApiError, type DataItem, type PageDataResult } from '../../api'
 import OutlineTab from './OutlineTab.vue'
+import SaveBuildGroup from '../SaveBuildGroup.vue'
+import DraftNotice from '../DraftNotice.vue'
+import { draftKey, useEditorDraft, type StoredDraft } from '../../editorDraft'
+import { projectSaved } from '../../projectBuild'
+import AiChatPanel from '../ai/AiChatPanel.vue'
+import { useAiStatus } from '../ai/aiStatus'
 
 const props = defineProps<{ project: Project; catalog: ComponentCatalog; kind?: 'page' | 'module' }>()
 const moduleMode = computed(() => props.kind === 'module')
@@ -80,6 +88,13 @@ provide(dataScopeKey, {
   transform
 })
 
+// The footer: listed while the theme turns it on; `footer` is the saved one (null until it's built).
+const FooterKey = '@footer'
+const footer = ref<PageDocument | null>(null)
+const footerIssues = ref<PageIssue[]>([])
+const footerMode = computed(() => !moduleMode.value && original.value === FooterKey)
+const blankFooter = (): PageDocument => ({ name: 'Footer', props: {}, components: [], frames: [], events: [] })
+
 const pages = ref<PageDocument[]>([])
 // The Module Builder's modules (as pages) are `pages` there; the pages, which Go to picks from, are `others` then.
 const others = ref<PageDocument[]>([])
@@ -95,22 +110,58 @@ const open = ref(false)
 const original = ref<string | null>(null)
 const saved = ref('')
 const dirty = computed(() => open.value && JSON.stringify(builder.page.value) !== saved.value)
-const pageIssues = computed(() => issues.value.filter(i => i.page === original.value))
+const pageIssues = computed(() => footerMode.value ? footerIssues.value : issues.value.filter(i => i.page === original.value))
+
+// Ask AI (AI-Studio-Plan step 4): a chat that works on the pages, modules, menu and footer, offered
+// while AI is the builder's to use. It works on what's saved, so the builder's own changes come first;
+// once it saves, the pages are read again and the open one stays open.
+const aiStatus = useAiStatus()
+const aiOpen = ref(false)
+const aiContext = computed(() => {
+  const where = moduleMode.value ? 'the App Builder\'s Module Builder' : 'the App Builder\'s Page Builder'
+  if (!open.value) return `${where}, with nothing open.`
+  if (footerMode.value) return `${where}, with the footer open.`
+  return original.value ? `${where}, with the ${moduleMode.value ? 'module' : 'page'} ${original.value} open.` : `${where}, with a new, unsaved ${noun.value} open.`
+})
+const aiBlocked = computed(() => dirty.value ? 'Save or discard your changes first: the AI works on what\'s saved.' : null)
+async function aiSaved() {
+  const name = open.value ? original.value : null
+  await load()
+  openPage(name)
+}
+
+// Unsaved changes kept in this browser while you move around (editorDraft.ts): per page or module,
+// and one for a new one that hasn't been saved.
+const NewDraft = '(new)'
+const keyOf = (name: string | null) => draftKey(props.project.id, moduleMode.value ? 'module' : 'page', name ?? NewDraft)
+const draft = useEditorDraft<PageDocument>(() => canEdit.value && open.value ? keyOf(original.value) : null,
+  () => builder.page.value, () => open.value ? saved.value : null, () => dirty.value, value => builder.load(value))
+function newDraft(): StoredDraft<PageDocument> | null {
+  try {
+    const text = localStorage.getItem(keyOf(null))
+    return text ? JSON.parse(text) : null
+  } catch {
+    return null
+  }
+}
 
 const tab = ref('components')
-const tabs = [
+// The footer places no modules.
+const tabs = computed(() => [
   { label: 'Components', value: 'components' },
-  { label: 'Modules', value: 'modules' },
+  ...(footerMode.value ? [] : [{ label: 'Modules', value: 'modules' }]),
   { label: 'Outline', value: 'outline' }
-]
+])
 
 // The Application's theme (accent, font, corner radius, density), which the canvas is drawn in.
 const theme = ref<FullTheme>(defaultTheme)
 
 async function load() {
   try {
-    const [set, settings, moduleSet] = await Promise.all([api.pages(props.project.id), api.appBuilder(props.project.id).catch(() => null),
-      api.modules(props.project.id).catch(() => null)])
+    const [set, settings, moduleSet, footerState] = await Promise.all([api.pages(props.project.id), api.appBuilder(props.project.id).catch(() => null),
+      api.modules(props.project.id).catch(() => null), moduleMode.value ? null : api.footer(props.project.id).catch(() => null)])
+    footer.value = footerState?.footer ?? null
+    footerIssues.value = footerState?.issues ?? []
     if (settings) {
       theme.value = withDefaults(settings.theme)
       scripts.value = { on: settings.scripts !== false, seconds: settings.scriptSeconds ?? 5 }
@@ -132,13 +183,11 @@ async function load() {
   }
 }
 
-function confirmDiscard() {
-  return !dirty.value || confirm(`Discard the unsaved changes to this ${noun.value}?`)
-}
-
-/** Opens a saved page by name (any case), or the first one. */
-function openPage(name: string | null, ask = true) {
-  if (ask && !confirmDiscard()) return false
+/** Opens a saved page by name (any case), or the first one. The open one's changes stay in this browser. */
+function openPage(name: string | null) {
+  draft.flush()
+  if (name === FooterKey && footerListed.value) return openFooter()
+  builder.kind.value = moduleMode.value ? 'module' : 'page'
   const page = (name && pages.value.find(p => p.name.toLowerCase() === name.toLowerCase())) || (name === null ? pages.value[0] : undefined)
   if (!page) {
     open.value = false
@@ -150,7 +199,21 @@ function openPage(name: string | null, ask = true) {
   saved.value = JSON.stringify(builder.page.value)
   original.value = page.name
   open.value = true
+  draft.check()
   if (route.query.page !== page.name) router.replace({ query: { ...route.query, page: page.name, new: undefined } })
+  return true
+}
+
+/** Opens the footer: the saved one, or a new one (saved once something is on it). */
+function openFooter() {
+  builder.kind.value = 'footer'
+  builder.load(JSON.parse(JSON.stringify(footer.value ?? blankFooter())))
+  saved.value = JSON.stringify(builder.page.value)
+  original.value = FooterKey
+  open.value = true
+  if (tab.value === 'modules') tab.value = 'components'
+  draft.check()
+  if (route.query.page !== FooterKey) router.replace({ query: { ...route.query, page: FooterKey, new: undefined } })
   return true
 }
 
@@ -165,7 +228,10 @@ function pageNameProblem(name: string): string | null {
 }
 
 function newPage() {
-  if (!canEdit.value || !confirmDiscard()) return
+  // An open page's changes stay in this browser; only a new one's would be replaced.
+  if (!canEdit.value || (original.value === null && dirty.value && !confirm(`Discard the new ${noun.value}?`))) return
+  draft.flush()
+  builder.kind.value = moduleMode.value ? 'module' : 'page'
   const base = moduleMode.value ? 'New module' : 'New page'
   let name = base
   for (let n = 2; nameTaken(name, null); n++) name = `${base} ${n}`
@@ -185,6 +251,16 @@ async function save() {
   error.value = ''
   try {
     const page = builder.page.value
+    if (footerMode.value) {
+      const state = await api.saveFooter(props.project.id, page)
+      footer.value = state.footer
+      footerIssues.value = state.issues
+      draft.clear()
+      saved.value = JSON.stringify(page)
+      toast.add({ title: 'Saved the footer to Development.', color: 'success', icon: 'check' })
+      void projectSaved(props.project.id)
+      return
+    }
     if (moduleMode.value) {
       const set = await api.saveModule(props.project.id, asModule(page), original.value ?? undefined)
       builder.modules.value = set.modules
@@ -195,9 +271,12 @@ async function save() {
       pages.value = set.pages
       issues.value = set.issues
     }
+    // Saved: its draft goes (a new one's too), before it takes its name.
+    draft.clear()
     original.value = page.name
     saved.value = JSON.stringify(page)
     toast.add({ title: `Saved ${page.name} to Development.`, color: 'success', icon: 'check' })
+    void projectSaved(props.project.id)
     router.replace({ query: { ...route.query, page: page.name } })
   } catch (e) {
     error.value = errorText(e, `The ${noun.value} could not be saved.`)
@@ -208,13 +287,39 @@ async function save() {
 
 function discard() {
   if (!dirty.value || !confirm(`Discard the unsaved changes to this ${noun.value}?`)) return
-  if (original.value) openPage(original.value, false)
-  else openPage(null, false)
+  draft.clear()
+  if (original.value) openPage(original.value)
+  else openPage(null)
 }
 
 async function deletePage() {
   if (!original.value) {
-    if (confirm(`Discard this new ${noun.value}?`)) openPage(null, false)
+    if (confirm(`Discard this new ${noun.value}?`)) {
+      draft.clear()
+      openPage(null)
+    }
+    return
+  }
+  if (footerMode.value) {
+    if (!footer.value) {
+      draft.clear()
+      openPage(null)
+      return
+    }
+    if (!confirm('Delete the footer? The theme still has one turned on, so it shows nothing until it\'s built again. This can\'t be undone here.')) return
+    busy.value = true
+    try {
+      const state = await api.deleteFooter(props.project.id)
+      footer.value = state.footer
+      footerIssues.value = state.issues
+      draft.clear()
+      toast.add({ title: 'Deleted the footer.', color: 'success', icon: 'check' })
+      openPage(null)
+    } catch (e) {
+      error.value = errorText(e, 'The footer could not be deleted.')
+    } finally {
+      busy.value = false
+    }
     return
   }
   if (!confirm(moduleMode.value ? `Delete the module ${original.value}? This can't be undone here.`
@@ -232,7 +337,7 @@ async function deletePage() {
       issues.value = set.issues
     }
     toast.add({ title: `Deleted ${original.value}.`, color: 'success', icon: 'check' })
-    openPage(null, false)
+    openPage(null)
   } catch (e) {
     error.value = errorText(e, `The ${noun.value} could not be deleted.`)
   } finally {
@@ -244,13 +349,18 @@ function renamePage(name: string) {
   builder.change(p => { p.name = name })
 }
 
+// The footer is listed first while the theme has one (Theme Designer › Layout); it's no page of the menu.
+const footerListed = computed(() => !moduleMode.value && theme.value.footer)
 const pageItems = computed(() => {
-  const items = pages.value.map(p => ({ label: p.name, value: p.name }))
+  const items = [
+    ...(footerListed.value ? [{ label: 'Footer (under every page)', value: FooterKey }] : []),
+    ...pages.value.map(p => ({ label: p.name, value: p.name }))
+  ]
   return open.value && !original.value ? [{ label: `${builder.page.value.name} (new)`, value: '' }, ...items] : items
 })
-// The saved page in the Development app, in a new tab.
+// The saved page in the Development app, in a new tab (the footer: the app's first page, under which it shows).
 const appHref = computed(() => original.value && !moduleMode.value
-  ? router.resolve({ name: 'app', params: { id: props.project.id, environment: 'development', page: original.value } }).href
+  ? router.resolve({ name: 'app', params: { id: props.project.id, environment: 'development', page: footerMode.value ? undefined : original.value } }).href
   : undefined)
 const zoomItems = [0.5, 0.75, 1, 1.25].map(z => ({ label: `${z * 100}%`, value: z }))
 
@@ -282,7 +392,8 @@ function key(event: KeyboardEvent) {
     builder.select(builder.locate(builder.selected.value)?.owner?.id ?? null)
   }
 }
-const unload = (event: BeforeUnloadEvent) => { if (dirty.value) event.preventDefault() }
+// Leaving the Studio (a reload, a closed tab): the last changes are kept with the rest.
+const unload = () => draft.flush()
 
 onMounted(async () => {
   window.addEventListener('keydown', key)
@@ -290,14 +401,26 @@ onMounted(async () => {
   await load()
   // ?new=page starts a new page (the Navigation Builder's New page); ?page= opens one.
   if (route.query.new === 'page' && canEdit.value) newPage()
-  else openPage(typeof route.query.page === 'string' ? route.query.page : null, false)
+  else if (!route.query.page && canEdit.value && newDraft()) openNew(newDraft()!)
+  else openPage(typeof route.query.page === 'string' ? route.query.page : null)
 })
+
+// The new page (or module) kept in this browser, open again.
+function openNew(kept: StoredDraft<PageDocument>) {
+  builder.load(kept.value)
+  saved.value = ''
+  original.value = null
+  open.value = true
+  tab.value = 'components'
+  draft.restored.value = kept.at
+}
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', key)
   window.removeEventListener('beforeunload', unload)
   dragging.cancel()
 })
-onBeforeRouteLeave(to => to.path === route.path || confirmDiscard())
+// Leaving for another part of the Studio keeps the changes (editorDraft.ts), so nothing asks.
+onBeforeRouteLeave(() => draft.flush())
 
 const zoom = toRef(builder.zoom)
 const devices = [
@@ -316,21 +439,24 @@ const previewDensity = computed({
 
 <template>
   <Teleport defer to="#project-actions">
-    <template v-if="canEdit && open">
-      <span class="small text-secondary text-nowrap">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
-      <TButton color="neutral" icon="arrow-back-up" label="Discard" :disabled="!dirty || busy" @click="discard" />
-      <TButton icon="device-floppy" label="Save" :loading="busy" :disabled="!dirty" @click="save" />
+    <template v-if="canEdit">
+      <span v-if="open" class="small text-secondary text-nowrap">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
+      <TButton v-if="aiStatus?.available" color="neutral" variant="outline" icon="sparkles" label="Ask AI" @click="aiOpen = true" />
+      <SaveBuildGroup :project-id="project.id" :dirty="!!open && dirty" :busy="busy" @save="save" @discard="discard" />
     </template>
   </Teleport>
+  <AiChatPanel v-if="aiStatus?.available && canEdit" v-model:open="aiOpen" :project-id="project.id" place="app-builder" :context="aiContext" :blocked="aiBlocked"
+    @saved="aiSaved" />
 
   <div class="page-builder">
     <div class="builder-toolbar">
-      <TIcon :name="moduleMode ? 'components' : 'layout-dashboard'" class="text-secondary" />
+      <TIcon :name="moduleMode ? 'components' : footerMode ? 'layout-bottombar' : 'layout-dashboard'" class="text-secondary" />
       <TSelect :model-value="original ?? ''" :items="pageItems" size="sm" :placeholder="moduleMode ? 'No modules yet' : 'No pages yet'" class="page-picker"
         :aria-label="moduleMode ? 'Module' : 'Page'" :disabled="!pageItems.length" @update:model-value="v => v && v !== original && openPage(String(v))" />
       <TButton v-if="canEdit" size="sm" color="neutral" variant="outline" icon="plus" :label="moduleMode ? 'New module' : 'New page'" @click="newPage" />
       <TButton v-if="original && !moduleMode" size="sm" color="neutral" variant="ghost" icon="external-link" label="Open in app" :href="appHref" target="_blank"
-        :title="dirty ? 'Opens the saved page in the Development app; save to see your changes there.' : 'Opens the page in the Development app.'" />
+        :title="dirty ? `Opens the saved ${footerMode ? 'footer' : 'page'} in the Development app; save to see your changes there.` : `Opens the ${footerMode ? 'footer' : 'page'} in the Development app.`" />
+      <TBadge v-if="footerMode" color="info" variant="soft" label="Footer · every page" />
       <TBadge v-if="!canEdit" color="neutral" label="Read only" />
       <div class="ms-auto d-flex align-items-center gap-1">
         <template v-if="open && canEdit">
@@ -356,7 +482,8 @@ const previewDensity = computed({
     </div>
 
     <TAlert v-if="error" color="error" :title="error" dismissible class="mb-0 rounded-0" @close="error = ''" />
-    <TAlert v-if="pageIssues.length" color="warning" :title="`${original} has ${pageIssues.length === 1 ? 'a problem' : `${pageIssues.length} problems`}`"
+    <DraftNotice :draft="draft" :what="original ?? undefined" class="rounded-0" @discard="discard" />
+    <TAlert v-if="pageIssues.length" color="warning" :title="`${footerMode ? 'The footer' : original} has ${pageIssues.length === 1 ? 'a problem' : `${pageIssues.length} problems`}`"
       :description="pageIssues.map(i => (i.path ? `${i.path}: ` : '') + i.message).join(' ')" class="mb-0 rounded-0" />
 
     <div class="builder-panels">

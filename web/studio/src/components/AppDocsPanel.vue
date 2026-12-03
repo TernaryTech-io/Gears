@@ -146,7 +146,9 @@ return rows
             { name: 'dataItemName.state', what: 'A data item\'s: loading, error, total (under Data items).' },
             { name: 'variableName', what: 'A page variable, or a module\'s input.' },
             { name: 'item, index', what: 'Inside a List or Grid view\'s card: its row (item.Name) and its place (from 0).' },
-            ...Object.entries(GLOBALS).flatMap(([g, def]) => def.members.map(m => ({ name: `${g}.${m.name}`, what: `${def.description} ${m.description}` })))
+            ...Object.entries(GLOBALS).flatMap(([g, def]) => def.members.length
+              ? def.members.map(m => ({ name: `${g}.${m.name}`, what: `${def.description} ${m.description}` }))
+              : [{ name: g, what: def.description }])
           ]" :columns="[{ key: 'name', label: 'Name', width: '30%' }, { key: 'what', label: 'What it is' }]" row-key="name" class="mb-3">
             <template #name-cell="{ row }"><code>{{ row.name }}</code></template>
           </TTable>

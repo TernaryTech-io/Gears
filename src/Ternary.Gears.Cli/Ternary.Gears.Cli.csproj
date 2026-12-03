@@ -12,11 +12,11 @@
 
   <ItemGroup>
     <PackageReference Include="CliWrap" />
+    <PackageReference Include="Ternary.Cmd" />
   </ItemGroup>
 
-  <ItemGroup>
-    <!-- Deliberately not Gears.Core: the CLI is a thin client. The server checks, builds and migrates. -->
+  <!--<ItemGroup>
     <ProjectReference Include="..\..\..\Ternary.Command\src\Ternary.Cmd\Ternary.Cmd.csproj" />
-  </ItemGroup>
+  </ItemGroup>-->
 
 </Project>

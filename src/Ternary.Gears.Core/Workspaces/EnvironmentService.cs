@@ -16,9 +16,10 @@ namespace Ternary.Gears.Workspaces;
 /// <param name="AppliedCommit">The commit last applied.</param>
 /// <param name="AppliedAt">When.</param>
 /// <param name="ResultLimit">The most rows a page's component reads at once (a table without pages, a CSV download).</param>
+/// <param name="SchedulesOn">Whether its Schedule triggers fire (decision 41: on unless turned off).</param>
 public sealed record EnvironmentInfo(EnvironmentSlug Slug, string Name, string? Description, int Order,
     bool Configured, bool IsDefault, string? ConnectionString, string? AppliedCommit, DateTime? AppliedAt,
-    int ResultLimit = EnvironmentService.DefaultResultLimit);
+    int ResultLimit = EnvironmentService.DefaultResultLimit, bool SchedulesOn = true);
 
 /// <summary>Who released a commit to an environment, and what did (<c>Promote to Staging</c>), for its release.</summary>
 public sealed record ReleaseNote(GearsUser By, string What);
@@ -172,6 +173,28 @@ public sealed class EnvironmentService(
         return Describe(project, record);
     }
 
+    /// <summary>Whether the environment's Schedule triggers fire (decision 41): on unless turned off.</summary>
+    public bool SchedulesOn(GearsProject project, EnvironmentSlug slug) => Settings(project, slug)?.SchedulesOff != true;
+
+    /// <summary>Turns the environment's Schedule triggers on or off.</summary>
+    /// <exception cref="GearsException">The project has no such environment.</exception>
+    public EnvironmentInfo SetSchedules(GearsProject project, EnvironmentSlug slug, bool on)
+    {
+        licenses.EnsureWritable();
+        var record = Get(project, slug);
+        lock (_gate)
+        {
+            if (Settings(project, slug) is { } settings)
+            {
+                settings.SchedulesOff = !on;
+                db.Update(settings);
+            }
+            else
+                db.Insert(new GearsEnvironmentSettings { ProjectId = project.Id, Environment = slug.Value, SchedulesOff = !on });
+        }
+        return Describe(project, record);
+    }
+
     private GearsEnvironmentSettings? Settings(GearsProject project, EnvironmentSlug slug)
         => db.Find<GearsEnvironmentSettings>(q => q.ToList()).FirstOrDefault(s => s.ProjectId == project.Id && s.Environment == slug.Value);
 
@@ -179,7 +202,18 @@ public sealed class EnvironmentService(
     /// Raised when an environment's database was updated to a commit (a save, an update or a
     /// promotion), from inside the run that did it.
     /// </summary>
-    public event Action<GearsProject, EnvironmentSlug>? Applied;
+    /// <remarks>
+    /// The flag says whether it was a release (a build, a promotion, a database recreated) or a
+    /// change that needed none (a page): on Development, only a release restarts what's running
+    /// (Project-Build-Plan step 2: saves wait for Build).
+    /// </remarks>
+    public event Action<GearsProject, EnvironmentSlug, bool>? Applied;
+
+    /// <summary>
+    /// Development was built without a release (no model saves to build): what's running restarts
+    /// on the head when the files it reads changed (Project-Build-Plan step 2).
+    /// </summary>
+    public void NotifyBuilt(GearsProject project) => Applied?.Invoke(project, EnvironmentSlug.Development, true);
 
     /// <summary>
     /// Records that <paramref name="commit"/> was applied: with <paramref name="release"/>, as the
@@ -188,6 +222,10 @@ public sealed class EnvironmentService(
     /// </summary>
     public void MarkApplied(GearsProject project, EnvironmentSlug slug, string commit, ReleaseNote? release = null)
     {
+        // A change that needs no build (a page) doesn't move Development past model saves not built yet:
+        // its applied commit is what promotion takes.
+        if (release is null && slug.IsDevelopment && PendingBuild(project) is not null)
+            return;
         var record = Get(project, slug);
         record.AppliedCommit = commit;
         record.AppliedAt = DateTime.UtcNow;
@@ -201,7 +239,53 @@ public sealed class EnvironmentService(
                 UserId = release.By.Id, UserName = release.By.Name, At = record.AppliedAt.Value
             });
         }
-        Applied?.Invoke(project, slug);
+        Applied?.Invoke(project, slug, release is not null);
+    }
+
+    /// <summary>Development's model saves not built yet, if any.</summary>
+    public GearsPendingBuild? PendingBuild(GearsProject project)
+        => db.Find<GearsPendingBuild>(q => q.ToList()).FirstOrDefault(p => p.ProjectId == project.Id);
+
+    /// <summary>Records a model save on Development that isn't built: the first's commit, and its dataset changes in order.</summary>
+    public void AddPendingBuild(GearsProject project, string commit, IReadOnlyList<Modeling.DatasetSync> syncs, IReadOnlyList<Modeling.ModelChange> changes)
+    {
+        lock (_gate)
+        {
+            var pending = PendingBuild(project);
+            var all = pending is null ? new List<List<Modeling.DatasetSync>>()
+                : System.Text.Json.JsonSerializer.Deserialize<List<List<Modeling.DatasetSync>>>(pending.Syncs) ?? [];
+            all.Add([.. syncs]);
+            var allChanges = (pending is null ? [] : PendingChanges(pending)).Concat(changes).ToList();
+            var json = System.Text.Json.JsonSerializer.Serialize(all);
+            var changesJson = System.Text.Json.JsonSerializer.Serialize(allChanges);
+            if (pending is null)
+                db.Insert(new GearsPendingBuild { ProjectId = project.Id, Since = commit, Saves = 1, Syncs = json, Changes = changesJson, At = DateTime.UtcNow });
+            else
+            {
+                pending.Saves++;
+                pending.Syncs = json;
+                pending.Changes = changesJson;
+                db.Update(pending);
+            }
+        }
+    }
+
+    /// <summary>The pending saves' model changes, in order.</summary>
+    public static IReadOnlyList<Modeling.ModelChange> PendingChanges(GearsPendingBuild pending)
+        => System.Text.Json.JsonSerializer.Deserialize<List<Modeling.ModelChange>>(pending.Changes) ?? [];
+
+    /// <summary>The pending saves' dataset changes, in order.</summary>
+    public IReadOnlyList<IReadOnlyList<Modeling.DatasetSync>> PendingSyncs(GearsProject project)
+        => PendingBuild(project) is { } pending
+            ? System.Text.Json.JsonSerializer.Deserialize<List<List<Modeling.DatasetSync>>>(pending.Syncs) ?? []
+            : [];
+
+    /// <summary>Forgets the pending saves: they're built.</summary>
+    public void ClearPendingBuild(GearsProject project)
+    {
+        lock (_gate)
+            if (PendingBuild(project) is { } pending)
+                db.Delete(pending);
     }
 
     /// <summary>An environment's releases, newest first: its version is the first.</summary>
@@ -275,7 +359,8 @@ public sealed class EnvironmentService(
         var configured = record.ProtectedConnectionString is { Length: > 0 };
         var connection = configured ? protector.Unprotect(record.ProtectedConnectionString!) : DefaultConnectionString(project, slug);
         return new EnvironmentInfo(slug, record.Name, record.Description, record.Order, connection is not null, !configured && connection is not null,
-            Mask(connection), record.AppliedCommit, record.AppliedAt, Settings(project, slug)?.ResultLimit ?? DefaultResultLimit);
+            Mask(connection), record.AppliedCommit, record.AppliedAt, Settings(project, slug)?.ResultLimit ?? DefaultResultLimit,
+            Settings(project, slug)?.SchedulesOff != true);
     }
 
     private string? DefaultConnectionString(GearsProject project, EnvironmentSlug slug)

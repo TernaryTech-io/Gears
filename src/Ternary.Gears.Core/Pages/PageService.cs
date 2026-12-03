@@ -11,6 +11,11 @@ namespace Ternary.Gears.Pages;
 /// <param name="Issues">What's wrong with them, including files that aren't pages.</param>
 public sealed record PageSet(string? Commit, IReadOnlyList<PageDocument> Pages, IReadOnlyList<PageIssue> Issues);
 
+/// <summary>The Application's footer at a commit (<see cref="FooterRules"/>).</summary>
+/// <param name="Footer">The footer; <see langword="null"/> when it hasn't been built (or its file isn't a page).</param>
+/// <param name="Issues">What's wrong with it.</param>
+public sealed record FooterState(string? Commit, PageDocument? Footer, IReadOnlyList<PageIssue> Issues);
+
 /// <summary>
 /// The Page Builder's storage: pages in <c>.gears/pages/</c>, committed to Development like the
 /// rest of the App Builder. A save needs no build; environments get pages when they're promoted.
@@ -48,6 +53,11 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
     /// <exception cref="GearsException">There's no such page, component or data item there (<see cref="GearsError.NotFound"/>), or the component doesn't read it.</exception>
     public async Task<DataItem> DataItemAsync(GearsProject project, EnvironmentSlug environment, string page, string item, string? component = null,
         CancellationToken token = default)
+        => FindDataItem(await PageInAsync(project, environment, page, token), item, component, environment);
+
+    /// <summary>A saved page as <paramref name="environment"/> has it (Development's head, or another environment's commit).</summary>
+    /// <exception cref="GearsException">There's no such page there (<see cref="GearsError.NotFound"/>).</exception>
+    public async Task<PageDocument> PageInAsync(GearsProject project, EnvironmentSlug environment, string page, CancellationToken token = default)
     {
         PageDocument? found;
         if (environment.IsDevelopment)
@@ -58,9 +68,15 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
                 ?? throw new GearsException(GearsError.NotFound, $"{environment} has nothing deployed yet.");
             found = (await AtCommitAsync(project, commit, token)).Pages.FirstOrDefault(p => string.Equals(p.Name, page, StringComparison.OrdinalIgnoreCase));
         }
-        if (found is null)
-            throw new GearsException(GearsError.NotFound, $"There's no page named {page} in {environment}.");
-        return FindDataItem(found, item, component, environment);
+        return found ?? throw new GearsException(GearsError.NotFound, $"There's no page named {page} in {environment}.");
+    }
+
+    /// <summary>The app's footer as <paramref name="environment"/> has it; null when there's none.</summary>
+    public async Task<PageDocument?> FooterInAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token = default)
+    {
+        if (environment.IsDevelopment)
+            return (await FooterAsync(project, token)).Footer;
+        return environments.Info(project, environment).AppliedCommit is { } commit ? (await FooterAtAsync(project, commit, token)).Footer : null;
     }
 
     /// <summary>
@@ -161,6 +177,83 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
             return $"Delete the page {actual}";
         }, token);
 
+    /// <summary>The footer at the head of Development.</summary>
+    public async Task<FooterState> FooterAsync(GearsProject project, CancellationToken token = default)
+    {
+        if (!workspace.Exists(project))
+            return new FooterState(null, null, []);
+        using (await queue.LockAsync(project, TimeSpan.FromSeconds(30)))
+            return ReadFooter(await workspace.HeadAsync(project, token), workspace.Root(project));
+    }
+
+    /// <summary>The footer at <paramref name="commit"/>, for an environment's Application.</summary>
+    public async Task<FooterState> FooterAtAsync(GearsProject project, string commit, CancellationToken token = default)
+    {
+        var files = await workspace.ReadFilesAtAsync(project, commit, FooterRules.Path, token);
+        return ParseFooter(commit, files.FirstOrDefault(f => f.Path == FooterRules.Path).Text);
+    }
+
+    /// <summary>Saves the footer and commits it to Development.</summary>
+    /// <exception cref="GearsException">It holds what a footer doesn't, or links to a page there isn't (<see cref="GearsError.Validation"/>).</exception>
+    public async Task<FooterState> SaveFooterAsync(GearsProject project, GearsUser user, PageDocument footer, CancellationToken token = default)
+    {
+        PageRules.Upgrade(footer);
+        footer.Version = PageRules.Version;
+        if (FooterRules.Validate(footer) is { Count: > 0 } issues)
+            throw new GearsException(GearsError.Validation, Describe(issues));
+        // Its links, against the pages (unnamed, so none of them is taken for the footer itself).
+        var pages = (await ListAsync(project, token)).Pages;
+        if (PageRules.CheckLinks(new PageDocument { Name = "", Components = footer.Components }, pages) is { Count: > 0 } links)
+            throw new GearsException(GearsError.Validation, Describe([.. links.Select(l => l with { Page = FooterRules.Name })]));
+        // What its record() calls read (Related-Records-Plan step 5).
+        if (await data.CheckAsync(project, new PageDocument { Name = FooterRules.Name, Components = footer.Components }, token) is { Count: > 0 } bindings)
+            throw new GearsException(GearsError.Validation, Describe(bindings));
+        return await ChangeAsync(project, user, root =>
+        {
+            if (PageRules.CheckFrameDomains(footer, Views.AppBuilderRules.ReadApplication(root).FrameDomains) is { Count: > 0 } framed)
+                throw new GearsException(GearsError.Validation, Describe(framed));
+            var file = Path.Combine(root, FooterRules.Path);
+            var existed = File.Exists(file);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, PageRules.Serialize(footer));
+            return existed ? "Save the footer" : "Add the footer";
+        }, ReadFooter, token);
+    }
+
+    /// <summary>Deletes the footer (the theme's switch stays as it is: on, it shows nothing until one is built).</summary>
+    /// <exception cref="GearsException">There's no footer (<see cref="GearsError.NotFound"/>).</exception>
+    public Task<FooterState> DeleteFooterAsync(GearsProject project, GearsUser user, CancellationToken token = default)
+        => ChangeAsync(project, user, root =>
+        {
+            var file = Path.Combine(root, FooterRules.Path);
+            if (!File.Exists(file))
+                throw new GearsException(GearsError.NotFound, "There's no footer.");
+            File.Delete(file);
+            return "Delete the footer";
+        }, ReadFooter, token);
+
+    private static FooterState ReadFooter(string commit, string root)
+    {
+        var file = Path.Combine(root, FooterRules.Path);
+        return ParseFooter(commit, File.Exists(file) ? File.ReadAllText(file) : null);
+    }
+
+    /// <summary>Reads the footer's file, keeping what's wrong with it (a push can bring anything) as issues.</summary>
+    private static FooterState ParseFooter(string commit, string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return new FooterState(commit, null, []);
+        try
+        {
+            var footer = FooterRules.Parse(text);
+            return new FooterState(commit, footer, FooterRules.Validate(footer));
+        }
+        catch (GearsException e)
+        {
+            return new FooterState(commit, null, [new(FooterRules.Name, "", e.Message)]);
+        }
+    }
+
     /// <summary>The names of the pages in a working copy (for the menu's checks).</summary>
     public static IReadOnlyList<string> Names(string root)
     {
@@ -177,7 +270,10 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
     /// Changes the pages under the project lock: <paramref name="change"/> writes them and returns
     /// the commit message. The result is committed and, when Development was up to date, applied.
     /// </summary>
-    private async Task<PageSet> ChangeAsync(GearsProject project, GearsUser user, Func<string, string> change, CancellationToken token)
+    private Task<PageSet> ChangeAsync(GearsProject project, GearsUser user, Func<string, string> change, CancellationToken token)
+        => ChangeAsync(project, user, change, Read, token);
+
+    private async Task<T> ChangeAsync<T>(GearsProject project, GearsUser user, Func<string, string> change, Func<string, string, T> read, CancellationToken token)
     {
         licenses.EnsureWritable();
         if (!workspace.Exists(project))
@@ -190,7 +286,7 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
             // Pages need no build or database change, so Development stays applied if it was.
             if (commit != before && environments.Info(project, EnvironmentSlug.Development).AppliedCommit == before)
                 environments.MarkApplied(project, EnvironmentSlug.Development, commit);
-            return Read(commit, workspace.Root(project));
+            return read(commit, workspace.Root(project));
         }
     }
 

@@ -34,6 +34,10 @@ public class WorkerProjectTests
             Assert.Contains("UseSqlLiteDataSource(typeof(IGearsWorkRecord)", work);
             Assert.Contains("DataSourceProvider.SqlLite", work);
             Assert.Contains("SqlLiteDataSource<GearsWorkDb, IGearsWorkRecord>", File.ReadAllText(Path.Combine(worker, WorkerProject.DataFile)));
+            // The Worker reads the environment's vault: its record and data source, beside it.
+            Assert.Contains("UseSqlLiteDataSource(typeof(IGearsVaultRecord)", File.ReadAllText(Path.Combine(worker, "GearsVault.cs")));
+            Assert.Contains("SqlLiteDataSource<GearsVaultDb, IGearsVaultRecord>", File.ReadAllText(Path.Combine(worker, WorkerProject.VaultDataFile)));
+            Assert.Contains("Ternary.Gears.Integrations.S3", File.ReadAllText(Path.Combine(worker, "Demo.Worker.csproj")));
             Assert.Contains("src/Demo.Worker/Demo.Worker.csproj", File.ReadAllText(Path.Combine(root, "Demo.slnx")));
 
             // Adding again changes nothing; a refresh brings back a Gears-owned file, and leaves Program.cs.
@@ -137,7 +141,7 @@ public class WorkerProjectTests
                 }
                 """);
 
-            var build = await RunAsync(root, "dotnet", "build", Path.Combine(worker, "Demo.Worker.csproj"), "--nologo", "-v", "q");
+            var build = await RunAsync(root, "dotnet", "build", Path.Combine(worker, "Demo.Worker.csproj"), "--nologo", "-v", "q", "-nodeReuse:false", "-maxCpuCount:4");
             Assert.True(build.ExitCode == 0, build.Output);
             var dll = Directory.EnumerateFiles(Path.Combine(worker, "bin"), "Demo.Worker.dll", SearchOption.AllDirectories).First();
             var database = Path.Combine(root, "demo.db");
@@ -158,7 +162,13 @@ public class WorkerProjectTests
             var all = described.GetProperty("nodeTypes").EnumerateArray().ToList();
         // The standard nodes (the runtime's own) are in every Worker's catalog; the project's are the rest.
         Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Core");
-        var types = all.Where(t => t.GetProperty("assembly").GetString() != "Ternary.Gears.Core").ToList();
+        // So are the shipped integrations' (S3), tagged with their integration, and described with it.
+        var s3 = Assert.Single(all, t => t.GetProperty("key").GetString() == "S3CreateBucket");
+        Assert.Equal("s3", s3.GetProperty("integration").GetString());
+        var integration = Assert.Single(described.GetProperty("integrations").EnumerateArray());
+        Assert.Equal("s3", integration.GetProperty("key").GetString());
+        Assert.Equal("s3", integration.GetProperty("credentials")[0].GetProperty("key").GetString());
+        var types = all.Where(t => t.GetProperty("assembly").GetString() is not ("Ternary.Gears.Core" or "Ternary.Gears.Integrations.S3")).ToList();
             Assert.Equal(["Greet", "SplitNames"], types.Select(t => t.GetProperty("key").GetString()));
             var greet = types[0];
             Assert.Equal(("Greet", "Transform & Map", "Demo.Worker"), (greet.GetProperty("name").GetString(), greet.GetProperty("category").GetString(), greet.GetProperty("assembly").GetString()));
@@ -178,6 +188,85 @@ public class WorkerProjectTests
         finally
         {
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    // Project-Build-Plan step 4b: build/build-script.ps1 builds a project on its own, runs its node
+    // projects' tests (failing on a failed one, as the Studio's Build does), and publishes the API
+    // and the Worker with the node project.
+    [Fact]
+    public async Task The_build_script_tests_the_node_projects_and_publishes_the_api_and_the_worker()
+    {
+        var feed = Environment.GetEnvironmentVariable("GEARS_PACKAGE_FEED") is { Length: > 0 } given ? given : Path.Combine(GearsRoot, "artifacts", "packages");
+        var runtime = Directory.Exists(feed) ? Directory.EnumerateFiles(feed, "Ternary.Gears.Core.*.nupkg").Order().LastOrDefault() : null;
+        Assert.SkipWhen(runtime is null, "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
+        var version = Path.GetFileNameWithoutExtension(runtime!)["Ternary.Gears.Core.".Length..];
+        var shell = OperatingSystem.IsWindows() ? "powershell" : "pwsh";
+
+        var root = Directory.CreateTempSubdirectory("gears-script-").FullName;
+        try
+        {
+            var parameters = new Dictionary<string, string> { ["provider"] = "SqlLite", ["ternaryDataVersion"] = version, ["packageFeed"] = feed };
+            TemplateEngine.Instantiate(Path.Combine(Templates, "gears-solution"), root, "Demo", parameters,
+                path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
+            Assert.True(File.Exists(Path.Combine(root, "build", "build-script.ps1")));
+            // As Gears makes a project: the vault's data source for its provider.
+            Vault.VaultAppFiles.WriteData(Path.Combine(root, "src", "Demo.Api"), "Demo", DataSourceProvider.SqlLite);
+
+            // A node project with a node type, and its tests beside it (their own versions, as the node project has).
+            var nodes = Path.Combine(root, "nodes", "Demo.Nodes");
+            TemplateEngine.Instantiate(Path.Combine(Templates, "gears-node"), nodes, "Demo.Nodes", parameters);
+            var tests = Directory.CreateDirectory(Path.Combine(root, "nodes", "Demo.Nodes.Tests")).FullName;
+            foreach (var props in new[] { "Directory.Build.props", "Directory.Packages.props" })
+                File.Copy(Path.Combine(nodes, props), Path.Combine(tests, props));
+            File.WriteAllText(Path.Combine(tests, "Demo.Nodes.Tests.csproj"), """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <OutputType>Exe</OutputType>
+                    <IsPackable>false</IsPackable>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+                    <PackageReference Include="xunit.v3" Version="3.2.2" />
+                    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+                  </ItemGroup>
+                  <ItemGroup>
+                    <ProjectReference Include="..\Demo.Nodes\Demo.Nodes.csproj" />
+                  </ItemGroup>
+                </Project>
+                """);
+            void Test(bool passes) => File.WriteAllText(Path.Combine(tests, "GreetingTests.cs"), $$"""
+                using Xunit;
+                namespace Demo.Nodes.Tests;
+                public class GreetingTests
+                {
+                    [Fact]
+                    public void Greets() => Assert.True({{(passes ? "true" : "false")}}, "The greeting is wrong.");
+                }
+                """);
+            Test(passes: false);
+            Assert.True(WorkerProject.Ensure(Templates, root, "Demo", DataSourceProvider.SqlLite, version, []));
+            Assert.Equal(["nodes/Demo.Nodes/Demo.Nodes.csproj"], WorkerProject.NodeProjects(root).Select(p => p.Path));
+
+            // A failed node test fails the build, here and in the Studio's Build.
+            var failed = await RunAsync(root, shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine("build", "build-script.ps1"), "-NoPublish", "-MaxCpuCount", "4");
+            Assert.True(failed.ExitCode != 0, failed.Output);
+            Assert.True(failed.Output.Contains("Test Demo.Nodes.Tests.csproj failed"), failed.Output);
+            var workspace = new ProjectWorkspace(Microsoft.Extensions.Options.Options.Create(new WorkspaceOptions { PackageFeed = feed }));
+            Assert.Equal((1, false), await workspace.TestNodeProjectsAsync(root, null));
+
+            // Fixed: tested, then the API and the Worker (with the node project) are published.
+            Test(passes: true);
+            Assert.Equal((1, true), await workspace.TestNodeProjectsAsync(root, null));
+            var built = await RunAsync(root, shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine("build", "build-script.ps1"), "-MaxCpuCount", "4");
+            Assert.True(built.ExitCode == 0, built.Output);
+            Assert.True(File.Exists(Path.Combine(root, "artifacts", "api", "Demo.Api.dll")));
+            Assert.True(File.Exists(Path.Combine(root, "artifacts", "worker", "Demo.Worker.dll")));
+            Assert.True(File.Exists(Path.Combine(root, "artifacts", "worker", "Demo.Nodes.dll")));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 

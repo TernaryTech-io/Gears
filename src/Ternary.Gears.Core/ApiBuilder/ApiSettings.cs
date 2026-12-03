@@ -117,6 +117,21 @@ public static class ApiSettings
         return Parse(File.Exists(file) ? File.ReadAllText(file) : null);
     }
 
+    /// <summary>
+    /// The file in a working copy and a stamp of it (when it was written, its length; "none" when
+    /// it's missing), so a reader can keep what it read until the file changes. On Development the
+    /// working copy is the latest save: the API's access and its documentation follow it there as
+    /// soon as it's saved, as the app's pages do (the user's decision, 2026-11-22).
+    /// </summary>
+    public static (ApiSettingsFile Settings, string Stamp) ReadSaved(string root)
+    {
+        var file = System.IO.Path.Combine(root, Path);
+        var info = new FileInfo(file);
+        if (!info.Exists)
+            return (Parse(null), "none");
+        return (Parse(File.ReadAllText(file)), $"{info.LastWriteTimeUtc.Ticks}:{info.Length}");
+    }
+
     /// <summary>Writes the file to a working copy; with nothing left in it (no models, the documentation not published), removes it.</summary>
     public static void Write(string root, ApiSettingsFile settings)
     {

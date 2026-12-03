@@ -29,23 +29,16 @@ export const sectionGroups: SectionGroup[] = [
       { id: 'datasets', label: 'Datasets', icon: 'list-details', workspace: true },
       { id: 'data', label: 'Queries', icon: 'table', workspace: true },
       {
-        id: 'triggers', label: 'Event Triggers', icon: 'bolt',
-        description: 'Logic that runs when records change or queries run.',
-        planned: [
-          'Models: On Create, before a new record is saved',
-          'Models: On Before Save, for validation before the change is committed',
-          'Models: On After Save, to run more logic, such as updating another record',
-          'Models: On Delete',
-          'Queries: On Before Execute and On After Execute'
-        ]
-      },
-      {
         id: 'sources', label: 'External Data Sources', icon: 'plug-connected',
         description: 'Data from outside the Project Database: files now, other databases and APIs later. The model of each is built in Models.'
       },
       {
         id: 'converters', label: 'Converters', icon: 'transform',
         description: "Converters turn incoming values into a property's type, such as '1.234,50 €' into a decimal. Built here, then used on a property's Conversions tab. Saved with the project's files, so they're promoted like them."
+      },
+      {
+        id: 'file-categories', label: 'File Categories', icon: 'category',
+        description: "Every file type is in one category, and access to files is given by category. Make the categories here; each file type model chooses its own in the Models. Saved with the project's files, so they're promoted like them."
       },
       { id: 'code', label: 'Code', icon: 'code', workspace: true }
     ]
@@ -54,12 +47,16 @@ export const sectionGroups: SectionGroup[] = [
     id: 'files', label: 'File Storage', icon: 'folders',
     sections: [
       {
+        id: 'storages', label: 'Storages', icon: 'server-2',
+        description: 'The drives the project uses: App files, and folders, shares and buckets. Added in Development; each environment sets where they are.'
+      },
+      {
         id: 'storage', label: 'Database Storage', icon: 'chart-pie',
         description: 'How much the Project Database file store of the environment selected in the top bar holds.'
       },
       {
         id: 'files', label: 'Files', icon: 'folders',
-        description: 'The files in the Project Database file store of the environment selected in the top bar: upload, download, tag and delete them.'
+        description: 'The File Explorer: every drive of the environment selected in the top bar, App files and the storages. Browse folders, upload, rename, move, classify, tag and link files; Lists has the deleted ones to restore or purge.'
       }
     ]
   },
@@ -105,14 +102,10 @@ export const sectionGroups: SectionGroup[] = [
     id: 'automation', label: 'Automation', icon: 'route-2',
     sections: [
       { id: 'pipelines', label: 'Pipelines', icon: 'route-2', workspace: true },
+      { id: 'workflows', label: 'Workflows', icon: 'git-merge', workspace: true },
       {
-        id: 'workflows', label: 'Workflows', icon: 'git-merge',
-        description: 'A trigger runs a few steps at once, for one item, on the Gears server.',
-        planned: [
-          'Triggers: a web hook (with a secret, HMAC or Api Key check), a schedule, a record change',
-          'The same node types and canvas as pipelines',
-          "Run in worker: hand an item to a pipeline's C# node types"
-        ]
+        id: 'schedules', label: 'Schedules', icon: 'clock',
+        description: "The Schedule triggers of the environment selected in the top bar's pipelines and workflows: when they fire next, how they went, and whether they fire there."
       },
       {
         id: 'runs', label: 'Runs', icon: 'player-play',
@@ -142,6 +135,10 @@ export const sectionGroups: SectionGroup[] = [
         description: 'Secrets and credentials for the environment selected in the top bar, stored encrypted in its database. Code in the app reads them by name.'
       },
       {
+        id: 'mail', label: 'Mail', icon: 'mail',
+        description: "The mail server of the environment selected in the top bar, which its workflows' Email nodes send through. The password is a secret in its Vault."
+      },
+      {
         id: 'repository', label: 'Repository', icon: 'git-branch',
         description: 'A git repository the project\'s code is kept in.',
         planned: ['GitHub', 'GitLab', 'Gitea']
@@ -156,10 +153,20 @@ export const sectionGroups: SectionGroup[] = [
   }
 ]
 
-export const projectSections: ProjectSection[] = sectionGroups.flatMap(g => g.sections)
+/**
+ * The project's dashboard (Project-Dashboard-Plan step 2): where opening a project lands. It isn't in
+ * a menu group; the project's entry at the top of the sidebar goes to it.
+ */
+export const overviewSection: ProjectSection = {
+  id: 'overview', label: 'Overview', icon: 'box',
+  description: 'A summary of the environment selected in the top bar: its app, Workers, versions and recent changes.'
+}
 
-// Earlier section ids, kept so old links still open.
-const renamed: Record<string, string> = {}
+export const projectSections: ProjectSection[] = [overviewSection, ...sectionGroups.flatMap(g => g.sections)]
+
+// Earlier section ids, kept so old links still open. Event Triggers went when the workflows' Record
+// changed trigger covered it (Trigger-Models-Plan step 1).
+const renamed: Record<string, string> = { triggers: 'workflows' }
 
 export function sectionOf(id: string | undefined): ProjectSection {
   const key = id && (renamed[id] ?? id)

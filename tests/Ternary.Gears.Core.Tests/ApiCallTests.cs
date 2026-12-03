@@ -22,6 +22,8 @@ public class ApiCallTests
     [InlineData("PUT", "api/shop/product/1/tags", "product", ApiOperation.Update, "tags")]
     [InlineData("POST", "api/shop/files", "files", ApiOperation.None, null)]
     [InlineData("DELETE", "api/shop/files/1", "files", ApiOperation.None, null)]
+    [InlineData("GET", "api/shop/storage/list", "storage", ApiOperation.None, null)]
+    [InlineData("POST", "api/shop/storage/move", "storage", ApiOperation.None, null)]
     public void Calls_are_read_by_model_and_operation(string method, string path, string model, ApiOperation operation, string? relation)
         => Assert.Equal(new ApiCall(model, operation, relation), Of(method, path));
 

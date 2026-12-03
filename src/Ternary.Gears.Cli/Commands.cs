@@ -5,7 +5,7 @@ namespace Ternary.Gears.Cli;
 
 /// <summary>The <c>gears</c> commands.</summary>
 [HasSubCommands(typeof(DbCommands), "db", Description = "Database commands: migrate your own database, or update the server's Development database.")]
-[HasSubCommands(typeof(NodesCommands), "nodes", Description = "The Worker's node types: what pipelines can use.")]
+[HasSubCommands(typeof(NodesCommands), "nodes", Description = "Node types and node projects: what pipelines can use.")]
 public sealed class GearsCommands
 {
     private static GearsCli Cli => new(AnsiConsole.Console);
@@ -27,9 +27,12 @@ public sealed class GearsCommands
     [Command("pull", Description = "Bring down the server's new commits (Studio saves, other pushes).")]
     public Task<int> Pull() => Run(() => Cli.PullAsync(Environment.CurrentDirectory));
 
-    [Command("build", Description = "Build, then check what a push would change in the model.")]
-    public Task<int> Build([Option("rename", Description = "A rename made in code: Model.Old=New, or OldModel=NewModel")] string[]? rename = null, [Option("no-compile")] bool noCompile = false)
-        => Run(() => Cli.BuildAsync(Environment.CurrentDirectory, rename ?? [], !noCompile));
+    [Command("build", Description = "Build the project (its build/build-script.ps1: build and node tests), then check what a push would change in the model.")]
+    public Task<int> Build([Option("rename", Description = "A rename made in code: Model.Old=New, or OldModel=NewModel")] string[]? rename = null, [Option("no-compile")] bool noCompile = false,
+        [Option("publish", Description = "Also publish the API and the Worker to artifacts/")] bool publish = false,
+        [Option("no-tests", Description = "Skip the node projects' tests")] bool noTests = false,
+        [Option('c', Description = "The configuration: Release (default) or Debug")] string configuration = "Release")
+        => Run(() => Cli.BuildAsync(Environment.CurrentDirectory, rename ?? [], !noCompile, publish: publish, tests: !noTests, configuration: configuration));
 
     [Command("push", Description = "Check, then send your commits; the server regenerates, migrates and commits.")]
     public Task<int> Push(
@@ -76,6 +79,11 @@ public sealed class NodesCommands
         [Option('e', Description = "The environment (development by default)")] string environment = "development",
         [Option("refresh", Description = "Have the server build the head of Development first")] bool refresh = false)
         => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesListAsync(Environment.CurrentDirectory, environment, refresh));
+
+    [Command("new", Description = "Create a node project in the clone's nodes/ folder: node types the Worker builds with, sent with gears push.")]
+    public Task<int> New([Argument(Description = "Its name, like a namespace: Acme.Nodes")] string name,
+        [Option("integration", Description = "Make it an integration: credentials for an outside system, its calls, and its nodes")] bool integration = false)
+        => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesNewAsync(Environment.CurrentDirectory, name, integration));
 }
 
 public sealed class DbCommands

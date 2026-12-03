@@ -10,6 +10,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <!-- An S3-compatible server (RustFS) for the integrations exit test. -->
+    <PackageReference Include="Testcontainers" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio">
       <PrivateAssets>all</PrivateAssets>
@@ -22,8 +24,18 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- An AI provider in memory (AI-Studio-Plan), the Core tests' own. -->
+    <Compile Include="..\Ternary.Gears.Core.Tests\FakeAiProvider.cs" Link="FakeAiProvider.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Ternary.Gears.Server\Ternary.Gears.Server.csproj" />
     <ProjectReference Include="..\..\src\Ternary.Gears.Cli\Ternary.Gears.Cli.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Integration tests build and run real projects: four at a time keeps the machine usable. -->
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

@@ -24,6 +24,7 @@ import PresentationView from '../../pages/media/PresentationView.vue'
 import CardView from '../../pages/cards/CardView.vue'
 import GridView from '../../pages/media/GridView.vue'
 import PdfView from '../../pages/media/PdfView.vue'
+import RecordFilesView from '../../pages/RecordFilesView.vue'
 import { isChart } from '../../pages/charts/chartData'
 
 const props = defineProps<{ component: PageComponent; stacked?: boolean }>()
@@ -86,6 +87,8 @@ const grid = ref<InstanceType<typeof GridView> | null>(null)
 watch(grid, view => runtime.registerChart(props.component, view ? { refresh: () => void view.refresh(), setPage: n => view.setPage(n) } : null))
 const pdf = ref<InstanceType<typeof PdfView> | null>(null)
 watch(pdf, view => runtime.registerChart(props.component, view ? { setPage: n => view.setPage(n), download: () => view.download() } : null))
+const recordFiles = ref<InstanceType<typeof RecordFilesView> | null>(null)
+watch(recordFiles, view => runtime.registerChart(props.component, view ? { refresh: () => void view.refresh() } : null))
 
 // Its place's height: its rows (the density's, --page-row), less the space around it (none with Margin None).
 const rows = computed(() => props.component.layout?.h ?? runtime.types.get(props.component.type)?.height ?? 5)
@@ -157,6 +160,11 @@ const box = computed(() => (fixed.value ? { height: height.value } : props.stack
     <GridView :preview="preview" ref="grid" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
       :value-of="runtime.valueOfName" @image-click="runtime.fire(component, 'imageClick')" @load="runtime.fire(component, 'load')"
       @error="runtime.fire(component, 'error')" @state="state => (runtime.tableState[component.id] = state as unknown as Record<string, unknown>)" />
+  </div>
+  <div v-else-if="component.type === 'recordFiles'" :style="box">
+    <RecordFilesView ref="recordFiles" :preview="preview" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"
+      @add="runtime.fire(component, 'add')" @unlink="runtime.fire(component, 'unlink')"
+      @state="state => (runtime.tableState[component.id] = state as unknown as Record<string, unknown>)" />
   </div>
   <div v-else-if="component.type === 'pdfViewer'" :style="box">
     <PdfView :preview="preview" ref="pdf" :component="component" :prop="prop" :project-id="runtime.data.projectId" :environment="runtime.data.environment"

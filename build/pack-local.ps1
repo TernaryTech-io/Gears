@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Packs the libraries generated Gears projects depend on into a local NuGet feed: Ternary.Data's,
-  and Ternary.Gears.Core (the automation engine the Worker Gears generates runs pipelines with).
+  Ternary.Gears.Core (the automation engine a project's Worker runs pipelines with), and the
+  integrations shipped with Gears (Ternary.Gears.Integrations.S3).
 
 .DESCRIPTION
   Generated projects reference Ternary.Data as packages, and Ternary.Data isn't on nuget.org
@@ -21,8 +22,9 @@ $data = Join-Path $PSScriptRoot '..\..\Ternary.Data\src'
 $projects = 'Ternary.Data.Conversion', 'Ternary.Data.Core', 'Ternary.Data.Query', 'Ternary.Data.Api',
     'Ternary.Data.SqlLite', 'Ternary.Data.MsSql', 'Ternary.Data.PgSql',
     'Ternary.Data.MySql', 'Ternary.Data.MongoDb', 'Ternary.Data.LiteDb',
-    # The Data Source node reads files with them, and Ternary.Gears.Core needs Ternary.Data.Code.
-    'Ternary.Data.Csv', 'Ternary.Data.Spreadsheet', 'Ternary.Data.Code'
+    # The Data Source node reads files with them, and Ternary.Gears.Core needs Ternary.Data.Code
+    # and Ternary.Data.DuckDb (queries).
+    'Ternary.Data.Csv', 'Ternary.Data.Spreadsheet', 'Ternary.Data.Code', 'Ternary.Data.DuckDb'
 
 New-Item -ItemType Directory -Force $Output | Out-Null
 foreach ($project in $projects) {
@@ -40,4 +42,9 @@ $core = Join-Path $PSScriptRoot '..\src\Ternary.Gears.Core'
 Write-Host "Packing Ternary.Gears.Core $Version"
 dotnet pack $core -c Release -o $Output -p:Version=$Version --nologo -v quiet
 if ($LASTEXITCODE -ne 0) { throw "Packing Ternary.Gears.Core failed." }
-Write-Host "Packed $($projects.Count + 2) packages at $Version into $((Resolve-Path $Output).Path)"
+# The integrations shipped with Gears, which a project's Worker references beside the engine.
+$s3 = Join-Path $PSScriptRoot '..\src\Ternary.Gears.Integrations.S3'
+Write-Host "Packing Ternary.Gears.Integrations.S3 $Version"
+dotnet pack $s3 -c Release -o $Output -p:Version=$Version --nologo -v quiet
+if ($LASTEXITCODE -ne 0) { throw "Packing Ternary.Gears.Integrations.S3 failed." }
+Write-Host "Packed $($projects.Count + 3) packages at $Version into $((Resolve-Path $Output).Path)"

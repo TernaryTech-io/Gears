@@ -122,6 +122,44 @@ public class ProjectMember : RecordBase, IGearsRecord
     public ProjectRole Role { get; set; }
 }
 
+/// <summary>
+/// A User Group (File-Storage-Plan S6a): a named set of a project's members in one environment,
+/// given access to pages, models and (later) file categories. Each environment has its own.
+/// </summary>
+[DbTable("gears_groups")]
+public class GearsGroup : RecordBase, IGearsRecord
+{
+    /// <summary>The longest name.</summary>
+    public const int NameLength = 50;
+
+    /// <summary>The project.</summary>
+    [DbIndex(GroupId = 1)]
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    [DbIndex(GroupId = 1)]
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>Its name, unique in the environment (case aside): Finance.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>What it's for.</summary>
+    public string? Description { get; set; }
+}
+
+/// <summary>A member of a <see cref="GearsGroup"/>: a user on the group's project.</summary>
+[DbTable("gears_group_members")]
+public class GearsGroupMember : RecordBase, IGearsRecord
+{
+    /// <summary>The group.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key GroupId { get; set; } = Key.NewKey();
+
+    /// <summary>The user.</summary>
+    [DbIndex(GroupId = 1, Unique = true)]
+    public Key UserId { get; set; } = Key.NewKey();
+}
+
 /// <summary>A Gears project: one model library, its repository and environments.</summary>
 [DbTable("gears_projects")]
 public class GearsProject : RecordBase, IGearsRecord
@@ -248,6 +286,30 @@ public class GearsRelease : RecordBase, IGearsRecord
 }
 
 /// <summary>
+/// A NuGet feed node packages are fetched from (Project-Export-Plan step 6), the install's: an
+/// address (a v3 service index, or a folder of <c>.nupkg</c> files), and for a private one a user
+/// name and password or token, protected (see <c>ISecretProtector</c>). Tried in <see cref="Order"/>.
+/// </summary>
+[DbTable("gears_package_feeds")]
+public class GearsPackageFeed : RecordBase, IGearsRecord
+{
+    /// <summary>Its name, unique: what a package's record says it came from.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>A v3 service index's address (<c>https://api.nuget.org/v3/index.json</c>), or a folder.</summary>
+    public string Source { get; set; } = string.Empty;
+
+    /// <summary>For a private feed: the user name; none for a public one.</summary>
+    public string? UserName { get; set; }
+
+    /// <summary>For a private feed: the password or token, protected; none for a public one.</summary>
+    public string? Password { get; set; }
+
+    /// <summary>Its place among the feeds: the first that has a package gives it.</summary>
+    public int Order { get; set; }
+}
+
+/// <summary>
 /// A project's settings that came after <see cref="GearsProject"/> (the Gears database can add
 /// tables but not yet columns): one row per project that has changed one.
 /// </summary>
@@ -282,6 +344,9 @@ public class GearsEnvironmentSettings : RecordBase, IGearsRecord
     /// <see langword="null"/> for the default.
     /// </summary>
     public int? ResultLimit { get; set; }
+
+    /// <summary>Whether its Schedule triggers are stopped (decision 41: they fire everywhere unless this is set).</summary>
+    public bool SchedulesOff { get; set; }
 }
 
 /// <summary>
@@ -638,4 +703,399 @@ public class GearsNodeCatalog : RecordBase, IGearsRecord
 
     /// <summary>When it was described (UTC).</summary>
     public DateTime Described { get; set; }
+}
+
+/// <summary>
+/// A node package's node types, as a Worker built with it listed them, by the package file's git
+/// blob id: the palette shows them at any commit that has that file, with no build.
+/// </summary>
+[DbTable("gears_node_packages")]
+public class GearsNodePackage : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The package file's git blob id.</summary>
+    public string Blob { get; set; } = string.Empty;
+
+    /// <summary>The package id.</summary>
+    public string PackageId { get; set; } = string.Empty;
+
+    /// <summary>Its version (the record's own <c>Version</c> is the row's).</summary>
+    public string PackageVersion { get; set; } = string.Empty;
+
+    /// <summary>Its node types (JSON, as the catalog has them).</summary>
+    public string Json { get; set; } = "[]";
+
+    /// <summary>When they were listed (UTC).</summary>
+    public DateTime Described { get; set; }
+}
+
+/// <summary>
+/// A workflow's run on the Gears server: what started it, how it went, and its trace (each
+/// step's input and output, as JSON). The newest runs of each workflow are kept.
+/// </summary>
+[DbTable("gears_workflow_runs")]
+public class GearsWorkflowRun : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment it ran in (its slug).</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The workflow's name.</summary>
+    public string Workflow { get; set; } = string.Empty;
+
+    /// <summary>What started it: Manual, Web hook, Record changed, File arrived.</summary>
+    public string Trigger { get; set; } = string.Empty;
+
+    /// <summary>Running, Completed or Failed.</summary>
+    public string Status { get; set; } = string.Empty;
+
+    /// <summary>Who started it, for a manual run.</summary>
+    public string? StartedBy { get; set; }
+
+    /// <summary>When it started and finished (UTC).</summary>
+    public DateTime Started { get; set; }
+    public DateTime? Finished { get; set; }
+
+    /// <summary>Why it failed.</summary>
+    public string? Error { get; set; }
+
+    /// <summary>Its trace: each step's input and output (JSON).</summary>
+    public string Trace { get; set; } = "[]";
+}
+
+/// <summary>
+/// What a person did to a pipeline run, and when (A5's audit): started or cancelled it, or
+/// approved, rejected or corrected items held at a node. Every one goes through the Gears server,
+/// so it's kept here rather than in the environment's work tables.
+/// </summary>
+[DbTable("gears_run_events")]
+public class GearsRunEvent : RecordBase, IGearsRecord
+{
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    public Guid RunId { get; set; }
+    public string Pipeline { get; set; } = string.Empty;
+
+    /// <summary>The node, for a decision on held items.</summary>
+    public string? NodeId { get; set; }
+
+    /// <summary>Started, Cancelled, Approved, Rejected or Corrected.</summary>
+    public string Action { get; set; } = string.Empty;
+
+    /// <summary>How many items it was about.</summary>
+    public int Count { get; set; }
+
+    /// <summary>The values corrected, by name, and the reason given.</summary>
+    public string? Details { get; set; }
+
+    public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>The person's name then.</summary>
+    public string UserName { get; set; } = string.Empty;
+
+    /// <summary>When (UTC).</summary>
+    public DateTime At { get; set; }
+}
+
+/// <summary>
+/// A Schedule trigger's last firing in an environment (decision 36): when it was last due, and
+/// what happened, so the server fires each time once, and the Studio shows it.
+/// </summary>
+[DbTable("gears_schedules")]
+public class GearsScheduleState : RecordBase, IGearsRecord
+{
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>pipeline or workflow.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>The pipeline's or workflow's name.</summary>
+    public string Automation { get; set; } = string.Empty;
+
+    /// <summary>The Schedule trigger node's id.</summary>
+    public string NodeId { get; set; } = string.Empty;
+
+    /// <summary>When it was last due, fired or not (UTC); the next time is after it.</summary>
+    public DateTime LastDue { get; set; }
+
+    /// <summary>When it last started a run (UTC).</summary>
+    public DateTime? LastFired { get; set; }
+
+    /// <summary>What happened last: the run it started, or why it missed.</summary>
+    public string? LastResult { get; set; }
+
+    /// <summary>Whether it missed its last time.</summary>
+    public bool Missed { get; set; }
+}
+
+/// <summary>
+/// A project's model saves on Development that aren't built yet (Project-Build-Plan step 1): the
+/// commit of the first, how many, and each save's changes to the datasets' values (renames and
+/// removals are known only then), applied in order by the build. While there is one, Development's
+/// applied commit stays at the last build, so promotion takes only built commits.
+/// </summary>
+[DbTable("gears_pending_builds")]
+public class GearsPendingBuild : RecordBase, IGearsRecord
+{
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The first unbuilt save's commit.</summary>
+    public string Since { get; set; } = string.Empty;
+
+    /// <summary>How many saves wait for the build.</summary>
+    public int Saves { get; set; }
+
+    /// <summary>Each save's dataset changes, in order: a JSON array of arrays of <c>DatasetSync</c>.</summary>
+    public string Syncs { get; set; } = "[]";
+
+    /// <summary>The saves' model changes, in order (a JSON array of <c>ModelChange</c>): risky ones are confirmed at the build.</summary>
+    public string Changes { get; set; } = "[]";
+
+    /// <summary>When the first was saved (UTC).</summary>
+    public DateTime At { get; set; }
+}
+
+/// <summary>
+/// The install's AI provider (AI-Studio-Plan step 1), one row: how Gears reaches the model (an
+/// address, a protocol, the key, protected (see <c>ISecretProtector</c>), and the model), whether
+/// it's on, who may use it, and a monthly token limit.
+/// </summary>
+[DbTable("gears_ai_settings")]
+public class GearsAiSettings : RecordBase, IGearsRecord
+{
+    /// <summary>Whether the Studio offers AI.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>The API it speaks: <c>Messages</c> (Anthropic) or <c>ChatCompletions</c> (OpenAI and compatible).</summary>
+    public string Protocol { get; set; } = "Messages";
+
+    /// <summary>The API's base address; empty for the protocol's own (api.anthropic.com, api.openai.com/v1).</summary>
+    public string? BaseAddress { get; set; }
+
+    /// <summary>The API key, protected; none for a local endpoint that takes none.</summary>
+    public string? ApiKey { get; set; }
+
+    /// <summary>The model's id, as the provider names it.</summary>
+    public string Model { get; set; } = string.Empty;
+
+    /// <summary>The most a reply may be, in tokens; none for Gears' default.</summary>
+    public int? MaxOutputTokens { get; set; }
+
+    /// <summary>Who may use it: <c>Builders</c> (anyone who can build a project) or <c>Administrators</c>.</summary>
+    public string Access { get; set; } = "Builders";
+
+    /// <summary>The most tokens (in and out) the install uses in a month; none for no limit.</summary>
+    public long? MonthlyTokenLimit { get; set; }
+
+    /// <summary>When it was last changed.</summary>
+    public DateTime Updated { get; set; }
+}
+
+/// <summary>What one AI request used (AI-Studio-Plan step 1): who, for which project and where, and its tokens.</summary>
+[DbTable("gears_ai_usage")]
+public class GearsAiUsage : RecordBase, IGearsRecord
+{
+    /// <summary>When.</summary>
+    public DateTime At { get; set; }
+
+    /// <summary>Who asked.</summary>
+    public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>Their name then, for the list.</summary>
+    public string UserName { get; set; } = string.Empty;
+
+    /// <summary>The project's id, or none (the connection test, a new project's plan).</summary>
+    public string? ProjectId { get; set; }
+
+    /// <summary>Where it was asked: <c>test</c>, <c>model-builder</c>, <c>app-builder</c>, <c>automations</c>, <c>scaffold</c>.</summary>
+    public string Where { get; set; } = string.Empty;
+
+    /// <summary>The model that answered.</summary>
+    public string Model { get; set; } = string.Empty;
+
+    /// <summary>Tokens read.</summary>
+    public long InputTokens { get; set; }
+
+    /// <summary>Tokens written.</summary>
+    public long OutputTokens { get; set; }
+}
+
+/// <summary>A sample record loaded into an environment's database (AI-Studio-Plan step 5), kept so the next load replaces it.</summary>
+[DbTable("gears_ai_samples")]
+public class GearsAiSample : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>Its model.</summary>
+    public string Model { get; set; } = string.Empty;
+
+    /// <summary>Its ref in the samples, if it had one.</summary>
+    public string? Ref { get; set; }
+
+    /// <summary>The record's key, as text.</summary>
+    public string RecordId { get; set; } = string.Empty;
+}
+
+/// <summary>When a project's samples were last loaded into an environment, and which (by their hash).</summary>
+[DbTable("gears_ai_sample_loads")]
+public class GearsAiSampleLoad : RecordBase, IGearsRecord
+{
+    /// <summary>The project.</summary>
+    public Key ProjectId { get; set; } = Key.NewKey();
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The samples' hash: a load of the same ones again is skipped.</summary>
+    public string Hash { get; set; } = string.Empty;
+
+    /// <summary>The commit they were read at.</summary>
+    public string Commit { get; set; } = string.Empty;
+
+    /// <summary>When.</summary>
+    public DateTime At { get; set; }
+
+    /// <summary>How many records it added.</summary>
+    public int Records { get; set; }
+}
+
+/// <summary>
+/// A note the AI keeps between chats (AI-Studio-Plan step 7): about a builder (<see cref="OwnerId"/>),
+/// or about a project (<see cref="ProjectId"/>), written by the AI or by a builder.
+/// </summary>
+[DbTable("gears_ai_notes")]
+public class GearsAiNote : RecordBase, IGearsRecord
+{
+    /// <summary>The builder it's about (their id); none for a project's.</summary>
+    public string? OwnerId { get; set; }
+
+    /// <summary>The project it's about (its id); none for a builder's own.</summary>
+    public string? ProjectId { get; set; }
+
+    /// <summary>What it says.</summary>
+    public string Text { get; set; } = string.Empty;
+
+    /// <summary>When it was written.</summary>
+    public DateTime Written { get; set; }
+
+    /// <summary>When it was last changed.</summary>
+    public DateTime Updated { get; set; }
+
+    /// <summary>Whether the AI wrote it (last), rather than a builder.</summary>
+    public bool ByAi { get; set; }
+
+    /// <summary>Who wrote it (last), or whose chat it was.</summary>
+    public string WrittenBy { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// A staged build of a new project (AI-Build-Quality-Plan step 6, <see cref="Ai.AiBuilds"/>): the
+/// approved plan, its steps (as JSON) and where it is.
+/// </summary>
+[DbTable("gears_ai_builds")]
+public class GearsAiBuild : RecordBase, IGearsRecord
+{
+    public string ProjectId { get; set; } = string.Empty;
+    public string UserId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    /// <summary>The plan, as JSON.</summary>
+    public string Plan { get; set; } = "{}";
+    /// <summary>Its steps, as a JSON list of <see cref="Ai.AiBuildStep"/>.</summary>
+    public string Steps { get; set; } = "[]";
+    /// <summary>Running, Paused, Building or Done.</summary>
+    public string State { get; set; } = "Running";
+    public DateTime Created { get; set; }
+    public DateTime Updated { get; set; }
+    /// <summary>Gears' build of the project once every step is through.</summary>
+    public string? BuildRun { get; set; }
+}
+
+/// <summary>
+/// An AI turn in the turn log (AI-Build-Quality-Plan step 4, <see cref="Ai.AiTurnLog"/>): who, where,
+/// the model, the prompt, its steps (as JSON), the reply, how it ended and the tokens.
+/// </summary>
+[DbTable("gears_ai_turns")]
+public class GearsAiTurn : RecordBase, IGearsRecord
+{
+    public DateTime At { get; set; }
+    public DateTime? Ended { get; set; }
+    public string UserId { get; set; } = string.Empty;
+    public string UserName { get; set; } = string.Empty;
+    public string? ProjectId { get; set; }
+    public string? ProjectName { get; set; }
+
+    /// <summary>Where: a chat's place (model-builder, app-builder, automations, scaffold), or plan.</summary>
+    public string Where { get; set; } = string.Empty;
+    public string? Model { get; set; }
+    public string Prompt { get; set; } = string.Empty;
+
+    /// <summary>Its steps, as a JSON list of <see cref="Ai.AiTurnStep"/>.</summary>
+    public string Steps { get; set; } = "[]";
+    public string? Reply { get; set; }
+
+    /// <summary>Running, Done, Unsaved, Failed or Stopped.</summary>
+    public string Outcome { get; set; } = "Running";
+    public string? Error { get; set; }
+    public string? Commit { get; set; }
+    public int ToolCalls { get; set; }
+    public long InputTokens { get; set; }
+    public long OutputTokens { get; set; }
+}
+
+/// <summary>
+/// A link to one file of an environment (File-Viewer-Plan step 3): public, or for people signed in.
+/// Only its token's hash is kept (<see cref="Files.FileShareService"/>).
+/// </summary>
+[DbTable("gears_file_shares")]
+public class GearsFileShare : RecordBase, IGearsRecord
+{
+    /// <summary>The project (its id).</summary>
+    public string ProjectId { get; set; } = string.Empty;
+
+    /// <summary>The environment's slug.</summary>
+    public string Environment { get; set; } = string.Empty;
+
+    /// <summary>The file's id in the environment's catalog.</summary>
+    public string FileId { get; set; } = string.Empty;
+
+    /// <summary>The file's name when it was shared, for listing links.</summary>
+    public string FileName { get; set; } = string.Empty;
+
+    /// <summary>Whether it opens with no sign-in.</summary>
+    public bool Public { get; set; }
+
+    /// <summary>The SHA-256 of its token (hex).</summary>
+    public string TokenHash { get; set; } = string.Empty;
+
+    /// <summary>When it was made.</summary>
+    public DateTime Created { get; set; }
+
+    /// <summary>Who made it (their id), and their name then.</summary>
+    public string CreatedById { get; set; } = string.Empty;
+    public string CreatedBy { get; set; } = string.Empty;
+
+    /// <summary>When it stops opening; none for never.</summary>
+    public DateTime? Expires { get; set; }
+
+    /// <summary>How many times its page was opened, and when last.</summary>
+    public int Opens { get; set; }
+    public DateTime? LastOpened { get; set; }
+
+    /// <summary>When it was revoked, and by whom; none while it isn't.</summary>
+    public DateTime? Revoked { get; set; }
+    public string? RevokedBy { get; set; }
 }

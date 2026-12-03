@@ -42,7 +42,7 @@ public sealed record PromotionPlan(
 /// migrations against the target database, then pins the commit.
 /// </summary>
 public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, LicenseService licenses,
-    Vault.ProjectVault vault, Hosting.NodeCatalogs catalogs)
+    Vault.ProjectVault vault, Hosting.NodeCatalogs catalogs, Automation.ModelLibraries libraries)
 {
     // The last preview per project and target: the commit it was for, and its migrations.
     private readonly ConcurrentDictionary<(Key Project, EnvironmentSlug Target), (string Commit, IReadOnlyList<DatabaseStep> Steps)> _previews = new();
@@ -137,6 +137,8 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
                     context.Log("  The datasets' values couldn't all be written.");
             }
             environments.MarkApplied(project, target, commit, new ReleaseNote(user, $"Promote to {Name(project, target)}"));
+            // Its workflows run on the server: their models compile now, not on the first web hook.
+            libraries.WarmAt(project, target, commit);
             _previews.TryRemove((project.Id, target), out _);
             context.Log($"  {Name(project, target)} is on {Short(commit)}.");
             // The vault's names come along, without values: they're filled in on the target.
@@ -196,29 +198,34 @@ public sealed class PromotionService(ProjectWorkspace workspace, EnvironmentServ
             context.Log("The build failed.");
             return null;
         }
-        return await PipelinesRunAsync(project, folder, commit, context) ? folder : null;
+        return await PipelinesRunAsync(project, target, folder, commit, context) ? folder : null;
     }
 
     /// <summary>
-    /// Whether the commit's pipelines can run in the target: a commit with pipelines needs a
-    /// Worker, and its Worker's pipelines must pass their checks against the node types it was
-    /// built with (a node type the code no longer has, say). Logs why not.
+    /// Whether the commit's pipelines can run in the target: the checkout's Worker must build with
+    /// its node projects (or, for a commit from before Project-Build-Plan step 4a, the Worker Gears
+    /// generates for it, with its node packages), and the pipelines must pass their checks against
+    /// its node types (a node type a node project no longer has, say). Logs why not. A
+    /// commit with no pipelines needs no Worker.
     /// </summary>
-    private async Task<bool> PipelinesRunAsync(GearsProject project, string folder, string commit, BuildContext context)
+    private async Task<bool> PipelinesRunAsync(GearsProject project, EnvironmentSlug target, string folder, string commit, BuildContext context)
     {
         var pipelines = Path.Combine(folder, WorkerProject.PipelinesFolder.Replace('/', Path.DirectorySeparatorChar));
-        var hasPipelines = Directory.Exists(pipelines) && Directory.EnumerateFiles(pipelines, "*.json").Any();
-        if (!WorkerProject.Exists(folder, project.RootNamespace))
-        {
-            if (hasPipelines)
-                context.Log("The commit has pipelines in .gears/pipelines but no Worker to run them. Add a Worker in Settings, then promote again.");
-            return !hasPipelines;
-        }
-        context.Log("Checking the pipelines against the Worker's node types.");
+        if (!Directory.Exists(pipelines) || !Directory.EnumerateFiles(pipelines, "*.json").Any())
+            return true;
+        context.Log("Building the Worker and checking the pipelines against its node types.");
         Hosting.NodeCatalog catalog;
         try
         {
-            catalog = (await catalogs.DescribeAsync(project, folder, commit, context.Token))!;
+            var (build, generated, packages) = await workspace.BuildWorkerAsync(project, target, folder, context.Log, context.Token);
+            foreach (var problem in packages.Problems)
+                context.Log($"  {problem}");
+            if (!build.Succeeded)
+            {
+                context.Log("The Worker didn't build, so the commit's pipelines couldn't run. It isn't promoted.");
+                return false;
+            }
+            catalog = await catalogs.DescribeGeneratedAsync(project, generated, commit, context.Token);
         }
         catch (GearsException ex)
         {

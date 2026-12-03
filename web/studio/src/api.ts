@@ -31,8 +31,104 @@ export interface Project {
 }
 
 export interface Member { userId: string; email: string; name: string; role: ProjectRole }
+/** A User Group in an environment: its name, what it's for, and its members' user ids. */
+export interface GroupView { id: string; name: string; description: string | null; members: string[] }
+
+/** What a User Group may do with a model's records (.gears/model-access.json). */
+export interface ModelGrant { create: boolean; read: boolean; update: boolean; delete: boolean }
+/** The models limited to User Groups: model name, then group name. A model not here works by roles alone. */
+export interface ModelAccessFile { models: Record<string, Record<string, ModelGrant>> }
+/** The grants at Development's head, and the models there are (saved ones). */
+export interface ModelAccessState { commit: string | null; access: ModelAccessFile; models: string[] }
 export interface DirectoryUser { id: string; email: string; name: string }
 export interface ProviderInfo { provider: Provider; navigations: boolean; references: boolean; migrations: boolean; isDefault: boolean }
+
+// Export and import (Project-Export-Plan): a project's design as one JSON document.
+/** An export, as read from its file; only what the Studio shows of it is typed. */
+export interface GearsExportDocument { format: string; kind: 'Project' | 'Piece'; name: string; exportedAt: string; gearsVersion?: string | null; provider?: string | null; [key: string]: unknown }
+/** What an export needs that never travels, by name. */
+export interface ExportNeeds {
+  credentials: { name: string; shape: string | null; usedBy: string[] }[]
+  secrets: { name: string; usedBy: string[] }[]
+  storages: { name: string; kind: string; settings: string[] }[]
+  mail: boolean
+  groups: string[]
+  nodePackages: { id: string; version: string; feed: string | null }[]
+}
+export type ImportItemStatus = 'New' | 'Same' | 'Clash'
+export interface ImportPlanItem { kind: string; name: string; status: ImportItemStatus }
+/** What importing an export would do: each item, what it needs, and warnings (another provider). */
+export interface ImportPlan { name: string; provider: string | null; items: ImportPlanItem[]; needs: ExportNeeds; warnings: string[] }
+export type ImportChoice = 'Skip' | 'Replace' | 'KeepBoth'
+export interface ImportAnswer { kind: string; name: string; choice: ImportChoice; newName?: string | null }
+/** An import started: the project (a new one's id), and the run that commits it (none when nothing changed). */
+export interface ImportStarted { project: string; run: BuildRun | null }
+export interface ItemRef { kind: string; name: string }
+/** A NuGet feed node packages come from: never its password, only whether it has one. */
+export interface PackageFeed { name: string; source: string; userName: string | null; hasPassword: boolean }
+/** A feed to keep: a password of null keeps the one it has; `clearPassword` takes it off. */
+export interface PackageFeedInput { name: string; source: string; userName: string | null; password: string | null; clearPassword?: boolean }
+/** The APIs Gears speaks to a model: Anthropic's Messages, or OpenAI's Chat Completions (and the many that speak it). */
+export type AiProtocol = 'Messages' | 'ChatCompletions'
+/** Who may use AI. */
+export type AiAccess = 'Builders' | 'Administrators'
+/** The install's AI provider, as Administration shows it: never the key, only whether there is one. */
+export interface AiSettings { enabled: boolean; protocol: AiProtocol; baseAddress: string | null; hasKey: boolean; model: string; maxOutputTokens: number | null; access: AiAccess; monthlyTokenLimit: number | null }
+/** AI settings to keep or test: a key of null keeps the saved one; `clearKey` takes it off. */
+export interface AiSettingsInput { enabled: boolean; protocol: AiProtocol; baseAddress: string | null; apiKey: string | null; model: string; maxOutputTokens: number | null; access: AiAccess; monthlyTokenLimit: number | null; clearKey: boolean }
+/** Whether the signed-in person can use AI now, and if not, why. */
+export interface AiStatus { available: boolean; reason: string | null; model: string | null }
+/** A connection test's outcome. */
+export interface AiTestResult { answered: boolean; calledTool: boolean; reply: string | null; model: string | null; inputTokens: number; outputTokens: number; milliseconds: number; problem: string | null }
+/** This month's AI use, against the limit, by person. */
+/** A turn in the AI turn log (administrators): how it ended, and what it used. */
+/** A question the planner asks (AI-Build-Quality-Plan step 5): its choices, one marked as recommended. */
+export interface AiQuestion { question: string; header: string | null; multiple: boolean; options: { label: string; description: string | null; recommended: boolean }[] }
+/** A step of a staged build (AI-Build-Quality-Plan step 6). */
+export interface AiBuildStep {
+  id: string; kind: string; title: string; instructions: string; state: 'Pending' | 'Running' | 'Done' | 'Failed' | 'Stopped' | 'Skipped'
+  summary: string | null; error: string | null; commit: string | null; turnId: string | null
+}
+/** A staged build: its steps, and where it is. */
+export interface AiBuildView { id: string; projectId: string; name: string; state: 'Running' | 'Paused' | 'Building' | 'Done'; steps: AiBuildStep[]; created: string; buildRun: string | null }
+export interface AiTurnSummary {
+  id: string; at: string; ended: string | null; userName: string; projectId: string | null; projectName: string | null; where: string; model: string | null
+  prompt: string; outcome: 'Running' | 'Done' | 'Unsaved' | 'Failed' | 'Stopped'; toolCalls: number; inputTokens: number; outputTokens: number; error: string | null
+}
+/** A turn's step: the reply's text, a tool called (its input), what it gave back, an error, or a note. */
+export interface AiTurnStep { kind: 'text' | 'tool' | 'result' | 'error' | 'note'; name: string | null; text: string | null; at: string }
+export interface AiTurnView { turn: AiTurnSummary; steps: AiTurnStep[]; reply: string | null; commit: string | null }
+export interface AiUsage { from: string; requests: number; inputTokens: number; outputTokens: number; limit: number | null; users: { userName: string; requests: number; inputTokens: number; outputTokens: number }[] }
+/** Where a chat is: which builder, and so which tools it has. */
+export type AiPlace = 'model-builder' | 'app-builder' | 'automations' | 'scaffold'
+/** A message of a chat so far. */
+export interface AiChatMessage { role: 'user' | 'assistant'; text: string }
+/**
+ * What a chat's turn says as it goes: more of the reply (text), a tool called and on what (tool),
+ * what it did (result, saved or not), the turn's commit (saved), what stopped it (unsaved), a
+ * problem (error), and the end (done).
+ */
+export interface AiEvent { type: 'text' | 'tool' | 'result' | 'saved' | 'unsaved' | 'error' | 'done' | 'plan' | 'questions' | 'project' | 'build' | 'staged' | 'step'; text?: string; tool?: string; saved?: boolean; commit?: string; changes?: string[]; issues?: string[] }
+/** A project's sample data (AI-Studio-Plan step 5): each model's sample records, and when they were last loaded into Development. */
+export interface SampleState { models: { model: string; records: number }[]; loadedAt: string | null; loadedRecords: number; current: boolean }
+/** A part of a new project's plan: a model, a pick list, a page or a workflow, with its details (a model's fields, a list's values). */
+export interface AiPlanItem { name: string; description: string | null; details: string[] }
+/** A new project's plan (AI-Studio-Plan step 6), as the AI proposes it and the builder edits it. */
+export interface AiPlan { name: string; description: string | null; models: AiPlanItem[]; pickLists: AiPlanItem[]; pages: AiPlanItem[]; workflows: AiPlanItem[]; sampleData: boolean }
+/** A note the AI keeps (AI-Studio-Plan step 7): about you, or about a project. */
+export interface AiNote { id: string; text: string; about: 'me' | 'project'; updated: string; byAi: boolean; writtenBy: string }
+/** A share link (File-Viewer-Plan): never its token, which comes back only when it's made. */
+export interface FileShare {
+  id: string; environment: string; fileId: string; fileName: string; public: boolean; created: string; createdBy: string; expires: string | null
+  opens: number; lastOpened: string | null; revoked: string | null; revokedBy: string | null; state: 'Active' | 'Expired' | 'Revoked' | 'Off'; mine: boolean
+}
+/** A new share link, and the token for its address (/share/{token}). */
+export interface FileShareCreated { share: FileShare; token: string }
+/** The file a share link opens, for its page. */
+export interface SharedFile { name: string; size: number; type: string; public: boolean; expires: string | null }
+/** A node package added from a feed, and the commit. */
+export interface NodePackageAdded { id: string; version: string; feed: string; commit: string }
+export interface ExportDependency { kind: string; name: string; usedBy: string }
 export interface Token { id: string; name: string; prefix: string; created: string; expires: string | null; lastUsed: string | null }
 export interface Device { deviceCode: string; userCode: string; verificationUri: string; verificationUriComplete: string | null; expiresIn: number; interval: number }
 export interface Poll { status: 'Pending' | 'SlowDown' | 'Expired' | 'Denied' | 'Approved'; user: User | null }
@@ -118,7 +214,9 @@ export type TextCheck = 'Email' | 'Phone' | 'Url' | 'Pattern'
  * (stepper, number, currency, percent); `hidden`: left off the forms Gears makes.
  */
 export interface PropertyForm {
-  accept?: string | null; maxSize?: number | null; input?: string | null; placeholder?: string | null; help?: string | null
+  accept?: string | null; maxSize?: number | null; input?: string | null
+  /** A File's storage (the Storages page); App files when unset. */
+  storage?: string | null; placeholder?: string | null; help?: string | null
   mask?: string | null; decimals?: number | null; hidden?: boolean
   /** Shown but not changed on forms: a database's column the app reads but leaves to the other application. */
   readOnly?: boolean
@@ -172,6 +270,10 @@ export interface RecordModel {
   embedded?: boolean
   /** A shape (Automation): a structure only, such as a pipeline's target. It has a class but no table, migrations, routes or forms. */
   shape?: boolean
+  /** A file type: its records describe files in File Storage, one per file, keyed by the file's id. A file with no type is Unclassified. */
+  fileType?: boolean
+  /** A file type's File Category, by name (.gears/file-categories.json): every file type needs one of the project's. */
+  fileCategory?: string | null
   /** An External Data Source's model: the Project Database model it was added as (with its own class and table), which pipelines store its records in. */
   projectModel?: string | null
   properties: PropertyModel[]
@@ -274,6 +376,12 @@ export interface CsvPreview { columns: string[]; rows: string[][]; error: string
 export type FileStatus = string
 
 /** A file in an environment's Project Database file store (without its content). */
+/** An upload in parts: where it is (`received` is where the next part starts). */
+export interface UploadView { id: string; fileName: string; length: number; received: number; minimumPartSize: number; storage: string | null; expiresAt: string }
+/** Files up to this go in one request; larger ones in parts of `uploadPartBytes`. */
+export const singleUploadBytes = 16 * 1024 * 1024
+export const uploadPartBytes = 8 * 1024 * 1024
+
 export interface StoredFile {
   id: string
   fileName: string
@@ -286,10 +394,18 @@ export interface StoredFile {
   deletedAt: string | null
   deletedBy: string | null
   tags: string[]
+  /** The storage its content is in; null for App files, the Project Database's own. */
+  storage?: string | null
   /** The external data source it's the file of, when it's one. */
   dataSource: string | null
   /** Gears' own metadata (keys starting `gears.`), read-only. */
   system: Record<string, string>
+  /** What a scan read from its storage and content (`source.*`, without the prefix), read-only. */
+  source?: Record<string, string> | null
+  /** Where it is in its storage (`/Invoices/march.pdf`); null when its storage keeps no paths. */
+  path?: string | null
+  /** Its file type (a file type model's name); null when it's Unclassified. */
+  fileType?: string | null
 }
 
 /** A secret in an environment's vault, as the Studio lists it: never its value. */
@@ -300,10 +416,91 @@ export interface VaultSecret {
   hasValue: boolean
   updatedAt: string | null
   updatedBy: string | null
+  /** The key of its credential shape when it's a credential (its fields as one secret); null for a plain secret. */
+  shape?: string | null
 }
+
+/** A field of a credential shape, for its form. */
+export interface CredentialField {
+  name: string; label: string; type: 'text' | 'number' | 'boolean' | 'choice' | 'date' | 'json'
+  /** Hidden as it's typed, and never shown once saved. */
+  secret: boolean
+  required: boolean; help: string | null; options: string[] | null; default?: unknown
+}
+/** A credential shape: what a credential of it holds, and whether it has a Test. */
+export interface CredentialShape {
+  key: string; name: string; kind: 'ApiKey' | 'Basic' | 'Bearer' | 'Custom'; description: string | null
+  fields: CredentialField[]; integration: string | null; testable: boolean
+}
+/** A kind of storage an environment can connect. */
+export interface StorageKind {
+  kind: string; name: string; description: string | null; credentials: string | null; settings: NodeSettingField[]; integration: string | null
+  /** Whether Gears can make its locations (a managed storage's folder or bucket). */
+  creatable?: boolean
+}
+/** A storage as `.gears/storage.json` keeps it. Its name and kind don't change once it's added. */
+export interface StorageDefinition {
+  name: string; description?: string | null; kind: string
+  /** Managed by the app (Gears can make it), or connected (managed elsewhere). */
+  managed: boolean
+  /** Gears only reads it; only a connected storage can be. */
+  readOnly: boolean
+  /** The largest upload, in MB; null for no limit of its own. */
+  maxUploadMb?: number | null
+  /** The Vault name of the credential it signs in with, the same in every environment. */
+  credential?: string | null
+  scan?: Record<string, unknown> | null
+  rules?: unknown[] | null
+}
+/** A storage in an environment: its kind as the environment knows it (null when it doesn't), and whether its location is set there. */
+export interface StorageView { storage: StorageDefinition; kind: StorageKind | null; locationSet: boolean }
+export interface StorageList { commit: string | null; storages: StorageView[]; kinds: StorageKind[] }
+/** A file linked to a record: by a File property (its name), or without one (a name of its own, or none). */
+export interface LinkedFile { file: StoredFile; property: string | null; linkedAt: string | null; linkedBy: string | null }
+/** A file's type: a file type model's name (or Unclassified), and its record's fields. */
+export interface FileClassification { fileId: string; type: string; values: Record<string, unknown> | null }
+/** A connected storage's last scan in an environment, and the pipeline that scans it (its Index pipeline). */
+export interface StorageScanView {
+  storage: string; pipeline: string | null; startedAt: string | null; finishedAt: string | null; lastFinishedAt: string | null
+  seen: number; added: number; changed: number; removed: number; error: string | null
+  /** Why its scans can't be read here (no location yet); null when they can. */
+  unavailable: string | null
+}
+/** Where a storage is in an environment: its kind's settings (the defaults while it isn't set). */
+export interface StorageLocation { storage: string; kind: string; settings: Record<string, unknown>; set: boolean }
+/** An integration: an outside system's credentials, storages, options and nodes. `shipped` ones come with Gears. */
+export interface IntegrationInfo {
+  key: string; name: string; description: string | null; icon: string | null; docsUrl: string | null; version: string | null; assembly: string
+  credentials: CredentialShape[]; storages: StorageKind[]; options: string[]; nodeTypes: string[]; shipped: boolean
+}
+/** What an environment can use: Gears' own shapes and storages, and its integrations. */
+export interface EnvironmentIntegrations { shapes: CredentialShape[]; storages: StorageKind[]; integrations: IntegrationInfo[] }
+/** A credential as the Studio edits it: its fields, never its secrets' values (`secretsSet` says which have one). */
+export interface CredentialView { name: string; description: string | null; shape: string; values: Record<string, unknown>; secretsSet: string[] }
+/** Whether a credential signed in. */
+export interface CredentialTestResult { succeeded: boolean; message: string }
+/** A page of values an options source gives a picker. */
+export interface OptionsPage { items: { value: string; label: string; description: string | null }[]; cursor: string | null }
 
 /** An environment's vault. `available` is false before its database exists. */
 export interface VaultListing { available: boolean; message: string | null; secrets: VaultSecret[] }
+
+/** How the connection to a mail server is secured. */
+export type MailSecurity = 'Auto' | 'StartTls' | 'Tls' | 'None'
+
+/** An environment's mail server, which its workflows' Email nodes send through. The password is a Vault secret's name. */
+export interface MailServerSettings {
+  host: string
+  port: number
+  security: MailSecurity
+  user: string | null
+  passwordSecret: string | null
+  fromAddress: string
+  fromName: string | null
+}
+
+/** An environment's mail server: no settings until it's set up, and why it can't send yet. */
+export interface MailServerInfo { settings: MailServerSettings | null; updatedAt: string | null; updatedBy: string | null; problem: string | null }
 
 // ---- Page Builder ----
 // The component types (ComponentCatalog on the server) and pages as saved in .gears/pages/.
@@ -323,6 +520,8 @@ export interface PropertyDefinition {
   unit: string | null
   /** For options: each can have an icon. */
   optionIcons?: boolean
+  /** For text: what it's picked from (a storage, a file type, several file types); the value stays text. */
+  picker?: 'storage' | 'fileType' | 'fileTypes' | null
 }
 export interface EventDefinition { name: string; label: string; description: string; source: string | null }
 export interface MethodParameter { name: string; label: string; kind: PropertyKind; required: boolean }
@@ -371,6 +570,8 @@ export interface ComponentCatalog {
   variableTypes: string[]; paramTypes: string[]
   /** A data item's events and methods (it isn't placed, so it has no properties). */
   dataItem: ComponentType
+  /** What the Application's footer holds: these component types, and of the page's properties only these. */
+  footer: { types: string[]; props: string[] }
 }
 export interface GridLayout { x: number; y: number; w: number; h: number }
 export interface ComponentEventHandler {
@@ -412,6 +613,8 @@ export interface ValidationRule {
 }
 export interface PageIssue { page: string; path: string; message: string }
 export interface PageSet { commit: string | null; pages: PageDocument[]; issues: PageIssue[] }
+/** The Application's footer (.gears/footer.json), a page that holds components only; null until it's built. */
+export interface FooterState { commit: string | null; footer: PageDocument | null; issues: PageIssue[] }
 
 /** Files and bytes for one kind of file, or one month (`yyyy-MM`). */
 export interface FileTotal { label: string; files: number; bytes: number }
@@ -433,8 +636,8 @@ export interface FileStorageTotals {
   largest: StoredFile[]
 }
 
-/** Whether a file's status has `flag` ("Attached", "Orphaned" or "Deleted"). */
-export const hasFileStatus = (file: StoredFile, flag: 'Attached' | 'Orphaned' | 'Deleted') =>
+/** Whether a file's status has `flag` ("Attached", "Orphaned", "Deleted" or "Missing"). */
+export const hasFileStatus = (file: StoredFile, flag: 'Attached' | 'Orphaned' | 'Deleted' | 'Missing') =>
   file.status.split(',').map(s => s.trim()).includes(flag)
 
 /** An environment's file for a data source, in its Project Database file store; `id` is the file's there. */
@@ -449,11 +652,27 @@ export interface DataSourceLoad {
   problemCount: number; problems: DataSourceLoadProblem[]
 }
 export interface DataSourceLoadRows { columns: string[]; rows: unknown[][]; total: number }
-export interface ProjectModel { document: ModelDocument; provider: Provider; navigations: boolean; references: boolean; migrations: boolean; canEdit: boolean }
+export interface ProjectModel {
+  document: ModelDocument; provider: Provider; navigations: boolean; references: boolean; migrations: boolean; canEdit: boolean
+  /** What's saved and not built yet (Project-Build-Plan step 1). */
+  build: BuildPreview
+}
+/** Development's built commit, and the model saves since that a build would build (risky ones need confirming). */
+export interface BuildPreview {
+  builtCommit: string | null; saves: number; since: string | null; changes: ModelChange[]; needsConfirmation: boolean
+  /** The running parts a build restarts: they read files changed since they started (GET /build only). */
+  parts?: { part: 'Api' | 'Worker'; commit: string | null; running: boolean }[]
+  /** Whether a build has anything to do. */
+  needed?: boolean
+}
 export interface ModelIssue { path: string; message: string }
 export interface ModelChange { risk: 'Safe' | 'Risky' | 'Destructive'; target: string; description: string }
 export interface SaveResult { issues: ModelIssue[]; changes: ModelChange[]; needsConfirmation: boolean }
 export type BuildStatus = 'Queued' | 'Running' | 'Succeeded' | 'Warning' | 'Failed'
+/** The project's Worker: whether it can run one (Gears makes it), whether one is still in its code, and where moving that one puts its node types. */
+/** A group of pipelines or workflows (.gears/groups.json): System is Gears' own. */
+export interface AutomationGroup { name: string; items: string[]; system: boolean }
+export interface ProjectWorkerInfo { hasWorker: boolean; folder: string; nodeProjects: string[]; packages: string[] }
 export interface BuildRun { id: string; title: string; status: BuildStatus; commit: string | null; started: string | null; finished: string | null; log: string | null }
 export interface Commit { commit: string; author: string; date: string; subject: string }
 /** An environment's slug, as addresses name it: `development`, `staging`. */
@@ -477,10 +696,23 @@ export interface AppLogLine { id: number; time: string; error: boolean; text: st
 /** One of an environment's workers (a pool its pipelines' nodes name), and how it runs there. */
 export interface EnvironmentWorker { name: string; enabled: boolean; concurrency: number; batchSize: number; nodes: string[] }
 export type WorkerChange = Omit<EnvironmentWorker, 'nodes'>
+/** How a Worker runs one pool. */
+export interface PoolSettings { enabled: boolean; concurrency: number; batchSize: number }
+export type WorkerRunBy = 'Gears' | 'Elsewhere'
+/** A Worker process that reported in. */
+export interface WorkerReport { machine: string; processId: number; pools: string[]; lastSeen: string; started: string }
+/** One of an environment's Workers: what it runs, its process when Gears runs it, and what reported in under its id. */
+export interface WorkerInstance {
+  id: string; runBy: WorkerRunBy; enabled: boolean; pools: string[]; settings: Record<string, PoolSettings>
+  status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean; reports: WorkerReport[]
+}
+export interface WorkerRequest { runBy: WorkerRunBy; enabled: boolean; pools: string[]; settings: Record<string, PoolSettings> }
 /** An environment's Worker: its process (like an app's), the pipelines at its commit and its workers. */
 export interface WorkerInfo {
   kind: EnvironmentSlug; status: AppStatus; commit: string | null; started: string | null; message: string | null; wanted: boolean
   hasWorker: boolean; environmentCommit: string | null; pipelines: string[]; unreadable: string[]; workers: EnvironmentWorker[]
+  /** The environment's Workers (Project-Build-Plan step 5); saved false while it has only the main one it starts with. */
+  instances: WorkerInstance[]; saved: boolean
 }
 /** A lane of a pipeline, such as Extract & Analyze. */
 export interface PipelineStage { id: string; name: string }
@@ -490,14 +722,29 @@ export interface RetryPolicy { attempts: number; delaySeconds: number; whenQuiet
 export interface PipelineNode {
   id: string; type: string; name?: string | null; stage?: string | null; worker: string
   settings: Record<string, unknown>; retry: RetryPolicy; position?: { x: number; y: number } | null
+  /** A first step's test data (Trigger-Models-Plan step 4): an object or a list of them, saved with the flow; real runs never read it. */
+  testData?: Record<string, unknown> | Record<string, unknown>[] | null
 }
+/** What a trigger with a model sends (Trigger-Models-Plan step 3): test records put as it puts real ones; `sends` is the first. */
+export interface TriggerItemsResult { model: string | null; sends: Record<string, JsonValue> | null; items: Record<string, JsonValue>[]; note: string | null }
 /** A node's output connected to another node. */
 export interface PipelineConnection { from: string; output: string; to: string }
 /** A pipeline as it's saved in .gears/pipelines/{name}.json. */
 export interface PipelineDefinition {
   name: string; description?: string | null; stages: PipelineStage[]; nodes: PipelineNode[]; connections: PipelineConnection[]
+  /** Days a run's states are kept once it's over; kept for good when empty. */
+  keepStatesDays?: number | null
+  /** Groups drawn around nodes, only for looks. */
+  groups?: CanvasGroup[] | null
 }
+/** A labelled rectangle on the canvas; `color` is a Tabler color name. */
+export interface CanvasGroup { id: string; label?: string | null; x: number; y: number; width: number; height: number; color?: string | null }
 /** A problem with a pipeline and where it is (nodes[read], connections[2]); a `code` marks one that depends on the Worker's node types. */
+/** A template a pipeline or workflow starts from (File-Storage-Plan S8 step 6), and the values it asks for. */
+export interface AutomationTemplateView {
+  id: string; kind: 'pipeline' | 'workflow'; title: string; description: string
+  parameters: { name: string; label: string; description: string | null; type: 'Text' | 'Number' | 'Storage' | 'FileType' | 'Model' | 'Email' | 'Time' | 'Boolean'; required: boolean; default: string | null }[]
+}
 export interface PipelineIssue { severity: 'Error' | 'Warning'; path: string; message: string; code?: 'node-type' | 'output' | null }
 export interface PipelineSummary { name: string; description: string | null; nodes: number; connections: number; workers: string[] }
 export interface PipelineSet { commit: string | null; pipelines: PipelineSummary[]; unreadable: { file: string; error: string }[] }
@@ -506,20 +753,117 @@ export interface PipelineState { commit: string | null; pipeline: PipelineDefini
 export interface NodeSettingField {
   name: string; type: 'text' | 'boolean' | 'choice' | 'number' | 'date' | 'json'; label: string; description: string | null; required: boolean
   /** What it picks, so the inspector offers a picker: a model, a shape, a property (of the model the `of` setting names), a data source, a file or an expression. */
-  picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings' | null
+  picks?: 'model' | 'shape' | 'modelOrShape' | 'property' | 'dataSource' | 'file' | 'expression' | 'sourceModels' | 'filters' | 'anyModel' | 'conversions' | 'mappings'
+    | 'assignments' | 'cases' | 'script' | 'pairs' | 'secret' | 'names' | 'template' | 'message' | 'pipeline' | 'code' | 'credential' | 'option' | 'storage' | 'fileType' | null
   of?: string | null
-  /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. */
+  /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. For a credential: the shapes' keys. */
   kinds?: string | null
+  /** For an option: the integration's options source (`s3.buckets`). */
+  source?: string | null
   /** Its value when it isn't set: the settings class's initial value. */
   default?: unknown
   /** For a choice: the values it takes. */
   options?: string[] | null
+  /** When it shows: while `setting` has one of `values` (any set value when empty). Always when unset. */
+  when?: { setting: string; values: string[] } | null
 }
 /** What a pipeline's settings can pick from: the project's models and shapes, its data sources, and Development's files. */
+/** Where a kind of automation's files are. */
+export type AutomationFolder = 'pipelines' | 'workflows'
+/** One step of a workflow run: what came in (the first items), how each went, what it sent on. */
+export interface WorkflowStepTrace {
+  node: string; type: string; started: string; milliseconds: number; input: StepItem[]; inputTotal: number
+  outcomes: StepResult['outcomes']; items: StepItem[]; total: number
+}
+/** A workflow's run on the Gears server; `trace` only when one run is read. */
+/** A pipeline's run in an environment, read from its database (A5). */
+export interface PipelineRunSummary {
+  runId: string; pipeline: string; status: 'Running' | 'Completed' | 'Cancelled'; started: string; startedBy: string | null; commit: string | null
+}
+export type WorkItemStatus = 'Queued' | 'Running' | 'Done' | 'Failed' | 'Skipped' | 'Review' | 'Cancelled' | 'Delayed' | 'Replaced' | 'RolledBack'
+/** A run's counts: items by node and status, by node and output (the canvas), and field results. */
+export interface PipelineRunDetail extends PipelineRunSummary {
+  nodes: { nodeId: string; status: WorkItemStatus; count: number }[]
+  outputs: { nodeId: string; output: string; count: number }[]
+  fields: { nodeId: string; field: string; status: string; count: number }[]
+  /** When its states were deleted, after the time its pipeline keeps them: it can't be rerun or rolled back. */
+  statesDeleted: string | null
+}
+/** An item at a node: how it went, the state it arrived with (input) and left with (result). */
+export interface PipelineRunItem {
+  id: string; nodeId: string; status: WorkItemStatus; output: string | null; message: string | null; attempt: number
+  source: { type: string; id: string } | null; created: string; started: string | null; finished: string | null
+  input: StepState; result: StepState | null
+}
+/** A record's way through a run, first node first, and where its source record went (in every run). */
+export interface PipelineItemPath {
+  runId: string; pipeline: string; source: { type: string; id: string } | null; path: PipelineRunItem[]
+  lineage: { runId: string; pipeline: string; nodeId: string; kind: string; targetType: string | null; targetId: string | null; created: string }[]
+}
+
+/** Items held for a person at a node of a run (decision 35). */
+export interface HeldCount { runId: string; pipeline: string; nodeId: string; count: number }
+/** A decision on held items: the chosen ones, or every one held at a node. */
+export interface HeldRequest {
+  decision: 'Approve' | 'Reject' | 'Retry'; items?: string[]; node?: string; corrections?: Record<string, unknown>; reason?: string; output?: string
+}
+/** Who did what to a run. */
+export interface RunEventInfo { action: string; nodeId: string | null; count: number; details: string | null; by: string; at: string }
+/** Who did what to one of an environment's runs: the History section's Automation list. */
+export interface EnvironmentRunEventInfo extends RunEventInfo { runId: string; pipeline: string }
+/** A property's profile (Analyze's, decision 38): presence, values, formats, range and what won't fit the target. */
+export interface PropertyProfile {
+  property: string; seen: number; null: number; empty: number
+  /** The most common values listed, and how many distinct ones were listed; `others` counts the values past the list's limit. */
+  common: { value: string; count: number }[]; distinct: number; others: number
+  formats: { value: string; count: number }[]; min: string | null; max: string | null; minLength: number | null; maxLength: number | null
+  misfits: { value: string; count: number }[]; attention: string[]
+}
+/** An automation a page can run (decision 42), and the least role that may (decision 43). */
+export interface PageActionInfo { kind: 'pipeline' | 'workflow'; automation: string; nodeId: string; role: string }
+/** What a page action started: a workflow's run and result, or a pipeline's run with an item per row. */
+export interface PageActionResult { kind: string; runId: string | null; status: string; result: unknown; error: string | null; items: number }
+/** A Schedule trigger in an environment: what it says, its next times, and how it went last. */
+export interface ScheduleInfo {
+  kind: 'pipeline' | 'workflow'; automation: string; nodeId: string; nodeName: string | null; description: string; problem: string | null
+  next: string[]; lastFired: string | null; lastResult: string | null; missed: boolean
+}
+export interface ScheduleSet { on: boolean; schedules: ScheduleInfo[] }
+/** An Analyze node's profile in a run. */
+export interface RunNodeProfile { nodeId: string; target: string | null; items: number; properties: PropertyProfile[] }
+/** A model's table, profiled on demand (its first rows, up to a limit). */
+export interface ModelProfile { model: string; target: string | null; rows: number; partial: boolean; properties: PropertyProfile[] }
+/** What a rerun or a rollback did (A5 step 3). */
+export interface ReplayResult { items: number; after: number; skipped: number; deleted: number; restored: number; left: string[] | null }
+
+export interface WorkflowRunInfo {
+  id: string; workflow: string; environment: string; trigger: string; status: 'Running' | 'Completed' | 'Failed'; startedBy: string | null
+  started: string; finished: string | null; milliseconds: number | null; error: string | null; trace: WorkflowStepTrace[] | null
+}
+/** An item's state as a step gets and gives it: its values, its shape, and its fields' results. */
+export interface StepState {
+  values: Record<string, unknown>; shape?: string | null
+  fields?: Record<string, { status: 'ok' | 'ignored' | 'needsReview'; source?: string | null; message?: string | null }> | null
+}
+/** An item a step sent on: out of which output, from which input (or emitted), its state and source record. */
+export interface StepItem { input: number | null; output: string | null; state: StepState; source: { type: string; id: string } | null; emitted: boolean }
+/** What Execute step did: each input's outcome, the items sent on (at most 200; `total` counts them), what it would have written. */
+export interface StepResult {
+  outcomes: { input: number; outcome: 'Success' | 'Failure' | 'Skipped' | 'Review' | 'Waiting'; output: string | null; message: string | null }[]
+  items: StepItem[]; total: number; writes: { model: string; inserted: number; updated: number }[]; log: string[]; milliseconds: number
+}
 export interface PipelineChoices {
   models: RecordModel[]; dataSources: { name: string; kind: DataSourceKind }[]; files: string[]
+  /** Development's Vault secrets, by name. */
+  secrets?: string[]
+  /** Development's credentials, by name, with their shapes' keys. */
+  credentials?: { name: string; shape: string }[]
   /** The project's Converters: what each gives. */
   converters: { name: string; output: PropertyType }[]
+  /** Development's pipelines, by name (Add to pipeline). */
+  pipelines?: string[]
+  /** Development's storages (`.gears/storage.json`), with whether each is connected (the Storage nodes). */
+  storages?: { name: string; kind: string; managed: boolean }[]
 }
 /** A node type in the Worker's build: what the canvas's palette shows. */
 export interface NodeTypeInfo {
@@ -527,13 +871,39 @@ export interface NodeTypeInfo {
   outputs: string[]; settings: NodeSettingField[]; assembly: string | null
   /** The setting whose values are outputs too: an Extract node's output per model. */
   outputsFrom?: string | null
+  /** Its "Add a next step" list; null from a Worker built before kinds. */
+  kind?: NodeKind | null
+  /** One of Gears' own (Ternary.Gears.Core): offered without a Worker build. */
+  standard?: boolean
+  /** For a trigger: an example of the item it starts a run with (its fields, and Starting values' Example). */
+  sends?: Record<string, JsonValue> | null
+  /** The node package it's from. */
+  package?: string | null
+  /** It runs only in the Worker (the Code node): not in workflows, nor with Execute step. */
+  workerOnly?: boolean
+  /** The key of the integration it's part of. */
+  integration?: string | null
 }
-/** The node types the project's Worker was built with (`described` false before its first build). */
+export type NodeKind = 'Ai' | 'App' | 'Transform' | 'Flow' | 'Core' | 'HumanReview' | 'Trigger'
+/** A node package at the commit: its node types, and whether a Worker has been built with it to list them. */
+export interface PalettePackage { id: string; version: string | null; nodeTypes: string[]; read: boolean }
+/**
+ * The node types at an environment's commit, with no build: Gears' own and the node packages'
+ * (`complete` when none waits for a build). `described`: a Worker was built, and the pipelines' checks are from it.
+ */
 export interface NodeCatalogInfo {
   commit: string | null; described: boolean; since: string | null; builtAt: string | null; nodeTypes: NodeTypeInfo[]
   pipelines: { name: string; issues: PipelineIssue[] }[]; unreadable: { file: string; error: string }[]
+  packages?: PalettePackage[]; complete?: boolean
 }
 export interface MigrationStep { category: string; operation: string; succeeded: boolean; changed: boolean; pending: string[] | null; script: string | null }
+/** What runs where in an environment (Project-Dashboard-Plan step 4): Gears' version, the project's
+ * Ternary.Data pin beside the one this Gears ships, and the parts wanted running that are behind its commit. */
+export interface EnvironmentVersions {
+  gears: string
+  ternaryData: { pinned: string | null; shipped: string | null }
+  parts: { part: 'Api' | 'Worker'; commit: string | null; running: boolean; workerId: string }[]
+}
 export interface PromotionPlan {
   target: EnvironmentSlug
   source: EnvironmentSlug
@@ -558,8 +928,26 @@ export type AggregateFunction = 'Count' | 'Sum' | 'Average' | 'Minimum' | 'Maxim
 export interface QueryGroup { field: string; bucket?: DateBucket | null }
 /** A total; `field` null counts rows, `name` null gets "Count" or "Sum of Total". */
 export interface QueryAggregate { function: AggregateFunction; field?: string | null; name?: string | null }
+/** Which rows a join keeps: only those with a match, or every row (its fields empty without one). */
+export type JoinKind = 'Inner' | 'Left'
+/** A pair of fields a join matches: one of what it's joined to, then one of the joined model. */
+export interface JoinMatch { from: string; to: string }
+/**
+ * Another model joined to the rows. Its fields are named `{name}.{field}` everywhere a field is
+ * named. `relation`: the relationship it follows (Gears works out `on` from it); otherwise `on`
+ * matches the fields. `from`: an earlier join's name, or empty for the main model.
+ */
+export interface QueryJoin { name: string; source: string; from?: string | null; kind: JoinKind; relation?: string | null; on: JoinMatch[] }
+/** A many-to-many's join table. */
+export interface QueryLink { table: string; schema?: string | null; from: JoinMatch; to: JoinMatch }
+/**
+ * A relationship a model's queries can join along: its own name, or `{Model}.{Relation}` for the
+ * other side of one another model holds; `many` when a row can match several.
+ */
+export interface QueryRelation { name: string; target: string; many: boolean; on: JoinMatch[]; link?: QueryLink | null }
 export interface QueryModel {
   source: string
+  joins?: QueryJoin[]
   columns: string[]
   /** With groups or aggregates the query summarizes: a row per group, its columns the groups then the totals. */
   groupBy?: QueryGroup[]
@@ -569,10 +957,16 @@ export interface QueryModel {
   skip: number
   take: number | null
 }
-export interface QueryField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[] }
-export interface QuerySource { name: string; fields: QueryField[] }
-/** canRaw: whether the caller may write queries by hand (a database's are read-only, for Builders). */
-export interface QuerySchema { provider: Provider; dialect: string; language: string; canWrite: boolean; canRaw?: boolean; sources: QuerySource[] }
+/** `group`: the Studio's own, for listing a query's fields under their model or join. */
+export interface QueryField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[]; group?: string }
+export interface QuerySource { name: string; fields: QueryField[]; relations?: QueryRelation[] }
+/**
+ * canRaw: whether the caller may write queries by hand (a database's are read-only, for Builders).
+ * datasets: the Project Database's datasets, which queries join (a dataset property's values) but don't query on their own.
+ */
+export interface QuerySchema {
+  provider: Provider; dialect: string; language: string; canWrite: boolean; canRaw?: boolean; sources: QuerySource[]; datasets?: QuerySource[]
+}
 export interface Translation { dialect: string; text: string; language: string; warnings: string[]; columns: { name: string; type: FieldType }[] }
 export interface QueryResult {
   columns: { name: string; type: FieldType | null }[]
@@ -593,9 +987,21 @@ export interface QuerySort { field: string; descending: boolean }
 export interface AppTheme {
   accent?: string | null; font?: ThemeFont | null; base?: ThemeBase | null; radius?: ThemeRadius | null; density?: ThemeDensity | null
   nav?: ThemeNav | null; navFoldable?: boolean | null; navSticky?: boolean | null; navFloating?: boolean | null; container?: ThemeContainer | null
+  /** Colors as #rrggbb; empty or unset for the theme's own. */
+  navColor?: string | null; navText?: string | null
+  footer?: boolean | null; footerColor?: string | null; footerText?: string | null
 }
 export interface AppMenuItem { name: string; children: AppMenuItem[] }
-export interface AppNavigation { menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]> }
+export interface AppNavigation {
+  menu: AppMenuItem[]; hidden: string[]; access: Record<string, string[]>; files?: AppFilesPage | null
+  /** Each page's header is a breadcrumb trail by its place in the menu, ending in its title. */
+  breadcrumbs?: boolean
+}
+/** The app's built-in Files page (File-Storage-Plan S7 step 6): in the menu as the page named `$files`; null title and icon for "Files" and "folders". */
+export interface AppFilesPage { title: string | null; icon: string | null }
+/** The Files page's name in the menu, the hidden pages and the groups' limits. */
+export const filesPageName = '$files'
+
 /** `logo`: whether there is one, fetched from `logoUrl`. */
 /** `frameDomains`: the sites a page's iframes may show (null: any). */
 /** What a model in the API Builder is: the Project Database's, a dataset, or an External Data Source's (read only). */
@@ -613,6 +1019,54 @@ export interface ApiDocs {
   published: boolean; address: string; commit: string | null; release: string | null
   builtAt: string | null; reason: 'applied' | 'requested' | null; hash: string | null; spec: Record<string, unknown> | null
 }
+
+// ---- File Categories (Schema › File Categories, File-Storage-Plan S6b): every file type is in one ----
+/** One of the project's categories. `fileTypes` are the Model Builder's (each file type model names its category). */
+export interface FileCategory { name: string; description?: string | null; fileTypes: string[]; originalName?: string | null }
+/** A reserved category: built in, with the system's own file types (Unclassified; DataSourceFile). */
+export interface ReservedFileCategory { name: string; description: string; fileTypes: string[] }
+/** The categories at the head of Development; `unplaced`: file type models in no category yet. */
+export interface FileCategoriesState { commit: string | null; categories: FileCategory[]; reserved: ReservedFileCategory[]; unplaced: string[] }
+/** What a category grant allows: see, add, change, move, delete, and manage holds (enforced from S9). */
+export interface FilePermissions { see: boolean; add: boolean; change: boolean; move: boolean; delete: boolean; manageHolds: boolean }
+/** A grant to a User Group (by name) or a role below Builder (Viewer, Editor). */
+export interface FileGrant { grantee: string; kind: 'Group' | 'Role'; permissions: FilePermissions; updatedAt?: string | null; updatedBy?: string | null }
+/** A category's grants in an environment; `known`: false for a category the environment doesn't have (its grants do nothing). */
+export interface CategoryGrants { category: string; reserved: boolean; known: boolean; grants: FileGrant[] }
+// ---- The File Explorer (File-Storage-Plan S7): the Gears server's explorer routes ----
+/** A drive: App files (id "") or a storage, read-only or unavailable here. */
+export interface ExplorerDriveView { id: string; name: string; kind: string | null; readOnly: boolean; unavailable: string | null }
+/** A file or folder as the explorer lists it, with what the caller may do with it. */
+export interface ExplorerEntryView {
+  id: string; name: string; folder: boolean; size: number | null; modifiedAt: string | null; mimeType: string | null; fileType: string | null
+  can: { rename: boolean; move: boolean; delete: boolean }
+}
+export interface ExplorerPageView { items: ExplorerEntryView[]; cursor: string | null }
+/** A file's link to a record. */
+export interface ExplorerLinkView { model: string; record: string; property: string | null; linkedAt: string | null; linkedBy: string | null }
+/** A file's or folder's details, for the info panel. */
+export interface ExplorerDetailsView {
+  entry: ExplorerEntryView; drive: string; path: string | null; status: string; uploadedAt: string | null; uploadedBy: string | null
+  tags: string[]; metadata: Record<string, string>; links: ExplorerLinkView[]
+}
+/** An automation the File Explorer's Run workflow… can run (an Explorer action trigger), and what it takes. */
+export interface ExplorerActionView {
+  kind: 'pipeline' | 'workflow'; automation: string; nodeId: string; label: string; role: ProjectRole; takes: 'Files' | 'Folders'; fileTypes: string[]
+}
+/** What an Explorer action started: a workflow's run per item, or a pipeline's one run. */
+export interface ExplorerActionResultView {
+  kind: 'pipeline' | 'workflow'; automation: string
+  runs: { runId: string | null; status: string; error: string | null; items: number; item: string | null }[]
+}
+/** Something that happened to a file or folder. */
+export interface ExplorerEventView { action: string; at: string; by: string | null; detail: string | null }
+
+/** A file type someone may give files they add (classifying at upload), with its category and fields. */
+export interface AddableFileType { name: string; category: string | null; description: string | null; properties: PropertyModel[] }
+/** A file type, and its fields' values, to upload files with. */
+export interface FileAnswer { type: string; values: Record<string, unknown> }
+/** An environment's grants, kept in its Project Database; unavailable before it has one. */
+export interface FileGrantsState { available: boolean; message: string | null; categories: CategoryGrants[] }
 
 // ---- Converters (Schema › Converters): turn an incoming value into a property's type ----
 /** A text Converter's casing (Ternary.Data's CasingOption). */
@@ -670,13 +1124,26 @@ export interface RuntimeModel { name: string; route: string; display: string; pr
 export interface Runtime {
   environment: EnvironmentSlug; commit: string | null; role: ProjectRole; app: AppInfo; builder: AppBuilderSettings | null
   models: RuntimeModel[]; pages?: PageDocument[] | null; modules?: ModuleDocument[] | null
+  /** The footer at that commit (shown while the theme turns it on); null when none is built. */
+  footer?: PageDocument | null
   /** The most rows a page's component reads at once (a table without pages, a CSV download). */
   resultLimit?: number
+  /** The caller's User Groups in the environment, by name (`{{ user.groups }}`). */
+  groups?: string[] | null
+  /** The built-in Files page, when the app has one and the caller may open it; `api` is the app's routes under its address (`api/{interface}`). */
+  files?: { title: string; icon: string; api: string } | null
 }
 
 // Data components (see PageDataService.cs): what a table is bound to, and its rows.
 /** A table's one filter: a fixed value (or values), or another component's value (skipped while it's empty). */
-export interface DataFilter { field: string; operator: FilterOperator; value?: string | null; values?: string[] | null; component?: string | null }
+export interface DataFilter {
+  field: string; operator: FilterOperator; value?: string | null; values?: string[] | null; component?: string | null
+  /** A data item's filter: an expression whose value is the filter's ({{ page.record.Id }}), worked out by the page (Page-Records-Plan step 3). */
+  expression?: string | null
+  /** When a component's or an expression's value is empty: skip the condition (the default), match no row, or match rows whose field is empty. */
+  whenEmpty?: FilterWhenEmpty | null
+}
+export type FilterWhenEmpty = 'Skip' | 'None' | 'Empty'
 export interface DataSort { field: string; descending: boolean }
 /**
  * A data item: named data on a page, which its components choose. `source` null for the Project
@@ -688,6 +1155,16 @@ export interface DataItem {
   events?: ComponentEventHandler[]
   /** A transformer: JavaScript (in the sandbox) given `rows`, returning the rows its components get. */
   transform?: string | null
+  /** It loads one record (Page-Records-Plan step 2): the one whose `recordField` (Id when none) is `recordId`'s value. */
+  one?: boolean
+  /** For one record: which, an expression such as {{ page.params.id }}. */
+  recordId?: string | null
+  /** For one record: the field it's found by; none for Id. */
+  recordField?: string | null
+  /** A page's one-record item that's the page's record: {{ page.record.Field }} anywhere on the page. */
+  pageRecord?: boolean
+  /** With a model: the relations whose records each row carries (Related-Records-Plan): row.Client, row.Tasks (and row.TasksMore). */
+  include?: string[] | null
 }
 /** A component's data: the data item it reads, rows per page (0: none), and a filter and sort of its own. */
 export interface DataBinding { item: string | null; pageSize: number; filter: DataFilter | null; sort: DataSort | null }
@@ -721,7 +1198,8 @@ export interface ChartMapping {
   limit: number; order: 'x' | 'value'; descending: boolean
 }
 /** What a relation's key points to: a model or a dataset, and the property that names its records. */
-export interface PageDataRelation { target: string; display: string; dataset: boolean }
+/** What a relation's key points to; a dataset's values (key: its data value, name: its display), which its filters name. */
+export interface PageDataRelation { target: string; display: string; dataset: boolean; values?: { key: string; name: string | null }[] | null }
 export interface PageDataField { name: string; type: FieldType; nullable: boolean; operators: FilterOperator[]; relation?: PageDataRelation | null
   /** A database's key that the database makes, which forms and tables don't edit. */
   generated?: boolean
@@ -731,7 +1209,10 @@ export interface PageDataField { name: string; type: FieldType; nullable: boolea
   multiple?: boolean
   /** Its Form tab: how an input for it starts. */
   form?: PropertyForm | null }
-export interface PageDataModel { name: string; fields: PageDataField[] }
+/** A relation a data item can include: a has-one's record by `key` (ClientId), or a has-many's list (`many`) by the row's key. */
+export interface PageDataInclude { name: string; target: string; key: string; many: boolean }
+/** `includes`: the relations a data item reading it can include; none for a file's model. */
+export interface PageDataModel { name: string; fields: PageDataField[]; includes?: PageDataInclude[] | null }
 /** A data source: the Project Database (`name` null) or an External Data Source. */
 /** `writable`: a database on a read-write connection, whose records forms and Editable tables save through the app. */
 export interface PageDataSource { name: string | null; label: string; kind: 'Database' | 'Csv' | 'Xlsx'; models: PageDataModel[]; writable?: boolean }
@@ -749,7 +1230,8 @@ export interface GridImage { src: MediaSource; alt?: string | null; caption?: st
 export interface GalleryFields { image?: string | null; from: 'url' | 'storage' | 'page'; caption?: string | null; alt?: string | null }
 /** A file kept with the pages: an image or PDF a Builder placed on them (see PageFileService.cs). */
 export interface PageFile { name: string; size: number; contentType: string; updated: string }
-export interface PageDataQuery { id: string; name: string; source: string | null; model: string; columns: string[]; summarizes: boolean }
+/** `fields`: a joined query's fields (the joined ones named by their join, Customer.Name); null for one that doesn't join. */
+export interface PageDataQuery { id: string; name: string; source: string | null; model: string; columns: string[]; summarizes: boolean; fields?: PageDataField[] | null }
 /** The records a relation's key can point to, by name (an Editable table's editor); `more` when there were more than given. */
 export interface PageDataChoices { choices: { key: string; name: string | null }[]; more: boolean }
 export interface PageDataSchema { sources: PageDataSource[]; queries: PageDataQuery[] }
@@ -768,9 +1250,49 @@ export interface PageDataRequest {
   related?: string[]
 }
 export interface PageDataResult {
-  columns: { name: string; type: FieldType | null }[]; rows: unknown[][]; total: number | null
+  /** `included`: a column the page adds for an included relation (see withIncluded); tables show it only when it's chosen. */
+  columns: { name: string; type: FieldType | null; included?: boolean }[]; rows: unknown[][]; total: number | null
   /** For each key column asked for: its keys and the names of the records they point to. */
   related?: Record<string, Record<string, string | null>> | null
+  /**
+   * For each relation the data item includes: the field its records are found by (`key`), and
+   * by that field's value a has-one's record, or a has-many's records and whether there are more.
+   */
+  included?: Record<string, PageDataIncluded> | null
+}
+export interface PageDataIncluded {
+  key: string; many: boolean
+  values: Record<string, Record<string, unknown> | { records: Record<string, unknown>[]; more: boolean }>
+}
+
+/**
+ * A page of rows with each included relation as a column of its own (Related-Records-Plan step 3):
+ * a has-one's record (null when its key has none), or a has-many's list ([] when it has none) and
+ * `{Relation}More`, whether there are more. Rows are then read as any column is: row.Client.Name.
+ */
+export function withIncluded(result: PageDataResult): PageDataResult {
+  const included = Object.entries(result.included ?? {})
+  if (!included.length) return result
+  const columns = [...result.columns]
+  const added: { at: number; included: PageDataIncluded; more: boolean }[] = []
+  for (const [name, relation] of included) {
+    const at = result.columns.findIndex(c => c.name === relation.key)
+    if (at < 0 || columns.some(c => c.name === name)) continue
+    columns.push({ name, type: null, included: true })
+    added.push({ at, included: relation, more: false })
+    if (relation.many && !columns.some(c => c.name === `${name}More`)) {
+      columns.push({ name: `${name}More`, type: null, included: true })
+      added.push({ at, included: relation, more: true })
+    }
+  }
+  const keyText = (v: unknown) => (v === null || v === undefined ? '' : String(v))
+  const rows = result.rows.map(row => [...row, ...added.map(a => {
+    const found = a.included.values[keyText(row[a.at])] as Record<string, unknown> | { records: Record<string, unknown>[]; more: boolean } | undefined
+    if (!a.included.many) return found ?? null
+    const list = found as { records: Record<string, unknown>[]; more: boolean } | undefined
+    return a.more ? !!list?.more : list?.records ?? []
+  })])
+  return { ...result, columns, rows }
 }
 /** A record as the app's API returns it: camelCase properties, plus id. */
 export type AppRecord = Record<string, unknown> & { id: string }
@@ -787,10 +1309,14 @@ export class ApiError extends Error {
 export const hooks = { onAuthError: (_e: ApiError) => {} }
 
 // A file (Blob) is sent as the body itself, with its type; anything else as JSON.
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** This browser's time zone (IANA), for placeholders' dates read where the reader is. */
+export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const file = body instanceof Blob ? body : null
   const response = await fetch(`/api${path}`, {
     method,
+    signal,
     credentials: 'same-origin',
     headers: body === undefined ? {} : { 'Content-Type': file ? file.type || 'application/octet-stream' : 'application/json' },
     body: body === undefined ? undefined : file ?? JSON.stringify(body)
@@ -806,10 +1332,40 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T
 }
 
+/**
+ * Posts `body` and reads the answer as it streams: one JSON event a line, each given to `onEvent`
+ * (AI-Studio-Plan step 3). A problem before it starts (no access, AI off) is thrown as other calls' are.
+ */
+async function streamEvents(path: string, body: unknown, onEvent: (event: AiEvent) => void, signal?: AbortSignal): Promise<void> {
+  const response = await fetch(`/api${path}`, {
+    method: 'POST', signal, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  })
+  if (!response.ok || !response.body) {
+    const text = await response.text()
+    const data = text ? JSON.parse(text) : undefined
+    throw new ApiError(response.status, data?.error ?? 'error', data?.title ?? `Request failed (${response.status}).`, data)
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
+    let at: number
+    while ((at = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, at).trim()
+      buffer = buffer.slice(at + 1)
+      if (line) onEvent(JSON.parse(line) as AiEvent)
+    }
+    if (done) break
+  }
+  if (buffer.trim()) onEvent(JSON.parse(buffer) as AiEvent)
+}
+
 /** Each project's app stub, once read: the app's name in its address. */
 const appStubs = new Map<string, Promise<string>>()
 /** A project's app stub, read once (and again after it changes); the project's id, which Gears redirects, if it can't be read. */
-function appStubOf(projectId: string): Promise<string> {
+export function appStubOf(projectId: string): Promise<string> {
   let stub = appStubs.get(projectId)
   if (!stub) {
     stub = request<AppStub>('GET', `/projects/${projectId}/app-stub`).then(s => s.stub).catch(() => {
@@ -825,15 +1381,16 @@ function appStubOf(projectId: string): Promise<string> {
  * A call to an environment's app through the Gears proxy (/apps/{environment}/{stub}/…). Its
  * errors are Gears problems (no access, not running) or the app's own `{ detail }`.
  */
-async function appRequest<T>(projectId: string, environment: EnvironmentSlug, path: string, method = 'GET', body?: unknown): Promise<T> {
-  const stub = await appStubOf(projectId)
-  // Before stubs the address was /apps/{project}/{environment}/, which Gears still redirects.
-  const address = stub === projectId ? `/apps/${projectId}/${environment.toLowerCase()}/` : `/apps/${environment.toLowerCase()}/${stub}/`
+async function appRequest<T>(projectId: string, environment: EnvironmentSlug, path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  const address = await appAddress(projectId, environment)
+  // A file's content (a Blob) or a form goes as it is; anything else as JSON.
+  const raw = body instanceof Blob || body instanceof FormData
   const response = await fetch(`${address}${path}`, {
     method,
+    signal,
     credentials: 'same-origin',
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body)
+    headers: body === undefined || raw ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : raw ? body as BodyInit : JSON.stringify(body)
   })
   if (response.status === 204) return undefined as T
   const text = await response.text()
@@ -848,6 +1405,69 @@ async function appRequest<T>(projectId: string, environment: EnvironmentSlug, pa
     throw error
   }
   return data as T
+}
+
+/** An environment's app's address through the Gears proxy: /apps/{environment}/{stub}/. */
+export async function appAddress(projectId: string, environment: EnvironmentSlug): Promise<string> {
+  const stub = await appStubOf(projectId)
+  // Before stubs the address was /apps/{project}/{environment}/, which Gears still redirects.
+  return stub === projectId ? `/apps/${projectId}/${environment.toLowerCase()}/` : `/apps/${environment.toLowerCase()}/${stub}/`
+}
+
+/** A file as the app stored it (its descriptor). */
+export interface AppStoredFile { id: string; fileName: string; size: number; mimeType: string | null }
+
+/**
+ * The app's own File Explorer routes (Ternary.Data.Api's `storage/...` and `files`, under `api`, the
+ * runtime's `files.api`), through the proxy with the caller's rules: the app's built-in Files page.
+ */
+export const appStorage = {
+  drives: (projectId: string, environment: EnvironmentSlug, api: string) => appRequest<ExplorerDriveView[]>(projectId, environment, `${api}/storage/drives`),
+  list: (projectId: string, environment: EnvironmentSlug, api: string, drive: string, folder: string | null, cursor?: string | null) =>
+    appRequest<ExplorerPageView>(projectId, environment, `${api}/storage/list?drive=${encodeURIComponent(drive)}${folder ? `&folder=${encodeURIComponent(folder)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
+  createFolder: (projectId: string, environment: EnvironmentSlug, api: string, drive: string, parent: string | null, name: string) =>
+    appRequest<ExplorerEntryView>(projectId, environment, `${api}/storage/folders`, 'POST', { drive, parent, name }),
+  rename: (projectId: string, environment: EnvironmentSlug, api: string, item: string, name: string) =>
+    appRequest<ExplorerEntryView>(projectId, environment, `${api}/storage/items/${encodeURIComponent(item)}/name`, 'PUT', { name }),
+  move: (projectId: string, environment: EnvironmentSlug, api: string, items: string[], folder: string | null) =>
+    appRequest<void>(projectId, environment, `${api}/storage/move`, 'POST', { items, folder }),
+  remove: (projectId: string, environment: EnvironmentSlug, api: string, items: string[]) =>
+    appRequest<void>(projectId, environment, `${api}/storage/delete`, 'POST', { items }),
+  copy: (projectId: string, environment: EnvironmentSlug, api: string, item: string, drive: string, folder: string | null, signal?: AbortSignal) =>
+    appRequest<ExplorerEntryView>(projectId, environment, `${api}/storage/copy`, 'POST', { item, drive, folder }, signal),
+  transfer: (projectId: string, environment: EnvironmentSlug, api: string, item: string, drive: string, folder: string | null, signal?: AbortSignal) =>
+    appRequest<ExplorerEntryView>(projectId, environment, `${api}/storage/transfer`, 'POST', { item, drive, folder }, signal),
+  /**
+   * Uploads a file into a folder of a drive: in one request up to singleUploadBytes, else in parts
+   * (an upload session; a storage's minimum part size is kept). `progress` hears the bytes sent.
+   */
+  upload: async (projectId: string, environment: EnvironmentSlug, api: string, drive: string, folder: string | null, file: File,
+    progress?: (sent: number) => void, signal?: AbortSignal) => {
+    const files = `${api}/files`
+    if (file.size <= singleUploadBytes) {
+      const form = new FormData()
+      form.append('file', file, file.name)
+      const query = [drive ? `storage=${encodeURIComponent(drive)}` : '', folder ? `folder=${encodeURIComponent(folder)}` : ''].filter(Boolean).join('&')
+      const stored = await appRequest<AppStoredFile>(projectId, environment, query ? `${files}?${query}` : files, 'POST', form, signal)
+      progress?.(file.size)
+      return stored
+    }
+    let session = await appRequest<UploadView>(projectId, environment, `${files}/uploads`, 'POST',
+      { fileName: file.name, length: file.size, storage: drive || null, mimeType: file.type || null, folder: folder || null }, signal)
+    try {
+      const part = Math.max(uploadPartBytes, session.minimumPartSize)
+      while (session.received < file.size) {
+        if (signal?.aborted) throw new Error('Canceled')
+        const end = Math.min(session.received + part, file.size)
+        session = await appRequest<UploadView>(projectId, environment, `${files}/uploads/${session.id}?offset=${session.received}`, 'PUT', file.slice(session.received, end), signal)
+        progress?.(session.received)
+      }
+      return await appRequest<AppStoredFile>(projectId, environment, `${files}/uploads/${session.id}/finish`, 'POST')
+    } catch (e) {
+      await appRequest<void>(projectId, environment, `${files}/uploads/${session.id}`, 'DELETE').catch(() => undefined)
+      throw e
+    }
+  }
 }
 
 /** The records of one model in an environment's app. */
@@ -922,16 +1542,118 @@ export const api = {
   providers: () => request<ProviderInfo[]>('GET', '/projects/providers'),
   project: (id: string) => request<Project>('GET', `/projects/${id}`),
   createProject: (body: { name: string; description: string | null; provider: Provider; connectionString: string | null }) => request<Project>('POST', '/projects', body),
+  /** The whole project's export, to download (Administrators). */
+  exportUrl: (id: string) => `/api/projects/${id}/export`,
+  /** What chosen items of a project use, all the way down. */
+  exportDependencies: (id: string, items: ItemRef[]) => request<ExportDependency[]>('POST', `/projects/${id}/export/dependencies`, { items }),
+  /** A piece of a project: the chosen items only. */
+  exportPiece: (id: string, items: ItemRef[], name?: string | null) => request<GearsExportDocument>('POST', `/projects/${id}/export/piece`, { items, name: name ?? null }),
+  /** What importing an export into a project would do. */
+  planImport: (id: string, document: GearsExportDocument) => request<ImportPlan>('POST', `/projects/${id}/import/plan`, { export: document }),
+  /** Imports an export into a project, as one commit, by the answer for each clash. */
+  importInto: (id: string, document: GearsExportDocument, answers: ImportAnswer[], build = false, confirmed = false) =>
+    request<ImportStarted>('POST', `/projects/${id}/import`, { export: document, answers, build, confirmed }),
+  /** What making a new project from an export would do, on a provider (Administrators). */
+  planNewImport: (document: GearsExportDocument, provider: Provider) => request<ImportPlan>('POST', '/imports/plan', { export: document, provider }),
+  /** Whether the signed-in person can use AI now. */
+  aiStatus: () => request<AiStatus>('GET', '/ai/status'),
+  /**
+   * A turn of a chat in a project (Builders): streamed back as it goes, one event a line, each given
+   * to `onEvent`. A problem before it starts (no access, AI off) is thrown as other calls' are.
+   */
+  aiChat: (projectId: string, turn: { place: AiPlace; history: AiChatMessage[]; message: string; context: string | null }, onEvent: (event: AiEvent) => void,
+    signal?: AbortSignal) => streamEvents(`/projects/${projectId}/ai/chat`, turn, onEvent, signal),
+  /** A turn of planning a new project by chat: the reply, and a `plan` event (its JSON in `text`) when the AI proposes one. */
+  aiPlan: (turn: { history: AiChatMessage[]; message: string; provider?: Provider | null }, onEvent: (event: AiEvent) => void, signal?: AbortSignal) =>
+    streamEvents('/ai/plan', turn, onEvent, signal),
+  /**
+   * Makes a project from a plan and builds it with the AI: a `project` event (its id in `text`) first,
+   * then the turn's, then a `build` event (the build's id) when it's built as asked.
+   */
+  aiScaffold: (request: { name: string; description: string | null; provider: Provider; connectionString: string | null; plan: AiPlan; build: boolean },
+    onEvent: (event: AiEvent) => void, signal?: AbortSignal) => streamEvents('/ai/scaffold', request, onEvent, signal),
+  /** A project's latest staged build (AI-Build-Quality-Plan step 6); null when it has none. */
+  aiLatestBuild: async (id: string) => (await request<AiBuildView | undefined>('GET', `/projects/${id}/ai/builds/latest`)) ?? null,
+  /** Carries a staged build on: continue, or a step retried, skipped or changed. */
+  aiBuildRun: (id: string, build: string, action: { action: 'continue' | 'retry' | 'skip' | 'change'; step?: string; instructions?: string; build?: boolean },
+    onEvent: (event: AiEvent) => void, signal?: AbortSignal) => streamEvents(`/projects/${id}/ai/builds/${build}/run`, action, onEvent, signal),
+  /** The install's AI provider (Administrators). */
+  /** The project's sample data, and when it was last loaded into Development. */
+  samples: (id: string) => request<SampleState>('GET', `/projects/${id}/samples`),
+  /** Loads the sample data into Development again, in place of the samples loaded before (Builders). */
+  loadSamples: (id: string) => request<{ summary: string }>('POST', `/projects/${id}/samples/load`),
+  /** The install's AI provider (Administrators). */
+  /** The AI's notes about you. */
+  aiNotes: () => request<AiNote[]>('GET', '/ai/notes'),
+  addAiNote: (text: string) => request<AiNote>('POST', '/ai/notes', { text }),
+  updateAiNote: (noteId: string, text: string) => request<AiNote>('PUT', `/ai/notes/${noteId}`, { text }),
+  deleteAiNote: (noteId: string) => request<void>('DELETE', `/ai/notes/${noteId}`),
+  /** The AI's notes about a project (Builders). */
+  projectAiNotes: (id: string) => request<AiNote[]>('GET', `/projects/${id}/ai/notes`),
+  // ---- Share links (File-Viewer-Plan) ----
+  sharing: (id: string) => request<{ publicLinks: boolean }>('GET', `/projects/${id}/sharing`),
+  setSharing: (id: string, publicLinks: boolean) => request<{ publicLinks: boolean }>('PUT', `/projects/${id}/sharing`, { publicLinks }),
+  projectShares: (id: string) => request<FileShare[]>('GET', `/projects/${id}/shares`),
+  fileShares: (id: string, kind: EnvironmentSlug, file: string) =>
+    request<FileShare[]>('GET', `/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}/shares`),
+  shareFile: (id: string, kind: EnvironmentSlug, file: string, isPublic: boolean, expiresInDays: number | null) =>
+    request<FileShareCreated>('POST', `/projects/${id}/environments/${kind}/files/${encodeURIComponent(file)}/shares`, { public: isPublic, expiresInDays }),
+  revokeShare: (id: string, share: string) => request<FileShare>('DELETE', `/projects/${id}/shares/${share}`),
+  sharedFile: (token: string) => request<SharedFile>('GET', `/shares/${encodeURIComponent(token)}`),
+  sharedFileUrl: (token: string, download = false) => `/api/shares/${encodeURIComponent(token)}/content${download ? '?download=true' : ''}`,
+  addProjectAiNote: (id: string, text: string) => request<AiNote>('POST', `/projects/${id}/ai/notes`, { text }),
+  updateProjectAiNote: (id: string, noteId: string, text: string) => request<AiNote>('PUT', `/projects/${id}/ai/notes/${noteId}`, { text }),
+  deleteProjectAiNote: (id: string, noteId: string) => request<void>('DELETE', `/projects/${id}/ai/notes/${noteId}`),
+  aiSettings: () => request<AiSettings>('GET', '/ai/settings'),
+  /** Keeps the AI provider (Administrators). */
+  saveAiSettings: (settings: AiSettingsInput) => request<AiSettings>('PUT', '/ai/settings', settings),
+  /** Tests a provider: the form as it is, or the saved settings (Administrators). */
+  testAi: (settings: AiSettingsInput | null) => request<AiTestResult>('POST', '/ai/test', { settings }),
+  /** This month's AI use (Administrators). */
+  aiUsage: () => request<AiUsage>('GET', '/ai/usage'),
+  aiTurns: (outcome?: string | null) => request<AiTurnSummary[]>('GET', `/ai/turns${outcome ? `?outcome=${encodeURIComponent(outcome)}` : ''}`),
+  aiTurn: (id: string) => request<AiTurnView>('GET', `/ai/turns/${encodeURIComponent(id)}`),
+  /** The install's NuGet feeds, in the order they're tried. */
+  packageFeeds: () => request<PackageFeed[]>('GET', '/package-feeds'),
+  /** Keeps the feeds, in order, in place of those there were (Administrators). */
+  savePackageFeeds: (feeds: PackageFeedInput[]) => request<PackageFeed[]>('PUT', '/package-feeds', { feeds }),
+  /** Adds a node package from a feed: the newest stable when no version is given, from the first feed that has it when none is named. */
+  addNodePackage: (id: string, packageId: string, version: string | null, feed: string | null) =>
+    request<NodePackageAdded>('POST', `/projects/${id}/node-packages`, { id: packageId, version, feed }),
+  /** Makes a new project from an export (Administrators). */
+  importProject: (document: GearsExportDocument, name: string, provider: Provider, connectionString: string | null, build = false) =>
+    request<ImportStarted>('POST', '/imports', { export: document, name, provider, connectionString, build }),
   updateProject: (id: string, body: { name?: string; description?: string }) => request<Project>('PATCH', `/projects/${id}`, body),
   deleteProject: (id: string) => request<void>('DELETE', `/projects/${id}`),
   members: (id: string) => request<Member[]>('GET', `/projects/${id}/members`),
   setMember: (id: string, userId: string, role: ProjectRole) => request<Member>('PUT', `/projects/${id}/members/${userId}`, { role }),
   removeMember: (id: string, userId: string) => request<void>('DELETE', `/projects/${id}/members/${userId}`),
+  /** An environment's User Groups. */
+  groups: (id: string, kind: EnvironmentSlug) => request<GroupView[]>('GET', `/projects/${id}/environments/${kind}/groups`),
+  /** Makes a group in an environment. Owners. */
+  addGroup: (id: string, kind: EnvironmentSlug, name: string, description: string | null) =>
+    request<GroupView>('POST', `/projects/${id}/environments/${kind}/groups`, { name, description }),
+  /** Renames a group, or changes what it's for. Owners. */
+  saveGroup: (id: string, kind: EnvironmentSlug, groupId: string, name: string, description: string | null) =>
+    request<GroupView>('PUT', `/projects/${id}/environments/${kind}/groups/${groupId}`, { name, description }),
+  /** Deletes a group. Owners. */
+  deleteGroup: (id: string, kind: EnvironmentSlug, groupId: string) => request<void>('DELETE', `/projects/${id}/environments/${kind}/groups/${groupId}`),
+  /** Puts a project member in a group. Owners. */
+  addGroupMember: (id: string, kind: EnvironmentSlug, groupId: string, userId: string) =>
+    request<GroupView>('PUT', `/projects/${id}/environments/${kind}/groups/${groupId}/members/${userId}`),
+  /** Takes a member out of a group. Owners. */
+  removeGroupMember: (id: string, kind: EnvironmentSlug, groupId: string, userId: string) =>
+    request<GroupView>('DELETE', `/projects/${id}/environments/${kind}/groups/${groupId}/members/${userId}`),
 
   model: (id: string) => request<ProjectModel>('GET', `/projects/${id}/model`),
   previewModel: (id: string, document: ModelDocument) => request<SaveResult>('POST', `/projects/${id}/model/preview`, document),
-  saveModel: (id: string, document: ModelDocument, confirmed: boolean, message: string | null) =>
-    request<{ run: BuildRun | null; changes: ModelChange[] }>('PUT', `/projects/${id}/model`, { document, confirmed, message }),
+  /** Saves the model; with `build` false it's written and committed, and built later (Build). */
+  saveModel: (id: string, document: ModelDocument, confirmed: boolean, message: string | null, build = true) =>
+    request<{ run: BuildRun | null; changes: ModelChange[] }>('PUT', `/projects/${id}/model`, { document, confirmed, message, build }),
+  buildPreview: (id: string) => request<BuildPreview>('GET', `/projects/${id}/build`),
+  /** Builds Development: the saves not built yet, confirmed when risky (409 confirmation_required otherwise). */
+  buildProject: (id: string, confirmed: boolean) =>
+    request<{ run: BuildRun; changes: ModelChange[] }>('POST', `/projects/${id}/build`, { confirmed }),
   builds: (id: string) => request<BuildRun[]>('GET', `/projects/${id}/builds`),
   build: (id: string, runId: string) => request<BuildRun>('GET', `/projects/${id}/builds/${runId}`),
   commits: (id: string) => request<Commit[]>('GET', `/projects/${id}/commits`),
@@ -970,10 +1692,67 @@ export const api = {
     request<StoredFile[]>('GET', `/projects/${id}/environments/${kind}/files${deleted ? '?deleted=true' : ''}`),
   fileTotals: (id: string, kind: EnvironmentSlug) =>
     request<FileStorageTotals>('GET', `/projects/${id}/environments/${kind}/files/totals`),
+  /** The file types the caller may give the files they add here, with their fields (classifying at upload). */
+  addableFileTypes: (id: string, kind: EnvironmentSlug) => request<AddableFileType[]>('GET', `/projects/${id}/environments/${kind}/files/types`),
+  explorerDrives: (id: string, kind: EnvironmentSlug) => request<ExplorerDriveView[]>('GET', `/projects/${id}/environments/${kind}/explorer/drives`),
+  explorerList: (id: string, kind: EnvironmentSlug, drive: string, folder: string | null, cursor?: string | null) =>
+    request<ExplorerPageView>('GET', `/projects/${id}/environments/${kind}/explorer/list?drive=${encodeURIComponent(drive)}${folder ? `&folder=${encodeURIComponent(folder)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
+  explorerCreateFolder: (id: string, kind: EnvironmentSlug, drive: string, parent: string | null, name: string) =>
+    request<ExplorerEntryView>('POST', `/projects/${id}/environments/${kind}/explorer/folders`, { drive, parent, name }),
+  explorerRename: (id: string, kind: EnvironmentSlug, item: string, name: string) =>
+    request<ExplorerEntryView>('PUT', `/projects/${id}/environments/${kind}/explorer/items/${encodeURIComponent(item)}/name`, { name }),
+  explorerMove: (id: string, kind: EnvironmentSlug, items: string[], folder: string | null) =>
+    request<void>('POST', `/projects/${id}/environments/${kind}/explorer/move`, { items, folder }),
+  /** Copy to…: a file into a folder of any drive (App files is ""), as a new file with its type, fields and tags (File-Storage-Plan S8 step 4). */
+  explorerCopy: (id: string, kind: EnvironmentSlug, item: string, drive: string, folder: string | null, signal?: AbortSignal) =>
+    request<ExplorerEntryView>('POST', `/projects/${id}/environments/${kind}/explorer/copy`, { item, drive, folder }, signal),
+  /** Move to…: a file into a folder of another drive, keeping its id, links and details. */
+  explorerTransfer: (id: string, kind: EnvironmentSlug, item: string, drive: string, folder: string | null, signal?: AbortSignal) =>
+    request<ExplorerEntryView>('POST', `/projects/${id}/environments/${kind}/explorer/transfer`, { item, drive, folder }, signal),
+  /** Run workflow…: the automations with an Explorer action trigger the caller may run. */
+  explorerActions: (id: string, kind: EnvironmentSlug) => request<ExplorerActionView[]>('GET', `/projects/${id}/environments/${kind}/explorer/actions`),
+  runExplorerAction: (id: string, kind: EnvironmentSlug, action: { kind: string; name: string; items: string[] }) =>
+    request<ExplorerActionResultView>('POST', `/projects/${id}/environments/${kind}/explorer/actions/run`, action),
+  explorerDelete: (id: string, kind: EnvironmentSlug, items: string[]) =>
+    request<void>('POST', `/projects/${id}/environments/${kind}/explorer/delete`, { items }),
+  explorerDetails: (id: string, kind: EnvironmentSlug, item: string) =>
+    request<ExplorerDetailsView>('GET', `/projects/${id}/environments/${kind}/explorer/items/${encodeURIComponent(item)}`),
+  explorerHistory: (id: string, kind: EnvironmentSlug, item: string) =>
+    request<ExplorerEventView[]>('GET', `/projects/${id}/environments/${kind}/explorer/items/${encodeURIComponent(item)}/history`),
   fileTags: (id: string, kind: EnvironmentSlug) =>
     request<string[]>('GET', `/projects/${id}/environments/${kind}/files/tags`),
-  uploadFile: (id: string, kind: EnvironmentSlug, file: File, tags: string[]) =>
-    request<StoredFile>('POST', `/projects/${id}/environments/${kind}/files?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}`, file),
+  /**
+   * Uploads a file: to App files, or to a storage. One request for a small file; a large one goes in
+   * parts (an upload session), so it isn't held whole and a storage's minimum part size is kept.
+   * `progress` hears the bytes sent so far.
+   */
+  uploadFile: async (id: string, kind: EnvironmentSlug, file: File, tags: string[], storage?: string | null, progress?: (sent: number) => void, answer?: FileAnswer | null,
+    folder?: string | null, signal?: AbortSignal) => {
+    const files = `/projects/${id}/environments/${kind}/files`
+    if (file.size <= singleUploadBytes) {
+      const typed = answer ? `&fileType=${encodeURIComponent(answer.type)}&values=${encodeURIComponent(JSON.stringify(answer.values))}` : ''
+      const into = folder ? `&folder=${encodeURIComponent(folder)}` : ''
+      const stored = await request<StoredFile>('POST', `${files}?fileName=${encodeURIComponent(file.name)}${tags.length ? `&tags=${encodeURIComponent(tags.join(','))}` : ''}${storage ? `&storage=${encodeURIComponent(storage)}` : ''}${typed}${into}`, file, signal)
+      progress?.(file.size)
+      return stored
+    }
+    let session = await request<UploadView>('POST', `${files}/uploads`, {
+      fileName: file.name, length: file.size, storage: storage || null, sha256: null, tags, fileType: answer?.type ?? null, folder: folder || null
+    })
+    try {
+      const part = Math.max(uploadPartBytes, session.minimumPartSize)
+      while (session.received < file.size) {
+        if (signal?.aborted) throw new Error('Canceled')
+        const end = Math.min(session.received + part, file.size)
+        session = await request<UploadView>('PUT', `${files}/uploads/${session.id}?offset=${session.received}`, file.slice(session.received, end))
+        progress?.(session.received)
+      }
+      return await request<StoredFile>('POST', `${files}/uploads/${session.id}/finish`, { values: answer?.values ?? null })
+    } catch (e) {
+      await request<void>('DELETE', `${files}/uploads/${session.id}`).catch(() => undefined)
+      throw e
+    }
+  },
   /** Where a page shows File Storage's newest file by a name (images and PDFs in place). */
   namedFileUrl: (id: string, kind: EnvironmentSlug, name: string) =>
     `/api/projects/${id}/environments/${kind}/files/named/${encodeURIComponent(name)}`,
@@ -1008,11 +1787,92 @@ export const api = {
     request<{ name: string; value: string | null }>('GET', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/value`),
   deleteSecret: (id: string, kind: EnvironmentSlug, name: string) =>
     request<void>('DELETE', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}`),
+  /** What an environment can use: credential shapes, storage kinds and integrations. */
+  integrations: (id: string, kind: EnvironmentSlug) =>
+    request<EnvironmentIntegrations>('GET', `/projects/${id}/environments/${kind}/integrations`),
+  /** A credential's fields, without its secrets. Builders and up. */
+  credential: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<CredentialView>('GET', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential`),
+  /** Saves a credential as its shape says; a secret field left empty keeps its value. Builders and up. */
+  saveCredential: (id: string, kind: EnvironmentSlug, name: string, description: string | null, shape: string, fields: Record<string, unknown>) =>
+    request<CredentialView>('PUT', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential`, { description, shape, fields }),
+  /** Tests a credential against its outside system. Builders and up. */
+  testCredential: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<CredentialTestResult>('POST', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential/test`),
+  /** A page of an integration's options for a picker (the form's settings so far, what's typed). */
+  integrationOptions: (id: string, kind: EnvironmentSlug, source: string, settings: Record<string, unknown>, filter?: string, cursor?: string) =>
+    request<OptionsPage>('POST', `/projects/${id}/environments/${kind}/integrations/options/${encodeURIComponent(source)}`, { settings, filter: filter ?? null, cursor: cursor ?? null }),
+  /** An environment's storages (`.gears/storage.json` at its commit), with the kinds it knows. */
+  /** Gears' templates for a kind, and one built into a definition (unsaved) from its values. */
+  automationTemplates: (id: string, kind: 'pipeline' | 'workflow') => request<AutomationTemplateView[]>('GET', `/projects/${id}/automation-templates?kind=${kind}`),
+  buildAutomationTemplate: (id: string, template: string, name: string, values: Record<string, string>) =>
+    request<{ pipeline: PipelineDefinition; issues: PipelineIssue[] }>('POST', `/projects/${id}/automation-templates/${encodeURIComponent(template)}`, { name, values }),
+  storages: (id: string, kind: EnvironmentSlug) =>
+    request<StorageList>('GET', `/projects/${id}/environments/${kind}/storages`),
+  /** A record's files: by its File properties, and linked without one. */
+  recordFiles: (id: string, kind: EnvironmentSlug, model: string, record: string) =>
+    request<LinkedFile[]>('GET', `/projects/${id}/environments/${kind}/files/linked?model=${encodeURIComponent(model)}&record=${encodeURIComponent(record)}`),
+  /** Links a file to a record, as `property` (none for a plain link). Editors and up. */
+  linkFile: (id: string, kind: EnvironmentSlug, fileId: string, model: string, record: string, property: string | null) =>
+    request<LinkedFile>('POST', `/projects/${id}/environments/${kind}/files/${fileId}/links`, { model, record, property }),
+  /** Takes a file's link to a record off. Editors and up. */
+  unlinkFile: (id: string, kind: EnvironmentSlug, fileId: string, model: string, record: string, property: string | null) =>
+    request<void>('DELETE', `/projects/${id}/environments/${kind}/files/${fileId}/links?model=${encodeURIComponent(model)}&record=${encodeURIComponent(record)}${property ? `&property=${encodeURIComponent(property)}` : ''}`),
+  /** A file's type and its fields. */
+  fileType: (id: string, kind: EnvironmentSlug, fileId: string) =>
+    request<FileClassification>('GET', `/projects/${id}/environments/${kind}/files/${fileId}/type`),
+  /** Sets a file's type (a file type model, or Unclassified) and fills in its fields. Editors and up. */
+  setFileType: (id: string, kind: EnvironmentSlug, fileId: string, type: string | null, values: Record<string, unknown> | null) =>
+    request<FileClassification>('PUT', `/projects/${id}/environments/${kind}/files/${fileId}/type`, { type, values }),
+  /** Each connected storage's last scan in an environment. */
+  storageScans: (id: string, kind: EnvironmentSlug) =>
+    request<StorageScanView[]>('GET', `/projects/${id}/environments/${kind}/storages/scans`),
+  /** Scan now: starts the storage's Index pipeline in the environment's Worker. Builders and up. */
+  scanStorage: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<{ pipeline: string; runId: string }>('POST', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/scan`),
+  /** Adds a storage to Development. Builders and up. */
+  addStorage: (id: string, storage: StorageDefinition) =>
+    request<StorageView>('POST', `/projects/${id}/storages`, storage),
+  /** Saves a storage on Development (its name and kind stay). Builders and up. */
+  saveStorage: (id: string, storage: StorageDefinition) =>
+    request<StorageView>('PUT', `/projects/${id}/storages/${encodeURIComponent(storage.name)}`, storage),
+  deleteStorage: (id: string, name: string) =>
+    request<void>('DELETE', `/projects/${id}/storages/${encodeURIComponent(name)}`),
+  /** Where a storage is in an environment. Builders and up. */
+  storageLocation: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<StorageLocation>('GET', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/location`),
+  saveStorageLocation: (id: string, kind: EnvironmentSlug, name: string, settings: Record<string, unknown>) =>
+    request<StorageLocation>('PUT', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/location`, { settings }),
+  /** Opens a storage and lists its top. Builders and up. */
+  testStorage: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<CredentialTestResult>('POST', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/test`),
+  /** Makes a managed storage's folder or bucket when it isn't there. Builders and up. */
+  createStorage: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<{ created: boolean; message: string }>('POST', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/create`),
+  /** An environment's mail server. */
+  mailServer: (id: string, kind: EnvironmentSlug) =>
+    request<MailServerInfo>('GET', `/projects/${id}/environments/${kind}/mail`),
+  saveMailServer: (id: string, kind: EnvironmentSlug, settings: MailServerSettings) =>
+    request<MailServerInfo>('PUT', `/projects/${id}/environments/${kind}/mail`, settings),
+  deleteMailServer: (id: string, kind: EnvironmentSlug) =>
+    request<void>('DELETE', `/projects/${id}/environments/${kind}/mail`),
+  /** Sends a test email to the signed-in user through the environment's mail server. */
+  testMailServer: (id: string, kind: EnvironmentSlug) =>
+    request<{ to: string; server: string }>('POST', `/projects/${id}/environments/${kind}/mail/test`),
   componentCatalog: () => request<ComponentCatalog>('GET', '/page-builder/components'),
   /** What tables can be bound to: the data sources and their models, and the shared saved queries. */
   pageDataSchema: (id: string) => request<PageDataSchema>('GET', `/projects/${id}/page-builder/data`),
   /** A page of a table's rows, from an environment's data. */
-  pageData: (id: string, kind: EnvironmentSlug, body: PageDataRequest) => request<PageDataResult>('POST', `/projects/${id}/environments/${kind}/page-data`, body),
+  // The reader's time zone goes with each read, for a saved query's date placeholders (Page-Records-Plan step 4).
+  // Included relations come back as columns of their own (withIncluded).
+  pageData: async (id: string, kind: EnvironmentSlug, body: PageDataRequest) =>
+    withIncluded(await request<PageDataResult>('POST', `/projects/${id}/environments/${kind}/page-data`, { ...body, timeZone: localZone() })),
+  /**
+   * Records of a model by key, for record('Model', key) (Related-Records-Plan step 5): of the saved
+   * page, module or footer that names the model, or (none of them) on the builder's canvas.
+   */
+  pageRecords: (id: string, kind: EnvironmentSlug, body: { page?: string | null; module?: string | null; footer?: boolean; model: string; source: string | null; keys: string[] }) =>
+    request<{ records: Record<string, Record<string, unknown>> }>('POST', `/projects/${id}/environments/${kind}/page-data/record`, body),
   pageDataChoices: (id: string, kind: EnvironmentSlug, model: string, field: string) =>
     request<PageDataChoices>('POST', `/projects/${id}/environments/${kind}/page-data/choices`, { model, field }),
   pages: (id: string, environment?: EnvironmentSlug) =>
@@ -1024,6 +1884,9 @@ export const api = {
     request<PageSet>('PUT', `/projects/${id}/pages/${encodeURIComponent(originalName ?? page.name)}`, { page, originalName: originalName ?? null }),
   deletePage: (id: string, name: string) =>
     request<PageSet>('DELETE', `/projects/${id}/pages/${encodeURIComponent(name)}`),
+  footer: (id: string) => request<FooterState>('GET', `/projects/${id}/footer`),
+  saveFooter: (id: string, footer: PageDocument) => request<FooterState>('PUT', `/projects/${id}/footer`, { footer }),
+  deleteFooter: (id: string) => request<FooterState>('DELETE', `/projects/${id}/footer`),
   modules: (id: string, environment?: EnvironmentSlug) =>
     request<ModuleSet>('GET', `/projects/${id}/modules${environment ? `?environment=${environment}` : ''}`),
   // A new module without originalName; otherwise that one, renamed (with the pages placing it) when module.name differs.
@@ -1077,16 +1940,15 @@ export const api = {
     appStubs.set(id, Promise.resolve(saved.stub))
     return saved
   },
+  versions: (id: string, kind: EnvironmentSlug) => request<EnvironmentVersions>('GET', `/projects/${id}/environments/${kind}/versions`),
   releases: (id: string, kind: EnvironmentSlug) => request<ReleaseInfo[]>('GET', `/projects/${id}/environments/${kind}/releases`),
   startApp: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/app/start`),
   stopApp: (id: string, kind: EnvironmentSlug) => request<AppInfo>('POST', `/projects/${id}/environments/${kind}/app/stop`),
   appLogs: (id: string, kind: EnvironmentSlug, after: number) =>
     request<{ lines: AppLogLine[] }>('GET', `/projects/${id}/environments/${kind}/app/logs?after=${after}`),
 
-  /** Whether the project has a Worker (which runs its pipelines). */
-  projectWorker: (id: string) => request<{ hasWorker: boolean; commit: string | null }>('GET', `/projects/${id}/worker`),
-  /** Adds the Worker to the project (Builders), committed to Development. */
-  addWorker: (id: string) => request<{ hasWorker: boolean; commit: string | null }>('POST', `/projects/${id}/worker`),
+  /** Whether the project can run a Worker (Gears makes it), and whether one is still in its code. */
+  projectWorker: (id: string) => request<ProjectWorkerInfo>('GET', `/projects/${id}/worker`),
   /** An environment's Worker: its process, the pipelines at its commit, and its workers' settings there. */
   worker: (id: string, kind: EnvironmentSlug) => request<WorkerInfo>('GET', `/projects/${id}/environments/${kind}/worker`),
   startWorker: (id: string, kind: EnvironmentSlug) => request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/worker/start`),
@@ -1096,6 +1958,17 @@ export const api = {
   /** Saves workers' settings in an environment; they apply when its Worker next starts. */
   saveWorkerSettings: (id: string, kind: EnvironmentSlug, workers: WorkerChange[]) =>
     request<WorkerInfo>('PUT', `/projects/${id}/environments/${kind}/worker/settings`, { workers }),
+  /** Adds or changes one of an environment's Workers. */
+  saveWorker: (id: string, kind: EnvironmentSlug, workerId: string, worker: WorkerRequest) =>
+    request<WorkerInfo>('PUT', `/projects/${id}/environments/${kind}/workers/${encodeURIComponent(workerId)}`, worker),
+  deleteWorker: (id: string, kind: EnvironmentSlug, workerId: string) =>
+    request<WorkerInfo>('DELETE', `/projects/${id}/environments/${kind}/workers/${encodeURIComponent(workerId)}`),
+  startWorkerInstance: (id: string, kind: EnvironmentSlug, workerId: string) =>
+    request<{ run: BuildRun }>('POST', `/projects/${id}/environments/${kind}/workers/${encodeURIComponent(workerId)}/start`),
+  stopWorkerInstance: (id: string, kind: EnvironmentSlug, workerId: string) =>
+    request<WorkerInfo>('POST', `/projects/${id}/environments/${kind}/workers/${encodeURIComponent(workerId)}/stop`),
+  workerInstanceLogs: (id: string, kind: EnvironmentSlug, workerId: string, after: number) =>
+    request<{ lines: AppLogLine[] }>('GET', `/projects/${id}/environments/${kind}/workers/${encodeURIComponent(workerId)}/logs?after=${after}`),
   /** The node types the Worker was built with: the canvas's palette. */
   nodes: (id: string, kind?: EnvironmentSlug) => request<NodeCatalogInfo>('GET', `/projects/${id}/nodes` + (kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : '')),
   /** Builds the Worker at the head of Development and reads its node types again (Builders). */
@@ -1106,20 +1979,97 @@ export const api = {
     request<PipelineState>('GET', `/projects/${id}/pipelines/${encodeURIComponent(name)}` + (kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : '')),
   /** The checks of a pipeline being drawn, without saving it. */
   checkPipeline: (id: string, pipeline: PipelineDefinition) => request<PipelineIssue[]>('POST', `/projects/${id}/pipelines/check`, { pipeline }),
+  /** Execute step: one standard node over the input states, on the server, as a dry run on Development. */
+  executeStep: (id: string, pipeline: PipelineDefinition, node: string, inputs: StepState[]) =>
+    request<StepResult>('POST', `/projects/${id}/pipelines/step`, { pipeline, node, inputs }),
   /** Adds a pipeline (Builders): a commit to Development. */
   createPipeline: (id: string, pipeline: PipelineDefinition) => request<PipelineState>('POST', `/projects/${id}/pipelines`, { pipeline }),
   /** Saves a pipeline, renaming it when its name changed (Builders): a commit to Development. */
   savePipeline: (id: string, name: string, pipeline: PipelineDefinition) =>
     request<PipelineState>('PUT', `/projects/${id}/pipelines/${encodeURIComponent(name)}`, { pipeline }),
   deletePipeline: (id: string, name: string) => request<{ commit: string }>('DELETE', `/projects/${id}/pipelines/${encodeURIComponent(name)}`),
+  /** Pipelines' or workflows' files: the same calls, in .gears/pipelines or .gears/workflows. */
+  automation: (folder: AutomationFolder) => {
+    const key = folder === 'pipelines' ? 'pipeline' : 'workflow'
+    const env = (kind?: EnvironmentSlug) => kind && kind !== 'development' ? `?environment=${encodeURIComponent(kind)}` : ''
+    return {
+      list: (id: string, kind?: EnvironmentSlug) => request<PipelineSet>('GET', `/projects/${id}/${folder}${env(kind)}`),
+      get: (id: string, name: string, kind?: EnvironmentSlug) => request<PipelineState>('GET', `/projects/${id}/${folder}/${encodeURIComponent(name)}${env(kind)}`),
+      check: (id: string, definition: PipelineDefinition) => request<PipelineIssue[]>('POST', `/projects/${id}/${folder}/check`, { [key]: definition }),
+      create: (id: string, definition: PipelineDefinition) => request<PipelineState>('POST', `/projects/${id}/${folder}`, { [key]: definition }),
+      save: (id: string, name: string, definition: PipelineDefinition) =>
+        request<PipelineState>('PUT', `/projects/${id}/${folder}/${encodeURIComponent(name)}`, { [key]: definition }),
+      remove: (id: string, name: string) => request<{ commit: string }>('DELETE', `/projects/${id}/${folder}/${encodeURIComponent(name)}`),
+      /** Their groups in an environment (System first). */
+      groups: (id: string, kind?: EnvironmentSlug) => request<{ groups: AutomationGroup[] }>('GET', `/projects/${id}/automation-groups/${folder}${env(kind)}`),
+      /** Saves their groups as arranged, committed to Development at once. */
+      saveGroups: (id: string, groups: { name: string; items: string[] }[]) =>
+        request<{ groups: AutomationGroup[] }>('PUT', `/projects/${id}/automation-groups/${folder}`, { groups })
+    }
+  },
+  /** Runs a workflow as drawn on Development, by hand (Builders): it writes for real, and returns the run with its trace. */
+  /** What a trigger with a model sends, and test data for it, from Development's models; nothing is saved. */
+  triggerItems: (id: string, ask: { type: string; settings: Record<string, unknown>; count?: number; seed?: number; kind?: 'pipeline' | 'workflow' }) =>
+    request<TriggerItemsResult>('POST', `/projects/${id}/automation/trigger-items`, ask),
+  runWorkflow: (id: string, workflow: PipelineDefinition, values?: Record<string, unknown>) =>
+    request<WorkflowRunInfo>('POST', `/projects/${id}/workflows/run`, { workflow, values }),
+  /** A project's workflow runs, newest first, without their traces. */
+  workflowRuns: (id: string, workflow?: string) =>
+    request<WorkflowRunInfo[]>('GET', `/projects/${id}/workflows/runs` + (workflow ? `?workflow=${encodeURIComponent(workflow)}` : '')),
+  workflowRun: (id: string, runId: string) => request<WorkflowRunInfo>('GET', `/projects/${id}/workflows/runs/${encodeURIComponent(runId)}`),
+  /** Starts a pipeline run in the environment's running Worker. */
+  startPipelineRun: (id: string, kind: EnvironmentSlug, pipeline: string, values?: Record<string, unknown>) =>
+    request<{ runId: string; pipeline: string }>('POST', `/projects/${id}/environments/${kind}/runs`, { pipeline, values }),
+  pipelineRuns: (id: string, kind: EnvironmentSlug, pipeline?: string) =>
+    request<PipelineRunSummary[]>('GET', `/projects/${id}/environments/${kind}/runs` + (pipeline ? `?pipeline=${encodeURIComponent(pipeline)}` : '')),
+  pipelineRun: (id: string, kind: EnvironmentSlug, runId: string) =>
+    request<PipelineRunDetail>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}`),
+  pipelineRunItems: (id: string, kind: EnvironmentSlug, runId: string, node: string, status: string | null, skip: number, take: number) =>
+    request<{ items: PipelineRunItem[]; total: number }>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/items?node=${encodeURIComponent(node)}`
+      + (status ? `&status=${encodeURIComponent(status)}` : '') + `&skip=${skip}&take=${take}`),
+  pipelineItemPath: (id: string, kind: EnvironmentSlug, itemId: string) =>
+    request<PipelineItemPath>('GET', `/projects/${id}/environments/${kind}/runs/items/${encodeURIComponent(itemId)}`),
+  heldItems: (id: string, kind: EnvironmentSlug, pipeline?: string) =>
+    request<HeldCount[]>('GET', `/projects/${id}/environments/${kind}/held` + (pipeline ? `?pipeline=${encodeURIComponent(pipeline)}` : '')),
+  decideHeld: (id: string, kind: EnvironmentSlug, runId: string, decision: HeldRequest) =>
+    request<{ decided: number; skipped: number }>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/held`, decision),
+  runHistory: (id: string, kind: EnvironmentSlug, runId: string) =>
+    request<RunEventInfo[]>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/history`),
+  /** The environment's automations a page can run (with a Page action trigger), and who may. */
+  pageActions: (id: string, kind: EnvironmentSlug) =>
+    request<PageActionInfo[]>('GET', `/projects/${id}/environments/${kind}/page-actions`),
+  /** Runs an automation from a page, on rows, as the signed-in person. */
+  runPageAction: (id: string, kind: EnvironmentSlug, action: { kind: string; name: string; rows?: unknown[] | null; values?: Record<string, unknown> | null; model?: string | null }) =>
+    request<PageActionResult>('POST', `/projects/${id}/environments/${kind}/page-actions/run`, action),
+  /** The environment's schedules, and whether they fire there. */
+  schedules: (id: string, kind: EnvironmentSlug) => request<ScheduleSet>('GET', `/projects/${id}/environments/${kind}/schedules`),
+  setSchedules: (id: string, kind: EnvironmentSlug, on: boolean) => request<ScheduleSet>('PUT', `/projects/${id}/environments/${kind}/schedules`, { on }),
+  runSchedule: (id: string, kind: EnvironmentSlug, automationKind: string, automation: string, node: string) =>
+    request<{ result: string }>('POST', `/projects/${id}/environments/${kind}/schedules/run`, { kind: automationKind, automation, node }),
+  /** A run's profiles: each Analyze node's, or one node's. */
+  runProfile: (id: string, kind: EnvironmentSlug, runId: string, node?: string) =>
+    request<RunNodeProfile[]>('GET', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/profile` + (node ? `?node=${encodeURIComponent(node)}` : '')),
+  /** Profiles a Project Database model's table, against a target model or shape when one is named. */
+  modelProfile: (id: string, kind: EnvironmentSlug, model: string, target?: string | null) =>
+    request<ModelProfile>('GET', `/projects/${id}/environments/${kind}/profile?model=${encodeURIComponent(model)}` + (target ? `&target=${encodeURIComponent(target)}` : '')),
+  environmentRunHistory: (id: string, kind: EnvironmentSlug) =>
+    request<EnvironmentRunEventInfo[]>('GET', `/projects/${id}/environments/${kind}/run-history`),
+  /** Runs a node's items again (those chosen, or every finished one), with everything after them. */
+  rerunItems: (id: string, kind: EnvironmentSlug, runId: string, node: string, items?: string[]) =>
+    request<ReplayResult>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/rerun`, { node, items }),
+  /** Rolls a node's items back to before it, with everything after them and what their imports wrote. */
+  rollBackItems: (id: string, kind: EnvironmentSlug, runId: string, node: string, items?: string[]) =>
+    request<ReplayResult>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/rollback`, { node, items }),
+  cancelPipelineRun: (id: string, kind: EnvironmentSlug, runId: string) =>
+    request<{ cancelled: number }>('POST', `/projects/${id}/environments/${kind}/runs/${encodeURIComponent(runId)}/cancel`),
 
   // With a Database Data Source's name, these read that database live instead of the Project Database.
   querySchema: (id: string, environment: EnvironmentSlug, dataSource?: string) =>
     request<QuerySchema>('GET', `/projects/${id}/query/schema?environment=${environment}${onSource(dataSource)}`),
   translateQuery: (id: string, environment: EnvironmentSlug, query: QueryModel, dataSource?: string) =>
-    request<Translation>('POST', `/projects/${id}/query/translate?environment=${environment}${onSource(dataSource)}`, query),
+    request<Translation>('POST', `/projects/${id}/query/translate?environment=${environment}${onSource(dataSource)}&timeZone=${encodeURIComponent(localZone())}`, query),
   runQuery: (id: string, environment: EnvironmentSlug, query: QueryModel, dataSource?: string) =>
-    request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run?environment=${environment}${onSource(dataSource)}`, query),
+    request<{ query: Translation; result: QueryResult }>('POST', `/projects/${id}/query/run?environment=${environment}${onSource(dataSource)}&timeZone=${encodeURIComponent(localZone())}`, query),
   rawQuery: (id: string, environment: EnvironmentSlug, text: string, allowWrites: boolean, dataSource?: string) =>
     request<QueryResult>('POST', `/projects/${id}/query/raw`, { text, allowWrites, environment, dataSource: dataSource ?? null }),
 
@@ -1128,11 +2078,20 @@ export const api = {
   apiBuilder: (id: string) => request<ApiBuilderState>('GET', `/projects/${id}/api-builder`),
   /** Saves these models' API settings; the others keep theirs. */
   saveApiEndpoints: (id: string, endpoints: ApiEndpointSetting[]) => request<ApiBuilderState>('PUT', `/projects/${id}/api-builder/endpoints`, { endpoints }),
+  modelAccess: (id: string) => request<ModelAccessState>('GET', `/projects/${id}/model-access`),
+  saveModelAccess: (id: string, access: ModelAccessFile) => request<ModelAccessState>('PUT', `/projects/${id}/model-access`, access),
   /** Publishes the API documentation, or stops publishing it (Builders): a commit to `.gears/api.json`. */
   setApiDocumentation: (id: string, enabled: boolean) => request<ApiBuilderState>('PUT', `/projects/${id}/api-builder/documentation`, { enabled }),
   /** An environment's API documentation, published or not (members). */
   apiDocs: (id: string, environment: string) => request<ApiDocs>('GET', `/projects/${id}/environments/${environment}/api-docs`),
   /** The project's Converters, in order. */
+  fileCategories: (id: string) => request<FileCategoriesState>('GET', `/projects/${id}/file-categories`),
+  fileGrants: (id: string, kind: EnvironmentSlug) => request<FileGrantsState>('GET', `/projects/${id}/environments/${kind}/file-grants`),
+  /** Sets a category's grants in the environment (Owners), replacing those it had. */
+  saveFileGrants: (id: string, kind: EnvironmentSlug, category: string, grants: FileGrant[]) =>
+    request<CategoryGrants>('PUT', `/projects/${id}/environments/${kind}/file-grants/${encodeURIComponent(category)}`, { grants }),
+  /** Saves the project's categories (their file types are the Model Builder's); a 400's body has `issues`. */
+  saveFileCategories: (id: string, categories: FileCategory[]) => request<FileCategoriesState>('PUT', `/projects/${id}/file-categories`, { categories }),
   converters: (id: string) => request<ConvertersState>('GET', `/projects/${id}/converters`),
   /** Saves the Converters, in order (those left out are removed); 400 `invalid_converters` with `issues` when some have problems. */
   saveConverters: (id: string, converters: ConverterDefinition[]) => request<ConvertersState>('PUT', `/projects/${id}/converters`, { converters }),

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The App Builder's Theme Designer: the Application's look (accent color, logo, font, corner
-// radius, theme base) and layout (navigation on the left or top and how it behaves, density,
-// default, fluid or boxed), beside a live preview of an application in that theme, light or dark, at a
+// radius, theme base, the menu's colors) and layout (navigation on the left or top and how it
+// behaves, density, default, fluid or boxed, and the footer with its colors), beside a live preview of an application in that theme, light or dark, at a
 // laptop's width scaled to fit (or larger, in a window). Only the Application takes the theme; the
 // Studio keeps its own. Changes are a draft until saved: the theme and logo are committed to
 // Development with the project's files (.gears/theme.json, .gears/assets/logo.*), and promoted.
@@ -11,6 +11,11 @@ import { useToast, type TabItem } from '@ternarytech-io/gears-ui'
 import { api, errorText, type AppBuilderSettings, type Project } from '../api'
 import { defaultTheme, withDefaults, type FullTheme } from '../appTheme'
 import { initials } from '../format'
+import SaveBuildGroup from './SaveBuildGroup.vue'
+import DraftNotice from './DraftNotice.vue'
+import ThemeColorField from './ThemeColorField.vue'
+import { draftKey, useEditorDraft } from '../editorDraft'
+import { projectSaved } from '../projectBuild'
 
 const props = defineProps<{ project: Project }>()
 const toast = useToast()
@@ -25,6 +30,11 @@ const busy = ref(false)
 const error = ref('')
 const canEdit = computed(() => ['Builder', 'Developer', 'Owner'].includes(props.project.role))
 const dirty = computed(() => loaded.value && (JSON.stringify(theme.value) !== saved.value || logo.value !== savedLogo.value))
+// The theme's unsaved changes kept in this browser while you move around (editorDraft.ts); a
+// logo chosen but not saved is a file, which the browser's storage doesn't keep.
+const draft = useEditorDraft<FullTheme>(() => canEdit.value && loaded.value ? draftKey(props.project.id, 'theme') : null,
+  () => theme.value, () => loaded.value ? saved.value : null, () => loaded.value && JSON.stringify(theme.value) !== saved.value,
+  value => { theme.value = withDefaults(value) })
 
 function apply(settings: AppBuilderSettings) {
   theme.value = withDefaults(settings.theme)
@@ -41,6 +51,7 @@ onMounted(async () => {
   } finally {
     loaded.value = true
   }
+  draft.check()
 })
 
 async function save() {
@@ -53,7 +64,9 @@ async function save() {
     if (JSON.stringify(theme.value) !== saved.value)
       settings = await api.saveTheme(props.project.id, theme.value)
     if (settings) apply(settings)
+    draft.clear()
     toast.add({ title: 'Theme saved.', description: 'Committed to Development.', color: 'success', icon: 'check' })
+    void projectSaved(props.project.id)
   } catch (e) {
     error.value = errorText(e, 'The theme could not be saved.')
   } finally {
@@ -61,6 +74,7 @@ async function save() {
   }
 }
 function discard() {
+  draft.clear()
   theme.value = JSON.parse(saved.value)
   logo.value = savedLogo.value
 }
@@ -195,6 +209,12 @@ const rows = [
               </div>
             </div>
           </div>
+          <template v-if="theme.footer" #footer>
+            <div class="d-flex justify-content-between align-items-center">
+              <span>© {{ project.name }}</span>
+              <span class="d-flex gap-3"><a href="#" @click.prevent>Privacy</a><a href="#" @click.prevent>Contact us</a></span>
+            </div>
+          </template>
         </TAppLayout>
       </TThemeScope>
     </TScaledFrame>
@@ -203,8 +223,7 @@ const rows = [
   <Teleport defer to="#project-actions">
     <template v-if="canEdit && loaded">
       <span class="small text-secondary text-nowrap">{{ dirty ? 'Unsaved changes' : 'Saved' }}</span>
-      <TButton color="neutral" icon="arrow-back-up" label="Discard" :disabled="!dirty || busy" @click="discard" />
-      <TButton icon="device-floppy" label="Save" :loading="busy" :disabled="!dirty" @click="save" />
+      <SaveBuildGroup :project-id="project.id" :dirty="dirty" :busy="busy" @save="save" @discard="discard" />
     </template>
   </Teleport>
 
@@ -222,6 +241,7 @@ const rows = [
       <TTabs v-model="settingsTab" :items="settingsTabs" class="px-3 pt-2" />
       <div class="card-body settings-body vstack gap-4">
         <TAlert v-if="error" color="error" :title="error" class="mb-0" />
+        <DraftNotice :draft="draft" what="the theme" @discard="discard" />
 
         <template v-if="settingsTab === 'look'">
           <TFormField label="Accent color" description="Buttons, links, the selected page and other highlights.">
@@ -238,6 +258,12 @@ const rows = [
           </TFormField>
           <TFormField label="Theme base" description="The gray palette behind every surface.">
             <TThemeBasePicker v-model="theme.base" :disabled="!canEdit" />
+          </TFormField>
+          <TFormField label="Menu colors" description="The navigation's background and text, in light and dark mode alike. Empty for the theme's own.">
+            <div class="vstack gap-2">
+              <ThemeColorField v-model="theme.navColor" label="Background" :disabled="!canEdit" class="mb-0" />
+              <ThemeColorField v-model="theme.navText" label="Text" :disabled="!canEdit" class="mb-0" />
+            </div>
           </TFormField>
         </template>
 
@@ -259,6 +285,14 @@ const rows = [
           <TFormField label="Container" description="How wide the page content runs. Default caps it and centers it, with the navigation at the edge; fluid uses the full width; boxed puts the whole page, navigation too, in a centered box.">
             <TContainerPicker v-model="theme.container" :disabled="!canEdit" />
           </TFormField>
+          <div class="vstack gap-2">
+            <TSwitch v-model="theme.footer" :disabled="!canEdit" class="mb-0" label="Footer"
+              description="One footer under every page, built in the Page Builder. A page can turn it off." />
+            <div v-if="theme.footer" class="row g-2">
+              <ThemeColorField v-model="theme.footerColor" label="Background" :disabled="!canEdit" class="mb-0" />
+              <ThemeColorField v-model="theme.footerText" label="Text" :disabled="!canEdit" class="mb-0" />
+            </div>
+          </div>
         </template>
 
         <p class="small text-secondary mb-0">Saving commits the theme and logo to Development; other environments get them when promoted.</p>

@@ -7,23 +7,30 @@ import { useRouter } from 'vue-router'
 import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
 import {
   api, errorText, projectRoles,
-  type DirectoryUser, type Member, type Project, type ProjectRole
+  type DirectoryUser, type Member, type Project, type ProjectRole, type ProjectWorkerInfo,
+  type AiBuildView
 } from '../api'
 import CodePanel from '../components/CodePanel.vue'
 import DatabasePanel from '../components/DatabasePanel.vue'
 import DataSourcesPanel from '../components/DataSourcesPanel.vue'
 import FileStoragePanel from '../components/FileStoragePanel.vue'
-import FilesPanel from '../components/FilesPanel.vue'
+import StoragesPanel from '../components/StoragesPanel.vue'
+import FileExplorerPanel from '../components/FileExplorerPanel.vue'
 import VaultPanel from '../components/VaultPanel.vue'
+import MailPanel from '../components/MailPanel.vue'
+import SchedulesPanel from '../components/SchedulesPanel.vue'
 import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
+import GroupsPanel from '../components/GroupsPanel.vue'
 import HistoryPanel from '../components/HistoryPanel.vue'
 import ModelDesigner from '../components/ModelDesigner.vue'
+import ProjectDashboard from '../components/dashboard/ProjectDashboard.vue'
 import NavigationBuilder from '../components/NavigationBuilder.vue'
 import PageBuilder from '../components/PageBuilder.vue'
 import PipelinesPanel from '../components/PipelinesPanel.vue'
 import PlannedSection from '../components/PlannedSection.vue'
 import ApiEndpointsPanel from '../components/ApiEndpointsPanel.vue'
 import ConvertersPanel from '../components/ConvertersPanel.vue'
+import FileCategoriesPanel from '../components/FileCategoriesPanel.vue'
 import ApiKeysPanel from '../components/ApiKeysPanel.vue'
 import ApiDocsPanel from '../components/ApiDocsPanel.vue'
 import AppDocsPanel from '../components/AppDocsPanel.vue'
@@ -33,6 +40,12 @@ import ThemeDesigner from '../components/ThemeDesigner.vue'
 import { initials } from '../format'
 import { sectionOf } from '../projectSections'
 import { loadEnvironments, loadLicense, session, setHasApplication } from '../session'
+import AiNotesCard from '../components/ai/AiNotesCard.vue'
+import SharingCard from '../components/SharingCard.vue'
+import { useAiStatus } from '../components/ai/aiStatus'
+
+// What the AI remembers about the project (AI-Studio-Plan step 7), for its Builders while AI is on.
+const aiStatus = useAiStatus()
 
 const props = defineProps<{ id: string; section?: string }>()
 const router = useRouter()
@@ -72,6 +85,9 @@ const memberColumns = computed<TableColumn<Member>[]>(() => [
   ...(isOwner.value ? [{ key: 'actions', label: '', align: 'end' as const }] : [])
 ])
 
+const stoppedBuild = ref<AiBuildView | null>(null)
+const stoppedAt = computed(() => stoppedBuild.value?.steps.find(s => s.state !== 'Done' && s.state !== 'Skipped')?.title ?? null)
+const stoppedTitle = computed(() => (stoppedAt.value ? `The AI's build of this project stopped at: ${stoppedAt.value}.` : "The AI's build of this project isn't finished."))
 async function load() {
   try {
     project.value = await api.project(props.id)
@@ -86,7 +102,9 @@ async function load() {
     scripts.value = settings?.scripts ?? true
     scriptSeconds.value = settings?.scriptSeconds ?? 5
     domainsDraft.value = [...(settings?.frameDomains ?? [])]
-    hasWorker.value = (await api.projectWorker(props.id).catch(() => null))?.hasWorker ?? null
+    projectWorker.value = await api.projectWorker(props.id).catch(() => null)
+    // A staged build the AI didn't finish (AI-Build-Quality-Plan step 6): said, to carry on.
+    stoppedBuild.value = isBuilder.value ? await api.aiLatestBuild(props.id).then(b => (b && Array.isArray(b.steps) && b.state !== 'Done' ? b : null)).catch(() => null) : null
   } catch (e) {
     error.value = errorText(e, 'The project could not be loaded.')
   }
@@ -109,10 +127,8 @@ async function run(action: () => Promise<unknown>, success?: string) {
 
 const save = () => run(() => api.updateProject(props.id, edit.value), 'Saved.')
 
-// Whether the project has a Worker, which runs its pipelines (null until known); Builders add one.
-const hasWorker = ref<boolean | null>(null)
-const addWorker = () => run(() => api.addWorker(props.id),
-  'Added the Worker. Start it from the Environment page; it runs the pipelines in .gears/pipelines.')
+// The Worker in the repository (null until known): what it builds with.
+const projectWorker = ref<ProjectWorkerInfo | null>(null)
 
 // Whether pages' scripts run, and how long one may (Owners).
 const scripts = ref(true)
@@ -148,7 +164,9 @@ async function destroy() {
 </script>
 
 <template>
-  <StudioPage :flush="current.workspace" :title="current.workspace ? undefined : current.label" :description="current.workspace ? undefined : current.description">
+  <!-- The dashboard brings its own heading: the environment's name. -->
+  <StudioPage :flush="current.workspace" :title="current.workspace || current.id === 'overview' ? undefined : current.label"
+    :description="current.workspace || current.id === 'overview' ? undefined : current.description">
     <!-- The work sections put their actions here (the model builder's save and build). -->
     <template #actions>
       <div v-if="current.workspace" id="project-actions" class="d-flex align-items-center gap-2" />
@@ -156,9 +174,15 @@ async function destroy() {
     </template>
 
     <TAlert v-if="error" color="error" :title="error" class="mb-0 flex-shrink-0" />
+    <TAlert v-if="stoppedBuild" color="info" icon="sparkles" class="mb-0 flex-shrink-0" data-testid="stopped-build"
+      :title="stoppedTitle"
+      description="Retry, skip or change that step, and it carries on.">
+      <TButton size="sm" icon="player-play" label="Carry on" :to="{ name: 'ai-scaffold', query: { project: id } }" class="mt-2" />
+    </TAlert>
 
     <template v-if="project">
-      <ModelDesigner v-if="current.id === 'model'" :key="`model-${id}`" :project-id="id" @saved="load" />
+      <ProjectDashboard v-if="current.id === 'overview'" :key="`overview-${id}`" :project-id="id" :can-build="isBuilder" />
+      <ModelDesigner v-else-if="current.id === 'model'" :key="`model-${id}`" :project-id="id" @saved="load" />
 
       <ModelDesigner v-else-if="current.id === 'datasets'" :key="`datasets-${id}`" mode="datasets" :project-id="id" @saved="load" />
 
@@ -174,13 +198,18 @@ async function destroy() {
 
       <DataSourcesPanel v-else-if="current.id === 'sources'" :key="`sources-${id}`" :project-id="id" :can-edit="isBuilder" />
 
+      <StoragesPanel v-else-if="current.id === 'storages'" :key="`storages-${id}`" :project-id="id" :can-edit="isBuilder" />
+
       <FileStoragePanel v-else-if="current.id === 'storage'" :key="`storage-${id}`" :project-id="id" />
 
-      <FilesPanel v-else-if="current.id === 'files'" :key="`files-${id}`" :project-id="id" :can-edit="isEditor" :can-purge="isBuilder" />
+      <FileExplorerPanel v-else-if="current.id === 'files'" :key="`files-${id}`" :project-id="id" :can-edit="isEditor" :can-purge="isBuilder" />
 
       <VaultPanel v-else-if="current.id === 'vault'" :key="`vault-${id}`" :project-id="id" :can-edit="isBuilder" />
+      <MailPanel v-else-if="current.id === 'mail'" :key="`mail-${id}`" :project-id="id" :can-edit="isBuilder" />
+      <SchedulesPanel v-else-if="current.id === 'schedules'" :key="`schedules-${id}`" :project-id="id" :can-edit="isBuilder" />
 
       <ConvertersPanel v-else-if="current.id === 'converters'" :key="`converters-${id}`" :project-id="id" :can-edit="isBuilder" />
+      <FileCategoriesPanel v-else-if="current.id === 'file-categories'" :key="`file-categories-${id}`" :project-id="id" :can-edit="isBuilder" :is-owner="isOwner" />
 
       <ApiEndpointsPanel v-else-if="current.id === 'api-endpoints'" :key="`api-${id}`" :project-id="id" :can-edit="isBuilder" />
 
@@ -191,6 +220,7 @@ async function destroy() {
       <AppDocsPanel v-else-if="current.id === 'app-docs'" :key="`app-docs-${id}`" />
 
       <PipelinesPanel v-else-if="current.id === 'pipelines'" :key="`pipelines-${id}`" :project-id="id" :can-edit="isBuilder" />
+      <PipelinesPanel v-else-if="current.id === 'workflows'" :key="`workflows-${id}`" kind="workflow" :project-id="id" :can-edit="isBuilder" />
 
       <PlannedSection v-else-if="current.planned" :section="current" />
 
@@ -202,7 +232,8 @@ async function destroy() {
 
       <HistoryPanel v-else-if="current.id === 'history'" :key="`history-${id}`" :project-id="id" @changed="load" />
 
-      <TCard v-else-if="current.id === 'members'" title="Members" class="mb-0"
+      <div v-else-if="current.id === 'members'" class="vstack gap-3">
+      <TCard title="Members" class="mb-0"
         subtitle="Viewers are free. Editors take an editor seat; Builders, Developers and Owners take a builder seat." flush>
         <TTable card :rows="members" :columns="memberColumns" row-key="userId">
           <template #name-cell="{ row }">
@@ -231,6 +262,8 @@ async function destroy() {
           </form>
         </template>
       </TCard>
+      <GroupsPanel :project-id="id" :members="members" :is-owner="isOwner" />
+      </div>
 
       <template v-else>
         <TCard title="About" class="mb-0">
@@ -253,6 +286,8 @@ async function destroy() {
             </div>
           </div>
         </TCard>
+
+        <AiNotesCard v-if="aiStatus?.available && isBuilder" :project-id="id" />
 
         <TCard title="Options" class="mb-0">
           <TSwitch :model-value="session.hasApplication" :disabled="!isOwner" label="Has Application"
@@ -281,16 +316,23 @@ async function destroy() {
             <TButton v-if="isOwner" label="Save" :disabled="!domainsChanged" @click="saveDomains" />
           </div>
           <TSeparator class="my-3" />
-          <div class="d-flex align-items-start justify-content-between gap-3">
-            <div>
-              <div class="fw-medium">Worker <TBadge v-if="hasWorker" color="success" label="Added" class="ms-1" /></div>
-              <div class="small text-secondary">
-                A host Gears runs beside each environment's app, for the project's pipelines: bulk work such as conversions and migrations.
-                <template v-if="hasWorker">Start it, and set how its workers run, on the Environment page.</template>
-                <template v-else>Adding it adds a Worker project to the code (yours to add node types to), committed to Development.</template>
+          <div>
+            <div class="fw-medium">Worker</div>
+            <div class="small text-secondary">
+              The host that runs the project's pipelines (bulk work such as conversions and migrations), beside each environment's app.
+              It's in the project's code<template v-if="projectWorker?.hasWorker"> at <code>{{ projectWorker.folder }}</code></template>, and Gears keeps its files current.
+              Start it, and set how its workers run, on the Environment page. Your own node types are node projects in <code>nodes/</code>
+              (<code>gears nodes new</code> in a clone, then <code>gears push</code>).
+            </div>
+            <div v-if="projectWorker?.nodeProjects.length || projectWorker?.packages.length" class="small mt-2 vstack gap-1">
+              <div v-for="p in projectWorker.nodeProjects" :key="p" class="d-flex align-items-center gap-2">
+                <TIcon name="folder-code" class="text-secondary" /><code>{{ p }}</code>
+              </div>
+              <div v-for="p in projectWorker.packages" :key="p" class="d-flex align-items-center gap-2">
+                <TIcon name="package" class="text-secondary" /><span>{{ p }}</span><span class="text-secondary">· a package in <code>.gears/nodes</code></span>
               </div>
             </div>
-            <TButton v-if="hasWorker === false && isBuilder" color="neutral" variant="outline" icon="plus" label="Add a Worker" @click="addWorker" />
+            <div v-else-if="projectWorker?.hasWorker" class="small text-secondary mt-2">No node projects yet: the Worker has Gears' own node types.</div>
           </div>
           <TSeparator class="my-3" />
           <div class="d-flex align-items-start justify-content-between gap-3">
@@ -301,6 +343,8 @@ async function destroy() {
             <TButton color="neutral" variant="outline" icon="key" label="New API key" disabled />
           </div>
         </TCard>
+
+        <SharingCard :project-id="id" :is-builder="isBuilder" />
 
         <TCard v-if="isOwner" title="Project" class="mb-0">
           <form class="vstack gap-3" @submit.prevent="save">

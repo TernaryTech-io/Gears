@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Ternary.Gears.Records;
 
 namespace Ternary.Gears.Views;
 
@@ -62,6 +63,24 @@ public sealed class AppTheme
     /// <summary>Top navigation: whether it floats apart from the page's edges.</summary>
     public bool? NavFloating { get; set; }
 
+    /// <summary>The navigation's background, as <c>#rrggbb</c>; <see langword="null"/> for the theme's own. The same in light and dark mode.</summary>
+    public string? NavColor { get; set; }
+
+    /// <summary>The navigation's text color, as <c>#rrggbb</c>; <see langword="null"/> for the theme's own.</summary>
+    public string? NavText { get; set; }
+
+    /// <summary>
+    /// Whether the Application has a footer: one for every page (a page can turn it off), built in the
+    /// Page Builder (<c>.gears/footer.json</c>). Off unless turned on.
+    /// </summary>
+    public bool? Footer { get; set; }
+
+    /// <summary>The footer's background, as <c>#rrggbb</c>; <see langword="null"/> for the theme's own.</summary>
+    public string? FooterColor { get; set; }
+
+    /// <summary>The footer's text color, as <c>#rrggbb</c>; <see langword="null"/> for the theme's own.</summary>
+    public string? FooterText { get; set; }
+
     /// <summary>
     /// default (the content capped and centered, the navigation at the window's edge: Tabler's own
     /// layout, and what an app has until it's set), fluid (the full width) or boxed (the whole page in
@@ -80,6 +99,20 @@ public sealed class AppMenuItem
     public List<AppMenuItem> Children { get; set; } = [];
 }
 
+/// <summary>
+/// The app's built-in Files page (File-Storage-Plan S7 step 6): the File Explorer over the app's
+/// storage, with the caller's rules. It's in the menu, hidden and limited to groups as the page
+/// named <see cref="AppBuilderRules.FilesPage"/>.
+/// </summary>
+public sealed class AppFilesPage
+{
+    /// <summary>Its title in the menu and on the page; none for "Files".</summary>
+    public string? Title { get; set; }
+
+    /// <summary>Its Tabler icon in the menu; none for "folders".</summary>
+    public string? Icon { get; set; }
+}
+
 /// <summary>An Application's menu (<c>.gears/navigation.json</c>), set in the Navigation Builder.</summary>
 public sealed class AppNavigation
 {
@@ -89,8 +122,21 @@ public sealed class AppNavigation
     /// <summary>Pages left out of the menu; they still open by their address.</summary>
     public List<string> Hidden { get; set; } = [];
 
-    /// <summary>Pages only some groups can open, by page name. A page not listed is open to everyone.</summary>
+    /// <summary>
+    /// Pages only some User Groups can open, by page name, each with the groups' names. A page not
+    /// listed is open to everyone who can use the Application. Groups are matched by name in each
+    /// environment (case aside), so the file promotes as it is.
+    /// </summary>
     public Dictionary<string, List<string>> Access { get; set; } = [];
+
+    /// <summary>The built-in Files page; none when the app hasn't one.</summary>
+    public AppFilesPage? Files { get; set; }
+
+    /// <summary>
+    /// Whether each page's header is a breadcrumb trail, by the page's place in the menu (a hidden
+    /// page by where it sits), ending in its title, in place of the environment and the title.
+    /// </summary>
+    public bool Breadcrumbs { get; set; }
 }
 
 /// <summary>The App Builder's files: where they are, how they're read and written, and what's valid.</summary>
@@ -116,15 +162,30 @@ public static class AppBuilderRules
 
     /// <summary>
     /// Whether a file is one only the Studio and the app runtime read (the App Builder's: pages,
-    /// menu, theme, logo, the Application setting; and the API Builder's, which Gears' proxy
+    /// the footer, menu, theme, logo, the Application setting; and the API Builder's, which Gears' proxy
     /// reads), so a running app needn't restart for it.
     /// </summary>
     public static bool IsRuntimeOnly(string path)
         => path.StartsWith(Pages.PageRules.Folder + "/", StringComparison.Ordinal) || path.StartsWith(AssetsFolder + "/", StringComparison.Ordinal)
-            || path is NavigationPath or ThemePath or ApplicationPath or ApiBuilder.ApiSettings.Path;
+            || path is NavigationPath or ThemePath or ApplicationPath or ApiBuilder.ApiSettings.Path or Pages.FooterRules.Path;
 
     /// <summary>How deep the menu goes: pages and their sub-pages.</summary>
     public const int MenuDepth = 2;
+
+    /// <summary>
+    /// The built-in Files page's name in the menu, the hidden pages and the groups' limits. No page
+    /// can be named it: page names start with a letter or digit.
+    /// </summary>
+    public const string FilesPage = "$files";
+
+    /// <summary>The Files page's title when none is set.</summary>
+    public const string FilesTitle = "Files";
+
+    /// <summary>The Files page's icon when none is set.</summary>
+    public const string FilesIcon = "folders";
+
+    /// <summary>The longest title the Files page may have.</summary>
+    public const int FilesTitleLength = 80;
 
     private static readonly HashSet<string> Accents = ["blue", "azure", "indigo", "purple", "pink", "red", "orange", "yellow", "lime", "green", "teal", "cyan"];
     private static readonly HashSet<string> Fonts = ["sans-serif", "serif", "monospace", "comic"];
@@ -184,6 +245,17 @@ public static class AppBuilderRules
         return issues;
     }
 
+    /// <summary>Makes empty colors unset (the theme's own), as the Theme Designer sends them.</summary>
+    public static AppTheme Normalize(AppTheme theme)
+    {
+        static string? Color(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
+        theme.NavColor = Color(theme.NavColor);
+        theme.NavText = Color(theme.NavText);
+        theme.FooterColor = Color(theme.FooterColor);
+        theme.FooterText = Color(theme.FooterText);
+        return theme;
+    }
+
     /// <summary>What's wrong with a theme; empty when it's valid.</summary>
     public static List<string> Validate(AppTheme theme)
     {
@@ -201,6 +273,10 @@ public static class AppBuilderRules
         Check(theme.Density, Densities, "The density");
         Check(theme.Nav, Navs, "The navigation");
         Check(theme.Container, Containers, "The container");
+        foreach (var (color, what) in new[] { (theme.NavColor, "The menu's background"), (theme.NavText, "The menu's text color"),
+            (theme.FooterColor, "The footer's background"), (theme.FooterText, "The footer's text color") })
+            if (color is not null && !IsHexColor(color))
+                issues.Add($"{what} must be a color as #rrggbb.");
         return issues;
     }
 
@@ -209,6 +285,14 @@ public static class AppBuilderRules
     {
         List<string> issues = [];
         var known = pages.ToHashSet(StringComparer.Ordinal);
+        if (navigation.Files is { } files)
+        {
+            known.Add(FilesPage);
+            if (files.Title is { } title && (title.Trim().Length == 0 || title.Length > FilesTitleLength))
+                issues.Add($"The Files page's title must be 1 to {FilesTitleLength} characters.");
+            if (files.Icon is { } icon && !System.Text.RegularExpressions.Regex.IsMatch(icon, "^[a-z0-9]+(-[a-z0-9]+)*$"))
+                issues.Add($"The Files page's icon \"{icon}\" isn't an icon's name.");
+        }
         HashSet<string> seen = new(StringComparer.Ordinal);
         void Walk(List<AppMenuItem> items, int depth, string? parent)
         {
@@ -229,7 +313,42 @@ public static class AppBuilderRules
         Walk(navigation.Menu, 1, null);
         issues.AddRange(navigation.Hidden.Where(n => !known.Contains(n)).Select(n => $"There's no page named {n} to hide."));
         issues.AddRange(navigation.Access.Keys.Where(n => !known.Contains(n)).Select(n => $"There's no page named {n} to limit."));
+        foreach (var (page, groups) in navigation.Access)
+        {
+            if (groups is not { Count: > 0 })
+                issues.Add($"{page} is limited to groups, but names none. Open it to everyone, or name its groups.");
+            else
+                issues.AddRange(groups.Where(g => !Projects.GroupService.IsName(g)).Select(g => $"{page}'s group \"{g}\" isn't a group's name."));
+        }
         return issues;
+    }
+
+    /// <summary>
+    /// Whether someone may open a page (File-Storage-Plan S6a step 3): Builders and up always may;
+    /// anyone else when the page isn't limited, or they're in one of its groups (by name, case aside).
+    /// </summary>
+    /// <param name="navigation">The menu at the environment's commit.</param>
+    /// <param name="page">The page's name.</param>
+    /// <param name="role">Their role on the project.</param>
+    /// <param name="groups">Their User Groups in the environment.</param>
+    public static bool CanOpen(AppNavigation navigation, string page, ProjectRole role, IReadOnlyCollection<string> groups)
+        => role >= ProjectRole.Builder
+            || navigation.Access.FirstOrDefault(a => string.Equals(a.Key, page, StringComparison.OrdinalIgnoreCase)).Value is not { Count: > 0 } allowed
+            || allowed.Any(g => groups.Contains(g, StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether someone may use a module (its data items), File-Storage-Plan S6a step 3b: when a page
+    /// they may open places it, or no page does. A module placed only on pages limited to groups
+    /// they aren't in is theirs no more than those pages are.
+    /// </summary>
+    /// <param name="pages">The pages at the environment's commit.</param>
+    public static bool CanUseModule(AppNavigation navigation, IEnumerable<Pages.PageDocument> pages, string module, ProjectRole role, IReadOnlyCollection<string> groups)
+    {
+        if (role >= ProjectRole.Builder)
+            return true;
+        var placing = pages.Where(p => Pages.PageRules.All(p).Any(c => c.Component.Type == Pages.ComponentCatalog.Module
+            && string.Equals(c.Component.Props.GetValueOrDefault("module")?.GetValue<string>(), module, StringComparison.OrdinalIgnoreCase))).ToList();
+        return placing.Count == 0 || placing.Any(p => CanOpen(navigation, p.Name, role, groups));
     }
 
     /// <summary>Points the menu at a renamed page.</summary>

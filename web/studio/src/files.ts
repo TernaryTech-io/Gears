@@ -1,5 +1,5 @@
 // Helpers for File Storage: sizes and MIME types as people read them.
-import type { FileValue, RuntimeModel } from './api'
+import type { AddableFileType, FileAnswer, FileValue, PropertyModel, RuntimeModel } from './api'
 
 /** A size in bytes, as B, KB, MB or GB. */
 export function fileSize(bytes: number): string {
@@ -57,8 +57,11 @@ function extensionsOf(text: string) {
   return text.split(/[,\s;]+/).map(e => e.trim().toLowerCase()).filter(Boolean).map(e => (e.startsWith('.') || e.includes('/') ? e : `.${e}`))
 }
 
-/** Why a file can't be taken (its type or size), or null when it can. */
-export function fileProblem(file: File, accept: string | null | undefined, maxSizeMb: number | null | undefined): string | null {
+/**
+ * Why a file can't be taken (its type or size), or null when it can. App files take 100 MB a file; a
+ * storage takes what its own limit allows (the server checks that), so only `maxSizeMb` limits it here.
+ */
+export function fileProblem(file: File, accept: string | null | undefined, maxSizeMb: number | null | undefined, storage?: string | null): string | null {
   const text = (accept ?? '').trim()
   const name = file.name.toLowerCase()
   if (text === 'images' && !file.type.startsWith('image/')) return `${file.name} isn't an image.`
@@ -68,8 +71,8 @@ export function fileProblem(file: File, accept: string | null | undefined, maxSi
     const fits = allowed.some(e => (e.endsWith('/*') ? file.type.startsWith(e.slice(0, -1)) : e.includes('/') ? file.type === e : name.endsWith(e)))
     if (!fits) return `${file.name} isn't one of ${allowed.join(', ')}.`
   }
-  const limit = Math.min(maxSizeMb && maxSizeMb > 0 ? maxSizeMb : 100, 100)
-  if (file.size > limit * 1024 * 1024) return `${file.name} is larger than ${limit} MB.`
+  const limit = storage ? (maxSizeMb && maxSizeMb > 0 ? maxSizeMb : null) : Math.min(maxSizeMb && maxSizeMb > 0 ? maxSizeMb : 100, 100)
+  if (limit !== null && file.size > limit * 1024 * 1024) return `${file.name} is larger than ${limit.toLocaleString()} MB.`
   return null
 }
 
@@ -130,4 +133,55 @@ export function filesIn(record: Record<string, unknown> | null | undefined, mode
 /** What's in `before` and not in `after`: the files a save let go of. */
 export function letGo(before: Set<string>, after: Set<string>): string[] {
   return [...before].filter(id => !after.has(id))
+}
+
+/** The system file type of an external data source's file (File-Storage-Plan S6b): Gears gives it, and it can't be changed. */
+export const DATA_SOURCE_FILE = 'DataSourceFile'
+
+/** How a file's type is shown: the system's own by their labels. */
+export function fileTypeLabel(type: string | null | undefined): string {
+  return !type ? 'Unclassified' : type === DATA_SOURCE_FILE ? 'Data source file' : type
+}
+
+/** A file type's fields with their defaults (the model's, written as text), as an upload's values. */
+export function fieldDefaults(properties: PropertyModel[]): Record<string, unknown> {
+  const values: Record<string, unknown> = {}
+  for (const p of properties) {
+    if (p.default == null || p.default === '') continue
+    values[p.name] = p.type === 'Bool' ? p.default.toLowerCase() === 'true'
+      : ['Int', 'Long', 'Decimal', 'Double'].includes(p.type) && !Number.isNaN(Number(p.default)) ? Number(p.default)
+        : p.default
+  }
+  return values
+}
+
+/** How a file component classifies its uploads (File-Storage-Plan S6b step 5): its Classify setting. */
+export interface ClassifySetting { mode: 'none' | 'fixed' | 'ask'; fileType: string; fileTypes: string[] }
+
+/** A component's Classify setting, from its props. */
+export function classifyOf(prop: (key: string) => unknown): ClassifySetting {
+  const mode = prop('classify') === 'fixed' || prop('classify') === 'ask' ? prop('classify') as 'fixed' | 'ask' : 'none'
+  return {
+    mode,
+    fileType: String(prop('fileType') ?? '').trim(),
+    fileTypes: String(prop('fileTypes') ?? '').split(',').map(t => t.trim()).filter(Boolean)
+  }
+}
+
+/**
+ * What a component's uploads are given: null for Unclassified, the answer for Fixed (its type,
+ * its fields' defaults), or, for Ask, what `ask` gets from the person (undefined when they cancel).
+ * `addable` is what the person may add here.
+ */
+export async function answerFor(setting: ClassifySetting, addable: () => Promise<AddableFileType[]>,
+  ask: (types: AddableFileType[]) => Promise<FileAnswer | null>): Promise<FileAnswer | null | undefined> {
+  if (setting.mode === 'none') return null
+  const types = await addable()
+  if (setting.mode === 'fixed') {
+    const type = types.find(t => t.name.toLowerCase() === setting.fileType.toLowerCase())
+    if (!type) throw new Error(setting.fileType ? `You can't add ${setting.fileType} files here.` : 'This component has no file type set.')
+    return { type: type.name, values: fieldDefaults(type.properties) }
+  }
+  const offered = setting.fileTypes.length ? types.filter(t => setting.fileTypes.some(n => n.toLowerCase() === t.name.toLowerCase())) : types
+  return (await ask(offered)) ?? undefined
 }

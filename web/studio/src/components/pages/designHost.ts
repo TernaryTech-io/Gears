@@ -72,6 +72,8 @@ export function createDesignHost(builder: Builder, projectId: string): PageHost 
     },
     fire: nothing,
     readName: (name, from) => builder.previewName(name, from),
+    // The canvas reads no records: record() gives null, as page.record is.
+    names: from => (name: string) => builder.previewName(name, from),
     linkOf: () => ({ href: null, newTab: false }),
     follow: nothing,
     reloads: reactive({}),
@@ -80,9 +82,12 @@ export function createDesignHost(builder: Builder, projectId: string): PageHost 
     forms: reactive({}),
     openForm: async () => true,
     refreshModel: async () => true,
+    // The canvas loads no records.
+    pageRecord: () => null,
     files: {
       upload: () => Promise.reject(new Error('Files are uploaded in the app, not on the canvas.')),
-      href: () => ''
+      href: () => '',
+      addable: async () => []
     }
   }
 }

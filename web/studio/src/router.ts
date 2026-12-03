@@ -11,6 +11,7 @@ const router = createRouter({
     { path: '/', redirect: '/projects' },
     { path: '/projects', name: 'projects', component: () => import('./views/ProjectsView.vue') },
     { path: '/projects/new', name: 'new-project', component: () => import('./views/NewProjectView.vue') },
+    { path: '/projects/ai', name: 'ai-scaffold', component: () => import('./views/AiScaffoldView.vue') },
     // The app runtime: a project's pages in an environment, in their own frame.
     { path: '/projects/:id/app/:environment?/:page?', name: 'app', component: () => import('./views/AppView.vue'), props: true, meta: { bare: true } },
     // A project's sections: /projects/{id}/model, /data, … Older ?tab= links go to the section.
@@ -21,12 +22,17 @@ const router = createRouter({
         : true
     },
     { path: '/users', name: 'users', component: () => import('./views/UsersView.vue'), meta: { admin: true } },
+    { path: '/export-import', name: 'export-import', component: () => import('./views/ExportImportView.vue'), meta: { admin: true } },
+    { path: '/ai', name: 'ai', component: () => import('./views/AiSettingsView.vue'), meta: { admin: true } },
+    { path: '/package-feeds', name: 'package-feeds', component: () => import('./views/PackageFeedsView.vue'), meta: { admin: true } },
     { path: '/license', name: 'license', component: () => import('./views/LicenseView.vue') },
     { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },
     { path: '/tokens', redirect: '/account' },
     // An environment's API documentation: open to anyone (it shows only what's published, or a
     // member's view when signed in), so it neither asks for a sign-in nor sends anyone elsewhere.
     { path: '/docs/:environment/:stub', name: 'docs', component: () => import('./views/DocsView.vue'), props: true, meta: { open: true, bare: true } },
+    // A share link's page (File-Viewer-Plan step 5): open to anyone; the link itself decides who sees the file.
+    { path: '/share/:token', name: 'share', component: () => import('./views/ShareView.vue'), props: true, meta: { open: true, bare: true } },
     // Only in `npm run dev`: every component on one page, with fixed data (the density tests' page).
     ...(import.meta.env.DEV
       ? [{ path: '/kitchen-sink', name: 'kitchen-sink', component: () => import('./kitchen-sink/KitchenSinkView.vue'), meta: { bare: true, harness: true } }]

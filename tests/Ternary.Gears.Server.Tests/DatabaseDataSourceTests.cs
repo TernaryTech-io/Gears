@@ -153,7 +153,7 @@ public class DatabaseDataSourceTests
         Assert.Equal(["CrmAccount", "CrmContact", "CrmRegion"], crmSchema.GetProperty("sources").EnumerateArray().Select(s => s.GetProperty("name").GetString()));
         Assert.Equal(("Sqlite", false, true), (crmSchema.GetProperty("dialect").GetString(), crmSchema.GetProperty("canWrite").GetBoolean(), crmSchema.GetProperty("canRaw").GetBoolean()));
         var projectSchema = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/query/schema?environment=development"));
-        Assert.Equal(["Note"], projectSchema.GetProperty("sources").EnumerateArray().Select(s => s.GetProperty("name").GetString()));
+        Assert.Equal(["Note", "Files"], projectSchema.GetProperty("sources").EnumerateArray().Select(s => s.GetProperty("name").GetString()));
         // Any member runs builder queries, on the table's and columns' own names.
         var ran = await Ok<JsonElement>(await editor.PostAsJsonAsync($"/api/projects/{id}/query/run?{onCrm}", new
         {
@@ -187,6 +187,31 @@ public class DatabaseDataSourceTests
         var accountField = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmContact")
             .GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "AccountId");
         Assert.Equal(("CrmAccount", "FullName"), (accountField.GetProperty("relation").GetProperty("target").GetString(), accountField.GetProperty("relation").GetProperty("display").GetString()));
+        // Its foreign key's relation can be included (Related-Records-Plan step 1): each contact's account, whole, by its key.
+        var include = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmContact")
+            .GetProperty("includes").EnumerateArray().Single();
+        Assert.Equal(("CrmAccount", "AccountId", false), (include.GetProperty("target").GetString(), include.GetProperty("key").GetString(), include.GetProperty("many").GetBoolean()));
+        var withAccounts = await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
+        {
+            definition = new { id = "i1", name = "contacts", source = "CRM Database", model = "CrmContact", include = new[] { include.GetProperty("name").GetString() } },
+            skip = 0, take = 25
+        }, Json));
+        var included = withAccounts.GetProperty("included").GetProperty(include.GetProperty("name").GetString()!).GetProperty("values");
+        Assert.Equal(["1", "2"], included.EnumerateObject().Select(p => p.Name).Order());
+        Assert.Equal("Birch Co", included.GetProperty("2").GetProperty("FullName").GetString());
+        // From the account: its contacts, the other side of that foreign key, named for them (step 2).
+        var accountIncludes = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmAccount")
+            .GetProperty("includes").EnumerateArray().Select(i => $"{i.GetProperty("name").GetString()}:{i.GetProperty("target").GetString()}:{i.GetProperty("many").GetBoolean()}");
+        Assert.Equal(["CrmContacts:CrmContact:True"], accountIncludes);
+        var withContacts = await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
+        {
+            definition = new { id = "i2", name = "accounts", source = "CRM Database", model = "CrmAccount", include = new[] { "CrmContacts" } },
+            skip = 0, take = 25
+        }, Json));
+        var contactsOf = withContacts.GetProperty("included").GetProperty("CrmContacts").GetProperty("values");
+        Assert.Equal(["ann@acme.test"], contactsOf.GetProperty("1").GetProperty("records").EnumerateArray().Select(r => r.GetProperty("Email").GetString()));
+        Assert.False(contactsOf.GetProperty("1").GetProperty("more").GetBoolean());
+        Assert.Equal(["bob@birch.test"], contactsOf.GetProperty("2").GetProperty("records").EnumerateArray().Select(r => r.GetProperty("Email").GetString()));
 
         // Step 6: the app's API answers it through its generated code, on the Vault's connection
         // string. Its own pages read it (keys only once it's included); a read-only connection isn't written.
@@ -254,13 +279,8 @@ public class DatabaseDataSourceTests
                 new { name = "Hash number", output = "Long", replace = new[] { new { find = "#" } } }
             }
         }, Json));
-        // Saving Converters commits, so the running app restarts on that commit first.
-        var converted = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development"))).GetProperty("appliedCommit").GetString();
-        await WaitForAsync(async () =>
-        {
-            var hosted = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development/app"));
-            return hosted.GetProperty("status").GetString() == "Running" && hosted.GetProperty("commit").GetString() == converted;
-        });
+        // Saving Converters commits without restarting the running app (Project-Build-Plan step 2);
+        // the model save below builds, and restarts it on the head.
         var current = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"));
         var draft = System.Text.Json.Nodes.JsonNode.Parse(current.GetProperty("document").GetRawText())!;
         draft["dataSources"]![0]!["database"]!["readOnly"] = false;

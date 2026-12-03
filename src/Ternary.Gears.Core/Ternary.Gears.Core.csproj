@@ -7,6 +7,10 @@
 
   <ItemGroup>
     <PackageReference Include="CliWrap" />
+    <PackageReference Include="Anthropic" />
+    <PackageReference Include="OpenAI" />
+    <PackageReference Include="Microsoft.Extensions.AI" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
     <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="Microsoft.Extensions.Identity.Core" />
     <PackageReference Include="Microsoft.Extensions.Options" />
@@ -16,15 +20,30 @@
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
     <PackageReference Include="YamlDotNet" />
+    <PackageReference Include="Jint" />
+    <PackageReference Include="MailKit" />
+    <!-- Read properties (Files/FileProperties.cs): EXIF, and PDF document information. -->
+    <PackageReference Include="MetadataExtractor" />
+    <PackageReference Include="PdfPig" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Ternary.Data.Core" />
+    <PackageReference Include="Ternary.Data.Core" />
+    <PackageReference Include="Ternary.Data.Query" />
+    <PackageReference Include="Ternary.Data.SqlLite" />
+    <PackageReference Include="Ternary.Data.MsSql" />
+    <PackageReference Include="Ternary.Data.PgSql" />
+    <PackageReference Include="Ternary.Data.MySql" />
+    <PackageReference Include="Ternary.Data.MongoDb" />
+    <PackageReference Include="Ternary.Data.LiteDb" />
+    <PackageReference Include="Ternary.Data.DuckDb" />
+    <PackageReference Include="Ternary.Data.Snowflake" />
+    <PackageReference Include="Ternary.Data.Cosmos" />
+    <PackageReference Include="Ternary.Data.Csv" />
+    <PackageReference Include="Ternary.Data.Spreadsheet" />
   </ItemGroup>
 
-  <ItemGroup>
-    <!--
-      Ternary.Data discovers a record interface's data sources only in the interface's own
-      assembly, so the Gears records and a data source for each provider live here together.
-    -->
+  <!--<ItemGroup>
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Core\Ternary.Data.Core.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Code\Ternary.Data.Code.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Query\Ternary.Data.Query.csproj" />
@@ -34,11 +53,10 @@
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.MySql\Ternary.Data.MySql.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.MongoDb\Ternary.Data.MongoDb.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.LiteDb\Ternary.Data.LiteDb.csproj" />
-    <!-- External data sources: reading a CSV file (the Csv library) as the generated app will, -->
+    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.DuckDb\Ternary.Data.DuckDb.csproj" />
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Csv\Ternary.Data.Csv.csproj" />
-    <!-- and an XLSX workbook's sheets (the Spreadsheet library, on ClosedXML). -->
     <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.Spreadsheet\Ternary.Data.Spreadsheet.csproj" />
-  </ItemGroup>
+  </ItemGroup>-->
 
   <ItemGroup>
     <InternalsVisibleTo Include="Ternary.Gears.Core.Tests" />

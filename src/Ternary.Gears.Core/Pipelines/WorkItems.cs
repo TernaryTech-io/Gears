@@ -14,6 +14,9 @@ public sealed class WorkRun
 
     public DateTime Started { get; set; }
     public RunStatus Status { get; set; } = RunStatus.Running;
+
+    /// <summary>When its items' states were deleted, after the time its pipeline keeps them (UTC).</summary>
+    public DateTime? StatesDeleted { get; set; }
 }
 
 public enum RunStatus { Running, Completed, Cancelled }
@@ -85,7 +88,11 @@ public enum WorkStatus
     Review,
     Cancelled,
     /// <summary>Waiting until its node has nothing else queued, then queued again.</summary>
-    Delayed
+    Delayed,
+    /// <summary>Run again: a new item took its place at its node, or it came after one that did.</summary>
+    Replaced,
+    /// <summary>Rolled back: its node (or one before it) was undone, with what its imports wrote.</summary>
+    RolledBack
 }
 
 /// <summary>How one record led to another.</summary>
@@ -122,16 +129,61 @@ public sealed class LineageEntry
     public string? TargetType { get; set; }
     public string? TargetId { get; set; }
     public DateTime Created { get; set; }
+
+    /// <summary>An import: whether it created the target record (rather than changing it).</summary>
+    public bool TargetCreated { get; set; }
+
+    /// <summary>An import that changed the target: its values before, as JSON, so a rollback can restore them (decision 37).</summary>
+    public string? Before { get; set; }
 }
 
 /// <summary>How many of a run's items at a node have a status.</summary>
 public sealed record NodeCount(string NodeId, WorkStatus Status, int Count);
+
+/// <summary>How many items a run holds at a node for a person: the Reviews list.</summary>
+public sealed record HeldCount(Guid RunId, string Pipeline, string NodeId, int Count);
+
+/// <summary>How many of a run's items left a node by an output: the canvas's counts.</summary>
+public sealed record OutputCount(string NodeId, string Output, int Count);
 
 /// <summary>How many of a run's items left a node with a field in a status: the 80/20, per field.</summary>
 public sealed record FieldCount(string NodeId, string Field, FieldStatus Status, int Count);
 
 /// <summary>Field results a worker counted for a run, to add to its totals.</summary>
 public sealed record FieldTally(Guid RunId, string NodeId, string Field, FieldStatus Status, int Count);
+
+/// <summary>What a profile counts of a property (decision 38): Analyze's measures.</summary>
+public enum ProfileKind
+{
+    /// <summary>Items that had the property, or should have (the target's).</summary>
+    Seen,
+    /// <summary>Missing or null.</summary>
+    Null,
+    /// <summary>Text that's empty or only spaces.</summary>
+    Empty,
+    /// <summary>A value (its text, cut short), counted while there are few enough to list.</summary>
+    Value,
+    /// <summary>Values beyond those listed: there are too many distinct ones to count each.</summary>
+    Other,
+    /// <summary>Text's format: digits as 9, letters as A or a (a run of them as one), the rest as it is.</summary>
+    Format,
+    /// <summary>The smallest number or date seen.</summary>
+    Min,
+    /// <summary>The largest number or date seen.</summary>
+    Max,
+    /// <summary>The shortest text.</summary>
+    MinLength,
+    /// <summary>The longest text.</summary>
+    MaxLength,
+    /// <summary>Values that won't fit the target, by why (decision 39).</summary>
+    Misfit
+}
+
+/// <summary>
+/// A count of a profile measure for a run's node (or, for Min and Max and the lengths, the
+/// extreme seen, with how many items it covers): added up across workers like field results.
+/// </summary>
+public sealed record ProfileTally(Guid RunId, string NodeId, string Property, ProfileKind Kind, string Key, int Count);
 
 /// <summary>A worker as it reports itself: where it runs and when it was last seen. The Workers page.</summary>
 public sealed class WorkerHost
@@ -144,6 +196,9 @@ public sealed class WorkerHost
 
     public string Machine { get; set; } = string.Empty;
     public int ProcessId { get; set; }
+
+    /// <summary>The Worker process it runs in (<see cref="WorkerConfiguration.Id"/>), when it was started with one.</summary>
+    public string? WorkerId { get; set; }
 
     /// <summary>The runtime's version.</summary>
     public string? Version { get; set; }

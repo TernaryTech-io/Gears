@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// A dataset in the Datasets section, in two columns: its settings (name, what its values are,
-// select one or multi-select, how its values are sorted, the two switches, the properties that
-// use it), and its values: each a data value (of the dataset's type) and a display value (text),
-// numbered by their place. With a sort chosen the list keeps itself sorted (and isn't dragged);
+// A dataset in the Datasets section, in two columns: its settings (name and description, then two
+// tabs: Usage, with what its values are, select one or multi-select and how they're sorted, and
+// Settings, with the two switches, the properties that use it and Remove), and its
+// values: each a data value (of the dataset's type) and a display value (text), numbered by their place. With a sort chosen the list keeps itself sorted (and isn't dragged);
 // with None, dragging sets the order. Everything is part of the model's draft, like properties:
 // it's written to the Development database when the model is saved and built, and to other
 // environments when they're promoted (with Promote values). Values app users add stay beside them.
@@ -32,6 +32,12 @@ const sortItems: { label: string; value: DatasetSort }[] = [
   { label: 'Display value, descending', value: 'DisplayDescending' }
 ]
 let before = props.dataset.name
+
+// The two tabs: Usage (what the values are, how properties hold them, their sort) and Settings.
+const tabs = [{ label: 'Usage', value: 'usage' }, { label: 'Settings', value: 'settings' }]
+const tab = ref<'usage' | 'settings'>('usage')
+// A problem with what's under Usage shows it.
+watch(() => issue('valueType') ?? issue('multiple'), problem => { if (problem) tab.value = 'usage' })
 
 // ---- Values ----
 const isNumber = computed(() => props.dataset.valueType !== 'String')
@@ -103,45 +109,51 @@ function remove(value: DatasetValue) {
         description="Also its class in the code, with Order, Value and DisplayValue.">
         <TInput v-model="dataset.name" :disabled="!canEdit" @focus="before = dataset.name" @blur="emit('rename', before)" />
       </TFormField>
-      <TFormField label="Values are" :error="issue('valueType')" description="The data value's type: text, or a number of the type chosen. Display values are always text.">
-        <TSelect :model-value="dataset.valueType" :items="datasetValueTypes" :disabled="!canEdit" aria-label="Values are"
-          @update:model-value="v => dataset.valueType = v as PropertyType" />
-      </TFormField>
       <TFormField label="Description">
         <TInput :model-value="dataset.description ?? ''" :disabled="!canEdit" placeholder="What the values are for"
           @update:model-value="v => dataset.description = String(v ?? '').trim() || null" />
       </TFormField>
 
-      <div>
-        <TRadioGroup :model-value="dataset.multiple ? 'many' : 'one'" :items="selectionItems" variant="cards" legend="Properties using it" :disabled="!canEdit"
-          @update:model-value="v => dataset.multiple = v === 'many'" />
-        <div v-if="issue('multiple')" class="invalid-feedback d-block">{{ issue('multiple') }}</div>
-      </div>
-
-      <div>
-        <TRadioGroup v-model="dataset.sort" :items="sortItems" legend="Sort values by" :disabled="!canEdit" />
-        <div class="small text-secondary mt-1">
-          {{ sorted ? 'The values stay in this order as they\'re added and changed, and the database indexes it.' : 'The values are in the order you drag them into.' }}
+      <!-- Usage (what the values are, and how properties hold and sort them) and Settings (the switches) -->
+      <div class="card mb-0">
+        <div class="card-header pb-0">
+          <TTabs v-model="tab" :items="tabs" />
         </div>
-      </div>
-
-      <div class="vstack gap-3">
-        <TSwitch v-model="dataset.allowNew" :disabled="!canEdit" label="Allow creating new values"
-          description="App users can add a value from a form, beside picking one." class="mb-0" />
-        <TSwitch v-model="dataset.promoteValues" :disabled="!canEdit" label="Promote values"
-          description="Promoting writes these values to the next environment's database. Off, each environment keeps its own." class="mb-0" />
-      </div>
-
-      <div>
-        <div class="fw-medium mb-2">Used by</div>
-        <p v-if="!usedBy.length" class="small text-secondary mb-0">No properties yet. In Models, give a property the Dataset kind and choose {{ dataset.name }}.</p>
-        <div v-else class="d-flex flex-wrap gap-2">
-          <TButton v-for="u in usedBy" :key="`${u.model}.${u.name}`" size="sm" color="neutral" icon="link" :label="`${u.model}.${u.name}`" @click="emit('open', u.model)" />
+        <div v-if="tab === 'usage'" class="card-body vstack gap-4">
+          <TFormField label="Values are" :error="issue('valueType')" description="The data value's type: text, or a number of the type chosen. Display values are always text.">
+            <TSelect :model-value="dataset.valueType" :items="datasetValueTypes" :disabled="!canEdit" aria-label="Values are"
+              @update:model-value="v => dataset.valueType = v as PropertyType" />
+          </TFormField>
+          <div>
+            <TRadioGroup :model-value="dataset.multiple ? 'many' : 'one'" :items="selectionItems" variant="cards" legend="Properties using it" :disabled="!canEdit"
+              @update:model-value="v => dataset.multiple = v === 'many'" />
+            <div v-if="issue('multiple')" class="invalid-feedback d-block">{{ issue('multiple') }}</div>
+          </div>
+          <div>
+            <TRadioGroup v-model="dataset.sort" :items="sortItems" legend="Sort values by" :disabled="!canEdit" />
+            <div class="small text-secondary mt-1">
+              {{ sorted ? 'The values stay in this order as they\'re added and changed, and the database indexes it.' : 'The values are in the order you drag them into.' }}
+            </div>
+          </div>
         </div>
-      </div>
-
-      <div v-if="canEdit" class="mt-auto">
-        <TButton size="sm" color="error" variant="ghost" icon="trash" label="Remove dataset" @click="emit('remove')" />
+        <div v-else class="card-body vstack gap-4">
+          <div class="vstack gap-3">
+            <TSwitch v-model="dataset.allowNew" :disabled="!canEdit" label="Allow creating new values"
+              description="App users can add a value from a form, beside picking one." class="mb-0" />
+            <TSwitch v-model="dataset.promoteValues" :disabled="!canEdit" label="Promote values"
+              description="Promoting writes these values to the next environment's database. Off, each environment keeps its own." class="mb-0" />
+          </div>
+          <div>
+            <div class="fw-medium mb-2">Used by</div>
+            <p v-if="!usedBy.length" class="small text-secondary mb-0">No properties yet. In Models, give a property the Dataset kind and choose {{ dataset.name }}.</p>
+            <div v-else class="d-flex flex-wrap gap-2">
+              <TButton v-for="u in usedBy" :key="`${u.model}.${u.name}`" size="sm" color="neutral" icon="link" :label="`${u.model}.${u.name}`" @click="emit('open', u.model)" />
+            </div>
+          </div>
+          <div v-if="canEdit">
+            <TButton size="sm" color="error" variant="ghost" icon="trash" label="Remove dataset" @click="emit('remove')" />
+          </div>
+        </div>
       </div>
     </div>
 

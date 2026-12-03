@@ -67,7 +67,8 @@ public static class ModelMapper
             OriginalName = record.Name,
             Description = record.Description,
             Interface = recordInterface,
-            StoredName = Find(record.Attributes, "DbTable") is { } table ? Positional(table) : null
+            StoredName = Find(record.Attributes, "DbTable") is { } table ? Positional(table) : null,
+            FileType = Find(record.Attributes, "DbFileType") is not null
         };
         // Positions follow the class's member order; developers' members and relation keys don't count.
         var position = 0;
@@ -390,11 +391,19 @@ public static class ModelMapper
         ValidateRules(property, path, issues);
     }
 
-    /// <summary>A File or Files property's Form tab: the largest file, and the types it takes.</summary>
+    /// <summary>A File or Files property's Form tab: the largest file, the types it takes, and its storage.</summary>
     private static void ValidateFileForm(PropertyModel property, string path, List<ModelIssue> issues)
     {
-        if (property.Form?.MaxSize is <= 0 or > 100)
-            issues.Add(new($"{path}.form.maxSize", "A file's largest size is 1 to 100 MB (File Storage's limit)."));
+        var storage = property.Form?.Storage;
+        if (!string.IsNullOrWhiteSpace(storage) && !property.File)
+            issues.Add(new($"{path}.form.storage", "Only a File or Files property has a storage."));
+        else if (!string.IsNullOrWhiteSpace(storage) && !Files.StorageDefinitions.IsName(storage))
+            issues.Add(new($"{path}.form.storage", $"'{storage}' isn't a storage's name."));
+        // App files take 100 MB a file; a storage, up to its own limit (checked when a file arrives).
+        if (string.IsNullOrWhiteSpace(storage) && property.Form?.MaxSize is <= 0 or > 100)
+            issues.Add(new($"{path}.form.maxSize", "A file's largest size in App files is 1 to 100 MB: give the property a storage for larger files."));
+        else if (property.Form?.MaxSize is <= 0)
+            issues.Add(new($"{path}.form.maxSize", "A file's largest size is at least 1 MB."));
         if (property.Form?.Accept is { Length: > 500 })
             issues.Add(new($"{path}.form.accept", "The accepted file types are at most 500 characters."));
     }
@@ -550,6 +559,12 @@ public static class ModelMapper
                 record.BaseInterfaces.Add(new CodeTypeRef(baseInterface.Name, baseInterface.Namespace));
             }
             record.Description = Blank(model.Description);
+            // A file type's class says so (File-Storage-Plan S5).
+            var fileType = Find(record.Attributes, "DbFileType");
+            if (model.FileType && fileType is null)
+                record.HasAttribute<DbFileTypeAttribute>();
+            else if (!model.FileType && fileType is not null)
+                record.Attributes.Remove(fileType);
             MergeProperties(record, model, provider);
             MergeRelations(record, model);
             Order(record, model, document);

@@ -3,7 +3,9 @@ import { defineConfig, devices } from '@playwright/test'
 // The density tests: the kitchen sink (/kitchen-sink, every component with fixed data) at each
 // density, width and light or dark mode. `npm run test:density` runs them against a dev server of
 // its own on port 5174 (not 5173, which may be yours); `-- --update-snapshots` takes the pictures
-// again after an intended change.
+// again after an intended change. The same run has the API documentation page (docs.spec.ts),
+// the File Explorer (explorer.spec.ts) and Start from a template (templates.spec.ts), each over a
+// fake server of its own.
 export default defineConfig({
   testDir: 'e2e',
   globalSetup: './e2e/warm-up.ts',

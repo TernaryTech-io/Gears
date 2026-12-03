@@ -114,6 +114,20 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
         })], result.Total ?? result.Rows.Count);
     }
 
+    /// <summary>
+    /// The models a call reaches, by their names: the route's, and for a relation's records its
+    /// target too (read). Before anything is deployed, the route's name as it's given.
+    /// </summary>
+    public async Task<IReadOnlyList<(string Model, ApiOperation Operation)>> ModelsOfAsync(GearsProject project, EnvironmentSlug environment, ApiCall call,
+        CancellationToken token = default)
+    {
+        var table = await TableAsync(project, environment, false, token);
+        var model = table?.Find(call.Model)?.Model ?? call.Model;
+        if (call.Relation is null || table?.TargetOf(model, call.Relation) is not { } target)
+            return [(model, call.Operation)];
+        return [(model, call.Operation), (target, ApiOperation.Read)];
+    }
+
     private static GearsException NotFound(string name) => new(GearsError.NotFound, $"The API has no {name}.");
 
     private static bool Allows(ApiEndpoint endpoint, ApiOperation operation) => operation switch
@@ -130,17 +144,27 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
     {
         if (environments.Info(project, environment).AppliedCommit is not { } commit)
             return required ? throw new GearsException(GearsError.Unavailable, $"The {environment} app has nothing deployed yet.") : null;
-        if (_tables.TryGetValue((project.Id, environment), out var cached) && cached.Commit == commit)
+        // On Development the API Builder's settings are the latest saved (the working copy), so a
+        // call turned off is refused as soon as it's saved; the models are the built commit's.
+        (ApiSettingsFile Settings, string Stamp)? saved = environment.IsDevelopment && workspace.Exists(project) ? ApiSettings.ReadSaved(workspace.Root(project)) : null;
+        var stamp = saved?.Stamp ?? commit;
+        if (_tables.TryGetValue((project.Id, environment), out var cached) && cached.Commit == commit && cached.SettingsStamp == stamp)
             return cached;
         var sources = await workspace.ReadDataSourcesAtAsync(project, commit, token);
         var document = ExternalDataSources.Split(
             Datasets.Split(ModelMapper.Read(await workspace.ReadSpecAtAsync(project, commit, token), commit), await workspace.ReadDatasetsAtAsync(project, commit, token)),
             sources);
-        var bytes = await workspace.ReadBytesAtAsync(project, commit, ApiSettings.Path, token);
-        var settings = ApiSettings.Parse(bytes is null ? null : System.Text.Encoding.UTF8.GetString(bytes));
+        ApiSettingsFile settings;
+        if (saved is { } latest)
+            settings = latest.Settings;
+        else
+        {
+            var bytes = await workspace.ReadBytesAtAsync(project, commit, ApiSettings.Path, token);
+            settings = ApiSettings.Parse(bytes is null ? null : System.Text.Encoding.UTF8.GetString(bytes));
+        }
         var converters = Converters.ConverterSettings.Parse(await workspace.ReadBytesAtAsync(project, commit, Converters.ConverterSettings.Path, token));
         var code = await workspace.ReadBytesAtAsync(project, commit, $"src/{project.RootNamespace}.Api/{DatabaseCode.RegistrationFile}", token) is not null;
-        var table = new Table(commit, document, sources, ApiSettings.Endpoints(document, settings), converters, code);
+        var table = new Table(commit, document, sources, ApiSettings.Endpoints(document, settings), converters, code) { SettingsStamp = stamp };
         _tables[(project.Id, environment)] = table;
         return table;
     }
@@ -149,6 +173,9 @@ public sealed class ApiAccess(ProjectWorkspace workspace, EnvironmentService env
     private sealed class Table(string commit, ModelDocument document, IReadOnlyList<DataSourceOptions> sources, IReadOnlyList<ApiEndpoint> endpoints,
         Converters.ConvertersFile converters, bool databaseCode)
     {
+        /// <summary>What the API Builder's settings were read from: the commit, or on Development the saved file's stamp.</summary>
+        public string SettingsStamp { get; init; } = commit;
+
         /// <summary>Whether the commit has the Database Data Sources' code, so the app answers their models.</summary>
         public bool HasDatabaseCode { get; } = databaseCode;
 

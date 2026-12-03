@@ -33,13 +33,23 @@ public sealed record RuntimeKey(string Name, string Target);
 /// <summary>A dataset as the runtime uses it: whether properties hold several of its values, whether users can add values, and how they're sorted.</summary>
 public sealed record RuntimeDataset(bool Multiple, bool AllowNew, DatasetSort Sort);
 
+/// <summary>The app's built-in Files page, for someone who may open it (File-Storage-Plan S7 step 6).</summary>
+/// <param name="Title">Its title.</param>
+/// <param name="Icon">Its icon.</param>
+/// <param name="Api">The app's routes it calls, under the app's address: <c>api/{interface}</c> (its <c>storage/…</c> and <c>files</c>).</param>
+public sealed record RuntimeFiles(string Title, string Icon, string Api);
+
 /// <summary>What the app runtime needs for an environment: its commit, the caller's role, the app, the models, the App Builder's settings and the pages.</summary>
 /// <param name="Builder">The App Builder's settings at that commit: the theme, logo and menu.</param>
 /// <param name="Pages">The Page Builder's pages at that commit.</param>
 /// <param name="ResultLimit">The most rows a page's component reads at once (a table without pages, a CSV download).</param>
+/// <param name="Footer">The footer at that commit (shown while the theme turns it on); <see langword="null"/> when none is built.</param>
+/// <param name="Groups">The caller's User Groups in the environment, by name (<c>{{ user.groups }}</c>).</param>
+/// <param name="Files">The built-in Files page, when the app has one and the caller may open it.</param>
 public sealed record RuntimeDto(EnvironmentSlug Environment, string? Commit, ProjectRole Role, AppDto App,
     IReadOnlyList<RuntimeModel> Models, AppBuilderDto? Builder = null, IReadOnlyList<PageDocument>? Pages = null,
-    int ResultLimit = EnvironmentService.DefaultResultLimit, IReadOnlyList<ModuleDocument>? Modules = null);
+    int ResultLimit = EnvironmentService.DefaultResultLimit, IReadOnlyList<ModuleDocument>? Modules = null, PageDocument? Footer = null,
+    IReadOnlyList<string>? Groups = null, RuntimeFiles? Files = null);
 
 internal static class RuntimeEndpoints
 {
@@ -52,13 +62,26 @@ internal static class RuntimeEndpoints
         var project = api.MapGroup("/projects/{id}").RequireAuthorization();
 
         project.MapGet("/environments/{kind}/runtime", async (string id, string kind, ProjectService projects, AppBuilderService builder, PageService pages, ModuleService modules,
-            AppHostManager hosts, ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, HttpContext context, CancellationToken token) =>
+            AppHostManager hosts, ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue, GroupService groups, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Viewer);
             var environment = HostingEndpoints.Kind(kind);
             var app = AppDto.From(id, hosts.Info(access.Project, environment), hosts.IsWanted(access.Project, environment));
+            var mine = groups.GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
+            // Pages limited to groups aren't sent to anyone else (Builders and up see every page).
+            IReadOnlyList<PageDocument> Open(IReadOnlyList<PageDocument> all, AppBuilderState state)
+                => [.. all.Where(p => AppBuilderRules.CanOpen(state.Navigation, p.Name, access.Role, mine))];
+            // So are modules placed only on such pages.
+            // The Files page, when it's on and theirs to open.
+            RuntimeFiles? Files(AppBuilderState state, ModelDocument model)
+                => state.Navigation.Files is { } files && AppBuilderRules.CanOpen(state.Navigation, AppBuilderRules.FilesPage, access.Role, mine)
+                    ? new RuntimeFiles(files.Title ?? AppBuilderRules.FilesTitle, files.Icon ?? AppBuilderRules.FilesIcon,
+                        $"api/{ApiRoutes.Segment(model.Interface ?? "I")}")
+                    : null;
+            IReadOnlyList<ModuleDocument> Usable(IReadOnlyList<ModuleDocument> all, IReadOnlyList<PageDocument> placing, AppBuilderState state)
+                => [.. all.Where(m => AppBuilderRules.CanUseModule(state.Navigation, placing, m.Name, access.Role, mine))];
             if (!workspace.Exists(access.Project))
-                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, []));
+                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, [], Groups: mine));
 
             if (environment == EnvironmentSlug.Development)
             {
@@ -70,18 +93,24 @@ internal static class RuntimeEndpoints
                     model = ModelMapper.Read(workspace.ReadSpec(access.Project), head);
                 }
                 var datasets = await workspace.ReadDatasetsAtAsync(access.Project, head, token);
+                var state = await builder.GetAsync(access.Project, token);
+                var all = (await pages.ListAsync(access.Project, token)).Pages;
                 return Results.Ok(new RuntimeDto(environment, head, access.Role, app, [.. Models(model, datasets), .. await DatabaseModelsAsync(workspace, access.Project, head, token)],
-                    AppBuilderDto.From(await builder.GetAsync(access.Project, token)), (await pages.ListAsync(access.Project, token)).Pages,
-                    environments.ResultLimit(access.Project, environment), (await modules.ListAsync(access.Project, token)).Modules));
+                    AppBuilderDto.From(state), Open(all, state),
+                    environments.ResultLimit(access.Project, environment), Usable((await modules.ListAsync(access.Project, token)).Modules, all, state),
+                    (await pages.FooterAsync(access.Project, token)).Footer, mine, Files(state, model)));
             }
 
             if (environments.Info(access.Project, environment).AppliedCommit is not { } commit)
-                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, []));
+                return Results.Ok(new RuntimeDto(environment, null, access.Role, app, [], Groups: mine));
             var spec = ModelMapper.Read(await workspace.ReadSpecAtAsync(access.Project, commit, token), commit);
             var applied = await workspace.ReadDatasetsAtAsync(access.Project, commit, token);
+            var at = await builder.GetAtAsync(access.Project, commit, token);
+            var placed = (await pages.AtCommitAsync(access.Project, commit, token)).Pages;
             return Results.Ok(new RuntimeDto(environment, commit, access.Role, app, [.. Models(spec, applied), .. await DatabaseModelsAsync(workspace, access.Project, commit, token)],
-                AppBuilderDto.From(await builder.GetAtAsync(access.Project, commit, token)), (await pages.AtCommitAsync(access.Project, commit, token)).Pages,
-                environments.ResultLimit(access.Project, environment), (await modules.AtCommitAsync(access.Project, commit, token)).Modules));
+                AppBuilderDto.From(at), Open(placed, at),
+                environments.ResultLimit(access.Project, environment), Usable((await modules.AtCommitAsync(access.Project, commit, token)).Modules, placed, at),
+                (await pages.FooterAtAsync(access.Project, commit, token)).Footer, mine, Files(at, spec)));
         });
 
         return api;
@@ -153,4 +182,102 @@ internal sealed class ViewCleanupService(ViewCleanup cleanup, Setup.SetupService
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>
+/// Fires the Schedule triggers that are due (decision 36), every <see cref="Every"/>, once setup is
+/// complete: every project's environments whose Schedules are on (see <see cref="Automation.AutomationTriggers"/>).
+/// </summary>
+internal sealed class ScheduleService(Automation.AutomationTriggers triggers, Setup.SetupService setup, IHostApplicationLifetime lifetime,
+    ILogger<ScheduleService> logger) : BackgroundService
+{
+    public static readonly TimeSpan Every = TimeSpan.FromSeconds(20);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(Timeout.Infinite, lifetime.ApplicationStarted).ContinueWith(_ => { }, TaskScheduler.Default);
+            using var timer = new PeriodicTimer(Every);
+            do
+            {
+                if (!setup.IsComplete)
+                    continue;
+                try
+                {
+                    await triggers.TickAsync(DateTime.UtcNow, stoppingToken);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    logger.LogError(e, "The schedules couldn't be checked.");
+                }
+            }
+            while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException) { }
+    }
+}
+
+/// <summary>
+/// Retries what moves to other storages left behind in each environment (File-Storage-Plan S8
+/// step 2), every <see cref="Files.StorageCleanups.Every"/>.
+/// </summary>
+internal sealed class StorageCleanupService(Files.StorageCleanups cleanups, Setup.SetupService setup, IHostApplicationLifetime lifetime,
+    ILogger<StorageCleanupService> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(Timeout.Infinite, lifetime.ApplicationStarted).ContinueWith(_ => { }, TaskScheduler.Default);
+            using var timer = new PeriodicTimer(Files.StorageCleanups.Every);
+            do
+            {
+                if (!setup.IsComplete)
+                    continue;
+                try
+                {
+                    await cleanups.RunAsync(stoppingToken);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    logger.LogError(e, "What moves left behind couldn't be cleaned up.");
+                }
+            }
+            while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException) { }
+    }
+}
+
+/// <summary>
+/// Raises the file events waiting in each environment's catalog (File-Storage-Plan S4 step 3):
+/// every <see cref="Automation.FileEventOutbox.Every"/>, and at once after an upload through the server.
+/// </summary>
+internal sealed class FileEventService(Automation.FileEventOutbox outbox, Setup.SetupService setup, IHostApplicationLifetime lifetime,
+    ILogger<FileEventService> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await Task.Delay(Timeout.Infinite, lifetime.ApplicationStarted).ContinueWith(_ => { }, TaskScheduler.Default);
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                if (setup.IsComplete)
+                {
+                    try
+                    {
+                        await outbox.DrainAsync(stoppingToken);
+                    }
+                    catch (Exception e) when (e is not OperationCanceledException)
+                    {
+                        logger.LogError(e, "The file events couldn't be raised.");
+                    }
+                }
+                await outbox.WaitAsync(stoppingToken);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
 }

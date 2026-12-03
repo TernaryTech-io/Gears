@@ -53,15 +53,24 @@ public static partial class PipelineChecks
     public static IReadOnlyList<PipelineIssue> Check(PipelineDefinition pipeline, Func<string, NodeTypeShape?>? find)
         => Check(pipeline, find, null);
 
-    /// <summary>The outputs a node's setting gives (<see cref="OutputsFromAttribute"/>): its text, or the texts in its list.</summary>
+    /// <summary>
+    /// The outputs a node's setting gives (<see cref="OutputsFromAttribute"/>): its text, or the
+    /// texts in its list, or the <c>name</c> of each object in it (a Branch node's cases).
+    /// </summary>
     public static IReadOnlyList<string> SettingOutputs(NodeDefinition node, string? setting)
     {
         if (setting is null)
             return [];
         var value = node.Settings.FirstOrDefault(s => string.Equals(s.Key, setting, StringComparison.OrdinalIgnoreCase)).Value;
+        static string? NameOf(JsonNode? v) => v switch
+        {
+            JsonValue text when text.TryGetValue<string>(out var s) => s,
+            JsonObject o => o.FirstOrDefault(p => string.Equals(p.Key, "name", StringComparison.OrdinalIgnoreCase)).Value is JsonValue n && n.TryGetValue<string>(out var s) ? s : null,
+            _ => null
+        };
         return value switch
         {
-            JsonArray list => [.. list.Select(v => v is JsonValue text && text.TryGetValue<string>(out var s) ? s : null).OfType<string>().Where(s => s.Length > 0)],
+            JsonArray list => [.. list.Select(NameOf).OfType<string>().Select(s => s.Trim()).Where(s => s.Length > 0)],
             JsonValue one when one.TryGetValue<string>(out var s) && s.Length > 0 => [s],
             _ => []
         };
@@ -69,6 +78,23 @@ public static partial class PipelineChecks
 
     /// <summary>Whether a pipeline's (or a node's) name can be a file name and part of a node key: letters, digits, <c>-</c> and <c>_</c>.</summary>
     public static bool IsName(string? name) => name is not null && NamePattern().IsMatch(name);
+
+    /// <summary>An expression reading <c>rows</c>.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"\{\{[^}]*\brows\b")]
+    private static partial System.Text.RegularExpressions.Regex RowsExpression();
+
+    /// <summary>The most items a node's test data holds.</summary>
+    public const int MaxTestItems = 50;
+
+    /// <summary>What's wrong with a node's test data (an object, or a list of up to 50); null when it's fine or there's none.</summary>
+    public static string? TestDataProblem(System.Text.Json.Nodes.JsonNode? data) => data switch
+    {
+        null or System.Text.Json.Nodes.JsonObject => null,
+        System.Text.Json.Nodes.JsonArray list when list.Count > MaxTestItems => $"Its test data has {list.Count} items: keep it to {MaxTestItems}.",
+        System.Text.Json.Nodes.JsonArray list when list.Any(i => i is not System.Text.Json.Nodes.JsonObject) => "Its test data is a list of objects, one per item.",
+        System.Text.Json.Nodes.JsonArray => null,
+        _ => "Its test data is an object of values, or a list of them."
+    };
 
     private static IReadOnlyList<PipelineIssue> Check(PipelineDefinition pipeline, Func<string, NodeTypeShape?>? find,
         Action<NodeDefinition, string, List<PipelineIssue>>? checkSettings)
@@ -97,6 +123,15 @@ public static partial class PipelineChecks
             if (node.Stage is { } stage && pipeline.Stages.Count > 0 && !pipeline.Stages.Any(s => s.Id == stage))
                 Warn(path, $"The stage {stage} isn't one of the pipeline's.");
             if (string.IsNullOrWhiteSpace(node.Type)) { Error(path, "The node has no type."); continue; }
+            if (TestDataProblem(node.TestData) is { } testData)
+                Error(path, testData);
+            if (node.Type == "ExplorerActionTrigger" && Standard.ExplorerActionSettings.Legacy(node.Settings) is { } legacy)
+                Warn(path, legacy);
+            // Once per row (the default since Trigger-Models-Plan step 7), there's no rows: a step reading it reads nothing.
+            if (node.Type == "PageActionTrigger" && !(node.Settings["runs"] is System.Text.Json.Nodes.JsonValue runs && runs.TryGetValue<string>(out var how)
+                    && string.Equals(how, "onceForAllRows", StringComparison.OrdinalIgnoreCase))
+                && pipeline.Nodes.FirstOrDefault(n => n != node && RowsExpression().IsMatch(n.Settings.ToJsonString())) is { } reader)
+                Warn(path, $"It runs once per row, so {reader.Name ?? reader.Id} reads the row's values ({{{{ Name }}}}), not rows: choose Once for all rows to keep rows.");
             if (find is null)
                 continue;
             if (find(node.Type) is null)

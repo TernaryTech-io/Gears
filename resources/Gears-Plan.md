@@ -5257,6 +5257,10 @@ All three live in Ternary.Data (D12, D13). The Studio and CLI call them.
 ### Phase 9: SSO and platform integration
 
 - OpenID Connect, then SAML, for Gears users.
+- **User Groups from the identity provider** (added 2026-11-23, File-Storage-Plan decision 7): an
+  identity provider's group claim maps to a Gears User Group per environment, so the groups give
+  roles and permissions (models, pages, queries, file categories). Groups made in the Studio keep
+  working beside them.
 - Swap the licensing stub for the real platform, if it's ready.
 
 ### Phase 10: Hardening for the Community alpha

@@ -23,6 +23,16 @@ public sealed class PipelineDefinition
 
     public List<NodeConnection> Connections { get; set; } = [];
 
+    /// <summary>
+    /// How many days its runs' states are kept, once a run is over; kept for good when empty. The
+    /// run, its items' outcomes, counts and lineage, and its history stay: only the values each
+    /// item had at each node go, and with them rerun and rollback.
+    /// </summary>
+    public int? KeepStatesDays { get; set; }
+
+    /// <summary>Groups drawn on the canvas around nodes, as labelled dividers. Only for looks: they don't change how it runs.</summary>
+    public List<CanvasGroup>? Groups { get; set; }
+
     /// <summary>A node by its id.</summary>
     public NodeDefinition? Node(string id) => Nodes.FirstOrDefault(n => n.Id == id);
 
@@ -82,10 +92,29 @@ public sealed class NodeDefinition
 
     /// <summary>Where the canvas draws it. The engine ignores it.</summary>
     public NodePosition? Position { get; set; }
+
+    /// <summary>
+    /// For a first step: the values it's tested with (Trigger-Models-Plan step 4), an object or a list
+    /// of them, saved with the flow. Execute step and the Studio's Run start from them; real runs
+    /// never read them. Null for none.
+    /// </summary>
+    public JsonNode? TestData { get; set; }
 }
 
 /// <summary>A node's place on the canvas.</summary>
 public sealed record NodePosition(double X, double Y);
+
+/// <summary>A group on the canvas: a labelled rectangle, with an optional color (a Tabler color name).</summary>
+public sealed class CanvasGroup
+{
+    public string Id { get; set; } = string.Empty;
+    public string? Label { get; set; }
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Width { get; set; } = 320;
+    public double Height { get; set; } = 200;
+    public string? Color { get; set; }
+}
 
 /// <summary>A node's output connected to another node.</summary>
 public sealed class NodeConnection

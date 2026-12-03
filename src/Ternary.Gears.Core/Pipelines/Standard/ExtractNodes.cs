@@ -32,7 +32,7 @@ public sealed class DataSourceSettings
 /// that couldn't be read isn't stored: its item carries the values as they were, with a field
 /// result needing review for each.
 /// </summary>
-[NodeType("Data Source", Key = "DataSource", Category = "Extract",
+[NodeType("Data Source", Key = "DataSource", Category = "Extract", Kind = NodeKind.Core,
     Description = "Reads a CSV file or a workbook from File Storage: a work item per row, out of an output per model.")]
 [OutputsFrom(nameof(DataSourceSettings.Models))]
 public sealed class DataSourceNode(GearsDefinitions definitions, GearsModels models, IGearsFiles files) : Node<DataSourceSettings>
@@ -136,7 +136,7 @@ public sealed class DataSourceNode(GearsDefinitions definitions, GearsModels mod
 }
 
 /// <summary>Extract from a REST API: a stub until API data sources come (Automation A6).</summary>
-[NodeType("External API", Key = "ExternalApi", Category = "Extract",
+[NodeType("External API", Key = "ExternalApi", Category = "Extract", Kind = NodeKind.App,
     Description = "Reads records from a REST API. Coming with API data sources and connectors (A6).")]
 public sealed class ExternalApiNode : Node<NoSettings>
 {

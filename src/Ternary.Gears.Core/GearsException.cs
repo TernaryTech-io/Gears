@@ -22,7 +22,11 @@ public enum GearsError
     /// <summary>The Ternary platform couldn't be reached or refused.</summary>
     Platform,
     /// <summary>Something it needs isn't running (a project's app).</summary>
-    Unavailable
+    Unavailable,
+    /// <summary>Too much is running already (a project's workflow queue is full): try again later.</summary>
+    Busy,
+    /// <summary>It was there and isn't any more (a Missing file: its storage no longer has it).</summary>
+    Gone
 }
 
 /// <summary>An expected failure of a Gears operation, with a message safe to show users.</summary>

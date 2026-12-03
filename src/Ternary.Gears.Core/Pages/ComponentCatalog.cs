@@ -170,6 +170,25 @@ public sealed record PropertyDefinition(string Key, string Label, string Section
 
     /// <summary>For options: each can have an icon (a segment control's).</summary>
     public bool OptionIcons { get; init; }
+
+    /// <summary>
+    /// For text: what the inspector offers to pick it from (<see cref="PropertyPickers"/>); the
+    /// value is still the text it was (a name, or names separated by commas).
+    /// </summary>
+    public string? Picker { get; init; }
+}
+
+/// <summary>What a text property can be picked from in the inspector.</summary>
+public static class PropertyPickers
+{
+    /// <summary>One of the project's storages, by name; empty for App files.</summary>
+    public const string Storage = "storage";
+
+    /// <summary>One file type, by its model's name.</summary>
+    public const string FileType = "fileType";
+
+    /// <summary>Several file types, their names separated by commas.</summary>
+    public const string FileTypes = "fileTypes";
 }
 
 /// <summary>Something a component reports, which event handlers (phase 2) act on.</summary>
@@ -227,9 +246,13 @@ public sealed record ComponentPreset(string Id, string Type, string Label, strin
     IReadOnlyDictionary<string, JsonNode?> Props);
 
 /// <summary>The component types, the ready-made versions of some, the grid they're placed on, and the actions event handlers can take.</summary>
+/// <param name="Footer">What the Application's footer holds (<see cref="FooterRules"/>).</param>
 public sealed record ComponentCatalogDto(int Columns, int RowHeight, IReadOnlyList<string> Groups, IReadOnlyList<string> Sections,
     IReadOnlyList<ActionDefinition> Actions, IReadOnlyList<ComponentType> Types, IReadOnlyList<ComponentPreset> Presets, ComponentType DataItem,
-    IReadOnlyList<string> VariableTypes, IReadOnlyList<string> ParamTypes);
+    IReadOnlyList<string> VariableTypes, IReadOnlyList<string> ParamTypes, FooterCatalog Footer);
+
+/// <summary>What the Application's footer holds: these component types, and of the page's properties only these.</summary>
+public sealed record FooterCatalog(IReadOnlyList<string> Types, IReadOnlyList<string> Props);
 
 /// <summary>
 /// The Page Builder's component types, defined once for the builder, the inspector, the checks on
@@ -293,7 +316,7 @@ public static class ComponentCatalog
 
     /// <summary>The actions' names.</summary>
     public const string RefreshData = "refreshData", SetVariable = "setVariable", GoTo = "goTo", ShowNotification = "showNotification",
-        Confirm = "confirm", CopyToClipboard = "copyToClipboard", Download = "download", RunScript = "runScript";
+        Confirm = "confirm", CopyToClipboard = "copyToClipboard", Download = "download", RunScript = "runScript", RunAutomation = "runAutomation";
 
     /// <summary>The most characters a Run script handler's script has.</summary>
     public const int MaxScript = 20_000;
@@ -331,7 +354,11 @@ public static class ComponentCatalog
             [new("src", "File", PropertyKind.Pdf, true), new("fileName", "File name", PropertyKind.Text)]),
         new(RunScript, "Run script",
             "Runs JavaScript in a sandbox: it reads the page's values, calls components' methods, sets variables and reads data, through gears. Its result can go in a variable for Then. It fails when it throws or runs past the time limit.",
-            null, [new("script", "Script", PropertyKind.Text, true), new("result", "Result in", PropertyKind.Text)], true)
+            null, [new("script", "Script", PropertyKind.Text, true), new("result", "Result in", PropertyKind.Text)], true),
+        new(RunAutomation, "Run automation",
+            "Runs a workflow or a pipeline with a Page action trigger on rows (a table's selected rows), as the signed-in person. A workflow's result can go in a variable for Then; a pipeline starts an item per row. It fails when it can't run, or the person's role is below the trigger's.",
+            null, [new("kind", "Pipeline or workflow", PropertyKind.Choice, true), new("name", "Automation", PropertyKind.Text, true), new("rows", "Rows", PropertyKind.Json),
+                new("values", "Values", PropertyKind.Json), new("model", "The rows' model", PropertyKind.Text), new("result", "Result in", PropertyKind.Text)], true)
     ];
 
     /// <summary>The actions' names, in order.</summary>
@@ -354,7 +381,7 @@ public static class ComponentCatalog
 
     /// <summary>The types with no height of their own: their place's (<see cref="ComponentSizing.Fixed"/>). Charts are too.</summary>
     private static readonly HashSet<string> Placed =
-        ["image", "circularImage", "icon", "divider", "imageGrid", "pdfViewer", "iframe", "html", "textArea", "codeEditor", "richTextEditor", "listBox"];
+        ["image", "circularImage", "icon", "divider", "imageGrid", "pdfViewer", "iframe", "html", "textArea", "codeEditor", "richTextEditor", "listBox", "recordFiles"];
 
     /// <summary>How a type's height is decided: it holds others, it takes its place's, or it hugs its content.</summary>
     public static ComponentSizing SizingOf(string type) =>
@@ -387,6 +414,9 @@ public static class ComponentCatalog
                 state.AddRange([new("selectedImage", "object", "The picture clicked last (its address, caption, alt text and row)."),
                     new("page", "number", "The page shown."), new("total", "number", "How many pictures there are.")]);
                 break;
+            case "recordFiles":
+                state.AddRange([new("files", "list", "The record's files shown: each with its id, name, size, type and what it's linked as."), new("count", "number", "How many.")]);
+                break;
             case "pdfViewer":
                 state.AddRange([new("page", "number", "The page shown."), new("pages", "number", "How many pages it has.")]);
                 break;
@@ -414,10 +444,13 @@ public static class ComponentCatalog
             case "dataItem":
                 state.AddRange([new("loading", "boolean", "Whether a component reading it is loading."),
                     new("error", "text", "Why the last load failed; empty when it didn't."),
-                    new("total", "number", "How many rows its filters give.")]);
+                    new("total", "number", "How many rows its filters give."),
+                    new("record", "object", "When it loads one record: the record, by field; null while it loads or when there's none."),
+                    new("found", "boolean", "When it loads one record: whether there's one.")]);
                 break;
             case PageType:
                 state.Add(new("params", "object", "The values in the page's address, by name."));
+                state.Add(new("record", "object", "The page's record (its data item marked so), by field; null for none."));
                 break;
         }
         if (type.Property("hidden") is not null)
@@ -455,6 +488,32 @@ public static class ComponentCatalog
         Bindable = true,
         Help = initially ? "Hidden until something shows it." : null
     };
+
+    /// <summary>
+    /// How a file component classifies what's uploaded (File-Storage-Plan S6b step 5, decision 6):
+    /// None leaves it Unclassified; Fixed gives every upload one file type, its fields' defaults
+    /// filled in; Ask has the person pick a type (from those allowed, and in categories they may
+    /// add to) and fill in its fields, one answer for the files dropped together.
+    /// </summary>
+    private static PropertyDefinition[] Classify() =>
+    [
+        new("classify", "Classify", Content, PropertyKind.Choice)
+        {
+            Default = "none",
+            Options = [new("none", "None"), new("fixed", "Fixed"), new("ask", "Ask")],
+            Help = "None: uploads are Unclassified. Fixed: each gets the file type below. Ask: the person picks a type and fills in its fields."
+        },
+        new("fileType", "File type", Content, PropertyKind.Text)
+        {
+            Default = "", MaxLength = 200, Picker = PropertyPickers.FileType, ShowWhen = new("classify", ["fixed"]),
+            Help = "The file type every upload gets: a file type model's name, such as Contract. Its fields get their defaults."
+        },
+        new("fileTypes", "File types offered", Content, PropertyKind.Text)
+        {
+            Default = "", MaxLength = 1000, Picker = PropertyPickers.FileTypes, ShowWhen = new("classify", ["ask"]),
+            Help = "The file types to choose from. None offers every one the person may add."
+        }
+    ];
 
     private static PropertyDefinition Padding() => new("padding", "Padding", Spacing, PropertyKind.Choice)
     {
@@ -1173,6 +1232,11 @@ public static class ComponentCatalog
                     Default = "bottom-end",
                     Options = NotificationPositions,
                     Help = "Where its notifications show: Show notification's, and its toasts'."
+                },
+                new("footer", "Show the footer", Appearance, PropertyKind.Boolean)
+                {
+                    Default = true,
+                    Help = "Whether the Application's footer shows under this page. Only while the theme has a footer (Theme Designer › Layout)."
                 }
             ],
             [new("load", "Load", "The page is opened."), new("paramsChange", "Address change", "The values in its address change while it's open.")],
@@ -1474,8 +1538,14 @@ public static class ComponentCatalog
                     MaxLength = 500,
                     Help = "images, documents, or extensions such as .pdf, .docx. Empty for any file."
                 },
-                new("maxSize", "Largest file", Validation, PropertyKind.Number) { Min = 1, Max = 100, Unit = "MB", Help = "Up to 100 MB, File Storage's own limit. Empty for that." },
+                new("maxSize", "Largest file", Validation, PropertyKind.Number) { Min = 1, Unit = "MB", Help = "In App files up to 100 MB, their own limit; in a storage, up to its limit. Empty for the limit." },
+                new("storage", "Storage", Content, PropertyKind.Text)
+                {
+                    MaxLength = Files.StorageDefinitions.MaxName, Picker = PropertyPickers.Storage,
+                    Help = "Where the files go: a storage on the Storages page. Empty for App files, the Project Database's own. A form's File property sets it from its Form tab."
+                },
                 new("multiple", "Several files", Content, PropertyKind.Boolean) { Default = false, Help = "Takes a list of files, as a Files property keeps them." },
+                .. Classify(),
                 .. Editable(),
                 Required(),
                 Hidden(false),
@@ -1483,6 +1553,43 @@ public static class ComponentCatalog
             ],
             InputEvents(submit: false),
             InputMethods("file input"),
+            []),
+
+        // A record's files (File-Storage-Plan S5 step 4): by its File properties, and linked without one.
+        new("recordFiles", "Record files", "files", "Forms",
+            "A record's files: the ones its File properties hold and the ones linked to it, to open, add and unlink.",
+            ComponentPlacement.Content, "recordFiles", 6, 30,
+            [
+                new("model", "Model", Content, PropertyKind.Text) { Default = "", MaxLength = 200, Help = "The record's model, by name: Project." },
+                new("record", "Record", Content, PropertyKind.Text)
+                {
+                    Default = "", MaxLength = 500, Bindable = true,
+                    Help = "The record's id, as {{ projectForm.value.id }} or {{ projects.selectedRow.Id }}. Empty shows nothing."
+                },
+                new("title", "Title", Content, PropertyKind.Text) { Default = "Files", MaxLength = 200, Bindable = true },
+                new("linkAs", "Link as", Content, PropertyKind.Text)
+                {
+                    Default = "", MaxLength = 100, Help = "What files added here are linked as, such as Drawing; none when empty. Only files linked so are shown when it's set."
+                },
+                new("storage", "Storage", Content, PropertyKind.Text)
+                {
+                    MaxLength = Files.StorageDefinitions.MaxName, Picker = PropertyPickers.Storage, Help = "Where added files go: a storage on the Storages page. Empty for App files."
+                },
+                new("canAdd", "Add files", Interaction, PropertyKind.Boolean) { Default = true, Help = "People can upload files here, which are linked to the record." },
+                .. Classify(),
+                new("canUnlink", "Unlink", Interaction, PropertyKind.Boolean) { Default = true, Help = "People can take a linked file off the record (the file stays in File Storage)." },
+                Hidden(false),
+                Margin()
+            ],
+            [
+                new("add", "Add", "A file was added and linked to the record."),
+                new("unlink", "Unlink", "A file was unlinked from the record.")
+            ],
+            [
+                new("refresh", "Refresh", "Reads the record's files again.", []),
+                new("show", "Show", "Shows the list.", []),
+                new("hide", "Hide", "Hides the list.", [])
+            ],
             []),
 
         new("textInput", "Text input", "forms", "Text Inputs", "A line of text to type, with a label, an icon, a mask and validation rules.", ComponentPlacement.Content, "textInput", 4, 9,
@@ -2450,11 +2557,13 @@ public static class ComponentCatalog
         "data", 0, 0, [],
         [
             new("load", "Load", "Every component reading it has its rows."),
-            new("error", "Error", "A component reading it couldn't load its rows.")
+            new("error", "Error", "A component reading it couldn't load its rows."),
+            new("notFound", "Not found", "It loads one record, and there's none with that id (or no id).")
         ],
         [new("refresh", "Refresh", "Every component reading it loads again.", [])],
         []);
 
     /// <summary>The catalog as the Studio gets it.</summary>
-    public static ComponentCatalogDto Dto { get; } = new(Columns, RowHeight, Groups, Sections, ActionTypes, Types, Presets, DataItemType, VariableTypes, ParamTypes);
+    public static ComponentCatalogDto Dto { get; } = new(Columns, RowHeight, Groups, Sections, ActionTypes, Types, Presets, DataItemType, VariableTypes, ParamTypes,
+        new FooterCatalog([.. FooterRules.Types.Order(StringComparer.Ordinal)], [.. FooterRules.Props.Order(StringComparer.Ordinal)]));
 }

@@ -13,7 +13,6 @@ A self-hosted low-code builder for data-driven apps. The plan is
 | `web/studio/` | Gears Studio (Vue 3, Vite, TypeScript, on Gears UI). Builds into the server's `wwwroot`. |
 | `web/gears.ui/` | Gears UI, the Studio's and generated applications' Vue components on Tabler: its own repository ([Gears.UI](https://github.com/TernaryTech-io/Gears.UI)), published to npm as `@ternarytech-io/gears-ui`. Not tracked here. |
 | `tests/` | xunit.v3: Core services on SQLite (plus other providers on demand) and server integration tests. |
-| `archive/` | The old work-engine port and ROADMAP, kept for Phase 8. Not built. |
 
 ## Run it locally
 
@@ -74,7 +73,9 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   - Users reach it through the server at `/apps/{environment}/{stub}/…` (the stub names the app;
     the old `/apps/{project id}/{environment}/…` redirects), signed in as themselves. Reads (GET,
     HEAD, OPTIONS) need Viewer, anything else Editor. The app's builder routes
-    (`api/{interface}/builder`) are refused, since Gears manages the database.
+    (`api/{interface}/builder`) are refused, since Gears manages the database. The address
+    itself, opened in a browser, goes to the app's pages (`/projects/{id}/app/{environment}`):
+    the app answers only under `api/…`.
   - Api Keys use the short address `/{environment}/api/{interface}/{model}`: a key belongs to one
     project and one environment, so the address needn't name the project, and the interface names
     the data source in it (the project's own, named after the project, or an External Data
@@ -88,8 +89,17 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     `resources/Api-Documentation-Plan.md`.
   - The proxy adds a per-start host key, and `GearsHost.cs` (a hosting startup, so `Program.cs`
     needn't call it) refuses requests without it. It also signs in the user the proxy names
-    (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work. Responses can't set
+    (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work, with their User Groups in
+    that environment (`X-Gears-Groups`) as `groups` claims (`GearsHost.GroupClaim`). Responses can't set
     cookies or run scripts on the Studio's origin.
+  - A model can be limited to User Groups (the Model Builder's **Access**, kept in
+    `.gears/model-access.json`). Below Builder, the proxy then also needs a group that grants each
+    operation, on top of the role; so do pages' data and the Studio's queries, for Read. Service keys
+    aren't limited.
+  - Every file type is in one File Category (Schema › File Categories, kept in
+    `.gears/file-categories.json`): the page makes the categories, and each file type model chooses
+    its own in the Model Builder. External Data Sources' files get the system type Data source
+    file, in the reserved Data Sources category; Unclassified files are in Unclassified.
   - A started app stays wanted (`app.json` next to its copies): it restarts when its environment
     gets a new commit (a save, an update, a promotion), and starts again with Gears. Stop ends that.
   - Builders see the app's output (the last 2000 lines) live under it.

@@ -55,6 +55,7 @@ public sealed partial class QueryRunner
         {
             DataSourceProvider.MongoDb when query.MongoAggregate is not null => await RunMongoAggregateAsync(connectionString, query, token),
             DataSourceProvider.MongoDb => await RunMongoAsync(connectionString, query, token),
+            DataSourceProvider.LiteDb when query.Joined is not null => JoinLiteDb(connectionString, query),
             DataSourceProvider.LiteDb when query.Summary is not null => SummarizeLiteDb(connectionString, query),
             DataSourceProvider.LiteDb => RunLiteDb(connectionString, query),
             _ => await RunSqlAsync(provider, connectionString, query.Command!.Select, query.Command.Count, query.Command.Parameters, query.Columns, write: false, token)
@@ -100,6 +101,8 @@ public sealed partial class QueryRunner
                 return await TestMongoAsync(connectionString, watch, timeout.Token);
             if (provider == DataSourceProvider.LiteDb)
                 return await Task.Run(() => TestLiteDb(connectionString, watch), timeout.Token);
+            if (provider == DataSourceProvider.DuckDb)
+                RequireDuckDbFile(connectionString);
             await using var connection = Factory(provider).CreateConnection()!;
             connection.ConnectionString = provider == DataSourceProvider.SqlLite ? ReadOnlySqlite(connectionString) : connectionString;
             await connection.OpenAsync(timeout.Token);
@@ -165,6 +168,8 @@ public sealed partial class QueryRunner
         IReadOnlyList<QueryParameter> parameters, IReadOnlyList<QueryField>? fields, bool write, CancellationToken token)
     {
         var watch = Stopwatch.StartNew();
+        if (provider == DataSourceProvider.DuckDb)
+            RequireDuckDbFile(connectionString);
         await using var connection = Factory(provider).CreateConnection()!;
         connection.ConnectionString = provider == DataSourceProvider.SqlLite && !write ? ReadOnlySqlite(connectionString) : connectionString;
         await connection.OpenAsync(token);
@@ -185,7 +190,7 @@ public sealed partial class QueryRunner
             var rows = new List<object?[]>();
             var truncated = false;
             long? affected;
-            await using (var command = Command(connection, transaction, select, parameters))
+            await using (var command = Command(connection, transaction, select, parameters, provider))
             await using (var reader = await command.ExecuteReaderAsync(token))
             {
                 for (var i = 0; i < reader.FieldCount; i++)
@@ -208,7 +213,7 @@ public sealed partial class QueryRunner
             long? total = null;
             if (count is not null)
             {
-                await using var command = Command(connection, transaction, count, parameters);
+                await using var command = Command(connection, transaction, count, parameters, provider);
                 total = Convert.ToInt64(await command.ExecuteScalarAsync(token), CultureInfo.InvariantCulture);
             }
 
@@ -237,7 +242,8 @@ public sealed partial class QueryRunner
             await transaction!.RollbackAsync(token);
     }
 
-    private static DbCommand Command(DbConnection connection, DbTransaction? transaction, string text, IReadOnlyList<QueryParameter> parameters)
+    private static DbCommand Command(DbConnection connection, DbTransaction? transaction, string text, IReadOnlyList<QueryParameter> parameters,
+        DataSourceProvider provider = default)
     {
         var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -246,7 +252,8 @@ public sealed partial class QueryRunner
         foreach (var parameter in parameters)
         {
             var p = command.CreateParameter();
-            p.ParameterName = "@" + parameter.Name;
+            // DuckDB.NET names parameters without the $ its SQL writes; the others take @name.
+            p.ParameterName = provider == DataSourceProvider.DuckDb ? parameter.Name : "@" + parameter.Name;
             p.Value = parameter.Value ?? DBNull.Value;
             command.Parameters.Add(p);
         }
@@ -265,8 +272,22 @@ public sealed partial class QueryRunner
         DataSourceProvider.PgSql => Npgsql.NpgsqlFactory.Instance,
         DataSourceProvider.MsSql => Microsoft.Data.SqlClient.SqlClientFactory.Instance,
         DataSourceProvider.MySql => MySql.Data.MySqlClient.MySqlClientFactory.Instance,
+        DataSourceProvider.DuckDb => DuckDB.NET.Data.DuckDBClientFactory.Instance,
         _ => throw new GearsException(GearsError.Validation, $"{provider} databases can't be queried.")
     };
+
+    /// <summary>
+    /// A DuckDB file must exist: opening a missing one would create it. In-memory databases are
+    /// private to the connection (or shared while the app holds one), so there's nothing to test.
+    /// </summary>
+    private static void RequireDuckDbFile(string connectionString)
+    {
+        var duck = new Ternary.Data.DuckDb.DuckDbConnectionString(connectionString);
+        if (duck.IsMemory)
+            throw new GearsException(GearsError.Validation, "DuckDb: an in-memory database lives inside the application that opened it; Gears can only query a DuckDB file.");
+        if (!duck.File.Exists)
+            throw new GearsException(GearsError.Validation, $"DuckDb: {duck.File.FullName} doesn't exist.");
+    }
 
     /// <summary>The SQLite file opened read-only (<see cref="Data.SqlitePools.ReadOnly"/>), which also fails, rather than creating it, when it's missing.</summary>
     private static string ReadOnlySqlite(string connectionString) => Data.SqlitePools.ReadOnly(connectionString);
@@ -439,6 +460,39 @@ public sealed partial class QueryRunner
         return new QueryResult(columns, shown, total, null, rows.Count > MaxRows, watch.ElapsedMilliseconds);
     }
 
+    /// <summary>The most records a joined LiteDB query reads from each collection to join them in memory.</summary>
+    public const int MaxJoinedRecords = 50_000;
+
+    /// <summary>
+    /// A joined query on LiteDB, which can't join: each collection it names is read whole (at most
+    /// <see cref="MaxJoinedRecords"/> records), and joined, filtered, sorted and paged (or grouped
+    /// and totalled) here (<see cref="MemoryQuery"/>).
+    /// </summary>
+    /// <exception cref="GearsException">A collection has more records than that.</exception>
+    private static QueryResult JoinLiteDb(string connectionString, TranslatedQuery query)
+    {
+        var watch = Stopwatch.StartNew();
+        var spec = query.Joined!;
+        using var db = OpenLiteDb(connectionString, readOnly: true);
+        var records = new Dictionary<string, List<Func<string, object?>>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var read in spec.Reads)
+        {
+            List<Func<string, object?>> found = [];
+            foreach (var document in db.GetCollection(read.Collection).FindAll())
+            {
+                if (found.Count == MaxJoinedRecords)
+                    throw new GearsException(GearsError.Validation,
+                        $"{read.Source} has more than {MaxJoinedRecords:N0} records, too many to join in memory: LiteDB can't join, so Gears reads each collection to. Query it without the join.");
+                found.Add(name => document.TryGetValue(name, out var value) ? FromLiteBson(value) : null);
+            }
+            records[read.Source] = found;
+        }
+        var result = MemoryQuery.Run(spec.Query, spec.Sources, name => records.GetValueOrDefault(name) ?? []);
+        var columns = result.Columns.Select(f => new QueryColumn(f.Name, f.Type)).ToList();
+        var rows = result.Rows.Take(MaxRows).Select(r => r.Select((v, i) => Display(v, columns[i].Type)).ToArray()).ToList();
+        return new QueryResult(columns, rows, result.Total, null, result.Rows.Count > MaxRows, watch.ElapsedMilliseconds);
+    }
+
     private static QueryResult RunLiteDbRaw(string connectionString, string text, bool allowWrites)
     {
         var watch = Stopwatch.StartNew();
@@ -525,10 +579,22 @@ public sealed partial class QueryRunner
     }
 
     /// <summary>A value as the Studio shows it: bytes as hex, SQLite's integers as booleans for boolean fields.</summary>
+    private static byte[] ReadAll(Stream stream)
+    {
+        using (stream)
+        {
+            using var copy = new MemoryStream();
+            stream.CopyTo(copy);
+            return copy.ToArray();
+        }
+    }
+
     private static object? Display(object? value, QueryFieldType? type) => value switch
     {
         null => null,
         byte[] bytes => Convert.ToHexString(bytes).ToLowerInvariant(),
+        // DuckDB.NET reads BLOBs as streams.
+        Stream stream => Convert.ToHexString(ReadAll(stream)).ToLowerInvariant(),
         long l when type == QueryFieldType.Boolean => l != 0,
         _ => value
     };

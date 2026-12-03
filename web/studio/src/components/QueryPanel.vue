@@ -13,16 +13,18 @@ import { TCodeEditor } from '@ternarytech-io/gears-ui/code-editor'
 import TAdvancedSelect from '@ternarytech-io/gears-ui/components/TAdvancedSelect.vue'
 import {
   api, errorText,
-  type DataSourceLoad, type EnvironmentSlug, type FilterGroup, type ModelDocument, type QueryAggregate, type QueryGroup, type QueryModel, type QueryResult,
-  type QuerySchema, type SavedQuery, type Translation
+  type DataSourceLoad, type EnvironmentSlug, type FilterCondition, type FilterGroup, type ModelDocument, type ModelProfile, type QueryAggregate, type QueryField, type QueryGroup,
+  type QueryJoin, type QueryModel, type QueryResult, type QuerySchema, type SavedQuery, type Translation
 } from '../api'
 import { completeFilter } from '../filters'
 import { environmentName, session } from '../session'
 import { projectDatabase, sourceIcon, sourceLabel, staleReasons } from '../dataSources'
 import { currentDocument } from '../modelDraft'
 import FilterGroupEditor from './FilterGroupEditor.vue'
+import JoinEditor from './JoinEditor.vue'
 import QueryResults from './QueryResults.vue'
 import SummaryEditor from './SummaryEditor.vue'
+import ProfileTable from './pipelines/ProfileTable.vue'
 
 const props = defineProps<{ projectId: string }>()
 
@@ -64,9 +66,35 @@ const modes = computed<TabItem[]>(() => [
 const mode = ref('builder')
 // The environment selected in the top bar; saved queries open in it.
 const environment = computed<EnvironmentSlug>(() => session.environment)
+
+// ---- Profile (Analyze's, decision 38): the Project Database model's table, against a target ----
+const profileOpen = ref(false)
+const profileTarget = ref<string | null>(null)
+const profiled = ref<ModelProfile | null>(null)
+const profiling = ref(false)
+const profileError = ref('')
+/** The models and shapes a profile can compare with: any but the one profiled. */
+const targetItems = computed(() => [{ label: 'None: the values only', value: '' },
+  ...(document.value?.models ?? []).filter(m => !m.source && m.name !== sourceName.value)
+    .map(m => ({ label: m.name, value: m.name, description: m.shape ? 'Shape' : 'Model' }))])
+async function profileModel() {
+  if (!sourceName.value) return
+  profileOpen.value = true
+  profiling.value = true
+  try {
+    profiled.value = await api.modelProfile(props.projectId, environment.value, sourceName.value, profileTarget.value || null)
+    profileError.value = ''
+  } catch (e) {
+    profiled.value = null
+    profileError.value = errorText(e, "The model couldn't be profiled.")
+  } finally {
+    profiling.value = false
+  }
+}
 const schema = ref<QuerySchema | null>(null)
 const sourceName = ref<string | undefined>()
 const columns = ref<string[]>([])
+const joins = ref<QueryJoin[]>([])
 const filter = ref<FilterGroup>({ kind: 'group', logic: 'And', children: [] })
 const sort = ref<{ field: string; descending: boolean }[]>([])
 const groupBy = ref<QueryGroup[]>([])
@@ -90,18 +118,54 @@ const dialect = computed(() => dialectNames[schema.value?.dialect ?? ''] ?? sche
 const languageName = computed(() => schema.value?.language === 'json' ? 'JSON' : 'SQL')
 const sourceItems = computed<SelectItem<string>[]>(() =>
   (schema.value?.sources ?? []).map(s => ({ label: s.name, value: s.name })))
-const fieldItems = computed(() => source.value?.fields.map(f => f.name) ?? [])
+/** A model or dataset the query can read or join, by name. */
+const sourceNamed = (name: string) => schema.value?.sources.find(s => s.name === name) ?? schema.value?.datasets?.find(s => s.name === name)
+/**
+ * The query's fields: the main model's, then each join's, named by it (Customer.Name); with joins,
+ * each listed under its model or join. A join keeping rows without a match can leave its fields empty.
+ */
+const allFields = computed<QueryField[]>(() => {
+  const own = source.value?.fields ?? []
+  if (!joins.value.length) return own
+  return [
+    ...own.map(f => ({ ...f, group: sourceName.value })),
+    ...joins.value.flatMap(j => (sourceNamed(j.source)?.fields ?? [])
+      .map(f => ({ ...f, name: `${j.name}.${f.name}`, nullable: f.nullable || j.kind === 'Left', group: j.name })))
+  ]
+})
+const fieldNames = computed(() => allFields.value.map(f => f.name))
+const fieldItems = computed(() => allFields.value.map(f => ({ label: f.name, value: f.name, group: f.group })))
+/** Joins run on databases (LiteDB's in memory on the Gears server), not on a file queried in memory. */
+const canJoin = computed(() => !inMemory.value)
 // A summarizing query returns its groups and totals, and sorts by them.
 const summarizes = computed(() => groupBy.value.length > 0 || aggregates.value.length > 0)
+
+// The builder's steps, a tab each, with how many of each the query has.
+type StepTab = 'filter' | 'join' | 'groups' | 'totals' | 'sort'
+const stepTab = ref<StepTab>('filter')
+const conditions = (group: FilterGroup): number => group.children.reduce((n, c) => n + (c.kind === 'group' ? conditions(c) : 1), 0)
+const stepTabs = computed(() => {
+  const count = (n: number) => n || undefined
+  return [
+    { label: 'Filter', value: 'filter', badge: count(conditions(filter.value)) },
+    { label: 'Join', value: 'join', badge: count(joins.value.length) },
+    { label: 'Group By', value: 'groups', badge: count(groupBy.value.length) },
+    { label: 'Total', value: 'totals', badge: count(aggregates.value.length) },
+    { label: 'Sort', value: 'sort', badge: count(sort.value.length) }
+  ]
+})
 const outputNames = computed(() => [
   ...groupBy.value.map(g => g.field),
   ...aggregates.value.map(a => a.name || (a.field ? `${a.function} of ${a.field}` : 'Count'))
 ])
-const sortItems = computed(() => summarizes.value ? outputNames.value : fieldItems.value)
+const sortItems = computed(() => summarizes.value ? outputNames.value : fieldNames.value)
+const sortSelectItems = computed(() => summarizes.value ? outputNames.value : fieldItems.value)
 // Sorting by a column the query no longer returns is dropped.
 watch(sortItems, items => { sort.value = sort.value.filter(s => !s.field || items.includes(s.field)) })
 const query = computed<QueryModel | null>(() => sourceName.value ? {
   source: sourceName.value,
+  // Pairs still to choose are left out (the Join tab marks them).
+  joins: joins.value.map(j => ({ ...j, on: j.on.filter(p => p.from && p.to) })),
   columns: summarizes.value ? [] : columns.value,
   groupBy: groupBy.value,
   aggregates: aggregates.value,
@@ -183,6 +247,7 @@ async function loadFile(all: boolean) {
 let opening = false
 watch(sourceName, () => {
   if (opening) return
+  joins.value = []
   columns.value = []
   filter.value = { kind: 'group', logic: 'And', children: [] }
   sort.value = []
@@ -268,6 +333,11 @@ function editTranslation() {
 watch(mode, value => {
   if (value === 'editor' && (!raw.value.trim() || raw.value === fromBuilder)) takeTranslation()
 })
+// A translation that arrives later (the builder changed just before switching, or Run brought it)
+// replaces the editor's text while that's still the builder's, untouched.
+watch(translation, value => {
+  if (value && mode.value === 'editor' && (!raw.value.trim() || raw.value === fromBuilder)) raw.value = fromBuilder = value.text
+})
 
 // ---- Saved queries ----
 const saved = ref<SavedQuery[]>([])
@@ -299,6 +369,7 @@ function newQuery() {
   current.value = null
   queryName.value = 'Untitled query'
   raw.value = fromBuilder = ''
+  joins.value = []
   columns.value = []
   filter.value = { kind: 'group', logic: 'And', children: [] }
   sort.value = []
@@ -321,6 +392,8 @@ async function openQuery(id: string) {
     return
   }
   mode.value = 'builder'
+  // The editor shows this query's SQL, not what was in it before.
+  raw.value = fromBuilder = ''
   try {
     const definition = JSON.parse(q.definition) as Partial<QueryModel> & { dataSource?: string }
     opening = true
@@ -329,6 +402,7 @@ async function openQuery(id: string) {
       await loadSchema()
     }
     sourceName.value = definition.source
+    joins.value = definition.joins ?? []
     columns.value = definition.columns ?? []
     filter.value = definition.filter ?? { kind: 'group', logic: 'And', children: [] }
     sort.value = definition.sort ?? []
@@ -354,8 +428,9 @@ async function saveQuery(asNew = false, shared?: boolean) {
     mode: mode.value === 'editor' ? 'Editor' as const : 'Builder' as const,
     definition: mode.value === 'editor' ? raw.value : JSON.stringify({
       ...(external.value ? { dataSource: dataSource.value } : {}),
-      source: sourceName.value, columns: columns.value, groupBy: groupBy.value, aggregates: aggregates.value,
-      filter: filter.value, sort: sort.value, take: pageSize.value
+      source: sourceName.value, joins: query.value?.joins ?? [], columns: columns.value, groupBy: groupBy.value, aggregates: aggregates.value,
+      // Conditions still without their value are left out, as when it runs here: a page runs what's saved.
+      filter: completeFilter(filter.value), sort: sort.value.filter(s => s.field), take: pageSize.value
     })
   }
   try {
@@ -391,6 +466,46 @@ const saveMenu = computed<DropdownItem[][]>(() => [[
 ], [
   { label: 'Delete', icon: 'trash', color: 'error', disabled: !current.value?.canEdit, onSelect: () => current.value && deleteQuery(current.value) }
 ]])
+
+// ---- Joins: their fields are named by them in every step ----
+/** Each condition of a filter, nested ones too. */
+function conditionsOf(group: FilterGroup): FilterCondition[] {
+  return group.children.flatMap(c => c.kind === 'group' ? conditionsOf(c) : [c])
+}
+/** Renames a join, and every field the query names by it (Customer.Name to Client.Name). */
+function renameJoin(from: string, to: string) {
+  const prefix = `${from}.`
+  const renamed = (field: string) => field.startsWith(prefix) ? `${to}.${field.slice(prefix.length)}` : field
+  for (const j of joins.value) {
+    if (j.name === from) j.name = to
+    if (j.from === from) j.from = to
+  }
+  columns.value = columns.value.map(renamed)
+  for (const c of conditionsOf(filter.value)) c.field = renamed(c.field)
+  for (const g of groupBy.value) g.field = renamed(g.field)
+  for (const a of aggregates.value) if (a.field) a.field = renamed(a.field)
+  for (const s of sort.value) s.field = renamed(s.field)
+}
+/** Removes a join, the joins made from it, and what names their fields, asking first when something does. */
+function removeJoin(index: number) {
+  const gone = new Set<string>([joins.value[index].name])
+  for (const j of joins.value.slice(index + 1)) if (j.from && gone.has(j.from)) gone.add(j.name)
+  const theirs = (field: string | null | undefined) => !!field && field.includes('.') && gone.has(field.split('.')[0])
+  const used = columns.value.some(theirs) || conditionsOf(filter.value).some(c => theirs(c.field))
+    || groupBy.value.some(g => theirs(g.field)) || aggregates.value.some(a => theirs(a.field)) || sort.value.some(s => theirs(s.field))
+  const names = [...gone].join(', ')
+  if ((used || gone.size > 1) && !confirm(`Remove ${names}? The columns, conditions, groups, totals and sorts naming ${gone.size > 1 ? 'their' : 'its'} fields go too.`)) return
+  joins.value = joins.value.filter(j => !gone.has(j.name))
+  columns.value = columns.value.filter(c => !theirs(c))
+  const prune = (group: FilterGroup) => {
+    group.children = group.children.filter(c => c.kind === 'group' || !theirs(c.field))
+    for (const c of group.children) if (c.kind === 'group') prune(c)
+  }
+  prune(filter.value)
+  groupBy.value = groupBy.value.filter(g => !theirs(g.field))
+  aggregates.value = aggregates.value.filter(a => !theirs(a.field))
+  sort.value = sort.value.filter(s => !theirs(s.field))
+}
 
 function addSort() {
   const used = new Set(sort.value.map(s => s.field))
@@ -471,7 +586,7 @@ function addSort() {
       :page="page" :page-size="pageSize" @update:page="setPage" />
     <TSplitter v-else-if="schema?.sources.length" orientation="vertical" storage-key="gears-query" :default-size="45" :min-start="20" :min-end="15">
       <template #start>
-        <!-- Builder: the query's parts across the top, then the filter and the sort -->
+        <!-- Builder: the query's parts across the top, then its steps in tabs -->
         <TCard v-if="mode === 'builder'" flush class="flex-fill mb-0 d-flex flex-column" style="min-height: 0">
           <template #header>
             <div class="d-flex flex-wrap align-items-end gap-3 w-100">
@@ -486,38 +601,47 @@ function addSort() {
                 <TSelect v-model="pageSize" :items="[10, 25, 50, 100, 250]" size="sm" style="width: 6rem" @update:model-value="page = 1" />
               </TFormField>
               <TButton size="sm" icon="player-play" label="Run" :loading="busy" @click="page = 1; run()" />
+              <TButton v-if="!external" size="sm" color="neutral" variant="outline" icon="chart-histogram" label="Profile" :disabled="!sourceName" @click="profileModel" />
             </div>
           </template>
 
+          <!-- The query's steps, a tab each: Filter, Join, Group By, Total, Sort -->
+          <div class="border-bottom px-3 pt-2">
+            <TTabs v-model="stepTab" :items="stepTabs" size="sm" />
+          </div>
           <div class="card-body query-body">
             <TAlert v-if="translateError" color="warning" :title="translateError" class="mb-3" />
             <TAlert v-for="w in translation?.warnings ?? []" :key="w" color="info" :description="w" class="mb-3" />
-            <div class="query-grid">
-              <div v-if="source" style="min-width: 0">
-                <div class="fw-medium small mb-2">Filter</div>
-                <FilterGroupEditor :group="filter" :fields="source.fields" />
-              </div>
-
-              <div class="d-flex flex-column gap-4" style="min-width: 0">
-              <div v-if="source">
-                <div class="fw-medium small mb-2">Summarize</div>
-                <SummaryEditor v-model:group-by="groupBy" v-model:aggregates="aggregates" :fields="source.fields" />
-              </div>
-
-              <div>
-                <div class="fw-medium small mb-2">Sort</div>
-                <div class="d-flex flex-column gap-1">
-                  <div v-for="(s, i) in sort" :key="i" class="d-flex align-items-center gap-1">
-                    <TSelect v-model="s.field" :items="sortItems" size="sm" class="flex-fill" aria-label="Sort field" />
-                    <TTooltip :text="s.descending ? 'Descending' : 'Ascending'">
-                      <TButton size="sm" color="neutral" variant="outline" :icon="s.descending ? 'sort-descending' : 'sort-ascending'"
-                        :aria-label="s.descending ? 'Descending' : 'Ascending'" @click="s.descending = !s.descending" />
-                    </TTooltip>
-                    <TButton size="sm" color="neutral" variant="ghost" icon="x" aria-label="Remove sort" @click="sort.splice(i, 1)" />
-                  </div>
-                  <div><TButton size="xs" color="neutral" variant="ghost" icon="plus" label="Sort by" @click="addSort" /></div>
+            <div class="query-step">
+              <template v-if="stepTab === 'filter'">
+                <FilterGroupEditor v-if="source" :group="filter" :fields="allFields" />
+                <p v-else class="small text-secondary mb-0">Choose a model to filter its rows.</p>
+              </template>
+              <template v-else-if="stepTab === 'join'">
+                <JoinEditor v-if="source && canJoin" v-model:joins="joins" :main="source.name" :sources="schema.sources" :datasets="schema.datasets ?? []"
+                  @rename="renameJoin" @remove="removeJoin" />
+                <p v-else-if="!source" class="small text-secondary mb-0">Choose a model first.</p>
+                <p v-else class="small text-secondary mb-0">
+                  Queries on {{ dataSource }} run in memory, on one model: they don't join.
+                </p>
+              </template>
+              <template v-else-if="stepTab === 'groups' || stepTab === 'totals'">
+                <SummaryEditor v-if="source" v-model:group-by="groupBy" v-model:aggregates="aggregates" :fields="allFields" :part="stepTab" />
+                <p v-else class="small text-secondary mb-0">Choose a model first.</p>
+                <p class="small text-secondary mt-2 mb-0">
+                  {{ stepTab === 'groups' ? 'With groups, the query returns a row per group, with its totals.' : 'Totals are worked out over every row, or over each group\'s.' }}
+                </p>
+              </template>
+              <div v-else class="d-flex flex-column gap-1">
+                <div v-for="(s, i) in sort" :key="i" class="d-flex align-items-center gap-1">
+                  <TSelect v-model="s.field" :items="sortSelectItems" size="sm" class="flex-fill" aria-label="Sort field" />
+                  <TTooltip :text="s.descending ? 'Descending' : 'Ascending'">
+                    <TButton size="sm" color="neutral" variant="outline" :icon="s.descending ? 'sort-descending' : 'sort-ascending'"
+                      :aria-label="s.descending ? 'Descending' : 'Ascending'" @click="s.descending = !s.descending" />
+                  </TTooltip>
+                  <TButton size="sm" color="neutral" variant="ghost" icon="x" aria-label="Remove sort" @click="sort.splice(i, 1)" />
                 </div>
-              </div>
+                <div><TButton size="xs" color="neutral" variant="ghost" icon="plus" label="Sort by" @click="addSort" /></div>
               </div>
             </div>
           </div>
@@ -548,14 +672,31 @@ function addSort() {
         <QueryResults v-model:maximized="maximized" :result="result" :paged="mode === 'builder'" :page="page" :page-size="pageSize" @update:page="setPage" />
       </template>
     </TSplitter>
+    <!-- A model's profile: its table's values, per property, against a target -->
+    <TModal v-model:open="profileOpen" :title="`Profile of ${profiled?.model ?? sourceName ?? ''}`" size="xl" scrollable
+      :description="`${environmentName(environment)}'s table, per property: how full it is, its values and formats, and what won't fit the target.`">
+      <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
+        <TFormField label="Compare with" style="width: 16rem">
+          <TSelect :model-value="profileTarget ?? ''" :items="targetItems" size="sm" aria-label="Compare with"
+            @update:model-value="v => { profileTarget = v ? String(v) : null; profileModel() }" />
+        </TFormField>
+        <TButton size="sm" color="neutral" variant="outline" icon="refresh" label="Profile again" :loading="profiling" @click="profileModel" />
+      </div>
+      <TAlert v-if="profileError" color="error" :title="profileError" class="mb-3" />
+      <div v-else-if="profiling && !profiled" class="text-secondary small">Reading the table…</div>
+      <template v-else-if="profiled">
+        <p class="small text-secondary mb-2">
+          {{ profiled.rows.toLocaleString() }} {{ profiled.rows === 1 ? 'row' : 'rows' }}<template v-if="profiled.partial">: the first only, as a profile reads at most that many</template>.
+          <template v-if="profiled.properties.some(p => p.attention.length)">{{ profiled.properties.filter(p => p.attention.length).length }} need attention.</template>
+        </p>
+        <ProfileTable :properties="profiled.properties" :target="profiled.target" />
+      </template>
+    </TModal>
   </TSectionLayout>
 </template>
 
 <style scoped>
 .query-body { flex: 1 1 auto; min-height: 0; overflow: auto; container-type: inline-size; }
-/* The filter takes two columns and the sort one, side by side when there's room. */
-.query-grid { display: grid; gap: 1.25rem; }
-@container (min-width: 44rem) {
-  .query-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-}
+/* A step's settings: wide enough to read, not across the whole page. */
+.query-step { max-width: 52rem; }
 </style>

@@ -17,6 +17,19 @@ public sealed record PageDto(string Commit, PageDocument Page);
 /// <summary>Saves a page: a new one without <paramref name="OriginalName"/>, otherwise that one (renamed if <c>page.name</c> differs).</summary>
 public sealed record SavePageRequest(PageDocument? Page, string? OriginalName);
 
+/// <summary>
+/// Records for <c>record('Model', key, 'Source'?)</c> (Related-Records-Plan step 5): of the saved
+/// <paramref name="Page"/>, <paramref name="Module"/> or <paramref name="Footer"/> whose expressions
+/// name the model, or none of them on the builder's canvas; by their keys, at most 100.
+/// </summary>
+public sealed record PageRecordsRequest(string? Page, string? Module, bool Footer, string Model, string? Source, List<string>? Keys);
+
+/// <summary>The records asked for, by key; a key without a record isn't there.</summary>
+public sealed record PageRecordsResult(Dictionary<string, Dictionary<string, object?>> Records);
+
+/// <summary>Saving the footer: the footer, as a page.</summary>
+public sealed record SaveFooterRequest(PageDocument? Footer);
+
 public sealed record ModuleSetDto(string? Commit, IReadOnlyList<ModuleDocument> Modules, IReadOnlyList<PageIssue> Issues)
 {
     public static ModuleSetDto From(ModuleSet set) => new(set.Commit, set.Modules, set.Issues);
@@ -49,11 +62,13 @@ internal static class PageEndpoints
         // A data item's rows: the saved page's, by name (Viewer, as reading the app is), or on the
         // builder's canvas an unsaved page's item as it's sent (Builder, Development only).
         api.MapPost("/projects/{id}/environments/{kind}/page-data", async (string id, string kind, PageDataRequest request, ProjectService projects,
-            PageDataService data, PageService pages, ModuleService modules, HttpContext context, CancellationToken token) =>
+            PageDataService data, PageService pages, ModuleService modules, GroupService groups, HttpContext context, CancellationToken token) =>
         {
             var environment = HostingEndpoints.Kind(kind);
             DataItem item;
             GearsProject project;
+            Func<IReadOnlyList<string>, Task>? mayRead = null;
+            Func<Ternary.Data.Query.QueryModel, Task>? limit = null;
             if (request.Definition is { } definition)
             {
                 project = Access(projects, context, id, ProjectRole.Builder).Project;
@@ -63,16 +78,77 @@ internal static class PageEndpoints
             }
             else
             {
-                project = Access(projects, context, id, ProjectRole.Viewer).Project;
-                // A module's data item, by the module's name; otherwise the page's.
+                var access = Access(projects, context, id, ProjectRole.Viewer);
+                project = access.Project;
+                mayRead = MayRead(access, environment, context);
+                limit = LimitFiles(access, environment, context);
+                // A page limited to groups reads its data only for them (and Builders).
+                if (!string.IsNullOrEmpty(request.Page) && string.IsNullOrEmpty(request.Module) && !(await OpensAsync(access, environment, context, token))(request.Page))
+                    throw new GearsException(GearsError.NotFound, $"There's no page named {request.Page} in {environment}.");
+                // A module's data item, by the module's name; otherwise the page's. A module placed
+                // only on pages limited to groups reads its data only for them (and Builders), too.
                 if (!string.IsNullOrEmpty(request.Module) && !string.IsNullOrEmpty(request.Item))
+                {
+                    if (!await UsesModuleAsync(access, environment, request.Module, pages, context, token))
+                        throw new GearsException(GearsError.NotFound, $"There's no module named {request.Module} in {environment}.");
                     item = await modules.DataItemAsync(project, environment, request.Module, request.Item, request.Component, token);
+                }
                 else if (string.IsNullOrEmpty(request.Page) || string.IsNullOrEmpty(request.Item))
                     throw new GearsException(GearsError.Validation, "Name the page and its data item.");
                 else
                     item = await pages.DataItemAsync(project, environment, request.Page, request.Item, request.Component, token);
             }
-            return Results.Ok(await data.QueryAsync(project, environment, item, request, token));
+            return Results.Ok(await data.QueryAsync(project, environment, item, request, token, mayRead, limit, ReaderOf(context, project, environment, groups, request.TimeZone)));
+        }).RequireAuthorization();
+
+        // record('Model', key) (Related-Records-Plan step 5): records of a model by key, for a saved
+        // page, module or footer whose expressions name that model (Viewer, as its data items are),
+        // or on the builder's canvas any model's (Builder, Development only).
+        api.MapPost("/projects/{id}/environments/{kind}/page-data/record", async (string id, string kind, PageRecordsRequest request, ProjectService projects,
+            PageDataService data, PageService pages, ModuleService modules, HttpContext context, CancellationToken token) =>
+        {
+            var environment = HostingEndpoints.Kind(kind);
+            if (string.IsNullOrWhiteSpace(request.Model))
+                throw new GearsException(GearsError.Validation, "Name the model record reads.");
+            var model = request.Model.Trim();
+            var source = string.IsNullOrWhiteSpace(request.Source) ? null : request.Source.Trim();
+            GearsProject project;
+            Func<IReadOnlyList<string>, Task>? mayRead = null;
+            Func<Ternary.Data.Query.QueryModel, Task>? limit = null;
+            if (string.IsNullOrEmpty(request.Page) && string.IsNullOrEmpty(request.Module) && !request.Footer)
+            {
+                project = Access(projects, context, id, ProjectRole.Builder).Project;
+                if (!environment.IsDevelopment)
+                    throw new GearsException(GearsError.Validation, "An unsaved page's records are read from Development. Save the page to read them elsewhere.");
+            }
+            else
+            {
+                var access = Access(projects, context, id, ProjectRole.Viewer);
+                project = access.Project;
+                mayRead = MayRead(access, environment, context);
+                limit = LimitFiles(access, environment, context);
+                PageDocument named;
+                if (!string.IsNullOrEmpty(request.Module))
+                {
+                    if (!await UsesModuleAsync(access, environment, request.Module, pages, context, token))
+                        throw new GearsException(GearsError.NotFound, $"There's no module named {request.Module} in {environment}.");
+                    named = (await modules.InAsync(project, environment, token)).FirstOrDefault(m => string.Equals(m.Name, request.Module, StringComparison.OrdinalIgnoreCase))?.AsPage()
+                        ?? throw new GearsException(GearsError.NotFound, $"There's no module named {request.Module} in {environment}.");
+                }
+                else if (request.Footer)
+                    named = await pages.FooterInAsync(project, environment, token)
+                        ?? throw new GearsException(GearsError.NotFound, $"There's no footer in {environment}.");
+                else
+                {
+                    if (!(await OpensAsync(access, environment, context, token))(request.Page!))
+                        throw new GearsException(GearsError.NotFound, $"There's no page named {request.Page} in {environment}.");
+                    named = await pages.PageInAsync(project, environment, request.Page!, token);
+                }
+                // Only what its expressions name: a page isn't a way to read every model.
+                if (!PageDataService.RecordsNamed(named).Contains((model, source)))
+                    throw new GearsException(GearsError.Forbidden, $"{named.Name} doesn't read {model}{(source is null ? "" : $" from {source}")} with record().");
+            }
+            return Results.Ok(new PageRecordsResult(await data.RecordsAsync(project, environment, model, source, request.Keys ?? [], token, mayRead, limit)));
         }).RequireAuthorization();
 
         // Files kept with the pages (.gears/assets/pages): listed for anyone, changed by Builders, and
@@ -108,24 +184,33 @@ internal static class PageEndpoints
         // A relation key's choices, for an Editable table's editor (Editor: only those who can save use them).
         api.MapPost("/projects/{id}/environments/{kind}/page-data/choices", async (string id, string kind, PageDataChoicesRequest request, ProjectService projects,
             PageDataService data, HttpContext context, CancellationToken token) =>
-            Results.Ok(await data.ChoicesAsync(Access(projects, context, id, ProjectRole.Editor).Project, HostingEndpoints.Kind(kind), request, token)))
-            .RequireAuthorization();
+        {
+            var access = Access(projects, context, id, ProjectRole.Editor);
+            var environment = HostingEndpoints.Kind(kind);
+            return Results.Ok(await data.ChoicesAsync(access.Project, environment, request, token, MayRead(access, environment, context)));
+        }).RequireAuthorization();
 
         pages.MapGet("", async (string id, string? environment, ProjectService projects, PageService service, EnvironmentService environments,
             HttpContext context, CancellationToken token) =>
         {
-            var project = Access(projects, context, id, ProjectRole.Viewer).Project;
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            var project = access.Project;
             var kind = environment is null ? EnvironmentSlug.Development : HostingEndpoints.Kind(environment);
-            if (kind == EnvironmentSlug.Development)
-                return Results.Ok(PageSetDto.From(await service.ListAsync(project, token)));
-            return environments.Info(project, kind).AppliedCommit is { } commit
-                ? Results.Ok(PageSetDto.From(await service.AtCommitAsync(project, commit, token)))
-                : Results.Ok(new PageSetDto(null, [], []));
+            if (kind != EnvironmentSlug.Development && environments.Info(project, kind).AppliedCommit is null)
+                return Results.Ok(new PageSetDto(null, [], []));
+            var set = kind == EnvironmentSlug.Development ? await service.ListAsync(project, token)
+                : await service.AtCommitAsync(project, environments.Info(project, kind).AppliedCommit!, token);
+            // Pages limited to groups are left out for anyone else below Builder.
+            var opens = await OpensAsync(access, kind, context, token);
+            return Results.Ok(new PageSetDto(set.Commit, [.. set.Pages.Where(p => opens(p.Name))], set.Issues));
         });
 
         pages.MapGet("/{name}", async (string id, string name, ProjectService projects, PageService service, HttpContext context, CancellationToken token) =>
         {
-            var (commit, page) = await service.GetAsync(Access(projects, context, id, ProjectRole.Viewer).Project, name, token);
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            var (commit, page) = await service.GetAsync(access.Project, name, token);
+            if (!(await OpensAsync(access, EnvironmentSlug.Development, context, token))(page.Name))
+                throw new GearsException(GearsError.NotFound, $"There's no page named {name}.");
             return Results.Ok(new PageDto(commit, page));
         });
 
@@ -136,6 +221,20 @@ internal static class PageEndpoints
                 throw new GearsException(GearsError.Validation, "Send the page.");
             return Results.Ok(PageSetDto.From(await service.SaveAsync(access.Project, context.CurrentUser(), request.Page, request.OriginalName, token)));
         });
+
+        // The footer (FooterRules): read like a page (Viewer, at Development's head), saved and deleted by Builders.
+        var footer = api.MapGroup("/projects/{id}/footer").RequireAuthorization();
+        footer.MapGet("", async (string id, ProjectService projects, PageService service, HttpContext context, CancellationToken token) =>
+            Results.Ok(await service.FooterAsync(Access(projects, context, id, ProjectRole.Viewer).Project, token)));
+        footer.MapPut("", async (string id, SaveFooterRequest request, ProjectService projects, PageService service, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            if (request.Footer is null)
+                throw new GearsException(GearsError.Validation, "Send the footer.");
+            return Results.Ok(await service.SaveFooterAsync(access.Project, context.CurrentUser(), request.Footer, token));
+        });
+        footer.MapDelete("", async (string id, ProjectService projects, PageService service, HttpContext context, CancellationToken token) =>
+            Results.Ok(await service.DeleteFooterAsync(Access(projects, context, id, ProjectRole.Builder).Project, context.CurrentUser(), token)));
 
         // Modules (the Module Builder): read like pages (Viewer, at Development's head or another
         // environment's commit), saved and deleted by Builders.
@@ -168,6 +267,13 @@ internal static class PageEndpoints
         return api;
     }
 
+    /// <summary>Who reads a query, for its placeholders: the signed-in person, their groups in the environment, and their time zone.</summary>
+    internal static Querying.QueryReader ReaderOf(HttpContext context, GearsProject project, EnvironmentSlug environment, GroupService groups, string? timeZone)
+    {
+        var user = context.CurrentUser();
+        return new Querying.QueryReader(user.Id.ToString(), user.Name, user.Email, groups.GroupsOf(project.Id, environment, user.Id), Querying.QueryReader.ZoneOf(timeZone));
+    }
+
     /// <summary>The request's body, refused once it passes <paramref name="most"/> bytes.</summary>
     internal static async Task<byte[]> ReadBodyAsync(HttpContext context, int most, CancellationToken token)
     {
@@ -193,6 +299,57 @@ internal static class PageEndpoints
         context.Response.Headers.CacheControl = "private, no-cache";
         if (contentType == "image/svg+xml")
             context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+    }
+
+    /// <summary>
+    /// Which pages the caller may open in an environment, by name (File-Storage-Plan S6a step 3):
+    /// Builders and up every page; anyone else those not limited to groups they aren't in there.
+    /// </summary>
+    private static async Task<Func<string, bool>> OpensAsync(ProjectAccess access, EnvironmentSlug environment, HttpContext context, CancellationToken token)
+    {
+        if (access.Role >= ProjectRole.Builder)
+            return _ => true;
+        var navigation = await context.RequestServices.GetRequiredService<Views.AppBuilderService>().NavigationAsync(access.Project, environment, token);
+        if (navigation.Access.Count == 0)
+            return _ => true;
+        var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
+        return page => Views.AppBuilderRules.CanOpen(navigation, page, access.Role, groups);
+    }
+
+    /// <summary>
+    /// Narrows a query on the Project Database to the files the caller may see, by the File
+    /// Category grants (File-Storage-Plan S6b step 4c). Builders and up see every file.
+    /// </summary>
+    internal static Func<Ternary.Data.Query.QueryModel, Task> LimitFiles(ProjectAccess access, EnvironmentSlug environment, HttpContext context)
+        => async query =>
+        {
+            if (access.Role >= ProjectRole.Builder)
+                return;
+            var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
+            var seen = await context.RequestServices.GetRequiredService<Files.EnvironmentCatalogs>()
+                .VisibleAsync(access.Project, environment, new Files.FileCaller(access.Role, groups), context.RequestAborted);
+            Querying.FileQueryLimits.Apply(query, seen);
+        };
+
+    /// <summary>The caller's check on reading models, by their groups (File-Storage-Plan S6a step 4).</summary>
+    internal static Func<IReadOnlyList<string>, Task> MayRead(ProjectAccess access, EnvironmentSlug environment, HttpContext context)
+        => names => context.RequestServices.GetRequiredService<ApiBuilder.ModelAccessService>()
+            .EnsureAsync(access.Project, environment, names, ApiBuilder.ApiOperation.Read, access.Role, context.CurrentUser().Id, context.RequestAborted);
+
+    /// <summary>Whether the caller may use a module in an environment (<see cref="Views.AppBuilderRules.CanUseModule"/>).</summary>
+    private static async Task<bool> UsesModuleAsync(ProjectAccess access, EnvironmentSlug environment, string module, PageService pages, HttpContext context,
+        CancellationToken token)
+    {
+        if (access.Role >= ProjectRole.Builder)
+            return true;
+        var navigation = await context.RequestServices.GetRequiredService<Views.AppBuilderService>().NavigationAsync(access.Project, environment, token);
+        if (navigation.Access.Count == 0)
+            return true;
+        IReadOnlyList<PageDocument> all = environment.IsDevelopment ? (await pages.ListAsync(access.Project, token)).Pages
+            : context.RequestServices.GetRequiredService<EnvironmentService>().Info(access.Project, environment).AppliedCommit is { } commit
+                ? (await pages.AtCommitAsync(access.Project, commit, token)).Pages : [];
+        var groups = context.RequestServices.GetRequiredService<GroupService>().GroupsOf(access.Project.Id, environment, context.CurrentUser().Id);
+        return Views.AppBuilderRules.CanUseModule(navigation, all, module, access.Role, groups);
     }
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)

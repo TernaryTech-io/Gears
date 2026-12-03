@@ -41,6 +41,14 @@ public sealed class AppBuilderService(ProjectWorkspace workspace, BuildQueue que
             logo is null ? null : Path.GetFileName(logo));
     }
 
+    /// <summary>The menu an environment's Application has: Development's head, or another's applied commit (none before its first).</summary>
+    public async Task<AppNavigation> NavigationAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token = default)
+    {
+        if (environment.IsDevelopment)
+            return (await GetAsync(project, token)).Navigation;
+        return environments.Info(project, environment).AppliedCommit is { } commit ? (await GetAtAsync(project, commit, token)).Navigation : new();
+    }
+
     /// <summary>Turns the Application on or off.</summary>
     public Task<AppBuilderState> SetApplicationAsync(GearsProject project, GearsUser user, bool hasApplication, CancellationToken token = default)
         => ChangeAsync(project, user, root =>
@@ -111,7 +119,7 @@ public sealed class AppBuilderService(ProjectWorkspace workspace, BuildQueue que
     /// <exception cref="GearsException">A value isn't one the theme takes (<see cref="GearsError.Validation"/>).</exception>
     public Task<AppBuilderState> SaveThemeAsync(GearsProject project, GearsUser user, AppTheme theme, CancellationToken token = default)
     {
-        if (AppBuilderRules.Validate(theme) is { Count: > 0 } issues)
+        if (AppBuilderRules.Validate(AppBuilderRules.Normalize(theme)) is { Count: > 0 } issues)
             throw new GearsException(GearsError.Validation, string.Join(" ", issues));
         return ChangeAsync(project, user, root =>
         {
@@ -126,6 +134,9 @@ public sealed class AppBuilderService(ProjectWorkspace workspace, BuildQueue que
         => ChangeAsync(project, user, root =>
         {
             var pages = ReadPages(root);
+            // The Files page turned off leaves the menu with it.
+            if (navigation.Files is null)
+                AppBuilderRules.RemovePage(navigation, AppBuilderRules.FilesPage);
             if (AppBuilderRules.Validate(navigation, pages) is { Count: > 0 } issues)
                 throw new GearsException(GearsError.Validation, string.Join(" ", issues));
             Write(root, AppBuilderRules.NavigationPath, navigation);

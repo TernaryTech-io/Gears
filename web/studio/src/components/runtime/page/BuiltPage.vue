@@ -2,7 +2,7 @@
 // A page built in the Page Builder, in the app: its canvas at its max width, its split panels
 // beside it (below it on a phone; with "Resize handle" on, their edge can be dragged), and its side
 // and modal panels, shown when something shows them. The page's load event runs when it opens.
-import { computed, onBeforeUnmount, onMounted, provide, reactive } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useColorMode } from '@ternarytech-io/gears-ui'
 import { session } from '../../../session'
@@ -22,17 +22,27 @@ const props = defineProps<{
   modules?: ModuleDocument[]
   /** Whether Run script handlers run, and how long one may (the project's Settings). */
   scripts?: boolean; scriptSeconds?: number
+  /** The signed-in user's User Groups in the environment, by name (`{{ user.groups }}`). */
+  groups?: string[]
+  /** For the app's footer: the shown page's record ({{ page.record }}). */
+  pageRecord?: Record<string, unknown> | null
+  /** It's the app's footer: its record() calls are read as the footer's. */
+  footer?: boolean
 }>()
+/** `heading`: the page's Title, worked out (it can read the page's values), for the app's header; null for none. */
+const emit = defineEmits<{ heading: [title: string | null]; record: [record: Record<string, unknown> | null] }>()
 const route = useRoute()
 const router = useRouter()
 const colorMode = useColorMode()
 const runtime = createPageRuntime(props.page, props.catalog, {
   // For expressions' user and app.
-  user: () => (session.user ? { name: session.user.name, email: session.user.email } : null),
+  user: () => (session.user ? { name: session.user.name, email: session.user.email, groups: props.groups ?? [] } : null),
   theme: () => colorMode.resolved.value,
   href: to => router.resolve({ name: 'app', params: { id: props.projectId, environment: props.environment, page: to.page }, query: to.values ?? {} }).href,
   projectId: props.projectId, environment: props.environment, resultLimit: props.resultLimit, models: props.models, readOnly: props.readOnly ?? null,
   modules: props.modules ?? [], scripts: props.scripts !== false, scriptSeconds: props.scriptSeconds ?? 5,
+  pageRecord: () => props.pageRecord ?? null,
+  footer: props.footer,
   // The address's values, and Go to: a page of the app (its values in the address), or a URL; here or in a new tab.
   query: () => Object.fromEntries(Object.entries(route.query).map(([k, v]) => [k, String(Array.isArray(v) ? v[0] ?? '' : v ?? '')])),
   navigate: to => {
@@ -82,6 +92,10 @@ function resize(event: PointerEvent, frame: PageComponent, side: 'left' | 'right
   document.body.style.cursor = 'col-resize'
   event.preventDefault()
 }
+
+// The page's record, for the app's footer.
+watch(() => JSON.stringify(runtime.pageRecord()), () => emit('record', runtime.pageRecord()), { immediate: true })
+watch(() => runtime.prop(null, 'title'), title => emit('heading', typeof title === 'string' && title.trim() ? title.trim() : null), { immediate: true })
 
 onMounted(() => runtime.fire(null, 'load'))
 onBeforeUnmount(() => runtime.dispose())

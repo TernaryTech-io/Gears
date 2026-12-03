@@ -17,6 +17,11 @@ import { transforms, type Transformer } from './transforms'
 export const pageSizes = [10, 25, 50, 100, 250, 0]
 /** The most rows one request returns (QueryRunner.MaxRows). */
 export const maxRequestRows = 1000
+/** A filter's expression's value is sent as $expr{n}, n its place in the item's filters (PageDataService.ExpressionValue). */
+export const EXPR_VALUE = '$expr'
+export const expressionValue = (index: number) => `${EXPR_VALUE}${index}`
+/** The value a one-record item's Record id is sent as (PageDataService.RecordValue). */
+export const RECORD_VALUE = '$record'
 
 // ---- The data items a component can see ----
 
@@ -133,6 +138,11 @@ export function bindingOf(value: JsonValue | undefined, scope: DataScope = noSco
       const v = valueOf(f.component)
       if (v !== undefined) values[f.component] = v
     }
+  // Filters' expressions, worked out by the page where the item is (the runtime answers $expr:{id}:{n}), sent as $expr{n}.
+  if (item && valueOf)
+    (item.filters ?? []).forEach((f, i) => { if (f.expression) values[expressionValue(i)] = valueOf(`${EXPR_VALUE}:${item.id}:${i}`) ?? null })
+  // One record: its Record id, worked out by the page (the runtime answers $record:{id}).
+  if (item?.one && valueOf) values[RECORD_VALUE] = valueOf(`${RECORD_VALUE}:${item.id}`) ?? null
   return {
     ...own, dataItem: item,
     source: item?.source ?? null, model: item && !item.query ? item.model : null, query: item?.query || null,
@@ -192,14 +202,15 @@ export interface ShownColumn { field: string; label: string; type: FieldType | n
  * The columns shown, in order: the listed ones that aren't hidden (marked missing when their field
  * is gone), then every field not listed, apart from keys (Id and relations' keys).
  */
-export function shownColumns(fields: { name: string; type: FieldType | null }[], columns: DataColumn[]): ShownColumn[] {
+export function shownColumns(fields: { name: string; type: FieldType | null; included?: boolean }[], columns: DataColumn[]): ShownColumn[] {
   const byName = new Map(fields.map(f => [f.name, f]))
   const listed = new Set(columns.map(c => c.field))
   return [
     ...columns.filter(c => !c.hidden).map(c => ({
       field: c.field, label: c.label || labelOf(c.field, byName.get(c.field)?.type), type: byName.get(c.field)?.type ?? null, missing: !byName.has(c.field), settings: c
     })),
-    ...fields.filter(f => !listed.has(f.name) && f.type !== 'Key')
+    // Keys and included relations' records only when they're chosen.
+    ...fields.filter(f => !listed.has(f.name) && f.type !== 'Key' && !f.included)
       .map(f => ({ field: f.name, label: labelOf(f.name), type: f.type, missing: false, settings: { field: f.name } }))
   ]
 }
@@ -326,6 +337,16 @@ export function createPageData(projectId: string): PageDataContext {
   return { projectId, schema, error, reload }
 }
 
+const projectSchemas = new Map<string, Promise<PageDataSchema | null>>()
+/** What data components can be bound to in a project, read once (null when it can't be): for record()'s completion outside the Page Builder. */
+export function projectSchema(projectId: string): Promise<PageDataSchema | null> {
+  if (!projectSchemas.has(projectId)) projectSchemas.set(projectId, api.pageDataSchema(projectId).catch(() => {
+    projectSchemas.delete(projectId)
+    return null
+  }))
+  return projectSchemas.get(projectId)!
+}
+
 export function usePageData(): PageDataContext | null {
   return inject(pageDataKey, null)
 }
@@ -340,12 +361,16 @@ export function savesTo(schema: PageDataSchema | null, item: Pick<BoundData, 'so
   return !!schema?.sources.find(s => s.name === item.source)?.writable
 }
 
-/** The fields a binding (or a data item) offers: its model's, or its query's columns (all its model's when it names none). */
+/**
+ * The fields a binding (or a data item) offers: its model's, or its query's columns (all its
+ * model's when it names none); a joined query's are its own, the joined ones named by their join.
+ */
 export function fieldsFor(schema: PageDataSchema | null, binding: Pick<BoundData, 'source' | 'model' | 'query'>): PageDataField[] {
   if (!schema) return []
   if (binding.query) {
     const query = schema.queries.find(q => q.id === binding.query)
     if (!query) return []
+    if (query.fields) return query.fields
     const fields = schema.sources.find(s => s.name === query.source)?.models.find(m => m.name === query.model)?.fields ?? []
     return query.columns.length ? query.columns.flatMap(c => fields.filter(f => f.name === c)) : fields
   }

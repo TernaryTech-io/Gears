@@ -70,7 +70,10 @@ public sealed class ApiDocsService
         if (!_workspace.Exists(project) || info.AppliedCommit is not { } commit)
             return null;
         var version = Version(project, environment, commit);
-        var source = string.Join('\n', commit, version, project.Name, info.Name, OpenApiBuilder.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // On Development the API Builder's settings are the latest saved, as the API's access is (ApiAccess).
+        (ApiSettingsFile Settings, string Stamp)? savedSettings = environment.IsDevelopment ? ApiSettings.ReadSaved(_workspace.Root(project)) : null;
+        var source = string.Join('\n', commit, version, project.Name, info.Name, OpenApiBuilder.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            savedSettings?.Stamp ?? "");
         var key = (project.Id, environment.Value);
         var saved = Find(project, environment);
         if (saved?.Source == source || _failed.TryGetValue(key, out var failed) && failed == source)
@@ -83,7 +86,7 @@ public sealed class ApiDocsService
             saved = Find(project, environment);
             if (saved?.Source == source)
                 return saved;
-            var settings = await SettingsAtAsync(project, commit, token);
+            var settings = savedSettings?.Settings ?? await SettingsAtAsync(project, commit, token);
             // On a commit, it's built ahead only for documentation that's published or was read before.
             if (reason == AppliedReason && saved is null && !settings.DocumentationEnabled)
                 return null;
@@ -148,7 +151,7 @@ public sealed class ApiDocsService
         => _db.Find<GearsApiSpec>(q => q.ToList()).FirstOrDefault(s => s.ProjectId == project.Id && s.Environment == environment.Value);
 
     /// <summary>An environment moved to a commit: its documentation is built, after the run that moved it.</summary>
-    private void OnApplied(GearsProject project, EnvironmentSlug environment)
+    private void OnApplied(GearsProject project, EnvironmentSlug environment, bool released)
         => _ = Task.Run(async () =>
         {
             try

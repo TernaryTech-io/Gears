@@ -7,7 +7,11 @@ using Ternary.Gears.Workspaces;
 
 namespace Ternary.Gears.Server.Endpoints;
 
-public sealed record SaveModelRequest(ModelDocument Document, bool Confirmed, string? Message);
+/// <summary>A model save: with <c>Build: false</c> (the Studio's Save) it's written and committed, and built later.</summary>
+public sealed record SaveModelRequest(ModelDocument Document, bool Confirmed, string? Message, bool? Build = null);
+
+/// <summary>A build of Development: risky changes saved since the last build need <c>Confirmed</c>.</summary>
+public sealed record BuildRequest(bool Confirmed);
 public sealed record ConnectionRequest(string? ConnectionString);
 
 /// <summary>An environment's new result limit.</summary>
@@ -51,7 +55,9 @@ internal static class ModelEndpoints
                 navigations = provider.SupportsNavigations(),
                 references = provider.SupportsReferences(),
                 migrations = provider.SupportsMigrations(),
-                canEdit = access.Role >= ProjectRole.Builder
+                canEdit = access.Role >= ProjectRole.Builder,
+                // What's saved and not built yet (Project-Build-Plan step 1).
+                build = models.PreviewBuild(access.Project)
             });
         });
 
@@ -61,7 +67,7 @@ internal static class ModelEndpoints
         project.MapPut("/model", async (string id, SaveModelRequest request, ProjectService projects, ModelService models, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
-            var result = await models.SaveAsync(access.Project, context.CurrentUser(), request.Document, request.Confirmed, request.Message, token);
+            var result = await models.SaveAsync(access.Project, context.CurrentUser(), request.Document, request.Confirmed, request.Message, token, request.Build ?? true);
             if (result.Issues.Count > 0)
                 return Results.Json(new { error = "invalid_model", title = "The model has problems.", result.Issues, result.Changes }, statusCode: StatusCodes.Status400BadRequest);
             if (result.NeedsConfirmation && result.Run is null)
@@ -69,6 +75,22 @@ internal static class ModelEndpoints
             return result.Run is null
                 ? Results.Ok(new { run = (BuildRunDto?)null, result.Changes })
                 : Results.Accepted($"/api/projects/{id}/builds/{result.Run.Id}", new { run = BuildRunDto.From(result.Run, false), result.Changes });
+        });
+
+        // Build: the model saves not built yet (and the Gears files and packages), confirmed when risky.
+        project.MapGet("/build", async (string id, ProjectService projects, ModelService models, Hosting.AppHostManager hosts, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            return Results.Ok(models.PreviewBuild(access.Project) with { Parts = await hosts.OutOfDateAsync(access.Project, EnvironmentSlug.Development, token) });
+        });
+        project.MapPost("/build", async (string id, BuildRequest request, ProjectService projects, ModelService models, HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            var result = await models.BuildDevelopmentAsync(access.Project, context.CurrentUser(), request.Confirmed, token);
+            if (result.Run is null)
+                return Results.Json(new { error = "confirmation_required", title = "Some saved changes affect existing data. Confirm to build them.", result.Changes },
+                    statusCode: StatusCodes.Status409Conflict);
+            return Results.Accepted($"/api/projects/{id}/builds/{result.Run.Id}", new { run = BuildRunDto.From(result.Run, false), result.Changes });
         });
 
         project.MapGet("/builds", (string id, ProjectService projects, BuildQueue queue, HttpContext context) =>
@@ -113,6 +135,22 @@ internal static class ModelEndpoints
         // Its releases, newest first: the first is its version.
         environment.MapGet("/releases", (string id, string kind, ProjectService projects, EnvironmentService environments, HttpContext context) =>
             Results.Ok(environments.Releases(Access(projects, context, id, ProjectRole.Viewer).Project, Kind(kind))));
+
+        // What runs where (Project-Dashboard-Plan step 4): Gears' version, the project's Ternary.Data beside
+        // the one this Gears ships, and the parts wanted running that are behind the environment's commit
+        // (Development's head there), which a build, promotion or restart brings up.
+        environment.MapGet("/versions", async (string id, string kind, ProjectService projects, ProjectWorkspace workspace, Hosting.AppHostManager hosts,
+            HttpContext context, CancellationToken token) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Viewer);
+            var (pinned, shipped) = workspace.TernaryDataVersions(access.Project);
+            return Results.Ok(new
+            {
+                gears = Licensing.LicenseService.GearsVersion,
+                ternaryData = new { pinned, shipped },
+                parts = await hosts.OutOfDateAsync(access.Project, Kind(kind), token)
+            });
+        });
 
         // The most rows a page's component reads at once (Owners).
         environment.MapPut("/result-limit", (string id, string kind, ResultLimitRequest request, ProjectService projects, EnvironmentService environments, HttpContext context) =>

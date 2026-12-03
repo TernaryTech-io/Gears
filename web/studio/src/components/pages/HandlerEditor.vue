@@ -4,7 +4,8 @@
 // handlers after its action: Then, and If it fails (for actions that can fail). Each change is
 // emitted as the whole handler.
 import { computed, ref, watch } from 'vue'
-import type { ComponentEventHandler, ComponentType, DataItem, JsonValue, MethodParameter, PageComponent, PropertyDefinition } from '../../api'
+import { useRoute } from 'vue-router'
+import { api, type ComponentEventHandler, type ComponentType, type DataItem, type JsonValue, type MethodParameter, type PageActionInfo, type PageComponent, type PropertyDefinition } from '../../api'
 import { useBuilder } from './builder'
 import MediaSourceField from './media/MediaSourceField.vue'
 import ExpressionInput from './ExpressionInput.vue'
@@ -159,6 +160,32 @@ const scriptCompletions = computed<CodeCompletion[]>(() => [
   ...(props.items ?? []).map(i => ({ label: i.name, kind: 'table' as const, detail: 'Data item' })),
   ...(builder.page.value.variables ?? []).map(v => ({ label: v.name, kind: 'value' as const, detail: v.input ? 'Input' : 'Variable' })),
 ])
+// ---- Run automation: Development's pipelines and workflows with a Page action trigger ----
+const route = useRoute()
+const pageActions = ref<PageActionInfo[] | null>(null)
+watch(() => h.value.action, async action => {
+  if (action !== 'runAutomation' || pageActions.value) return
+  try {
+    pageActions.value = await api.pageActions(String(route.params.id), 'development')
+  } catch {
+    pageActions.value = []
+  }
+}, { immediate: true })
+const automationItems = computed(() => {
+  const items = (pageActions.value ?? []).map(a => ({ label: a.automation, value: `${a.kind}:${a.automation}`,
+    description: `${a.kind === 'pipeline' ? 'Pipeline' : 'Workflow'} · ${a.role} and above` }))
+  const current = text(params.value.name) ? `${text(params.value.kind) || 'workflow'}:${text(params.value.name)}` : null
+  if (current && !items.some(i => i.value === current))
+    items.unshift({ label: text(params.value.name), value: current, description: pageActions.value ? 'Has no Page action trigger on Development' : 'Loading…' })
+  return items
+})
+function chooseAutomation(value: string | number | null | undefined) {
+  const [kind, ...name] = String(value ?? '').split(':')
+  const next: Record<string, JsonValue> = { ...params.value, kind: kind ?? 'workflow', name: name.join(':') }
+  if (kind === 'pipeline') delete next.result
+  set({ params: next })
+}
+
 const resultItems = computed(() => (builder.page.value.variables ?? []).filter(v => !v.input).map(v => ({ label: v.name, value: v.name })))
 
 const lookItems = [{ label: 'Neutral', value: 'neutral' }, { label: 'Success', value: 'success' }, { label: 'Warning', value: 'warning' }, { label: 'Error', value: 'error' },
@@ -319,6 +346,27 @@ const isConfirm = computed(() => h.value.action === 'confirm')
           :read-only="disabled" @update:model-value="(v: string) => setParam('script', v, true)" />
       </TFormField>
       <TFormField label="Result in" class="mb-0" description="A variable its return value goes in, before Then runs.">
+        <TSelect :model-value="text(params.result) || null" :items="resultItems" size="sm" placeholder="None" :disabled="disabled"
+          @update:model-value="v => setParam('result', v == null ? undefined : String(v))" />
+      </TFormField>
+    </template>
+
+    <!-- Run automation (decision 42). -->
+    <template v-if="h.action === 'runAutomation'">
+      <TFormField label="Automation" required class="mb-0"
+        description="A pipeline or workflow with a Page action trigger, as built to Development (one started by a file or a schedule needs a Page action trigger too). The server runs it as the person, if their role is at least the trigger's.">
+        <TSelect :model-value="text(params.name) ? `${text(params.kind) || 'workflow'}:${text(params.name)}` : null" :items="automationItems" size="sm"
+          placeholder="Choose one" :disabled="disabled" aria-label="Automation" @update:model-value="chooseAutomation" />
+      </TFormField>
+      <TFormField label="Rows" class="mb-0" description="The rows it runs on, such as a table's selected rows. A pipeline gets an item per row.">
+        <ExpressionInput :model-value="text(params.rows)" :from="component" placeholder="{{ table1.selectedRows }}" aria-label="Rows" :disabled="disabled"
+          @update:model-value="v => setParam('rows', v, true)" />
+      </TFormField>
+      <TFormField label="The rows' model" class="mb-0" description="For a pipeline: each row's Id is then its source record, for lineage.">
+        <TInput :model-value="text(params.model)" size="sm" placeholder="Order" :disabled="disabled" aria-label="The rows' model"
+          @update:model-value="v => setParam('model', String(v ?? ''), true)" />
+      </TFormField>
+      <TFormField v-if="text(params.kind) !== 'pipeline'" label="Result in" class="mb-0" description="A variable the workflow's result goes in, before Then runs.">
         <TSelect :model-value="text(params.result) || null" :items="resultItems" size="sm" placeholder="None" :disabled="disabled"
           @update:model-value="v => setParam('result', v == null ? undefined : String(v))" />
       </TFormField>

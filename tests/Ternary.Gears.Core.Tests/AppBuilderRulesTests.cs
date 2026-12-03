@@ -5,6 +5,43 @@ namespace Ternary.Gears.Core.Tests;
 public class AppBuilderRulesTests
 {
     [Fact]
+    public void A_page_limited_to_groups_opens_for_their_members_and_Builders()
+    {
+        var navigation = new AppNavigation { Access = { ["Ledger"] = ["Finance", "Audit"] } };
+        Assert.True(AppBuilderRules.CanOpen(navigation, "Home", Records.ProjectRole.Viewer, []));
+        Assert.False(AppBuilderRules.CanOpen(navigation, "Ledger", Records.ProjectRole.Editor, ["Sales"]));
+        // By name, case aside, the page's too.
+        Assert.True(AppBuilderRules.CanOpen(navigation, "ledger", Records.ProjectRole.Viewer, ["audit"]));
+        Assert.False(AppBuilderRules.CanOpen(navigation, "LEDGER", Records.ProjectRole.Viewer, []));
+        Assert.True(AppBuilderRules.CanOpen(navigation, "Ledger", Records.ProjectRole.Builder, []));
+        Assert.True(AppBuilderRules.CanOpen(navigation, "Ledger", Records.ProjectRole.Owner, []));
+
+        // A limit names groups, by their names.
+        Assert.Empty(AppBuilderRules.Validate(navigation, ["Home", "Ledger"]));
+        Assert.Contains(AppBuilderRules.Validate(new AppNavigation { Access = { ["Ledger"] = [] } }, ["Ledger"]), i => i.Contains("names none"));
+        Assert.Contains(AppBuilderRules.Validate(new AppNavigation { Access = { ["Ledger"] = [" Finance"] } }, ["Ledger"]), i => i.Contains("isn't a group's name"));
+    }
+
+    [Fact]
+    public void A_module_placed_only_on_limited_pages_is_used_only_by_those_who_open_one()
+    {
+        static Pages.PageDocument Placing(string page, string module) => new()
+        {
+            Name = page,
+            Components = [new() { Id = "m", Type = Pages.ComponentCatalog.Module, Name = "box", Layout = new() { X = 0, Y = 0, W = 12, H = 10 }, Props = { ["module"] = module } }]
+        };
+        var navigation = new AppNavigation { Access = { ["Ledger"] = ["Finance"], ["Audit"] = ["Audit"] } };
+        Pages.PageDocument[] pages = [Placing("Ledger", "Totals"), Placing("Audit", "Totals"), Placing("Home", "Shared"), Placing("Ledger", "Shared")];
+
+        Assert.False(AppBuilderRules.CanUseModule(navigation, pages, "Totals", Records.ProjectRole.Editor, ["Sales"]));
+        Assert.True(AppBuilderRules.CanUseModule(navigation, pages, "totals", Records.ProjectRole.Viewer, ["audit"]));
+        Assert.True(AppBuilderRules.CanUseModule(navigation, pages, "Totals", Records.ProjectRole.Builder, []));
+        // On an open page too, or on none: open to all.
+        Assert.True(AppBuilderRules.CanUseModule(navigation, pages, "Shared", Records.ProjectRole.Viewer, []));
+        Assert.True(AppBuilderRules.CanUseModule(navigation, pages, "Unplaced", Records.ProjectRole.Viewer, []));
+    }
+
+    [Fact]
     public void Theme_takes_Tablers_choices_and_custom_colors()
     {
         Assert.Empty(AppBuilderRules.Validate(new AppTheme { Accent = "green", Font = "serif", Base = "stone", Radius = "1.5", Density = "compact", Nav = "top", Container = "boxed" }));
@@ -13,9 +50,40 @@ public class AppBuilderRulesTests
         Assert.NotEmpty(AppBuilderRules.Validate(new AppTheme { Container = "wide" }));
         Assert.Empty(AppBuilderRules.Validate(new AppTheme { Accent = "#e8590c" }));
         Assert.Empty(AppBuilderRules.Validate(new AppTheme()));
+        Assert.Empty(AppBuilderRules.Validate(new AppTheme { NavColor = "#1c3d6e", NavText = "#ffffff", Footer = true, FooterColor = "#0F2A4D", FooterText = "#e8eef7" }));
+        var colors = AppBuilderRules.Validate(new AppTheme { NavColor = "navy", NavText = "#fff", FooterColor = "#12345", FooterText = "rgb(0,0,0)" });
+        Assert.Equal(4, colors.Count);
+        Assert.Contains("The menu's background must be a color as #rrggbb.", colors);
+        Assert.Contains("The footer's text color must be a color as #rrggbb.", colors);
+        // The Theme Designer sends the theme's own as empty.
+        var normalized = AppBuilderRules.Normalize(new AppTheme { NavColor = "", NavText = " ", FooterColor = "#0F2A4D" });
+        Assert.Null(normalized.NavColor);
+        Assert.Null(normalized.NavText);
+        Assert.Equal("#0f2a4d", normalized.FooterColor);
 
         var issues = AppBuilderRules.Validate(new AppTheme { Accent = "chartreuse", Radius = "3", Nav = "right" });
         Assert.Equal(3, issues.Count);
+    }
+
+    [Fact]
+    public void The_Files_page_is_a_page_named_dollar_files_while_its_on()
+    {
+        Assert.False(Ternary.Gears.Pages.PageRules.IsValidPageName(AppBuilderRules.FilesPage));
+        var files = new AppNavigation
+        {
+            Files = new AppFilesPage(), Menu = [new AppMenuItem { Name = "Home" }, new AppMenuItem { Name = AppBuilderRules.FilesPage }],
+            Access = { [AppBuilderRules.FilesPage] = ["Finance"] }
+        };
+        Assert.Empty(AppBuilderRules.Validate(files, ["Home"]));
+        Assert.False(AppBuilderRules.CanOpen(files, AppBuilderRules.FilesPage, Records.ProjectRole.Viewer, ["Sales"]));
+        Assert.True(AppBuilderRules.CanOpen(files, AppBuilderRules.FilesPage, Records.ProjectRole.Viewer, ["finance"]));
+        // Off, it's no page; a title and icon are checked.
+        files.Files = null;
+        Assert.Contains(AppBuilderRules.Validate(files, ["Home"]), i => i.Contains("no page named $files"));
+        files.Files = new AppFilesPage { Title = " ", Icon = "Folder Open" };
+        Assert.Equal(2, AppBuilderRules.Validate(files, ["Home"]).Count);
+        files.Files = new AppFilesPage { Title = "Documents", Icon = "folder-open" };
+        Assert.Empty(AppBuilderRules.Validate(files, ["Home"]));
     }
 
     [Fact]

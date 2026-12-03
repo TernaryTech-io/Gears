@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // The query builder's Summarize step: the fields to group by (dates by year, month or day) and the
 // totals to work out (count, sum, average, minimum, maximum). With either, the query returns one
-// row per group, and sorts by those columns. The database does the work, over every row.
+// row per group, and sorts by those columns. The database does the work, over every row. `part`
+// shows one of the two (the builder's Group By and Total tabs); both by default.
 import { computed } from 'vue'
 import type { SelectItem } from '@ternarytech-io/gears-ui'
 import type { AggregateFunction, DateBucket, FieldType, QueryAggregate, QueryField, QueryGroup } from '../api'
 
-const props = defineProps<{ fields: QueryField[] }>()
+const props = defineProps<{ fields: QueryField[]; part?: 'groups' | 'totals' }>()
 const groupBy = defineModel<QueryGroup[]>('groupBy', { required: true })
 const aggregates = defineModel<QueryAggregate[]>('aggregates', { required: true })
 
@@ -21,17 +22,19 @@ const functionItems: SelectItem<AggregateFunction>[] = [
 const bucketItems: SelectItem<DateBucket | null>[] = [
   { label: 'Value', value: null }, { label: 'Year', value: 'Year' }, { label: 'Month', value: 'Month' }, { label: 'Day', value: 'Day' }
 ]
-const groupItems = computed(() => props.fields.filter(f => f.type !== 'Key' || f.name !== 'Id').map(f => f.name))
+// Listed under their model or join, when the query joins.
+const groupItems = computed<SelectItem<string>[]>(() => props.fields.filter(f => f.type !== 'Key' || f.name !== 'Id')
+  .map(f => ({ label: f.name, value: f.name, group: f.group })))
 
 /** The fields a function can total: any for a count (or none, for the rows), numbers for sums and averages. */
 function fieldItems(fn: AggregateFunction): SelectItem<string | null>[] {
   const allowed = fn === 'Count' ? props.fields : props.fields.filter(f => (fn === 'Sum' || fn === 'Average' ? numeric : ordered).includes(f.type))
-  return [...(fn === 'Count' ? [{ label: 'Rows', value: null }] : []), ...allowed.map(f => ({ label: f.name, value: f.name }))]
+  return [...(fn === 'Count' ? [{ label: 'Rows', value: null }] : []), ...allowed.map(f => ({ label: f.name, value: f.name, group: f.group }))]
 }
 
 function addGroup() {
   const used = new Set(groupBy.value.map(g => g.field))
-  const next = groupItems.value.find(f => !used.has(f))
+  const next = groupItems.value.map(i => i.value).find(f => !used.has(f))
   if (next) groupBy.value.push({ field: next, bucket: isDate(next) ? 'Month' : null })
 }
 function setGroupField(group: QueryGroup, field: string) {
@@ -51,8 +54,8 @@ function setFunction(aggregate: QueryAggregate, fn: AggregateFunction) {
 
 <template>
   <div class="d-flex flex-column gap-3">
-    <div>
-      <div class="small text-secondary mb-1">Group by</div>
+    <div v-if="part !== 'totals'">
+      <div v-if="!part" class="small text-secondary mb-1">Group by</div>
       <div class="d-flex flex-column gap-1">
         <div v-for="(g, i) in groupBy" :key="i" class="d-flex align-items-center gap-1">
           <TSelect :model-value="g.field" :items="groupItems" size="sm" class="flex-fill" aria-label="Group by field"
@@ -64,8 +67,8 @@ function setFunction(aggregate: QueryAggregate, fn: AggregateFunction) {
       </div>
     </div>
 
-    <div>
-      <div class="small text-secondary mb-1">Totals</div>
+    <div v-if="part !== 'groups'">
+      <div v-if="!part" class="small text-secondary mb-1">Totals</div>
       <div class="d-flex flex-column gap-1">
         <div v-for="(a, i) in aggregates" :key="i" class="total">
           <TSelect :model-value="a.function" :items="functionItems" size="sm" aria-label="Total"

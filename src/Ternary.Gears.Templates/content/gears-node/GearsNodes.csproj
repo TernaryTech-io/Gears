@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Node types for a Gears project's pipelines, in its nodes/ folder: the project's Worker
+    references this project and builds with it. It can also be packed, to share it with other
+    projects as a package.
+  -->
+  <PropertyGroup>
+    <PackageId>GearsNodes</PackageId>
+    <Version>1.0.0</Version>
+    <Description>Node types for Gears pipelines.</Description>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The Worker supplies the engine at its own version, so it isn't copied into the package. -->
+    <PackageReference Include="Ternary.Gears.Core" Version="GEARS_TERNARY_DATA_VERSION" />
+  </ItemGroup>
+
+</Project>

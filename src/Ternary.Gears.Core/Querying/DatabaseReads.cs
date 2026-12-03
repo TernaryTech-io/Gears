@@ -60,7 +60,9 @@ public sealed class DatabaseReads(ProjectWorkspace workspace, EnvironmentService
         query.Take = Math.Min(query.Take ?? QueryRunner.MaxRows, QueryRunner.MaxRows);
         try
         {
-            return QueryTranslator.Translate(query, QuerySchema.ForDatabase(model), QuerySchema.DialectOf(connection.Provider));
+            // Joins stay within the database: its models, along its foreign keys.
+            var (expanded, sources) = QueryRelations.Expand(query, Schema(source), name => QueryRelations.OfDatabase(source.Models ?? [], name));
+            return QueryTranslator.Translate(expanded, sources, QuerySchema.DialectOf(connection.Provider));
         }
         catch (QueryException e)
         {

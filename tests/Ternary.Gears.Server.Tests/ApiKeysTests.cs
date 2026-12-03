@@ -138,4 +138,25 @@ public class ApiKeysTests
         // The long address still works for keys too.
         await Problem(await anonymous.SendAsync(Call(HttpMethod.Get, $"/apps/development/online-shop/{Products}", service)), 503, "unavailable");
     }
+
+    [Fact]
+    public async Task The_address_itself_opens_the_apps_pages()
+    {
+        using var app = new GearsApp(Edition.Enterprise);
+        var owner = await app.ActivateAsync();
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Project Tracker", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var browser = app.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        // The address the Environments page shows, with or without its slash, goes to the Studio's app.
+        foreach (var address in new[] { "/apps/development/project-tracker/", "/apps/development/project-tracker" })
+        {
+            var opened = await browser.GetAsync(address);
+            Assert.Equal(HttpStatusCode.Redirect, opened.StatusCode);
+            Assert.Equal($"/projects/{id}/app/development", opened.Headers.Location!.OriginalString);
+        }
+        // Anything under it is still the app's: its API, here not running.
+        await Problem(await owner.GetAsync($"/apps/development/project-tracker/{Products.Replace("online-shop", "project-tracker")}"), 503, "unavailable");
+        // An unknown app is still not found.
+        await Problem(await browser.GetAsync("/apps/development/no-such-app/"), 404, "not_found");
+    }
 }

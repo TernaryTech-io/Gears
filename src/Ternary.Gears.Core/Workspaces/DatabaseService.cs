@@ -17,7 +17,8 @@ public sealed class DatabaseService(
     LicenseService licenses,
     DataSourceFiles files,
     Files.ProjectFiles stored,
-    Vault.ProjectVault vault)
+    Vault.ProjectVault vault,
+    Files.FileGrantService grants)
 {
     /// <summary>
     /// Uploads <paramref name="content"/> as the data source's file in the environment: straight
@@ -75,11 +76,12 @@ public sealed class DatabaseService(
         var kept = stored.Keep(project, slug, keptFolder);
         if (kept.Count > 0)
             context.Log($"Keeping the {kept.Count} files in the {info.Name} file store aside.");
-        // So does the vault: its secrets are kept (still encrypted) and written back.
+        // So does the vault: its secrets are kept (still encrypted) and written back, and the File Category grants beside them.
+        var granted = grants.Keep(project, slug);
         var secrets = vault.Keep(project, slug);
         if (secrets.Count > 0)
             context.Log($"Keeping the {secrets.Count} secrets in the {info.Name} vault aside.");
-        var outcome = await RecreateAsync(project, user, slug, info, folder, commit, connection, kept, secrets, context);
+        var outcome = await RecreateAsync(project, user, slug, info, folder, commit, connection, kept, secrets, granted, context);
         if (outcome.Status == BuildStatus.Succeeded || kept.Count == 0)
         {
             if (Directory.Exists(keptFolder))
@@ -91,7 +93,7 @@ public sealed class DatabaseService(
     }
 
     private async Task<BuildOutcome> RecreateAsync(GearsProject project, GearsUser user, EnvironmentSlug slug, EnvironmentInfo info, string folder, string commit,
-        string connection, IReadOnlyList<(Ternary.Data.FileRecord Record, string Path)> kept, IReadOnlyList<Vault.VaultSecret> secrets, BuildContext context)
+        string connection, IReadOnlyList<(Ternary.Data.FileRecord Record, string Path)> kept, IReadOnlyList<Vault.VaultSecret> secrets, IReadOnlyList<Vault.FileGrant> granted, BuildContext context)
     {
         context.Log($"Recreating the {info.Name} database.");
         var (result, steps) = await workspace.DatabaseInAsync(project, folder, "recreate", connection, context.Log, context.Token);
@@ -129,6 +131,18 @@ public sealed class DatabaseService(
                 status = BuildStatus.Warning;
             }
         }
+        if (granted.Count > 0)
+        {
+            try
+            {
+                context.Log($"  Wrote back {grants.PutBack(project, slug, granted)} File Category grants.");
+            }
+            catch (Exception e)
+            {
+                context.Log($"  The File Category grants couldn't all be written back: {e.GetBaseException().Message}");
+                status = BuildStatus.Warning;
+            }
+        }
         if (kept.Count > 0)
         {
             try
@@ -160,7 +174,7 @@ public sealed class DatabaseService(
         if (slug.IsDevelopment)
         {
             folder = workspace.Root(project);
-            var refreshed = workspace.RefreshInfrastructure(project);
+            var refreshed = workspace.RefreshInfrastructure(project, log: context.Log);
             if (workspace.UpdatePackages(project) is { } packages)
             {
                 context.Log(packages);

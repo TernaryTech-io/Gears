@@ -38,17 +38,30 @@ public static class PageExpressions
         new("count", 1, 1, "count(list)", "How many there are in a list (or characters in text)."),
         new("sum", 1, 2, "sum(list, field?)", "The sum of a list's numbers, or of a field of its rows."),
         new("join", 1, 3, "join(list, separator?, field?)", "A list's values as text, separated by \", \" or the separator."),
+        new("includes", 2, 2, "includes(list, value)", "Whether a list holds the value (text matched case aside): includes(user.groups, 'Finance')."),
         new("lower", 1, 1, "lower(text)", "The text in lower case."),
         new("upper", 1, 1, "upper(text)", "The text in upper case."),
-        new("round", 1, 2, "round(number, decimals?)", "The number rounded, to that many decimals.")
+        new("record", 2, 3, "record('Model', key, 'Data source'?)",
+            "One record of a model by its key: record('Client', page.record.ClientId).Email. A third value names an External Data Source. Null when there's none."),
+        new("round", 1, 2, "round(number, decimals?)", "The number rounded, to that many decimals."),
+        new("addDays", 2, 2, "addDays(date, days)", "The date that many days later (or earlier, with a negative number): addDays(today, -30)."),
+        new("addMonths", 2, 2, "addMonths(date, months)", "The date that many months later or earlier, kept within the month: addMonths(today, -3)."),
+        new("addYears", 2, 2, "addYears(date, years)", "The date that many years later or earlier."),
+        new("startOf", 2, 2, "startOf(date, unit)", "The first day of its day, week (from Monday), month or year: startOf(today, 'month')."),
+        new("endOf", 2, 2, "endOf(date, unit)", "The last day of its day, week, month or year: endOf(today, 'month')."),
+        new("daysBetween", 2, 2, "daysBetween(from, to)", "How many days from the first date to the second (negative when it's earlier)."),
+        new("formatDate", 2, 2, "formatDate(date, pattern)", "A date in a pattern: yyyy, MM, dd, MMM (Nov), MMMM, HH, hh, mm, ss, tt: formatDate(today, 'yyyy-MM-dd').")
     ];
 
     /// <summary>The names every expression can read, besides the page's components, data items and variables.</summary>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> Globals = new Dictionary<string, IReadOnlyList<string>>
     {
-        ["page"] = ["params"],
-        ["user"] = ["name", "email"],
-        ["app"] = ["environment", "theme"]
+        ["page"] = ["params", "record"],
+        ["user"] = ["name", "email", "groups"],
+        ["app"] = ["environment", "theme"],
+        // The day today and this moment (Page-Records-Plan step 1).
+        ["today"] = [],
+        ["now"] = []
     };
 
     /// <summary>Whether a value holds an expression: text with <c>{{</c>.</summary>
@@ -78,6 +91,55 @@ public static class PageExpressions
             if (CheckNode(node, scope) is { } problem)
                 return problem;
         return null;
+    }
+
+    /// <summary>
+    /// The models <c>record()</c> reads in text with expressions (Related-Records-Plan step 5), with
+    /// their data source (null for the Project Database). None when it doesn't read.
+    /// </summary>
+    public static IEnumerable<(string Model, string? Source)> RecordsIn(string text)
+    {
+        List<Node> nodes;
+        try
+        {
+            nodes = Read(text).Nodes;
+        }
+        catch (ExpressionException)
+        {
+            yield break;
+        }
+        Stack<Node> left = new(nodes);
+        while (left.Count > 0)
+        {
+            switch (left.Pop())
+            {
+                case Call call:
+                    if (call.Function == "record" && call.Arguments is [Literal { Text: { } model }, _, ..])
+                        yield return (model.Trim(), call.Arguments.Count > 2 && call.Arguments[2] is Literal { Text: { } source } ? source.Trim() : null);
+                    call.Arguments.ForEach(left.Push);
+                    break;
+                case Member member:
+                    left.Push(member.Target);
+                    if (member.Index is not null)
+                        left.Push(member.Index);
+                    break;
+                case Unary unary:
+                    left.Push(unary.Operand);
+                    break;
+                case Binary binary:
+                    left.Push(binary.Left);
+                    left.Push(binary.Right);
+                    break;
+                case Conditional conditional:
+                    left.Push(conditional.Test);
+                    left.Push(conditional.Then);
+                    left.Push(conditional.Else);
+                    break;
+                case ListNode list:
+                    list.Items.ForEach(left.Push);
+                    break;
+            }
+        }
     }
 
     /// <summary>The expressions in text, and whether there's text outside them.</summary>
@@ -114,6 +176,15 @@ public static class PageExpressions
                     return $"there's no function {call.Function}. Expressions have {string.Join(", ", Functions.Select(f => f.Name))}.";
                 if (call.Arguments.Count < function.Least || call.Arguments.Count > function.Most)
                     return $"{function.Name} takes {(function.Least == function.Most ? $"{function.Least}" : $"{function.Least} to {function.Most}")} value{(function.Most == 1 ? "" : "s")}: {function.Signature}.";
+                // record's model and data source are written as text, so what a page reads is known when it's saved (Related-Records-Plan step 4).
+                if (call.Function == "record")
+                {
+                    static bool IsText(Node node) => node is Literal { Text: { } text } && text.Trim().Length > 0;
+                    if (!IsText(call.Arguments[0]))
+                        return "record's model is written as text: record('Client', id).";
+                    if (call.Arguments.Count > 2 && !IsText(call.Arguments[2]))
+                        return "record's data source is written as text: record('Contact', id, 'CRM').";
+                }
                 return call.Arguments.Select(a => CheckNode(a, scope)).FirstOrDefault(p => p is not null);
             case Name or Member:
                 if (PathOf(node) is { } path)
@@ -161,7 +232,7 @@ public static class PageExpressions
         {
             if (Has(root, global) is { } problem)
                 return problem;
-            if (root == "page" && members.Count > 1 && scope.Params.All(p => p.Name != members[1]))
+            if (root == "page" && members.Count > 1 && members[0] == "params" && scope.Params.All(p => p.Name != members[1]))
                 return scope.Params.Count == 0
                     ? $"the page's address takes no values; add {members[1]} in the page's Address values."
                     : $"the page's address has no value {members[1]}. It has {string.Join(", ", scope.Params.Select(p => p.Name))}.";
@@ -198,7 +269,8 @@ public static class PageExpressions
     private sealed class ExpressionException(string message) : Exception(message);
 
     internal abstract record Node;
-    internal sealed record Literal : Node;
+    /// <summary>A value written out; <see cref="Text"/> when it's text (record's model and data source are).</summary>
+    internal sealed record Literal(string? Text = null) : Node;
     internal sealed record Name(string Value) : Node;
     internal sealed record Member(Node Target, string? Name, Node? Index) : Node;
     internal sealed record Call(string Function, List<Node> Arguments) : Node;
@@ -407,7 +479,7 @@ public static class PageExpressions
                     return new Literal();
                 case Kind.Text:
                     at++;
-                    return new Literal();
+                    return new Literal(token.Value);
                 case Kind.Name:
                     at++;
                     return token.Value is "true" or "false" or "null" ? new Literal() : new Name(token.Value);

@@ -125,6 +125,35 @@ Each issue lists what goes wrong, a suggested fix, and any attempts that didn't 
   size.
 - **Attempts:** none.
 
+## Projects
+
+### 12. Deleting a project only partly deletes it
+
+- **Area:** Gears Core (`ProjectService.Delete`), Studio Settings › Delete project.
+- **Description:** Seen 2026-11-28. After a project was deleted, it still showed in the Studio,
+  even after a server restart, but most requests against it failed. So part of it was gone and
+  part wasn't.
+- **Likely cause (not confirmed):** `Delete` works in steps with no transaction:
+  1. It stops the app host, archives the workspace, and deletes the environments, files and loads.
+  2. It deletes the memberships, groups, saved queries, API keys, specs and settings.
+  3. It deletes the project row last.
+
+  If any step throws (a locked workspace folder on Windows, for example), the steps before it
+  have already run, but the project row is left. The project then still lists, and its requests
+  fail because its environments, workspace or members are gone. The Studio's call may have
+  shown the error, or it may not have.
+
+  Separately, `Delete` doesn't name some newer records, so they may never be cleaned up. These
+  include AI notes, samples and sample loads, and possibly pipeline and workflow runs and
+  storages, unless the environment and file cleanup removes them.
+- **Suggested fix:**
+  - Delete the project row (or mark it deleted) first, so a failure afterward can't leave a
+    half-working project in the list. Clean up the rest afterward, and retry what fails.
+  - Delete every project-scoped record. A test that lists each record type with a `ProjectId`
+    can catch new ones.
+  - Let an Owner finish deleting a partly deleted project from the Studio.
+- **Attempts:** none. The server log from the delete should show which step failed.
+
 ## Not built yet (tracked in the plan)
 
 - **No Gears database migrations:** these come in Phase 10.

@@ -46,6 +46,7 @@ export function startingProps(field: PageDataField, inputType: string, own: Reco
   if (inputType === 'fileInput') {
     set('accept', form?.accept)
     set('maxSize', form?.maxSize)
+    set('storage', form?.storage)
     if (field.multiple) set('multiple', true)
   }
   return out

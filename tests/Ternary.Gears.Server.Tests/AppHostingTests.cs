@@ -49,9 +49,26 @@ public class AppHostingTests
         Assert.Equal("Running", status.GetProperty("status").GetString());
         Assert.Equal("/apps/development/online-shop/", status.GetProperty("address").GetString());
 
+        // A workflow listening for new products (Automation A7, step 4b).
+        await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/workflows", new
+        {
+            workflow = new
+            {
+                name = "new-products",
+                nodes = new object[] { new { id = "changed", type = "RecordChangedTrigger", settings = (object)new { model = "Product", change = "created" } } },
+                connections = Array.Empty<object>()
+            }
+        }, Json));
+        // Saving it doesn't restart the app, which doesn't read workflows.
+        await Task.Delay(1500);
+        Assert.Equal("Running", (await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/environments/development/app"))).GetProperty("status").GetString());
+
         // Editors write, Viewers read.
         var created = await editor.PostAsJsonAsync($"/apps/{id}/development/{Products}", new { name = "Lamp" }, Json);
         Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        // The write through the proxy started it.
+        await WaitForAsync(async () => (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/workflows/runs?workflow=new-products"))).EnumerateArray()
+            .Any(r => r.GetProperty("status").GetString() == "Completed" && r.GetProperty("trigger").GetString()!.Contains("Created")));
         Assert.False(created.Headers.Contains("Set-Cookie"));
         var list = await Ok<JsonElement>(await viewer.GetAsync($"/apps/{id}/development/{Products}"));
         Assert.Equal(["Lamp"], list.EnumerateArray().Select(p => p.GetProperty("name").GetString()));

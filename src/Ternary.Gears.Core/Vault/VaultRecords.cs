@@ -12,8 +12,9 @@ using Ternary.Gears.Records;
 namespace Ternary.Gears.Vault;
 
 /// <summary>
-/// The record interface of an environment's vault: one table in its Project Database, apart from
-/// the project's own models (their migrations never touch it). The app reads the same table with
+/// The record interface of an environment's vault: Gears' own tables in its Project Database (the
+/// secrets, and the File Category grants), apart from the project's own models (their migrations
+/// never touch them). The app reads the same table with
 /// its own copy of the record (<c>GearsVault.cs</c> in the API project).
 /// </summary>
 public interface IGearsVaultRecord : IRecord
@@ -39,6 +40,72 @@ public class VaultSecret : RecordBase, IGearsVaultRecord
 
     /// <summary>The value, encrypted (<see cref="VaultCipher"/>); <see langword="null"/> when it has none.</summary>
     public string? ProtectedValue { get; set; }
+
+    /// <summary>When it was last changed (UTC).</summary>
+    public DateTime? UpdatedAt { get; set; }
+
+    /// <summary>Who last changed it: a Gears user's id.</summary>
+    public string? UpdatedBy { get; set; }
+}
+
+/// <summary>
+/// A File Category as an environment's app sees it (File-Storage-Plan S6b step 4b): its name
+/// and its file types, as <c>.gears/file-categories.json</c> has them at the environment's commit.
+/// Gears writes these beside the grants when the categories change (a save in Development, an app
+/// start anywhere), so the app matches file types to grants without being built again. The
+/// reserved categories aren't here: they're built in.
+/// </summary>
+[DbTable(TableName)]
+public class FileCategoryRow : RecordBase, IGearsVaultRecord
+{
+    /// <summary>The table (or collection) in the Project Database.</summary>
+    public const string TableName = "gears_file_categories";
+
+    /// <summary>The category's name.</summary>
+    public string Category { get; set; } = string.Empty;
+
+    /// <summary>Its file types, by model name, one per line.</summary>
+    public string FileTypes { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// A File Category grant (File-Storage-Plan S6b step 3): what a User Group or a role below
+/// Builder may do with a category's files in this environment. Kept in the environment's Project
+/// Database beside the vault, so the app reads the same table (with its own copy of the record).
+/// A category with no grants works by roles alone; with grants, they narrow the roles.
+/// </summary>
+[DbTable(TableName)]
+public class FileGrant : RecordBase, IGearsVaultRecord
+{
+    /// <summary>The table (or collection) in the Project Database.</summary>
+    public const string TableName = "gears_file_grants";
+
+    /// <summary>The category's name, as <c>.gears/file-categories.json</c> or the reserved ones have it.</summary>
+    public string Category { get; set; } = string.Empty;
+
+    /// <summary>Who it's given to: a User Group's name (<see cref="GranteeKind"/> Group) or a role's (Viewer, Editor).</summary>
+    public string Grantee { get; set; } = string.Empty;
+
+    /// <summary><c>Group</c> or <c>Role</c>.</summary>
+    public string GranteeKind { get; set; } = "Group";
+
+    /// <summary>May see the category's files: list, get, read their content and links.</summary>
+    public bool See { get; set; }
+
+    /// <summary>May add files to the category: upload them, or classify a file into it.</summary>
+    public bool Add { get; set; }
+
+    /// <summary>May change its files' metadata, tags, file type and links, rename them and replace their content.</summary>
+    public bool Change { get; set; }
+
+    /// <summary>May move its files to another folder.</summary>
+    public bool Move { get; set; }
+
+    /// <summary>May delete (hide) and restore its files.</summary>
+    public bool Delete { get; set; }
+
+    /// <summary>May put its files on hold and release them (enforced from S9).</summary>
+    public bool ManageHolds { get; set; }
 
     /// <summary>When it was last changed (UTC).</summary>
     public DateTime? UpdatedAt { get; set; }

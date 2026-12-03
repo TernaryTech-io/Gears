@@ -11,8 +11,9 @@ namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
 /// Automation A3, step 1: the pipelines in .gears/pipelines, which the canvas edits. A save commits
-/// to Development without a build; a file that's broken is refused, and node types the catalog
-/// doesn't have are reported but saved; other environments read theirs at their commit.
+/// to Development without a build; a file that's broken is refused, and node types the palette
+/// doesn't have (Gears' own, the node packages', a Worker's) are reported but saved; other
+/// environments read theirs at their commit.
 /// </summary>
 public class PipelineEndpointTests
 {
@@ -51,7 +52,9 @@ public class PipelineEndpointTests
         Assert.Equal(System.Net.HttpStatusCode.Created, saved.StatusCode);
         var state = await saved.Content.ReadFromJsonAsync<JsonElement>(Json);
         var commit = state.GetProperty("commit").GetString();
-        Assert.Empty(state.GetProperty("issues").EnumerateArray()); // no catalog yet: the node types aren't checked
+        // The project has neither node type (no node project or package): reported, and saved anyway.
+        Assert.Equal(["nodes[split]", "nodes[greet]"], state.GetProperty("issues").EnumerateArray()
+            .Where(i => i.GetProperty("code").GetString() == "node-type").Select(i => i.GetProperty("path").GetString()));
         var development = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development"));
         Assert.Equal(commit, development.GetProperty("appliedCommit").GetString());
         var project = app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Find<GearsProject>(q => q.ToList()).Single(p => p.Id.ToString() == id);
@@ -83,6 +86,12 @@ public class PipelineEndpointTests
         }, Json), 400, "validation");
         await Problem(await owner.PostAsJsonAsync($"/api/projects/{id}/pipelines", Greetings(), Json), 409, "conflict");
 
+        // Before any Worker build, Gears' own node types are offered, with their kinds.
+        var standard = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/nodes"));
+        Assert.False(standard.GetProperty("described").GetBoolean());
+        Assert.Contains(standard.GetProperty("nodeTypes").EnumerateArray(),
+            t => t.GetProperty("key").GetString() == "Map" && t.GetProperty("standard").GetBoolean() && t.GetProperty("kind").GetString() == "Transform");
+
         // With a catalog (as a Worker build leaves one), node types it lacks are reported, and saved.
         app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Insert(new GearsNodeCatalog
         {
@@ -92,6 +101,10 @@ public class PipelineEndpointTests
         var nodes = await Ok<JsonElement>(await viewer.GetAsync($"/api/projects/{id}/nodes"));
         Assert.True(nodes.GetProperty("described").GetBoolean());
         Assert.Equal("built-earlier", nodes.GetProperty("builtAt").GetString());
+        // The Worker's own beside the standard ones.
+        var keys = nodes.GetProperty("nodeTypes").EnumerateArray().Select(t => t.GetProperty("key").GetString()).ToList();
+        Assert.Contains("Greet", keys);
+        Assert.Contains("Validate", keys);
         var draft = await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/pipelines/greetings", Greetings(greetType: "Translate"), Json));
         var issue = Assert.Single(draft.GetProperty("issues").EnumerateArray());
         Assert.Equal(("node-type", "nodes[greet]", "Error"), (issue.GetProperty("code").GetString(), issue.GetProperty("path").GetString(), issue.GetProperty("severity").GetString()));

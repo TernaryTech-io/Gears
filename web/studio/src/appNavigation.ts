@@ -16,7 +16,8 @@ export const defaultPageIcon = 'layout-dashboard'
 /** The Page Builder's pages as the menu knows them, in their order. */
 export function menuPages(pages: PageDocument[]): MenuPage[] {
   return pages.map((p, order) => ({
-    name: p.name, title: typeof p.props?.title === 'string' && p.props.title ? p.props.title : null,
+    // A title with an expression ({{ projectForm.record.name }}) is worked out on its page; the menu shows the page's name.
+    name: p.name, title: typeof p.props?.title === 'string' && p.props.title && !p.props.title.includes('{{') ? p.props.title : null,
     icon: typeof p.props?.icon === 'string' && p.props.icon ? p.props.icon : null, order
   }))
 }

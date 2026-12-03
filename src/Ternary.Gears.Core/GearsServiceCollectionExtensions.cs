@@ -61,6 +61,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<UserService>();
         services.TryAddSingleton<AccessTokenService>();
         services.TryAddSingleton<ProjectService>();
+        services.TryAddSingleton<GroupService>();
         services.TryAddSingleton<ProjectWorkspace>();
         services.TryAddSingleton<BuildQueue>();
         services.TryAddSingleton<EnvironmentService>();
@@ -68,6 +69,10 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Views.ViewCleanup>();
         services.TryAddSingleton<Views.AppBuilderService>();
         services.TryAddSingleton<ApiBuilder.ApiBuilderService>();
+        services.TryAddSingleton<ApiBuilder.ModelAccessService>();
+        services.TryAddSingleton<Files.FileCategoryService>();
+        services.TryAddSingleton<Files.FileGrantService>();
+        services.TryAddSingleton<Files.FileExplorer>();
         services.TryAddSingleton<ApiBuilder.ApiKeyService>();
         services.TryAddSingleton<ApiDocs.ApiDocsService>();
         services.TryAddSingleton<ApiBuilder.ApiAccess>();
@@ -80,17 +85,55 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Files.ProjectFiles>();
         services.TryAddSingleton<Vault.VaultKeys>();
         services.TryAddSingleton<Vault.ProjectVault>();
+        services.TryAddSingleton<Mail.MailServers>();
         services.TryAddSingleton<DataSourceFiles>();
         services.TryAddSingleton<DataSourceLoads>();
         services.TryAddSingleton<DatabaseService>();
         services.TryAddSingleton<Hosting.ProjectWorkers>();
         services.TryAddSingleton<Hosting.NodeCatalogs>();
         services.TryAddSingleton<Automation.PipelineService>();
+        services.TryAddSingleton<Automation.ModelLibraries>();
+        services.TryAddSingleton<Automation.StepRunner>();
+        services.TryAddSingleton<Automation.PipelineRuns>();
+        services.TryAddSingleton<Automation.AutomationTriggers>();
+        services.TryAddSingleton<Automation.NodeHost>();
+        services.TryAddSingleton<Integrations.ProjectIntegrations>();
+        services.TryAddSingleton<Files.ProjectStorages>();
+        services.TryAddSingleton<Files.EnvironmentCatalogs>();
+        services.TryAddSingleton<Files.FileShareService>();
+        services.TryAddSingleton<Files.StorageScans>();
+        services.TryAddSingleton<Files.FileTypes>();
+        // The HTTP request node's calls, from workflows and Execute step (its timeout is the node's own).
+        services.AddHttpClient(Pipelines.Standard.HttpRequestNode.ClientName, client => client.Timeout = Timeout.InfiniteTimeSpan);
+        services.TryAddSingleton<Automation.WorkflowService>();
+        services.TryAddSingleton<Automation.WorkflowRunner>();
+        services.TryAddSingleton<Automation.WebHooks>();
+        services.TryAddSingleton<Automation.AutomationEvents>();
+        services.TryAddSingleton<Automation.FileEventOutbox>();
+        services.TryAddSingleton<Files.StorageCleanups>();
         services.TryAddSingleton<Hosting.AppHostManager>();
         services.TryAddSingleton<QueryRunner>();
         services.TryAddSingleton<QueryService>();
         services.TryAddSingleton<DatabaseReads>();
         services.TryAddSingleton<SavedQueryService>();
+        services.TryAddSingleton<Sharing.ProjectExport>();
+        services.TryAddSingleton<Sharing.ProjectImport>();
+        services.TryAddSingleton<Sharing.PackageFeeds>();
+        services.TryAddSingleton<Sharing.NodePackageSources>();
+        services.AddHttpClient(Sharing.PackageFeeds.ClientName, client => client.Timeout = TimeSpan.FromMinutes(2));
+        services.TryAddSingleton<Ai.GearsAi>();
+        services.TryAddSingleton<Ai.AiDrafts>();
+        services.TryAddSingleton<Ai.AiChecker>();
+        services.TryAddSingleton<Ai.AiToolset>();
+        services.TryAddSingleton<Ai.AiTurns>();
+        services.TryAddSingleton<Ai.AiTurnLog>();
+        services.TryAddSingleton<Ai.AiBuilds>();
+        services.TryAddSingleton<Ai.AiPlans>();
+        services.TryAddSingleton<Ai.AiNotes>();
+        services.TryAddSingleton<Ai.AiSamples>();
+        services.AddSingleton<Modeling.IDevelopmentBuilt>(sp => sp.GetRequiredService<Ai.AiSamples>());
+        // The SDKs keep their own timeouts (10 minutes a request); the client's mustn't cut them short.
+        services.AddHttpClient(Ai.GearsAi.ClientName, client => client.Timeout = System.Threading.Timeout.InfiniteTimeSpan);
         return services;
     }
 }

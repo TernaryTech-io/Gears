@@ -376,7 +376,7 @@ public class PageRulesTests
         })));
         Assert.Empty(PageRules.Validate(With(p => p.Data[0].Events.Add(Handler("loaded", "load", "details", "show")))));
         Contains("A data item has no event click", Issues(p => p.Data[0].Events.Add(Handler("loaded", "click", "details", "show"))));
-        Assert.Equal(["load", "error"], ComponentCatalog.DataItemType.Events.Select(e => e.Name));
+        Assert.Equal(["load", "error", "notFound"], ComponentCatalog.DataItemType.Events.Select(e => e.Name));
         Assert.Equal(["refresh"], ComponentCatalog.DataItemType.Methods.Select(m => m.Name));
 
         // A component's filter that names another component, as before.
@@ -559,7 +559,7 @@ public class PageRulesTests
         Assert.Equal("an expression can't have = there (it isn't JavaScript).", Check("{{ chosen = 1 }}"));
         Assert.Equal("an expression can't have { there (it isn't JavaScript).", Check("{{ {a: 1} }}"));
         Assert.Equal("only Gears' functions can be called, by name: count(list).", Check("{{ window.alert(1) }}"));
-        Assert.Equal("there's no function eval. Expressions have format, date, count, sum, join, lower, upper, round.", Check("{{ eval('x') }}"));
+        Assert.Equal("there's no function eval. Expressions have format, date, count, sum, join, includes, lower, upper, record, round, addDays, addMonths, addYears, startOf, endOf, daysBetween, formatDate.", Check("{{ eval('x') }}"));
         Assert.Equal("there's no component, data item or variable named window.", Check("{{ window.location }}"));
         Assert.Equal("there's no component, data item or variable named constructor.", Check("{{ constructor }}"));
         Assert.Equal("an expression can't go on with orders there.", Check("{{ user orders }}"));
@@ -569,8 +569,8 @@ public class PageRulesTests
 
         // Names: each is there, with the values it has.
         Assert.Equal("ordersTable has no value selected. It has selectedRow, selectedRows, page, total, rows, hidden.", Check("{{ ordersTable.selected }}"));
-        Assert.Equal("orders has no value count. It has loading, error, total.", Check("{{ orders.count }}"));
-        Assert.Equal("user has no value password. It has name, email.", Check("{{ user.password }}"));
+        Assert.Equal("orders has no value count. It has loading, error, total, record, found.", Check("{{ orders.count }}"));
+        Assert.Equal("user has no value password. It has name, email, groups.", Check("{{ user.password }}"));
         Assert.Equal("the page's address has no value id. It has ticket.", Check("{{ page.params.id }}"));
         Assert.Equal("local isn't available here: it's in box's data, which only the components inside box can read.", Check("{{ local.total }}"));
         Assert.Equal("count is a function: call it, as count(list).", Check("{{ count }}"));
@@ -962,8 +962,8 @@ public class PageRulesTests
         Assert.Equal(["selectedPoint", "data", "hidden"], State("barChart"));
         Assert.Equal(["value", "compareValue", "trend", "hidden"], State("trendCard"));
         Assert.Equal(["step", "hidden"], State("steppedContainer"));
-        Assert.Equal(["params"], State(ComponentCatalog.PageType));
-        Assert.Equal(["loading", "error", "total"], ComponentCatalog.DataItemType.State.Select(s => s.Name));
+        Assert.Equal(["params", "record"], State(ComponentCatalog.PageType));
+        Assert.Equal(["loading", "error", "total", "record", "found"], ComponentCatalog.DataItemType.State.Select(s => s.Name));
         Assert.Contains(ComponentCatalog.Find(ComponentCatalog.PageType)!.Events, e => e.Name == "paramsChange");
         // Every type's values have a known type, and each name once.
         foreach (var type in ComponentCatalog.Types)

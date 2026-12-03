@@ -17,7 +17,7 @@ export const onGrid = (value: number) => Math.round(value / GRID) * GRID
 
 export type Point = { x: number; y: number }
 
-/** A node's lane: its stage's index, or after the stages when it has none (or one that isn't there). */
+/** A node's lane: its stage's index, or after the stages when it has none (or one that isn't there). Without stages, see arrange. */
 export function laneOf(pipeline: PipelineDefinition, node: PipelineNode): number {
   const i = pipeline.stages.findIndex(s => s.id === node.stage)
   return i >= 0 ? i : pipeline.stages.length
@@ -34,17 +34,7 @@ export const heightOf = (outputs: number) => 66 + outputs * 21
 export function arrange(pipeline: PipelineDefinition, outputsOf: (node: PipelineNode) => number, all = false): Map<string, Point> {
   const placed = new Map<string, Point>()
   const free = new Map<number, number>() // the next free y in each lane
-  const lanes = new Map(pipeline.nodes.map(n => [n.id, laneOf(pipeline, n)]))
   const x = (lane: number) => onGrid(lane * STRIDE + (LANE - NODE) / 2)
-
-  if (!all)
-    for (const node of pipeline.nodes)
-      if (node.position) {
-        placed.set(node.id, node.position)
-        const lane = lanes.get(node.id)!
-        free.set(lane, Math.max(free.get(lane) ?? TOP, node.position.y + heightOf(outputsOf(node)) + SPACE))
-      }
-
   // How deep each node is: the longest path to it from a node nothing feeds (cycles stop counting).
   const depth = new Map(pipeline.nodes.map(n => [n.id, 0]))
   for (let pass = 0; pass < pipeline.nodes.length; pass++) {
@@ -55,6 +45,19 @@ export function arrange(pipeline: PipelineDefinition, outputsOf: (node: Pipeline
     }
     if (!changed) break
   }
+
+  // In its stage's lane; without stages, a column per depth (where it was put, for a placed node).
+  const staged = pipeline.stages.length > 0
+  const lanes = new Map(pipeline.nodes.map(n => [n.id, staged ? laneOf(pipeline, n)
+    : !all && n.position ? Math.max(0, Math.round(n.position.x / STRIDE)) : depth.get(n.id)!]))
+
+  if (!all)
+    for (const node of pipeline.nodes)
+      if (node.position) {
+        placed.set(node.id, node.position)
+        const lane = lanes.get(node.id)!
+        free.set(lane, Math.max(free.get(lane) ?? TOP, node.position.y + heightOf(outputsOf(node)) + SPACE))
+      }
 
   const order = pipeline.nodes
     .map((node, index) => ({ node, index }))

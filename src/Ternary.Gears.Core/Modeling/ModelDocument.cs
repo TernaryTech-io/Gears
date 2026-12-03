@@ -308,6 +308,22 @@ public sealed class RecordModel
     public bool Shape { get; set; }
 
     /// <summary>
+    /// A file type (File-Storage-Plan S5): its records describe files in the catalog, one per
+    /// file, each keyed by the file's id (<c>[DbFileType]</c> on the class). A file names its type
+    /// by the model's name; one with none is Unclassified.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FileType { get; set; }
+
+    /// <summary>
+    /// A file type's File Category (File-Storage-Plan S6b step 2), by name: every file type is in
+    /// one of the project's. Kept in <c>.gears/file-categories.json</c>, not in the spec. Null for
+    /// a model that isn't a file type.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FileCategory { get; set; }
+
+    /// <summary>
     /// For an External Data Source's model: the Project Database model it was added as (Add to the
     /// Project Database), with its own class and table. The Data Source node writes the records it
     /// reads there, as the source records. Null for none (and not written then).
@@ -621,8 +637,14 @@ public sealed class PropertyForm
     /// <summary>A File property's accepted files: <c>images</c>, <c>documents</c>, or extensions such as <c>.pdf,.docx</c>. <see langword="null"/>: any.</summary>
     public string? Accept { get; set; }
 
-    /// <summary>A File property's largest file, in MB. <see langword="null"/>: File Storage's own limit.</summary>
+    /// <summary>A File property's largest file, in MB. <see langword="null"/>: its storage's own limit (App files: 100 MB).</summary>
     public int? MaxSize { get; set; }
+
+    /// <summary>
+    /// A File property's storage (<c>.gears/storage.json</c>), where its files go; <see langword="null"/>:
+    /// App files, the Project Database's own (File-Storage-Plan S3 decision 3).
+    /// </summary>
+    public string? Storage { get; set; }
 
     /// <summary>
     /// The input where there's a choice: <c>textArea</c> for short text; <c>stepper</c>, <c>number</c>,
@@ -653,6 +675,6 @@ public sealed class PropertyForm
 
     /// <summary>Whether nothing is set (it's left out of the file).</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool IsEmpty => string.IsNullOrWhiteSpace(Accept) && MaxSize is null && string.IsNullOrWhiteSpace(Input) && string.IsNullOrWhiteSpace(Placeholder)
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Accept) && MaxSize is null && string.IsNullOrWhiteSpace(Storage) && string.IsNullOrWhiteSpace(Input) && string.IsNullOrWhiteSpace(Placeholder)
         && string.IsNullOrWhiteSpace(Help) && string.IsNullOrWhiteSpace(Mask) && Decimals is null && !Hidden && !ReadOnly;
 }

@@ -16,6 +16,8 @@ internal static class ErrorHandling
         GearsError.SetupRequired => StatusCodes.Status409Conflict,
         GearsError.Platform => StatusCodes.Status502BadGateway,
         GearsError.Unavailable => StatusCodes.Status503ServiceUnavailable,
+        GearsError.Busy => StatusCodes.Status429TooManyRequests,
+        GearsError.Gone => StatusCodes.Status410Gone,
         _ => StatusCodes.Status403Forbidden
     };
 

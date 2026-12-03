@@ -2,11 +2,16 @@
 // One data item in the inspector: its name, its data source (the Project Database or an External
 // Data Source), then a model or a shared saved query. A model has filters (all must hold; each a
 // fixed value or another component's) and a sort its components start in. A saved query brings
-// its own filter and sort.
+// its own filter and sort. A model's item can load one record instead (Page-Records-Plan step 2):
+// the one its Record id names ({{ page.params.id }}), found by Id or another field, read as
+// {{ name.record.Field }}; one of the page's own can be the page's record ({{ page.record.Field }}).
+// A model's item can include its relations (Related-Records-Plan step 3): each row then carries the
+// related record (row.Client) or list (row.Tasks, row.TasksMore) as well as the key.
 import { computed, ref, watch } from 'vue'
 import type { DataFilter, DataItem } from '../../api'
 import { useBuilder } from './builder'
 import FilterEditor from './FilterEditor.vue'
+import ExpressionInput from './ExpressionInput.vue'
 import HandlerList from './HandlerList.vue'
 import { fieldsFor, savesTo, usePageData } from './pageData'
 // The code editor's own entry; Monaco loads the first time an editor is shown.
@@ -32,7 +37,7 @@ function applyName() {
 
 /** Reads other data: its filters and sort start over, and so do the columns of the components reading it. */
 function reread(change: Partial<DataItem>) {
-  builder.setItem(props.item.id, { ...change, filters: [], sort: null })
+  builder.setItem(props.item.id, { ...change, filters: [], sort: null, include: null })
   for (const { component } of builder.usersOf(props.item.id)) {
     const columns = component.props?.columns
     if (Array.isArray(columns) && columns.length) builder.setProp(component.id, 'columns', [])
@@ -76,6 +81,36 @@ function addFilter() {
   if (field) setFilters([...filters.value, { field: field.name, operator: field.operators.includes('Equals') ? 'Equals' : field.operators[0]!, value: '' }])
 }
 
+// ---- One record ----
+const loadItems = [{ label: 'Rows', value: 'rows' }, { label: 'One record', value: 'one' }]
+const owner = computed(() => builder.locateItem(props.item.id)?.owner ?? null)
+function chooseLoads(value: string | number | undefined) {
+  if (value === 'one') builder.setItem(props.item.id, { one: true, recordId: props.item.recordId ?? '{{ page.params.id }}' })
+  else builder.setItem(props.item.id, { one: false, recordId: null, recordField: null, pageRecord: false })
+}
+// The fields it can be found by: its key first, then the rest that can be compared as equal.
+const keyItems = computed(() => [{ label: 'Id', value: '' }, ...fields.value.filter(f => f.name !== 'Id' && f.operators.includes('Equals')).map(f => ({ label: f.name, value: f.name, description: f.type }))])
+function choosePageRecord(on: boolean) {
+  // One per page: marking this one unmarks the others.
+  if (on) for (const other of builder.page.value.data ?? []) if (other.id !== props.item.id && other.pageRecord) builder.setItem(other.id, { pageRecord: false })
+  builder.setItem(props.item.id, { pageRecord: on })
+}
+
+// ---- Included relations ----
+const includes = computed(() => (props.item.query ? [] : source.value?.models.find(m => m.name === props.item.model)?.includes ?? []))
+const includeItems = computed(() => includes.value.map(i => ({ label: i.name, value: i.name, description: i.many ? `${i.target} list` : i.target })))
+/** What it includes that its model can't (any more). */
+const missingIncludes = computed(() => (props.item.include ?? []).filter(n => !includes.value.some(i => i.name === n)))
+function chooseIncludes(value: unknown) {
+  const next = Array.isArray(value) ? value.map(String) : []
+  builder.setItem(props.item.id, { include: next.length ? next : null })
+}
+/** How a row reads the first one it includes, for the hint. */
+const includeHint = computed(() => {
+  const first = includes.value.find(i => (props.item.include ?? []).includes(i.name))
+  return first ? (first.many ? `row.${first.name} (a list), row.${first.name}More` : `row.${first.name}.Field`) : null
+})
+
 // ---- The sort ----
 const sort = computed(() => props.item.sort ?? null)
 function addSort() {
@@ -113,7 +148,30 @@ function addSort() {
       </template>
 
       <template v-if="item.model && !queryMode">
+        <TTabs :model-value="item.one ? 'one' : 'rows'" :items="loadItems" variant="segmented" size="sm" :class="{ 'pe-none opacity-50': disabled }"
+          aria-label="Loads" @update:model-value="chooseLoads" />
+        <template v-if="item.one">
+          <TFormField label="Record id" required class="mb-0" description="Which record: {{ page.params.id }} opens the one the address names.">
+            <ExpressionInput :model-value="item.recordId ?? ''" :from="owner" whole placeholder="{{ page.params.id }}" aria-label="Record id" :disabled="disabled"
+              @update:model-value="v => builder.setItem(item.id, { recordId: v || null }, `${item.id}.recordId`)" />
+          </TFormField>
+          <TFormField label="Found by" class="mb-0" description="The field that holds it: Id, or another that's one per record (a code, a slug).">
+            <TSelect :model-value="item.recordField ?? ''" :items="keyItems" size="sm" :disabled="disabled" aria-label="Found by"
+              @update:model-value="v => builder.setItem(item.id, { recordField: v ? String(v) : null })" />
+          </TFormField>
+          <TSwitch v-if="!owner" :model-value="!!item.pageRecord" :disabled="disabled" label="The page's record" class="mb-0"
+            description="Read anywhere on the page, its modules and footer too, as {{ page.record.Name }}." @update:model-value="v => choosePageRecord(!!v)" />
+          <div class="small text-secondary">Read it as <code v-pre>{{</code> <code>{{ item.pageRecord ? 'page' : item.name }}.record.Field</code> <code v-pre>}}</code>; <code>{{ item.name }}.found</code> says whether there's one.</div>
+        </template>
+        <TFormField v-if="includes.length || item.include?.length" label="Include" class="mb-0"
+          description="Related records each row carries, as well as their key. A list holds at most 100.">
+          <TSelectMenu :model-value="item.include ?? []" :items="includeItems" multiple size="sm" placeholder="None" :disabled="disabled"
+            aria-label="Include" @update:model-value="chooseIncludes" />
+        </TFormField>
+        <div v-if="missingIncludes.length" class="small text-danger">{{ item.model }} can't include {{ missingIncludes.join(', ') }} now.</div>
+        <div v-else-if="includeHint" class="small text-secondary">A row reads it as <code>{{ includeHint }}</code>{{ item.one ? `, the record as ${item.pageRecord ? 'page' : item.name}.record.${includeHint.slice(4)}` : '' }}.</div>
         <FilterEditor v-for="(f, i) in filters" :key="i" :filter="f" :fields="fields" :disabled="disabled" :label="filters.length > 1 ? `Filter ${i + 1}` : 'Filter'"
+          expressions :from="owner"
           @change="next => setFilters(filters.map((x, j) => (j === i ? next : x)), `${item.id}.filter${i}`)"
           @remove="setFilters(filters.filter((_, j) => j !== i))" />
         <div v-if="filters.length > 1" class="small text-secondary">Rows meet every filter.</div>

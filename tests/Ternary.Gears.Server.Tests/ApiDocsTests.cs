@@ -111,6 +111,40 @@ public class ApiDocsTests
         Assert.False((await Ok<JsonElement>(await viewer.GetAsync(docs))).GetProperty("published").GetBoolean());
     }
 
+    // On Development the API Builder's settings take effect when saved, even while a model save
+    // waits for a build (Development's built commit stays): the documentation leaves the call out.
+    [Fact]
+    public async Task On_development_a_call_turned_off_leaves_the_documentation_when_saved()
+    {
+        Assert.SkipUnless(Directory.Exists(PackageFeed), "Run build/pack-local.ps1 first.");
+        using var app = new GearsApp(Edition.Enterprise);
+        var owner = await app.ActivateAsync();
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Late Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        await SaveModelAsync(owner, id, new { models = new[] { new { name = "Product", properties = new object[] { new { name = "Name", type = "String", maxLength = 50 } } } } });
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/api-builder/documentation", new { enabled = true }, Json));
+        var anonymous = app.CreateClient();
+        async Task<JsonElement> ProductKeyAsync() => (await Ok<JsonElement>(await anonymous.GetAsync("/docs/development/late-shop/openapi.json")))
+            .GetProperty("paths").GetProperty("/late-shop/product/{key}");
+        Assert.True((await ProductKeyAsync()).TryGetProperty("delete", out _));
+
+        // A model saved, not built: Development's built commit stays behind the head.
+        var current = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"));
+        var document = JsonSerializer.SerializeToNode(current.GetProperty("document"), Json)!.AsObject();
+        foreach (var m in document["models"]!.AsArray())
+            m!["originalName"] = (string?)m["name"];
+        document["models"]!.AsArray().Add(JsonSerializer.SerializeToNode(new { name = "Customer", properties = new object[] { new { name = "Name", type = "String", maxLength = 50 } } }, Json));
+        await RunSucceedsAsync(owner, id, await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/model", new { document, confirmed = false, build = false }, Json)));
+        var built = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/build"))).GetProperty("builtCommit").GetString();
+
+        // Delete turned off: saved, it's gone from the documentation, though nothing was built.
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/api-builder/endpoints",
+            new { endpoints = new[] { new { model = "Product", include = true, create = true, read = true, update = true, delete = false } } }, Json));
+        Assert.Equal(built, (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/build"))).GetProperty("builtCommit").GetString());
+        var key = await ProductKeyAsync();
+        Assert.True(key.TryGetProperty("get", out _));
+        Assert.False(key.TryGetProperty("delete", out _));
+    }
+
     [Fact]
     public async Task Environments_cant_take_the_names_of_gears_own_addresses()
     {

@@ -10,8 +10,11 @@ using Ternary.Gears.Setup;
 
 namespace Ternary.Gears.Server.Tests;
 
-/// <summary>The Gears server on a temp SQLite database and data folder, with the dev licensing stub.</summary>
-public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicationFactory<Program>
+/// <summary>
+/// The Gears server on a temp SQLite database and data folder, with the dev licensing stub.
+/// <paramref name="services"/> changes its services after Program registers them (a fake HTTP handler).
+/// </summary>
+public sealed class GearsApp(Edition edition = Edition.Community, Action<IServiceCollection>? services = null) : WebApplicationFactory<Program>
 {
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "ternary-gears-server-tests", Guid.NewGuid().ToString("N"));
 
@@ -32,6 +35,8 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
         builder.UseSetting("TernaryData:DataSources:Gears:ConnectionString", $"Data Source={Path.Combine(_folder, "gears.db")}");
         builder.UseSetting("TernaryData:DataSources:Gears:Mode", "NewDatabase");
         builder.UseSetting("Gears:Workspaces:PackageFeed", PackageFeed);
+        if (services is not null)
+            builder.ConfigureServices(services);
     }
 
     /// <summary>The package feed generated projects build from: <c>GEARS_PACKAGE_FEED</c>, or <c>artifacts/packages</c>.</summary>
@@ -55,6 +60,8 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
     public async Task<HttpClient> ActivateAsync()
     {
         var client = CreateClient();
+        // Long requests (a rerun of 100,000 items) outlast HttpClient's default 100 seconds.
+        client.Timeout = TimeSpan.FromMinutes(30);
         var device = await Ok<JsonElement>(await client.PostAsJsonAsync("/api/setup/activate", new { setupCode = SetupCode, instanceName = "Test" }, Json));
         var poll = await Ok<JsonElement>(await client.PostAsJsonAsync("/api/setup/activate/complete",
             new { setupCode = SetupCode, deviceCode = device.GetProperty("deviceCode").GetString() }, Json));
@@ -66,6 +73,8 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
     public async Task<HttpClient> LoginAsync(string email, string password)
     {
         var client = CreateClient();
+        // Long requests (a rerun of 100,000 items) outlast HttpClient's default 100 seconds.
+        client.Timeout = TimeSpan.FromMinutes(30);
         await Ok<JsonElement>(await client.PostAsJsonAsync("/api/auth/login", new { email, password }, Json));
         return client;
     }
@@ -110,9 +119,21 @@ public sealed class GearsApp(Edition edition = Edition.Community) : WebApplicati
     /// <summary>Saves a model document (confirming risky changes) and waits for its build run to succeed.</summary>
     public static async Task SaveModelAsync(HttpClient client, string projectId, object document)
     {
-        var saved = await Ok<JsonElement>(await client.PutAsJsonAsync($"/api/projects/{projectId}/model", new { document, confirmed = true }, Json));
+        // A document that doesn't say which commit it was read at is read at the head (the
+        // repository may exist before the first model save: File Categories make it).
+        var node = JsonSerializer.SerializeToNode(document, Json)!.AsObject();
+        if (!node.ContainsKey("baseCommit")
+            && (await Ok<JsonElement>(await client.GetAsync($"/api/projects/{projectId}/model"))).GetProperty("document").TryGetProperty("baseCommit", out var head)
+            && head.ValueKind == JsonValueKind.String)
+            node["baseCommit"] = head.GetString();
+        var saved = await Ok<JsonElement>(await client.PutAsJsonAsync($"/api/projects/{projectId}/model", new { document = node, confirmed = true }, Json));
         await RunSucceedsAsync(client, projectId, saved);
     }
+
+    /// <summary>Saves the project's File Categories (File-Storage-Plan S6b): a file type model needs one.</summary>
+    public static async Task SaveFileCategoriesAsync(HttpClient client, string projectId, params string[] names)
+        => await Ok<JsonElement>(await client.PutAsJsonAsync($"/api/projects/{projectId}/file-categories",
+            new { categories = names.Select(n => new { name = n }).ToArray() }, Json));
 
     /// <summary>Waits for the run in a <c>{ run: { id } }</c> response to finish, and asserts it succeeded.</summary>
     public static async Task<JsonElement> RunSucceedsAsync(HttpClient client, string projectId, JsonElement started)

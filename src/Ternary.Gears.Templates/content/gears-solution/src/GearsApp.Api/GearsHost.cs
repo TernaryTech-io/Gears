@@ -14,8 +14,10 @@ namespace GearsApp.Api;
 /// <list type="bullet">
 /// <item>Requests without the key are refused, so users only reach the app through Gears, which
 /// checks their project role.</item>
-/// <item>The proxy says who's asking (<c>X-Gears-User</c>, <c>X-Gears-Role</c>); that becomes the
-/// request's user, so <c>[Authorize]</c> endpoints work.</item>
+/// <item>The proxy says who's asking (<c>X-Gears-User</c>, <c>X-Gears-Role</c>) and their User
+/// Groups in this environment (<c>X-Gears-Groups</c>); that becomes the request's user, so
+/// <c>[Authorize]</c> endpoints work, and the groups are <see cref="GroupClaim"/> claims:
+/// <c>User.HasClaim(GearsHost.GroupClaim, "Finance")</c>.</item>
 /// </list>
 /// Without the setting (running the app yourself), nothing changes.
 /// </summary>
@@ -24,6 +26,8 @@ internal sealed class GearsHost : IHostingStartup
 {
     public const string KeyHeader = "X-Gears-Host-Key";
     public const string Scheme = "Gears";
+    /// <summary>The claim type of a caller's User Groups, one claim a group, by name.</summary>
+    public const string GroupClaim = "groups";
 
     public void Configure(IWebHostBuilder builder)
         => builder.ConfigureServices((context, services) =>
@@ -56,7 +60,10 @@ internal sealed class GearsHost : IHostingStartup
             };
     }
 
-    /// <summary>The Gears user the proxy forwarded, with their project role.</summary>
+    /// <summary>
+    /// The Gears user the proxy forwarded, with their project role and groups (each name
+    /// URL-encoded, separated by commas).
+    /// </summary>
     private sealed class ProxyUser(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
@@ -67,7 +74,9 @@ internal sealed class GearsHost : IHostingStartup
                 return Task.FromResult(AuthenticateResult.NoResult());
             var identity = new ClaimsIdentity([
                 new Claim(ClaimTypes.NameIdentifier, user),
-                new Claim(ClaimTypes.Role, Request.Headers["X-Gears-Role"].ToString())
+                new Claim(ClaimTypes.Role, Request.Headers["X-Gears-Role"].ToString()),
+                .. Request.Headers["X-Gears-Groups"].ToString().Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(group => new Claim(GroupClaim, Uri.UnescapeDataString(group)))
             ], Scheme.Name);
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
         }

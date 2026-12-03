@@ -126,11 +126,54 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
     /// <c>gears build</c> (D3): builds locally, then has the server read the generated model files
     /// and show what a push would change. 1 when there are problems.
     /// </summary>
-    public async Task<int> BuildAsync(string directory, IReadOnlyList<string> renames, bool compile = true, CancellationToken cancel = default)
+    public async Task<int> BuildAsync(string directory, IReadOnlyList<string> renames, bool compile = true, CancellationToken cancel = default,
+        bool publish = false, bool tests = true, string configuration = "Release")
     {
         var (repo, client, project) = await OpenAsync(directory, cancel);
         using (client)
+        {
+            // The project's own build (Project-Build-Plan decision 7): its build script, when it has one.
+            var script = Path.Combine(repo.Root, "build", "build-script.ps1");
+            if (compile && File.Exists(script))
+            {
+                List<string> args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Configuration", configuration];
+                if (!publish) args.Add("-NoPublish");
+                if (!tests) args.Add("-NoTests");
+                console.MarkupLine($"Running [bold]build/build-script.ps1[/] ({Markup.Escape(configuration)}{(publish ? ", publishing to artifacts/" : "")}{(tests ? "" : ", no tests")})…");
+                var built = await PowerShellAsync(args, repo.Root, cancel);
+                if (built is null)
+                {
+                    console.MarkupLine("[red]PowerShell isn't installed[/] (pwsh, or powershell on Windows): the build script needs it. Install PowerShell 7, or build with dotnet build.");
+                    return 1;
+                }
+                if (!built.Succeeded)
+                {
+                    console.MarkupLine("[red]The build failed.[/]");
+                    return 1;
+                }
+                compile = false;
+            }
+            else if (publish)
+                console.MarkupLine("[yellow]This clone has no build/build-script.ps1 yet[/] (gears pull brings it once the server has refreshed the project), so nothing is published.");
             return (await CheckAsync(repo, client, project, renames, compile, cancel)).Ok ? 0 : 1;
+        }
+    }
+
+    /// <summary>Runs PowerShell 7 (<c>pwsh</c>), or Windows PowerShell where that's missing, with its output live; null when neither is installed.</summary>
+    private async Task<Output?> PowerShellAsync(IReadOnlyList<string> args, string directory, CancellationToken cancel)
+    {
+        foreach (var shell in OperatingSystem.IsWindows() ? new[] { "pwsh", "powershell" } : ["pwsh"])
+        {
+            try
+            {
+                return await Processes.RunAsync(shell, args, directory, line => console.WriteLine(line), token: cancel);
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                // Not installed: the next one.
+            }
+        }
+        return null;
     }
 
     private async Task<(bool Ok, CheckResult? Result)> CheckAsync(LocalRepository repo, GearsClient client, string project, IReadOnlyList<string> renames, bool compile, CancellationToken cancel)
@@ -138,7 +181,7 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
         if (compile)
         {
             console.MarkupLine("Building…");
-            var build = await Processes.RunAsync("dotnet", ["build", $"{repo.RootNamespace}.slnx", "-nologo", "-v", "quiet", "-clp:NoSummary"], repo.Root, token: cancel);
+            var build = await Processes.RunAsync("dotnet", ["build", $"{repo.RootNamespace}.slnx", "-nologo", "-v", "quiet", "-clp:NoSummary", "-nodeReuse:false"], repo.Root, token: cancel);
             if (!build.Succeeded)
             {
                 console.WriteLine(build.Text.Trim());
@@ -289,6 +332,45 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
                 console.MarkupLine($"[red]{Markup.Escape(problem)}[/]");
             return problems.Count == 0 ? 0 : 1;
         }
+    }
+
+    // ---- Node projects ----
+
+    /// <summary>
+    /// <c>gears nodes new</c>: writes a node project from the server's template into the clone's
+    /// <c>nodes/{name}</c> (Project-Build-Plan step 4a). It's sent with the clone's other commits
+    /// (<c>gears push</c>); the server then references it from the Worker.
+    /// </summary>
+    /// <param name="directory">A folder in the clone.</param>
+    /// <param name="name">The node project's name.</param>
+    /// <param name="integration">Make it an integration: its descriptor, a credentials shape, its functions and a node.</param>
+    /// <param name="cancel">A token to cancel the command.</param>
+    public async Task<int> NodesNewAsync(string directory, string name, bool integration = false, CancellationToken cancel = default)
+    {
+        var repo = await LocalRepository.FindAsync(directory, cancel)
+            ?? throw new CliException("Run this inside a clone (gears clone): a node project lives in the project's nodes/ folder.");
+        var (server, project) = (await repo.ServerAsync(cancel), await repo.ProjectAsync(cancel));
+        if (server is null || project is null)
+            throw new CliException("This clone doesn't say which Gears project it's from. Clone it again with gears clone.");
+        var folder = Path.GetFullPath(Path.Combine(repo.Root, "nodes", name));
+        if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
+            throw new CliException($"nodes/{name} exists and isn't empty.");
+        using var client = Client(server);
+        var template = await client.NodeTemplateAsync(project, name, integration, cancel);
+        foreach (var file in template.Files)
+        {
+            var path = Path.GetFullPath(Path.Combine(folder, file.Path));
+            // The server names the files; none of them goes outside the folder.
+            if (!path.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new CliException($"The template has a file outside the project: {file.Path}.");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, file.Content, cancel);
+        }
+        console.MarkupLine($"[green]Created[/] the {(integration ? "integration" : "node project")} nodes/{Markup.Escape(name)}.");
+        if (integration)
+            console.MarkupLine("Its [bold]Integration/[/] folder has the integration's parts: the credentials shape and sign-in ([bold]Authentication/[/]), the service's calls ([bold]Functions/[/]) and a node ([bold]Nodes/[/]).");
+        console.MarkupLine("Write node types in its [bold]Nodes/[/], commit, then run [bold]gears push[/]: the server builds the Worker with it, and [bold]gears pull[/] brings back its reference.");
+        return 0;
     }
 
     // ---- Helpers ----

@@ -45,6 +45,10 @@ public sealed class BuildQueue(IDataSourceProvider<IGearsRecord, Key> db, ILogge
         return new Releaser(gate);
     }
 
+    /// <summary>Whether the project's lock is taken now (a build, a recreate, a commit): for background work that should wait its turn.</summary>
+    public bool IsBusy(GearsProject project)
+        => _locks.TryGetValue(project.Id.ToString(), out var gate) && gate.CurrentCount == 0;
+
     /// <summary>
     /// Records a run and starts <paramref name="job"/> in the background, holding
     /// <paramref name="projectLock"/> until it ends. An exception fails the run.

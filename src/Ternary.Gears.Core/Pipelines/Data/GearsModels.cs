@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
@@ -54,6 +55,10 @@ public sealed class GearsModel
     /// <summary>A property by name, ignoring case.</summary>
     public GearsModelProperty? Property(string name)
         => Properties.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Its properties as a profile compares values with them (decision 39); a record's Id isn't one.</summary>
+    public ProfileTarget ProfileTarget()
+        => new(Name, [.. Properties.Where(p => p.Name != nameof(IRecord.Id)).Select(p => new ProfileTargetProperty(p.Name, p.Type, p.Required, p.MaxLength))]);
 }
 
 /// <summary>
@@ -86,17 +91,61 @@ public sealed class GearsModels
     /// The models of the categories, and the shapes <paramref name="definitions"/> lists, found in
     /// the categories' assembly (the Models library) by name.
     /// </summary>
-    public static GearsModels Of(IServiceProvider services, IReadOnlyList<Type> categories, GearsDefinitions definitions)
+    /// <param name="dryRun">Whether it writes nothing (<see cref="DryRun"/>).</param>
+    public static GearsModels Of(IServiceProvider services, IReadOnlyList<Type> categories, GearsDefinitions definitions, bool dryRun = false)
     {
         var library = categories.FirstOrDefault()?.Assembly;
         var shapes = library is null ? [] : definitions.Shapes
             .Select(s => library.GetTypes().FirstOrDefault(t => t.IsClass && t.Name == s.Name))
             .OfType<Type>();
-        return new GearsModels(services, categories, shapes);
+        return new GearsModels(services, categories, shapes) { DryRun = dryRun };
     }
 
     /// <summary>Every model and shape.</summary>
     public IReadOnlyCollection<GearsModel> All => _models.Values;
+
+    /// <summary>
+    /// Whether it writes nothing (Execute step in the Studio): inserts get made-up keys, updates do
+    /// nothing, and <see cref="Writes"/> counts what would have been written.
+    /// </summary>
+    public bool DryRun { get; init; }
+
+    /// <summary>In a dry run, what would have been written: each model's inserts and updates.</summary>
+    public IReadOnlyDictionary<string, (int Inserted, int Updated)> Writes
+    {
+        get { lock (_writes) return new Dictionary<string, (int, int)>(_writes); }
+    }
+
+    private readonly Dictionary<string, (int Inserted, int Updated)> _writes = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Told of each write that was made (not a dry run's): the model, whether it inserted, and the
+    /// records, with their keys. The Gears server starts the workflows listening for it.
+    /// </summary>
+    public Action<GearsModel, bool, IReadOnlyList<IRecord>>? Written { get; set; }
+
+    private IReadOnlyList<IRecord> Wrote(GearsModel model, bool inserted, IReadOnlyList<IRecord> records)
+    {
+        if (records.Count > 0)
+            Written?.Invoke(model, inserted, records);
+        return records;
+    }
+
+    private IReadOnlyList<IRecord> Pretend(GearsModel model, IEnumerable<IRecord> records, bool insert)
+    {
+        if (model.IsShape)
+            throw new InvalidOperationException($"{model.Name} is a shape: it isn't stored.");
+        List<IRecord> list = [.. records];
+        if (insert)
+            foreach (var record in list)
+                record.Id = new Key(Guid.NewGuid());
+        lock (_writes)
+        {
+            var (inserted, updated) = _writes.GetValueOrDefault(model.Name);
+            _writes[model.Name] = insert ? (inserted + list.Count, updated) : (inserted, updated + list.Count);
+        }
+        return list;
+    }
 
     /// <summary>A model or shape by name; null when there's none.</summary>
     public GearsModel? Find(string name) => _models.GetValueOrDefault(name);
@@ -115,23 +164,126 @@ public sealed class GearsModels
         return instance;
     }
 
-    /// <summary>Sets <paramref name="values"/> on an instance of the model; the <c>Id</c> isn't set from them.</summary>
+    /// <summary>
+    /// What keeps <paramref name="values"/> from fitting <paramref name="model"/> (Trigger-Models-Plan
+    /// step 9, a Manual or Page action trigger's run check): a required value missing or empty, a
+    /// value its property's type can't hold, text longer than its property allows. Names match
+    /// ignoring case; values the model hasn't are let be. A key given as text (a dataset's value)
+    /// isn't checked here: the Import node reads it against the dataset. A relation's record (or
+    /// list), as a page's data item includes it (Related-Records-Plan), is let be: it's the
+    /// relation's key that's saved. None when it fits.
+    /// </summary>
+    public static IReadOnlyList<string> Misfits(GearsModel model, JsonObject values)
+    {
+        List<string> missing = [];
+        List<string> wrong = [];
+        foreach (var property in model.Properties.Where(p => p.Name != nameof(IRecord.Id)))
+        {
+            var value = values.FirstOrDefault(v => string.Equals(v.Key, property.Name, StringComparison.OrdinalIgnoreCase)).Value;
+            if (value is null || value is JsonValue blank && blank.TryGetValue<string>(out var empty) && empty.Length == 0)
+            {
+                if (property.Required)
+                    missing.Add(property.Name);
+                continue;
+            }
+            if (IsRelation(property.Type))
+            {
+                if (value is not (JsonObject or JsonArray))
+                    wrong.Add($"{property.Name} can't hold {Shorten(value.ToJsonString())}: it takes a {(typeof(IRecord).IsAssignableFrom(property.Type) ? "record" : "list of records")}");
+                continue;
+            }
+            var isKey = property.Type == typeof(Key) || Nullable.GetUnderlyingType(property.Type) == typeof(Key);
+            if (isKey && value is JsonValue keyText && keyText.TryGetValue<string>(out _))
+                continue;
+            try
+            {
+                var read = value.Deserialize(property.Type, Json);
+                if (property.MaxLength is { } most && read is string text && text.Length > most)
+                    wrong.Add($"{property.Name} is {text.Length} characters long, more than its {most}");
+            }
+            catch (Exception e) when (e is JsonException or NotSupportedException or InvalidOperationException)
+            {
+                wrong.Add($"{property.Name} can't hold {Shorten(value.ToJsonString())}: it takes {Standard.Correction.Describe(property.Type)}");
+            }
+        }
+        return [.. missing.Count == 0 ? [] : new[] { $"{string.Join(", ", missing)} {(missing.Count == 1 ? "is" : "are")} required" }, .. wrong];
+    }
+
+    /// <summary>A relation's property: a record (<c>Client</c>) or a list of them (<c>Tasks</c>), which values don't set.</summary>
+    public static bool IsRelation(Type type)
+        => typeof(IRecord).IsAssignableFrom(type)
+            || type != typeof(string) && type.IsGenericType && type.GetGenericArguments() is [var item] && typeof(IRecord).IsAssignableFrom(item)
+                && typeof(System.Collections.IEnumerable).IsAssignableFrom(type);
+
+    private static string Shorten(string json) => json.Length > 40 ? json[..39] + "…" : json;
+
+    /// <summary>
+    /// Sets <paramref name="values"/> on an instance of the model; the <c>Id</c> isn't set from them,
+    /// nor a relation's record or list (a page's included one): its key sets it.
+    /// </summary>
     /// <exception cref="JsonException">A value doesn't fit its property's type.</exception>
     public static void Set(GearsModel model, object instance, JsonObject values)
     {
         foreach (var (name, value) in values)
         {
-            if (model.Property(name) is not { } property || property.Name == nameof(IRecord.Id))
+            if (model.Property(name) is not { } property || property.Name == nameof(IRecord.Id) || IsRelation(property.Type))
                 continue;
             try
             {
-                property.Info.SetValue(instance, value is null ? null : value.Deserialize(property.Type, Json));
+                // A record's key comes as its text (a relation's key, a dataset's, as filters and ToJson give it).
+                if (value is JsonValue text && text.TryGetValue<string>(out var key) && (property.Type == typeof(Key) || Nullable.GetUnderlyingType(property.Type) == typeof(Key)))
+                    property.Info.SetValue(instance, key.Length == 0 ? (property.Type == typeof(Key) ? default(Key) : null)
+                        : Key.TryParse(key, out var parsed) ? parsed : throw new JsonException($"\"{key}\" isn't a record's key."));
+                else
+                    property.Info.SetValue(instance, value is null ? null : value.Deserialize(property.Type, Json));
             }
             catch (JsonException e)
             {
                 throw new JsonException($"{model.Name}.{property.Name} can't hold {value?.ToJsonString()}: {e.Message}", e);
             }
         }
+    }
+
+    /// <summary>
+    /// <paramref name="values"/> with each dataset key given by the dataset's value (a status's
+    /// <c>Approved</c>, for <c>StatusId</c>) turned into its record's key, as filters take them
+    /// (AI-Build-Quality-Plan step 1): matched by the data value, then the display value, in any case.
+    /// A key given as a key stays; the same object when nothing changes. Without a database (a dry
+    /// run) they stay as they are.
+    /// </summary>
+    /// <exception cref="JsonException">A value isn't one of its dataset's.</exception>
+    public JsonObject WithDatasetKeys(GearsModel model, JsonObject values)
+    {
+        JsonObject? changed = null;
+        foreach (var (name, value) in values.ToList())
+        {
+            if (value is not JsonValue given || !given.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text)
+                || model.Property(name) is not { } property || property.Name == nameof(IRecord.Id) || !property.Name.EndsWith("Id", StringComparison.Ordinal)
+                || (property.Type != typeof(Key) && Nullable.GetUnderlyingType(property.Type) != typeof(Key)) || Key.TryParse(text, out _))
+                continue;
+            // A dataset: the relation's class has a data value and a display value.
+            if (model.Type.GetProperty(property.Name[..^2]) is not { } relation || Find(relation.PropertyType.Name) is not { } dataset
+                || dataset.Property(Modeling.Datasets.ValueProperty) is not { } valueProperty || dataset.Property(Modeling.Datasets.DisplayProperty) is not { } displayProperty)
+                continue;
+            List<(string Key, string? Value, string? Display)> records;
+            try
+            {
+                records = [.. Query(dataset).OfType<IRecord>().Select(r => (r.Id.ToString(), System.Convert.ToString(valueProperty.Info.GetValue(r), CultureInfo.InvariantCulture),
+                    displayProperty.Info.GetValue(r)?.ToString()))];
+            }
+            catch (InvalidOperationException)
+            {
+                // No database to read (an Execute step's dry run).
+                continue;
+            }
+            var wanted = text.Trim();
+            var found = records.FirstOrDefault(r => string.Equals(r.Value, wanted, StringComparison.OrdinalIgnoreCase)).Key
+                ?? records.FirstOrDefault(r => string.Equals(r.Display, wanted, StringComparison.OrdinalIgnoreCase)).Key
+                ?? throw new JsonException($"{model.Name}.{property.Name}: \"{wanted}\" isn't one of {dataset.Name}'s values ({string.Join(", ", records.Select(r => r.Value))}).");
+            changed ??= values.DeepClone().AsObject();
+            changed[name] = found;
+        }
+        return changed ?? values;
     }
 
     /// <summary>An instance's values as JSON (a record's key as its text).</summary>
@@ -184,10 +336,24 @@ public sealed class GearsModels
     }
 
     /// <summary>Inserts records of the model, in one save, and returns them with their keys.</summary>
-    public IReadOnlyList<IRecord> Insert(GearsModel model, IEnumerable<IRecord> records) => [.. Provider(model).Insert(records)];
+    public IReadOnlyList<IRecord> Insert(GearsModel model, IEnumerable<IRecord> records)
+        => DryRun ? Pretend(model, records, insert: true) : Wrote(model, true, [.. Provider(model).Insert(records)]);
 
     /// <summary>Updates records of the model.</summary>
-    public IReadOnlyList<IRecord> Update(GearsModel model, IEnumerable<IRecord> records) => [.. Provider(model).Update(records)];
+    public IReadOnlyList<IRecord> Update(GearsModel model, IEnumerable<IRecord> records)
+        => DryRun ? Pretend(model, records, insert: false) : Wrote(model, false, [.. Provider(model).Update(records)]);
+
+    /// <summary>Deletes a record of the model by its key (a rollback's); false when there was none.</summary>
+    /// <exception cref="InvalidOperationException">It's a dry run: nothing is deleted.</exception>
+    public bool Delete(GearsModel model, Key id)
+    {
+        if (DryRun)
+            throw new InvalidOperationException("A dry run deletes nothing.");
+        if (Fetch(model, id) is null)
+            return false;
+        Provider(model).Delete(model.Type, id);
+        return true;
+    }
 
     /// <summary>A record of the model by its key; null when there's none.</summary>
     public IRecord? Fetch(GearsModel model, Key id)
@@ -196,7 +362,7 @@ public sealed class GearsModels
         {
             return Provider(model).Fetch(model.Type, id);
         }
-        catch (KeyNotFoundException)
+        catch (Exception e) when (e is KeyNotFoundException or RecordNotFoundException || e.InnerException is KeyNotFoundException or RecordNotFoundException)
         {
             return null;
         }
