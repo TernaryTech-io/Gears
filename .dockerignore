@@ -1,0 +1,18 @@
+# Only the sources go into the build: no build output, local data or dependencies.
+**/bin/
+**/obj/
+**/node_modules/
+**/.vs/
+**/*.user
+.git/
+.github/
+tests/
+artifacts/
+resources/
+web/gears.ui/
+web/studio/.vite/
+web/studio/e2e/
+src/Ternary.Gears.Server/data/
+src/Ternary.Gears.Server/wwwroot/
+.env
+.npm-token

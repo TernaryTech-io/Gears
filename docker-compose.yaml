@@ -1,0 +1,44 @@
+# Gears with its database on PostgreSQL.
+#
+#   cp .env.example .env      # then change the passwords
+#   docker compose up -d --build
+#   docker compose logs gears # the first start prints the setup link
+#
+# Then open http://localhost:8080 (GEARS_PORT).
+
+services:
+  gears:
+    build: .
+    image: ternary-gears
+    restart: unless-stopped
+    ports:
+      - "${GEARS_PORT:-8080}:8080"
+    environment:
+      TernaryData__DataSources__Gears__Provider: ${GEARS_DB_PROVIDER:-PgSql}
+      TernaryData__DataSources__Gears__ConnectionString: ${GEARS_DB_CONNECTION_STRING:-Host=postgres;Port=5432;Database=gears;Username=gears;Password=change-me}
+    volumes:
+      # Data Protection keys, project repositories, environments and running apps: a folder on
+      # this machine when GEARS_DATA_PATH is set, otherwise the gears-data volume.
+      - ${GEARS_DATA_PATH:-gears-data}:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-gears}
+      POSTGRES_USER: ${POSTGRES_USER:-gears}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  gears-data:
+  postgres-data:
