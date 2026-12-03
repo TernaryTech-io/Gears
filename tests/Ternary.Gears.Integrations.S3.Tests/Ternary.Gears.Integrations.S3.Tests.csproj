@@ -25,8 +25,12 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <PropertyGroup Condition="Exists('..\..\..\Ternary.Data\tests\Ternary.Data.Tests.Shared\Suites\StorageProviderTestsBase.cs') and Exists('..\..\..\Ternary.Data\tests\Ternary.Data.Tests.Shared\Infrastructure\ForwardOnlyStream.cs')">
+    <DefineConstants>$(DefineConstants);HAS_SHARED_STORAGE_CONTRACT</DefineConstants>
+  </PropertyGroup>
+
   <!-- The storage contract every storage provider keeps, from Ternary.Data's shared test sources. -->
-  <ItemGroup>
+  <ItemGroup Condition="Exists('..\..\..\Ternary.Data\tests\Ternary.Data.Tests.Shared\Suites\StorageProviderTestsBase.cs') and Exists('..\..\..\Ternary.Data\tests\Ternary.Data.Tests.Shared\Infrastructure\ForwardOnlyStream.cs')">
     <Compile Include="..\..\..\Ternary.Data\tests\Ternary.Data.Tests.Shared\Suites\StorageProviderTestsBase.cs" Link="Contract\StorageProviderTestsBase.cs" />
     <Compile Include="..\..\..\Ternary.Data\tests\Ternary.Data.Tests.Shared\Infrastructure\ForwardOnlyStream.cs" Link="Contract\ForwardOnlyStream.cs" />
   </ItemGroup>

@@ -4,7 +4,9 @@ using Amazon.S3.Model;
 using Microsoft.Extensions.DependencyInjection;
 using DotNet.Testcontainers.Builders;
 using Ternary.Data;
+#if HAS_SHARED_STORAGE_CONTRACT
 using Ternary.Data.Tests;
+#endif
 using Ternary.Gears.Integrations.S3;
 using Ternary.Gears.Integrations.Testing;
 using Ternary.Gears.Pipelines;
@@ -105,6 +107,7 @@ public static class TestS3
 }
 
 /// <summary>The storage contract on a whole bucket.</summary>
+#if HAS_SHARED_STORAGE_CONTRACT
 public class S3StorageContractTests : StorageProviderTestsBase
 {
     private readonly string _bucket = TestS3.NewBucket();
@@ -187,6 +190,7 @@ public class S3PrefixedStorageContractTests : S3StorageContractTests
     /// <inheritdoc/>
     protected override string? Prefix => "archive/2026";
 }
+#endif
 
 /// <summary>The S3 integration as Gears finds and uses it: its registry entry, storages from credentials, the bucket picker, the credential test.</summary>
 public class S3IntegrationTests

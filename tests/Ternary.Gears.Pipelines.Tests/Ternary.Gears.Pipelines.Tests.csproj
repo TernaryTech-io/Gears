@@ -26,9 +26,9 @@
     <ProjectReference Include="..\..\src\Ternary.Gears.Core\Ternary.Gears.Core.csproj" />
     <!-- The database store on three providers. The work records and their data sources are
          compiled into this assembly, as an app's GearsWork.cs is into its Worker project. -->
-    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.SqlLite\Ternary.Data.SqlLite.csproj" />
-    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.PgSql\Ternary.Data.PgSql.csproj" />
-    <ProjectReference Include="..\..\..\Ternary.Data\src\Ternary.Data.MsSql\Ternary.Data.MsSql.csproj" />
+    <PackageReference Include="Ternary.Data.SqlLite" />
+    <PackageReference Include="Ternary.Data.PgSql" />
+    <PackageReference Include="Ternary.Data.MsSql" />
   </ItemGroup>
 
   <ItemGroup>

@@ -54,7 +54,7 @@
     <PackageVersion Include="Ternary.Data.LiteDb" Version="10.0.4" />
     <PackageVersion Include="Ternary.Data.MongoDb" Version="10.0.4" />
     <PackageVersion Include="Ternary.Data.MsSql" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.MySql.csproj" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Data.MySql" Version="10.0.4" />
     <PackageVersion Include="Ternary.Data.PgSql" Version="10.0.4" />
     <PackageVersion Include="Ternary.Data.SqlLite" Version="10.0.4" />
     <PackageVersion Include="Ternary.Data.DuckDb" Version="10.0.4" />

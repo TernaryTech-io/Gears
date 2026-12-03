@@ -28,7 +28,7 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Ternary.Data.Core" />
-    <PackageReference Include="Ternary.Data.Core" />
+    <PackageReference Include="Ternary.Data.Code" />
     <PackageReference Include="Ternary.Data.Query" />
     <PackageReference Include="Ternary.Data.SqlLite" />
     <PackageReference Include="Ternary.Data.MsSql" />
@@ -37,8 +37,8 @@
     <PackageReference Include="Ternary.Data.MongoDb" />
     <PackageReference Include="Ternary.Data.LiteDb" />
     <PackageReference Include="Ternary.Data.DuckDb" />
-    <PackageReference Include="Ternary.Data.Snowflake" />
-    <PackageReference Include="Ternary.Data.Cosmos" />
+    <!--<PackageReference Include="Ternary.Data.Snowflake" />-->
+    <!--<PackageReference Include="Ternary.Data.Cosmos" />-->
     <PackageReference Include="Ternary.Data.Csv" />
     <PackageReference Include="Ternary.Data.Spreadsheet" />
   </ItemGroup>
