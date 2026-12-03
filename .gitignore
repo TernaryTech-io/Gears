@@ -2,7 +2,7 @@ bin/
 obj/
 .vs/
 *.user
-
+.gears-data/
 # Studio: dependencies, Vite's cache, and its build output in the server's wwwroot (built by `npm run build`).
 web/studio/node_modules/
 web/studio/.vite/
@@ -20,3 +20,6 @@ src/Ternary.Gears.Server/data/
 
 # The npm token for publish-gears-ui.ps1 (see .npm-token.example).
 .npm-token
+
+# Docker Compose settings (copied from .env.example): they hold passwords.
+.env

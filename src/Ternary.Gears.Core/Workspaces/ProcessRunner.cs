@@ -42,6 +42,11 @@ public static class ProcessRunner
             ["ASPNETCORE_ENVIRONMENT"] = null,
             ["DOTNET_ENVIRONMENT"] = null
         };
+        // Nor its settings given as environment variables (a container's Gears database connection
+        // string, for one): builds and gears-db commands run the project's own code.
+        foreach (var name in System.Environment.GetEnvironmentVariables().Keys.OfType<string>())
+            if (name.StartsWith("Gears__", StringComparison.OrdinalIgnoreCase) || name.StartsWith("TernaryData__", StringComparison.OrdinalIgnoreCase))
+                env[name] = null;
         if (environment is not null)
             foreach (var (key, value) in environment)
                 env[key] = value;
