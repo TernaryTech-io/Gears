@@ -2,7 +2,7 @@ bin/
 obj/
 .vs/
 *.user
-
+.gears-data/
 # Studio: dependencies, Vite's cache, and its build output in the server's wwwroot (built by `npm run build`).
 web/studio/node_modules/
 web/studio/.vite/

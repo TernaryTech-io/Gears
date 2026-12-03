@@ -58,9 +58,11 @@ WORKDIR /app
 COPY --from=build /app ./
 COPY --from=build /feed ./packages
 COPY --from=studio /src/src/Ternary.Gears.Server/wwwroot ./wwwroot
+COPY --chmod=755 build/docker/entrypoint.sh /usr/local/bin/gears-entrypoint
 
 # Everything Gears keeps (Data Protection keys, project repositories, environments, hosts) is
-# under /app/data: mount a volume there. The image's non-root user owns it.
+# under /app/data: mount a volume or a host folder there. The entrypoint runs Gears as the
+# folder's owner (the image's app user for a volume), never as root.
 RUN mkdir -p /app/data && chown -R app:app /app/data
 
 ENV ASPNETCORE_HTTP_PORTS=8080 \
@@ -69,7 +71,6 @@ ENV ASPNETCORE_HTTP_PORTS=8080 \
     Gears__DataPath=/app/data \
     Gears__Workspaces__PackageFeed=/app/packages
 
-USER app
 EXPOSE 8080
 VOLUME ["/app/data"]
-ENTRYPOINT ["dotnet", "Ternary.Gears.Server.dll"]
+ENTRYPOINT ["gears-entrypoint", "dotnet", "Ternary.Gears.Server.dll"]

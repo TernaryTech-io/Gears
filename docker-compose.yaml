@@ -16,6 +16,11 @@ services:
     environment:
       TernaryData__DataSources__Gears__Provider: ${GEARS_DB_PROVIDER:-PgSql}
       TernaryData__DataSources__Gears__ConnectionString: ${GEARS_DB_CONNECTION_STRING:-Host=postgres;Port=5432;Database=gears;Username=gears;Password=change-me}
+      # Licensing: Dev (the local stub, until the Ternary platform is live) or Platform.
+      Gears__Licensing__Mode: ${GEARS_LICENSING_MODE:-Dev}
+      Gears__Licensing__DevEdition: ${GEARS_DEV_EDITION:-Enterprise}
+      # The stub's signing key, kept with Gears' data so its licenses still verify after a restart.
+      Gears__Licensing__DevKeyPath: /app/data/dev-license-key.pem
     volumes:
       # Data Protection keys, project repositories, environments and running apps: a folder on
       # this machine when GEARS_DATA_PATH is set, otherwise the gears-data volume.
