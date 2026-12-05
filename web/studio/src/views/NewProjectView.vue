@@ -4,7 +4,9 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import type { StepItem } from '@ternarytech-io/gears-ui'
 import { api, errorText, type Provider, type ProviderInfo } from '../api'
+import DatabaseConnectionForm from '../components/DatabaseConnectionForm.vue'
 import StudioPage from '../components/StudioPage.vue'
+import { maskConnection } from '../connectionStrings'
 import { loadLicense } from '../session'
 
 const router = useRouter()
@@ -21,16 +23,9 @@ const error = ref('')
 const busy = ref(false)
 
 const selected = computed(() => providers.value.find(p => p.provider === form.value.provider))
-// SQLite and LiteDB default to a file per environment; server databases need a connection string,
+// SQLite and LiteDB can leave the file to Gears (no connection string); server databases need one,
 // so the first save can create the database.
-const fileProvider = computed(() => ['SqlLite', 'LiteDb'].includes(form.value.provider))
-const databaseReady = computed(() => fileProvider.value || !!form.value.connectionString.trim())
-const placeholders: Partial<Record<Provider, string>> = {
-  PgSql: 'Host=localhost;Database=online_shop;Username=…;Password=…',
-  MsSql: 'Server=localhost;Database=OnlineShop;User Id=…;Password=…;TrustServerCertificate=True',
-  MySql: 'Server=localhost;Database=online_shop;User=…;Password=…',
-  MongoDb: 'mongodb://…:…@localhost:27017/online_shop'
-}
+const databaseReady = ref(false)
 
 const providerNames: Record<Provider, string> = {
   PgSql: 'PostgreSQL', MsSql: 'SQL Server', MySql: 'MySQL', SqlLite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB'
@@ -100,11 +95,9 @@ async function create() {
           <p class="text-secondary mb-0">Every environment of the project uses this database type.</p>
         </div>
         <TRadioGroup v-model="form.provider" :items="providerItems" variant="cards" legend="Database type" />
-        <TFormField label="Development connection string" :required="!fileProvider"
-          :description="fileProvider ? 'Optional: without one, Development uses a file Gears keeps for it.' : 'The Development database. Gears creates it when the model is first saved, if it does not exist yet. Stored encrypted.'">
-          <TTextarea v-model="form.connectionString" autocomplete="off" autoresize :rows="2" class="font-monospace"
-            :placeholder="fileProvider ? 'Connection string' : placeholders[form.provider]" />
-        </TFormField>
+        <DatabaseConnectionForm v-model="form.connectionString" v-model:valid="databaseReady" :provider="form.provider" :database="form.name"
+          label="Development connection"
+          description="Gears creates the database when the model is first saved, if it doesn't exist yet. Stored encrypted." />
         <div class="d-flex justify-content-between">
           <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 0" />
           <TButton trailing-icon="arrow-right" label="Next" :disabled="!databaseReady" @click="step = 2" />
@@ -121,7 +114,7 @@ async function create() {
           <div class="datagrid-item"><div class="datagrid-title">Description</div><div class="datagrid-content">{{ form.description || '—' }}</div></div>
           <div class="datagrid-item"><div class="datagrid-title">Database</div><div class="datagrid-content">{{ providerNames[form.provider] }}</div></div>
           <div class="datagrid-item"><div class="datagrid-title">Development connection</div>
-            <div class="datagrid-content font-monospace text-break small">{{ form.connectionString.trim().replace(/((?:password|pwd)\s*=)[^;]*/gi, '$1****') || 'The default file' }}</div></div>
+            <div class="datagrid-content font-monospace text-break small">{{ maskConnection(form.connectionString.trim()) || 'A file Gears keeps in the project\'s data folder' }}</div></div>
           <div v-if="selected" class="datagrid-item"><div class="datagrid-title">Supports</div><div class="datagrid-content">{{ capabilities(selected) }}</div></div>
         </div>
         <div class="d-flex justify-content-between">
