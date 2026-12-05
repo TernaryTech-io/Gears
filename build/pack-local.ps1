@@ -1,50 +1,67 @@
 <#
 .SYNOPSIS
-  Packs the libraries generated Gears projects depend on into a local NuGet feed: Ternary.Data's,
-  Ternary.Gears.Core (the automation engine a project's Worker runs pipelines with), and the
-  integrations shipped with Gears (Ternary.Gears.Integrations.S3).
+  Makes the local NuGet feed generated Gears projects restore Ternary.* packages from
+  (artifacts/packages, Gears:Workspaces:PackageFeed in appsettings.Development.json), as the
+  Docker image makes /app/packages.
 
 .DESCRIPTION
-  Generated projects reference Ternary.Data as packages, and Ternary.Data isn't on nuget.org
-  yet. This packs it from the sibling repository into artifacts/packages with a fresh
-  pre-release version, so NuGet never serves a stale cached build of the same version. The Gears
-  server uses the newest version it finds in the feed (Gears:Packages:Feed).
+  Everything is at one version: TernaryDataVersion in Gears' Directory.Packages.props, the
+  Ternary.Data version Gears builds with and writes into the projects it generates.
+   - Ternary.Gears.Core (the automation engine a project's Worker runs pipelines with) and the
+     integrations shipped with Gears (Ternary.Gears.Integrations.S3) are packed from this repository.
+   - The Ternary.Data packages are downloaded from nuget.org.
+  Packing Gears' own packages again at the same version would leave NuGet serving its cached
+  copy, so this also takes them out of the global packages folder.
 
 .EXAMPLE
   ./build/pack-local.ps1
 #>
 param(
-    [string]$Version = "1.0.0-dev.$(Get-Date -Format 'yyyyMMddHHmmss')",
     [string]$Output = (Join-Path $PSScriptRoot '..\artifacts\packages')
 )
 $ErrorActionPreference = 'Stop'
-$data = Join-Path $PSScriptRoot '..\..\Ternary.Data\src'
-$projects = 'Ternary.Data.Conversion', 'Ternary.Data.Core', 'Ternary.Data.Query', 'Ternary.Data.Api',
-    'Ternary.Data.SqlLite', 'Ternary.Data.MsSql', 'Ternary.Data.PgSql',
-    'Ternary.Data.MySql', 'Ternary.Data.MongoDb', 'Ternary.Data.LiteDb',
-    # The Data Source node reads files with them, and Ternary.Gears.Core needs Ternary.Data.Code
-    # and Ternary.Data.DuckDb (queries).
-    'Ternary.Data.Csv', 'Ternary.Data.Spreadsheet', 'Ternary.Data.Code', 'Ternary.Data.DuckDb'
+$root = Resolve-Path (Join-Path $PSScriptRoot '..')
+$core = Join-Path $root 'src/Ternary.Gears.Core'
 
+$version = (dotnet msbuild $core -getProperty:TernaryDataVersion -nologo).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'TernaryDataVersion could not be read from Directory.Packages.props.' }
+Write-Host "Ternary.Data $version"
 New-Item -ItemType Directory -Force $Output | Out-Null
-foreach ($project in $projects) {
-    Write-Host "Packing $project $Version"
-    dotnet pack (Join-Path $data $project) -c Release -o $Output -p:Version=$Version --nologo -v quiet
-    if ($LASTEXITCODE -ne 0) { throw "Packing $project failed." }
+
+# Gears' own packages, at the Ternary.Data version.
+$gearsPackages = 'Ternary.Gears.Core', 'Ternary.Gears.Integrations.S3'
+$globalPackages = ((dotnet nuget locals global-packages --list) -replace '^global-packages:\s*', '').Trim()
+foreach ($id in $gearsPackages) {
+    Write-Host "Packing $id $version"
+    dotnet pack (Join-Path $root "src/$id") -c Release -o $Output -p:Version=$version --nologo -v quiet
+    if ($LASTEXITCODE -ne 0) { throw "Packing $id failed." }
+    $cached = Join-Path $globalPackages "$($id.ToLowerInvariant())/$version"
+    if (Test-Path $cached) { Remove-Item -Recurse -Force $cached }
 }
-# Ternary.Data.Code's code generation (Ternary.Code.Core), at the same version.
-$code = Join-Path $PSScriptRoot '..\..\Ternary.Code\src\Ternary.Code.Core'
-Write-Host "Packing Ternary.Code.Core $Version"
-dotnet pack $code -c Release -o $Output -p:Version=$Version --nologo -v quiet
-if ($LASTEXITCODE -ne 0) { throw "Packing Ternary.Code.Core failed." }
-# The automation engine a project's Worker runs pipelines with, at the same version.
-$core = Join-Path $PSScriptRoot '..\src\Ternary.Gears.Core'
-Write-Host "Packing Ternary.Gears.Core $Version"
-dotnet pack $core -c Release -o $Output -p:Version=$Version --nologo -v quiet
-if ($LASTEXITCODE -ne 0) { throw "Packing Ternary.Gears.Core failed." }
-# The integrations shipped with Gears, which a project's Worker references beside the engine.
-$s3 = Join-Path $PSScriptRoot '..\src\Ternary.Gears.Integrations.S3'
-Write-Host "Packing Ternary.Gears.Integrations.S3 $Version"
-dotnet pack $s3 -c Release -o $Output -p:Version=$Version --nologo -v quiet
-if ($LASTEXITCODE -ne 0) { throw "Packing Ternary.Gears.Integrations.S3 failed." }
-Write-Host "Packed $($projects.Count + 3) packages at $Version into $((Resolve-Path $Output).Path)"
+
+# Ternary.Data's packages, from nuget.org: projects take every Ternary.* package from this feed.
+$dataPackages = 'Ternary.Data.Conversion', 'Ternary.Data.Core', 'Ternary.Data.Query', 'Ternary.Data.Api',
+    'Ternary.Data.SqlLite', 'Ternary.Data.MsSql', 'Ternary.Data.PgSql', 'Ternary.Data.MySql',
+    'Ternary.Data.MongoDb', 'Ternary.Data.LiteDb', 'Ternary.Data.Csv', 'Ternary.Data.Spreadsheet',
+    'Ternary.Data.Code', 'Ternary.Data.DuckDb', 'Ternary.Code.Core'
+$download = Join-Path ([System.IO.Path]::GetTempPath()) "gears-pack-$([guid]::NewGuid().ToString('n'))"
+New-Item -ItemType Directory -Force $download | Out-Null
+try {
+    $items = ($dataPackages | ForEach-Object { "    <PackageDownload Include=`"$_`" Version=`"[$version]`" />" }) -join "`n"
+    Set-Content (Join-Path $download 'download.csproj') @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally></PropertyGroup>
+  <ItemGroup>
+$items
+  </ItemGroup>
+</Project>
+"@
+    Write-Host "Downloading $($dataPackages.Count) Ternary.Data packages $version"
+    dotnet restore (Join-Path $download 'download.csproj') --packages (Join-Path $download 'packages') --configfile (Join-Path $root 'nuget.config') -v quiet
+    if ($LASTEXITCODE -ne 0) { throw "Downloading the Ternary.Data packages $version failed." }
+    Get-ChildItem (Join-Path $download 'packages') -Recurse -Filter '*.nupkg' | Copy-Item -Destination $Output -Force
+}
+finally {
+    Remove-Item -Recurse -Force $download -ErrorAction SilentlyContinue
+}
+Write-Host "Packed $($gearsPackages.Count) and downloaded $($dataPackages.Count) packages at $version into $((Resolve-Path $Output).Path)"

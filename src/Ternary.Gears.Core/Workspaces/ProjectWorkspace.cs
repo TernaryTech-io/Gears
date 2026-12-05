@@ -983,9 +983,13 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             return;
         var folder = Path.GetFullPath(Options.PackageFeed);
         var version = TernaryDataVersion();
-        var file = Path.Combine(folder, $"Ternary.Gears.Core.{version}.nupkg");
-        if (!File.Exists(file))
+        // Projects take every Ternary.* package from this feed (their nuget.config), so Ternary.Data
+        // has to be in it too. NuGet names packages it downloads in lower case: either is found.
+        if (FeedPackage(folder, "Ternary.Data.Core", version) is null)
             throw new GearsException(GearsError.Conflict,
+                $"The package feed ({folder}) has no Ternary.Data.Core {version}, the Ternary.Data version this Gears writes into projects. Run build/pack-local.ps1 (or update the feed), then try again.");
+        var file = FeedPackage(folder, "Ternary.Gears.Core", version)
+            ?? throw new GearsException(GearsError.Conflict,
                 $"The package feed ({folder}) has Ternary.Data {version} but no Ternary.Gears.Core at that version, which the project's Worker needs. Run build/pack-local.ps1 (or update the feed), then try again.");
         var written = File.GetLastWriteTimeUtc(file);
         if (_checkedFeed is { } done && done.File == file && done.Written == written)
@@ -995,6 +999,15 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             throw new GearsException(GearsError.Conflict,
                 $"The package feed's Ternary.Gears.Core {version} is older than this Gears: the files Gears writes into projects need its template contract {TemplateContract.Current}, and the package has {contract}. Run build/pack-local.ps1 (or update the feed), then try again.");
         _checkedFeed = (file, written);
+    }
+
+    /// <summary>A package's file in a folder feed, whatever the case of its name; null when it isn't there.</summary>
+    private static string? FeedPackage(string folder, string id, string version)
+    {
+        var name = $"{id}.{version}.nupkg";
+        return Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*.nupkg").FirstOrDefault(f => string.Equals(Path.GetFileName(f), name, StringComparison.OrdinalIgnoreCase))
+            : null;
     }
 
     /// <summary>
@@ -1014,19 +1027,19 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         return (pinned, shipped);
     }
 
-    /// <summary>The configured version, or the newest Ternary.Data.Core package in a folder feed.</summary>
+    /// <summary>
+    /// The Ternary.Data version this Gears was built with (<c>TernaryDataVersion</c> in Gears'
+    /// <c>Directory.Packages.props</c>), which generated projects get unless
+    /// <see cref="WorkspaceOptions.TernaryDataVersion"/> says otherwise.
+    /// </summary>
+    public static string? BuiltTernaryDataVersion { get; } = typeof(ProjectWorkspace).Assembly
+        .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+        .OfType<System.Reflection.AssemblyMetadataAttribute>()
+        .FirstOrDefault(a => a.Key == "TernaryDataVersion")?.Value is { Length: > 0 } built ? built : null;
+
+    /// <summary>The configured version, else the one this Gears was built with: it changes only with Gears.</summary>
     private string TernaryDataVersion()
-    {
-        if (!string.IsNullOrWhiteSpace(Options.TernaryDataVersion))
-            return Options.TernaryDataVersion;
-        var folder = Path.GetFullPath(Options.PackageFeed);
-        if (!Directory.Exists(folder))
-            throw new GearsException(GearsError.Conflict, $"Set Gears:Workspaces:TernaryDataVersion, or point Gears:Workspaces:PackageFeed at a folder with the Ternary.Data packages (build/pack-local.ps1).");
-        const string prefix = "Ternary.Data.Core.";
-        var newest = new DirectoryInfo(folder).GetFiles(prefix + "*.nupkg")
-            .OrderByDescending(f => f.LastWriteTimeUtc)
-            .FirstOrDefault()
-            ?? throw new GearsException(GearsError.Conflict, $"There's no Ternary.Data.Core package in {folder}. Run build/pack-local.ps1.");
-        return newest.Name[prefix.Length..^".nupkg".Length];
-    }
+        => !string.IsNullOrWhiteSpace(Options.TernaryDataVersion) ? Options.TernaryDataVersion.Trim()
+            : BuiltTernaryDataVersion
+              ?? throw new GearsException(GearsError.Conflict, "This Gears was built without a Ternary.Data version (TernaryDataVersion in Directory.Packages.props). Set Gears:Workspaces:TernaryDataVersion.");
 }

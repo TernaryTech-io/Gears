@@ -35,15 +35,25 @@ public class TemplateContractTests
         var feed = Directory.CreateTempSubdirectory("gears-feed-").FullName;
         try
         {
+            // The version this Gears was built with (Directory.Packages.props), not the feed's newest.
+            var version = ProjectWorkspace.BuiltTernaryDataVersion;
+            Assert.False(string.IsNullOrEmpty(version));
             var workspace = new ProjectWorkspace(Options.Create(new WorkspaceOptions { PackageFeed = feed }));
-            File.WriteAllBytes(Path.Combine(feed, "Ternary.Data.Core.1.0.0-dev.2.nupkg"), []);
+            File.WriteAllBytes(Path.Combine(feed, "Ternary.Data.Core.0.0.1.nupkg"), []);
+
+            // No Ternary.Data at that version.
+            var noData = Assert.Throws<GearsException>(workspace.CheckFeed);
+            Assert.Contains($"no Ternary.Data.Core {version}", noData.Message);
+
+            // As NuGet downloads it: in lower case.
+            File.WriteAllBytes(Path.Combine(feed, $"ternary.data.core.{version}.nupkg"), []);
 
             // No Core at Ternary.Data's version.
             var missing = Assert.Throws<GearsException>(workspace.CheckFeed);
             Assert.Contains("no Ternary.Gears.Core at that version", missing.Message);
 
             // One packed before contracts (an assembly without one, here Ternary.Data's).
-            var core = Path.Combine(feed, "Ternary.Gears.Core.1.0.0-dev.2.nupkg");
+            var core = Path.Combine(feed, $"Ternary.Gears.Core.{version}.nupkg");
             Package(core, typeof(Ternary.Data.DataSourceProvider).Assembly.Location);
             var old = Assert.Throws<GearsException>(workspace.CheckFeed);
             Assert.Contains($"contract {TemplateContract.Current}, and the package has 0", old.Message);
