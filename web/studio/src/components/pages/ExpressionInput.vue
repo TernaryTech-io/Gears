@@ -6,6 +6,7 @@
 import { computed, nextTick, ref } from 'vue'
 import type { DataItem, ModuleDocument, PageComponent } from '../../api'
 import { useBuilder } from './builder'
+import { vFloating } from '../../floating'
 import { fieldsFor, usePageData, visibleItems } from './pageData'
 import { ExpressionError, FUNCTIONS, GLOBALS, asKind, completionAt, display, evaluateText, hasExpression, namesIn, read, recordCompletionAt } from './expressions'
 
@@ -305,7 +306,7 @@ const result = computed<{ problem: string } | { value: string; type: string } | 
         :aria-label="`Expand ${ariaLabel ?? 'the field'}`" @mousedown.prevent @click="expanding = true">
         <TIcon name="arrows-maximize" />
       </button>
-      <div v-if="open" class="dropdown-menu show expression-menu" role="listbox">
+      <div v-if="open" v-floating="'end'" class="dropdown-menu show expression-menu" role="listbox">
         <button v-for="(s, i) in suggestions" :key="s.label" type="button" role="option" :aria-selected="i === active"
           :class="['dropdown-item expression-option', { active: i === active }]" :title="s.description" @mousedown.prevent="accept(s)">
           <span class="font-monospace text-truncate">{{ s.label }}</span>

@@ -7,6 +7,8 @@ import { useRouter } from 'vue-router'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, formatDate, type AppInfo, type AppStatus, type BuildRun, type ReleaseInfo } from '../../api'
 import BuildLog from '../BuildLog.vue'
+import { useAiStatus } from '../ai/aiStatus'
+import DashboardAiPrompt from './DashboardAiPrompt.vue'
 import DashboardChanges from './DashboardChanges.vue'
 import DashboardVersions from './DashboardVersions.vue'
 import DashboardWorkers from './DashboardWorkers.vue'
@@ -19,6 +21,13 @@ const toast = useToast()
 const kind = computed(() => session.environment)
 const env = computed(() => session.environments.find(e => e.slug === kind.value) ?? null)
 const error = ref('')
+
+// ---- Ask AI about the models: Development's, for builders, when AI is available ----
+const aiStatus = useAiStatus()
+const isDevelopment = computed(() => env.value ? env.value.order === 0 : kind.value === 'development')
+const showAi = computed(() => props.canBuild && isDevelopment.value && !!aiStatus.value?.available)
+// A save by the AI is a new change, not built yet: the cards that show those read again.
+const refreshed = ref(0)
 
 // ---- The environment's version: its newest release ----
 const releases = ref<ReleaseInfo[]>([])
@@ -109,6 +118,8 @@ async function stopApp() {
 
     <TAlert v-if="error" color="error" :title="error" class="mb-0" />
 
+    <DashboardAiPrompt v-if="showAi" :project-id="projectId" @saved="refreshed++" />
+
     <div class="row row-cards">
       <div v-if="session.hasApplication" class="col-lg-6">
         <TCard class="h-100 mb-0" data-testid="dashboard-app">
@@ -148,10 +159,10 @@ async function stopApp() {
       </div>
       <DashboardWorkers :project-id="projectId" :kind="kind" :can-build="canBuild" />
       <div class="col-lg-6">
-        <DashboardVersions :project-id="projectId" :kind="kind" :can-build="canBuild" />
+        <DashboardVersions :key="`versions-${refreshed}`" :project-id="projectId" :kind="kind" :can-build="canBuild" />
       </div>
       <div class="col-lg-6">
-        <DashboardChanges :project-id="projectId" :kind="kind" />
+        <DashboardChanges :key="`changes-${refreshed}`" :project-id="projectId" :kind="kind" />
       </div>
     </div>
   </div>

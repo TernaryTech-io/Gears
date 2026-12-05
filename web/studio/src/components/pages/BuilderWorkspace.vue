@@ -286,7 +286,9 @@ async function save() {
 }
 
 function discard() {
-  if (!dirty.value || !confirm(`Discard the unsaved changes to this ${noun.value}?`)) return
+  // Nothing different from what's saved: only the notice about it goes.
+  if (!dirty.value) return draft.clear()
+  if (!confirm(`Discard the unsaved changes to this ${noun.value}?`)) return
   draft.clear()
   if (original.value) openPage(original.value)
   else openPage(null)

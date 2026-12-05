@@ -2,6 +2,7 @@
 // One property in the inspector, edited the way its kind needs (PropertyKind in ComponentCatalog.cs):
 // text, Markdown, number, on/off, a choice (a switch of up to three, or a list), a size (a preset or
 // a custom size in px or %), a color (the theme's or a custom one), an icon, or footer buttons.
+import { vFloatingPanels } from '../../floating'
 import { computed, getCurrentInstance, ref, watch, type Component } from 'vue'
 import type { ContainerStep, FooterButton, JsonValue, PageComponent, PropertyDefinition, SelectOption, ValidationRule } from '../../api'
 import { hasExpression } from './expressions'
@@ -241,7 +242,7 @@ const buttonColors = [
           :aria-label="`${d.label}, custom`" @input="e => emit('change', (e.target as HTMLInputElement).value)">
       </div>
 
-      <component :is="iconPicker" v-else-if="d.kind === 'Icon' && iconPicker" :model-value="text || null" size="sm" placeholder="None" :disabled="disabled"
+      <component :is="iconPicker" v-floating-panels="'.t-icon-picker-panel'" v-else-if="d.kind === 'Icon' && iconPicker" :model-value="text || null" size="sm" placeholder="None" :disabled="disabled"
         :aria-label="d.label" @update:model-value="(v: string | null) => emit('change', v ?? '')" />
       <TInput v-else-if="d.kind === 'Icon'" :model-value="text" size="sm" :icon="text || 'icons'" placeholder="such as check" :disabled="disabled"
         :aria-label="d.label" @update:model-value="v => emit('change', String(v ?? '').trim().toLowerCase())" />
@@ -284,7 +285,7 @@ const buttonColors = [
               @click="setOptions(optionList.filter((_, i) => i !== index))" />
           </div>
           <!-- A segment control's icon; a checkbox tree's parent. -->
-          <component :is="iconPicker" v-if="d.optionIcons && iconPicker" :model-value="option.icon || null" size="sm" placeholder="No icon" :disabled="disabled"
+          <component :is="iconPicker" v-floating-panels="'.t-icon-picker-panel'" v-if="d.optionIcons && iconPicker" :model-value="option.icon || null" size="sm" placeholder="No icon" :disabled="disabled"
             :aria-label="`Option ${index + 1} icon`" @update:model-value="(v: string | null) => changeOption(index, { icon: v || null })" />
           <div v-if="d.kind === 'TreeOptions'" class="d-flex align-items-center gap-2">
             <span class="small text-secondary text-nowrap">Under</span>
