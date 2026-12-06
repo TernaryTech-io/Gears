@@ -348,15 +348,41 @@ step needs them.
   variables. The AI's reference and tools describe `dataInputs`.
 
 ### Phase 6: everything else
-- `[ ]` The other data components: charts, stat and trend cards, image grid, List view, record
-  files, PDF viewer.
-- `[ ]` Container filters (Q2).
-- `[ ]` The footer without `page.record` (A3).
-- `[ ]` The App docs (data items, expressions) and a glossary update ("Data item" still describes
-  container and panel items).
-- `[ ]` The AI builder: `AiReference`, `AiToolset`, page-making prompts (decision 9). Done early
-  in Phase 1, since the old shape no longer saves: the dashboard, record page and jobs examples, and
-  the data item and expression prose. Still to do: child items, Query items and module inputs.
+- `[x]` **6.1 The other data components:** charts, stat and trend cards, Image grid and List view
+  already read through the shared read path (`bindingOf`, `readOf`, `filterOf`), so they needed no
+  changes. `e2e/page-data-presentation.spec.ts` covers them in the app: a bar chart and a card with
+  their own filters, a card on a child Model item (`$parent`), an Image grid and a List view.
+  - **Record files and the PDF viewer** keep their own settings: a model and a record id (an
+    expression such as `{{ project.record.Id }}`), and a PDF's source. Neither reads a data item.
+  - `page.record` examples left in the Studio (a filter's default expression, `record()`'s help)
+    were replaced.
+  - **Found on the way:** a component's filter couldn't take an expression in the Page Builder
+    (A1), though the server and runtime handle it. The filter editor offers it now. Renaming a
+    component or a data item now also renames filters' expressions (a data property's, a
+    container's).
+- `[x]` **6.2 Container filters** (Q2):
+  - **Shape:** a `filters` property (kind `ContainerFilters`) on Container, Collapsible, Stepped and
+    Tabbed containers. Each filter is a component filter with a `model` (and `source`). Up to 10.
+  - **In the page:** a container provides its filters, with those of the containers it's in, to
+    what's inside. A component reading a Model item of that model and source adds them before its
+    own. A component's or expression's value is worked out where the container is. A table's
+    `clearFilter` clears its own filters only. Record and Query items aren't filtered by them.
+  - **Rules:** the shape (`PageRules`), components and expressions where the container is, and the
+    model, field and comparison (`PageDataService.CheckAsync`). The footer's containers have none.
+  - **Builder:** the container's Data tab lists its filters, each on a model, and says which
+    components inside it reaches.
+  - Tests: `PageDataTests` (refusals), `FooterRulesTests`, the e2e app and builder tests.
+- `[x]` **6.3 The footer without `page.record`** (A3): `page.record` went in Phase 1, and the
+  footer holds no data items. Its containers can't have filters either.
+- `[x]` **6.4 The App docs and the glossary:** the docs' overview, names, transformers (now a
+  component's) and Data items (kinds, related items, filters, container filters, refreshing). The
+  glossary's Data item is rewritten, with Child item and Container filter added, and the Module
+  entry has data inputs. The docs screenshots (`docs.spec.ts`, Windows pictures only) will need
+  new pictures.
+- `[x]` **6.5 The AI builder:** child items, refresh and container filters in the page
+  reference, data inputs in the module reference. The record page example reads the customer's
+  jobs through a child item (`Job.Customer`) instead of a filter, and still saves
+  (`AiDesignTests`).
 
 ### Phase 7: many-to-many (last)
 - `[ ]` A Record item's many-to-many child: reading it through the join table (Gears already reads
@@ -404,3 +430,5 @@ step needs them.
   Detach) were mine, following Q1. The kitchen sink's `catalog.json` was regenerated for the new
   property kind (`GEARS_UPDATE_FIXTURES=1` on `CatalogFixtureTests`). e2e: 60 passed (screenshot
   specs skipped). Core: the de-CH failure only.
+- 2026-12-06: Phase 6 done. Container filters were designed from Q2 as written (on a model, for
+  Model items inside, on top of the components' own); the details above are mine.

@@ -3,11 +3,13 @@
 // Tabbed container. Its body is a grid or a stack (on the canvas, the builder's surface to drop
 // into); it scrolls inside its height unless it expands to fit. A collapsible one's header folds it (expand and collapse events); a stepped one shows one
 // step, with its steps above and Previous and Next below (stepChange). Footer buttons report
-// footerButtonClick with their id.
-import { computed } from 'vue'
+// footerButtonClick with their id. Its filters (each a model's) apply to the components inside it
+// reading a Model item of that model, with those of the containers it's in.
+import { computed, inject, provide } from 'vue'
 import type { FooterButton, PageComponent } from '../../../api'
 import { buttonColor, buttonVariant, containerLook, stackLook } from '../../pages/look'
 import { slotsOf } from '../../pages/slots'
+import { containerFiltersKey, containerFiltersOf } from '../../pages/pageData'
 import StepIndicator from '../../pages/StepIndicator.vue'
 import TabStrip from '../../pages/TabStrip.vue'
 import { stepsOf } from '../../pages/slots'
@@ -21,6 +23,11 @@ const runtime = usePageRuntime()
 const design = useDesign()
 const prop = (key: string) => runtime.prop(props.component, key)
 const type = computed(() => props.component.type)
+
+const outer = inject(containerFiltersKey, null)
+provide(containerFiltersKey, computed(() => [
+  ...(outer?.value ?? []), ...containerFiltersOf(prop('filters')).map(filter => ({ owner: props.component.name, filter }))
+]))
 
 const look = computed(() => containerLook(prop))
 const stack = computed(() => stackLook(prop))

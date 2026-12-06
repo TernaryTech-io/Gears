@@ -9,7 +9,7 @@
 import { computed, inject, ref, type ComputedRef, type InjectionKey, type Ref } from 'vue'
 import {
   api, kindOf, type DataBinding, type DataColumn, type DataFilter, type DataItem, type DataItemKind, type EnvironmentSlug, type FieldType,
-  type FilterCondition, type FilterGroup, type FilterOperator, type JsonValue, type PageComponent, type PageDataField, type PageDataRequest,
+  type ContainerFilter, type FilterCondition, type FilterGroup, type FilterOperator, type JsonValue, type PageComponent, type PageDataField, type PageDataRequest,
   type PageDataResult, type PageDataSchema, type QuerySort
 } from '../../api'
 import { transforms, type Transformer } from './transforms'
@@ -53,6 +53,19 @@ const finished = () => undefined
 export const dataScopeKey: InjectionKey<DataRoot> = Symbol('data-scope')
 const noRoot: DataRoot = { items: computed(() => []), page: computed(() => null) }
 
+/** A container's filter, with the container's name (its expression is worked out there). */
+export interface SharedFilter { owner: string; filter: ContainerFilter }
+/** The filters of the containers a component is in, outermost first. */
+export const containerFiltersKey: InjectionKey<ComputedRef<SharedFilter[]>> = Symbol('container-filters')
+const noFilters = computed<SharedFilter[]>(() => [])
+/** A container's filters property, as a list (each naming its model and field). */
+export function containerFiltersOf(value: JsonValue | undefined): ContainerFilter[] {
+  return Array.isArray(value)
+    ? value.flatMap(f => (f && typeof f === 'object' && !Array.isArray(f) && typeof f.model === 'string' && f.model && typeof f.field === 'string' && f.field
+      ? [f as unknown as ContainerFilter] : []))
+    : []
+}
+
 /** The page's data items, the saved page's name, and the component's name (the server checks it reads the item). */
 export interface DataScope {
   items: ComputedRef<DataItem[]>; page: ComputedRef<string | null>; component: ComputedRef<string | null>
@@ -65,10 +78,14 @@ export interface DataScope {
   reading: (bindings: BoundData[], reader: string) => (error?: string) => void
   /** What an item's reads send, worked out by the page. */
   itemValues: (item: DataItem) => Record<string, JsonValue>
+  /** The filters of the containers it's in. */
+  shared: ComputedRef<SharedFilter[]>
 }
 export function useDataScope(component?: () => PageComponent | null | undefined): DataScope {
   const root = inject(dataScopeKey, noRoot)
+  const shared = inject(containerFiltersKey, noFilters)
   return {
+    shared,
     items: root.items,
     page: root.page,
     module: root.module,
@@ -84,7 +101,8 @@ export function useDataScope(component?: () => PageComponent | null | undefined)
   }
 }
 const noScope: DataScope = {
-  items: computed(() => []), page: computed(() => null), component: computed(() => null), version: () => 0, reading: () => finished, itemValues: () => ({})
+  items: computed(() => []), page: computed(() => null), component: computed(() => null), version: () => 0, reading: () => finished, itemValues: () => ({}),
+  shared: noFilters
 }
 
 /** A filter as it's saved, or null when it names no field. */
@@ -124,6 +142,8 @@ export interface BoundData extends DataBinding {
   version: number
   /** What runs its transformer. */
   transformer?: Transformer
+  /** The filters of the containers it's in that are on its Model item's model: added to its own. */
+  shared: SharedFilter[]
 }
 
 /** A component's binding and the data item it names, from `scope`. */
@@ -141,6 +161,9 @@ export function bindingOf(value: JsonValue | undefined, scope: DataScope = noSco
       : { definition: item, parentDefinition: parent },
     values: item ? scope.itemValues(item) : {},
     version: item ? scope.version(item.id) : 0,
+    shared: item && kindOf(item) === 'model' && item.model
+      ? scope.shared.value.filter(s => s.filter.model === item.model && (s.filter.source ?? null) === (item.source ?? null))
+      : [],
     ...(scope.transform ? { transformer: scope.transform } : {})
   }
 }
@@ -288,10 +311,12 @@ function conditionOf(filter: DataFilter, given: JsonValue | undefined, taking: b
  * The binding's filters as the server takes them, all of which hold; null for none. `valueOf`
  * reads a component's value by name, and an expression's where the component is (expressionKey).
  */
-export function filterOf(binding: Pick<BoundData, 'filters' | 'component'>, valueOf?: (name: string) => JsonValue | undefined): FilterGroup | null {
-  const children = binding.filters.flatMap(f => {
+export function filterOf(binding: Pick<BoundData, 'filters' | 'component'> & { shared?: SharedFilter[] }, valueOf?: (name: string) => JsonValue | undefined): FilterGroup | null {
+  // Its containers' filters (an expression worked out where its container is), then its own.
+  const all = [...(binding.shared ?? []).map(s => ({ f: s.filter as DataFilter, at: s.owner })), ...binding.filters.map(f => ({ f, at: binding.component }))]
+  const children = all.flatMap(({ f, at }) => {
     const taking = !!(f.component || f.expression)
-    const given = !valueOf ? undefined : f.component ? valueOf(f.component) : f.expression ? valueOf(expressionKey(binding.component, f.expression)) : undefined
+    const given = !valueOf ? undefined : f.component ? valueOf(f.component) : f.expression ? valueOf(expressionKey(at, f.expression)) : undefined
     const c = conditionOf(f, given, taking)
     return c ? [c] : []
   })

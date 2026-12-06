@@ -157,7 +157,7 @@ export const FUNCTIONS: ExpressionFunction[] = [
   {
     // Worked out by evaluate, through the page's RecordReader.
     name: 'record', least: 2, most: 3, signature: "record('Model', key, 'Data source'?)",
-    description: "One record of a model by its key: record('Client', page.record.ClientId).Email. A third value names an External Data Source. Null when there's none.",
+    description: "One record of a model by its key: record('Client', project.record.ClientId).Email. A third value names an External Data Source. Null when there's none.",
     run: () => null
   },
   {

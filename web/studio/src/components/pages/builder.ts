@@ -554,7 +554,16 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
       if (props) for (const [k, v] of Object.entries(props)) if (hasExpression(v)) props[k] = renameIn(v, before, after)
     }
     fix(page.value.props)
-    for (const l of all()) fix(l.component.props)
+    for (const l of all()) {
+      fix(l.component.props)
+      // Its filters' expressions (a data property's, or a container's).
+      for (const p of types.get(l.component.type)?.properties ?? []) {
+        const v = l.component.props?.[p.key]
+        const list = p.kind === 'Data' && v && typeof v === 'object' && !Array.isArray(v) ? v.filters : p.kind === 'ContainerFilters' ? v : null
+        if (Array.isArray(list))
+          for (const f of list) if (f && typeof f === 'object' && !Array.isArray(f) && hasExpression(f.expression)) f.expression = renameIn(f.expression as string, before, after)
+      }
+    }
     for (const h of allHandlers()) {
       if (h.when) h.when = renameIn(h.when, before, after)
       fix(h.params)
@@ -1133,12 +1142,16 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
       at.component.name = name
       for (const h of allHandlers()) if (h.target === before && h.action !== 'setVariable') h.target = name
       renameExpressions(before, name)
-      // Components' filters that take its value.
+      // Components' and containers' filters that take its value, or read it in an expression.
       for (const { component } of all())
         for (const p of types.get(component.type)?.properties ?? []) {
           const v = component.props?.[p.key]
-          if (p.kind !== 'Data' || !v || typeof v !== 'object' || Array.isArray(v) || !Array.isArray(v.filters)) continue
-          for (const f of v.filters) if (f && typeof f === 'object' && !Array.isArray(f) && f.component === before) f.component = name
+          const list = p.kind === 'Data' && v && typeof v === 'object' && !Array.isArray(v) ? v.filters : p.kind === 'ContainerFilters' ? v : null
+          if (!Array.isArray(list)) continue
+          for (const f of list) {
+            if (!f || typeof f !== 'object' || Array.isArray(f)) continue
+            if (f.component === before) f.component = name
+          }
         }
     })
   }

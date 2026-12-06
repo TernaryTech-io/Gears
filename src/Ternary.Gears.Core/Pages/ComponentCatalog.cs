@@ -126,7 +126,12 @@ public enum PropertyKind
     /// <summary>Where a link goes: <c>{ to, page, values, url, newTab }</c> (<see cref="LinkTarget"/>).</summary>
     Link,
     /// <summary>A Module component's data inputs: for each, by name, the page's data item it's given (of the input's kind and model).</summary>
-    ModuleDataInputs
+    ModuleDataInputs,
+    /// <summary>
+    /// A container's filters (<see cref="ContainerFilter"/>): each a model's, added to the filters of every
+    /// component inside it that reads a Model item of that model.
+    /// </summary>
+    ContainerFilters
 }
 
 /// <summary>Shows a property in the inspector only while another one has one of these values (the stack's settings while the layout is a stack).</summary>
@@ -592,6 +597,14 @@ public static class ComponentCatalog
     /// layout (a grid, or a stack with its direction, distribution, alignment, gap and wrapping),
     /// and its padding and margin.
     /// </summary>
+    /// <summary>A container's filters, which the components inside it reading a Model item of the filter's model add to their own (Page-Data-Plan Q2).</summary>
+    private static PropertyDefinition ContainerFilters() => new("filters", "Filters", Content, PropertyKind.ContainerFilters)
+    {
+        Default = new JsonArray(),
+        Help = "Filters on a model, for every component inside that reads a Model item of it, on top of its own: a dashboard's date range, say. "
+            + "A value can be fixed, a component's or an expression's."
+    };
+
     private static IEnumerable<PropertyDefinition> ContainerProperties(string title, bool header, bool footer) =>
     [
         .. header
@@ -1384,7 +1397,7 @@ public static class ComponentCatalog
             [new("column", "Column", SlotLayout.Stack, ListProperty: "columns")]),
 
         new("container", "Container", "box", "Containers", "A card around other components, laid out on its own grid or in a stack.", ComponentPlacement.Content, "container", 6, 30,
-            [.. ContainerProperties("Container", header: true, footer: true)],
+            [.. ContainerProperties("Container", header: true, footer: true), ContainerFilters()],
             [FooterButtonClick],
             [new("show", "Show", "Shows the container.", []), new("hide", "Hide", "Hides the container.", [])],
             [new("body", "Body", SlotLayout.Grid, LayoutProperty: "display")]),
@@ -1459,6 +1472,7 @@ public static class ComponentCatalog
             "A container whose header folds its body away and opens it again.", ComponentPlacement.Content, "collapsibleContainer", 6, 30,
             [
                 .. ContainerProperties("Collapsible container", header: false, footer: true),
+                ContainerFilters(),
                 new("collapsed", "Collapsed", Interaction, PropertyKind.Boolean) { Default = false, Bindable = true, Help = "Folded when the page opens." }
             ],
             [new("expand", "Expand", "The body is opened."), new("collapse", "Collapse", "The body is folded away."), FooterButtonClick],
@@ -1487,7 +1501,8 @@ public static class ComponentCatalog
                 new("showFooter", "Footer", Content, PropertyKind.Boolean) { Default = true, Help = "Previous and Next." },
                 new("previousLabel", "Previous label", Content, PropertyKind.Text) { Default = "Previous", MaxLength = 50, ShowWhen = new("showFooter", ["true"]) },
                 new("nextLabel", "Next label", Content, PropertyKind.Text) { Default = "Next", MaxLength = 50, ShowWhen = new("showFooter", ["true"]) },
-                .. ContainerProperties("", header: false, footer: false).Where(p => p.Key != "title")
+                .. ContainerProperties("", header: false, footer: false).Where(p => p.Key != "title"),
+                ContainerFilters()
             ],
             [new("stepChange", "Step change", "Another step is shown.")],
             [
@@ -1523,7 +1538,8 @@ public static class ComponentCatalog
                     Options = [new("both", "Icon and label"), new("label", "Label"), new("icon", "Icon")],
                     Help = "With the icon alone, the label is the tab's tooltip."
                 },
-                .. ContainerProperties("", header: false, footer: true).Where(p => p.Key != "title")
+                .. ContainerProperties("", header: false, footer: true).Where(p => p.Key != "title"),
+                ContainerFilters()
             ],
             [new("tabChange", "Tab change", "Another tab is shown."), FooterButtonClick],
             [

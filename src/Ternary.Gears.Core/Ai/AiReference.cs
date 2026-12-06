@@ -164,7 +164,8 @@ public static class AiReference
         A record page: params [{ "name": "id", "type": "text" }], a Record item for the record (customer), the title "{{ customer.record.Name }}".
         - A row of action buttons (Edit, and each step of its status, running a workflow).
         - A tabbedContainer: Details holds the module "<Model> details" ("dataInputs": { "record": "customer" }, the page's Record item); then a tab for each kind of related record,
-          an advancedTable whose data filters on the key that points here ({ "field": "CustomerId", "operator": "Equals", "expression": "{{ customer.record.Id }}" }).
+          an advancedTable on a child Model item of the Record item ({ "name": "customerJobs", "kind": "model", "model": "Job", "parent": "customer", "relation": "Job.Customer" }):
+          it reads only this customer's jobs, with no filter of its own.
         - A modalPanel frame holding the module "<Model> form" ("dataInputs": { "record": "customer" }), shown by Edit: { "event": "click", "action": "controlComponent", "target": "editPanel", "method": "show" }.
         Gears makes "<Model> form" (edit the record its data input record is given, or create one when that has none) and "<Model> details" (the same, to read) for every model: use them, don't rebuild their fields.
 
@@ -240,8 +241,8 @@ public static class AiReference
           "props": { "title": "{{ customer.record.Name }}", "icon": "building-store" },
           "params": [ { "name": "id", "type": "text" } ],
           "data": [
-            { "name": "customer", "kind": "record", "model": "Customer", "recordId": "{{ page.params.id }}" },
-            { "name": "jobs", "model": "Job" }
+            { "id": "customer", "name": "customer", "kind": "record", "model": "Customer", "recordId": "{{ page.params.id }}" },
+            { "name": "customerJobs", "kind": "model", "model": "Job", "parent": "customer", "relation": "Job.Customer" }
           ],
           "components": [
             { "type": "columns", "name": "actions", "layout": { "x": 0, "y": 0, "w": 12, "h": 1 },
@@ -256,8 +257,7 @@ public static class AiReference
                 "details": [ { "type": "module", "name": "customerDetails", "layout": { "x": 0, "y": 0, "w": 12, "h": 60 },
                   "props": { "module": "Customer details", "dataInputs": { "record": "customer" } } } ],
                 "jobs": [ { "type": "advancedTable", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 48 },
-                  "props": { "data": { "item": "jobs", "pageSize": 25, "sort": { "field": "Due", "descending": true },
-                    "filters": [ { "field": "CustomerId", "operator": "Equals", "expression": "{{ customer.record.Id }}" } ] }, "columns": [
+                  "props": { "data": { "item": "customerJobs", "pageSize": 25, "sort": { "field": "Due", "descending": true } }, "columns": [
                     { "field": "Title" }, { "field": "Due", "format": "date" }, { "field": "Price", "format": "currency" }, { "field": "StatusId", "label": "Status", "format": "tag" } ] },
                   "events": [ { "event": "rowClick", "action": "goTo", "params": { "page": "Job", "values": { "id": "{{ jobsTable.selectedRow.Id }}" } } } ] } ]
               } }
@@ -372,12 +372,19 @@ public static class AiReference
             each row also carries the related record ({{ jobsTable.selectedRow.Customer.Name }}).
           - "kind": "record": one record, "recordId": "{{ page.params.id }}"; read anywhere on the page as {{ job.record.Title }} (and job.found).
           - "kind": "query": a shared saved query ("query": its id).
+          - A child item reads through a Record item's relation: "parent" (the Record item's id: give it one, "id": "job") and "relation", the parent model's.
+            A has-one is a Record item ({ "name": "jobCustomer", "kind": "record", "model": "Customer", "parent": "job", "relation": "Customer" }); a has-many
+            a Model item, named for the other side (Note's Job: { "name": "jobNotes", "kind": "model", "model": "Note", "parent": "job", "relation": "Note.Job" }).
+            It reads only the parent record's (nothing while there's none), and a row added through it (an editableTable) belongs to the parent.
+          - "refreshSeconds": read again every so many seconds (5 to 86400; at least 30 unless it must be live). Its children are read with it.
         - components: a data component reads a data item, and filters and sorts its own rows:
           { "data": { "item": "jobs", "pageSize": 25, "sort": { "field": "Due", "descending": true }, "filters": [ ... ] } }.
           filters: [{ "field": "Due", "operator": "LessThan", "expression": "{{ today }}" }] (and "whenEmpty": Skip, None or Empty), or a fixed "value" ("values" for In and NotIn).
           A relation is filtered on its key field: CustomerId by a Customer's Id ({{ customer.record.Id }}); a dataset's, StatusId, by the dataset's
           values as they're written in it: { "field": "StatusId", "operator": "In", "values": ["open", "scheduled"] }. Gears finds their records.
           Operators: {{{string.Join(", ", Enum.GetNames<FilterOperator>())}}}.
+          A container's "filters" are shared: each names a "model", and every component inside reading a Model item of that model adds it to its own
+          ({ "filters": [ { "model": "Job", "field": "Due", "operator": "GreaterThanOrEqual", "component": "fromDate" } ] } on a dashboard's container).
         - components: what's on it, each with a type (describe components), a name (camelCase, unique on the page: jobsTable), a layout, props and events.
           The layout is on a grid of {{{ComponentCatalog.Columns}}} columns, in rows of {{{ComponentCatalog.RowHeight}}}px: { "x": 0, "y": 0, "w": 12, "h": 40 }. Place them so they don't overlap.
           Containers hold others in slots: { "slots": { "content": [ ... ] } }.
@@ -492,7 +499,10 @@ public static class AiReference
         A module is components to place on pages, like a page without an address. save_module takes
         { "name", "description", "width", "height", "components", "data", "variables" }. Its inputs are variables with "input": true
         ({ "name": "customerId", "type": "text", "input": true }), which a page that places it gives values; inside, they're read by name.
-        A page places it with a component { "type": "module", "props": { "module": "CustomerCard", "inputs": { "customerId": "{{ page.params.id }}" } } },
+        Its data inputs are data items with "input": true, a Record or Model item the page gives it, with no recordId, include, refresh or events
+        ({ "id": "record", "name": "record", "kind": "record", "model": "Customer", "input": true }): inside, a form reads it and child items follow it.
+        A page places it with a component { "type": "module", "props": { "module": "CustomerCard", "inputs": { "customerId": "{{ page.params.id }}" },
+        "dataInputs": { "record": "customer" } } } (each data input given one of the page's items of its kind and model; one given none reads nothing),
         and reads its components as {{ customerCard1.ordersTable.selectedRow }}.
         """;
 

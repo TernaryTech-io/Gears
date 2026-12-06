@@ -54,11 +54,11 @@ const columnSettings = computed(() => columnsOf(props.prop('columns')))
 const selection = computed(() => (props.preview ? 'none' : String(props.prop('selection') ?? 'none')))
 const sortable = computed(() => props.prop('sortable') !== false)
 
-// The filters: the binding's, unless setFilter gave the first another value or clearFilter switched them off.
+// The filters: the binding's, unless setFilter gave the first another value or clearFilter switched them off (its containers' stay).
 const override = ref<{ value: string } | 'off' | null>(null)
 const filter = computed(() => {
   const own = binding.value
-  if (override.value === 'off') return null
+  if (override.value === 'off') return filterOf({ ...own, filters: [] }, props.valueOf)
   const first = own.filters[0]
   if (override.value && first) {
     const value = override.value.value

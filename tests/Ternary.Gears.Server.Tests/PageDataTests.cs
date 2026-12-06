@@ -461,6 +461,37 @@ public class PageDataTests
         await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", GridPage(new { image = "Photo", from = "url" }), Json), 400, "validation", "Photo isn't in Product");
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Products", GridPage(new { image = "Name", from = "storage", caption = "Name" }), Json));
 
+        // A container's filters (Page-Data-Plan Q2): each on a model there is, one of its fields, compared in a way its type allows;
+        // a filter's expression reads where the container is.
+        object ContainerPage(object filter) => new
+        {
+            originalName = "Products",
+            page = new
+            {
+                name = "Products",
+                data = new[] { Item() },
+                components = new object[]
+                {
+                    new
+                    {
+                        id = "ct", type = "container", name = "shelf", layout = new { x = 0, y = 0, w = 12, h = 40 }, props = new { filters = new[] { filter } },
+                        slots = new { body = new object[] { new { id = "t", type = "table", name = "inside", layout = new { x = 0, y = 0, w = 12, h = 20 }, props = new { data = Bind() } } } }
+                    }
+                }
+            }
+        };
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", ContainerPage(new { field = "Name", @operator = "Equals", value = "Lamp" }), Json),
+            400, "validation", "each filter names the model it's on");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", ContainerPage(new { model = "Gadget", field = "Name", @operator = "Equals", value = "Lamp" }), Json),
+            400, "validation", "Project Database has no model Gadget");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", ContainerPage(new { model = "Product", field = "Colour", @operator = "Equals", value = "Red" }), Json),
+            400, "validation", "Its field Colour isn't in Product");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", ContainerPage(new { model = "Product", field = "Price", @operator = "Contains", value = "1" }), Json),
+            400, "validation", "It can't use Contains on Price");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", ContainerPage(new { model = "Product", field = "Name", @operator = "Equals", expression = "{{ nowhere.value }}" }), Json),
+            400, "validation", "Its expression");
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Products", ContainerPage(new { model = "Product", field = "Price", @operator = "GreaterThan", value = "5" }), Json));
+
         // The result limit: 2,000 by default; Owners set it within 100 to 10,000; the runtime has it.
         var environment = $"/api/projects/{id}/environments/development";
         Assert.Equal(2000, (await Ok<JsonElement>(await viewer.GetAsync(environment))).GetProperty("resultLimit").GetInt32());

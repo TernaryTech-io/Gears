@@ -126,6 +126,7 @@ function addSort() {
 
     <template v-if="item && binding.model && !form">
       <FilterEditor v-for="(f, i) in own.filters" :key="i" :filter="f" :fields="fields" :self="component.id" :disabled="disabled" :label="`Filter ${i + 1}`"
+        expressions :from="component"
         @change="next => setFilter(i, next)" @remove="removeFilter(i)" />
       <TButton v-if="own.filters.length < maxFilters" size="sm" variant="outline" color="neutral" icon="filter" label="Add a filter"
         :disabled="disabled || !fields.length" @click="addFilter" />

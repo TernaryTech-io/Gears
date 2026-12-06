@@ -70,6 +70,41 @@ public sealed class DataFilter
     public FilterWhenEmpty? WhenEmpty { get; set; }
 }
 
+/// <summary>
+/// A container's filter (<see cref="PropertyKind.ContainerFilters"/>): a filter on a model's field, which
+/// every component inside the container reading a Model item of that model (and data source) adds to
+/// its own. A component's or an expression's value is worked out where the container is.
+/// </summary>
+/// <param name="Model">The model.</param>
+/// <param name="Source">Its External Data Source; null for the Project Database.</param>
+/// <param name="Filter">The filter.</param>
+public sealed record ContainerFilter(string Model, string? Source, DataFilter Filter)
+{
+    /// <summary>A container's filters, as its <c>filters</c> property holds them; one that can't be read is left out (PageRules says why).</summary>
+    public static IReadOnlyList<ContainerFilter> Of(JsonNode? value)
+    {
+        if (value is not JsonArray list)
+            return [];
+        List<ContainerFilter> found = [];
+        foreach (var node in list.OfType<JsonObject>())
+        {
+            if (node["model"] is not JsonValue model || !model.TryGetValue<string>(out var name) || name.Length == 0)
+                continue;
+            var source = node["source"] is JsonValue s && s.TryGetValue<string>(out var text) && text.Length > 0 ? text : null;
+            var filter = new JsonObject(node.Where(p => p.Key is not ("model" or "source")).Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())));
+            try
+            {
+                if (filter.Deserialize<DataFilter>(PageDataService.Json) is { } read)
+                    found.Add(new(name, source, read));
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        return found;
+    }
+}
+
 /// <summary>What a filter does when the value it takes is empty.</summary>
 public enum FilterWhenEmpty { Skip, None, Empty }
 
@@ -1142,6 +1177,26 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                                 if (fields.FirstOrDefault(f => f.Name == name) is { } field && !CanEdit(field))
                                     issues.Add(new(page.Name, $"{component.Name}.{columns.Key}", $"{name} can't be edited in a table{(field.Name == "Id" ? ": it's the record's key" : field.Generated ? ": it's the record's key, which the database makes" : ": it's a key that isn't a relation's")}."));
                     }
+            }
+        }
+
+        // Containers' filters: each on a model there is, comparing one of its fields in a way the field's type allows.
+        foreach (var (component, _) in PageRules.All(page).Where(c => ComponentCatalog.Containers.Contains(c.Component.Type)))
+        {
+            var filters = ContainerFilter.Of(component.Props.GetValueOrDefault("filters"));
+            for (var f = 0; f < filters.Count; f++)
+            {
+                schema ??= await SchemaAsync(project, token);
+                var (model, source, filter) = filters[f];
+                void Add(string message) => issues.Add(new(page.Name, $"{component.Name}.filters[{f}]", message));
+                if (schema.Sources.FirstOrDefault(s => s.Name == source) is not { } readFrom)
+                    Add($"There's no External Data Source {source}.");
+                else if (readFrom.Models.FirstOrDefault(m => m.Name == model) is not { } bound)
+                    Add($"{readFrom.Label} has no model {model}.");
+                else if (bound.Fields.FirstOrDefault(x => x.Name == filter.Field) is not { } field)
+                    Add($"Its field {filter.Field} isn't in {model}.");
+                else if (!field.Operators.Contains(filter.Operator))
+                    Add($"It can't use {filter.Operator} on {field.Name} ({field.Type}).");
             }
         }
         return issues;

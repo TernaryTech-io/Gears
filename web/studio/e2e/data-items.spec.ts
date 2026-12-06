@@ -35,7 +35,7 @@ const projectPage = {
   ]
 }
 
-async function serve(page: Page, saved: unknown[]) {
+async function serve(page: Page, saved: unknown[], shown: object = projectPage) {
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -52,8 +52,8 @@ async function serve(page: Page, saved: unknown[]) {
       saved.push(body.page)
       return json(route, { commit: 'def', pages: [body.page], issues: [] })
     }
-    if (path === '/api/projects/p1/pages') return json(route, { commit: 'abc', pages: [projectPage], issues: [] })
-    if (path === '/api/projects/p1/pages/Project') return json(route, { commit: 'abc', page: projectPage })
+    if (path === '/api/projects/p1/pages') return json(route, { commit: 'abc', pages: [shown], issues: [] })
+    if (path === '/api/projects/p1/pages/Project') return json(route, { commit: 'abc', page: shown })
     if (path === '/api/projects/p1/modules') return json(route, { commit: 'abc', modules: [], issues: [] })
     if (path === '/api/projects/p1/footer') return json(route, { commit: 'abc', footer: null, issues: [] })
     if (path === '/api/projects/p1/app-builder')
@@ -164,4 +164,33 @@ test('Taking away a related item that a component reads asks first', async ({ pa
   await editing.getByRole('button', { name: 'Save' }).click()
   await expect(editing).toBeHidden()
   await expect(page.getByRole('button', { name: 'Edit projectTasks' })).toHaveCount(0)
+})
+
+test('A container\'s filters are on a model, and say which components inside they reach', async ({ page }) => {
+  const saved: unknown[] = []
+  await serve(page, saved, {
+    name: 'Project', props: { title: 'Project' },
+    data: [{ id: 'd-tasks', name: 'tasks', kind: 'model', source: null, model: 'Task', query: null }],
+    components: [{
+      id: 'ct', type: 'container', name: 'board', layout: { x: 0, y: 0, w: 12, h: 30 }, props: { title: 'Board' },
+      slots: { body: [{ id: 't', type: 'table', name: 'taskTable', layout: { x: 0, y: 0, w: 12, h: 20 }, props: { data: { item: 'tasks', pageSize: 25 } } }] }
+    }]
+  })
+  await page.goto('/projects/p1/pages?page=Project')
+  await page.getByRole('tab', { name: 'Outline' }).click()
+  await page.locator('.outline').getByText('board', { exact: true }).click()
+  await page.getByRole('tab', { name: 'Data' }).click()
+  // A new filter starts on the model the page's Model item reads.
+  await page.getByRole('button', { name: 'Add a filter' }).click()
+  await expect(page.getByRole('combobox', { name: 'Filter 1 model' }).locator('option:checked')).toHaveText('Task')
+  await expect(page.getByText('Filters taskTable.')).toBeVisible()
+  // On another model, it reaches nothing inside.
+  await page.getByRole('combobox', { name: 'Filter 1 model' }).selectOption({ label: 'Project' })
+  await expect(page.getByText('Nothing inside reads Project rows yet.')).toBeVisible()
+  await page.getByRole('combobox', { name: 'Filter 1 model' }).selectOption({ label: 'Task' })
+
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => saved.length).toBe(1)
+  const board = (saved[0] as { components: { props: { filters?: unknown[] } }[] }).components[0]!
+  expect(board.props.filters).toEqual([expect.objectContaining({ model: 'Task', field: 'Id', operator: 'Equals' })])
 })

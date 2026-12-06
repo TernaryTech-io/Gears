@@ -1,7 +1,6 @@
 <script setup lang="ts">
-// One filter of a data item, or a component's own: a field, a comparison, and a value that's fixed
-// (one, two for Between, or a list), another component's, or (a data item's) an expression's, such
-// as {{ page.record.Id }} (Page-Records-Plan step 3). While a component's or an expression's value
+// One of a component's filters: a field, a comparison, and a value that's fixed (one, two for
+// Between, or a list), another component's, or an expression's, such as {{ project.record.Id }}. While a component's or an expression's value
 // is empty, the filter is skipped, matches nothing, or matches an empty field, as When empty says.
 // A dataset's field (StatusId) takes the dataset's values, chosen from its list: Gears turns them
 // into each environment's record ids when the rows are read (AI-Build-Quality-Plan step 1).
@@ -40,7 +39,7 @@ const sourceItems = computed(() => [
 ])
 function chooseValueSource(value: string | number | undefined) {
   set(value === 'component' ? { component: '', expression: null, value: null, values: null, whenEmpty: null }
-    : value === 'expression' ? { component: null, expression: '{{ page.record.Id }}', value: null, values: null, whenEmpty: null }
+    : value === 'expression' ? { component: null, expression: '', value: null, values: null, whenEmpty: null }
       : { component: null, expression: null, value: '', values: null, whenEmpty: null })
 }
 const whenEmptyItems = [
@@ -87,7 +86,7 @@ const placeholder = computed(() => {
       <TTabs :model-value="source" :items="sourceItems" variant="segmented" size="sm" :class="{ 'pe-none opacity-50': disabled }" aria-label="Its value"
         @update:model-value="chooseValueSource" />
       <template v-if="fromExpression || fromComponent">
-        <ExpressionInput v-if="fromExpression" :model-value="filter.expression ?? ''" :from="from ?? null" whole placeholder="{{ page.record.Id }}"
+        <ExpressionInput v-if="fromExpression" :model-value="filter.expression ?? ''" :from="from ?? null" whole placeholder="{{ project.record.Id }}"
           aria-label="Filter expression" :disabled="disabled" @update:model-value="v => set({ expression: v })" />
         <TSelect v-else :model-value="filter.component || null" :items="componentItems" size="sm" placeholder="Choose an input" :disabled="disabled"
           aria-label="Component" @update:model-value="v => v && set({ component: v })" />

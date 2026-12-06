@@ -31,6 +31,7 @@ import FieldsField from './FieldsField.vue'
 import FormFieldField from './FormFieldField.vue'
 import ModuleInputsField from './ModuleInputsField.vue'
 import ModuleDataInputsField from './ModuleDataInputsField.vue'
+import ContainerFiltersField from './ContainerFiltersField.vue'
 import { api, errorText } from '../../api'
 import { fieldsFor, savesTo, usePageData } from './pageData'
 
@@ -131,7 +132,7 @@ function detach() {
 // ---- Tabs ----
 type InspectorTab = 'properties' | 'events' | 'data'
 /** A property choosing the component's data (a data item, a form's field): it's under Data. */
-const isDataProperty = (d: PropertyDefinition) => d.kind === 'Data' || d.kind === 'FormField'
+const isDataProperty = (d: PropertyDefinition) => d.kind === 'Data' || d.kind === 'FormField' || d.kind === 'ContainerFilters'
 const dataProperties = computed(() => (component.value ? type.value.properties.filter(p => isDataProperty(p) && applies(p)) : []))
 const hasEvents = computed(() => !footerMode.value && (type.value.events.length > 0 || type.value.methods.length > 0) && !(moduleMode.value && !component.value))
 const hasData = computed(() => !footerMode.value && (!component.value || dataProperties.value.length > 0))
@@ -245,6 +246,8 @@ const where = computed(() => {
         <div class="vstack gap-2">
           <template v-for="definition in dataProperties" :key="`${builder.selected.value ?? PAGE}.${definition.key}`">
             <DataField v-if="definition.kind === 'Data'" :definition="definition" :component="component!"
+              :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
+            <ContainerFiltersField v-else-if="definition.kind === 'ContainerFilters'" :definition="definition" :component="component!"
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <FormFieldField v-else :definition="definition" :component="component!" :value="builder.prop(component, definition.key)" :disabled="disabled" />
           </template>

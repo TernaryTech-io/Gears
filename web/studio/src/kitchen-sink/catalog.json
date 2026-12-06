@@ -2391,6 +2391,24 @@
           "unit": null,
           "optionIcons": false,
           "picker": null
+        },
+        {
+          "key": "filters",
+          "label": "Filters",
+          "section": "Content",
+          "kind": "ContainerFilters",
+          "default": [],
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Filters on a model, for every component inside that reads a Model item of it, on top of its own: a dashboard\u0027s date range, say. A value can be fixed, a component\u0027s or an expression\u0027s.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
         }
       ],
       "events": [
@@ -5762,6 +5780,24 @@
           "picker": null
         },
         {
+          "key": "filters",
+          "label": "Filters",
+          "section": "Content",
+          "kind": "ContainerFilters",
+          "default": [],
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Filters on a model, for every component inside that reads a Model item of it, on top of its own: a dashboard\u0027s date range, say. A value can be fixed, a component\u0027s or an expression\u0027s.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
           "key": "collapsed",
           "label": "Collapsed",
           "section": "Interaction",
@@ -6451,6 +6487,24 @@
           "unit": null,
           "optionIcons": false,
           "picker": null
+        },
+        {
+          "key": "filters",
+          "label": "Filters",
+          "section": "Content",
+          "kind": "ContainerFilters",
+          "default": [],
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Filters on a model, for every component inside that reads a Model item of it, on top of its own: a dashboard\u0027s date range, say. A value can be fixed, a component\u0027s or an expression\u0027s.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
         }
       ],
       "events": [
@@ -7127,6 +7181,24 @@
           "maxLength": null,
           "bindable": false,
           "help": "The space around it in its place.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "filters",
+          "label": "Filters",
+          "section": "Content",
+          "kind": "ContainerFilters",
+          "default": [],
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Filters on a model, for every component inside that reads a Model item of it, on top of its own: a dashboard\u0027s date range, say. A value can be fixed, a component\u0027s or an expression\u0027s.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false,

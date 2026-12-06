@@ -267,11 +267,25 @@ Components that hold other components. Each lays them out on its own 12-column *
 
 ### Data item
 
-A named piece of data assigned to a page, a container or a panel: a model (of the Project Database or an External Data Source) with its filters and default sort, or a saved query. Only the components under where it's assigned can use it, and each of them (a table, chart, card, list view, form) reads its own page, sort or totals from it. A module is made from a container with its data items. Named like a component (`openTickets`), and unique along the scopes above it.
+A named piece of data on a page: what data the page works with, not how it's shown. It has one of three kinds:
+
+- **Model item**: a model's rows (of the Project Database or an External Data Source), with the has-one relations each row includes (`row.Client`).
+- **Record item**: one record of a model, found by its Record id (usually the page's address value, `{{ page.params.id }}`), read as `{{ order.record.Total }}` with `order.found`. A form edits a Record item.
+- **Query item**: a shared saved query's rows.
+
+An item has no filters, sort or transformer: each component reading it (a table, chart, card, list view) has its own, and reads its own page, sort or totals from it. It can refresh every so many seconds, and has load, error and (a Record item) notFound events. Named like a component (`openTickets`), unique on the page.
+
+### Child item
+
+A data item read through a Record item's relation, made when the relation is chosen as one of its related items: a has-one is a Record item (an order's Customer), a has-many a Model item (an order's Lines). It reads nothing while its parent has no record, and can have children of its own. A row added through a child Model item (an Editable table) belongs to the parent: it gets the parent's key.
+
+### Container filter
+
+A filter on a container, on a model: every component inside the container that reads a Model item of that model adds it to its own filters. How several components share one condition, such as a dashboard's date range. Its value can be fixed, a component's or an expression's.
 
 ### Page variable
 
-A named value kept while a page is open (text, number, yes/no, list or object), set by event handlers and read by expressions. A container can have its own, seen only inside it, as its data items are.
+A named value kept while a page is open (text, number, yes/no, list or object), set by event handlers and read by expressions.
 
 ### Expression
 
@@ -295,7 +309,7 @@ Builds modules out of components.
 
 ### Module
 
-A reusable collection of components, usually several, designed to be placed on many pages so the same thing isn't built over and over (for example, a customer summary: stat cards, a chart and a table). Changing a module changes it on every page it's on. It has its own data items and variables, and takes **inputs** from the page it's on (a customer's Id): variables the page sets on each **Module component** that places it. The names inside it are its own; the page reads them through the Module component (`customerSummary1.ordersTable`).
+A reusable collection of components, usually several, designed to be placed on many pages so the same thing isn't built over and over (for example, a customer summary: stat cards, a chart and a table). Changing a module changes it on every page it's on. It has its own data items and variables, and takes **inputs** from the page it's on (a customer's Id): variables the page sets on each **Module component** that places it. Its **data inputs** are Record or Model items the page gives it (a Record of Customer): the Module component maps each to one of the page's items, which the module reads as its own. The names inside it are its own; the page reads them through the Module component (`customerSummary1.ordersTable`).
 
 (Earlier, "module" meant one table, form or detail view; those are now components.)
 

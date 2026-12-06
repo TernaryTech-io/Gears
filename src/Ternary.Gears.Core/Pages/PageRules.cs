@@ -514,6 +514,20 @@ public static partial class PageRules
                     Add($"{path}.filters[{f}]", $"Its filter's expression: {filterProblem}");
             }
         }
+        // A container's filters: their components are on the page, and their expressions read where the container is.
+        foreach (var (container, _) in All(page).Where(c => ComponentCatalog.Containers.Contains(c.Component.Type)))
+        {
+            var filters = ContainerFilter.Of(container.Props.GetValueOrDefault("filters"));
+            for (var f = 0; f < filters.Count; f++)
+            {
+                var filter = filters[f].Filter;
+                if (filter.Component is { Length: > 0 } from && !byName.ContainsKey(from) && page.Variables.All(v => !v.Input || v.Name != from))
+                    Add($"{container.Name}.filters[{f}]", $"It takes {from}'s value, but there's no component named {from} on the page.");
+                if (filter.Expression is { Length: > 0 } expression && PageExpressions.Has(expression)
+                    && PageExpressions.Check(expression, ScopeOf(rows.GetValueOrDefault(container)), true) is { } problem)
+                    Add($"{container.Name}.filters[{f}]", $"Its expression: {problem}");
+            }
+        }
         return issues;
 
         void CheckItems()
@@ -959,6 +973,8 @@ public static partial class PageRules
                         || AsString(g.Value) is { Length: <= 1000 }))
                     ? null
                     : $"it must be at most {ModuleRules.MaxInputs} inputs' values, each text (at most 1,000 characters), a number, or yes or no.";
+            case PropertyKind.ContainerFilters:
+                return CheckContainerFilters(value);
             case PropertyKind.ModuleDataInputs:
                 return value is JsonObject mapped && mapped.Count <= ModuleRules.MaxInputs
                     && mapped.All(g => IsValidComponentName(g.Key) && (g.Value is null || AsString(g.Value) is { } item && (item.Length == 0 || IsValidComponentName(item))))
@@ -1006,6 +1022,32 @@ public static partial class PageRules
 
     /// <summary>The most columns a data component lists.</summary>
     public const int MaxColumns = 200;
+
+    /// <summary>A container's filters: each a model's, with a field, a comparison and a value (as a component's filter).</summary>
+    private static string? CheckContainerFilters(JsonNode value)
+    {
+        if (value is not JsonArray filters || filters.Count > MaxFilters)
+            return $"it must be a list of at most {MaxFilters} filters.";
+        foreach (var node in filters)
+        {
+            if (node is not JsonObject filter || AsString(filter["model"]) is not { Length: > 0 and <= 200 })
+                return "each filter names the model it's on: its components reading a Model item of that model take it.";
+            if (filter["source"] is { } source && AsString(source) is not { Length: <= 200 })
+                return "a filter's source is an External Data Source's name, or none for the Project Database.";
+            if (!Enum.TryParse<Ternary.Data.Query.FilterOperator>(AsString(filter["operator"]), out _))
+                return "each filter needs a field and a comparison Gears knows.";
+            string[] keys = ["model", "source", "field", "operator", "value", "values", "component", "expression", "whenEmpty"];
+            if (filter.Select(p => p.Key).FirstOrDefault(k => !keys.Contains(k)) is { } unknown)
+                return $"a filter has no setting {unknown}.";
+        }
+        var read = ContainerFilter.Of(value);
+        if (read.Count != filters.Count)
+            return "a filter's settings must be a model, a field, a comparison, and a value, values, component or expression (text).";
+        foreach (var filter in read)
+            if (FilterProblem(filter.Filter) is { } problem)
+                return $"a filter {problem}";
+        return null;
+    }
 
     private static string? CheckData(JsonNode value)
     {
