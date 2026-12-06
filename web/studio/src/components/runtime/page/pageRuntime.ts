@@ -619,16 +619,20 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     dropUploads(form)
     fillForm(form, record)
   }
-  for (const form of byId.values()) {
-    if (form.type !== 'form') continue
-    forms[form.id]!.mode = ['create', 'edit', 'view'].includes(String(prop(form, 'mode') ?? '')) ? String(prop(form, 'mode')) : 'create'
-    watch(() => {
-      const item = formItem(form)
-      return item ? JSON.stringify(itemState[item.id]?.record ?? null) : null
-    }, (now, before) => {
-      showItemRecord(form)
-      if (now !== before && now !== 'null' && forms[form.id]!.mode !== 'create') void fire(form, 'load')
-    }, { immediate: true })
+  for (const form of byId.values())
+    if (form.type === 'form') forms[form.id]!.mode = ['create', 'edit', 'view'].includes(String(prop(form, 'mode') ?? '')) ? String(prop(form, 'mode')) : 'create'
+  /** Each form follows its Record item's record: started once the runtime is set up (its items' state is below). */
+  function watchForms() {
+    for (const form of byId.values()) {
+      if (form.type !== 'form') continue
+      watch(() => {
+        const item = formItem(form)
+        return item ? JSON.stringify(itemState[item.id]?.record ?? null) : null
+      }, (now, before) => {
+        showItemRecord(form)
+        if (now !== before && now !== 'null' && forms[form.id]!.mode !== 'create') void fire(form, 'load')
+      }, { immediate: true })
+    }
   }
   /** Opens a form in its mode: creating, at its inputs' defaults; editing or viewing, its Record item's record. */
   function openForm(form: PageComponent, mode?: string) {
@@ -1009,7 +1013,8 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     data.refreshModel?.(model)
   }
   /** The data item a handler means by `name`. */
-  const itemNamed = (name: string) => (page.data ?? []).find(i => i.name === name) ?? null
+  // A function, not a const: forms' watches find their item while the runtime is still being set up.
+  function itemNamed(name: string) { return (page.data ?? []).find(i => i.name === name) ?? null }
   function fireItem(id: string, event: string) {
     const item = itemById(id)
     if (item) run(item.events ?? [], event, undefined, null)
@@ -1544,6 +1549,8 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     if (after?.length) await runList(after, from)
     return outcome !== 'cancelled'
   }
+
+  watchForms()
 
   return {
     page, catalog, data, types, typeOf, definition, prop, hidden, setHidden, collapsed, steps, step, value, setValue, problem, check, registerFocus,

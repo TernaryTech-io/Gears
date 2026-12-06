@@ -292,16 +292,27 @@ step needs them.
   `docs.spec.ts` screenshots, which have Windows pictures only.
 
 ### Phase 4: the test components
-- `[ ]` **4.1** Table and Advanced table on Model and Query items.
-- `[ ]` **4.2** Form on a Record item.
-- `[ ]` **4.3** Table, Advanced table and Editable table on a Record item's child, in a form and
-  outside one; adding fills in the key.
-- `[ ]` **4.4 Exit test:**
-  - a Projects page (a Model item, in a table)
-  - a Project page (a Record item by `?id=`) with its Client (a child Record item) and its Tasks
-    (a child Model item in an Editable table; a task added there belongs to the project)
-  - a Client page listing the client's Orders
-  - a refresh interval
+- `[x]` **4.1** A Table on a Model item reads with its own filter and sort; an Advanced table reads a
+  Query item (`e2e/page-data-components.spec.ts`).
+- `[x]` **4.2** A Form on a Record item shows its record and saves it, and the item is read again.
+  Without a record, a form in Edit mode creates one, and the page's address takes it.
+- `[x]` **4.3** Editable tables on the Record item's child Model item, in the form and outside it,
+  show only its rows. A row added there takes the parent's key from the read's `child`. Without a
+  record, Add row is off and says why; once the form makes one, it's on.
+  - **Decided along the way:** in a child item's table, the key pointing back to the parent isn't
+    edited, since a row changed there would leave the table. Tables don't show key columns by
+    default, so no test covers this.
+- `[x]` **4.4 Exit test** (`PageDataExitTests`, a real app):
+  - the Projects page (a Model item, in a table)
+  - the Project page (a Record item by `?id=`) with its Client (a child Record item) and its Tasks
+    (a child Model item in an Editable table). A task added with the key the read gives belongs to
+    the project.
+  - a project with no client reads none; without a project, its children read nothing
+  - the Client page listing the client's Orders (through `Order.Client`)
+  - a refresh interval of 30 seconds kept; 3 refused
+- **Bugs found:** a page with a form on a Record item crashed as it opened. The form's watch ran
+  while the runtime was still being set up, before `itemNamed` and the items' state existed. The
+  watches start at the end of setup now.
 
 ### Phase 5: modules
 - `[ ]` **5.1 Data inputs**, mapped or made when a module is placed (Q1).
@@ -356,3 +367,7 @@ step needs them.
   specs' fake servers (Playwright's Chromium installed on this machine for it). Found on the way:
   the checkbox ids in a `TFormField` (3.2). In those specs, a component's filter arrives as the
   read's `filter`, already worked out, and a total is a Count aggregate (column `v`).
+- 2026-12-05: Phase 4 done. Its browser spec found that forms on Record items crashed the page
+  (Phase 2's form watch ran too early). The e2e fake servers need `/api/projects/{id}/app-stub`
+  for anything that saves through the app, or the app's address has `undefined` in it. A form with
+  no mode set is in Create mode.

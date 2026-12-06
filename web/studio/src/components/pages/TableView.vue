@@ -191,7 +191,9 @@ const readOnlyReason = computed(() => {
   return runtimeModel.value ? null : `${binding.value.model} isn't in this environment's app yet.`
 })
 const canEdit = computed(() => editing.value && !props.preview && isBound(binding.value) && !readOnlyReason.value)
+// A child item's key pointing back to its parent isn't edited: a row changed there would leave the table.
 const editableColumn = (field: string) => canEdit.value && editable.value.has(field) && settingsOf(field)?.settings.editable !== false
+  && !(binding.value.parent && field === keptTo.value?.targetKey)
 /** The rows as they were loaded, kept for each row being changed (to tell what someone else changed). */
 const loadedRows = new Map<string, Record<string, unknown>>()
 const original = (key: string) => loadedRows.get(key) ?? (() => {
