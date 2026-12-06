@@ -63,7 +63,7 @@ public class AiBuildExitTests
         { "page": { "name": "Report", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ report.record.Title }}" },
           "data": [ { "name": "report", "model": "ExpenseReport", "kind": "record", "recordId": "{{ page.params.id }}" } ],
           "components": [ { "type": "module", "name": "reportDetails", "layout": { "x": 0, "y": 0, "w": 12, "h": 60 },
-            "props": { "module": "ExpenseReport details", "inputs": { "recordId": "{{ report.record.Id }}" } } } ] } }
+            "props": { "module": "ExpenseReport details", "dataInputs": { "record": "report" } } } ] } }
         """;
     // The dashboard: what's waiting, by the status's value (not its key, which each environment's database gives its own).
     private const string Dashboard = """

@@ -236,6 +236,23 @@ public static partial class PageRules
                 issues.Add(new(page.Name, $"{component.Name}.inputs", $"{module.Name} has no input {unknown}."));
             foreach (var input in module.Inputs.Where(i => i.Required && (given[i.Name] is null || AsString(given[i.Name]) is "")))
                 issues.Add(new(page.Name, $"{component.Name}.inputs", $"{module.Name} needs its input {input.Name}."));
+            // Its data inputs: each given one of the page's items, of the input's kind and model (and data source).
+            var mapped = component.Props.GetValueOrDefault("dataInputs") as JsonObject ?? [];
+            foreach (var (inputName, value) in mapped)
+            {
+                var path = $"{component.Name}.dataInputs";
+                if (module.DataInputs.FirstOrDefault(i => i.Name == inputName) is not { } input)
+                {
+                    issues.Add(new(page.Name, path, $"{module.Name} has no data input {inputName}."));
+                    continue;
+                }
+                if (AsString(value) is not { Length: > 0 } itemName)
+                    continue;
+                if (page.Data.FirstOrDefault(i => i.Name == itemName) is not { } item)
+                    issues.Add(new(page.Name, path, $"Its data input {inputName} reads {itemName}, but the page has no data item {itemName}."));
+                else if (item.Kind != input.Kind || item.Model != input.Model || (item.Source ?? "") != (input.Source ?? ""))
+                    issues.Add(new(page.Name, path, $"Its data input {inputName} is {InputLabel(input)}: {itemName} is {InputLabel(item)}."));
+            }
         }
         return issues;
     }
@@ -537,6 +554,24 @@ public static partial class PageRules
                 if (item.RefreshSeconds != 0 && item.RefreshSeconds is < MinRefreshSeconds or > MaxRefreshSeconds)
                     Add(label, $"It refreshes every {MinRefreshSeconds} to {MaxRefreshSeconds:N0} seconds, or never (0).");
 
+                // A module's data input: a record or a model's rows the page gives it, as it reads them.
+                if (item.Input)
+                {
+                    if (!page.IsModule)
+                        Add(label, "Only a module's data items are inputs: a page's items are its own.");
+                    else if (item.IsQuery)
+                        Add(label, "A data input is a Record or Model item: a record, or a model's rows, that the page gives the module.");
+                    else if (string.IsNullOrEmpty(item.Model))
+                        Add(label, "Say which model the page gives it: a Record of Customer, or Customer rows.");
+                    if (item.IsChild || !string.IsNullOrEmpty(item.Relation))
+                        Add(label, "A data input isn't a child item: the page gives it.");
+                    if (!string.IsNullOrEmpty(item.RecordId) || !string.IsNullOrEmpty(item.RecordField))
+                        Add(label, "A data input has no Record id or Found by: it's the page item's record.");
+                    if (item.Include is { Count: > 0 } || item.RefreshSeconds != 0 || item.Events.Count > 0)
+                        Add(label, "A data input reads as the page's item: what it includes, how often it refreshes and its events are that item's.");
+                    continue;
+                }
+
                 // What each kind reads.
                 if (item.IsQuery)
                 {
@@ -590,6 +625,11 @@ public static partial class PageRules
             }
         }
     }
+
+    /// <summary>What a data input (or the item given it) reads, as the Page Builder says it: a Record of Customer, Customer rows.</summary>
+    public static string InputLabel(DataItem item)
+        => (item.IsRecord ? $"a Record of {item.Model}" : item.IsQuery ? "a saved query's rows" : $"{item.Model} rows")
+           + (string.IsNullOrEmpty(item.Source) ? "" : $" from {item.Source}");
 
     /// <summary>A kind as the Page Builder names it (Model, Record, Query).</summary>
     private static string KindLabel(string kind) => kind.Length == 0 ? kind : char.ToUpperInvariant(kind[0]) + kind[1..];
@@ -919,6 +959,11 @@ public static partial class PageRules
                         || AsString(g.Value) is { Length: <= 1000 }))
                     ? null
                     : $"it must be at most {ModuleRules.MaxInputs} inputs' values, each text (at most 1,000 characters), a number, or yes or no.";
+            case PropertyKind.ModuleDataInputs:
+                return value is JsonObject mapped && mapped.Count <= ModuleRules.MaxInputs
+                    && mapped.All(g => IsValidComponentName(g.Key) && (g.Value is null || AsString(g.Value) is { } item && (item.Length == 0 || IsValidComponentName(item))))
+                    ? null
+                    : $"it must be at most {ModuleRules.MaxInputs} data inputs, each given a data item's name.";
             case PropertyKind.FormField:
                 return AsString(value) is { } formField && (formField.Length == 0 || FieldName().IsMatch(formField)) ? null : "it must be a field's name.";
             case PropertyKind.Fields:
@@ -1890,7 +1935,8 @@ public static partial class PageRules
 
     private static string? AsString(JsonNode? value) => value is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
 
-    private static string? Text(Dictionary<string, JsonNode?> props, string key) => AsString(props.GetValueOrDefault(key));
+    /// <summary>A property's value as text; <see langword="null"/> when it isn't text.</summary>
+    public static string? Text(Dictionary<string, JsonNode?> props, string key) => AsString(props.GetValueOrDefault(key));
 
     #endregion
 

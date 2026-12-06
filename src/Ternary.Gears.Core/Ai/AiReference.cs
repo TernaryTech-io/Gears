@@ -163,10 +163,10 @@ public static class AiReference
 
         A record page: params [{ "name": "id", "type": "text" }], a Record item for the record (customer), the title "{{ customer.record.Name }}".
         - A row of action buttons (Edit, and each step of its status, running a workflow).
-        - A tabbedContainer: Details holds the module "<Model> details" (input recordId "{{ customer.record.Id }}"); then a tab for each kind of related record,
+        - A tabbedContainer: Details holds the module "<Model> details" ("dataInputs": { "record": "customer" }, the page's Record item); then a tab for each kind of related record,
           an advancedTable whose data filters on the key that points here ({ "field": "CustomerId", "operator": "Equals", "expression": "{{ customer.record.Id }}" }).
-        - A modalPanel frame holding the module "<Model> form" (recordId the record's Id), shown by Edit: { "event": "click", "action": "controlComponent", "target": "editPanel", "method": "show" }.
-        Gears makes "<Model> form" (create, or edit the record its recordId names) and "<Model> details" (the same, to read) for every model: use them, don't rebuild their fields.
+        - A modalPanel frame holding the module "<Model> form" ("dataInputs": { "record": "customer" }), shown by Edit: { "event": "click", "action": "controlComponent", "target": "editPanel", "method": "show" }.
+        Gears makes "<Model> form" (edit the record its data input record is given, or create one when that has none) and "<Model> details" (the same, to read) for every model: use them, don't rebuild their fields.
 
         Charts: lineChart or areaChart for a value over time; barChart to compare a few things (horizontal for names); pieChart (donut) for the parts of a whole (6 or fewer);
         stackedBarChart to split a comparison by a dataset ("splitBy"). Each: "chart": { "x": { "field": ... }, "series": [ { "field": "Price", "aggregate": "Sum", "label": "Value" } ], "limit": 12 }.
@@ -254,7 +254,7 @@ public static class AiReference
               "props": { "tabs": [ { "value": "details", "label": "Details", "icon": "list-details" }, { "value": "jobs", "label": "Jobs", "icon": "tool" } ] },
               "slots": {
                 "details": [ { "type": "module", "name": "customerDetails", "layout": { "x": 0, "y": 0, "w": 12, "h": 60 },
-                  "props": { "module": "Customer details", "inputs": { "recordId": "{{ customer.record.Id }}" } } } ],
+                  "props": { "module": "Customer details", "dataInputs": { "record": "customer" } } } ],
                 "jobs": [ { "type": "advancedTable", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 48 },
                   "props": { "data": { "item": "jobs", "pageSize": 25, "sort": { "field": "Due", "descending": true },
                     "filters": [ { "field": "CustomerId", "operator": "Equals", "expression": "{{ customer.record.Id }}" } ] }, "columns": [
@@ -265,7 +265,7 @@ public static class AiReference
           "frames": [
             { "type": "modalPanel", "name": "editPanel", "props": { "title": "Edit customer", "size": "large" },
               "slots": { "body": [ { "type": "module", "name": "customerForm", "layout": { "x": 0, "y": 0, "w": 12, "h": 60 },
-                "props": { "module": "Customer form", "inputs": { "recordId": "{{ customer.record.Id }}" } } } ] } }
+                "props": { "module": "Customer form", "dataInputs": { "record": "customer" } } } ] } }
           ]
         }
         """;

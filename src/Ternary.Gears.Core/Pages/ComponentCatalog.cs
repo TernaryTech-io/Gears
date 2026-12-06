@@ -124,7 +124,9 @@ public enum PropertyKind
     /// <summary>A menu's items: <c>{ id, label, icon, disabled, danger, divider }</c> (<see cref="MenuItem"/>).</summary>
     MenuItems,
     /// <summary>Where a link goes: <c>{ to, page, values, url, newTab }</c> (<see cref="LinkTarget"/>).</summary>
-    Link
+    Link,
+    /// <summary>A Module component's data inputs: for each, by name, the page's data item it's given (of the input's kind and model).</summary>
+    ModuleDataInputs
 }
 
 /// <summary>Shows a property in the inspector only while another one has one of these values (the stack's settings while the layout is a stack).</summary>
@@ -1394,6 +1396,10 @@ public static class ComponentCatalog
                 new("inputs", "Inputs", Content, PropertyKind.ModuleInputs)
                 {
                     Default = new JsonObject(), Help = "Each input's value: fixed, or an expression ({{ ordersTable.selectedRow.CustomerId }}). Left empty, its default."
+                },
+                new("dataInputs", "Data inputs", Content, PropertyKind.ModuleDataInputs)
+                {
+                    Default = new JsonObject(), Help = "The page's data item each of its data inputs reads: one of the same kind and model (a Record of Customer). One that's given none reads nothing."
                 },
                 // Its place is a least height: a form that grows with its record makes it taller, not a scroll bar.
                 Height(),

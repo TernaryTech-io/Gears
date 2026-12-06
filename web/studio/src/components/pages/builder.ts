@@ -95,6 +95,11 @@ function prune(list: ComponentEventHandler[] | undefined, gone: Set<string>): Co
 }
 
 /** Whose event handlers: the page's, a component's, or a data item's (by id). */
+/** A data item a component reads: by a data property (`key`), or a Module component's data input (`input`). */
+export interface ItemRead { key: string; name: string; id: string | null; input?: string }
+/** A component reading a data item, and how. */
+export interface ItemUser { component: PageComponent; key: string; input?: string }
+
 export type HandlerOwner = { kind: 'page' } | { kind: 'component'; id: string } | { kind: 'item'; id: string }
 
 /** A short random id for a component or handler. */
@@ -310,30 +315,43 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
   /** The data item named `name`. */
   const itemFor = (name: string): DataItem | null => (page.value.data ?? []).find(i => i.name === name) ?? null
 
-  /** What reads `component`'s data properties, by key: the item ids they find. */
-  function readsOf(component: PageComponent): { key: string; name: string; id: string | null }[] {
-    const found: { key: string; name: string; id: string | null }[] = []
-    for (const p of types.get(component.type)?.properties ?? [])
-      if (p.kind === 'Data') {
-        const v = component.props?.[p.key]
-        if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.item === 'string' && v.item)
-          found.push({ key: p.key, name: v.item, id: itemFor(v.item)?.id ?? null })
-      }
+  /**
+   * What reads `component`'s data properties, by key: the item ids they find. A Module component's
+   * data inputs (`input`: which) each read the page item they're mapped to.
+   */
+  function readsOf(component: PageComponent): ItemRead[] {
+    const found: ItemRead[] = []
+    for (const p of types.get(component.type)?.properties ?? []) {
+      const v = component.props?.[p.key]
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue
+      if (p.kind === 'Data' && typeof v.item === 'string' && v.item)
+        found.push({ key: p.key, name: v.item, id: itemFor(v.item)?.id ?? null })
+      if (p.kind === 'ModuleDataInputs')
+        for (const [input, name] of Object.entries(v))
+          if (typeof name === 'string' && name) found.push({ key: p.key, input, name, id: itemFor(name)?.id ?? null })
+    }
     return found
   }
 
-  /** The components (and which of their data properties) that read the data item `id`. */
-  function usersOf(id: string): { component: PageComponent; key: string }[] {
-    const found: { component: PageComponent; key: string }[] = []
+  /** The components (and which of their data properties, or a Module component's data input) that read the data item `id`. */
+  function usersOf(id: string): ItemUser[] {
+    const found: ItemUser[] = []
     for (const { component } of all())
-      for (const read of readsOf(component)) if (read.id === id) found.push({ component, key: read.key })
+      for (const read of readsOf(component)) if (read.id === id) found.push({ component, key: read.key, ...(read.input ? { input: read.input } : {}) })
     return found
+  }
+  /** Points what reads an item at another name: a data property's item, or a data input's mapping. */
+  function pointAt({ component, key, input }: ItemUser, name: string) {
+    const v = component.props![key] as Record<string, JsonValue>
+    if (input) v[input] = name
+    else v.item = name
   }
 
   /** Settings an item no longer has are left out of the file. */
   function tidyItem(item: DataItem) {
     const optional = ['recordId', 'recordField', 'include', 'refreshSeconds', 'parent', 'relation'] as const
     for (const key of optional) if (item[key] === null || item[key] === undefined) delete item[key]
+    if (!item.input) delete item.input
     if (!item.events?.length) delete item.events
   }
 
@@ -355,7 +373,7 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     const users = usersOf(item.id)
     const before = item.name
     item.name = name
-    for (const { component, key } of users) (component.props![key] as Record<string, JsonValue>).item = name
+    for (const user of users) pointAt(user, name)
     // Event handlers that call it follow, unless a component has the old name.
     if (![...all()].some(l => l.component.name === before)) {
       for (const h of allHandlers()) if (h.target === before) h.target = name
@@ -422,8 +440,13 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
         data.push(item)
       }
       tidyItem(item)
-      // Other data: its readers' columns, filters and sort start over.
-      for (const { component, key } of readers) {
+      // Other data: its readers' columns, filters and sort start over; a data input it no longer suits isn't given it.
+      for (const { component, key, input } of readers) {
+        if (input) {
+          const module = moduleNamed(component.props?.module)?.data?.find(i => i.input && i.name === input)
+          if (!module || module.model !== item.model || kindOf(module) !== kindOf(item)) delete (component.props![key] as Record<string, JsonValue>)[input]
+          continue
+        }
         const binding = component.props![key] as Record<string, JsonValue>
         delete binding.filters
         delete binding.sort
@@ -830,6 +853,62 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
   const modules = ref<ModuleDocument[]>([])
   const moduleNamed = (name: unknown) => modules.value.find(m => m.name.toLowerCase() === String(name ?? '').toLowerCase()) ?? null
 
+  /** Whether a page item can be given to a module's data input: of its kind, model and source. */
+  const suits = (item: DataItem, input: DataItem) =>
+    kindOf(item) === kindOf(input) && item.model === input.model && (item.source ?? null) === (input.source ?? null)
+  /** The page's items a module's data input can be given. */
+  const itemsGivable = (input: DataItem) => (page.value.data ?? []).filter(i => !i.input && suits(i, input))
+  /**
+   * Gives a placed module's data inputs the page's items, inside a change: each the page's one item
+   * that suits it; with none, a new one (a Record item reading the record an address value names, or
+   * a Model item); with several, none (the builder chooses).
+   */
+  function giveInputs(p: PageDocument, component: PageComponent, module: ModuleDocument) {
+    const given: Record<string, JsonValue> = {}
+    for (const input of (module.data ?? []).filter(i => i.input)) {
+      const choices = itemsGivable(input)
+      const same = choices.find(i => i.name === input.name)
+      if (same) given[input.name] = same.name
+      else if (choices.length === 1) given[input.name] = choices[0]!.name
+      else if (!choices.length && input.model) given[input.name] = makeItemFor(p, input)
+    }
+    if (Object.keys(given).length) component.props = { ...component.props, dataInputs: given }
+  }
+  /** A new page item for a data input, inside a change: a Record item reading the record a new address value names, or a Model item. Its name. */
+  function makeItemFor(p: PageDocument, input: DataItem): string {
+    const name = itemNameFor(input.model, names(), kindOf(input))
+    const address = kindOf(input) === 'record' ? addressValueFor(input.model) : null
+    ;(p.data ??= []).push({
+      id: newId(), name, kind: kindOf(input), source: input.source ?? null, model: input.model, query: null,
+      ...(address ? { recordId: `{{ page.params.${address} }}` } : {})
+    })
+    if (address) (p.params ??= []).push({ name: address, type: 'text', default: null })
+    return name
+  }
+  /** Gives a Module component's data input a page item (`item`), a new one (`'new'`), or none (null). */
+  function setDataInput(id: string, input: DataItem, item: string | null | 'new') {
+    const at = locate(id)
+    if (!at) return
+    change(p => {
+      const given = { ...(at.component.props?.dataInputs as Record<string, JsonValue> | undefined) }
+      if (item === null) delete given[input.name]
+      else given[input.name] = item === 'new' ? makeItemFor(p, input) : item
+      at.component.props = { ...at.component.props, dataInputs: given }
+    })
+  }
+  /** Shows `module` in a Module component: it takes the module's size, and its data inputs are given page items afresh. */
+  function setModule(id: string, module: ModuleDocument | null) {
+    const at = locate(id)
+    if (!at) return
+    change(p => {
+      const { dataInputs: _given, ...rest } = at.component.props ?? {}
+      at.component.props = module ? { ...rest, module: module.name } : (({ module: _module, ...others }) => others)(rest)
+      if (!module) return
+      if (at.component.layout) at.component.layout = { ...at.component.layout, w: module.width, h: module.height }
+      giveInputs(p, at.component, module)
+    })
+  }
+
   /** The names a component and what's in it read: in expressions, handlers' targets, and data bindings. */
   function namesUsedIn(component: PageComponent): Set<string> {
     const found = new Set<string>()
@@ -850,8 +929,10 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
   }
 
   /**
-   * A container's contents as a module: its components (as they're laid out in it), its own data
-   * items and those outside it that they read, the page's variables they read or set, and its size.
+   * A container's contents as a module: its components (as they're laid out in it), the page's data
+   * items they read (and the items those are under), the page's variables they read or set, and its
+   * size. A Record or Model item that isn't a child becomes a data input, which the page gives the
+   * same item when the module takes the container's place.
    */
   function moduleFrom(id: string, name: string): ModuleDocument | null {
     const at = locate(id)
@@ -861,9 +942,21 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     return {
       name, description: null, width: container.layout?.w ?? 12, height: container.layout?.h ?? 30,
       components: clone(container.slots?.body ?? []),
-      data: clone((page.value.data ?? []).filter(i => used.has(i.name))),
+      data: itemsForModule(used),
       variables: clone((page.value.variables ?? []).filter(v => used.has(v.name)))
     }
+  }
+  /** The page's items that names in `used` read, and those they're under: a Record or Model item at the top is an input. */
+  function itemsForModule(used: Set<string>): DataItem[] {
+    const all = page.value.data ?? []
+    const wanted = new Set(all.filter(i => used.has(i.name)))
+    for (const item of [...wanted])
+      for (let up = all.find(i => i.id === item.parent); up && !wanted.has(up); up = all.find(i => i.id === up!.parent)) wanted.add(up)
+    return clone(all.filter(i => wanted.has(i))).map(item => {
+      if (item.parent || kindOf(item) === 'query') return item
+      const { recordId: _id, recordField: _field, include: _include, refreshSeconds: _refresh, events: _events, ...input } = item
+      return { ...input, input: true }
+    })
   }
   /** Puts a Module component showing `module` where a container was, in its place. */
   function placeModule(id: string, module: ModuleDocument) {
@@ -874,7 +967,10 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
       id: newId(), type: 'module', name: uniqueName(/^[A-Za-z_]/.test(base) ? base : `module${base}`),
       ...(at.component.layout ? { layout: { ...at.component.layout } } : {}), props: { module: module.name }
     }
-    change(() => { at.list.splice(at.index, 1, component) })
+    change(p => {
+      at.list.splice(at.index, 1, component)
+      giveInputs(p, component, module)
+    })
     selected.value = component.id
   }
   /** The rows a container's header takes, above its body. */
@@ -893,8 +989,9 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     const id = selected.value
     const at = id ? locate(id) : null
     if (!at || at.component.type !== 'module') return
-    change(() => {
+    change(p => {
       at.component.props = { module: module.name }
+      giveInputs(p, at.component, module)
       const layout = at.component.layout
       if (!layout) return
       const owner = at.owner
@@ -923,7 +1020,9 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
   /**
    * Replaces a Module component with a container holding a copy of its module: its components and
    * data items (new ids), and its variables and inputs as the page's (an input with the value it's
-   * given, when that's fixed). Refused (with why) when one of their names is taken on the page.
+   * given, when that's fixed). A data input given a page item becomes that item: what reads the input
+   * reads it, and the items under the input are under it; one given none is the page's own. Refused
+   * (with why) when one of their names is taken on the page.
    */
   function detachModule(id: string): string | null {
     const at = locate(id)
@@ -934,7 +1033,16 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     const inside: string[] = []
     const collect = (list: PageComponent[]) => list.forEach(c => { inside.push(c.name); Object.values(c.slots ?? {}).forEach(collect) })
     collect(module.components)
-    const clash = [...inside, ...(module.data ?? []).map(i => i.name), ...(module.variables ?? []).map(v => v.name)].find(n => taken.has(n.toLowerCase()))
+    // Its data inputs, and the page items they're given.
+    const mapped = (at.component.props?.dataInputs ?? {}) as Record<string, JsonValue>
+    const inputs = new Map<string, DataItem>()
+    for (const input of (module.data ?? []).filter(i => i.input)) {
+      const named = mapped[input.name]
+      const item = typeof named === 'string' ? itemFor(named) : null
+      if (item && !item.input && suits(item, input)) inputs.set(input.name, item)
+    }
+    const items = (module.data ?? []).filter(i => inputs.get(i.name)?.name !== i.name)
+    const clash = [...inside, ...items.map(i => i.name), ...(module.variables ?? []).map(v => v.name)].find(n => taken.has(n.toLowerCase()))
     if (clash) return `${clash} is already a name on the page. Rename it there (or in the module) first.`
     const renew = (c: PageComponent): PageComponent => ({
       ...c, id: newId(), ...(c.slots ? { slots: Object.fromEntries(Object.entries(c.slots).map(([k, l]) => [k, l.map(renew)])) } : {})
@@ -946,8 +1054,27 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     }
     change(p => {
       at.list.splice(at.index, 1, container)
-      // The module's data items join the page's.
-      for (const item of clone(module.data ?? [])) (p.data ??= []).push({ ...item, id: newId() })
+      // The module's data items join the page's; a data input given a page item is that item.
+      const ids = new Map<string, string>()
+      const copies: DataItem[] = []
+      const renamed: DataItem[] = []
+      for (const item of clone(module.data ?? [])) {
+        const to = item.input ? inputs.get(item.name) : undefined
+        const { input: _input, ...rest } = item
+        const copy = { ...rest, id: newId() }
+        ids.set(item.id, to?.id ?? copy.id)
+        if (!to) copies.push(copy)
+        else if (to.name !== item.name) renamed.push(copy)
+      }
+      for (const copy of [...copies, ...renamed]) if (copy.parent) copy.parent = ids.get(copy.parent) ?? copy.parent
+      const data = (p.data ??= [])
+      data.push(...copies)
+      // What reads an input reads the page's item: renamed as the input, then the input's let go.
+      for (const copy of renamed) {
+        data.push(copy)
+        renameItemIn(copy, inputs.get(copy.name)!.name)
+        data.splice(data.indexOf(copy), 1)
+      }
       for (const v of clone(module.variables ?? [])) {
         const value = given[v.name]
         const fixed = v.input && value !== undefined && value !== null && value !== '' && !hasExpression(value)
@@ -1041,6 +1168,7 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     usersOf, saveItem, removeItem, locateItem, descendantsOf, readersUnder, childNameFor, addressValueFor,
     addVariable, setVariable, renameVariable, removeVariable, setParams,
     otherPages, handlersOf, setHandlers, itemsFor, kind, modules, moduleNamed, moduleFrom, placeModule, addModule, detachModule,
+    suits, itemsGivable, setDataInput, setModule,
     typeOf, prop, shown, previewName, partsOf, partNoun, setProp, make, canAdd, add, drop, place, remove, duplicate, rename,
     openPanel, selectionIn, select
   }

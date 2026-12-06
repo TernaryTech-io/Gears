@@ -2481,6 +2481,24 @@
           "picker": null
         },
         {
+          "key": "dataInputs",
+          "label": "Data inputs",
+          "section": "Content",
+          "kind": "ModuleDataInputs",
+          "default": {},
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "The page\u0027s data item each of its data inputs reads: one of the same kind and model (a Record of Customer). One that\u0027s given none reads nothing.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
           "key": "height",
           "label": "Height",
           "section": "Appearance",

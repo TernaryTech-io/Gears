@@ -3,7 +3,9 @@
 // own (so the names inside are the module's, and two copies on a page don't clash), with its data
 // items read by the module's name. Its inputs are the module's input variables, kept to the values
 // this component gives them (fixed, or an expression worked out where the component is; its
-// default when it gives none). The page reads into it through it: customerSummary1.ordersTable.
+// default when it gives none). Its data inputs read as the page's items this component maps them to
+// (dataInputs): their state, refreshes and a record made through the module are the page item's; one
+// given none reads nothing. The page reads into it through it: customerSummary1.ordersTable.
 // With Height Fit content (the default), its place is a least height and it grows with what's
 // inside (a form taller than its rows), pushing the page's rows below down; Fixed, it scrolls.
 import { computed, onBeforeUnmount, provide, watchEffect } from 'vue'
@@ -12,7 +14,7 @@ import type { JsonValue, PageComponent } from '../../../api'
 import { evaluateText, hasExpression } from '../../pages/expressions'
 import { asInputType, asPage, inputsOf } from '../../pages/modules'
 import { dataScopeKey } from '../../pages/pageData'
-import { createPageRuntime, pageRuntimeKey, usePageRuntime } from './pageRuntime'
+import { createPageRuntime, pageRuntimeKey, usePageRuntime, type GivenItem } from './pageRuntime'
 import PageStack from './PageStack.vue'
 
 const props = defineProps<{ component: PageComponent; height: string }>()
@@ -29,15 +31,30 @@ if (design && page) {
   provide(designKey, { ...design, editable: false })
   provide(dataScopeKey, { items: computed(() => page.data ?? []), page: computed(() => null) })
 }
+// Its data inputs: the page's items this component maps them to.
+const mapped = (() => {
+  const v = props.component.props?.dataInputs
+  return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, JsonValue> : {}
+})()
+const given: Record<string, GivenItem> = {}
+for (const input of design ? [] : (page?.data ?? []).filter(i => i.input)) {
+  const named = mapped[input.name]
+  const item = typeof named === 'string' ? parent.give?.(named, input) : null
+  if (item) given[input.name] = item
+}
 const child = page && !design
-  ? createPageRuntime(page, parent.catalog, { ...parent.data, query: () => ({}), refreshModel: model => parent.refreshModel(model), module: page.name })
+  ? createPageRuntime(page, parent.catalog, {
+    ...parent.data, query: () => ({}), refreshModel: model => parent.refreshModel(model), module: page.name,
+    given, placement: { page: parent.page.name, component: props.component.name }
+  })
   : null
 
 if (child && page) {
   provide(pageRuntimeKey, child)
   provide(dataScopeKey, {
     items: computed(() => page.data ?? []), page: computed(() => page.name), module: computed(() => page.name),
-    version: id => child.versions[id] ?? 0, reading: child.reading, transform: (owner, result) => child.transform(owner, result),
+    placement: computed(() => ({ page: parent.page.name, component: props.component.name })),
+    version: id => { const item = (page.data ?? []).find(i => i.id === id); return item ? child.versionOf(item) : child.versions[id] ?? 0 }, reading: child.reading, transform: (owner, result) => child.transform(owner, result),
     itemValues: child.itemValues
   })
   parent.registerModule(props.component, child)

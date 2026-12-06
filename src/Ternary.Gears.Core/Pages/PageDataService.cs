@@ -193,9 +193,16 @@ public sealed record PageDataSchema(IReadOnlyList<PageDataSource> Sources, IRead
 /// <param name="Aggregates">A chart's totals, worked out by the database for each group.</param>
 /// <param name="TimeZone">The reader's time zone (IANA), for a saved query's date placeholders; UTC when none.</param>
 /// <param name="ParentDefinition">On the canvas, for a child item: its parent's unsaved item.</param>
+/// <param name="Placement">
+/// For a module's data input: the page and the Module component that place the module. The input is
+/// read as the page's item that component gives it (<c>dataInputs</c>).
+/// </param>
 public sealed record PageDataRequest(string? Page, string? Item, DataItem? Definition, Dictionary<string, JsonElement>? Values, FilterGroup? Filter,
     List<QuerySort>? Sort, int Skip, int Take, List<string>? Related = null, List<QueryGroup>? GroupBy = null, List<QueryAggregate>? Aggregates = null,
-    string? Component = null, string? Module = null, string? TimeZone = null, DataItem? ParentDefinition = null);
+    string? Component = null, string? Module = null, string? TimeZone = null, DataItem? ParentDefinition = null, PageDataPlacement? Placement = null);
+
+/// <summary>Where a module is placed: the page, and the Module component on it, by name.</summary>
+public sealed record PageDataPlacement(string Page, string Component);
 
 /// <summary>A page of rows, the values in <paramref name="Columns"/>' order, and how many match in all.</summary>
 /// <param name="Related">For each key column asked for: its keys on this page, and the names of the records they point to.</param>

@@ -506,7 +506,7 @@ export interface MailServerInfo { settings: MailServerSettings | null; updatedAt
 // The component types (ComponentCatalog on the server) and pages as saved in .gears/pages/.
 export type ComponentPlacement = 'Content' | 'Frame' | 'Page'
 export type SlotLayout = 'Grid' | 'Stack'
-export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons' | 'Steps' | 'ColumnSpans' | 'Rules' | 'Options' | 'TreeOptions' | 'Tags' | 'Date' | 'Dates' | 'Time' | 'DateTime' | 'Html' | 'Css' | 'Fields' | 'FormField' | 'ModuleInputs'
+export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons' | 'Steps' | 'ColumnSpans' | 'Rules' | 'Options' | 'TreeOptions' | 'Tags' | 'Date' | 'Dates' | 'Time' | 'DateTime' | 'Html' | 'Css' | 'Fields' | 'FormField' | 'ModuleInputs' | 'ModuleDataInputs'
   | 'Data' | 'Columns' | 'Chart' | 'Json' | 'Image' | 'Pdf' | 'Total' | 'Images' | 'Gallery' | 'ButtonItems' | 'MenuItems' | 'Link'
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 /** A choice; with an icon (a Tabler icon), the inspector shows the icon with the label as its tooltip. */
@@ -1173,6 +1173,11 @@ export interface DataItem {
   refreshSeconds?: number | null
   /** What happens on its events (the catalog's dataItem type: load, error, a record's notFound). */
   events?: ComponentEventHandler[]
+  /**
+   * A module's data input: a Record or Model item the page gives it, mapped in its Module component's
+   * dataInputs to one of the page's items, which it reads as. Unmapped, it reads nothing.
+   */
+  input?: boolean
 }
 /** A data item's kind (model when it has none). */
 export const kindOf = (item: Pick<DataItem, 'kind'>): DataItemKind => item.kind ?? 'model'
@@ -1262,6 +1267,8 @@ export interface PageDataRequest {
   parentDefinition?: DataItem | null
   /** A module's data item: by the module's name (and `item`, `component`) rather than a page's. */
   module?: string | null
+  /** A module's data input: the page and Module component that place the module, whose mapping it reads by. */
+  placement?: { page: string; component: string } | null
   filter: FilterGroup | null; sort: QuerySort[]; skip: number; take: number
   /** A chart's groups and totals: the rows come back one per group, the groups' columns then the totals'. */
   groupBy?: QueryGroup[]; aggregates?: QueryAggregate[]

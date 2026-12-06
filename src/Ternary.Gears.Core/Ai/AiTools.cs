@@ -129,7 +129,7 @@ public static class AiTools
             text.Append(label).Append(": ").Append(names.Count == 0 ? "none yet" : string.Join(", ", names)).AppendLine(".");
         }
         if (madeModules.Count > 0)
-            text.Append("Modules Gears made from the models (a record page places them, its input recordId a record's Id, empty to make a new one): ")
+            text.Append("Modules Gears made from the models (a record page places them, giving the data input record one of its Record items of the model; with no record, the form makes one): ")
                 .AppendJoin(", ", madeModules).AppendLine(".");
         return text.ToString();
     }

@@ -315,8 +315,37 @@ step needs them.
   watches start at the end of setup now.
 
 ### Phase 5: modules
-- `[ ]` **5.1 Data inputs**, mapped or made when a module is placed (Q1).
-- `[ ]` **5.2** Generated form and details modules on a Record input.
+- **Decided along the way:**
+  - **The input** is a module data item with `input: true`. It's a Record or Model item only, with
+    no Record id, Found by, Include, Refresh every, events or parent. A Record input can have child
+    items in the module.
+  - **The mapping** is the Module component's `dataInputs: { input: pageItem }` (property kind
+    `ModuleDataInputs`). A page item is given to an input of its kind, model and source.
+  - **An input given none** reads nothing (an empty read, not an error).
+  - **In the app,** an input is the page's item: the same state (`record`, `found`, `total`), the
+    page's refreshes, and a record a module's form makes in Edit mode goes in the page's address.
+    The module doesn't read a Record input itself. A Model input's reads go to the server with
+    `placement: { page, component }`, which finds the Module component and reads the page's item.
+  - **Placing a module** gives each input the page's item of the same name, else the page's one
+    item that suits it, else a new one (a Record item reads a new address value). With several,
+    the builder chooses.
+  - **Save as module:** the page's Record and Model items the container reads (not children) become
+    inputs, given the same items when the module takes the container's place.
+  - **Detach:** an input given a page item becomes that item. What read the input reads it, and the
+    input's children are under it.
+- `[x]` **5.1 Data inputs**, mapped or made when a module is placed (Q1).
+  - Core: `DataItem.Input`, the rules for inputs, `dataInputs` checked against the module
+    (`ModuleDataInputsTests`). Server: the page-data read finds the page's item by `placement`.
+  - Studio: the runtime shares a given item's state and refreshes (`give`, `GivenItem`); the setup
+    modal has Data input in the Module Builder; the inspector's Data inputs field; placing, renaming,
+    Save as module and Detach keep the mapping.
+  - `e2e/module-data-inputs.spec.ts`: a module's form, text and child table on a Record input, a
+    Model input's placement, a record made through a module, placing (one item mapped, one made),
+    renaming, Detach and Save as module.
+  - `PageDataExitTests`: a TaskList module's Model input read as a project's tasks on two
+    projects, given none, a page item of another model refused, and a placement that isn't there.
+- `[x]` **5.2** Generated form and details modules on a Record input (`record`), with no input
+  variables. The AI's reference and tools describe `dataInputs`.
 
 ### Phase 6: everything else
 - `[ ]` The other data components: charts, stat and trend cards, image grid, List view, record
@@ -371,3 +400,7 @@ step needs them.
   (Phase 2's form watch ran too early). The e2e fake servers need `/api/projects/{id}/app-stub`
   for anything that saves through the app, or the app's address has `undefined` in it. A form with
   no mode set is in Create mode.
+- 2026-12-06: Phase 5 done. The decisions above (input shape, mapping, placing, Save as module,
+  Detach) were mine, following Q1. The kitchen sink's `catalog.json` was regenerated for the new
+  property kind (`GEARS_UPDATE_FIXTURES=1` on `CatalogFixtureTests`). e2e: 60 passed (screenshot
+  specs skipped). Core: the de-CH failure only.

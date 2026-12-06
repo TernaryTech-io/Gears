@@ -13,7 +13,10 @@ namespace Ternary.Gears.Server.Tests;
 /// Record item, through Client) and its tasks (a child Model item, through Task.Project, in an Editable table).
 /// A task added there takes the project's key, as the read said, and belongs to it;</item>
 /// <item>a Client page lists the client's orders (a child Model item, through Order.Client);</item>
-/// <item>the project refreshes every 30 seconds; an interval under 5 seconds is refused.</item>
+/// <item>the project refreshes every 30 seconds; an interval under 5 seconds is refused;</item>
+/// <item>a TaskList module's data input (a Model item of Task) reads as the page item its Module component gives it, a
+/// project's tasks, where it's placed; given none, it reads nothing; a page item of another model is refused (Page-Data-Plan
+/// Phase 5).</item>
 /// </list>
 /// Each child reads with its parent's whole record, sent as <c>$parent</c>, as the app's pages send it. Records made
 /// through the running app. Real builds; needs the package feed. Minutes.
@@ -158,6 +161,51 @@ public class PageDataExitTests
         Assert.Equal(["A-1", "A-2"], Column(await ReadAsync("Client", "clientOrders", Parent(acmeRecord)), "Number").Order());
         var globexRecord = RecordOf(await ReadAsync("Client", "client", new Dictionary<string, object> { ["$record"] = globex }));
         Assert.Equal(["G-1"], Column(await ReadAsync("Client", "clientOrders", Parent(globexRecord)), "Number"));
+
+        // ---- A module's data input, given the page's project's tasks ----
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/modules/TaskList", new
+        {
+            module = new
+            {
+                name = "TaskList", width = 12, height = 20,
+                data = new[] { new { id = "m-rows", name = "rows", kind = "model", model = "Task", input = true } },
+                components = new[] { Table("table", "rowTable", "rows", 0) }
+            },
+            originalName = (string?)null
+        }, Json));
+        object Board(object dataInputs) => new
+        {
+            page = new
+            {
+                name = "Board", @params = new[] { new { name = "id", type = "text" } },
+                data = new object[]
+                {
+                    new { id = "d-project", name = "project", kind = "record", model = "Project", recordId = "{{ page.params.id }}" },
+                    new { id = "d-tasks", name = "projectTasks", kind = "model", model = "Task", parent = "d-project", relation = "Task.Project" }
+                },
+                components = new object[]
+                {
+                    new { id = "m1", type = "module", name = "tasks1", layout = Layout(0), props = new { module = "TaskList", dataInputs } },
+                    new { id = "m2", type = "module", name = "tasks2", layout = Layout(20), props = new { module = "TaskList" } }
+                }
+            }
+        };
+        // A page item of another model is refused.
+        var wrong = await owner.PutAsJsonAsync($"{pages}/Board", Board(new { rows = "project" }), Json);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, wrong.StatusCode);
+        Assert.Contains("is Task rows: project is a Record of Project", await wrong.Content.ReadAsStringAsync());
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Board", Board(new { rows = "projectTasks" }), Json));
+        async Task<JsonElement> ReadInputAsync(string component, object? values)
+            => await Ok<JsonElement>(await owner.PostAsJsonAsync(data, new { page = "TaskList", module = "TaskList", item = "rows", component = "rowTable", values,
+                placement = new { page = "Board", component }, skip = 0, take = 25, timeZone = "UTC" }, Json));
+        // As the module's table reads it on Board?id=Apollo's: the page's item's values, its project.
+        Assert.Equal(["Land", "Launch"], Column(await ReadInputAsync("tasks1", Parent(project)), "Summary").Order());
+        Assert.Equal(["Wiring"], Column(await ReadInputAsync("tasks1", Parent(geminiRecord)), "Summary"));
+        // Given none, it reads nothing; placed by no such component, it's not found.
+        Assert.Empty(Column(await ReadInputAsync("tasks2", Parent(project)), "Summary"));
+        var nowhere = await owner.PostAsJsonAsync(data, new { page = "TaskList", module = "TaskList", item = "rows", component = "rowTable",
+            placement = new { page = "Board", component = "tasks9" }, skip = 0, take = 25 }, Json);
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, nowhere.StatusCode);
 
         // The app has the Project page as saved: its refresh interval and its child items.
         var runtime = await Ok<JsonElement>(await owner.GetAsync($"{env}/runtime"));

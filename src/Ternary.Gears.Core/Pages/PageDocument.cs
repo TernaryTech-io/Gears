@@ -16,6 +16,10 @@ public sealed class PageDocument
     /// <summary>The page's name: its file, its place in the menu, and its address in the app.</summary>
     public string Name { get; set; } = string.Empty;
 
+    /// <summary>Whether it's a module read as a page (<see cref="ModuleDocument.AsPage"/>): its data items can be data inputs.</summary>
+    [JsonIgnore]
+    public bool IsModule { get; init; }
+
     /// <summary>The page's properties (<see cref="ComponentCatalog.PageType"/>), by key; those left out have their defaults.</summary>
     public Dictionary<string, JsonNode?> Props { get; set; } = [];
 
@@ -145,6 +149,15 @@ public sealed class DataItem
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? Include { get; set; }
+
+    /// <summary>
+    /// A module's data input (page data format 4, Page-Data-Plan Q1): a Record or Model item of
+    /// <see cref="Model"/> that the page placing the module gives it, one of the page's items of the same
+    /// kind and model (the Module component's <c>dataInputs</c>). It reads as that item: its record, or
+    /// its rows. It has no Record id of its own; a Record input can have child items in the module.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Input { get; set; }
 
     /// <summary>How often the page reads it again, in seconds; 0 for never. Its child items are read again with it.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

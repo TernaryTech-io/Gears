@@ -46,8 +46,12 @@ public sealed class ModuleDocument
     [System.Text.Json.Serialization.JsonIgnore]
     public IEnumerable<PageVariable> Inputs => Variables.Where(v => v.Input);
 
+    /// <summary>Its data inputs (<see cref="DataItem.Input"/>): the page placing it gives each one of its items.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IEnumerable<DataItem> DataInputs => Data.Where(i => i.Input);
+
     /// <summary>It as a page (its components on the canvas, its data and variables), for the page rules and the data checks.</summary>
-    public PageDocument AsPage() => new() { Name = Name, Components = Components, Data = Data, Variables = Variables };
+    public PageDocument AsPage() => new() { Name = Name, Components = Components, Data = Data, Variables = Variables, IsModule = true };
 
     /// <summary>Brings a module saved in an older format to this one, in place, as a page is (<see cref="PageRules.Upgrade(PageDocument)"/>).</summary>
     public static void Upgrade(ModuleDocument module)
@@ -114,8 +118,8 @@ public static class ModuleRules
             Add("width", "Its width is 1 to 12 columns.");
         if (module.Height is < 1 or > 400)
             Add("height", "Its height is 1 to 400 rows.");
-        if (module.Inputs.Count() > MaxInputs)
-            Add("variables", $"A module has at most {MaxInputs} inputs.");
+        if (module.Inputs.Count() + module.DataInputs.Count() > MaxInputs)
+            Add("variables", $"A module has at most {MaxInputs} inputs, data inputs with them.");
         foreach (var (component, _) in PageRules.All(module.AsPage()).Where(c => c.Component.Type == ComponentCatalog.Module))
             Add(component.Name, "A module can't hold another module, yet.");
         // Its inputs are the page's to set.

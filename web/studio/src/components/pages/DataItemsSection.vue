@@ -53,7 +53,7 @@ function remove(item: DataItem) {
           <TIcon :name="kindIcons[kindOf(item)]" class="text-secondary" />
           <span class="min-w-0 flex-fill text-start">
             <span class="d-block font-monospace small text-truncate">{{ item.name }}</span>
-            <span class="d-block small text-secondary text-truncate">{{ kindLabels[kindOf(item)] }} · {{ describe(item) }} · {{ users(item) === 1 ? '1 component' : `${users(item)} components` }}</span>
+            <span class="d-block small text-secondary text-truncate">{{ item.input ? 'Data input · ' : '' }}{{ kindLabels[kindOf(item)] }} · {{ describe(item) }} · {{ users(item) === 1 ? '1 component' : `${users(item)} components` }}</span>
           </span>
           <TIcon name="pencil" class="text-secondary" />
         </button>

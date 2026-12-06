@@ -30,6 +30,7 @@ import LinkField from './LinkField.vue'
 import FieldsField from './FieldsField.vue'
 import FormFieldField from './FormFieldField.vue'
 import ModuleInputsField from './ModuleInputsField.vue'
+import ModuleDataInputsField from './ModuleDataInputsField.vue'
 import { api, errorText } from '../../api'
 import { fieldsFor, savesTo, usePageData } from './pageData'
 
@@ -343,6 +344,8 @@ const where = computed(() => {
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <template v-else-if="definition.key === 'module' && component?.type === 'module'" />
             <ModuleInputsField v-else-if="definition.kind === 'ModuleInputs' && component" :definition="definition" :component="component"
+              :value="builder.prop(component, definition.key)" :disabled="disabled" />
+            <ModuleDataInputsField v-else-if="definition.kind === 'ModuleDataInputs' && component" :definition="definition" :component="component"
               :value="builder.prop(component, definition.key)" :disabled="disabled" />
             <FormFieldField v-else-if="definition.kind === 'FormField' && component" :definition="definition" :component="component"
               :value="builder.prop(component, definition.key)" :disabled="disabled" />

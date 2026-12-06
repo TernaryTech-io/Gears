@@ -9,6 +9,8 @@
 // - Events: its handlers, and how often it refreshes on its own.
 // A new Record item reads the page's address value (id, or {model}Id when id is taken), which is
 // added to the page when it's saved.
+// In a module, a Record or Model item can be a data input: the page gives it one of its items (by the
+// Module component), so it has no Record id, includes or events of its own; it reads as that item.
 import { computed, ref, watch } from 'vue'
 import { kindOf, type DataItem, type DataItemKind, type PageDataRelated } from '../../api'
 import { newId, useBuilder } from './builder'
@@ -77,6 +79,18 @@ const nameProblem = computed(() => {
 // ---- What it reads ----
 const kind = computed(() => kindOf(draft.value))
 const isChild = computed(() => !!draft.value.parent)
+/** A module's data input: the page gives it. */
+const inModule = computed(() => builder.kind.value === 'module')
+const isInput = computed(() => inModule.value && !isChild.value && kind.value !== 'query' && !!draft.value.input)
+function setInput(on: boolean) {
+  if (on) {
+    draft.value.input = true
+    delete draft.value.recordId; delete draft.value.recordField; delete draft.value.include; delete draft.value.refreshSeconds; delete draft.value.events
+  } else {
+    delete draft.value.input
+    if (kind.value === 'record') giveRecordId()
+  }
+}
 const parent = computed(() => (draft.value.parent ? (builder.page.value.data ?? []).find(i => i.id === draft.value.parent) ?? null : null))
 const kindItems = computed(() => [
   { label: 'Model', value: 'model', description: 'Its rows' }, { label: 'Record', value: 'record', description: 'One record' }, { label: 'Saved query', value: 'query', description: 'A shared query\'s rows' }
@@ -95,7 +109,7 @@ function reread(next: Partial<DataItem>) {
   Object.assign(draft.value, next)
   delete draft.value.include
   related.value = []
-  if (kind.value === 'record' && !isChild.value && (draft.value.recordId == null || draft.value.recordId === givenRecordId)) giveRecordId()
+  if (kind.value === 'record' && !isChild.value && !draft.value.input && (draft.value.recordId == null || draft.value.recordId === givenRecordId)) giveRecordId()
   nameFromData()
 }
 function chooseSource(value: string | null | undefined) {
@@ -106,7 +120,7 @@ function chooseKind(value: string | number | undefined) {
   const next = value as DataItemKind
   if (!next || next === kind.value || !kinds.value.includes(next)) return
   draft.value.kind = next
-  if (next === 'query') { delete draft.value.recordId; delete draft.value.recordField; reread({ model: null, query: '' }) }
+  if (next === 'query') { delete draft.value.recordId; delete draft.value.recordField; delete draft.value.input; reread({ model: null, query: '' }) }
   else if (next === 'record') reread(draft.value.query != null ? { model: null, query: null } : {})
   else { delete draft.value.recordId; delete draft.value.recordField; reread(draft.value.query != null ? { model: null, query: null } : {}) }
 }
@@ -176,7 +190,7 @@ const problem = computed(() => {
   if (nameProblem.value) return nameProblem.value
   if (isChild.value) return refreshProblem.value
   if (kind.value === 'query' ? !draft.value.query : !draft.value.model) return kind.value === 'query' ? 'Choose a saved query.' : 'Choose a model.'
-  if (kind.value === 'record' && !draft.value.recordId?.trim()) return 'Say which record it reads: its Record id.'
+  if (kind.value === 'record' && !isInput.value && !draft.value.recordId?.trim()) return 'Say which record it reads: its Record id.'
   if (missingIncludes.value.length) return `${draft.value.model} can't include ${missingIncludes.value.join(', ')} now.`
   return refreshProblem.value
 })
@@ -192,7 +206,8 @@ function save() {
     + `\nRemove ${read.length === 1 ? 'it' : 'them'} anyway? ${read.length === 1 ? 'Its readers' : 'Their readers'} will need other data.`)) return
   const next: DataItem = { ...draft.value, name: draft.value.name.trim() }
   if (kind.value !== 'model') delete next.include
-  const address = kind.value === 'record' && !isChild.value ? /^\{\{\s*page\.params\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/.exec(next.recordId ?? '')?.[1] ?? null : null
+  if (!isInput.value) delete next.input
+  const address = kind.value === 'record' && !isChild.value && !isInput.value ? /^\{\{\s*page\.params\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/.exec(next.recordId ?? '')?.[1] ?? null : null
   const chosen = isChild.value ? null : relations.value.filter(r => related.value.includes(r.name))
   const saved = builder.saveItem(next, chosen, { addressValue: address })
   if (saved) emit('saved', saved)
@@ -237,14 +252,21 @@ function save() {
           <div v-else-if="query" class="small text-secondary mt-1">Its filter and sort are the query's own{{ query.summarizes ? ', and its rows are its groups' : '' }}.</div>
         </TFormField>
         <div v-if="readOnly" class="small text-danger">This saves records: choose a model of the Project Database or of a read-write database.</div>
+        <div v-if="inModule && kind !== 'query'" class="vstack gap-1">
+          <TCheckbox :model-value="!!draft.input" :disabled="disabled" label="Data input" class="mb-0" @update:model-value="v => setInput(!!v)" />
+          <div class="small text-secondary">{{ kind === 'record'
+            ? `The page gives it a Record item of ${draft.model ?? 'its model'}: the record it reads, and its refreshes, are that item's.`
+            : `The page gives it a Model item of ${draft.model ?? 'its model'}: its components read that item's rows.` }}
+            Where the module's placed, its Module component chooses which.</div>
+        </div>
 
         <template v-if="kind === 'record' && draft.model">
-          <TFormField label="Record id" required class="mb-0" :error="tried && !draft.recordId?.trim() ? 'Say which record it reads.' : undefined"
+          <TFormField v-if="!isInput" label="Record id" required class="mb-0" :error="tried && !draft.recordId?.trim() ? 'Say which record it reads.' : undefined"
             description="Which record: {{ page.params.id }} opens the one the page's address names (?id=42).">
             <ExpressionInput :model-value="draft.recordId ?? ''" whole placeholder="{{ page.params.id }}" aria-label="Record id" :disabled="disabled"
               @update:model-value="setRecordId" />
           </TFormField>
-          <TFormField label="Found by" class="mb-0" description="The field that holds it: Id, or another that's one per record (a code, a slug).">
+          <TFormField v-if="!isInput" label="Found by" class="mb-0" description="The field that holds it: Id, or another that's one per record (a code, a slug).">
             <TSelect :model-value="draft.recordField ?? ''" :items="keyItems" size="sm" :disabled="disabled" aria-label="Found by"
               @update:model-value="v => { if (v) draft.recordField = String(v); else delete draft.recordField }" />
           </TFormField>
@@ -262,7 +284,7 @@ function save() {
           </div>
         </template>
 
-        <template v-if="kind === 'model' && draft.model">
+        <template v-if="kind === 'model' && draft.model && !isInput">
           <TFormField v-if="includes.length || draft.include?.length" label="Include" class="mb-0"
             description="Related records each row carries, as well as their key: a row reads them as row.Client.Name.">
             <TSelectMenu :model-value="draft.include ?? []" :items="includeItems" multiple size="sm" placeholder="None" :disabled="disabled"
@@ -277,6 +299,9 @@ function save() {
       <div v-if="removing.length" class="small text-warning">Saving removes {{ removing.map(r => r.item.name).join(', ') }}.</div>
     </div>
 
+    <div v-else-if="isInput" class="small text-secondary">
+      A data input's events, and how often it refreshes, are those of the page's item it's given.
+    </div>
     <div v-else class="vstack gap-3">
       <div class="small text-secondary">
         It reports <code v-for="e in builder.catalog.dataItem.events" :key="e.name" class="me-1" :title="e.description">{{ e.name }}</code>

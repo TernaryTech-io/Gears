@@ -40,7 +40,8 @@ public sealed class ModelFormsTests : IDisposable
         var form = ModelForms.Make(Ticket(), ModelForms.Form);
         Assert.Equal("Ticket form", form.Name);
         Assert.Empty(ModuleRules.Validate(form));
-        Assert.Equal(["recordId"], form.Inputs.Select(i => i.Name));
+        // No variables: the record is a data input the page gives it.
+        Assert.Empty(form.Inputs);
         var body = form.Components.Single().Slots["body"];
         // Every field but Id (and lists), in order, each with the input that fits it; the relation as a select of its key.
         Assert.Equal(["subjectInput:textInput:Subject:Title", "bodyInput:textArea:Body:Body", "hoursInput:numberInput:Hours:Hours", "openInput:checkbox:Open:Open",
@@ -49,9 +50,9 @@ public sealed class ModelFormsTests : IDisposable
         Assert.Equal("number", body[2].Props["format"]!.GetValue<string>());
         Assert.Equal(2, body[2].Props["decimals"]!.GetValue<int>());
         Assert.Equal("edit", form.Components[0].Props["mode"]!.GetValue<string>());
-        // The form edits the module's Record item, which reads the record whose Id is the input.
-        var record = Assert.Single(form.Data);
-        Assert.Equal((DataItemKinds.Record, "Ticket", "{{ recordId }}"), (record.Kind, record.Model, record.RecordId));
+        // The form edits its data input record: a Record of Ticket, the page's item it's given.
+        var record = Assert.Single(form.DataInputs);
+        Assert.Equal((DataItemKinds.Record, "Ticket", null), (record.Kind, record.Model, record.RecordId));
         Assert.Equal("record", form.Components[0].Props["data"]!["item"]!.GetValue<string>());
         var details = ModelForms.Make(Ticket(), ModelForms.Details);
         Assert.Equal("Ticket details", details.Name);

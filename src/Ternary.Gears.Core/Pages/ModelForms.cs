@@ -24,8 +24,9 @@ public sealed class GeneratedModule
 
 /// <summary>
 /// The forms Gears makes for each model of the Project Database (with "Make forms for models" on):
-/// two modules, <c>&lt;Model&gt; form</c> (it creates a record, or edits the one whose Id is its
-/// <c>recordId</c> input) and <c>&lt;Model&gt; details</c> (the same in View mode). While untouched
+/// two modules, <c>&lt;Model&gt; form</c> (it edits the record its <c>record</c> data input is given,
+/// a Record item of the page's, or creates one when that has none) and <c>&lt;Model&gt; details</c> (the
+/// same in View mode). While untouched
 /// they follow the model on every save: fields added, removed and renamed, the model renamed (and
 /// the pages placing them with it). Once someone edits one it's theirs. A deleted model's untouched
 /// forms go (unless a page places them); the others are marked <see cref="GeneratedModule.Gone"/>.
@@ -88,12 +89,12 @@ public static class ModelForms
         {
             Name = NameOf(model.Name, kind),
             Description = form
-                ? $"Creates a {model.Name}, or edits the one whose Id is recordId. Made by Gears from the model: it follows the model until it's edited."
-                : $"Shows the {model.Name} whose Id is recordId. Made by Gears from the model: it follows the model until it's edited.",
+                ? $"Edits the {model.Name} the page gives it (its data input record), or creates one when there's none. Made by Gears from the model: it follows the model until it's edited."
+                : $"Shows the {model.Name} the page gives it (its data input record). Made by Gears from the model: it follows the model until it's edited.",
             Width = 6, Height = formHeight,
             Generated = new GeneratedModule { Model = model.Name, Kind = kind },
-            Data = [new DataItem { Id = "record", Name = "record", Kind = DataItemKinds.Record, Model = model.Name, RecordId = "{{ recordId }}" }],
-            Variables = [new PageVariable { Id = "recordId", Name = "recordId", Type = "text", Default = "", Input = true }],
+            // A data input: the page gives it one of its Record items of the model.
+            Data = [new DataItem { Id = "record", Name = "record", Kind = DataItemKinds.Record, Model = model.Name, Input = true }],
             Components =
             [
                 new PageComponent

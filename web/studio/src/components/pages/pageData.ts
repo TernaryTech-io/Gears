@@ -41,6 +41,8 @@ export interface DataRoot {
   items: ComputedRef<DataItem[]>; page: ComputedRef<string | null>
   /** In a module placed on a page: the module's name (its items are read by it). */
   module?: ComputedRef<string | null>
+  /** In a module placed on a page: where (its data inputs read as the page items the placing component gives them). */
+  placement?: ComputedRef<{ page: string; component: string } | null>
   /** Runs a component's transformer on what it read (the app's sandbox, or the builder's). */
   transform?: Transformer
   version?: (id: string) => number
@@ -55,6 +57,7 @@ const noRoot: DataRoot = { items: computed(() => []), page: computed(() => null)
 export interface DataScope {
   items: ComputedRef<DataItem[]>; page: ComputedRef<string | null>; component: ComputedRef<string | null>
   module?: ComputedRef<string | null>
+  placement?: ComputedRef<{ page: string; component: string } | null>
   transform?: Transformer
   /** How many times an item has been refreshed. */
   version: (id: string) => number
@@ -69,6 +72,7 @@ export function useDataScope(component?: () => PageComponent | null | undefined)
     items: root.items,
     page: root.page,
     module: root.module,
+    placement: root.placement,
     transform: root.transform,
     component: computed(() => component?.()?.name ?? null),
     version: id => root.version?.(id) ?? 0,
@@ -114,7 +118,7 @@ export interface BoundData extends DataBinding {
   /** The component reading it, by name. */
   component: string | null
   source: string | null; model: string | null; query: string | null
-  read: { page: string; item: string; component: string | null; module?: string | null } | { definition: DataItem; parentDefinition?: DataItem | null } | null
+  read: { page: string; item: string; component: string | null; module?: string | null; placement?: { page: string; component: string } | null } | { definition: DataItem; parentDefinition?: DataItem | null } | null
   values: Record<string, JsonValue>
   /** How many times its item has been refreshed: its readers load again (keeping their page) when it changes. */
   version: number
@@ -132,7 +136,9 @@ export function bindingOf(value: JsonValue | undefined, scope: DataScope = noSco
   return {
     ...own, dataItem: item, kind: item ? kindOf(item) : null, parent, component,
     source: item?.source ?? null, model: item && kindOf(item) !== 'query' ? item.model : null, query: item && kindOf(item) === 'query' ? item.query || null : null,
-    read: !item ? null : page ? { page, item: item.name, component, module: scope.module?.value ?? null } : { definition: item, parentDefinition: parent },
+    read: !item ? null : page
+      ? { page, item: item.name, component, module: scope.module?.value ?? null, ...(item.input ? { placement: scope.placement?.value ?? null } : {}) }
+      : { definition: item, parentDefinition: parent },
     values: item ? scope.itemValues(item) : {},
     version: item ? scope.version(item.id) : 0,
     ...(scope.transform ? { transformer: scope.transform } : {})
@@ -143,18 +149,23 @@ export function bindingOf(value: JsonValue | undefined, scope: DataScope = noSco
 export const isBound = (binding: BoundData) => !!(binding.model || binding.query)
 
 /** What the server needs to find a binding's data item, and what the page worked out for it. */
-export function readOf(binding: BoundData): Pick<PageDataRequest, 'page' | 'item' | 'component' | 'definition' | 'parentDefinition' | 'values' | 'module'> {
+export function readOf(binding: BoundData): Pick<PageDataRequest, 'page' | 'item' | 'component' | 'definition' | 'parentDefinition' | 'values' | 'module' | 'placement'> {
   const read = binding.read
   if (!read) return {}
   return 'definition' in read
     ? { definition: read.definition, ...(read.parentDefinition ? { parentDefinition: read.parentDefinition } : {}), values: binding.values }
-    : { page: read.page, item: read.item, component: read.component, values: binding.values, ...(read.module ? { module: read.module } : {}) }
+    : { page: read.page, item: read.item, component: read.component, values: binding.values, ...(read.module ? { module: read.module } : {}), ...(read.placement ? { placement: read.placement } : {}) }
 }
 
 /** What a reload follows: the binding without what the page works out (which follows `filterKey`, waiting while it's typed). */
 export const bindingKey = (binding: BoundData) => JSON.stringify({ ...binding, values: undefined, version: undefined, parent: undefined })
 /** A filter and what the page works out for the item, as one key to wait on. */
 export const filterKey = (filter: FilterGroup | null, binding: BoundData) => JSON.stringify([filter, binding.values])
+
+/** What a module's data input takes, or a page item is, for giving one to the other: a Record of Customer, Customer rows. */
+export const inputLabel = (item: DataItem) =>
+  (kindOf(item) === 'record' ? `a Record of ${item.model ?? '?'}` : kindOf(item) === 'query' ? 'a saved query\'s rows' : `${item.model ?? '?'} rows`)
+  + (item.source ? ` from ${item.source}` : '')
 
 /** How the Page Builder names and shows each kind of data item. */
 export const kindLabels: Record<DataItemKind, string> = { model: 'Model', record: 'Record', query: 'Query' }
