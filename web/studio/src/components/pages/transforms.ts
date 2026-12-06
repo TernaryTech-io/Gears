@@ -1,17 +1,20 @@
-// Transformers: a script on a data item (its `transform`) that reshapes the rows its components get.
-// It runs in the sandbox (runtime/page/sandbox.ts) with `rows` (what was read: a page of rows, a
-// chart's groups, a card's totals, each an object by field) and returns rows. It may read the page's
-// values (gears.get) and log; nothing else, since it runs while data loads. The builder's canvas runs
-// them too (its Console panel shows their output). Filter choices and a script's own gears.read get
-// the rows as they are.
-import { ApiError, type DataItem, type FieldType, type PageDataResult } from '../../api'
+// Transformers: a script on a component's data (its binding's `transform`) that reshapes the rows
+// it shows. It runs in the sandbox (runtime/page/sandbox.ts) with `rows` (what was read: a page of
+// rows, a chart's groups, a card's totals, each an object by field) and returns rows. It may read the
+// page's values (gears.get) and log; nothing else, since it runs while data loads. The builder's
+// canvas runs them too (its Console panel shows their output). Filter choices and a script's own
+// gears.read get the rows as they are.
+import { ApiError, type FieldType, type PageDataResult } from '../../api'
 import type { ScriptApi } from '../runtime/page/sandbox'
 
-/** Reshapes what a data item's components read, by its transformer. */
-export type Transformer = (item: DataItem, result: PageDataResult) => Promise<PageDataResult>
+/** Whose transformer it is (a component, by name) and its script. */
+export interface TransformOwner { name: string; script: string }
 
-/** Whether a data item has a transformer. */
-export const transforms = (item: DataItem | null | undefined) => !!item?.transform?.trim()
+/** Reshapes what a component read, by its transformer. */
+export type Transformer = (owner: TransformOwner, result: PageDataResult) => Promise<PageDataResult>
+
+/** Whether a script is a transformer (it isn't empty). */
+export const transforms = (script: string | null | undefined) => !!script?.trim()
 
 /** What a transformer's script may ask: values (and log); the rest is refused. */
 export function transformApi(get: (path: string) => unknown, log: ScriptApi['log']): ScriptApi {
@@ -44,7 +47,7 @@ export function asResult(read: PageDataResult, rows: unknown, item: string): Pag
     name, type: was.get(name) ?? typeOf((rows as Record<string, unknown>[]).find(r => r[name] !== null && r[name] !== undefined)?.[name])
   }))
   return {
-    columns, total: read.total, related: read.related,
+    columns, total: read.total, related: read.related, child: read.child,
     rows: (rows as Record<string, unknown>[]).map(r => names.map(n => (r[n] === undefined ? null : r[n])))
   }
 }

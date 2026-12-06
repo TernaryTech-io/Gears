@@ -16,16 +16,16 @@ import { api, errorText, type ComponentCatalog, type PageDocument, type PageIssu
 import { defaultTheme, withDefaults, type FullTheme } from '../../appTheme'
 import { builderKey, createBuilder } from './builder'
 import { draggingKey, useDragging } from './dragging'
-import { createPageData, dataScopeKey, pageDataKey, visibleItems } from './pageData'
+import { createPageData, dataScopeKey, pageDataKey } from './pageData'
 import BuilderCanvas from './BuilderCanvas.vue'
 import BuilderInspector from './BuilderInspector.vue'
 import ComponentsTab from './ComponentsTab.vue'
 import ModulesTab from './ModulesTab.vue'
 import { asModule, asPage } from './modules'
 import { createSandbox } from '../runtime/page/sandbox'
-import { asResult, rowObjectsOf, transformApi, transformError } from './transforms'
+import { asResult, rowObjectsOf, transformApi, transformError, type TransformOwner } from './transforms'
 import { evaluateText } from './expressions'
-import { ApiError, type DataItem, type PageDataResult } from '../../api'
+import { ApiError, type PageDataResult } from '../../api'
 import OutlineTab from './OutlineTab.vue'
 import SaveBuildGroup from '../SaveBuildGroup.vue'
 import DraftNotice from '../DraftNotice.vue'
@@ -61,21 +61,21 @@ function say(level: string, source: string, text: string) {
   if (level === 'error') consoleOpen.value = true
 }
 const sandbox = createSandbox()
-async function transform(item: DataItem, result: PageDataResult): Promise<PageDataResult> {
-  const where = `${item.name}'s transformer`
+async function transform(owner: TransformOwner, result: PageDataResult): Promise<PageDataResult> {
+  const where = `${owner.name}'s transformer`
   if (!scripts.value.on) throw new ApiError(0, 'transform', `Scripts are off for this project (Settings), so ${where} didn't run.`)
   try {
     const get = (path: string) => {
       if (typeof path !== 'string' || /[{}]/.test(path)) throw new Error('get takes a path, such as ordersTable.selectedRow.')
       return evaluateText(`{{ ${path} }}`, n => builder.previewName(n, null))
     }
-    const rows = await sandbox.run(item.transform ?? '', { item: null, index: null, rows: rowObjectsOf(result) },
+    const rows = await sandbox.run(owner.script, { item: null, index: null, rows: rowObjectsOf(result) },
       transformApi(get, (level, args) => say(level, where, args.join(' '))), scripts.value.seconds)
-    const shaped = asResult(result, rows, item.name)
+    const shaped = asResult(result, rows, owner.name)
     say('info', where, `${result.rows.length} rows in, ${shaped.rows.length} out.`)
     return shaped
   } catch (e) {
-    const failed = e instanceof ApiError ? e : transformError(item.name, e)
+    const failed = e instanceof ApiError ? e : transformError(owner.name, e)
     say('error', where, failed.message)
     throw failed
   }
@@ -84,7 +84,7 @@ onBeforeUnmount(() => sandbox.dispose())
 
 // The page's data items, unsaved: the canvas sends each item itself rather than the page's name.
 provide(dataScopeKey, {
-  visible: computed(() => visibleItems(builder.page.value)), pageItems: computed(() => builder.page.value.data ?? []), page: computed(() => null),
+  items: computed(() => builder.page.value.data ?? []), page: computed(() => null),
   transform
 })
 

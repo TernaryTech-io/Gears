@@ -589,8 +589,6 @@ export interface ComponentEventHandler {
 export interface PageComponent {
   id: string; type: string; name: string; layout?: GridLayout | null
   props?: Record<string, JsonValue>; slots?: Record<string, PageComponent[]>; events?: ComponentEventHandler[]
-  /** A container's or panel's data items, read only by the components inside it. */
-  data?: DataItem[]
 }
 export interface PageDocument {
   version?: number; name: string; props?: Record<string, JsonValue>
@@ -1134,40 +1132,55 @@ export interface Runtime {
   files?: { title: string; icon: string; api: string } | null
 }
 
-// Data components (see PageDataService.cs): what a table is bound to, and its rows.
-/** A table's one filter: a fixed value (or values), or another component's value (skipped while it's empty). */
+// Data components (see PageDataService.cs): the page's data items, what a component reads of one, and its rows.
+/**
+ * One of a component's filters: a field compared with a fixed value (or values), another
+ * component's value, or an expression's, worked out where the component is.
+ */
 export interface DataFilter {
   field: string; operator: FilterOperator; value?: string | null; values?: string[] | null; component?: string | null
-  /** A data item's filter: an expression whose value is the filter's ({{ page.record.Id }}), worked out by the page (Page-Records-Plan step 3). */
+  /** An expression whose value is the filter's ({{ project.record.Id }}). */
   expression?: string | null
   /** When a component's or an expression's value is empty: skip the condition (the default), match no row, or match rows whose field is empty. */
   whenEmpty?: FilterWhenEmpty | null
 }
 export type FilterWhenEmpty = 'Skip' | 'None' | 'Empty'
 export interface DataSort { field: string; descending: boolean }
+/** What a data item is: a model's rows, one record, or a shared saved query's rows. */
+export type DataItemKind = 'model' | 'record' | 'query'
 /**
- * A data item: named data on a page, which its components choose. `source` null for the Project
- * Database; a `model` (with its filters, all of which must hold, and a sort) or a saved `query` (its id).
+ * A data item (page format 4): named data on a page, which its components read, each filtering and
+ * sorting its own rows. `source` null for the Project Database. A child item (`parent`) follows a
+ * relation of its parent Record item: a has-one is a Record item, a has-many a Model item.
  */
 export interface DataItem {
-  id: string; name: string; source: string | null; model: string | null; query: string | null; filters?: DataFilter[]; sort?: DataSort | null
-  /** What happens on its events (the catalog's dataItem type: load, error). */
-  events?: ComponentEventHandler[]
-  /** A transformer: JavaScript (in the sandbox) given `rows`, returning the rows its components get. */
-  transform?: string | null
-  /** It loads one record (Page-Records-Plan step 2): the one whose `recordField` (Id when none) is `recordId`'s value. */
-  one?: boolean
-  /** For one record: which, an expression such as {{ page.params.id }}. */
+  id: string; name: string
+  /** model when none. */
+  kind?: DataItemKind
+  source: string | null; model: string | null
+  /** A Query item's saved query, by id. */
+  query: string | null
+  /** A Record item that isn't a child: which record, an expression such as {{ page.params.id }}. */
   recordId?: string | null
-  /** For one record: the field it's found by; none for Id. */
+  /** A Record item that isn't a child: the field it's found by; none for Id. */
   recordField?: string | null
-  /** A page's one-record item that's the page's record: {{ page.record.Field }} anywhere on the page. */
-  pageRecord?: boolean
-  /** With a model: the relations whose records each row carries (Related-Records-Plan): row.Client, row.Tasks (and row.TasksMore). */
+  /** A child item: its parent Record item, by id, and the relation of the parent's model it follows. */
+  parent?: string | null
+  relation?: string | null
+  /** A Model item: the has-one relations whose records each row carries (row.Client). */
   include?: string[] | null
+  /** How often it's read again, in seconds (5 to 86,400); none for never. Its children are read with it. */
+  refreshSeconds?: number | null
+  /** What happens on its events (the catalog's dataItem type: load, error, a record's notFound). */
+  events?: ComponentEventHandler[]
 }
-/** A component's data: the data item it reads, rows per page (0: none), and a filter and sort of its own. */
-export interface DataBinding { item: string | null; pageSize: number; filter: DataFilter | null; sort: DataSort | null }
+/** A data item's kind (model when it has none). */
+export const kindOf = (item: Pick<DataItem, 'kind'>): DataItemKind => item.kind ?? 'model'
+/**
+ * A component's data: the data item it reads, rows per page (0: none), and its own filters (all of
+ * which hold), sort, and transformer (JavaScript, in the sandbox, given `rows`, returning the rows it shows).
+ */
+export interface DataBinding { item: string | null; pageSize: number; filters: DataFilter[]; sort: DataSort | null; transform?: string | null }
 export type ColumnFormat = 'auto' | 'text' | 'number' | 'currency' | 'percent' | 'date' | 'dateTime' | 'time' | 'boolean' | 'tag' | 'link' | 'email' | 'relation'
 /**
  * A table's column: a field, its heading, whether it's hidden, and how it looks: its format (auto
@@ -1209,10 +1222,14 @@ export interface PageDataField { name: string; type: FieldType; nullable: boolea
   multiple?: boolean
   /** Its Form tab: how an input for it starts. */
   form?: PropertyForm | null }
-/** A relation a data item can include: a has-one's record by `key` (ClientId), or a has-many's list (`many`) by the row's key. */
-export interface PageDataInclude { name: string; target: string; key: string; many: boolean }
-/** `includes`: the relations a data item reading it can include; none for a file's model. */
-export interface PageDataModel { name: string; fields: PageDataField[]; includes?: PageDataInclude[] | null }
+/**
+ * A relation of a model that a child item can follow, and a Model item include (a has-one): the
+ * model's field it starts from (`key`) and the target's it matches (`targetKey`). A has-many
+ * (`many`) is the other side of a key the target holds (Task.Project from a Project).
+ */
+export interface PageDataRelated { name: string; target: string; many: boolean; key: string; targetKey: string }
+/** `related`: its relations; none for a file's model. */
+export interface PageDataModel { name: string; fields: PageDataField[]; related?: PageDataRelated[] | null }
 /** A data source: the Project Database (`name` null) or an External Data Source. */
 /** `writable`: a database on a read-write connection, whose records forms and Editable tables save through the app. */
 export interface PageDataSource { name: string | null; label: string; kind: 'Database' | 'Csv' | 'Xlsx'; models: PageDataModel[]; writable?: boolean }
@@ -1241,6 +1258,8 @@ export interface PageDataSchema { sources: PageDataSource[]; queries: PageDataQu
  */
 export interface PageDataRequest {
   page?: string | null; item?: string | null; component?: string | null; definition?: DataItem | null; values?: Record<string, JsonValue>
+  /** On the canvas, a child item's parent's unsaved item. */
+  parentDefinition?: DataItem | null
   /** A module's data item: by the module's name (and `item`, `component`) rather than a page's. */
   module?: string | null
   filter: FilterGroup | null; sort: QuerySort[]; skip: number; take: number
@@ -1254,44 +1273,36 @@ export interface PageDataResult {
   columns: { name: string; type: FieldType | null; included?: boolean }[]; rows: unknown[][]; total: number | null
   /** For each key column asked for: its keys and the names of the records they point to. */
   related?: Record<string, Record<string, string | null>> | null
-  /**
-   * For each relation the data item includes: the field its records are found by (`key`), and
-   * by that field's value a has-one's record, or a has-many's records and whether there are more.
-   */
+  /** For each has-one a Model item includes: the field its records are found by (`key`), and by that field's value, the record. */
   included?: Record<string, PageDataIncluded> | null
+  /** A child item's: what keeps a record under its parent's. */
+  child?: PageDataChild | null
 }
-export interface PageDataIncluded {
-  key: string; many: boolean
-  values: Record<string, Record<string, unknown> | { records: Record<string, unknown>[]; more: boolean }>
-}
+export interface PageDataIncluded { key: string; values: Record<string, Record<string, unknown>> }
+/**
+ * What a child item's records are kept to its parent's by. A has-many's (`many`): a new record's
+ * `targetKey` is `value`, the parent's `key`. A has-one's: the parent's `key` holds the record's
+ * `targetKey`. `value` null without a parent record: nothing can be added then.
+ */
+export interface PageDataChild { relation: string; many: boolean; key: string; targetKey: string; value: string | null }
 
 /**
- * A page of rows with each included relation as a column of its own (Related-Records-Plan step 3):
- * a has-one's record (null when its key has none), or a has-many's list ([] when it has none) and
- * `{Relation}More`, whether there are more. Rows are then read as any column is: row.Client.Name.
+ * A page of rows with each included has-one as a column of its own: the related record, or null
+ * when its key has none. Rows are then read as any column is: row.Client.Name.
  */
 export function withIncluded(result: PageDataResult): PageDataResult {
   const included = Object.entries(result.included ?? {})
   if (!included.length) return result
   const columns = [...result.columns]
-  const added: { at: number; included: PageDataIncluded; more: boolean }[] = []
+  const added: { at: number; included: PageDataIncluded }[] = []
   for (const [name, relation] of included) {
     const at = result.columns.findIndex(c => c.name === relation.key)
     if (at < 0 || columns.some(c => c.name === name)) continue
     columns.push({ name, type: null, included: true })
-    added.push({ at, included: relation, more: false })
-    if (relation.many && !columns.some(c => c.name === `${name}More`)) {
-      columns.push({ name: `${name}More`, type: null, included: true })
-      added.push({ at, included: relation, more: true })
-    }
+    added.push({ at, included: relation })
   }
   const keyText = (v: unknown) => (v === null || v === undefined ? '' : String(v))
-  const rows = result.rows.map(row => [...row, ...added.map(a => {
-    const found = a.included.values[keyText(row[a.at])] as Record<string, unknown> | { records: Record<string, unknown>[]; more: boolean } | undefined
-    if (!a.included.many) return found ?? null
-    const list = found as { records: Record<string, unknown>[]; more: boolean } | undefined
-    return a.more ? !!list?.more : list?.records ?? []
-  })])
+  const rows = result.rows.map(row => [...row, ...added.map(a => a.included.values[keyText(row[a.at])] ?? null)])
   return { ...result, columns, rows }
 }
 /** A record as the app's API returns it: camelCase properties, plus id. */

@@ -9,7 +9,7 @@ import { session } from '../../../session'
 import type { ComponentCatalog, EnvironmentSlug, ModuleDocument, PageComponent, PageDocument, RuntimeModel } from '../../../api'
 import { cssSize } from '../../pages/builder'
 import { createPageRuntime, pageRuntimeKey } from './pageRuntime'
-import { dataScopeKey, visibleItems } from '../../pages/pageData'
+import { dataScopeKey } from '../../pages/pageData'
 import PageStack from './PageStack.vue'
 import PagePanel from './PagePanel.vue'
 
@@ -24,13 +24,11 @@ const props = defineProps<{
   scripts?: boolean; scriptSeconds?: number
   /** The signed-in user's User Groups in the environment, by name (`{{ user.groups }}`). */
   groups?: string[]
-  /** For the app's footer: the shown page's record ({{ page.record }}). */
-  pageRecord?: Record<string, unknown> | null
   /** It's the app's footer: its record() calls are read as the footer's. */
   footer?: boolean
 }>()
 /** `heading`: the page's Title, worked out (it can read the page's values), for the app's header; null for none. */
-const emit = defineEmits<{ heading: [title: string | null]; record: [record: Record<string, unknown> | null] }>()
+const emit = defineEmits<{ heading: [title: string | null] }>()
 const route = useRoute()
 const router = useRouter()
 const colorMode = useColorMode()
@@ -41,7 +39,6 @@ const runtime = createPageRuntime(props.page, props.catalog, {
   href: to => router.resolve({ name: 'app', params: { id: props.projectId, environment: props.environment, page: to.page }, query: to.values ?? {} }).href,
   projectId: props.projectId, environment: props.environment, resultLimit: props.resultLimit, models: props.models, readOnly: props.readOnly ?? null,
   modules: props.modules ?? [], scripts: props.scripts !== false, scriptSeconds: props.scriptSeconds ?? 5,
-  pageRecord: () => props.pageRecord ?? null,
   footer: props.footer,
   // The address's values, and Go to: a page of the app (its values in the address), or a URL; here or in a new tab.
   query: () => Object.fromEntries(Object.entries(route.query).map(([k, v]) => [k, String(Array.isArray(v) ? v[0] ?? '' : v ?? '')])),
@@ -50,16 +47,18 @@ const runtime = createPageRuntime(props.page, props.catalog, {
       ? router.resolve({ name: 'app', params: { id: props.projectId, environment: props.environment, page: to.page }, query: to.values ?? {} }).href
       : to.url!
     if (to.newTab) window.open(href, '_blank', 'noopener')
-    // A page of the app, or a path the Studio knows (an HTML component's link), opens in the app.
-    else if (to.page || (href.startsWith('/') && !href.startsWith('//') && router.resolve(href).name != null)) void router.push(href)
+    // A page of the app, or a path the Studio knows (an HTML component's link), opens in the app; a
+    // page that changes its own address (a record a form made) replaces where it was.
+    else if (to.page || (href.startsWith('/') && !href.startsWith('//') && router.resolve(href).name != null)) void (to.replace ? router.replace(href) : router.push(href))
     else window.location.assign(href)
   }
 })
 provide(pageRuntimeKey, runtime)
 // The saved page's data items: the server reads each by the page's name and the item's.
 provide(dataScopeKey, {
-  visible: computed(() => visibleItems(props.page)), pageItems: computed(() => props.page.data ?? []), page: computed(() => props.page.name),
-  version: id => runtime.versions[id] ?? 0, reading: runtime.reading, transform: (item, result) => runtime.transform(item, result)
+  items: computed(() => props.page.data ?? []), page: computed(() => props.page.name),
+  version: id => runtime.versions[id] ?? 0, reading: runtime.reading, transform: (owner, result) => runtime.transform(owner, result),
+  itemValues: runtime.itemValues
 })
 
 // The page and its split panels: components one under another (Columns put them side by side).
@@ -93,8 +92,6 @@ function resize(event: PointerEvent, frame: PageComponent, side: 'left' | 'right
   event.preventDefault()
 }
 
-// The page's record, for the app's footer.
-watch(() => JSON.stringify(runtime.pageRecord()), () => emit('record', runtime.pageRecord()), { immediate: true })
 watch(() => runtime.prop(null, 'title'), title => emit('heading', typeof title === 'string' && title.trim() ? title.trim() : null), { immediate: true })
 
 onMounted(() => runtime.fire(null, 'load'))

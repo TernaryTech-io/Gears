@@ -181,7 +181,8 @@ public sealed record PageDataSchema(IReadOnlyList<PageDataSource> Sources, IRead
 /// </summary>
 /// <param name="Values">
 /// What the page works out for the item: a Record item's Record id (<see cref="PageDataService.RecordValue"/>),
-/// or a child item's parent's value (<see cref="PageDataService.ParentValue"/>).
+/// or a child item's parent's record (<see cref="PageDataService.ParentValue"/>: the record, whose field the
+/// relation starts from is taken, or that field's value).
 /// </param>
 /// <param name="Component">The component reading it, by name: it must read the item.</param>
 /// <param name="Filter">The component's conditions (its filters, a search, its headings' filters); a query's own filter applies too.</param>
@@ -203,9 +204,19 @@ public sealed record PageDataRequest(string? Page, string? Item, DataItem? Defin
 /// (<c>ClientId</c>), each by field; a key without a record isn't there. A relation the reader may
 /// not read is left out.
 /// </param>
+/// <param name="Child">For a child item: the relation it follows, and what keeps a record under its parent.</param>
 public sealed record PageDataResult(IReadOnlyList<QueryColumn> Columns, IReadOnlyList<object?[]> Rows, long? Total,
     IReadOnlyDictionary<string, Dictionary<string, string?>>? Related = null,
-    IReadOnlyDictionary<string, PageDataIncluded>? Included = null);
+    IReadOnlyDictionary<string, PageDataIncluded>? Included = null, PageDataChild? Child = null);
+
+/// <summary>
+/// What a child item's records are kept to its parent's by. A has-many's (<paramref name="Many"/>): a
+/// new record's <paramref name="TargetKey"/> is <paramref name="Value"/>, the parent's
+/// <paramref name="Key"/>. A has-one's: the parent's <paramref name="Key"/> holds the record's
+/// <paramref name="TargetKey"/>, so a new one is linked by setting it. <paramref name="Value"/> is
+/// null without a parent record (or with an empty key): nothing can be added then.
+/// </summary>
+public sealed record PageDataChild(string Relation, bool Many, string Key, string TargetKey, string? Value);
 
 /// <summary>A has-one's records, as a Model item includes them: the row's field they're found by (<paramref name="Key"/>, <c>ClientId</c>), and by its value.</summary>
 public sealed record PageDataIncluded(string Key, Dictionary<string, Dictionary<string, object?>> Values);
@@ -307,6 +318,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     {
         string? source;
         QueryModel query;
+        PageDataChild? child = null;
         if (item.IsQuery)
         {
             var found = saved.ForPage(project, item.Query)
@@ -344,7 +356,8 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                     ?? throw new GearsException(GearsError.Validation, $"{parent.Model} has no relation {item.Relation} that {item.Name} can follow in {environment}.");
                 if (relation.Target != item.Model || parentSource != source)
                     throw new GearsException(GearsError.Validation, $"{item.Name} reads {item.Model}, and {parent.Model}.{item.Relation} reaches {relation.Target}.");
-                conditions.Add(ParentCondition(relation.TargetKey, request.Values));
+                conditions.Add(ParentCondition(relation, request.Values));
+                child = new PageDataChild(relation.Name, relation.Many, relation.Key, relation.TargetKey, ParentValueOf(relation, request.Values));
             }
             // A Record item that isn't a child: the one its Record id names, which the page works out and sends as $record; none without one.
             else if (item.IsRecord)
@@ -395,7 +408,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         var included = item.Kind == DataItemKinds.Model && item.Include is { Count: > 0 } include && !Summarizes(request)
             ? await IncludedAsync(project, environment, source, query.Source, result, include, mayRead, limit, token)
             : null;
-        return new PageDataResult(result.Columns, result.Rows, result.Total, related, included);
+        return new PageDataResult(result.Columns, result.Rows, result.Total, related, included, child);
     }
 
     /// <summary>
@@ -800,8 +813,29 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     /// A child item's condition: the target's field equals its parent's value the page sent; with
     /// none (no parent record, or an empty key), a condition nothing meets.
     /// </summary>
-    public static FilterNode ParentCondition(string targetKey, IReadOnlyDictionary<string, JsonElement>? values)
-        => Equal(targetKey, values, ParentValue);
+    public static FilterNode ParentCondition(PageDataRelated relation, IReadOnlyDictionary<string, JsonElement>? values)
+        => ParentValueOf(relation, values) is { } value
+            ? new FilterCondition { Field = relation.TargetKey, Operator = FilterOperator.Equals, Value = value }
+            : Nothing(relation.TargetKey);
+
+    /// <summary>
+    /// The parent's value a child item's records match, from what the page sent as $parent: the
+    /// parent's record, whose field the relation starts from is taken (by name, then in any case),
+    /// or that value itself. <see langword="null"/> when there's none.
+    /// </summary>
+    public static string? ParentValueOf(PageDataRelated relation, IReadOnlyDictionary<string, JsonElement>? values)
+    {
+        if (values is null || !values.TryGetValue(ParentValue, out var sent))
+            return null;
+        if (sent.ValueKind != JsonValueKind.Object)
+            return TextOf(sent);
+        if (sent.TryGetProperty(relation.Key, out var exact))
+            return TextOf(exact);
+        foreach (var property in sent.EnumerateObject())
+            if (string.Equals(property.Name, relation.Key, StringComparison.OrdinalIgnoreCase))
+                return TextOf(property.Value);
+        return null;
+    }
 
     private static FilterNode Equal(string field, IReadOnlyDictionary<string, JsonElement>? values, string key)
         => values is not null && values.TryGetValue(key, out var value) && TextOf(value) is { } text

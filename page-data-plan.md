@@ -215,19 +215,42 @@ step needs them.
   - The Studio unit and e2e specs wait for Phases 2 and 3.
 
 ### Phase 2: the runtime (`pageRuntime`)
-- `[ ]` **2.1 Item state by kind.** A Record item loads its record (as one-record items do now).
-  Model and Query items report load, error and total from their readers.
-- `[ ]` **2.2 Children follow their parent.** They read when the parent's record arrives or its key
-  changes, and are empty without one. Refreshing an item refreshes everything under it (A5).
-- `[ ]` **2.3 Components read with their own filters, sort and transform** (A1, A2).
-- `[ ]` **2.4 Forms on a Record item.**
-  - The form shows the item's record; saving refreshes the item.
-  - Creating shows the new record. Whether the address value changes too is decided in this step.
-  - The form's own `recordId` and record loading go.
-- `[ ]` **2.5 Adding through a child item.** A new record gets the parent's key: the has-many's key
-  pointing back, or the kept key. Without a parent key, the component is read-only and says why
-  (decision 7).
-- `[ ]` **2.6 Refresh intervals** (A6).
+- `[x]` **2.1 Item state by kind.** A Record item loads its record (as one-record items did), and
+  reloads when its Record id's value or its refresh count changes. Model and Query items report
+  load and error from their readers; their total is read only when an expression reads it or the
+  item has handlers.
+- `[x]` **2.2 Children follow their parent.**
+  - **The page sends the parent's whole record** as `$parent`, since the app has no relation schema.
+    The server takes the relation's key field from it (a plain value works too) and answers with
+    `child: { relation, many, key, targetKey, value }`.
+  - **Without a parent record,** a child reads nothing.
+  - **Refreshing an item** refreshes everything under it, and waits for all of it (A5).
+- `[x]` **2.3 Components read with their own filters, sort and transform** (A1, A2).
+  - A component's filters (up to 10) are ANDed together.
+  - An expression filter is worked out where the component is (`$expr:{component}:{expression}`).
+  - A component's chosen sort wins over its binding's sort.
+  - Its transformer runs in the app's sandbox, or the builder's, named after the component.
+- `[x]` **2.4 Forms on a Record item.**
+  - The form shows the item's record, and refills when it changes, unless the form has unsaved
+    edits. Saving refreshes the item.
+  - **Decided:** after a create in Edit mode, on a Record item (not a child) whose Record id is just
+    `{{ page.params.x }}`, the page goes to the new record's address, replacing the history entry, so
+    the form keeps showing it. Create mode keeps clearing after a create. In a module, the address
+    doesn't change.
+  - A form on a has-one child links the new record: the parent's key is set to it, then the parent
+    refreshes.
+  - The form's own `recordId` and record loading are gone.
+- `[x]` **2.5 Adding through a child item.** An Editable table on a Model child fills each new row's
+  key pointing back from the read's `child`. Without a parent record it can't add, and says
+  "There's no {parent} to add to: a new {model} belongs to one." (decision 7). The key isn't asked
+  for as a required column.
+- `[x]` **2.6 Refresh intervals** (A6). Each item with 5 or more seconds refreshes on a timer. A tick
+  is skipped while the tab is hidden, while the item is still loading, or while a form or an Editable
+  table has unsaved edits.
+- `[x]` **2.7 The builder compiles** (a stopgap until Phase 3): items on the page only, a component's
+  filters as a list and its transformer in its data settings, the item editor's kinds (Model, Record,
+  Saved query) with Include and Refresh every, and suggestions without `page.record`. Container
+  items, moving items into reach and the item's own filters, sort and transformer are gone.
 
 ### Phase 3: the Page Builder
 - `[ ]` **3.1 The page's data items** in the inspector: each shows its kind, its model or query, its
@@ -300,3 +323,9 @@ step needs them.
   their filters; they're named now. A bug on the way: writing pages, the empty-list skip also wrote
   `null` lists (`"include": null`). Test runs leave work folders in /tmp (about 2 GB a Core run);
   9 GB of them filled the tmpfs once.
+- 2026-12-05: Phase 2 done; the Studio type-checks and builds, and the expression checks pass
+  (`npm run test:expressions` needs a Node with TypeScript; bundling the script with esbuild into
+  `web/studio/scripts` works). Run the .NET tests with `TMPDIR=/home/jacob/.cache/gears-test-tmp`
+  so their work folders don't fill /tmp. Known failure, not ours: `MovingFilesExitTests` expects a
+  held-open file to stay after a move, which Linux doesn't enforce. Not yet tried in a browser: that
+  waits for Phase 4's test components.

@@ -11,7 +11,7 @@ import { designKey, useDesign } from './design'
 import type { JsonValue, PageComponent } from '../../../api'
 import { evaluateText, hasExpression } from '../../pages/expressions'
 import { asInputType, asPage, inputsOf } from '../../pages/modules'
-import { dataScopeKey, visibleItems } from '../../pages/pageData'
+import { dataScopeKey } from '../../pages/pageData'
 import { createPageRuntime, pageRuntimeKey, usePageRuntime } from './pageRuntime'
 import PageStack from './PageStack.vue'
 
@@ -27,17 +27,18 @@ const shown = page?.components ?? null
 const design = useDesign()
 if (design && page) {
   provide(designKey, { ...design, editable: false })
-  provide(dataScopeKey, { visible: computed(() => visibleItems(page)), pageItems: computed(() => page.data ?? []), page: computed(() => null) })
+  provide(dataScopeKey, { items: computed(() => page.data ?? []), page: computed(() => null) })
 }
-const child = page && !design ? createPageRuntime(page, parent.catalog, { ...parent.data, query: () => ({}), refreshModel: model => parent.refreshModel(model), module: page.name,
-  // The page's record reaches its modules ({{ page.record }}).
-  pageRecord: () => parent.pageRecord() }) : null
+const child = page && !design
+  ? createPageRuntime(page, parent.catalog, { ...parent.data, query: () => ({}), refreshModel: model => parent.refreshModel(model), module: page.name })
+  : null
 
 if (child && page) {
   provide(pageRuntimeKey, child)
   provide(dataScopeKey, {
-    visible: computed(() => visibleItems(page)), pageItems: computed(() => page.data ?? []), page: computed(() => page.name), module: computed(() => page.name),
-    version: id => child.versions[id] ?? 0, reading: child.reading, transform: (item, result) => child.transform(item, result)
+    items: computed(() => page.data ?? []), page: computed(() => page.name), module: computed(() => page.name),
+    version: id => child.versions[id] ?? 0, reading: child.reading, transform: (owner, result) => child.transform(owner, result),
+    itemValues: child.itemValues
   })
   parent.registerModule(props.component, child)
   onBeforeUnmount(() => {

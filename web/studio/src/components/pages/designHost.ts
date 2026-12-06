@@ -82,8 +82,6 @@ export function createDesignHost(builder: Builder, projectId: string): PageHost 
     forms: reactive({}),
     openForm: async () => true,
     refreshModel: async () => true,
-    // The canvas loads no records.
-    pageRecord: () => null,
     files: {
       upload: () => Promise.reject(new Error('Files are uploaded in the app, not on the canvas.')),
       href: () => '',

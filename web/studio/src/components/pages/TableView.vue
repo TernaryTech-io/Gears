@@ -49,20 +49,21 @@ const emit = defineEmits<{
 }>()
 
 const scope = useDataScope(() => props.component)
-const binding = computed(() => bindingOf(props.prop('data'), scope, props.valueOf))
+const binding = computed(() => bindingOf(props.prop('data'), scope))
 const columnSettings = computed(() => columnsOf(props.prop('columns')))
 const selection = computed(() => (props.preview ? 'none' : String(props.prop('selection') ?? 'none')))
 const sortable = computed(() => props.prop('sortable') !== false)
 
-// The filter: the binding's, unless setFilter gave it another value or clearFilter switched it off.
+// The filters: the binding's, unless setFilter gave the first another value or clearFilter switched them off.
 const override = ref<{ value: string } | 'off' | null>(null)
 const filter = computed(() => {
   const own = binding.value
   if (override.value === 'off') return null
-  if (override.value && own.filter) {
+  const first = own.filters[0]
+  if (override.value && first) {
     const value = override.value.value
-    const values = listValues(own.filter.operator) || twoValues(own.filter.operator) ? value.split(',').map(v => v.trim()).filter(Boolean) : null
-    return filterOf({ ...own, filter: { ...own.filter, component: null, value, values } }, props.valueOf)
+    const values = listValues(first.operator) || twoValues(first.operator) ? value.split(',').map(v => v.trim()).filter(Boolean) : null
+    return filterOf({ ...own, filters: [{ ...first, component: null, expression: null, value, values }, ...own.filters.slice(1)] }, props.valueOf)
   }
   return filterOf(own, props.valueOf)
 })
@@ -244,7 +245,7 @@ function finishEdit(value: unknown) {
   if (cell) setCell(cell.key, cell.field, value)
 }
 function addRow() {
-  if (!canEdit.value) return
+  if (!canEdit.value || addBlocked.value) return
   const key = changes.addRow()
   emit('change')
   const first = columns.value.find(c => editableColumn(c.field) && editable.value.get(c.field)?.type !== 'Boolean')
@@ -259,16 +260,28 @@ function deleteSelected() {
   select([])
   emit('change')
 }
-/** Required fields a new row can't be given here (not an editable column), so adding rows waits for them. */
+/**
+ * A child item's: what keeps a row under its parent's record (its key, which new rows take), as its
+ * read said. Without a parent record there's nothing to add to (decision 7): adding says why.
+ */
+const keptTo = computed(() => (binding.value.parent ? result.value?.child ?? null : null))
+const addBlocked = computed(() => binding.value.parent && !(keptTo.value?.many && keptTo.value.value !== null)
+  ? `There's no ${binding.value.parent.name} to add to: a new ${binding.value.model} belongs to one.`
+  : null)
+/** Required fields a new row can't be given here (not an editable column, nor its parent's key), so adding rows waits for them. */
 const missingRequired = computed(() => [...editable.value.values()]
-  .filter(f => f.required && f.property?.default == null && !columns.value.some(c => c.field === f.name && editableColumn(c.field)))
+  .filter(f => f.required && f.property?.default == null && f.name !== keptTo.value?.targetKey && !columns.value.some(c => c.field === f.name && editableColumn(c.field)))
   .map(f => f.name))
 async function saveChanges(): Promise<boolean> {
   if (!canEdit.value || !runtimeModel.value || !changes.count.value) return false
   editingCell.value = null
   const deleting = changes.deleted.value.length
   if (deleting && !confirm(`Delete ${deleting === 1 ? 'a row' : `${deleting} rows`}? This can't be undone.`)) return false
-  const saved = await changes.save({ projectId: props.projectId, environment: props.environment, route: runtimeModel.value.route })
+  const kept = keptTo.value
+  const saved = await changes.save({
+    projectId: props.projectId, environment: props.environment, route: runtimeModel.value.route,
+    ...(kept?.many && kept.value !== null ? { fixed: { [kept.targetKey]: kept.value } } : {})
+  })
   if (saved) {
     loadedRows.clear()
     emit('save')
@@ -458,7 +471,8 @@ defineExpose({
   download,
   save: saveChanges,
   discard,
-  addRow
+  addRow,
+  hasEdits: () => changes.count.value > 0
 })
 </script>
 
@@ -468,8 +482,8 @@ defineExpose({
     <div v-if="advanced && isBound(binding) && (editing || tool('searchable') || tool('columnChooser') || tool('download') || activeFilters)" class="page-table-tools">
       <template v-if="editing">
         <TButton v-if="prop('allowAdd') !== false" size="sm" variant="outline" color="neutral" icon="plus" label="Add row"
-          :disabled="!canEdit || missingRequired.length > 0"
-          :title="missingRequired.length ? `New rows need ${missingRequired.join(', ')}, which isn't an editable column` : undefined" @click="addRow" />
+          :disabled="!canEdit || missingRequired.length > 0 || !!addBlocked"
+          :title="addBlocked ?? (missingRequired.length ? `New rows need ${missingRequired.join(', ')}, which isn't an editable column` : undefined)" @click="addRow" />
         <TButton v-if="prop('allowDelete') !== false && selection === 'multiple'" size="sm" variant="outline" color="error" icon="trash"
           :label="selected.length ? `Delete (${selected.length})` : 'Delete'" :disabled="!canEdit || !selected.length"
           title="Deletes the selected rows when you save" @click="deleteSelected" />

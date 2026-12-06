@@ -4,10 +4,10 @@
 // the functions), and the current value shows under it, worked out with the page as it opens (as
 // the canvas shows it), or what's wrong with it.
 import { computed, nextTick, ref } from 'vue'
-import type { DataItem, ModuleDocument, PageComponent } from '../../api'
+import { kindOf, type DataItem, type ModuleDocument, type PageComponent } from '../../api'
 import { useBuilder } from './builder'
 import { vFloating } from '../../floating'
-import { fieldsFor, usePageData, visibleItems } from './pageData'
+import { fieldsFor, usePageData } from './pageData'
 import { ExpressionError, FUNCTIONS, GLOBALS, asKind, completionAt, display, evaluateText, hasExpression, namesIn, read, recordCompletionAt } from './expressions'
 
 const props = withDefaults(defineProps<{
@@ -37,7 +37,7 @@ const field = ref<HTMLInputElement | HTMLTextAreaElement | null>(null)
 
 // ---- What names there are ----
 interface Suggestion { label: string; detail: string; insert: string; description?: string }
-const items = computed(() => (props.from ? visibleItems(builder.page.value).get(props.from.id) : null) ?? builder.page.value.data ?? [])
+const items = computed(() => builder.page.value.data ?? [])
 const components = computed(() => [...builder.all()].map(l => l.component))
 const typeLabel: Record<string, string> = { text: 'text', number: 'number', boolean: 'yes/no', date: 'date', list: 'list', object: 'object' }
 
@@ -46,7 +46,7 @@ const list = computed(() => (props.from ? builder.listAround(props.from.id) : nu
 const listItem = computed(() => {
   const binding = list.value?.props?.data
   const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
-  return name && list.value ? (visibleItems(builder.page.value).get(list.value.id) ?? []).find(i => i.name === name) ?? null : null
+  return name && list.value ? items.value.find(i => i.name === name) ?? null : null
 })
 
 // ---- Records, forms and modules (Page-Records-Plan step 5): what their values hold ----
@@ -54,22 +54,18 @@ const listItem = computed(() => {
 const fieldSuggestions = (item: Pick<DataItem, 'source' | 'model' | 'query'> | null | undefined): Suggestion[] =>
   item ? fieldsFor(data?.schema.value ?? null, item).map(f => ({ label: f.name, detail: String(f.type).toLowerCase(), insert: f.name })) : []
 /**
- * What a row of a data item holds, `rest` deep: its fields and the relations it includes
- * (Related-Records-Plan step 3); then an included record's fields, or a list's length.
+ * What a row of a data item holds, `rest` deep: its fields and the has-one relations it includes;
+ * then an included record's fields.
  */
 function recordPath(item: DataItem | null | undefined, rest: string[]): Suggestion[] {
   if (!item) return []
-  const includes = item.query ? [] : data?.schema.value?.sources.find(s => s.name === (item.source ?? null))?.models.find(m => m.name === item.model)?.includes ?? []
-  const chosen = includes.filter(i => (item.include ?? []).includes(i.name))
+  const related = item.query ? [] : data?.schema.value?.sources.find(s => s.name === (item.source ?? null))?.models.find(m => m.name === item.model)?.related ?? []
+  const chosen = related.filter(r => !r.many && (item.include ?? []).includes(r.name))
   if (!rest.length)
-    return [...fieldSuggestions(item), ...chosen.flatMap(i => i.many
-      ? [{ label: i.name, detail: `${i.target} list`, insert: i.name, description: `Its ${i.target} records, at most 100.` },
-        { label: `${i.name}More`, detail: 'yes/no', insert: `${i.name}More`, description: `Whether it has more ${i.target} records than ${i.name} holds.` }]
-      : [{ label: i.name, detail: i.target, insert: i.name, description: `Its ${i.target} record (null when there's none).` }])]
-  const relation = rest.length === 1 ? chosen.find(i => i.name === rest[0]) : null
+    return [...fieldSuggestions(item), ...chosen.map(r => ({ label: r.name, detail: r.target, insert: r.name, description: `Its ${r.target} record (null when there's none).` }))]
+  const relation = rest.length === 1 ? chosen.find(r => r.name === rest[0]) : null
   if (!relation) return []
-  return relation.many ? [{ label: 'length', detail: 'number', insert: 'length' }]
-    : fieldSuggestions({ source: item.source ?? null, model: relation.target, query: null })
+  return fieldSuggestions({ source: item.source ?? null, model: relation.target, query: null })
 }
 /** The data item a component reads (a table, a form, a list), among the items it can read. */
 function boundItem(component: PageComponent, readable: DataItem[]): DataItem | null {
@@ -134,19 +130,16 @@ function suggestionsFor(path: string[]): Suggestion[] {
     if (!rest.length) return global.members.map(m => ({ label: m.name, detail: '', insert: m.name, description: m.description }))
     if (root === 'page' && rest.length === 1 && rest[0] === 'params')
       return (builder.page.value.params ?? []).map(p => ({ label: p.name, detail: typeLabel[p.type] ?? p.type, insert: p.name }))
-    // The page's record: its item's fields.
-    if (root === 'page' && rest.length >= 1 && rest[0] === 'record')
-      return recordPath((builder.page.value.data ?? []).find(i => i.one && i.pageRecord), rest.slice(1))
     return []
   }
   const component = components.value.find(c => c.name.toLowerCase() === root.toLowerCase())
   // A component: its state, a row's or a form's fields, a module's components.
-  if (component) return componentPath(component, rest, visibleItems(builder.page.value).get(component.id) ?? builder.page.value.data ?? [])
+  if (component) return componentPath(component, rest, items.value)
   const item = items.value.find(i => i.name === root)
   if (item) {
     if (!rest.length) return builder.catalog.dataItem.state.map(s => ({ label: s.name, detail: typeLabel[s.type] ?? s.type, insert: s.name, description: s.description }))
-    // One record's: its fields.
-    if (rest.length >= 1 && rest[0] === 'record' && item.one) return recordPath(item, rest.slice(1))
+    // A Record item's: its fields.
+    if (rest.length >= 1 && rest[0] === 'record' && kindOf(item) === 'record') return recordPath(item, rest.slice(1))
     return []
   }
   // A variable (or deeper in anything): the keys its value has as the page opens.
@@ -278,8 +271,7 @@ const result = computed<{ problem: string } | { value: string; type: string } | 
     if (props.whole && !template.whole) return { problem: 'It must be one expression and nothing else, such as {{ ordersTable.selectedRow }}.' }
     const missing = namesIn(text).find(n => !known.value.has(n.toLowerCase()))
     if (missing) {
-      const elsewhere = [...builder.page.value.data ?? [], ...components.value.flatMap(c => c.data ?? [])].some(i => i.name === missing)
-      return { problem: elsewhere ? `${missing} isn't available here: it's in another container's data.` : FUNCTIONS.some(f => f.name === missing)
+      return { problem: FUNCTIONS.some(f => f.name === missing)
         ? `${missing} is a function: call it, as ${FUNCTIONS.find(f => f.name === missing)!.signature}.` : `There's no component, data item or variable named ${missing}.` }
     }
     let v = evaluateText(text, name => builder.previewName(name, props.from))

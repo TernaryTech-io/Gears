@@ -168,7 +168,8 @@ function startOf(field: EditField): unknown {
   return field.type === 'Boolean' && !field.property?.nullable ? false : null
 }
 
-export interface SaveTarget { projectId: string; environment: EnvironmentSlug; route: string }
+/** Where changes are saved; `fixed`: values every new row takes, by field (a child item's key to its parent). */
+export interface SaveTarget { projectId: string; environment: EnvironmentSlug; route: string; fixed?: Record<string, unknown> }
 
 /**
  * An Editable table's changes. `deletedRows` hears of the rows deleted by a save, as they were
@@ -298,6 +299,7 @@ export function useTableEdits(fields: Ref<Map<string, EditField>>, original: (ke
         const records = added.value.slice().reverse().map(row => {
           const record: Record<string, unknown> = {}
           for (const field of fields.value.values()) record[field.name[0]!.toLowerCase() + field.name.slice(1)] = toApp(field, row.values[field.name])
+          for (const [name, value] of Object.entries(target.fixed ?? {})) record[name[0]!.toLowerCase() + name.slice(1)] = value
           return record
         })
         await appData.insertMany(target.projectId, target.environment, target.route, records)

@@ -31,7 +31,7 @@ import FieldsField from './FieldsField.vue'
 import FormFieldField from './FormFieldField.vue'
 import ModuleInputsField from './ModuleInputsField.vue'
 import { api, errorText } from '../../api'
-import { fieldsFor, savesTo, usePageData, visibleItems } from './pageData'
+import { fieldsFor, savesTo, usePageData } from './pageData'
 
 const props = defineProps<{ pageNameProblem: (name: string) => string | null }>()
 const emit = defineEmits<{ renamePage: [name: string]; deletePage: []; error: [message: string] }>()
@@ -73,7 +73,7 @@ const formItem = computed(() => {
   if (c?.type !== 'form') return null
   const binding = c.props?.data
   const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
-  const item = name ? (visibleItems(builder.page.value).get(c.id) ?? []).find(i => i.name === name) : null
+  const item = name ? (builder.page.value.data ?? []).find(i => i.name === name) : null
   return item && savesTo(pageData?.schema.value ?? null, item) ? item : null
 })
 const formModelName = computed(() => formItem.value?.model ?? '')
@@ -133,7 +133,7 @@ type InspectorTab = 'properties' | 'events' | 'data'
 const isDataProperty = (d: PropertyDefinition) => d.kind === 'Data' || d.kind === 'FormField'
 const dataProperties = computed(() => (component.value ? type.value.properties.filter(p => isDataProperty(p) && applies(p)) : []))
 const hasEvents = computed(() => !footerMode.value && (type.value.events.length > 0 || type.value.methods.length > 0) && !(moduleMode.value && !component.value))
-const hasData = computed(() => !footerMode.value && (!component.value || builder.holdsData(component.value) || dataProperties.value.length > 0))
+const hasData = computed(() => !footerMode.value && (!component.value || dataProperties.value.length > 0))
 const tab = ref<InspectorTab>('properties')
 const tabs = computed(() => [
   { label: 'Properties', value: 'properties' },
@@ -254,9 +254,9 @@ const where = computed(() => {
           </div>
         </div>
       </section>
-      <section v-if="!component || builder.holdsData(component)" class="inspector-section">
+      <section v-if="!component" class="inspector-section">
         <h4 class="inspector-section-title">Data items</h4>
-        <DataItemsSection :key="component?.id ?? 'page'" :disabled="disabled" :owner="component" />
+        <DataItemsSection :disabled="disabled" />
       </section>
       <section v-if="!component" class="inspector-section">
         <h4 class="inspector-section-title">Variables</h4>

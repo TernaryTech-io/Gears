@@ -153,12 +153,18 @@ public class PageDataItemsTests
     [Fact]
     public void A_child_is_read_by_its_parents_value_or_reads_nothing_without_one()
     {
-        var by = Assert.IsType<FilterCondition>(PageDataService.ParentCondition("ProjectId",
-            new Dictionary<string, JsonElement> { [PageDataService.ParentValue] = JsonSerializer.SerializeToElement("p-7") }));
+        // A project's tasks: the task's ProjectId is the project's Id.
+        var tasks = new PageDataRelated("Tasks", "Task", true, "Id", "ProjectId");
+        Dictionary<string, JsonElement> Sent(object? value) => new() { [PageDataService.ParentValue] = JsonSerializer.SerializeToElement(value) };
+        var by = Assert.IsType<FilterCondition>(PageDataService.ParentCondition(tasks, Sent("p-7")));
         Assert.Equal(("ProjectId", FilterOperator.Equals, "p-7"), (by.Field, by.Operator, by.Value));
-        foreach (var values in new Dictionary<string, JsonElement>?[] { null, new() { [PageDataService.ParentValue] = JsonSerializer.SerializeToElement("") } })
+        // The page sends the parent's record: its field the relation starts from, by name, then in any case.
+        Assert.Equal("p-7", PageDataService.ParentValueOf(tasks, Sent(new Dictionary<string, object> { ["Id"] = "p-7", ["Name"] = "Apollo" })));
+        Assert.Equal("p-7", PageDataService.ParentValueOf(tasks, Sent(new Dictionary<string, object> { ["id"] = "p-7" })));
+        Assert.Equal("12", PageDataService.ParentValueOf(tasks, Sent(new Dictionary<string, object> { ["Id"] = 12 })));
+        foreach (var values in new Dictionary<string, JsonElement>?[] { null, Sent(""), Sent(new Dictionary<string, object?> { ["Id"] = null }), Sent(new Dictionary<string, object> { ["Name"] = "x" }) })
         {
-            var none = Assert.IsType<FilterGroup>(PageDataService.ParentCondition("ProjectId", values));
+            var none = Assert.IsType<FilterGroup>(PageDataService.ParentCondition(tasks, values));
             Assert.Equal([FilterOperator.IsEmpty, FilterOperator.IsNotEmpty], none.Children.Cast<FilterCondition>().Select(c => c.Operator));
         }
     }

@@ -74,7 +74,7 @@ watch(table, view => runtime.registerTable(props.component, view
       refresh: () => view.refresh(), setPage: n => view.setPage(n), selectRow: row => view.selectRow(row), clearSelection: () => view.clearSelection(),
       setSort: (field, descending) => view.setSort(field, descending), setFilter: value => view.setFilter(value), clearFilter: () => view.clearFilter(),
       setSearch: text => view.setSearch(text), clearFilters: () => view.clearFilters(), download: () => void view.download(),
-      save: () => view.save(), discard: () => view.discard(), addRow: () => view.addRow()
+      save: () => view.save(), discard: () => view.discard(), addRow: () => view.addRow(), hasEdits: () => view.hasEdits()
     }
   : null))
 onBeforeUnmount(() => runtime.registerTable(props.component, null))

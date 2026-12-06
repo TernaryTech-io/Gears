@@ -114,7 +114,7 @@ public class ChildItemsTests
         // A Viewer reads them as the page does: each child by its parent's key, sent as $parent.
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
         var data = $"/api/projects/{id}/environments/development/page-data";
-        async Task<JsonElement> ReadAsync(string item, string? parent = null, int take = 25) => await Ok<JsonElement>(await viewer.PostAsJsonAsync(data,
+        async Task<JsonElement> ReadAsync(string item, object? parent = null, int take = 25) => await Ok<JsonElement>(await viewer.PostAsJsonAsync(data,
             new { page = "Projects", item, skip = 0, take, values = parent is null ? null : new Dictionary<string, object> { ["$parent"] = parent } }, Json));
         static List<string?> Column(JsonElement result, string name)
         {
@@ -129,8 +129,16 @@ public class ChildItemsTests
         Assert.Equal(["Go for launch"], Column(await ReadAsync("notes", keys["Apollo"]), "Body"));
         Assert.Empty(Column(await ReadAsync("tasks", keys["Gemini"]), "Summary"));
         Assert.Empty(Column(await ReadAsync("notes", keys["Quiet"]), "Body"));
-        // Without its parent's key, nothing.
-        Assert.Empty(Column(await ReadAsync("tasks"), "Summary"));
+        // The page sends the parent's record; the relation's field is taken from it. What keeps a task under it comes back.
+        var byRecord = await ReadAsync("tasks", new Dictionary<string, object> { ["Id"] = keys["Apollo"], ["Title"] = "Apollo" });
+        Assert.Equal(["Land", "Launch"], Column(byRecord, "Summary").Order());
+        var child = byRecord.GetProperty("child");
+        Assert.Equal(("Tasks", true, "Id", "ProjectId", keys["Apollo"]), (child.GetProperty("relation").GetString(), child.GetProperty("many").GetBoolean(),
+            child.GetProperty("key").GetString(), child.GetProperty("targetKey").GetString(), child.GetProperty("value").GetString()));
+        // Without its parent's key, nothing, and nothing to keep a new one to.
+        var orphan = await ReadAsync("tasks");
+        Assert.Empty(Column(orphan, "Summary"));
+        Assert.True(orphan.GetProperty("child").TryGetProperty("value", out var none) is false || none.ValueKind == JsonValueKind.Null);
         // A page at a time, with the total.
         var big = await ReadAsync("tasks", keys["Big"]);
         Assert.Equal((25, 101), (big.GetProperty("rows").GetArrayLength(), big.GetProperty("total").GetInt32()));

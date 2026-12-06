@@ -35,7 +35,7 @@ const grid = computed(() => props.component.type === 'gridView')
 
 // ---- Its rows ----
 const scope = useDataScope(() => props.component)
-const binding = computed(() => bindingOf(prop('data'), scope, runtime.valueOfName))
+const binding = computed(() => bindingOf(prop('data'), scope))
 const filter = computed(() => filterOf(binding.value, runtime.valueOfName))
 // On the canvas, the same first page (at most 100 rows: All shows the first 100).
 const pageSize = computed(() => (design ? Math.min(binding.value.pageSize || 100, 100) : binding.value.pageSize || 1000))

@@ -62,9 +62,7 @@ const footer = computed(() => theme.value.footer && runtime.value?.footer && cur
 const titleOf = (name: string) => entries.value.find(p => p.name === name)?.title ?? null
 // The page's Title as its page works it out (it can hold an expression), once it's open.
 const heading = ref<string | null>(null)
-// The page's record, for the footer's {{ page.record }}.
-const pageRecord = ref<Record<string, unknown> | null>(null)
-watch(() => current.value?.name, () => { heading.value = null; pageRecord.value = null })
+watch(() => current.value?.name, () => { heading.value = null })
 const currentTitle = computed(() => showFiles.value ? files.value!.title : heading.value || (current.value && titleOf(current.value.name)) || current.value?.name || project.value?.name || 'App')
 // Breadcrumbs (the Navigation Builder's switch): the page's place in the menu, hidden pages by where they sit, ending in its title.
 const breadcrumbs = computed(() => !!builder.value?.navigation.breadcrumbs)
@@ -200,7 +198,7 @@ function switchEnvironment(slug: EnvironmentSlug) {
           <BuiltPage v-else :key="`${environment}-${current.name}-${runtime.commit}`" :page="current" :catalog="catalog" :project-id="id"
             :environment="environment" :result-limit="runtime.resultLimit ?? 2000" :models="runtime.models" :read-only="readOnly" :modules="runtime.modules ?? []"
               :scripts="builder?.scripts !== false" :script-seconds="builder?.scriptSeconds ?? 5" :groups="runtime.groups ?? []"
-            @heading="t => heading = t" @record="r => pageRecord = r" />
+            @heading="t => heading = t" />
         </template>
         <TSkeleton v-else-if="!error" :lines="6" />
       </div>
@@ -208,7 +206,7 @@ function switchEnvironment(slug: EnvironmentSlug) {
       <template v-if="footer && catalog && runtime" #footer>
         <BuiltPage :key="`footer-${environment}-${runtime.commit}`" :page="footer" :catalog="catalog" :project-id="id" :environment="environment"
           :result-limit="runtime.resultLimit ?? 2000" :models="runtime.models" :read-only="readOnly" :modules="[]"
-          :scripts="false" :groups="runtime.groups ?? []" :page-record="pageRecord" footer class="app-footer" />
+          :scripts="false" :groups="runtime.groups ?? []" footer class="app-footer" />
       </template>
     </TAppLayout>
   </TThemeScope>

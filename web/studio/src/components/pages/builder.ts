@@ -9,7 +9,7 @@ import type {
   PageDataField, PropertyDefinition, SlotLayout
 } from '../../api'
 import { slotLayoutOf, slotsOf, type Slot } from './slots'
-import { itemNameFor, labelOf, visibleItems } from './pageData'
+import { itemNameFor, labelOf } from './pageData'
 import { inputFor, startingProps } from './formFields'
 import { useColorMode } from '@ternarytech-io/gears-ui'
 import { session } from '../../session'
@@ -290,85 +290,61 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     if (!namePattern.test(name)) return 'Start with a letter or _, then letters, digits or _ (at most 64).'
     if (reservedNames.has(name.toLowerCase())) return `${name} is kept for Gears.`
     if ([...all()].some(l => l.component.id !== id && l.component.name.toLowerCase() === name.toLowerCase())) return `There's already a component named ${name}.`
-    // An item's name can't be another's it could be confused with (along its chain); a component's can't be any item's.
-    const itemAt = id ? locateItem(id) : null
-    const items = itemAt ? chainItems(itemAt.owner) : [...allItems()].map(a => a.item)
-    if (items.some(i => i.id !== id && i.name.toLowerCase() === name.toLowerCase())) return `There's already a data item named ${name}.`
+    if ((page.value.data ?? []).some(i => i.id !== id && i.name.toLowerCase() === name.toLowerCase())) return `There's already a data item named ${name}.`
     if ((page.value.variables ?? []).some(v => v.id !== id && v.name.toLowerCase() === name.toLowerCase())) return `There's already a variable named ${name}.`
     return null
   }
 
-  // ---- Data items: on the page, and on containers and panels (read only inside them) ----
+  // ---- Data items: the page's ----
 
-  /** Every data item, with its owner (null for the page) and the list it's in. */
-  function* allItems(): Generator<{ item: DataItem; owner: PageComponent | null; list: DataItem[] }> {
-    for (const item of page.value.data ?? []) yield { item, owner: null, list: page.value.data! }
-    for (const { component } of all()) for (const item of component.data ?? []) yield { item, owner: component, list: component.data! }
+  /** Every data item, with the list it's in. */
+  function* allItems(): Generator<{ item: DataItem; list: DataItem[] }> {
+    for (const item of page.value.data ?? []) yield { item, list: page.value.data! }
   }
   function locateItem(id: string) {
     for (const at of allItems()) if (at.item.id === id) return at
     return null
   }
-  /** Whether a component holds data items: containers and panels (the types with slots). */
-  const holdsData = (component: PageComponent) => (types.get(component.type)?.slots.length ?? 0) > 0
-  /** Where a component's data can live, nearest first: the containers and panels it's in (itself too), then the page (null). */
-  function dataOwners(id: string | null): (PageComponent | null)[] {
-    const owners: (PageComponent | null)[] = []
-    for (let at = id ? locate(id) : null; at; at = at.owner ? locate(at.owner.id) : null)
-      if (holdsData(at.component)) owners.push(at.component)
-    owners.push(null)
-    return owners
-  }
-  /** The items whose names an item in `owner`'s data can't share: the page's, those of the containers it's in, and those inside it. */
-  function chainItems(owner: PageComponent | null): DataItem[] {
-    return [...allItems()]
-      .filter(a => !owner || a.owner === null || within(owner.id, a.owner.id) || within(a.owner.id, owner.id))
-      .map(a => a.item)
-  }
 
-  /** The data item a component reads by `name`: the nearest it can read. */
-  function itemFor(componentId: string, name: string, visible = visibleItems(page.value)): DataItem | null {
-    return visible.get(componentId)?.find(i => i.name === name) ?? null
-  }
+  /** The data item named `name`. */
+  const itemFor = (name: string): DataItem | null => (page.value.data ?? []).find(i => i.name === name) ?? null
 
   /** What reads `component`'s data properties, by key: the item ids they find. */
-  function readsOf(component: PageComponent, visible: Map<string, DataItem[]>): { key: string; name: string; id: string | null }[] {
+  function readsOf(component: PageComponent): { key: string; name: string; id: string | null }[] {
     const found: { key: string; name: string; id: string | null }[] = []
     for (const p of types.get(component.type)?.properties ?? [])
       if (p.kind === 'Data') {
         const v = component.props?.[p.key]
         if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.item === 'string' && v.item)
-          found.push({ key: p.key, name: v.item, id: itemFor(component.id, v.item, visible)?.id ?? null })
+          found.push({ key: p.key, name: v.item, id: itemFor(v.item)?.id ?? null })
       }
     return found
   }
 
   /** The components (and which of their data properties) that read the data item `id`. */
   function usersOf(id: string): { component: PageComponent; key: string }[] {
-    const visible = visibleItems(page.value)
     const found: { component: PageComponent; key: string }[] = []
     for (const { component } of all())
-      for (const read of readsOf(component, visible)) if (read.id === id) found.push({ component, key: read.key })
+      for (const read of readsOf(component)) if (read.id === id) found.push({ component, key: read.key })
     return found
   }
 
-  /** Adds a data item (named from its model) to a container's or panel's data, or the page's, and returns it. */
-  function addItem(start: Partial<DataItem> = {}, ownerId: string | null = null): DataItem | null {
+  /** Adds a data item (named from its model) to the page's data, and returns it. */
+  function addItem(start: Partial<DataItem> = {}): DataItem | null {
     if (!canEdit.value) return null
-    const owner = ownerId ? locate(ownerId)?.component ?? null : null
     const item: DataItem = { id: newId(), name: itemNameFor(start.model ?? null, names()), source: null, model: null, query: null, ...start }
-    change(p => { (owner ? (owner.data ??= []) : (p.data ??= [])).push(item) })
+    change(p => { (p.data ??= []).push(item) })
     return locateItem(item.id)?.item ?? null
   }
 
-  /** Changes a data item (one undo step, or part of the last for the same `coalesce`). Empty filters and sort are left out of the file. */
+  /** Changes a data item (one undo step, or part of the last for the same `coalesce`). Settings it no longer has are left out of the file. */
   function setItem(id: string, next: Partial<DataItem>, coalesce?: string) {
     change(() => {
       const item = locateItem(id)?.item
       if (!item) return
       Object.assign(item, clone(next as unknown as JsonValue))
-      if (!item.filters?.length) delete item.filters
-      if (!item.sort) delete item.sort
+      const optional = ['recordId', 'recordField', 'include', 'refreshSeconds'] as const
+      for (const key of optional) if (item[key] === null) delete item[key]
     }, coalesce)
   }
 
@@ -396,66 +372,8 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     if (!at) return []
     const users = usersOf(id)
     if (users.length) return [...new Set(users.map(u => u.component))]
-    change(() => {
-      at.list.splice(at.list.indexOf(at.item), 1)
-      if (at.owner && !at.list.length) delete at.owner.data
-    })
+    change(() => { at.list.splice(at.list.indexOf(at.item), 1) })
     return []
-  }
-
-  /** Moves a data item to another container's or panel's data, or the page's. */
-  function moveItem(id: string, ownerId: string | null) {
-    const at = locateItem(id)
-    const owner = ownerId ? locate(ownerId)?.component ?? null : null
-    if (!at || at.owner === owner) return
-    change(p => {
-      at.list.splice(at.list.indexOf(at.item), 1)
-      if (at.owner && !at.list.length) delete at.owner.data
-      ;(owner ? (owner.data ??= []) : (p.data ??= [])).push(at.item)
-    })
-  }
-
-  /**
-   * After `moved` lands somewhere new: the data items its components (it and what's in it) read
-   * but can't reach from there. Each is offered a move up to the nearest container or panel (or
-   * the page) that holds both them and the item, so they can still read it.
-   */
-  function keepInReach(moved: PageComponent, before: Map<string, string>) {
-    const visible = visibleItems(page.value)
-    const lost = new Map<string, PageComponent[]>()
-    const walk = (c: PageComponent) => {
-      for (const read of readsOf(c, visible)) {
-        const was = before.get(`${c.id}.${read.key}`)
-        const at = was ? locateItem(was) : null
-        // Items inside what moved went with it.
-        if (was && read.id !== was && at?.owner && !within(at.owner.id, moved.id)) lost.set(was, [...(lost.get(was) ?? []), c])
-      }
-      Object.values(c.slots ?? {}).flat().forEach(walk)
-    }
-    walk(moved)
-    for (const [id, readers] of lost) {
-      const at = locateItem(id)!
-      const target = dataOwners(moved.id).find(o => o === null || within(at.owner!.id, o.id)) ?? null
-      const where = target ? `${target.name}'s data` : "the page's data"
-      const names = [...new Set(readers.map(r => r.name))].join(', ')
-      if (chainItems(target).some(i => i.id !== id && i.name.toLowerCase() === at.item.name.toLowerCase())) {
-        alert(`${names} can't read ${at.item.name} where ${readers.length === 1 ? 'it is' : 'they are'} now, and ${where} already has a data item of that name. Choose other data for ${readers.length === 1 ? 'it' : 'them'}.`)
-        continue
-      }
-      if (confirm(`${names} ${readers.length === 1 ? 'reads' : 'read'} ${at.item.name}, in ${at.owner!.name}'s data, which only the components inside ${at.owner!.name} can read. Move ${at.item.name} to ${where} so ${readers.length === 1 ? 'it' : 'they'} still can?`))
-        moveItem(id, target?.id ?? null)
-    }
-  }
-  /** What each data property in `component` (and what's in it) reads now, by component id and key. */
-  function readsNow(component: PageComponent): Map<string, string> {
-    const visible = visibleItems(page.value)
-    const found = new Map<string, string>()
-    const walk = (c: PageComponent) => {
-      for (const read of readsOf(c, visible)) if (read.id) found.set(`${c.id}.${read.key}`, read.id)
-      Object.values(c.slots ?? {}).flat().forEach(walk)
-    }
-    walk(component)
-    return found
   }
 
   // ---- Page variables and address values ----
@@ -495,13 +413,8 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
       else { const item = locateItem(owner.id)?.item; if (item) item.events = list }
     }, coalesce)
   }
-  /** The data items an owner's handlers can name: a component's (those it can read), an item's owner's, or the page's. */
-  function itemsFor(owner: HandlerOwner): DataItem[] {
-    if (owner.kind === 'page') return page.value.data ?? []
-    if (owner.kind === 'component') return visibleItems(page.value).get(owner.id) ?? page.value.data ?? []
-    const at = locateItem(owner.id)
-    return at?.owner ? visibleItems(page.value).get(at.owner.id) ?? [] : page.value.data ?? []
-  }
+  /** The data items an owner's handlers can name: the page's. */
+  const itemsFor = (_owner: HandlerOwner): DataItem[] => page.value.data ?? []
 
   /** Adds a page variable (text, empty to start) and returns it. */
   function addVariable(input = false): PageVariable | null {
@@ -641,8 +554,7 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     }
     const variable = page.value.variables?.find(v => v.name === name)
     if (variable) return variable.default ?? null
-    const items = from ? visibleItems(page.value).get(from.id) ?? page.value.data ?? [] : page.value.data ?? []
-    if (items.some(i => i.name === name)) return { loading: false, error: null, total: null }
+    if ((page.value.data ?? []).some(i => i.name === name)) return { loading: false, error: null, total: null }
     const component = [...all()].find(l => l.component.name.toLowerCase() === name.toLowerCase())?.component
     if (!component) return null
     const type = types.get(component.type)
@@ -762,8 +674,6 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
    * components below it down on a grid. In a stack, components keep only their height.
    */
   function drop(component: PageComponent, target: DropTarget, w = component.layout?.w ?? 12, h = component.layout?.h) {
-    const before = readsNow(component)
-    const moving = !!locate(component.id)
     change(() => {
       const from = locate(component.id)
       if (from) from.list.splice(from.index, 1)
@@ -783,7 +693,6 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
         list.splice(Math.min(target.index, list.length), 0, component)
       }
     })
-    if (moving && before.size) keepInReach(component, before)
   }
 
   /**
@@ -867,12 +776,10 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     if (!at) return null
     const container = at.component
     const used = namesUsedIn(container)
-    const visible = visibleItems(page.value).get(container.id) ?? []
-    const own = new Set((container.data ?? []).map(i => i.name))
     return {
       name, description: null, width: container.layout?.w ?? 12, height: container.layout?.h ?? 30,
       components: clone(container.slots?.body ?? []),
-      data: clone(visible.filter(i => own.has(i.name) || used.has(i.name))),
+      data: clone((page.value.data ?? []).filter(i => used.has(i.name))),
       variables: clone((page.value.variables ?? []).filter(v => used.has(v.name)))
     }
   }
@@ -948,17 +855,17 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     const clash = [...inside, ...(module.data ?? []).map(i => i.name), ...(module.variables ?? []).map(v => v.name)].find(n => taken.has(n.toLowerCase()))
     if (clash) return `${clash} is already a name on the page. Rename it there (or in the module) first.`
     const renew = (c: PageComponent): PageComponent => ({
-      ...c, id: newId(), ...(c.slots ? { slots: Object.fromEntries(Object.entries(c.slots).map(([k, l]) => [k, l.map(renew)])) } : {}),
-      ...(c.data ? { data: c.data.map(i => ({ ...i, id: newId() })) } : {})
+      ...c, id: newId(), ...(c.slots ? { slots: Object.fromEntries(Object.entries(c.slots).map(([k, l]) => [k, l.map(renew)])) } : {})
     })
     const given = (at.component.props?.inputs ?? {}) as Record<string, JsonValue>
     const container: PageComponent = {
       id: newId(), type: 'container', name: uniqueName('container'), ...(at.component.layout ? { layout: { ...at.component.layout } } : {}),
-      props: { title: module.name }, slots: { body: clone(module.components).map(renew) },
-      ...(module.data?.length ? { data: clone(module.data).map(i => ({ ...i, id: newId() })) } : {})
+      props: { title: module.name }, slots: { body: clone(module.components).map(renew) }
     }
     change(p => {
       at.list.splice(at.index, 1, container)
+      // The module's data items join the page's.
+      for (const item of clone(module.data ?? [])) (p.data ??= []).push({ ...item, id: newId() })
       for (const v of clone(module.variables ?? [])) {
         const value = given[v.name]
         const fixed = v.input && value !== undefined && value !== null && value !== '' && !hasExpression(value)
@@ -996,7 +903,6 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
       c.name = uniqueName(types.get(c.type)?.namePrefix ?? c.type, taken)
       taken.add(c.name.toLowerCase())
       c.events = []
-      for (const item of c.data ?? []) item.id = newId()
       Object.values(c.slots ?? {}).flat().forEach(rename)
     }
     rename(copy)
@@ -1018,8 +924,13 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
       at.component.name = name
       for (const h of allHandlers()) if (h.target === before && h.action !== 'setVariable') h.target = name
       renameExpressions(before, name)
-      // Data items' filters that take its value.
-      for (const { item } of allItems()) for (const f of item.filters ?? []) if (f.component === before) f.component = name
+      // Components' filters that take its value.
+      for (const { component } of all())
+        for (const p of types.get(component.type)?.properties ?? []) {
+          const v = component.props?.[p.key]
+          if (p.kind !== 'Data' || !v || typeof v !== 'object' || Array.isArray(v) || !Array.isArray(v.filters)) continue
+          for (const f of v.filters) if (f && typeof f === 'object' && !Array.isArray(f) && f.component === before) f.component = name
+        }
     })
   }
 
@@ -1045,7 +956,7 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     catalog, types, page, selected, drag, zoom, device, previewDensity, canEdit, editingStep, slots, activeSlot, isRow, rowPreviews, listAround, generateFormFields,
     undoStack, redoStack, load, change, undo, redo,
     all, locate, listOf, within, slotLayout, uniqueName, nameProblem, names,
-    usersOf, addItem, setItem, renameItem, removeItem, moveItem, holdsData, dataOwners, locateItem,
+    usersOf, addItem, setItem, renameItem, removeItem, locateItem,
     addVariable, setVariable, renameVariable, removeVariable, setParams,
     otherPages, handlersOf, setHandlers, itemsFor, kind, modules, moduleNamed, moduleFrom, placeModule, addModule, detachModule,
     typeOf, prop, shown, previewName, partsOf, partNoun, setProp, make, canAdd, add, drop, place, remove, duplicate, rename,
