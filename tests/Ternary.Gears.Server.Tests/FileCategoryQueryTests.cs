@@ -113,7 +113,7 @@ public class FileCategoryQueryTests
             page = new
             {
                 name = "Drive",
-                data = new[] { new { id = "d-files", name = "files", query = saved, filters = Array.Empty<object>() } },
+                data = new[] { new { id = "d-files", name = "files", kind = "query", query = saved } },
                 components = new object[]
                 {
                     new { id = "t", type = "table", name = "fileTable", layout = new { x = 0, y = 0, w = 12, h = 40 }, props = new { data = new { item = "files", pageSize = 25 } } }

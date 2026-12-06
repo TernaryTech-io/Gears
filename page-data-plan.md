@@ -1,0 +1,302 @@
+# Page data: plan
+
+Branch `feature/page-data-rethink`, started 2026-12-05. The ideas are in
+[page-data-item-rethink.md](page-data-item-rethink.md); this file tracks the decisions and the work.
+
+Status marks: `[ ]` to do, `[~]` under way, `[x]` done, `[?]` waiting on a decision.
+
+## Ground rules
+
+- **Breaking things is fine.** We don't need incremental steps from today's data items to the new
+  ones. Nobody else uses Gears yet, so saved pages need no upgrade path.
+- **Ternary.Data and Ternary.Code change only when we have to.** When we do: build the feature
+  there first, pack it and push it to NuGet, then set the new `TernaryDataVersion` in Gears'
+  `Directory.Packages.props`.
+- **This file tracks everything.** New branches of work go under [Parking lot](#parking-lot), or
+  into the tracker once they're decided.
+
+## The idea in one paragraph
+
+A data item says *what* data a page works with, and nothing about how it's shown. There are three
+kinds:
+- a **Model** item: rows of a model
+- a **Record** item: one record of a model
+- a **Query** item: a saved query's rows
+
+Items live on the page only. Components narrow them with their own filters, sort and transform. A
+Record item's relations become **child items**: its Client is a Record item, and its Orders a
+Model item, each kept to the parent record. Anything that adds a record through a child item gets
+the parent's key filled in.
+
+## Decisions
+
+Decided by the user on 2026-12-05, from the review of the rethink notes.
+
+1. **A data item stays a definition.** It holds no rows. Rows come from the components that read
+   it (`{{ ordersTable.rows }}`), each reading its own page from the server, as today.
+2. **No filters on data items.** Filtering, sorting and transforming happen downstream, where the
+   item is used. This applies to Query items too.
+3. **Include, by kind:**
+   - **On a Model item,** a has-one relation comes with each row (`row.Client`), as today. A table
+     of projects shows each project's one client.
+   - **On a Record item,** relations become child items. A has-one becomes a Record item (the
+     project's Client). A has-many becomes a Model item kept to the parent (the client's Orders).
+   - **A Query item** has no include. Its joins bring related fields.
+4. **Many-to-many goes to the bottom of the list.** You have ideas for it; it waits.
+5. **Reading a record stays `{{ dataItem.record.Name }}`**, with `found`, `loading` and `error`
+   beside it.
+6. **No primary data source for now.** It may not be needed once the rest works better. A Record
+   item still makes its address value (`?id=`) when it's added.
+7. **Related tables when the parent isn't saved.** They're mainly for viewing and editing an
+   existing record, in a generated form or one a builder made from components. With no parent key,
+   such a table is read-only, and adding says why.
+8. **Saved pages:** no consideration. Page format 4 replaces 3, with no upgrade.
+9. **The AI builder** is updated near the end, once the shape has settled.
+10. **Kind names: Model, Record and Query.** "Model" is Gears' term for an entity, and it reads
+    naturally here. ("Results" was the other candidate.)
+
+## Decided later
+
+Decided by the user on 2026-12-05, after the first round.
+
+- `[x]` **Q1. Modules and page data.** The notes say a module mirrors a page: placing one maps
+  its data to a page item of the same kind and model, or makes one. Agreed:
+  - A module declares **data inputs**, each a kind and a model ("a Record of Customer"), next to
+    items of its own.
+  - The Module component maps each input to a page item, or makes one.
+  - The server reads a mapped input as the page's item.
+  - The generated form and details modules take one Record input.
+- `[x]` **Q2. Container filters,** built after Phase 4. The notes give containers filters and
+  transforms of their own. With no item filters, a container filter is how several components
+  share one condition (a dashboard's date range). Agreed:
+  - A container's filter applies to every component inside it that reads an item of the filter's
+    model, on top of the component's own filters.
+  - Transforms stay on components only.
+
+### Assumptions, confirmed
+
+These follow from the decisions. The user confirmed them on 2026-12-05.
+
+- **A1. Components' filters take over everything item filters did:** several filters, values that
+  are fixed, a component's or an expression's, and When empty. Today a component has one filter,
+  fixed or a component's value.
+- **A2. Sort moves to components too.** An item has no sort.
+- **A3. `page.record` goes.** Marking an item as the page's record is a primary classification
+  (decision 6). A module gets a record through its inputs (Q1); the footer loses it.
+- **A4. A Model item includes has-one relations only.** The has-many lists on rows (`row.Tasks`,
+  `row.TasksMore`) go. A has-many is reached through a Record item's child instead.
+- **A5. Child items can have children.** A project's Client (Record) can have the client's Orders
+  (Model). Refreshing an item refreshes everything under it.
+- **A6. Refresh interval:**
+  - 0 (never) by default
+  - at least 5 seconds, with the warning below 30
+  - paused while the browser tab is hidden
+  - skipped while a form or Editable table on the item has unsaved changes
+
+## How it works today
+
+This is the part of today's system the rewrite replaces. File names are for finding the code.
+
+- **A data item is a definition.** Each component reading it asks `page-data` for its own page,
+  sort, filter or totals. The server finds the item in the saved page by name, so a browser can't
+  ask for arbitrary data, and what a browser sends can only narrow it.
+- **The kinds are flags:** `model` or `query`; `one` for one record (`recordId`, `recordField`);
+  `pageRecord` for `{{ page.record }}`.
+- **Items live** on the page, on a container or panel (`PageComponent.data`, `visibleItems`), and in
+  modules (read by the module's name). A module's inputs are variables only.
+- **An item carries:**
+  - filters (fixed, a component's or an expression's value, with When empty)
+  - a sort
+  - a transformer
+  - included relations (`row.Client`, `row.Tasks`)
+  - events: load, error, notFound
+- **A component's binding** is `{ item, pageSize, filter, sort }`, with one filter.
+- **A form** only takes its model from the item. It loads its record itself, by its own `recordId`,
+  from the app's API (`pageRuntime.loadForm`).
+- **Adding a row** (Editable table, `tableEdits.addRow`) doesn't fill in any relation.
+- **The app's API** (`Ternary.Data.Api` `DynamicController`) has insert, update, upsert and delete.
+  It has no route to link records through a join table.
+- **How far it reaches:**
+  - 26 Studio files
+  - `PageDocument`, `PageRules` (1.9k lines), `PageExpressions`, `PageDataService` (1.3k),
+    `PageService`, `ModuleService`, `ModelForms`, `ComponentCatalog` and `PageEndpoints`
+  - `AiToolset` and `AiReference`
+  - 12 test files and several e2e specs
+
+## The shape
+
+Page format 4. A draft, to be firmed up in Phase 1.
+
+```jsonc
+// A data item, on the page only.
+{
+  "id": "…", "name": "project",
+  "kind": "record",                      // "model" | "record" | "query"
+  "source": null,                        // Project Database, or an External Data Source's name
+  "model": "Project",                    // model and record
+  "query": null,                         // query: the saved query's id
+  "recordId": "{{ page.params.id }}",    // record: which one (its address value is made with it)
+  "recordField": null,                   // record: found by (Id when null)
+  "parent": null, "relation": null,      // a child item: its parent's id and the parent model's relation
+  "include": null,                       // model: has-one relations each row carries (row.Client)
+  "refreshSeconds": 0,
+  "events": []                           // load, error; notFound for a record
+}
+// A component's binding: what it reads and how it narrows it.
+{ "item": "projectTasks", "pageSize": 25, "filters": [], "sort": null, "transform": null }
+```
+
+**A child item reads its parent's record.** The server works out the condition from the relation:
+- has-one (Record child): the target's key equals the parent's key field (`Client.Id = project.ClientId`)
+- has-many (Model child): the key pointing back equals the parent's key (`Order.ClientId = client.Id`),
+  or a single-sided has-many's kept key
+
+The page sends the parent's key value with the read, as it sends filter values today. Without a
+parent record, a child reads nothing.
+
+**Gone:** container and panel `data`, `visibleItems` scoping, `one`, `pageRecord`,
+`{{ page.record }}`, an item's filters, sort and transform, `row.Tasks` lists, and the form's own
+`recordId`.
+
+## Work tracker
+
+Tests come with each step, as in the other plans. Fixtures and e2e specs are rewritten as each
+step needs them.
+
+### Phase 0: decide
+- `[x]` Review the ideas and list the decisions.
+- `[x]` The user's answers (2026-12-05): decisions 1 to 10.
+- `[x]` Q1, Q2 and assumptions A1 to A6 confirmed.
+
+### Phase 1: the page format and its rules (Core)
+- `[x]` **1.1 The format.** `PageDocument` format 4 in C# (`api.ts` moves to 2.1, with the runtime):
+  - `DataItem.Kind`, `Parent`, `Relation`, `RefreshSeconds`
+  - the binding's `filters` and `transform`
+  - remove everything listed under Gone
+  - a setting an item doesn't have is kept only to be named, so a format-3 page or an AI's old
+    habit fails loudly instead of losing its filters. Each of `filters`, `sort`, `one` and
+    `pageRecord` says where it went.
+- `[x]` **1.2 Item rules** (`PageRules`):
+  - the fields each kind allows
+  - Model items include has-one relations only
+  - a child's parent is a Record item on the page
+  - a child's relation exists on the parent's model, and its kind fits (has-one: Record, has-many: Model)
+  - no cycles
+- `[x]` **1.3 Component rules:** each data property in the catalog lists the kinds it accepts
+  (tables and charts: Model and Query; a form: Record). A component's filters are checked as
+  expressions where the component is.
+- `[x]` **1.4 Names** (`PageExpressions`):
+  - Record items give `record`, `found`, `loading` and `error`
+  - Model and Query items give `loading`, `error` and `total`
+  - `page.record` goes
+- `[x]` **1.5 Reads** (`PageDataService`):
+  - by kind
+  - a child item's condition from its relation and the parent's key value (sent as `$parent`); a
+    Record item's from its Record id (`$record`)
+  - a component's filters are worked out in the page and sent as the read's filter, as a table's
+    own filters are today. The server doesn't apply saved component filters: they aren't access
+    control (model access and File grants are), and they need the page's values anyway. A read for
+    a component checks that the component reads the item. Dataset values in a filter
+    (`StatusId = "open"`) still become the environment's records, in `QueryService`.
+  - item filters, sort and transform go
+  - relations offered to child items: one field each side, Project Database and Database
+    sources, no many-to-many (Phase 7). The other side of a key is named `Model.Relation`
+    (`Task.Project`, `CrmContact.Account`) on both kinds of source. A database's used to be named
+    for the table (`CrmContacts`).
+- `[x]` **1.6 Generated modules** (`ModelForms`) write format-4 items, until Phase 5 gives them
+  inputs: a `record` Record item reading `{{ recordId }}`, and the form bound to it.
+- `[x]` **1.7 Tests.** `PageDataItemsTests` (new) covers the kinds, item and component rules,
+  children, cycles, the JSON, and relations. Every Core and Server test that used items now uses
+  format 4.
+  - `IncludeManyTests` became `ChildItemsTests`: a Record item's tasks and notes as child items.
+  - `PageRecordsExitTests` reads a project's tasks through a child item.
+  - `PageDataTests` lost its container items and item filters.
+  - Known failure, not ours: `ConverterRunnerTests` de-CH (this machine's culture data).
+  - The Studio unit and e2e specs wait for Phases 2 and 3.
+
+### Phase 2: the runtime (`pageRuntime`)
+- `[ ]` **2.1 Item state by kind.** A Record item loads its record (as one-record items do now).
+  Model and Query items report load, error and total from their readers.
+- `[ ]` **2.2 Children follow their parent.** They read when the parent's record arrives or its key
+  changes, and are empty without one. Refreshing an item refreshes everything under it (A5).
+- `[ ]` **2.3 Components read with their own filters, sort and transform** (A1, A2).
+- `[ ]` **2.4 Forms on a Record item.**
+  - The form shows the item's record; saving refreshes the item.
+  - Creating shows the new record. Whether the address value changes too is decided in this step.
+  - The form's own `recordId` and record loading go.
+- `[ ]` **2.5 Adding through a child item.** A new record gets the parent's key: the has-many's key
+  pointing back, or the kept key. Without a parent key, the component is read-only and says why
+  (decision 7).
+- `[ ]` **2.6 Refresh intervals** (A6).
+
+### Phase 3: the Page Builder
+- `[ ]` **3.1 The page's data items** in the inspector: each shows its kind, its model or query, its
+  parent, and what reads it. Add and Edit open the setup modal. Child items show under their parent.
+- `[ ]` **3.2 The setup modal.**
+  - Source tab: the kind; the data source; the model or query; for a Record item, its Record id
+    and Found by; for a Model item, Include; for a Record item, Related items.
+  - Events tab: the item's handlers, and the refresh interval.
+- `[ ]` **3.3 Related items.** Choosing a Record item's relations makes its child items, named
+  after the relation (`projectClient`, `projectTasks`) and renamable. Removing one asks first if
+  something reads it.
+- `[ ]` **3.4 The address value.** Adding a Record item (not a child) adds the page's `id` value
+  (`{model}Id` when `id` is taken) and sets its Record id to read it.
+- `[ ]` **3.5 A component's data.** Choose an item of a kind it accepts, or make one (in the modal).
+  Then set its own filters, sort and transform.
+- `[ ]` **3.6 Suggestions** in `{{ }}` follow the new names.
+
+### Phase 4: the test components
+- `[ ]` **4.1** Table and Advanced table on Model and Query items.
+- `[ ]` **4.2** Form on a Record item.
+- `[ ]` **4.3** Table, Advanced table and Editable table on a Record item's child, in a form and
+  outside one; adding fills in the key.
+- `[ ]` **4.4 Exit test:**
+  - a Projects page (a Model item, in a table)
+  - a Project page (a Record item by `?id=`) with its Client (a child Record item) and its Tasks
+    (a child Model item in an Editable table; a task added there belongs to the project)
+  - a Client page listing the client's Orders
+  - a refresh interval
+
+### Phase 5: modules
+- `[ ]` **5.1 Data inputs**, mapped or made when a module is placed (Q1).
+- `[ ]` **5.2** Generated form and details modules on a Record input.
+
+### Phase 6: everything else
+- `[ ]` The other data components: charts, stat and trend cards, image grid, List view, record
+  files, PDF viewer.
+- `[ ]` Container filters (Q2).
+- `[ ]` The footer without `page.record` (A3).
+- `[ ]` The App docs (data items, expressions) and a glossary update ("Data item" still describes
+  container and panel items).
+- `[ ]` The AI builder: `AiReference`, `AiToolset`, page-making prompts (decision 9). Done early
+  in Phase 1, since the old shape no longer saves: the dashboard, record page and jobs examples, and
+  the data item and expression prose. Still to do: child items, Query items and module inputs.
+
+### Phase 7: many-to-many (last)
+- `[ ]` A Record item's many-to-many child: reading it through the join table (Gears already reads
+  joins this way).
+- `[ ]` Adding through it: linking the records. The app's API has no route for this today, so this is
+  the likely Ternary.Data change (build, pack, push to NuGet, bump the version). Your ideas come
+  first.
+
+## Parking lot
+
+- A primary data source for a page (decision 6).
+- An API as a data source.
+- A form saving its record and its related rows together.
+- Reading rows from a data item directly, if components' rows turn out not to be enough
+  (decision 1).
+
+## Log
+
+- 2026-12-05: Plan started from the rethink notes. Read the current data items (Studio, runtime,
+  Core) and the Page Records and Related Records plans they build on. Listed twelve decisions.
+- 2026-12-05: The user decided ten of them. Rewrote the plan: the decisions, two open questions
+  (modules, container filters), assumptions A1 to A6, the format-4 shape, and each phase in steps.
+- 2026-12-05: The user agreed to Q1 (module data inputs) and Q2 (container filters, after Phase 4),
+  and confirmed A1 to A6. Phase 1 started.
+- 2026-12-05: Phase 1 done (Core and Server, tests green but for the unrelated de-CH one). Found
+  that unknown item settings were dropped on read, so the AI's old-shape examples "saved" without
+  their filters; they're named now. A bug on the way: writing pages, the empty-list skip also wrote
+  `null` lists (`"include": null`). Test runs leave work folders in /tmp (about 2 GB a Core run);
+  9 GB of them filled the tmpfs once.

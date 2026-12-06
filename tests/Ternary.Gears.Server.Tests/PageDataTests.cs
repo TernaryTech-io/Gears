@@ -11,7 +11,7 @@ namespace Ternary.Gears.Server.Tests;
 /// - what a table can be bound to: the Project Database's and a CSV data source's models, and shared builder queries only;
 /// - a page saved only when its data items, and its components' bindings to them, fit the schema;
 /// - pages of rows (filtered, sorted, paged) from a saved page's data items, read by name, for a Viewer: a
-///   model (with an item's filter taking a component's value), a CSV file's shared load and a saved query;
+///   model, a CSV file's shared load and a saved query; for a component, only an item it reads;
 ///   an unsaved item only for Builders, in Development;
 /// - the environment's result limit, set by Owners within 100 to 10,000, and in the runtime;
 /// - charts' groups and totals: a model's (with related names), a saved query's rows grouped, a
@@ -127,12 +127,14 @@ public class PageDataTests
             var r = field.GetProperty("relation");
             return $"{r.GetProperty("target").GetString()}/{r.GetProperty("display").GetString()}/{r.GetProperty("dataset").GetBoolean()}";
         }
-        // Its has-one to a model can be included, not its dataset's (Related-Records-Plan step 1); a file's model has none.
-        Assert.Equal(["Supplier/Supplier/SupplierId"], sources[0].GetProperty("models")[0].GetProperty("includes").EnumerateArray()
-            .Select(i => $"{i.GetProperty("name").GetString()}/{i.GetProperty("target").GetString()}/{i.GetProperty("key").GetString()}"));
-        Assert.Equal(0, sources[0].GetProperty("models")[1].GetProperty("includes").GetArrayLength());
-        Assert.True(sources[1].GetProperty("models")[0].GetProperty("includes").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined
-            || !sources[1].GetProperty("models")[0].TryGetProperty("includes", out _));
+        // Its relations to models, not its dataset's: a has-one by the key it keeps, and from the other side a has-many by the key
+        // that points back. Child items follow them; a Model item includes the has-ones. A file's model has none.
+        static List<string> Related(JsonElement model) => model.TryGetProperty("related", out var related) && related.ValueKind == JsonValueKind.Array
+            ? [.. related.EnumerateArray().Select(r => $"{r.GetProperty("name").GetString()}/{r.GetProperty("target").GetString()}/{(r.GetProperty("many").GetBoolean() ? "many" : "one")}/{r.GetProperty("key").GetString()}/{r.GetProperty("targetKey").GetString()}")]
+            : [];
+        Assert.Equal(["Supplier/Supplier/one/SupplierId/Id"], Related(sources[0].GetProperty("models")[0]));
+        Assert.Equal(["Product.Supplier/Product/many/Id/SupplierId"], Related(sources[0].GetProperty("models")[1]));
+        Assert.Empty(Related(sources[1].GetProperty("models")[0]));
         Assert.Equal(["CustomerName", "Email", "TotalSpent"], sources[1].GetProperty("models")[0].GetProperty("fields").EnumerateArray().Select(f => f.GetProperty("name").GetString()));
         Assert.Equal(["Cheap products"], schema.GetProperty("queries").EnumerateArray().Select(q => q.GetProperty("name").GetString()));
 
@@ -145,10 +147,10 @@ public class PageDataTests
         var totalsId = totals.GetProperty("id").GetString()!;
 
         // A page saves when its data items, and its components' bindings to them, fit; not otherwise.
-        // Its one data item is `products`, which the table reads.
-        object Item(string? model = "Product", string? query = null, string? source = null, object[]? filters = null, object? sort = null, string name = "products")
-            => new { id = $"d-{name}", name, source, model, query, filters = filters ?? [], sort };
-        object Bind(object? filter = null, object? sort = null, string item = "products") => new { item, pageSize = 25, filter, sort };
+        // Its one data item is `products`, which the table reads, filtering and sorting its own rows.
+        object Item(string? model = "Product", string? query = null, string? source = null, string name = "products", string[]? include = null)
+            => new { id = $"d-{name}", name, kind = query is null ? "model" : "query", source, model, query, include };
+        object Bind(object[]? filters = null, object? sort = null, string item = "products") => new { item, pageSize = 25, filters = filters ?? [], sort };
         object Page(object? item = null, object? binding = null, object[]? columns = null, string? originalName = null, string type = "table") => new
         {
             originalName,
@@ -165,37 +167,39 @@ public class PageDataTests
         };
         var pages = $"/api/projects/{id}/pages";
         await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(model: "Order")), Json), 400, "validation", "has no model Order");
-        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(filters: [new { field = "Colour", @operator = "Equals", value = "Red" }])), Json),
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(binding: Bind([new { field = "Colour", @operator = "Equals", value = "Red" }])), Json),
             400, "validation", "Colour isn't in Product");
-        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(filters: [new { field = "InStock", @operator = "Contains", value = "x" }])), Json),
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(binding: Bind([new { field = "InStock", @operator = "Contains", value = "x" }])), Json),
             400, "validation", "can't use Contains on InStock");
-        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(binding: Bind(filter: new { field = "Colour", @operator = "Equals", value = "Red" })), Json),
-            400, "validation", "Colour isn't in Product");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(binding: Bind(sort: new { field = "Colour", descending = false })), Json),
+            400, "validation", "Its sort's field Colour isn't in Product");
         await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(columns: [new { field = "Weight" }]), Json), 400, "validation", "Weight is no longer in Product");
         await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(model: null, query: mine.GetProperty("id").GetString())), Json),
             400, "validation", "isn't shared");
-        // A component names a data item the page has; an item's name is its own; a saved query keeps its own filter.
+        // A component names a data item the page has; an item's name is its own; a saved query's rows are filtered by the component too.
         await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(binding: Bind(item: "nothing")), Json), 400, "validation", "There's no data item nothing on the page");
         await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(name: "search")), Json), 400, "validation", "There's already a component named search");
-        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(model: null, query: cheapId, filters: [new { field = "Name", @operator = "Contains", value = "a" }])), Json),
-            400, "validation", "A saved query's filter and sort are its own");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(model: null, query: cheapId), Bind([new { field = "Colour", @operator = "Equals", value = "Red" }])), Json),
+            400, "validation", "Its filter's field Colour isn't in");
         await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(binding: new { model = "Product", pageSize = 25 }), Json),
-            400, "validation", "chooses one of the page's data items now");
-        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(filters: [new { field = "Name", @operator = "Contains", component = "gone" }])), Json),
-            400, "validation", "there's no component named gone");
-        // An item includes its model's relations, not a dataset's or a field; a file's model and a saved query include none.
-        object Including(string? model, string? source, string? query, params string[] include)
-            => new { id = "d-products", name = "products", model, source, query, filters = Array.Empty<object>(), include };
-        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Including("Product", null, null, "Supplier", "Priority")), Json),
-            400, "validation", "It includes Priority, which isn't a relation of Product it can include (Supplier)");
-        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Including("Customer", "Customer List", null, "Account")), Json),
-            400, "validation", "Customer has no relations it can include");
-        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Including(null, null, cheapId, "Supplier")), Json),
-            400, "validation", "A saved query includes no relations");
+            400, "validation", "chooses one of the page's data items, not a model");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(binding: Bind([new { field = "Name", @operator = "Contains", component = "gone" }])), Json),
+            400, "validation", "there's no other component named gone");
+        // A Model item includes its model's has-ones, not a dataset's, a field or a has-many; a file's model has none; a Query item includes nothing.
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(include: ["Supplier", "Priority"])), Json),
+            400, "validation", "It includes Priority, which isn't a has-one of Product (Supplier)");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(model: "Supplier", include: ["Product.Supplier"])), Json),
+            400, "validation", "Supplier has no has-one relations it can include");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(model: "Customer", source: "Customer List", include: ["Account"])), Json),
+            400, "validation", "Customer has no has-one relations it can include");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(model: null, query: cheapId, include: ["Supplier"])), Json),
+            400, "validation", "A Query item includes no relations");
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Products", Page(
-            Item(filters: [new { field = "Name", @operator = "Contains", component = "search" }], sort: new { field = "Price", descending = true }),
+            binding: Bind([new { field = "Name", @operator = "Contains", component = "search" }], new { field = "Price", descending = true }),
             columns: [new { field = "Name", label = "Product" }, new { field = "Price" }]), Json));
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(model: "Customer", source: "Customer List"), originalName: "Products"), Json));
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(model: null, query: cheapId),
+            Bind([new { field = "Name", @operator = "Contains", value = "tea" }]), originalName: "Products"), Json));
 
         // An Editable table edits a Project Database model, and only fields that can be edited.
         await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Products", Page(Item(model: "Customer", source: "Customer List"), originalName: "Products", type: "editableTable"), Json),
@@ -207,7 +211,7 @@ public class PageDataTests
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Products", Page(
             columns: [new { field = "Name", editable = true }, new { field = "Price", editable = false }, new { field = "SupplierId", editable = true }], originalName: "Products", type: "editableTable"), Json));
 
-        // The page the app reads by name: its data items, one taking the search box's value.
+        // The page the app reads by name: its data items, and tables that each filter `products` their own way.
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Catalog", new
         {
             page = new
@@ -216,27 +220,18 @@ public class PageDataTests
                 data = new[]
                 {
                     Item(), Item(name: "customers", model: "Customer", source: "Customer List"), Item(name: "cheap", model: null, query: cheapId),
-                    Item(name: "totals", model: null, query: totalsId),
-                    Item(name: "searched", filters: [new { field = "Name", @operator = "Contains", component = "search" }], sort: new { field = "Name", descending = false }),
-                    new { id = "d-withSupplier", name = "withSupplier", model = "Product", filters = Array.Empty<object>(), include = new[] { "Supplier" } }
+                    Item(name: "totals", model: null, query: totalsId), Item(name: "withSupplier", include: ["Supplier"])
                 },
                 components = new object[]
                 {
                     new { id = "q", type = "textInput", name = "search", layout = new { x = 0, y = 0, w = 4, h = 8 } },
-                    // Two containers, each with its own `local`, read by the table inside it.
-                    Box("cheapBox", "c1", new { field = "Price", @operator = "LessThan", value = "10" }),
-                    Box("teaBox", "c2", new { field = "Name", @operator = "Contains", value = "tea" })
+                    Table("cheapTable", 8, Bind([new { field = "Price", @operator = "LessThan", value = "10" }])),
+                    Table("teaTable", 60, Bind([new { field = "Name", @operator = "Contains", value = "tea" }])),
+                    Table("searchedTable", 112, Bind([new { field = "Name", @operator = "Contains", component = "search" }], new { field = "Name", descending = false }))
                 }
             }
         }, Json));
-        object Box(string name, string key, object filter) => new
-        {
-            id = key, type = "container", name, layout = new { x = 0, y = key == "c1" ? 8 : 60, w = 12, h = 50 },
-            data = new[] { new { id = $"{key}-local", name = "local", model = "Product", filters = new[] { filter } } },
-            slots = new { body = new[] { new { id = $"{key}-t", type = "table", name = $"{name}Table", layout = new { x = 0, y = 0, w = 12, h = 40 },
-                props = new { data = new { item = "local", pageSize = 25 } } } } }
-        };
-
+        static object Table(string name, int y, object data) => new { id = name, type = "table", name, layout = new { x = 0, y, w = 12, h = 40 }, props = new { data } };
 
         // Go to is checked against the other pages: Catalog takes no address values.
         await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Links", new
@@ -280,21 +275,13 @@ public class PageDataTests
         await ProblemSays(await owner.PostAsJsonAsync($"/api/projects/{id}/environments/testing/page-data", new { definition = Item(), skip = 0, take = 25 }, Json),
             400, "validation", "read from Development");
 
-        // A container's item, found through the component that reads it: each table its own `local`.
-        var cheapLocal = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "local", component = "cheapBoxTable", skip = 0, take = 25 }, Json));
-        Assert.Equal(["Coffee", "Iced Tea"], Column(cheapLocal, "Name").Order());
-        var teaLocal = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "local", component = "teaBoxTable", skip = 0, take = 25 }, Json));
-        Assert.Equal(["Green Tea", "Iced Tea"], Column(teaLocal, "Name").Order());
-        await Problem(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "local", skip = 0, take = 25 }, Json), 404, "not_found");
-        // An item's own total (the runtime's, for its state) is read through the container holding it.
-        var localCount = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new
-        {
-            page = "Catalog", item = "local", component = "cheapBox", skip = 0, take = 1, aggregates = new[] { new { function = "Count", name = "v" } }
-        }, Json));
-        Assert.Equal("2", Column(localCount, "v").Single());
-        await ProblemSays(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "products", component = "teaBoxTable", skip = 0, take = 25 }, Json),
-            400, "validation", "teaBoxTable doesn't read products");
-        await Problem(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "local", component = "nobody", skip = 0, take = 25 }, Json), 404, "not_found");
+        // Read for a component, the component must read the item. Its filters are the page's to send (they take its values):
+        // the server reads the saved item, not the component's filters.
+        var cheapTable = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "products", component = "cheapTable", skip = 0, take = 25 }, Json));
+        Assert.Equal(4, cheapTable.GetProperty("total").GetInt32());
+        await ProblemSays(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "cheap", component = "teaTable", skip = 0, take = 25 }, Json),
+            400, "validation", "teaTable doesn't read cheap");
+        await Problem(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "products", component = "nobody", skip = 0, take = 25 }, Json), 404, "not_found");
 
         // A model: filtered, sorted, a page at a time.
         var teas = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new
@@ -303,12 +290,6 @@ public class PageDataTests
         }, Json));
         Assert.Equal(2, teas.GetProperty("total").GetInt32());
         Assert.Equal(["Green Tea", "Iced Tea"], Column(teas, "Name"));
-
-        // A data item's filter taking a component's value: skipped while it's empty; its sort when the component has none.
-        var searched = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "searched", values = new { search = "tea" }, skip = 0, take = 25 }, Json));
-        Assert.Equal(["Green Tea", "Iced Tea"], Column(searched, "Name"));
-        var everything = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "searched", values = new { search = "" }, skip = 0, take = 25 }, Json));
-        Assert.Equal(["Coffee", "Green Tea", "Iced Tea", "Mug"], Column(everything, "Name"));
 
         // Relations' keys, named: a model's record by its name-like text, a dataset's by its display value.
         var named = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new
@@ -320,12 +301,11 @@ public class PageDataTests
         Assert.Equal(["Top"], related.GetProperty("PriorityId").EnumerateObject().Select(p => p.Value.GetString()));
         Assert.False(related.TryGetProperty("Name", out _));
         Assert.Equal(Column(named, "SupplierId").Single(), related.GetProperty("SupplierId").EnumerateObject().Single().Name);
-        // Included: each row's supplier, whole, by its key; a row without one has none (Related-Records-Plan step 1).
+        // Included: each row's supplier, whole, by its key; a row without one has none.
         var withSupplier = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new { page = "Catalog", item = "withSupplier", skip = 0, take = 25 }, Json));
         Assert.Equal(4, withSupplier.GetProperty("rows").GetArrayLength());
         var suppliersIncluded = withSupplier.GetProperty("included").GetProperty("Supplier").GetProperty("values");
-        Assert.Equal(("SupplierId", false), (withSupplier.GetProperty("included").GetProperty("Supplier").GetProperty("key").GetString(),
-            withSupplier.GetProperty("included").GetProperty("Supplier").GetProperty("many").GetBoolean()));
+        Assert.Equal("SupplierId", withSupplier.GetProperty("included").GetProperty("Supplier").GetProperty("key").GetString());
         var supplierKey = Column(named, "SupplierId").Single()!;
         Assert.Equal([supplierKey], suppliersIncluded.EnumerateObject().Select(p => p.Name));
         Assert.Equal("Leaf & Co", suppliersIncluded.GetProperty(supplierKey).GetProperty("CompanyName").GetString());
@@ -391,12 +371,6 @@ public class PageDataTests
         }, Json));
         Assert.Equal(["3", "1"], Column(bySupplier, "v0"));
         Assert.Equal(["Leaf & Co"], bySupplier.GetProperty("related").GetProperty("SupplierId").EnumerateObject().Select(p => p.Value.GetString()));
-        // A data item's sort doesn't apply to groups.
-        var searchedByStock = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new
-        {
-            page = "Catalog", item = "searched", skip = 0, take = 12, groupBy = new[] { new { field = "InStock" } }, aggregates = new[] { new { function = "Count", name = "v0" } }
-        }, Json));
-        Assert.Equal(2, searchedByStock.GetProperty("total").GetInt32());
         // A saved query's rows, grouped by the chart: the cheap ones by stock.
         var cheapByStock = await Ok<JsonElement>(await viewer.PostAsJsonAsync(data, new
         {

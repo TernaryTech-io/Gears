@@ -160,7 +160,7 @@ public sealed class ModuleService(ProjectWorkspace workspace, BuildQueue queue, 
 
     /// <summary>A data item of a module as <paramref name="environment"/> has it (with <paramref name="component"/>, the one it reads).</summary>
     /// <exception cref="GearsException">There's no such module, component or data item there, or the component doesn't read it.</exception>
-    public async Task<DataItem> DataItemAsync(GearsProject project, EnvironmentSlug environment, string module, string item, string? component, CancellationToken token = default)
+    public async Task<(DataItem Item, DataItem? Parent)> DataItemAsync(GearsProject project, EnvironmentSlug environment, string module, string item, string? component, CancellationToken token = default)
     {
         var found = (await InAsync(project, environment, token)).FirstOrDefault(m => string.Equals(m.Name, module, StringComparison.OrdinalIgnoreCase))
             ?? throw new GearsException(GearsError.NotFound, $"There's no module named {module} in {environment}.");

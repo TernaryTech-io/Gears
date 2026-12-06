@@ -48,7 +48,7 @@ public class AiScaffoldServerTests
             new Text("Added a customer and two jobs."),
             // the page,
             new Tool("save_page", """
-                { "page": { "name": "Jobs", "data": [ { "name": "jobs", "model": "Job", "filters": [] } ],
+                { "page": { "name": "Jobs", "data": [ { "name": "jobs", "model": "Job" } ],
                   "components": [ { "type": "table", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "jobs", "pageSize": 25 } } } ] } }
                 """),
             new Text("Made the Jobs page."),

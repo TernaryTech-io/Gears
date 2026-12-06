@@ -74,7 +74,7 @@ public class ExpressionDatesTests
     [Fact]
     public void The_pages_checker_knows_the_date_functions_and_names()
     {
-        var scope = new ExpressionScope(new Dictionary<string, PageComponent>(), [], [], [], []);
+        var scope = new ExpressionScope(new Dictionary<string, PageComponent>(), [], [], []);
         Assert.Null(PageExpressions.Check("{{ addDays(today, -30) }}", scope, true));
         Assert.Null(PageExpressions.Check("{{ formatDate(startOf(now, 'month'), 'MMM yyyy') }}", scope, true));
         Assert.Contains("addMonths takes 2", PageExpressions.Check("{{ addMonths(today) }}", scope, true));

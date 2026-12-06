@@ -37,14 +37,14 @@ public class AiAppToolsTests
 
     private const string JobsPage = """
         { "name": "Jobs", "props": { "title": "Jobs" },
-          "data": [ { "name": "jobs", "model": "Job", "filters": [ { "field": "Status", "operator": "Equals", "value": "open" } ] } ],
-          "components": [ { "type": "table", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "jobs", "pageSize": 25 } },
+          "data": [ { "name": "jobs", "model": "Job" } ],
+          "components": [ { "type": "table", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "jobs", "pageSize": 25, "filters": [ { "field": "Status", "operator": "Equals", "value": "open" } ] } },
             "events": [ { "event": "rowClick", "action": "goTo", "params": { "page": "Job", "values": { "id": "{{ jobsTable.selectedRow.Id }}" } } } ] } ] }
         """;
 
     private const string JobPage = """
-        { "name": "Job", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ page.record.Title }}" },
-          "data": [ { "name": "job", "model": "Job", "one": true, "recordId": "{{ page.params.id }}", "pageRecord": true, "filters": [] } ],
+        { "name": "Job", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ job.record.Title }}" },
+          "data": [ { "name": "job", "model": "Job", "kind": "record", "recordId": "{{ page.params.id }}" } ],
           "components": [] }
         """;
 
@@ -142,7 +142,7 @@ public class AiAppToolsTests
         Assert.True((await tools.SavePageAsync(draft, Json(JobPage))).Saved);
         Assert.True((await tools.SavePageAsync(draft, Json(JobsPage))).Saved);
         // A page that was already broken (it reads a model there isn't), as a builder left it.
-        draft.Files[PageRules.PathOf("Old")] = JsonNode.Parse("""{ "name": "Old", "data": [ { "id": "d1", "name": "vans", "model": "Van", "filters": [] } ], "components": [] }""");
+        draft.Files[PageRules.PathOf("Old")] = JsonNode.Parse("""{ "name": "Old", "data": [ { "id": "d1", "name": "vans", "model": "Van" } ], "components": [] }""");
         // The turn begins here: what it found is what was there before.
         var turn = new AiDraft(draft.Project, draft.Model, new(draft.Files, StringComparer.Ordinal));
         Assert.Empty(await checker.AllAsync(turn));

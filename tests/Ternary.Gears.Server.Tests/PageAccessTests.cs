@@ -34,7 +34,7 @@ public class PageAccessTests
         foreach (var name in new[] { "Note box", "Spare box" })
             await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/modules/{name}", new
             {
-                module = new { name, width = 12, height = 20, data = new[] { new { id = "m-notes", name = "notes", model = "Note", filters = Array.Empty<object>() } } }
+                module = new { name, width = 12, height = 20, data = new[] { new { id = "m-notes", name = "notes", model = "Note" } } }
             }, Json));
 
         // Two pages; Ledger reads the notes, and places Note box.
@@ -45,7 +45,7 @@ public class PageAccessTests
             page = new
             {
                 name = "Ledger",
-                data = new[] { new { id = "d-notes", name = "notes", model = "Note", filters = Array.Empty<object>() } },
+                data = new[] { new { id = "d-notes", name = "notes", model = "Note" } },
                 components = new object[]
                 {
                     new { id = "t", type = "table", name = "noteTable", layout = new { x = 0, y = 0, w = 12, h = 40 }, props = (object)new { data = new { item = "notes", pageSize = 25 } } },

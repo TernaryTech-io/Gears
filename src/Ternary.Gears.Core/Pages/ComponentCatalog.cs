@@ -305,6 +305,14 @@ public static class ComponentCatalog
     /// <summary>Whether a type repeats its template for each row (the List view and the Grid view).</summary>
     public static bool IsRepeating(string type) => type is ListView or GridView;
 
+    /// <summary>The kinds of data item a component's data properties take (page-data-plan.md): a form edits a Record item's record; the rest show rows.</summary>
+    public static IReadOnlyList<string> KindsFor(string type)
+        => type == Form ? [DataItemKinds.Record] : [DataItemKinds.Model, DataItemKinds.Query];
+
+    /// <summary>The state a data item of <paramref name="kind"/> gives expressions: <c>record</c> and <c>found</c> for a Record item, <c>total</c> for the others.</summary>
+    public static IReadOnlyList<string> ItemStateFor(string kind)
+        => kind == DataItemKinds.Record ? ["loading", "error", "record", "found"] : ["loading", "error", "total"];
+
     /// <summary>Whether a type is an input (it holds a value that's typed or chosen).</summary>
     public static bool IsInput(string type) => InputValues.ContainsKey(type);
 
@@ -444,9 +452,9 @@ public static class ComponentCatalog
             case "dataItem":
                 state.AddRange([new("loading", "boolean", "Whether a component reading it is loading."),
                     new("error", "text", "Why the last load failed; empty when it didn't."),
-                    new("total", "number", "How many rows its filters give."),
-                    new("record", "object", "When it loads one record: the record, by field; null while it loads or when there's none."),
-                    new("found", "boolean", "When it loads one record: whether there's one.")]);
+                    new("total", "number", "A Model or Query item: how many rows it has."),
+                    new("record", "object", "A Record item: the record, by field; null while it loads or when there's none."),
+                    new("found", "boolean", "A Record item: whether there's one.")]);
                 break;
             case PageType:
                 state.Add(new("params", "object", "The values in the page's address, by name."));
@@ -1081,7 +1089,7 @@ public static class ComponentCatalog
     public const string EditableTable = "editableTable";
 
     /// <summary>A data component's binding before one is chosen.</summary>
-    private static JsonObject NoData() => new() { ["item"] = null, ["pageSize"] = 25, ["filter"] = null, ["sort"] = null };
+    private static JsonObject NoData() => new() { ["item"] = null, ["pageSize"] = 25, ["filters"] = new JsonArray(), ["sort"] = null };
 
     /// <summary>
     /// What Table and Advanced table share: the data and columns, selection and sorting, the look
@@ -1404,17 +1412,12 @@ public static class ComponentCatalog
                 new("data", "Data", Content, PropertyKind.Data)
                 {
                     Default = NoData(),
-                    Help = "One of the page's data items, reading a model of the Project Database: the record's model. Saved through the environment's app."
+                    Help = "One of the page's Record items, of a model of the Project Database or a read-write database: the record it edits or shows. Saved through the environment's app."
                 },
                 new("mode", "Mode", Content, PropertyKind.Choice)
                 {
                     Default = "create", Options = [new("create", "Create"), new("edit", "Edit"), new("view", "View")],
-                    Help = "Create a record, or edit or show the one whose Id is Record."
-                },
-                new("recordId", "Record", Content, PropertyKind.Text)
-                {
-                    Default = "", MaxLength = 500, Bindable = true, ShowWhen = new("mode", ["edit", "view"]),
-                    Help = "The record's Id, usually an expression: {{ ticketsTable.selectedRow.Id }}, {{ page.params.ticket }}. It loads again when it changes."
+                    Help = "Create a record, or edit or show its Record item's record."
                 },
                 .. ContainerProperties("Form", header: true, footer: false),
                 new("showFooter", "Footer", Content, PropertyKind.Boolean) { Default = true, Help = "Submit and Reset. Without it, buttons call submit() and reset()." },
@@ -1438,7 +1441,6 @@ public static class ComponentCatalog
                 new("submit", "Submit", "Checks the inputs and saves the record. It fails when it isn't saved.", []),
                 new("reset", "Reset", "Goes back to the record (or, creating, the start).", []),
                 new("clear", "Clear", "Empties every input.", []),
-                new("load", "Load", "Loads a record by its Id, to edit.", [new("id", "Id", PropertyKind.Text, true)]),
                 new("setMode", "Set mode", "Creates, edits or views.", [new("mode", "Mode", PropertyKind.Text, true)]),
                 new("validate", "Validate", "Checks every input and shows what's wrong.", []),
                 new("show", "Show", "Shows the form.", []),
@@ -2556,9 +2558,9 @@ public static class ComponentCatalog
     public static readonly ComponentType DataItemType = new("dataItem", "Data item", "database", "", "Data a page's components read.", ComponentPlacement.Page,
         "data", 0, 0, [],
         [
-            new("load", "Load", "Every component reading it has its rows."),
-            new("error", "Error", "A component reading it couldn't load its rows."),
-            new("notFound", "Not found", "It loads one record, and there's none with that id (or no id).")
+            new("load", "Load", "Every component reading it has its rows (a Record item: its record)."),
+            new("error", "Error", "A component reading it couldn't load its rows (a Record item: its record)."),
+            new("notFound", "Not found", "A Record item: there's no record with that id (or no id, or no parent record).")
         ],
         [new("refresh", "Refresh", "Every component reading it loads again.", [])],
         []);

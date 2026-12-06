@@ -42,15 +42,15 @@ public class AiStudioExitTests
         """;
 
     private const string JobsPage = """
-        { "page": { "name": "Jobs", "props": { "title": "Jobs" }, "data": [ { "name": "jobs", "model": "Job", "sort": { "field": "Due" }, "filters": [] } ],
-          "components": [ { "type": "table", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "jobs", "pageSize": 25 } },
+        { "page": { "name": "Jobs", "props": { "title": "Jobs" }, "data": [ { "name": "jobs", "model": "Job" } ],
+          "components": [ { "type": "table", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "jobs", "pageSize": 25, "sort": { "field": "Due" } } },
             "events": [ { "event": "rowClick", "action": "goTo", "params": { "page": "Job", "values": { "id": "{{ jobsTable.selectedRow.Id }}" } } } ] } ] } }
         """;
 
     private const string JobPage = """
-        { "page": { "name": "Job", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ page.record.Title }}" },
-          "data": [ { "name": "job", "model": "Job", "one": true, "recordId": "{{ page.params.id }}", "pageRecord": true, "filters": [] } ],
-          "components": [ { "type": "text", "name": "due", "layout": { "x": 0, "y": 0, "w": 12, "h": 5 }, "props": { "value": "Due {{ page.record.Due }}" } } ] } }
+        { "page": { "name": "Job", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ job.record.Title }}" },
+          "data": [ { "name": "job", "model": "Job", "kind": "record", "recordId": "{{ page.params.id }}" } ],
+          "components": [ { "type": "text", "name": "due", "layout": { "x": 0, "y": 0, "w": 12, "h": 5 }, "props": { "value": "Due {{ job.record.Due }}" } } ] } }
         """;
 
     private const string Remind = """

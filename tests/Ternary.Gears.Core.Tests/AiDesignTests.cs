@@ -41,8 +41,8 @@ public class AiDesignTests
           "relations": [ { "name": "Customer", "kind": "HasOne", "target": "Customer" }, { "name": "Status", "kind": "HasOne", "target": "JobStatus" } ] } }
         """;
     private const string JobPage = """
-        { "page": { "name": "Job", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ page.record.Title }}" },
-          "data": [ { "name": "job", "model": "Job", "one": true, "recordId": "{{ page.params.id }}", "pageRecord": true } ], "components": [] } }
+        { "page": { "name": "Job", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ job.record.Title }}" },
+          "data": [ { "name": "job", "model": "Job", "kind": "record", "recordId": "{{ page.params.id }}" } ], "components": [] } }
         """;
 
     [Fact]
@@ -103,7 +103,7 @@ public class AiDesignTests
     // a filter on a value the dataset hasn't, and no cards; and a job's page with fields of its own.
     private const string PlainDashboard = """
         { "page": { "name": "Overview", "data": [ { "name": "jobs", "model": "Job" },
-            { "name": "waiting", "model": "Job", "filters": [ { "field": "StatusId", "operator": "In", "values": [ "open", "In Review" ] } ] } ],
+            { "name": "waiting", "model": "Job" } ],
           "components": [
             { "type": "text", "name": "byStatusHeading", "layout": { "x": 0, "y": 0, "w": 6, "h": 5 }, "props": { "value": "**Jobs by status**" } },
             { "type": "pieChart", "name": "byStatus", "layout": { "x": 0, "y": 5, "w": 6, "h": 40 },
@@ -114,12 +114,12 @@ public class AiDesignTests
               "props": { "data": { "item": "jobs" }, "chart": { "x": { "field": "Due", "bucket": "Month" }, "series": [ { "aggregate": "Count" } ] } } },
             { "type": "table", "name": "allJobs", "layout": { "x": 0, "y": 85, "w": 12, "h": 40 }, "props": { "data": { "item": "jobs" } } },
             { "type": "table", "name": "waitingTable", "layout": { "x": 0, "y": 125, "w": 12, "h": 40 },
-              "props": { "data": { "item": "waiting" }, "columns": [ { "field": "Title" }, { "field": "StatusId", "label": "Status" } ] } } ] } }
+              "props": { "data": { "item": "waiting", "filters": [ { "field": "StatusId", "operator": "In", "values": [ "open", "In Review" ] } ] }, "columns": [ { "field": "Title" }, { "field": "StatusId", "label": "Status" } ] } } ] } }
         """;
     private const string PlainJobPage = """
-        { "page": { "name": "Job", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ page.record.Title }}" },
-          "data": [ { "name": "job", "model": "Job", "one": true, "recordId": "{{ page.params.id }}", "pageRecord": true } ],
-          "components": [ { "type": "text", "name": "statusText", "layout": { "x": 0, "y": 0, "w": 12, "h": 5 }, "props": { "value": "Status: **{{ page.record.StatusId }}**" } } ] } }
+        { "page": { "name": "Job", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ job.record.Title }}" },
+          "data": [ { "name": "job", "model": "Job", "kind": "record", "recordId": "{{ page.params.id }}" } ],
+          "components": [ { "type": "text", "name": "statusText", "layout": { "x": 0, "y": 0, "w": 12, "h": 5 }, "props": { "value": "Status: **{{ job.record.StatusId }}**" } } ] } }
         """;
 
     [Fact]

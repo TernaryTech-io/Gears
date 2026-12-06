@@ -118,7 +118,7 @@ public class QueryJoinsExitTests
             page = new
             {
                 name = "Orders",
-                data = new[] { new { id = "d-orders", name = "orders", source = (string?)null, model = (string?)null, query = queryId, filters = Array.Empty<object>(), sort = (object?)null } },
+                data = new[] { new { id = "d-orders", name = "orders", kind = "query", query = queryId } },
                 components = new object[]
                 {
                     new

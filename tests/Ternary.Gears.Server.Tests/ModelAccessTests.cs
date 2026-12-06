@@ -98,7 +98,7 @@ public class ModelAccessTests
             page = new
             {
                 name = "Board",
-                data = new[] { new { id = "d-notes", name = "notes", model = "Note", filters = Array.Empty<object>() } },
+                data = new[] { new { id = "d-notes", name = "notes", model = "Note" } },
                 components = new object[]
                 {
                     new { id = "t", type = "table", name = "noteTable", layout = new { x = 0, y = 0, w = 12, h = 40 }, props = new { data = new { item = "notes", pageSize = 25 } } }

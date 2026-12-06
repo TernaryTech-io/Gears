@@ -72,7 +72,7 @@ public class ProjectExportServerTests
         }, Json))).GetProperty("id").GetString()!;
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/pages/Tickets", new
         {
-            page = new { name = "Tickets", data = new[] { new { id = "d-open", name = "open", query, filters = Array.Empty<object>() } } }
+            page = new { name = "Tickets", data = new[] { new { id = "d-open", name = "open", kind = "query", query } } }
         }, Json));
         await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/storages", new { name = "Archive", kind = "Path", managed = true }, Json));
         await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/workflows", new

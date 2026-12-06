@@ -62,8 +62,6 @@ public static class FooterRules
                 Add(component.Name, $"A footer can't hold a {ComponentCatalog.Find(component.Type)?.Label.ToLowerInvariant() ?? component.Type}: only text, pictures, links and containers for them.");
             if (component.Events.Count > 0)
                 Add($"{component.Name}.events", "The footer holds components only, not event handlers. A link goes to a page or a URL by itself.");
-            if (component.Data.Count > 0)
-                Add($"{component.Name}.data", "The footer holds components only, not data items.");
         }
         return issues;
     }

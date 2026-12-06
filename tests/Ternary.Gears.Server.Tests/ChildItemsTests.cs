@@ -6,16 +6,18 @@ using static Ternary.Gears.Server.Tests.GearsApp;
 namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
-/// A data item including has-many relations (Related-Records-Plan step 2) on a real SQLite project:
-/// a project's tasks (the key its targets hold, through an inverse), its notes (a single-sided has
-/// many) and its members (a many-to-many, through the join table EF made), each by the row's key,
-/// at most 100 per row with whether there are more. Real builds; needs the local package feed.
+/// Child items on a real SQLite project: a project's Record item, and child Model items that follow
+/// its has-manys to its tasks (the key its targets hold, through an inverse) and its notes (a
+/// single-sided has-many), read by the project's key, paged like any rows. A many-to-many (its
+/// members, through the join table EF made) isn't one a child can follow yet, and a Model item
+/// includes only has-ones. Then record('Model', key): a page reads only the models it names.
+/// Real builds; needs the local package feed.
 /// </summary>
 [Trait("Category", "Integration")]
-public class IncludeManyTests
+public class ChildItemsTests
 {
     [Fact]
-    public async Task A_data_item_includes_its_has_many_relations_as_lists()
+    public async Task A_record_items_child_items_read_its_related_records()
     {
         Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Core.*.nupkg").Any(),
             "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
@@ -76,56 +78,69 @@ public class IncludeManyTests
             allowWrites = true
         }, Json));
 
-        // What a Project's item can include: its has-manys, by the row's Id; a Task's has-one back.
+        // What a child item can follow from a Project: its has-manys, by the project's Id; from a Task, its has-one back.
+        // A many-to-many isn't one yet, so a Person has none.
         var schema = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/page-builder/data"));
-        string Includes(string model) => string.Join(", ", schema.GetProperty("sources")[0].GetProperty("models").EnumerateArray()
-            .Single(m => m.GetProperty("name").GetString() == model).GetProperty("includes").EnumerateArray()
-            .Select(i => $"{i.GetProperty("name").GetString()}:{i.GetProperty("target").GetString()}:{i.GetProperty("key").GetString()}:{i.GetProperty("many").GetBoolean()}"));
-        Assert.Equal("Tasks:Task:Id:True, Notes:Note:Id:True, Members:Person:Id:True", Includes("Project"));
-        Assert.Equal("Project:Project:ProjectId:False", Includes("Task"));
-        Assert.Equal("Projects:Project:Id:True", Includes("Person"));
+        string Related(string model) => string.Join(", ", schema.GetProperty("sources")[0].GetProperty("models").EnumerateArray()
+            .Single(m => m.GetProperty("name").GetString() == model).GetProperty("related").EnumerateArray()
+            .Select(i => $"{i.GetProperty("name").GetString()}:{i.GetProperty("target").GetString()}:{i.GetProperty("key").GetString()}:{i.GetProperty("targetKey").GetString()}:{i.GetProperty("many").GetBoolean()}"));
+        Assert.Equal($"Tasks:Task:Id:ProjectId:True, Notes:Note:Id:{noteKey}:True", Related("Project"));
+        Assert.Equal("Project:Project:ProjectId:Id:False", Related("Task"));
+        Assert.Equal("", Related("Person"));
 
-        // The page saves with them, and a Viewer reads the lists.
-        await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/pages/Projects", new
+        // The page: the projects, and one project's Record item with its tasks and notes as child items. A Model item
+        // includes has-ones only, and a child follows a relation its parent's model has.
+        var pages = $"/api/projects/{id}/pages";
+        object Child(string name, string model, string relation) => new { id = $"d-{name}", name, kind = "model", model, parent = "d-project", relation };
+        object ProjectPage(params object[] more) => new
         {
             page = new
             {
-                name = "Projects",
-                data = new[] { new { id = "d-projects", name = "projects", model = "Project", filters = Array.Empty<object>(), include = new[] { "Tasks", "Notes", "Members" } } },
+                name = "Projects", @params = new[] { new { name = "id", type = "text" } },
+                data = (object[])[
+                    new { id = "d-projects", name = "projects", kind = "model", model = "Project" },
+                    new { id = "d-people", name = "people", kind = "model", model = "Person" },
+                    new { id = "d-project", name = "project", kind = "record", model = "Project", recordId = "{{ page.params.id }}" },
+                    Child("tasks", "Task", "Tasks"), Child("notes", "Note", "Notes"), .. more],
                 components = Array.Empty<object>()
             }
-        }, Json));
-        var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
-        var read = await Ok<JsonElement>(await viewer.PostAsJsonAsync($"/api/projects/{id}/environments/development/page-data",
-            new { page = "Projects", item = "projects", skip = 0, take = 25 }, Json));
-        var titles = read.GetProperty("columns").EnumerateArray().Select(c => c.GetProperty("name").GetString()).ToList();
-        var keys = read.GetProperty("rows").EnumerateArray()
-            .ToDictionary(r => r[titles.IndexOf("Title")].GetString()!, r => r[titles.IndexOf("Id")].ToString());
-        var included = read.GetProperty("included");
-        List<string?> Field(string relation, string project, string field)
-            => included.GetProperty(relation).GetProperty("values").TryGetProperty(keys[project], out var list)
-                ? [.. list.GetProperty("records").EnumerateArray().Select(r => r.GetProperty(field).GetString()).Order()]
-                : [];
-        bool More(string relation, string project) => included.GetProperty(relation).GetProperty("values").GetProperty(keys[project]).GetProperty("more").GetBoolean();
+        };
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Projects", ProjectPage(new { id = "d-x", name = "withTasks", model = "Project", include = new[] { "Tasks" } }), Json),
+            400, "validation", "It includes Tasks, but Project has no has-one relations it can include");
+        await ProblemSays(await owner.PutAsJsonAsync($"{pages}/Projects", ProjectPage(Child("members", "Person", "Members")), Json),
+            400, "validation", "Project has no relation Members a child item can follow. It has Tasks, Notes.");
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Projects", ProjectPage(), Json));
 
-        Assert.Equal(["Land", "Launch"], Field("Tasks", "Apollo", "Summary"));
-        Assert.False(More("Tasks", "Apollo"));
-        Assert.Equal(["Go for launch"], Field("Notes", "Apollo", "Body"));
-        Assert.Equal(["Ann", "Bo"], Field("Members", "Apollo", "Name"));
-        Assert.Equal(["Bo"], Field("Members", "Gemini", "Name"));
-        Assert.Empty(Field("Tasks", "Gemini", "Summary"));
-        Assert.Empty(Field("Members", "Quiet", "Name"));
-        // A task's own fields, without the join's name; its key back to the project too.
-        var launch = included.GetProperty("Tasks").GetProperty("values").GetProperty(keys["Apollo"]).GetProperty("records").EnumerateArray()
-            .Single(r => r.GetProperty("Summary").GetString() == "Launch");
-        Assert.Equal(keys["Apollo"], launch.GetProperty("ProjectId").ToString());
-        // At most 100 a row, and it says there are more.
-        Assert.Equal(100, Field("Tasks", "Big", "Summary").Count);
-        Assert.True(More("Tasks", "Big"));
+        // A Viewer reads them as the page does: each child by its parent's key, sent as $parent.
+        var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
+        var data = $"/api/projects/{id}/environments/development/page-data";
+        async Task<JsonElement> ReadAsync(string item, string? parent = null, int take = 25) => await Ok<JsonElement>(await viewer.PostAsJsonAsync(data,
+            new { page = "Projects", item, skip = 0, take, values = parent is null ? null : new Dictionary<string, object> { ["$parent"] = parent } }, Json));
+        static List<string?> Column(JsonElement result, string name)
+        {
+            var index = result.GetProperty("columns").EnumerateArray().Select(c => c.GetProperty("name").GetString()).ToList().IndexOf(name);
+            return [.. result.GetProperty("rows").EnumerateArray().Select(r => r[index].ToString())];
+        }
+        Dictionary<string, string> KeysOf(JsonElement result, string by)
+            => Column(result, by).Zip(Column(result, "Id")).ToDictionary(p => p.First!, p => p.Second!);
+        var keys = KeysOf(await ReadAsync("projects"), "Title");
+
+        Assert.Equal(["Land", "Launch"], Column(await ReadAsync("tasks", keys["Apollo"]), "Summary").Order());
+        Assert.Equal(["Go for launch"], Column(await ReadAsync("notes", keys["Apollo"]), "Body"));
+        Assert.Empty(Column(await ReadAsync("tasks", keys["Gemini"]), "Summary"));
+        Assert.Empty(Column(await ReadAsync("notes", keys["Quiet"]), "Body"));
+        // Without its parent's key, nothing.
+        Assert.Empty(Column(await ReadAsync("tasks"), "Summary"));
+        // A page at a time, with the total.
+        var big = await ReadAsync("tasks", keys["Big"]);
+        Assert.Equal((25, 101), (big.GetProperty("rows").GetArrayLength(), big.GetProperty("total").GetInt32()));
+        // A task's own fields, with its key back to the project.
+        var launch = await ReadAsync("tasks", keys["Apollo"]);
+        Assert.All(Column(launch, "ProjectId"), key => Assert.Equal(keys["Apollo"], key));
+        var launchId = KeysOf(launch, "Summary")["Launch"];
 
         // record('Model', key) (Related-Records-Plan step 5): a page names the models it reads, and
         // its readers read only those, by key. One naming a model there isn't doesn't save.
-        var pages = $"/api/projects/{id}/pages";
         object PageReading(string name, string title) => new
         {
             page = new { name, @params = new[] { new { name = "person", type = "text" } }, props = new { title }, data = Array.Empty<object>(), components = Array.Empty<object>() }
@@ -141,17 +156,15 @@ public class IncludeManyTests
         var record = $"/api/projects/{id}/environments/development/page-data/record";
         var people = await Ok<JsonElement>(await viewer.PostAsJsonAsync(record, new
         {
-            page = "Person", model = "Person", keys = new[] { Key31Text(), "nobody" }
+            page = "Person", model = "Person", keys = new[] { KeysOf(await ReadAsync("people"), "Name")["Bo"], "nobody" }
         }, Json));
-        string Key31Text() => read.GetProperty("included").GetProperty("Members").GetProperty("values").GetProperty(keys["Gemini"])
-            .GetProperty("records")[0].GetProperty("Id").ToString();
-        // Bo's key (Gemini's one member): Bo, and no record for a key there isn't.
+        // Bo's key: Bo, and no record for a key there isn't.
         Assert.Equal(["Bo"], people.GetProperty("records").EnumerateObject().Select(p => p.Value.GetProperty("Name").GetString()));
         // Not a model the page names, nor without a page (that's the canvas's, for Builders).
         await Problem(await viewer.PostAsJsonAsync(record, new { page = "Person", model = "Task", keys = new[] { "x" } }, Json), 403, "forbidden");
         await Problem(await viewer.PostAsJsonAsync(record, new { model = "Person", keys = new[] { "x" } }, Json), 403, "forbidden");
         await Problem(await viewer.PostAsJsonAsync(record, new { page = "Nowhere", model = "Person", keys = new[] { "x" } }, Json), 404, "not_found");
-        var canvas = await Ok<JsonElement>(await owner.PostAsJsonAsync(record, new { model = "Task", keys = new[] { launch.GetProperty("Id").ToString() } }, Json));
+        var canvas = await Ok<JsonElement>(await owner.PostAsJsonAsync(record, new { model = "Task", keys = new[] { launchId } }, Json));
         Assert.Equal("Launch", canvas.GetProperty("records").EnumerateObject().Single().Value.GetProperty("Summary").GetString());
         await ProblemSays(await owner.PostAsJsonAsync(record, new { model = "Task", keys = Enumerable.Range(0, 101).Select(i => $"k{i}") }, Json),
             400, "validation", "at most 100");

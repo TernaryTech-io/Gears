@@ -11,8 +11,9 @@ namespace Ternary.Gears.Pages;
 
 /// <summary>
 /// A data component's data (a table's <c>data</c> property, <see cref="PropertyKind.Data"/>): the
-/// page's data item it reads (<see cref="DataItem"/>), and how it shows it: rows per page, a filter
-/// of its own (ANDed with the item's) and a sort (instead of the item's).
+/// page's data item it reads (<see cref="DataItem"/>), and how it shows it (page-data-plan.md):
+/// rows per page, filters of its own (all must hold), a sort, and a transformer. The page works the
+/// filters out (a component's value, an expression's) and sends them with each read.
 /// </summary>
 public sealed class DataBinding
 {
@@ -22,11 +23,17 @@ public sealed class DataBinding
     /// <summary>Rows per page; 0 for no pages (up to the environment's result limit).</summary>
     public int PageSize { get; set; } = 25;
 
-    /// <summary>With a model: one optional filter of its own.</summary>
-    public DataFilter? Filter { get; set; }
+    /// <summary>Conditions that must all hold: each a fixed value, a component's or an expression's.</summary>
+    public List<DataFilter> Filters { get; set; } = [];
 
-    /// <summary>With a model: one optional sort, instead of the item's.</summary>
+    /// <summary>The order its rows start in.</summary>
     public DataSort? Sort { get; set; }
+
+    /// <summary>
+    /// A transformer: JavaScript, run in the page's sandbox, that reshapes the rows it reads (it's
+    /// given <c>rows</c> and returns rows). <see langword="null"/> for none.
+    /// </summary>
+    public string? Transform { get; set; }
 
     /// <summary>Whether it names a data item.</summary>
     [JsonIgnore]
@@ -34,8 +41,10 @@ public sealed class DataBinding
 }
 
 /// <summary>
-/// A data component's one filter: a field, a comparison and a value, which is fixed or another
-/// component's (<see cref="Component"/>); a component's filter is skipped while its value is empty.
+/// A component's filter: a field, a comparison and a value, which is fixed, another component's
+/// (<see cref="Component"/>) or an expression's (<see cref="Expression"/>). The page works a
+/// component's or an expression's value out where the component is; while it's empty, the filter
+/// does what <see cref="WhenEmpty"/> says.
 /// </summary>
 public sealed class DataFilter
 {
@@ -54,10 +63,7 @@ public sealed class DataFilter
     /// <summary>The component whose value is the filter's, instead of a fixed one.</summary>
     public string? Component { get; set; }
 
-    /// <summary>
-    /// An expression whose value is the filter's (Page-Records-Plan step 3), worked out by the page
-    /// where its item is (<c>{{ page.record.Id }}</c>) and sent as <c>$expr{n}</c>, n its place in the item's filters.
-    /// </summary>
+    /// <summary>An expression whose value is the filter's (<c>{{ user.email }}</c>, <c>{{ addDays(today, -30) }}</c>).</summary>
     public string? Expression { get; set; }
 
     /// <summary>When a component's or an expression's value is empty: skip the condition (the default), match no row, or match rows whose field is empty.</summary>
@@ -126,18 +132,26 @@ public sealed record PageDataField(string Name, QueryFieldType Type, bool Nullab
 public sealed record PageDataRelation(string Target, string Display, bool Dataset, IReadOnlyList<PageDataChoice>? Values = null);
 
 /// <summary>A model a data component can be bound to, with its fields.</summary>
-/// <param name="Includes">The relations a data item reading it can include (Related-Records-Plan); none for a file's.</param>
-public sealed record PageDataModel(string Name, IReadOnlyList<PageDataField> Fields, IReadOnlyList<PageDataInclude>? Includes = null);
+/// <param name="Related">
+/// The relations a data item reading it can follow (page-data-plan.md): a Model item includes its
+/// has-ones (<c>row.Client</c>); a Record item's are its child items. None for a file's.
+/// </param>
+public sealed record PageDataModel(string Name, IReadOnlyList<PageDataField> Fields, IReadOnlyList<PageDataRelated>? Related = null);
 
 /// <summary>
-/// A relation a data item can include: its records come with each row, as <c>row.Client</c>
-/// (Related-Records-Plan step 1).
+/// A relation a data item can follow, by one field on each side (page-data-plan.md). A many-to-many
+/// (through a join table) isn't one yet.
 /// </summary>
-/// <param name="Name">The relation (<c>Client</c>), which the row's value is named by.</param>
-/// <param name="Target">The model it points to.</param>
-/// <param name="Key">The row's field holding the target's key (<c>ClientId</c>).</param>
-/// <param name="Many">A has-many's list (step 2); a has-one's record otherwise.</param>
-public sealed record PageDataInclude(string Name, string Target, string Key, bool Many = false);
+/// <param name="Name">
+/// The relation, as queries join along it: its name on the model (<c>Client</c>, <c>Tasks</c>), or
+/// <c>{Model}.{Relation}</c> for the other side of one another model holds without an inverse
+/// (<c>Order.Customer</c> from Customer: its orders).
+/// </param>
+/// <param name="Target">The model it reaches.</param>
+/// <param name="Many">A has-many: several of the target's records per record (a child Model item); a has-one otherwise (a child Record item, or <c>row.Client</c>).</param>
+/// <param name="Key">The field of this model's record its value comes from (<c>ClientId</c> for a has-one, <c>Id</c> for a has-many).</param>
+/// <param name="TargetKey">The target's field that equals it (<c>Id</c> for a has-one, <c>ProjectId</c> for a has-many).</param>
+public sealed record PageDataRelated(string Name, string Target, bool Many, string Key, string TargetKey);
 
 /// <summary>A data source: the Project Database (<paramref name="Name"/> <see langword="null"/>) or an External Data Source, with its models.</summary>
 /// <param name="Kind"><c>Database</c>, <c>Csv</c> or <c>Xlsx</c>.</param>
@@ -165,40 +179,36 @@ public sealed record PageDataSchema(IReadOnlyList<PageDataSource> Sources, IRead
 /// page's and the item's names (<paramref name="Page"/>, <paramref name="Item"/>); on the builder's
 /// canvas, an unsaved page's item itself (<paramref name="Definition"/>, for Builders, in Development).
 /// </summary>
-/// <param name="Values">The values of the components the item's filters take theirs from, by name.</param>
-/// <param name="Component">The component reading it, by name: its item is found where it can read it (its containers' and panels' data, then the page's).</param>
-/// <param name="Filter">The component's own conditions (its filter, a search, its headings' filters), ANDed with the item's; a query's own filter applies too.</param>
-/// <param name="Sort">The order; empty for the item's sort, the model's natural order, or the query's own.</param>
+/// <param name="Values">
+/// What the page works out for the item: a Record item's Record id (<see cref="PageDataService.RecordValue"/>),
+/// or a child item's parent's value (<see cref="PageDataService.ParentValue"/>).
+/// </param>
+/// <param name="Component">The component reading it, by name: it must read the item.</param>
+/// <param name="Filter">The component's conditions (its filters, a search, its headings' filters); a query's own filter applies too.</param>
+/// <param name="Sort">The order; empty for the model's natural order, or the query's own.</param>
 /// <param name="Take">Rows, at most <see cref="QueryRunner.MaxRows"/>.</param>
 /// <param name="Related">Relations' key columns to name: each key's record's name comes back in <see cref="PageDataResult.Related"/>.</param>
 /// <param name="GroupBy">A chart's groups: the rows come back one per group (with <paramref name="Aggregates"/>), and <paramref name="Sort"/> names their columns.</param>
 /// <param name="Aggregates">A chart's totals, worked out by the database for each group.</param>
 /// <param name="TimeZone">The reader's time zone (IANA), for a saved query's date placeholders; UTC when none.</param>
+/// <param name="ParentDefinition">On the canvas, for a child item: its parent's unsaved item.</param>
 public sealed record PageDataRequest(string? Page, string? Item, DataItem? Definition, Dictionary<string, JsonElement>? Values, FilterGroup? Filter,
     List<QuerySort>? Sort, int Skip, int Take, List<string>? Related = null, List<QueryGroup>? GroupBy = null, List<QueryAggregate>? Aggregates = null,
-    string? Component = null, string? Module = null, string? TimeZone = null);
+    string? Component = null, string? Module = null, string? TimeZone = null, DataItem? ParentDefinition = null);
 
 /// <summary>A page of rows, the values in <paramref name="Columns"/>' order, and how many match in all.</summary>
 /// <param name="Related">For each key column asked for: its keys on this page, and the names of the records they point to.</param>
 /// <param name="Included">
-/// For each relation the item includes (Related-Records-Plan): a has-one's records by the key
-/// that points to them, each by field (a key without a record isn't there); a has-many's
-/// <see cref="PageDataIncludedList"/> by the row's key (a row without any isn't there); each
-/// saying which field it's found by. A relation the reader may not read is left out.
+/// For each has-one a Model item includes: the records by the row's key that points to them
+/// (<c>ClientId</c>), each by field; a key without a record isn't there. A relation the reader may
+/// not read is left out.
 /// </param>
 public sealed record PageDataResult(IReadOnlyList<QueryColumn> Columns, IReadOnlyList<object?[]> Rows, long? Total,
     IReadOnlyDictionary<string, Dictionary<string, string?>>? Related = null,
     IReadOnlyDictionary<string, PageDataIncluded>? Included = null);
 
-/// <summary>
-/// A relation's records, as a data item includes them: which of the row's fields they're found by
-/// (<paramref name="Key"/>: <c>ClientId</c> for a has-one, the row's key for a has-many), and by its value.
-/// </summary>
-/// <param name="Values">A has-one's record (by field), or a has-many's <see cref="PageDataIncludedList"/>, by the key's value.</param>
-public sealed record PageDataIncluded(string Key, bool Many, Dictionary<string, object> Values);
-
-/// <summary>A row's has-many records, as a data item includes them: at most <see cref="PageDataService.MaxIncludedPerRow"/>, and whether it has more.</summary>
-public sealed record PageDataIncludedList(IReadOnlyList<Dictionary<string, object?>> Records, bool More);
+/// <summary>A has-one's records, as a Model item includes them: the row's field they're found by (<paramref name="Key"/>, <c>ClientId</c>), and by its value.</summary>
+public sealed record PageDataIncluded(string Key, Dictionary<string, Dictionary<string, object?>> Values);
 
 /// <summary>A relation key's choices for an editor: the related model (or dataset) and field asked for.</summary>
 public sealed record PageDataChoicesRequest(string Model, string Field);
@@ -227,9 +237,6 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
 
     /// <summary>The most relations one data item includes.</summary>
     public const int MaxIncludes = 10;
-
-    /// <summary>The most records of a has-many one row includes.</summary>
-    public const int MaxIncludedPerRow = 100;
 
     /// <summary>How bindings and saved queries are read.</summary>
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { AllowOutOfOrderMetadataProperties = true };
@@ -280,7 +287,9 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
 
     /// <summary>
     /// A page of rows for a data component, from <paramref name="item"/> on <paramref name="environment"/>'s
-    /// data: its filters (with the request's values) and the request's conditions, all of which must hold.
+    /// data, with the request's conditions: a Model item's rows, a Record item's record (the one its
+    /// Record id names), or a Query item's rows. A child item reads what its parent's record relates
+    /// to (<paramref name="parent"/>, its value sent as <see cref="ParentValue"/>).
     /// </summary>
     /// <param name="mayRead">
     /// Checks the caller may read the models the query reads, by name (its model, or a saved
@@ -292,12 +301,13 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     /// </param>
     /// <exception cref="GearsException">It isn't bound, what it names doesn't exist, or the query fails.</exception>
     /// <param name="reader">Who reads it: a saved query's placeholders ({{ user.email }}, dates) are worked out for them (Page-Records-Plan step 4).</param>
+    /// <param name="parent">A child item's parent, from the same page.</param>
     public async Task<PageDataResult> QueryAsync(GearsProject project, EnvironmentSlug environment, DataItem item, PageDataRequest request, CancellationToken token = default,
-        Func<IReadOnlyList<string>, Task>? mayRead = null, Func<QueryModel, Task>? limit = null, Querying.QueryReader? reader = null)
+        Func<IReadOnlyList<string>, Task>? mayRead = null, Func<QueryModel, Task>? limit = null, Querying.QueryReader? reader = null, DataItem? parent = null)
     {
         string? source;
         QueryModel query;
-        if (!string.IsNullOrEmpty(item.Query))
+        if (item.IsQuery)
         {
             var found = saved.ForPage(project, item.Query)
                 ?? throw new GearsException(GearsError.NotFound, "The saved query is gone, or isn't shared. Choose a shared query made in Queries.");
@@ -323,9 +333,21 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         else if (!string.IsNullOrEmpty(item.Model))
         {
             source = string.IsNullOrEmpty(item.Source) ? null : item.Source;
-            List<FilterNode> conditions = [.. ConditionsOf(item, request.Values)];
-            // One record (Page-Records-Plan step 2): the one its Record id names, which the page works out and sends as $record; none without one.
-            if (item.One)
+            List<FilterNode> conditions = [];
+            if (item.IsChild)
+            {
+                // A child item: the records its parent's record relates to, by the value the page sends as $parent; none without one.
+                if (parent is null || parent.Id != item.Parent || !parent.IsRecord || string.IsNullOrEmpty(parent.Model))
+                    throw new GearsException(GearsError.Validation, $"{item.Name}'s parent isn't a Record item of the page.");
+                var parentSource = string.IsNullOrEmpty(parent.Source) ? null : parent.Source;
+                var relation = (await RelatedAsync(project, environment, parentSource, parent.Model, token)).FirstOrDefault(r => r.Name == item.Relation)
+                    ?? throw new GearsException(GearsError.Validation, $"{parent.Model} has no relation {item.Relation} that {item.Name} can follow in {environment}.");
+                if (relation.Target != item.Model || parentSource != source)
+                    throw new GearsException(GearsError.Validation, $"{item.Name} reads {item.Model}, and {parent.Model}.{item.Relation} reaches {relation.Target}.");
+                conditions.Add(ParentCondition(relation.TargetKey, request.Values));
+            }
+            // A Record item that isn't a child: the one its Record id names, which the page works out and sends as $record; none without one.
+            else if (item.IsRecord)
                 conditions.Add(RecordCondition(item, request.Values));
             if (request.Filter is { Children.Count: > 0 } extra)
                 conditions.Add(extra);
@@ -336,8 +358,6 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 GroupBy = request.GroupBy ?? [],
                 Aggregates = request.Aggregates ?? []
             };
-            if (item.Sort is { } own && !Summarizes(request))
-                query.Sort = [new QuerySort(own.Field, own.Descending)];
         }
         else
             throw new GearsException(GearsError.Validation, $"{item.Name} reads nothing yet: choose its model or saved query.");
@@ -348,7 +368,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         if (request.Sort is { Count: > 0 } sort)
             query.Sort = sort;
         query.Skip = Math.Max(request.Skip, 0);
-        query.Take = item.One ? 1 : Math.Clamp(request.Take, 1, QueryRunner.MaxRows);
+        query.Take = item.IsRecord ? 1 : Math.Clamp(request.Take, 1, QueryRunner.MaxRows);
 
         QueryResult result;
         if (source is null)
@@ -372,95 +392,54 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 ? await RelatedAsync(project, environment, query.Source, result, asked, token)
                 : await DatabaseRelatedAsync(project, environment, source, query.Source, result, asked, token)
             : null;
-        var included = string.IsNullOrEmpty(item.Query) && item.Include is { Count: > 0 } include && !Summarizes(request)
+        var included = item.Kind == DataItemKinds.Model && item.Include is { Count: > 0 } include && !Summarizes(request)
             ? await IncludedAsync(project, environment, source, query.Source, result, include, mayRead, limit, token)
             : null;
         return new PageDataResult(result.Columns, result.Rows, result.Total, related, included);
     }
 
     /// <summary>
-    /// The records a page's rows' relations point to, for each relation the item includes
-    /// (Related-Records-Plan steps 1 and 2), each read as the item's own model is: the caller must
-    /// be able to read the target (one they can't is left out), and a File model's grants narrow it.
-    /// <list type="bullet">
-    /// <item>A has-one: one <c>In</c> read of the target by the rows' keys, all of its fields; by key.</item>
-    /// <item>A has-many: the item's model joined along the relation for the rows' keys (a key the
-    /// targets hold, or a many-to-many's join table), and the matches counted; by the row's key, at
-    /// most <see cref="MaxIncludedPerRow"/> each, <see cref="QueryRunner.MaxRows"/> in all, with
-    /// whether there are more.</item>
-    /// </list>
+    /// The records a Model item's rows point to, for each has-one it includes: one <c>In</c> read of
+    /// the target by the rows' keys, all of its fields, by key. Read as the item's own model is: the
+    /// caller must be able to read the target (one they can't is left out), and a File model's grants
+    /// narrow it.
     /// </summary>
     private async Task<Dictionary<string, PageDataIncluded>> IncludedAsync(GearsProject project, EnvironmentSlug environment,
         string? source, string modelName, QueryResult result, List<string> include, Func<IReadOnlyList<string>, Task>? mayRead, Func<QueryModel, Task>? limit,
         CancellationToken token)
     {
         Dictionary<string, PageDataIncluded> found = [];
-        DataSourceOptions? options = null;
-        List<IncludeRead> includes;
-        if (source is null)
-        {
-            var document = await DocumentAsync(project, environment, token);
-            if (document.Models.FirstOrDefault(m => m.Name == modelName && m.Source is null) is not { } own)
-                return found;
-            includes = IncludesOf(own, document, await JoinTablesAsync(project, environment, token));
-        }
-        else
-        {
-            options = (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source);
-            if (options is not { Kind: DataSourceKind.Database, Models: { } models } || models.FirstOrDefault(m => m.Name == modelName) is not { } own)
-                return found;
-            includes = DatabaseIncludesOf(own, models);
-        }
+        var related = await RelatedAsync(project, environment, source, modelName, token);
+        var options = source is null ? null : (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source);
         var names = result.Columns.Select(c => c.Name).ToList();
         foreach (var name in include.Distinct(StringComparer.Ordinal).Take(MaxIncludes))
         {
-            if (includes.FirstOrDefault(i => i.Include.Name == name) is not { } relation || names.IndexOf(relation.Include.Key) is var index && index < 0)
+            if (related.FirstOrDefault(r => r.Name == name && !r.Many) is not { } relation || names.IndexOf(relation.Key) is var index && index < 0)
                 continue;
             var keys = result.Rows.Select(r => KeyText(r[index])).Where(k => k.Length > 0).Distinct().Take(QueryRunner.MaxRows).ToList();
             if (keys.Count == 0)
             {
-                found[name] = new(relation.Include.Key, relation.Include.Many, []);
+                found[name] = new(relation.Key, []);
                 continue;
             }
-            async Task<QueryResult> Run(QueryModel read) => options is null
-                ? (await queries.RunAsync(project, read, environment, token, limit)).Result
-                : (await databases.RunAsync(project, environment, options, read, token)).Result;
-            FilterGroup Keyed(string field) => new() { Children = [new FilterCondition { Field = field, Operator = FilterOperator.In, Values = keys }] };
+            var read = new QueryModel
+            {
+                Source = relation.Target,
+                Filter = new FilterGroup { Children = [new FilterCondition { Field = relation.TargetKey, Operator = FilterOperator.In, Values = keys }] },
+                Take = QueryRunner.MaxRows
+            };
             try
             {
                 if (mayRead is not null)
-                    await mayRead([relation.Include.Target]);
-                if (!relation.Include.Many)
-                {
-                    var records = await Run(new QueryModel { Source = relation.Include.Target, Filter = Keyed(relation.TargetKey), Take = QueryRunner.MaxRows });
-                    var columns = records.Columns.Select(c => c.Name).ToList();
-                    var at = columns.IndexOf(relation.TargetKey);
-                    if (at >= 0)
-                        found[name] = new(relation.Include.Key, false, records.Rows.Where(r => KeyText(r[at]).Length > 0).GroupBy(r => KeyText(r[at]))
-                            .ToDictionary(g => g.Key, g => (object)Record(columns, g.First(), null)));
-                    continue;
-                }
-                // The many side: counted per row, then read in one go, the rows' keys in order.
-                QueryJoin Join() => new() { Name = name, Source = relation.Include.Target, Relation = relation.Relation, Kind = JoinKind.Inner };
-                var counts = await Run(new QueryModel
-                {
-                    Source = modelName, Joins = [Join()], Filter = Keyed(relation.Include.Key),
-                    GroupBy = [new QueryGroup(relation.Include.Key)], Aggregates = [new QueryAggregate(AggregateFunction.Count, Name: "n")]
-                });
-                var rows = await Run(new QueryModel
-                {
-                    Source = modelName, Joins = [Join()], Filter = Keyed(relation.Include.Key),
-                    Sort = [new QuerySort(relation.Include.Key)], Take = QueryRunner.MaxRows
-                });
-                var lists = counts.Rows.Where(r => KeyText(r[0]).Length > 0)
-                    .ToDictionary(r => KeyText(r[0]), r => (Count: Convert.ToInt64(r[1], System.Globalization.CultureInfo.InvariantCulture), Records: new List<Dictionary<string, object?>>()));
-                var columnsOf = rows.Columns.Select(c => c.Name).ToList();
-                var keyAt = columnsOf.IndexOf(relation.Include.Key);
-                foreach (var row in rows.Rows)
-                    if (keyAt >= 0 && lists.TryGetValue(KeyText(row[keyAt]), out var list) && list.Records.Count < MaxIncludedPerRow)
-                        list.Records.Add(Record(columnsOf, row, name + "."));
-                found[name] = new(relation.Include.Key, true,
-                    lists.ToDictionary(l => l.Key, l => (object)new PageDataIncludedList(l.Value.Records, l.Value.Count > l.Value.Records.Count)));
+                    await mayRead([relation.Target]);
+                var records = options is null
+                    ? (await queries.RunAsync(project, read, environment, token, limit)).Result
+                    : (await databases.RunAsync(project, environment, options, read, token)).Result;
+                var columns = records.Columns.Select(c => c.Name).ToList();
+                var at = columns.IndexOf(relation.TargetKey);
+                if (at >= 0)
+                    found[name] = new(relation.Key, records.Rows.Where(r => KeyText(r[at]).Length > 0).GroupBy(r => KeyText(r[at]))
+                        .ToDictionary(g => g.Key, g => Record(columns, g.First())));
             }
             catch (GearsException e) when (e.Error == GearsError.Forbidden)
             {
@@ -470,75 +449,53 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         return found;
     }
 
-    /// <summary>A row's values by field: all of them, or a join's (named <c>{prefix}Field</c>), without the prefix.</summary>
-    private static Dictionary<string, object?> Record(List<string> columns, object?[] row, string? prefix)
+    /// <summary>A row's values by field.</summary>
+    private static Dictionary<string, object?> Record(List<string> columns, object?[] row)
     {
         Dictionary<string, object?> record = [];
         for (var i = 0; i < columns.Count; i++)
-            if (prefix is null)
-                record[columns[i]] = row[i];
-            else if (columns[i].StartsWith(prefix, StringComparison.Ordinal))
-                record[columns[i][prefix.Length..]] = row[i];
+            record[columns[i]] = row[i];
         return record;
     }
 
-    /// <summary>A relation a data item can include, and how it's read: a has-one by its target's key, a has-many along its join relation.</summary>
-    private sealed record IncludeRead(PageDataInclude Include, string TargetKey, string? Relation = null);
-
     /// <summary>
-    /// The relations a Project Database model's data item can include: its has-ones to another of
-    /// its models (by <see cref="ModelMapper.ForeignKeyOf"/>), and its has-manys to them as queries
-    /// join them (<see cref="QueryRelations.Of"/>: a key the targets hold, or a many-to-many's join
-    /// table, which needs <paramref name="joinTables"/>). Not a dataset's (a key's name comes with
-    /// <c>Related</c>), not one other models hold, and not a list stored with the record.
+    /// The relations a data item reading <paramref name="model"/> of <paramref name="source"/> can
+    /// follow in <paramref name="environment"/> (<see cref="PageDataRelated"/>); none when the model
+    /// isn't there, or is a file's.
     /// </summary>
-    private static List<IncludeRead> IncludesOf(RecordModel model, ModelDocument document, IReadOnlyList<JoinTable> joinTables)
+    private async Task<IReadOnlyList<PageDataRelated>> RelatedAsync(GearsProject project, EnvironmentSlug environment, string? source, string model,
+        CancellationToken token)
     {
-        bool IsModel(string name) => document.Models.Any(m => m.Name == name && m.Source is null);
-        List<IncludeRead> found = [];
-        foreach (var relation in model.Relations.Where(r => r.Kind == RelationKind.HasOne && r.Name.Length > 0 && IsModel(r.Target)))
-            if (ModelMapper.ForeignKeyOf(relation) is { } key)
-                found.Add(new(new PageDataInclude(relation.Name, relation.Target, key), "Id"));
-        foreach (var many in QueryRelations.Of(document, model.Name, joinTables).Where(r => r.Many && !r.Name.Contains('.') && IsModel(r.Target)))
-            if (many.Link is not null || many.On is [{ From: "Id" }])
-                found.Add(new(new PageDataInclude(many.Name, many.Target, "Id", Many: true), "Id", many.Name));
-        return found;
+        if (source is null)
+        {
+            var document = await DocumentAsync(project, environment, token);
+            return document.Models.FirstOrDefault(m => m.Name == model && m.Source is null) is { } own
+                ? RelatedOf(own, document, await JoinTablesAsync(project, environment, token))
+                : [];
+        }
+        return (await DataSourcesAsync(project, environment, token)).FirstOrDefault(s => s.Name == source) is { Kind: DataSourceKind.Database, Models: { } models }
+            && models.FirstOrDefault(m => m.Name == model) is not null
+            ? DatabaseRelatedOf(model, models)
+            : [];
     }
 
     /// <summary>
-    /// The relations a Database Data Source's model's data item can include: its foreign keys to a
-    /// model of the same database with one key, and the has-manys that are another's foreign key
-    /// back to it (<see cref="QueryRelations.OfDatabase"/>), by one key column.
+    /// The relations a Project Database model's data item can follow: those queries join along
+    /// (<see cref="QueryRelations.Of"/>) to another of its models, by one field on each side. Not a
+    /// dataset's (a key's name comes with <c>Related</c>), and not a many-to-many yet.
     /// </summary>
-    private static List<IncludeRead> DatabaseIncludesOf(RecordModel model, IReadOnlyList<RecordModel> models)
-    {
-        List<IncludeRead> found = [];
-        foreach (var relation in model.Relations.Where(r => r.Kind == RelationKind.HasOne && r.Name.Length > 0 && !r.Missing))
-        {
-            if (relation.ForeignKey is not { Length: > 0 } foreign || !model.Properties.Any(p => p.Name == foreign && !p.Missing)
-                || models.FirstOrDefault(m => m.Name == relation.Target && !m.Missing) is not { } target)
-                continue;
-            var keys = target.Properties.Where(p => p.Key is not null && !p.Missing).ToList();
-            if (keys.Count == 1)
-                found.Add(new(new PageDataInclude(relation.Name, relation.Target, foreign), keys[0].Name));
-        }
-        // A database's has-manys are mostly the other side of another table's foreign key, which this
-        // model doesn't list: named by that model in the plural (CrmContacts), and by the key's
-        // relation too when that model has several back to this one (CrmContactsByAccount).
-        var many = QueryRelations.OfDatabase(models, model.Name).Where(r => r.Many && r.On.Count == 1).ToList();
-        HashSet<string> taken = [.. model.Properties.Select(p => p.Name), .. model.Relations.Select(r => r.Name), .. found.Select(f => f.Include.Name)];
-        foreach (var relation in many)
-        {
-            var dot = relation.Name.IndexOf('.');
-            var plural = relation.Target.EndsWith('s') ? relation.Target : relation.Target + "s";
-            var name = dot < 0 ? relation.Name
-                : many.Count(r => r.Target == relation.Target && r.Name.Contains('.')) > 1 ? $"{plural}By{relation.Name[(dot + 1)..]}" : plural;
-            if (dot >= 0 && !taken.Add(name))
-                continue;
-            found.Add(new(new PageDataInclude(name, relation.Target, relation.On[0].From, Many: true), relation.On[0].To, relation.Name));
-        }
-        return found;
-    }
+    public static IReadOnlyList<PageDataRelated> RelatedOf(RecordModel model, ModelDocument document, IReadOnlyList<JoinTable> joinTables)
+        => [.. QueryRelations.Of(document, model.Name, joinTables)
+            .Where(r => r.Link is null && r.On.Count == 1 && document.Models.Any(m => m.Name == r.Target && m.Source is null))
+            .Select(r => new PageDataRelated(r.Name, r.Target, r.Many, r.On[0].From, r.On[0].To))];
+
+    /// <summary>
+    /// The relations a Database Data Source's model's data item can follow: its foreign keys within
+    /// its database, both ways (<see cref="QueryRelations.OfDatabase"/>), by one key column.
+    /// </summary>
+    public static IReadOnlyList<PageDataRelated> DatabaseRelatedOf(string model, IReadOnlyList<RecordModel> models)
+        => [.. QueryRelations.OfDatabase(models, model).Where(r => r.On.Count == 1)
+            .Select(r => new PageDataRelated(r.Name, r.Target, r.Many, r.On[0].From, r.On[0].To))];
 
     /// <summary>The join tables of <paramref name="environment"/>'s database, from the model snapshot at its commit, for many-to-manys.</summary>
     private async Task<IReadOnlyList<JoinTable>> JoinTablesAsync(GearsProject project, EnvironmentSlug environment, CancellationToken token)
@@ -641,7 +598,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         var columns = result.Columns.Select(c => c.Name).ToList();
         var at = columns.IndexOf(key);
         return at < 0 ? [] : result.Rows.Where(r => KeyText(r[at]).Length > 0).GroupBy(r => KeyText(r[at]))
-            .ToDictionary(g => g.Key, g => Record(columns, g.First(), null));
+            .ToDictionary(g => g.Key, g => Record(columns, g.First()));
     }
 
     /// <summary>A key's value as text, as rows and their related records are matched by: invariant, empty for none.</summary>
@@ -819,63 +776,11 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         return new PageDataChoices(choices, found.Total is { } total && total > choices.Count);
     }
 
-    /// <summary>
-    /// A data item's filters as conditions: fixed ones as they are, and those taking another
-    /// component's value (or an expression's, as <c>$expr{n}</c>) with its value from
-    /// <paramref name="values"/>; while it's empty, as the filter's When empty says: left out (the
-    /// default), no row, or rows whose field is empty.
-    /// </summary>
-    public static IEnumerable<FilterNode> ConditionsOf(DataItem item, IReadOnlyDictionary<string, JsonElement>? values)
-    {
-        var index = -1;
-        foreach (var filter in item.Filters)
-        {
-            index++;
-            var condition = new FilterCondition { Field = filter.Field, Operator = filter.Operator };
-            if (filter.Operator is FilterOperator.IsEmpty or FilterOperator.IsNotEmpty)
-            {
-                yield return condition;
-                continue;
-            }
-            var many = filter.Operator is FilterOperator.Between or FilterOperator.In or FilterOperator.NotIn;
-            List<string> given;
-            if (!string.IsNullOrEmpty(filter.Component) || !string.IsNullOrEmpty(filter.Expression))
-            {
-                var key = !string.IsNullOrEmpty(filter.Expression) ? ExpressionValue(index) : filter.Component!;
-                given = values is not null && values.TryGetValue(key, out var value)
-                    ? value.ValueKind == JsonValueKind.Array ? [.. value.EnumerateArray().Select(TextOf).OfType<string>()] : TextOf(value) is { } one ? [one] : []
-                    : [];
-                if (given.Count == 0 || filter.Operator == FilterOperator.Between && given.Count != 2)
-                {
-                    switch (filter.WhenEmpty ?? FilterWhenEmpty.Skip)
-                    {
-                        case FilterWhenEmpty.None:
-                            yield return Nothing(filter.Field);
-                            break;
-                        case FilterWhenEmpty.Empty:
-                            yield return new FilterCondition { Field = filter.Field, Operator = FilterOperator.IsEmpty };
-                            break;
-                    }
-                    continue;
-                }
-            }
-            else
-                given = many ? [.. (filter.Values ?? []).Where(v => v.Length > 0)] : [filter.Value ?? ""];
-            if (filter.Operator == FilterOperator.Between && given.Count != 2 || many && given.Count == 0)
-                continue;
-            if (many)
-                condition.Values = given;
-            else
-                condition.Value = given[0];
-            yield return condition;
-        }
-    }
-
-    /// <summary>The value the page sends a one-record item's Record id as.</summary>
+    /// <summary>The value the page sends a Record item's Record id as.</summary>
     public const string RecordValue = "$record";
 
-    /// <summary>The value the page sends a filter's expression's value as: <c>$expr{n}</c>, n its place in the item's filters.</summary>
-    public static string ExpressionValue(int index) => $"$expr{index}";
+    /// <summary>The value the page sends a child item's parent's value as: its record's field the relation starts from.</summary>
+    public const string ParentValue = "$parent";
 
     /// <summary>A condition no row meets: the field empty and not.</summary>
     private static FilterGroup Nothing(string field) => new()
@@ -885,13 +790,23 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
     };
 
     /// <summary>
-    /// A one-record item's condition: its record field equals the Record id the page sent; with
-    /// none, a condition no record meets (the field empty and not), so it loads none.
+    /// A Record item's condition: its record field equals the Record id the page sent; with none, a
+    /// condition no record meets (the field empty and not), so it loads none.
     /// </summary>
     public static FilterNode RecordCondition(DataItem item, IReadOnlyDictionary<string, JsonElement>? values)
-        => values is not null && values.TryGetValue(RecordValue, out var id) && TextOf(id) is { } text
-            ? new FilterCondition { Field = item.KeyField, Operator = FilterOperator.Equals, Value = text }
-            : Nothing(item.KeyField);
+        => Equal(item.KeyField, values, RecordValue);
+
+    /// <summary>
+    /// A child item's condition: the target's field equals its parent's value the page sent; with
+    /// none (no parent record, or an empty key), a condition nothing meets.
+    /// </summary>
+    public static FilterNode ParentCondition(string targetKey, IReadOnlyDictionary<string, JsonElement>? values)
+        => Equal(targetKey, values, ParentValue);
+
+    private static FilterNode Equal(string field, IReadOnlyDictionary<string, JsonElement>? values, string key)
+        => values is not null && values.TryGetValue(key, out var value) && TextOf(value) is { } text
+            ? new FilterCondition { Field = field, Operator = FilterOperator.Equals, Value = text }
+            : Nothing(field);
 
     /// <summary>A component's value as the query takes it (invariant text); <see langword="null"/> when it's empty.</summary>
     private static string? TextOf(JsonElement value) => value.ValueKind switch
@@ -948,21 +863,19 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         List<PageIssue> issues = [];
         var schema = against;
 
-        // The data items: what they read exists, and their filters and sort fit its fields.
+        // The data items: what they read exists; a child's relation is its parent model's, and fits its kind.
         Dictionary<DataItem, (DataItem Item, IReadOnlyList<PageDataField>? Fields, PageDataQuery? Query, string What)> items = new(ReferenceEqualityComparer.Instance);
-        foreach (var (item, owner) in PageRules.Items(page).Where(i => i.Item.IsBound))
+        foreach (var item in page.Data.Where(i => i.IsBound))
         {
             schema ??= await SchemaAsync(project, token);
-            void Issue(string message) => issues.Add(new(page.Name, $"{(owner is null ? "" : owner.Name + ".")}data.{item.Name}", message));
-            if (!string.IsNullOrEmpty(item.Query))
+            void Issue(string message) => issues.Add(new(page.Name, $"data.{item.Name}", message));
+            if (item.IsQuery)
             {
                 if (schema.Queries.FirstOrDefault(q => q.Id == item.Query) is not { } query)
                 {
                     Issue("Its saved query is gone, or isn't shared. Choose a shared query made in Queries.");
                     continue;
                 }
-                if (item.Include is { Count: > 0 })
-                    Issue("A saved query includes no relations: its joins add the related fields.");
                 var model = schema.Sources.FirstOrDefault(s => s.Name == query.Source)?.Models.FirstOrDefault(m => m.Name == query.Model);
                 items[item] = (item, query.Summarizes ? null : query.Fields ?? model?.Fields, query,
                     query.Summarizes ? $"{query.Name}'s columns" : query.Fields is not null ? query.Name : query.Model);
@@ -974,31 +887,49 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 Issue($"There's no External Data Source {item.Source}.");
                 continue;
             }
+            if (item.IsChild)
+            {
+                // PageRules says when its parent isn't a Record item of the page; one that reads what's gone is the parent's issue.
+                if (page.Data.FirstOrDefault(p => p.Id == item.Parent) is not { IsRecord: true } parent)
+                    continue;
+                if ((parent.Source ?? "") != (item.Source ?? ""))
+                {
+                    Issue($"It reads {source.Label}, and its parent {parent.Name} reads {(string.IsNullOrEmpty(parent.Source) ? ProjectDatabase : parent.Source)}: a child reads its parent's data source.");
+                    continue;
+                }
+                if (source.Models.FirstOrDefault(m => m.Name == parent.Model) is not { } parentModel)
+                    continue;
+                if (parentModel.Related?.FirstOrDefault(r => r.Name == item.Relation) is not { } related)
+                {
+                    Issue(parentModel.Related is not { Count: > 0 }
+                        ? $"{parentModel.Name} has no relations a child item can follow."
+                        : $"{parentModel.Name} has no relation {item.Relation} a child item can follow. It has {string.Join(", ", parentModel.Related.Select(r => r.Name))}.");
+                    continue;
+                }
+                if (related.Many != (item.Kind == DataItemKinds.Model))
+                    Issue(related.Many
+                        ? $"{parentModel.Name}.{related.Name} is a list of {related.Target}: its child item is a Model item."
+                        : $"{parentModel.Name}.{related.Name} is one {related.Target}: its child item is a Record item.");
+                if (item.Model != related.Target)
+                    Issue($"{parentModel.Name}.{related.Name} reaches {related.Target}, so the item reads {related.Target}, not {item.Model}.");
+            }
             if (source.Models.FirstOrDefault(m => m.Name == item.Model) is not { } bound)
             {
                 Issue($"{source.Label} has no model {item.Model}.");
                 continue;
             }
-            foreach (var filter in item.Filters)
-            {
-                if (bound.Fields.FirstOrDefault(f => f.Name == filter.Field) is not { } field)
-                    Issue($"Its filter's field {filter.Field} isn't in {bound.Name}.");
-                else if (!field.Operators.Contains(filter.Operator))
-                    Issue($"Its filter can't use {filter.Operator} on {field.Name} ({field.Type}).");
-            }
-            if (item.Sort is { } itemSort && bound.Fields.All(f => f.Name != itemSort.Field))
-                Issue($"Its sort's field {itemSort.Field} isn't in {bound.Name}.");
             if (item.Include is { Count: > 0 } include)
             {
                 var names = include.Distinct(StringComparer.Ordinal).ToList();
+                var includable = (bound.Related ?? []).Where(r => !r.Many).ToList();
                 if (names.Count > MaxIncludes)
                     Issue($"It includes {names.Count} relations; it can include at most {MaxIncludes}.");
-                foreach (var name in names.Where(n => bound.Includes?.Any(i => i.Name == n) != true))
-                    Issue(bound.Includes is not { Count: > 0 }
-                        ? $"It includes {name}, but {bound.Name} has no relations it can include."
-                        : $"It includes {name}, which isn't a relation of {bound.Name} it can include ({string.Join(", ", bound.Includes.Select(i => i.Name))}).");
+                foreach (var name in names.Where(n => includable.All(i => i.Name != n)))
+                    Issue(includable.Count == 0
+                        ? $"It includes {name}, but {bound.Name} has no has-one relations it can include."
+                        : $"It includes {name}, which isn't a has-one of {bound.Name} ({string.Join(", ", includable.Select(i => i.Name))}).");
             }
-            if (item.One)
+            if (item.IsRecord && !item.IsChild)
             {
                 if (bound.Fields.FirstOrDefault(f => f.Name == item.KeyField) is not { } key)
                     Issue($"It finds its record by {item.KeyField}, which isn't in {bound.Name}.");
@@ -1016,7 +947,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 issues.Add(new(page.Name, "record", problem));
         }
 
-        foreach (var (component, visible, _) in PageRules.Scopes(page))
+        foreach (var (component, _) in PageRules.All(page))
         {
             if (ComponentCatalog.Find(component.Type) is not { } type)
                 continue;
@@ -1024,8 +955,9 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
             {
                 if (BindingOf(component.Props.GetValueOrDefault(property.Key)) is not { IsBound: true } binding)
                     continue;
-                // PageRules says when it names no data item it can read; one that reads nothing yet, or reads what's gone, is the item's issue.
-                if (visible.FirstOrDefault(i => i.Name == binding.Item) is not { } seen || !items.TryGetValue(seen, out var read))
+                // PageRules says when it names no data item of the page, or one of a kind it doesn't take; one that reads nothing yet, or reads what's gone, is the item's issue.
+                if (page.Data.FirstOrDefault(i => i.Name == binding.Item) is not { } seen || !items.TryGetValue(seen, out var read)
+                    || !ComponentCatalog.KindsFor(component.Type).Contains(seen.Kind))
                     continue;
                 void Add(string message) => issues.Add(new(page.Name, $"{component.Name}.{property.Key}", message));
 
@@ -1082,6 +1014,17 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                             && (known is not null ? known.All(f => f.Name != name) : columns is not null && !columns.Contains(name)))
                             issues.Add(new(page.Name, $"{component.Name}.gallery", $"{name} isn't in {what}."));
                 }
+                // Its filters compare the fields it reads, each in a way the field's type allows.
+                void CheckFilters(IReadOnlyList<PageDataField> known, string what)
+                {
+                    foreach (var filter in binding.Filters)
+                    {
+                        if (known.FirstOrDefault(f => f.Name == filter.Field) is not { } field)
+                            Add($"Its filter's field {filter.Field} isn't in {what}.");
+                        else if (!field.Operators.Contains(filter.Operator))
+                            Add($"Its filter can't use {filter.Operator} on {field.Name} ({field.Type}).");
+                    }
+                }
                 var edits = component.Type == ComponentCatalog.EditableTable;
                 var form = component.Type == ComponentCatalog.Form;
                 // A read-write database's models save through the app; files and saved queries are read-only.
@@ -1101,6 +1044,9 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 if (read.Query is { } query)
                 {
                     fields = read.Fields;
+                    // Its filters name the query's fields, when they're known.
+                    if (fields is not null)
+                        CheckFilters(fields, read.What);
                     if (cardTotal is not null && query.Summarizes)
                         Add($"{query.Name} already groups and totals its rows. A card totals rows itself: choose a query that doesn't, or a model.");
                     else if (fields is not null)
@@ -1120,13 +1066,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 CheckChart(fields, null, modelName);
                 CheckTotal(fields, modelName);
                 CheckGallery(fields, null, modelName);
-                if (binding.Filter is { } filter)
-                {
-                    if (fields.FirstOrDefault(f => f.Name == filter.Field) is not { } field)
-                        Add($"Its filter's field {filter.Field} isn't in {modelName}.");
-                    else if (!field.Operators.Contains(filter.Operator))
-                        Add($"Its filter can't use {filter.Operator} on {field.Name} ({field.Type}).");
-                }
+                CheckFilters(fields, modelName);
                 if (binding.Sort is { } sort && fields.All(f => f.Name != sort.Field))
                     Add($"Its sort's field {sort.Field} isn't in {modelName}.");
 
@@ -1246,7 +1186,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                 ? ModelMapper.ForeignKeysOf(document, model).DistinctBy(k => k.Name).Select(k =>
                     new PageDataField(k.Name, QueryFieldType.Key, true, QueryValues.OperatorsFor(QueryFieldType.Key), RelationOf(k.Target, document)))
                 : []
-        ], model.Source is null ? [.. IncludesOf(model, document, joinTables).Select(i => i.Include)] : null);
+        ], model.Source is null ? RelatedOf(model, document, joinTables) : null);
 
     /// <summary>
     /// A Database Data Source's model: its columns (not those Check again marked missing), each
@@ -1266,7 +1206,7 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
                     target is var (to, _, display) ? new PageDataRelation(to.Name, display, false) : null,
                     Form: p.Form is { IsEmpty: false } ? p.Form : null, Generated: DatabaseCode.MadeByDatabase(model, p));
             })
-        ], [.. DatabaseIncludesOf(model, [.. document.Models.Where(m => m.Source == model.Source)]).Select(i => i.Include)]);
+        ], DatabaseRelatedOf(model.Name, [.. document.Models.Where(m => m.Source == model.Source)]));
 
     private static PageDataRelation? RelationOf(string name, ModelDocument document)
         => document.Models.FirstOrDefault(m => m.Name == name && m.Source is null) is { } target

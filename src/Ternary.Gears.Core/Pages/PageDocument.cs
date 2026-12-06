@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
@@ -27,7 +28,7 @@ public sealed class PageDocument
     /// <summary>What happens on the page's own events (<c>load</c>). Phase 2.</summary>
     public List<ComponentEventHandler> Events { get; set; } = [];
 
-    /// <summary>The page's data items: the data its components choose from, by name.</summary>
+    /// <summary>The page's data items: the data its components choose from, by name. Only the page has them (format 4).</summary>
     public List<DataItem> Data { get; set; } = [];
 
     /// <summary>Values kept while the page is open, set by event handlers (and read by expressions).</summary>
@@ -74,74 +75,110 @@ public sealed class PageParam
     public string? Default { get; set; }
 }
 
+/// <summary>What a data item reads (<see cref="DataItem.Kind"/>).</summary>
+public static class DataItemKinds
+{
+    /// <summary>Rows of a model.</summary>
+    public const string Model = "model";
+
+    /// <summary>One record of a model.</summary>
+    public const string Record = "record";
+
+    /// <summary>A shared saved query's rows.</summary>
+    public const string Query = "query";
+
+    /// <summary>Every kind.</summary>
+    public static readonly IReadOnlyList<string> All = [Model, Record, Query];
+}
+
 /// <summary>
-/// A data item: named data on a page, which its components choose (a table's <c>data</c> names it).
-/// A model of the Project Database or of an External Data Source, with its filters and default
-/// sort, or a shared saved query (whose filter and sort are its own). Each component reads its own
-/// page, sort or totals from it, through the Gears server, which reads the item from the saved page.
+/// A data item (page format 4, page-data-plan.md): named data on a page, which its components
+/// choose. It says what's read, not how it's shown: a <see cref="DataItemKinds.Model"/> item reads a
+/// model's rows, a <see cref="DataItemKinds.Record"/> item one record of a model, a
+/// <see cref="DataItemKinds.Query"/> item a shared saved query's rows. Components narrow it with
+/// filters, a sort and a transformer of their own (<see cref="DataBinding"/>). A Record item's
+/// relations are child items (<see cref="Parent"/>, <see cref="Relation"/>): a has-one a Record
+/// item, a has-many a Model item, each kept to the parent's record. Each component reads its own page,
+/// sort or totals through the Gears server, which reads the item from the saved page.
 /// </summary>
 public sealed class DataItem
 {
     /// <summary>Stays the same when it's renamed; unique on the page, with the components' ids.</summary>
     public string Id { get; set; } = string.Empty;
 
-    /// <summary>The name components and (later) expressions know it by (<c>openTickets</c>); unique on the page, with the components' names.</summary>
+    /// <summary>The name components and expressions know it by (<c>openTickets</c>); unique on the page, with the components' names.</summary>
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>The External Data Source; <see langword="null"/> for the Project Database.</summary>
+    /// <summary>What it reads: one of <see cref="DataItemKinds"/>.</summary>
+    public string Kind { get; set; } = DataItemKinds.Model;
+
+    /// <summary>The External Data Source; <see langword="null"/> for the Project Database. A child item's is its parent's.</summary>
     public string? Source { get; set; }
 
-    /// <summary>The model, when it reads one.</summary>
+    /// <summary>The model, for a Model or Record item. A child item's is its relation's target.</summary>
     public string? Model { get; set; }
 
-    /// <summary>The saved query's id, when it reads one instead.</summary>
+    /// <summary>The saved query's id, for a Query item.</summary>
     public string? Query { get; set; }
 
-    /// <summary>With a model: conditions that must all hold; each fixed, or another component's value (skipped while it's empty).</summary>
-    public List<DataFilter> Filters { get; set; } = [];
-
-    /// <summary>With a model: the order its components start in.</summary>
-    public DataSort? Sort { get; set; }
-
-    /// <summary>What happens on its events (<see cref="ComponentCatalog.DataItemType"/>: <c>load</c>, <c>error</c>).</summary>
-    public List<ComponentEventHandler> Events { get; set; } = [];
-
     /// <summary>
-    /// A transformer: JavaScript, run in the page's sandbox, that reshapes the rows its components get
-    /// (it's given <c>rows</c> and returns rows). <see langword="null"/> for none.
+    /// For a Record item that isn't a child: which record, an expression such as
+    /// <c>{{ page.params.id }}</c>; none (or empty) loads none.
     /// </summary>
-    public string? Transform { get; set; }
-
-    /// <summary>
-    /// It loads one record of its model (Page-Records-Plan step 2), the one whose
-    /// <see cref="RecordField"/> is <see cref="RecordId"/>'s value, rather than rows for components:
-    /// read as <c>{{ name.record.Field }}</c>, and <c>found</c>.
-    /// </summary>
-    public bool One { get; set; }
-
-    /// <summary>For <see cref="One"/>: which record, an expression such as <c>{{ page.params.id }}</c>; none (or empty) loads none.</summary>
     public string? RecordId { get; set; }
 
-    /// <summary>For <see cref="One"/>: the field the record is found by; none for <c>Id</c>.</summary>
+    /// <summary>For a Record item that isn't a child: the field the record is found by; none for <c>Id</c>.</summary>
     public string? RecordField { get; set; }
 
-    /// <summary>For a page's own one-record item: the page's record, read anywhere on the page (its modules and footer too) as <c>{{ page.record.Field }}</c>. One per page.</summary>
-    public bool PageRecord { get; set; }
+    /// <summary>A child item's parent: a Record item of the page, by id.</summary>
+    public string? Parent { get; set; }
 
     /// <summary>
-    /// With a model: the relations (by name, <c>Client</c>) whose records each row carries next to
-    /// its key, as <c>row.Client</c> (Related-Records-Plan). <see langword="null"/> for none.
+    /// A child item's relation, by its name on the parent's model (<c>Client</c>, <c>Tasks</c>): a
+    /// has-one makes a Record item, a has-many a Model item.
+    /// </summary>
+    public string? Relation { get; set; }
+
+    /// <summary>
+    /// For a Model item: the has-one relations (by name, <c>Client</c>) whose record each row
+    /// carries next to its key, as <c>row.Client</c>. <see langword="null"/> for none.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? Include { get; set; }
 
-    /// <summary>The field <see cref="One"/> finds its record by.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
+    /// <summary>How often the page reads it again, in seconds; 0 for never. Its child items are read again with it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int RefreshSeconds { get; set; }
+
+    /// <summary>What happens on its events (<see cref="ComponentCatalog.DataItemType"/>: <c>load</c>, <c>error</c>, a record's <c>notFound</c>).</summary>
+    public List<ComponentEventHandler> Events { get; set; } = [];
+
+    /// <summary>
+    /// Settings a data item doesn't have, read only so the checks can name each (a page from before
+    /// format 4 has filters, sorts and <c>one</c> here); a page with any isn't saved.
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Unknown { get; set; }
+
+    /// <summary>Whether it's a Record item.</summary>
+    [JsonIgnore]
+    public bool IsRecord => Kind == DataItemKinds.Record;
+
+    /// <summary>Whether it's a Query item.</summary>
+    [JsonIgnore]
+    public bool IsQuery => Kind == DataItemKinds.Query;
+
+    /// <summary>Whether it's a child item, kept to its parent's record.</summary>
+    [JsonIgnore]
+    public bool IsChild => !string.IsNullOrEmpty(Parent);
+
+    /// <summary>The field a Record item that isn't a child finds its record by.</summary>
+    [JsonIgnore]
     public string KeyField => string.IsNullOrWhiteSpace(RecordField) ? "Id" : RecordField.Trim();
 
-    /// <summary>Whether it names a model or a query.</summary>
+    /// <summary>Whether it names what it reads: a model, a saved query, or (a child) its parent and relation.</summary>
     [JsonIgnore]
-    public bool IsBound => !string.IsNullOrEmpty(Model) || !string.IsNullOrEmpty(Query);
+    public bool IsBound => IsQuery ? !string.IsNullOrEmpty(Query) : IsChild ? !string.IsNullOrEmpty(Relation) : !string.IsNullOrEmpty(Model);
 }
 
 /// <summary>A component on a page.</summary>
@@ -167,9 +204,6 @@ public sealed class PageComponent
 
     /// <summary>What happens on its events. Phase 2.</summary>
     public List<ComponentEventHandler> Events { get; set; } = [];
-
-    /// <summary>A container's or panel's data items, which only the components inside it can read.</summary>
-    public List<DataItem> Data { get; set; } = [];
 }
 
 /// <summary>A place on a grid, in columns and rows (<see cref="ComponentCatalog.RowHeight"/> pixels each).</summary>

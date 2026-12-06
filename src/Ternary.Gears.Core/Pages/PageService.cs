@@ -47,11 +47,11 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
 
     /// <summary>
     /// A data item of a page as <paramref name="environment"/> has it (at the head of Development, or
-    /// at another environment's commit): the page's, or with <paramref name="component"/> the one
-    /// that component reads, from its containers' and panels' data or the page's.
+    /// at another environment's commit), and its parent when it's a child item. With
+    /// <paramref name="component"/>, that component must read it.
     /// </summary>
     /// <exception cref="GearsException">There's no such page, component or data item there (<see cref="GearsError.NotFound"/>), or the component doesn't read it.</exception>
-    public async Task<DataItem> DataItemAsync(GearsProject project, EnvironmentSlug environment, string page, string item, string? component = null,
+    public async Task<(DataItem Item, DataItem? Parent)> DataItemAsync(GearsProject project, EnvironmentSlug environment, string page, string item, string? component = null,
         CancellationToken token = default)
         => FindDataItem(await PageInAsync(project, environment, page, token), item, component, environment);
 
@@ -80,25 +80,22 @@ public sealed class PageService(ProjectWorkspace workspace, BuildQueue queue, En
     }
 
     /// <summary>
-    /// A data item of a page (or a module as one): the page's, or with <paramref name="component"/>
-    /// the one that component reads, from its containers' and panels' data or the page's.
+    /// A data item of a page (or a module as one), and its parent when it's a child item. With
+    /// <paramref name="component"/>, that component must read it.
     /// </summary>
     /// <exception cref="GearsException">There's no such component or data item, or the component doesn't read it.</exception>
-    public static DataItem FindDataItem(PageDocument found, string item, string? component, EnvironmentSlug environment)
+    public static (DataItem Item, DataItem? Parent) FindDataItem(PageDocument found, string item, string? component, EnvironmentSlug environment)
     {
-        if (string.IsNullOrEmpty(component))
-            return found.Data.FirstOrDefault(i => i.Name == item)
-                ?? throw new GearsException(GearsError.NotFound, $"{found.Name} has no data item {item} in {environment}.");
-        var (reader, visible, _) = PageRules.Scopes(found).FirstOrDefault(s => s.Component.Name == component);
-        if (reader is null)
-            throw new GearsException(GearsError.NotFound, $"{found.Name} has no component {component} in {environment}.");
-        // It reads the item through one of its data properties, or holds it (a container's or panel's own, for its total).
-        var reads = reader.Data.Any(i => i.Name == item) || ComponentCatalog.Find(reader.Type)?.Properties.Where(p => p.Kind == PropertyKind.Data)
-            .Any(p => PageDataService.BindingOf(reader.Props.GetValueOrDefault(p.Key))?.Item == item) == true;
-        if (!reads)
-            throw new GearsException(GearsError.Validation, $"{component} doesn't read {item}.");
-        return visible.FirstOrDefault(i => i.Name == item)
-            ?? throw new GearsException(GearsError.NotFound, $"{component} can't read a data item {item} in {environment}.");
+        var read = found.Data.FirstOrDefault(i => i.Name == item)
+            ?? throw new GearsException(GearsError.NotFound, $"{found.Name} has no data item {item} in {environment}.");
+        if (!string.IsNullOrEmpty(component))
+        {
+            if (PageRules.All(found).FirstOrDefault(c => c.Component.Name == component).Component is not { } reader)
+                throw new GearsException(GearsError.NotFound, $"{found.Name} has no component {component} in {environment}.");
+            if (PageRules.Bindings(found).All(b => b.Component != reader || b.Binding.Item != item))
+                throw new GearsException(GearsError.Validation, $"{component} doesn't read {item}.");
+        }
+        return (read, read.IsChild ? found.Data.FirstOrDefault(i => i.Id == read.Parent) : null);
     }
 
     /// <summary>The pages at <paramref name="commit"/>, for an environment's Application.</summary>

@@ -7,10 +7,11 @@ using static Ternary.Gears.Server.Tests.GearsApp;
 namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
-/// Page-Records-Plan step 2 on the server: a one-record data item reads the record its Record id
-/// names (sent by the page as $record), by Id or another field, and none without one; a saved
-/// page's one-record item is read by name, as the app does, and its Record id is checked. On a CSV
-/// External Data Source (rows with no app running). Real builds; needs the local package feed.
+/// Record items on the server: a Record item reads the record its Record id names (sent by the page
+/// as $record), by Id or another field, and none without one; a saved page's Record item is read by
+/// name, as the app does, and its Record id is checked. A Query item's saved query works out
+/// {{ user.email }} for whoever reads it. On a CSV External Data Source (rows with no app running).
+/// Real builds; needs the local package feed.
 /// </summary>
 [Trait("Category", "Integration")]
 public class PageRecordsServerTests
@@ -18,7 +19,7 @@ public class PageRecordsServerTests
     private const string Csv = "Customer Name;Email;Total Spent\nAda Lovelace;ada@example.com;1200.50\nAlan Turing;alan@example.com;340\nGrace Hopper;grace@example.com;75\n";
 
     [Fact]
-    public async Task A_one_record_item_reads_the_record_its_id_names_and_none_without_one()
+    public async Task A_record_item_reads_the_record_its_id_names_and_none_without_one()
     {
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")) || Environment.GetEnvironmentVariable("GEARS_PACKAGE_FEED") is { Length: > 0 },
             "Run build/pack-local.ps1 first.");
@@ -47,8 +48,7 @@ public class PageRecordsServerTests
         var data = $"/api/projects/{id}/environments/development/page-data";
         object One(string? recordId = "{{ page.params.email }}") => new
         {
-            id = "d-customer", name = "customer", source = "Customer List", model = "Customer", one = true, recordId, recordField = "Email", pageRecord = true,
-            filters = Array.Empty<object>()
+            id = "d-customer", name = "customer", kind = "record", source = "Customer List", model = "Customer", recordId, recordField = "Email"
         };
         static List<string?> Names(JsonElement result)
         {
@@ -71,7 +71,7 @@ public class PageRecordsServerTests
             page = new
             {
                 name = "Customer", @params = new[] { new { name = "email", type = "text" } }, data = new[] { item },
-                props = new { title = "{{ page.record.CustomerName }} ({{ customer.found }})" }
+                props = new { title = "{{ customer.record.CustomerName }} ({{ customer.found }})" }
             }
         };
         await Problem(await owner.PutAsJsonAsync($"{pages}/Customer", Page(One("{{ page.params.nope }}")), Json), 400, "validation");
@@ -80,24 +80,10 @@ public class PageRecordsServerTests
         Assert.Equal(["Grace Hopper"], Names(saved));
         var page = await Ok<JsonElement>(await owner.GetAsync($"{pages}/Customer"));
         var item = page.GetProperty("page").GetProperty("data")[0];
-        Assert.True(item.GetProperty("one").GetBoolean());
-        Assert.True(item.GetProperty("pageRecord").GetBoolean());
+        Assert.Equal(("record", "Email"), (item.GetProperty("kind").GetString(), item.GetProperty("recordField").GetString()));
         Assert.False(item.TryGetProperty("keyField", out _));
 
-        // Step 3: a filter whose value is an expression's, sent as $expr{n}; empty, it's skipped, or shows no rows.
-        object Filtered(string? whenEmpty = null) => new
-        {
-            id = "d-list", name = "list", source = "Customer List", model = "Customer",
-            filters = new object[] { new { field = "Email", @operator = "Equals", expression = "{{ page.params.email }}", whenEmpty } }
-        };
-        var one = await Ok<JsonElement>(await owner.PostAsJsonAsync(data, new { definition = Filtered(), values = new Dictionary<string, object> { ["$expr0"] = "ada@example.com" }, skip = 0, take = 25 }, Json));
-        Assert.Equal(["Ada Lovelace"], Names(one));
-        var all = await Ok<JsonElement>(await owner.PostAsJsonAsync(data, new { definition = Filtered(), skip = 0, take = 25 }, Json));
-        Assert.Equal(3, Names(all).Count);
-        var nothing = await Ok<JsonElement>(await owner.PostAsJsonAsync(data, new { definition = Filtered("None"), values = new Dictionary<string, object?> { ["$expr0"] = null }, skip = 0, take = 25 }, Json));
-        Assert.Empty(Names(nothing));
-
-        // Step 4: a saved query whose filter is {{ user.email }}, worked out on the server for whoever reads it.
+        // A saved query whose filter is {{ user.email }}, worked out on the server for whoever reads it.
         var mine = (await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/queries", new
         {
             name = "Me", shared = true, mode = "Builder",
@@ -109,7 +95,7 @@ public class PageRecordsServerTests
         }, Json))).GetProperty("id").GetString()!;
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Me", new
         {
-            page = new { name = "Me", data = new[] { new { id = "d-me", name = "me", query = mine, filters = Array.Empty<object>() } } }
+            page = new { name = "Me", data = new[] { new { id = "d-me", name = "me", kind = "query", query = mine } } }
         }, Json));
         var alanUser = await MemberAsync(app, owner, id, "alan@example.com", "Viewer");
         var graceUser = await MemberAsync(app, owner, id, "grace@example.com", "Viewer");

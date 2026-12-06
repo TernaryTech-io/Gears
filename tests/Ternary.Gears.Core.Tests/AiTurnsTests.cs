@@ -139,7 +139,7 @@ public class AiTurnsTests
 
         var (turns, _) = Turns(host, new FakeAiProvider(
             new Tool("save_page", """
-                { "page": { "name": "Customers", "data": [ { "name": "customers", "model": "Customer", "filters": [] } ],
+                { "page": { "name": "Customers", "data": [ { "name": "customers", "model": "Customer" } ],
                   "components": [ { "type": "table", "name": "customersTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "customers", "pageSize": 25 } } } ] } }
                 """),
             new Tool("save_menu", """{ "menu": { "menu": [ { "name": "Customers" } ] } }"""),

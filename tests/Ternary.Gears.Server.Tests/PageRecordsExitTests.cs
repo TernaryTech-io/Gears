@@ -8,10 +8,10 @@ using static Ternary.Gears.Server.Tests.GearsApp;
 namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
-/// Page-Records-Plan step 6, the exit test. A Projects page goes to a Project page with <c>?id=</c>;
-/// it loads that project (one record, the page's record), titles itself <c>{{ page.record.Name }}</c>,
-/// lists its tasks by an expression filter on <c>{{ page.record.Id }}</c> (none without a project),
-/// and shows its files. A saved query "My recent tasks" is the reader's own (<c>{{ user.email }}</c>)
+/// A record page end to end. A Projects page goes to a Project page with <c>?id=</c>; it loads that
+/// project (a Record item), titles itself <c>{{ project.record.Name }}</c>, lists its tasks through a
+/// child item that follows the relation to them (none without a project; a relation it can't follow is
+/// refused), and shows its files. A saved query "My recent tasks" is the reader's own (<c>{{ user.email }}</c>)
 /// from the last 30 days (<c>{{ addDays(today, -30) }}</c>), worked out for whoever reads it. Records
 /// made through the running app; reads as the app's pages make them. Real builds; needs the package feed. Minutes.
 /// </summary>
@@ -66,34 +66,44 @@ public class PageRecordsExitTests
         // ---- The pages ----
         var pages = $"/api/projects/{id}/pages";
         object Layout(int y) => new { x = 0, y, w = 12, h = 20 };
+        var projectItem = new { id = "d-project", name = "project", kind = "record", model = "Project", recordId = "{{ page.params.id }}" };
+        object Tasks(string relation = "Task.Project", string kind = "model")
+            => new { id = "d-tasks", name = "tasks", kind, model = "Task", parent = "d-project", relation };
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Project", new
         {
             page = new
             {
                 name = "Project", @params = new[] { new { name = "id", type = "text" } },
-                props = new { title = "{{ page.record.Name }}" },
-                data = new object[]
-                {
-                    new { id = "d-project", name = "project", model = "Project", one = true, recordId = "{{ page.params.id }}", pageRecord = true, filters = Array.Empty<object>() },
-                    new
-                    {
-                        id = "d-tasks", name = "tasks", model = "Task",
-                        filters = new[] { new { field = "ProjectId", @operator = "Equals", expression = "{{ page.record.Id }}", whenEmpty = "None" } }
-                    }
-                },
+                props = new { title = "{{ project.record.Name }}" },
+                data = new object[] { projectItem, Tasks() },
                 components = new object[]
                 {
                     new { id = "t", type = "table", name = "taskTable", layout = Layout(0), props = new { data = new { item = "tasks", pageSize = 25 } } },
-                    new { id = "f", type = "recordFiles", name = "files", layout = Layout(20), props = new { model = "Project", record = "{{ page.record.Id }}" } }
+                    new { id = "f", type = "recordFiles", name = "files", layout = Layout(20), props = new { model = "Project", record = "{{ project.record.Id }}" } }
                 }
             }
         }, Json));
+        // A child follows a relation of its parent's model, of its kind: a list of tasks is a Model item.
+        object ProjectPage(object tasks) => new
+        {
+            page = new { name = "Project", @params = new[] { new { name = "id", type = "text" } }, data = new object[] { projectItem, tasks } }
+        };
+        static async Task RefusedAsync(HttpResponseMessage response, string says)
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == System.Net.HttpStatusCode.BadRequest, body);
+            Assert.Contains(says, body);
+        }
+        await RefusedAsync(await owner.PutAsJsonAsync($"{pages}/Project", ProjectPage(Tasks(relation: "Task.Owner")), Json),
+            "Project has no relation Task.Owner a child item can follow. It has Task.Project.");
+        await RefusedAsync(await owner.PutAsJsonAsync($"{pages}/Project", ProjectPage(Tasks(kind: "record")), Json),
+            "Project.Task.Project is a list of Task: its child item is a Model item.");
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Projects", new
         {
             page = new
             {
                 name = "Projects",
-                data = new[] { new { id = "d-projects", name = "projects", model = "Project", filters = Array.Empty<object>() } },
+                data = new[] { new { id = "d-projects", name = "projects", model = "Project" } },
                 components = new object[]
                 {
                     new
@@ -123,7 +133,7 @@ public class PageRecordsExitTests
         }, Json))).GetProperty("id").GetString()!;
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{pages}/Mine", new
         {
-            page = new { name = "Mine", data = new[] { new { id = "d-mine", name = "mine", query = mine, filters = Array.Empty<object>() } } }
+            page = new { name = "Mine", data = new[] { new { id = "d-mine", name = "mine", kind = "query", query = mine } } }
         }, Json));
 
         // ---- Read as the app's pages read ----
@@ -139,11 +149,11 @@ public class PageRecordsExitTests
         // The Projects page lists them; a row's click goes to the Project page with its id.
         Assert.Equal(["Apollo", "Gemini"], Column(await ReadAsync(owner, "Projects", "projects"), "Name").Order());
 
-        // The Project page with ?id=Apollo's: its record, and its tasks by the record's Id; none without a project.
+        // The Project page with ?id=Apollo's: its record, and its tasks by the record's Id (the page sends it as $parent); none without a project.
         var project = await ReadAsync(owner, "Project", "project", new Dictionary<string, object> { ["$record"] = apollo });
         Assert.Equal(["Apollo"], Column(project, "Name"));
-        Assert.Equal(["Archive", "Survey"], Column(await ReadAsync(owner, "Project", "tasks", new Dictionary<string, object> { ["$expr0"] = apollo }), "Title").Order());
-        Assert.Equal(["Wiring"], Column(await ReadAsync(owner, "Project", "tasks", new Dictionary<string, object> { ["$expr0"] = gemini }), "Title"));
+        Assert.Equal(["Archive", "Survey"], Column(await ReadAsync(owner, "Project", "tasks", new Dictionary<string, object> { ["$parent"] = apollo }), "Title").Order());
+        Assert.Equal(["Wiring"], Column(await ReadAsync(owner, "Project", "tasks", new Dictionary<string, object> { ["$parent"] = gemini }), "Title"));
         Assert.Empty(Column(await ReadAsync(owner, "Project", "tasks"), "Title"));
         Assert.Empty(Column(await ReadAsync(owner, "Project", "project", new Dictionary<string, object> { ["$record"] = "000000000000000000000000" }), "Name"));
 
@@ -153,11 +163,12 @@ public class PageRecordsExitTests
         var files = await Ok<JsonElement>(await owner.GetAsync($"{env}/files/linked?model=Project&record={apollo}"));
         Assert.Equal("charter.pdf", files.EnumerateArray().Single().GetProperty("file").GetProperty("fileName").GetString());
 
-        // The app has the page, as saved: its one-record item, the page's record, and the filter's expression.
+        // The app has the page, as saved: its Record item, and the child item kept to it.
         var runtime = await Ok<JsonElement>(await owner.GetAsync($"{env}/runtime"));
         var projectPage = runtime.GetProperty("pages").EnumerateArray().Single(p => p.GetProperty("name").GetString() == "Project");
-        Assert.True(projectPage.GetProperty("data")[0].GetProperty("pageRecord").GetBoolean());
-        Assert.Equal("{{ page.record.Id }}", projectPage.GetProperty("data")[1].GetProperty("filters")[0].GetProperty("expression").GetString());
+        Assert.Equal("record", projectPage.GetProperty("data")[0].GetProperty("kind").GetString());
+        Assert.Equal(("d-project", "Task.Project"), (projectPage.GetProperty("data")[1].GetProperty("parent").GetString(),
+            projectPage.GetProperty("data")[1].GetProperty("relation").GetString()));
 
         // My recent tasks: each reader's own, from the last 30 days.
         var alan = await MemberAsync(app, owner, id, "alan@example.com", "Viewer");

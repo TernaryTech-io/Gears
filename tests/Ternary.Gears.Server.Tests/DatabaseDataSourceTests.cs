@@ -175,8 +175,8 @@ public class DatabaseDataSourceTests
         var pageData = $"/api/projects/{id}/environments/development/page-data";
         var rows = await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
         {
-            definition = new { id = "i1", name = "contacts", source = "CRM Database", model = "CrmContact", sort = new { field = "Email", descending = false } },
-            related = new[] { "AccountId" }, skip = 0, take = 25
+            definition = new { id = "i1", name = "contacts", source = "CRM Database", model = "CrmContact" },
+            sort = new[] { new { field = "Email", descending = false } }, related = new[] { "AccountId" }, skip = 0, take = 25
         }, Json));
         Assert.Equal(["ann@acme.test", "bob@birch.test", "cy@solo.test"], Column(rows, "Email"));
         Assert.Equal(3, rows.GetProperty("total").GetInt64());
@@ -187,9 +187,9 @@ public class DatabaseDataSourceTests
         var accountField = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmContact")
             .GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "AccountId");
         Assert.Equal(("CrmAccount", "FullName"), (accountField.GetProperty("relation").GetProperty("target").GetString(), accountField.GetProperty("relation").GetProperty("display").GetString()));
-        // Its foreign key's relation can be included (Related-Records-Plan step 1): each contact's account, whole, by its key.
+        // Its foreign key's relation is a has-one a Model item can include: each contact's account, whole, by its key.
         var include = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmContact")
-            .GetProperty("includes").EnumerateArray().Single();
+            .GetProperty("related").EnumerateArray().Single();
         Assert.Equal(("CrmAccount", "AccountId", false), (include.GetProperty("target").GetString(), include.GetProperty("key").GetString(), include.GetProperty("many").GetBoolean()));
         var withAccounts = await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
         {
@@ -199,19 +199,19 @@ public class DatabaseDataSourceTests
         var included = withAccounts.GetProperty("included").GetProperty(include.GetProperty("name").GetString()!).GetProperty("values");
         Assert.Equal(["1", "2"], included.EnumerateObject().Select(p => p.Name).Order());
         Assert.Equal("Birch Co", included.GetProperty("2").GetProperty("FullName").GetString());
-        // From the account: its contacts, the other side of that foreign key, named for them (step 2).
-        var accountIncludes = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmAccount")
-            .GetProperty("includes").EnumerateArray().Select(i => $"{i.GetProperty("name").GetString()}:{i.GetProperty("target").GetString()}:{i.GetProperty("many").GetBoolean()}");
-        Assert.Equal(["CrmContacts:CrmContact:True"], accountIncludes);
-        var withContacts = await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
+        // From the account: its contacts, the other side of that foreign key, named by the table and key that point here
+        // (as the Project Database's are). A child item of an account's Record item reads them, by the account's key (sent as $parent).
+        var accountRelated = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmAccount")
+            .GetProperty("related").EnumerateArray().Select(i => $"{i.GetProperty("name").GetString()}:{i.GetProperty("target").GetString()}:{i.GetProperty("many").GetBoolean()}");
+        Assert.Equal(["CrmContact.Account:CrmContact:True"], accountRelated);
+        async Task<List<string?>> ContactsOfAsync(string account) => Column(await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
         {
-            definition = new { id = "i2", name = "accounts", source = "CRM Database", model = "CrmAccount", include = new[] { "CrmContacts" } },
-            skip = 0, take = 25
-        }, Json));
-        var contactsOf = withContacts.GetProperty("included").GetProperty("CrmContacts").GetProperty("values");
-        Assert.Equal(["ann@acme.test"], contactsOf.GetProperty("1").GetProperty("records").EnumerateArray().Select(r => r.GetProperty("Email").GetString()));
-        Assert.False(contactsOf.GetProperty("1").GetProperty("more").GetBoolean());
-        Assert.Equal(["bob@birch.test"], contactsOf.GetProperty("2").GetProperty("records").EnumerateArray().Select(r => r.GetProperty("Email").GetString()));
+            definition = new { id = "i3", name = "contacts", source = "CRM Database", model = "CrmContact", parent = "i2", relation = "CrmContact.Account" },
+            parentDefinition = new { id = "i2", name = "account", kind = "record", source = "CRM Database", model = "CrmAccount", recordId = "{{ page.params.id }}" },
+            values = new Dictionary<string, object> { ["$parent"] = account }, skip = 0, take = 25
+        }, Json)), "Email");
+        Assert.Equal(["ann@acme.test"], await ContactsOfAsync("1"));
+        Assert.Equal(["bob@birch.test"], await ContactsOfAsync("2"));
 
         // Step 6: the app's API answers it through its generated code, on the Vault's connection
         // string. Its own pages read it (keys only once it's included); a read-only connection isn't written.
@@ -258,7 +258,7 @@ public class DatabaseDataSourceTests
             page = new
             {
                 name = "Contacts",
-                data = new[] { new { id = "d-contacts", name = "contacts", source = "CRM Database", model = "CrmContact", filters = Array.Empty<object>() } },
+                data = new[] { new { id = "d-contacts", name = "contacts", source = "CRM Database", model = "CrmContact" } },
                 components = new object[]
                 {
                     new { id = "t", type = "editableTable", name = "contactTable", layout = new { x = 0, y = 0, w = 12, h = 40 }, props = new { data = new { item = "contacts", pageSize = 25 }, columns } }

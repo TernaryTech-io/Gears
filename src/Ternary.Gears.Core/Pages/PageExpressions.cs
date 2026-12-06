@@ -7,11 +7,11 @@ namespace Ternary.Gears.Pages;
 /// <summary>A function expressions can call, with how many values it takes.</summary>
 public sealed record ExpressionFunction(string Name, int Least, int Most, string Signature, string Description);
 
-/// <summary>What an expression can read, where it's used: the page's components, the data items it can read, variables and address values.</summary>
+/// <summary>What an expression can read, where it's used: the page's components, its data items, variables and address values.</summary>
 /// <param name="Row">The List view whose row is <c>item</c> (and <c>index</c>) here: in its template, and its own handlers.</param>
 public sealed record ExpressionScope(
     IReadOnlyDictionary<string, PageComponent> Components, IReadOnlyList<DataItem> Items, IReadOnlyList<PageVariable> Variables,
-    IReadOnlyList<PageParam> Params, IReadOnlyList<(DataItem Item, PageComponent? Owner)> AllItems, PageComponent? Row = null);
+    IReadOnlyList<PageParam> Params, PageComponent? Row = null);
 
 /// <summary>
 /// The page's expressions, <c>{{ }}</c> in a bindable property or a handler's values:
@@ -42,7 +42,7 @@ public static class PageExpressions
         new("lower", 1, 1, "lower(text)", "The text in lower case."),
         new("upper", 1, 1, "upper(text)", "The text in upper case."),
         new("record", 2, 3, "record('Model', key, 'Data source'?)",
-            "One record of a model by its key: record('Client', page.record.ClientId).Email. A third value names an External Data Source. Null when there's none."),
+            "One record of a model by its key: record('Client', project.record.ClientId).Email. A third value names an External Data Source. Null when there's none."),
         new("round", 1, 2, "round(number, decimals?)", "The number rounded, to that many decimals."),
         new("addDays", 2, 2, "addDays(date, days)", "The date that many days later (or earlier, with a negative number): addDays(today, -30)."),
         new("addMonths", 2, 2, "addMonths(date, months)", "The date that many months later or earlier, kept within the month: addMonths(today, -3)."),
@@ -56,7 +56,7 @@ public static class PageExpressions
     /// <summary>The names every expression can read, besides the page's components, data items and variables.</summary>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> Globals = new Dictionary<string, IReadOnlyList<string>>
     {
-        ["page"] = ["params", "record"],
+        ["page"] = ["params"],
         ["user"] = ["name", "email", "groups"],
         ["app"] = ["environment", "theme"],
         // The day today and this moment (Page-Records-Plan step 1).
@@ -244,15 +244,13 @@ public static class PageExpressions
                 : root == "index" && members.Count > 0 ? "index is a number; it has no values to read." : null;
         if (scope.Variables.Any(v => v.Name == root))
             return null;
-        if (scope.Items.Any(i => i.Name == root))
-            return Has(root, [.. ComponentCatalog.DataItemType.State.Select(s => s.Name)]);
+        if (scope.Items.FirstOrDefault(i => i.Name == root) is { } item)
+            return Has(root, ComponentCatalog.ItemStateFor(item.Kind));
         // A Module component's members are its module's components, checked where it's shown.
         if (scope.Components.TryGetValue(root, out var placed) && placed.Type == ComponentCatalog.Module)
             return null;
         if (scope.Components.TryGetValue(root, out var component))
             return Has(root, ComponentCatalog.Find(component.Type) is { } type ? [.. type.State.Select(s => s.Name)] : []);
-        if (scope.AllItems.FirstOrDefault(i => i.Item.Name == root) is { Owner: { } owner })
-            return $"{root} isn't available here: it's in {owner.Name}'s data, which only the components inside {owner.Name} can read.";
         return Functions.Any(f => f.Name == root)
             ? $"{root} is a function: call it, as {Functions.First(f => f.Name == root).Signature}."
             : $"there's no component, data item or variable named {root}.";

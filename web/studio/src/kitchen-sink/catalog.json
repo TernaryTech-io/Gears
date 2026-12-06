@@ -2605,7 +2605,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -3470,7 +3470,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -4437,7 +4437,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -4446,7 +4446,7 @@
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "One of the page\u0027s data items, reading a model of the Project Database: the record\u0027s model. Saved through the environment\u0027s app.",
+          "help": "One of the page\u0027s Record items, of a model of the Project Database or a read-write database: the record it edits or shows. Saved through the environment\u0027s app.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false,
@@ -4483,32 +4483,8 @@
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Create a record, or edit or show the one whose Id is Record.",
+          "help": "Create a record, or edit or show its Record item\u0027s record.",
           "showWhen": null,
-          "unit": null,
-          "optionIcons": false,
-          "picker": null
-        },
-        {
-          "key": "recordId",
-          "label": "Record",
-          "section": "Content",
-          "kind": "Text",
-          "default": "",
-          "options": null,
-          "units": null,
-          "min": null,
-          "max": null,
-          "maxLength": 500,
-          "bindable": true,
-          "help": "The record\u0027s Id, usually an expression: {{ ticketsTable.selectedRow.Id }}, {{ page.params.ticket }}. It loads again when it changes.",
-          "showWhen": {
-            "key": "mode",
-            "values": [
-              "edit",
-              "view"
-            ]
-          },
           "unit": null,
           "optionIcons": false,
           "picker": null
@@ -5166,19 +5142,6 @@
           "label": "Clear",
           "description": "Empties every input.",
           "parameters": []
-        },
-        {
-          "name": "load",
-          "label": "Load",
-          "description": "Loads a record by its Id, to edit.",
-          "parameters": [
-            {
-              "name": "id",
-              "label": "Id",
-              "kind": "Text",
-              "required": true
-            }
-          ]
         },
         {
           "name": "setMode",
@@ -17884,7 +17847,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -18344,7 +18307,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -18936,7 +18899,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -19600,7 +19563,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -19995,7 +19958,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -20377,7 +20340,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -20764,7 +20727,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -21097,7 +21060,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -21473,7 +21436,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -21806,7 +21769,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -22139,7 +22102,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -22472,7 +22435,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -22842,7 +22805,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -23175,7 +23138,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -23508,7 +23471,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -23823,7 +23786,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -24138,7 +24101,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -24471,7 +24434,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -24769,7 +24732,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -25211,7 +25174,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -25266,7 +25229,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -25809,7 +25772,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -29548,19 +29511,19 @@
       {
         "name": "load",
         "label": "Load",
-        "description": "Every component reading it has its rows.",
+        "description": "Every component reading it has its rows (a Record item: its record).",
         "source": null
       },
       {
         "name": "error",
         "label": "Error",
-        "description": "A component reading it couldn\u0027t load its rows.",
+        "description": "A component reading it couldn\u0027t load its rows (a Record item: its record).",
         "source": null
       },
       {
         "name": "notFound",
         "label": "Not found",
-        "description": "It loads one record, and there\u0027s none with that id (or no id).",
+        "description": "A Record item: there\u0027s no record with that id (or no id, or no parent record).",
         "source": null
       }
     ],
@@ -29587,17 +29550,17 @@
       {
         "name": "total",
         "type": "number",
-        "description": "How many rows its filters give."
+        "description": "A Model or Query item: how many rows it has."
       },
       {
         "name": "record",
         "type": "object",
-        "description": "When it loads one record: the record, by field; null while it loads or when there\u0027s none."
+        "description": "A Record item: the record, by field; null while it loads or when there\u0027s none."
       },
       {
         "name": "found",
         "type": "boolean",
-        "description": "When it loads one record: whether there\u0027s one."
+        "description": "A Record item: whether there\u0027s one."
       }
     ],
     "sizing": "Hug"

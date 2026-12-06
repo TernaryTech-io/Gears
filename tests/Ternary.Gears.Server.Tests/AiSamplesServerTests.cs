@@ -32,7 +32,7 @@ public class AiSamplesServerTests
           { "Title": "Bleed the radiators", "Customer": "acme", "Status": "open" } ] }
         """;
     private const string JobsPage = """
-        { "page": { "name": "Jobs", "data": [ { "name": "jobs", "model": "Job", "filters": [] } ],
+        { "page": { "name": "Jobs", "data": [ { "name": "jobs", "model": "Job" } ],
           "components": [ { "type": "table", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "jobs", "pageSize": 25 } } } ] } }
         """;
 
@@ -86,18 +86,20 @@ public class AiSamplesServerTests
 
         // Dataset filters by value (AI-Build-Quality-Plan step 1): StatusId takes the dataset's values (or display
         // values, in any case), which Gears turns into this database's records; a record's id still works.
-        async Task<List<string?>> TitlesWhereAsync(object filter)
+        // The filter is the page's (a component's, as the page sends it); the item reads the model whole.
+        async Task<List<string?>> TitlesWhereAsync(object condition)
             => [.. Column(await Ok<JsonElement>(await owner.PostAsJsonAsync(data, new
             {
-                definition = new { id = "d-where", name = "where", model = "Job", filters = new[] { filter } }, skip = 0, take = 25
+                definition = new { id = "d-where", name = "where", model = "Job" }, skip = 0, take = 25,
+                filter = new { kind = "group", logic = "And", children = new[] { condition } }
             }, Json)), "Title").Order()];
-        Assert.Equal(["Bleed the radiators", "Fix the boiler"], await TitlesWhereAsync(new { field = "StatusId", @operator = "Equals", value = "open" }));
-        Assert.Equal(["Fit a sink"], await TitlesWhereAsync(new { field = "StatusId", @operator = "Equals", value = "DONE" }));
-        Assert.Equal(["Fit a sink"], await TitlesWhereAsync(new { field = "StatusId", @operator = "NotEquals", value = "open" }));
-        Assert.Equal(3, (await TitlesWhereAsync(new { field = "StatusId", @operator = "In", values = new[] { "open", "Done" } })).Count);
-        Assert.Empty(await TitlesWhereAsync(new { field = "StatusId", @operator = "Equals", value = "closed" }));
+        Assert.Equal(["Bleed the radiators", "Fix the boiler"], await TitlesWhereAsync(new { kind = "condition", field = "StatusId", @operator = "Equals", value = "open" }));
+        Assert.Equal(["Fit a sink"], await TitlesWhereAsync(new { kind = "condition", field = "StatusId", @operator = "Equals", value = "DONE" }));
+        Assert.Equal(["Fit a sink"], await TitlesWhereAsync(new { kind = "condition", field = "StatusId", @operator = "NotEquals", value = "open" }));
+        Assert.Equal(3, (await TitlesWhereAsync(new { kind = "condition", field = "StatusId", @operator = "In", values = new[] { "open", "Done" } })).Count);
+        Assert.Empty(await TitlesWhereAsync(new { kind = "condition", field = "StatusId", @operator = "Equals", value = "closed" }));
         var doneId = Column(jobs, "StatusId")[Column(jobs, "Title").IndexOf("Fit a sink")];
-        Assert.Equal(["Fit a sink"], await TitlesWhereAsync(new { field = "StatusId", @operator = "Equals", value = doneId }));
+        Assert.Equal(["Fit a sink"], await TitlesWhereAsync(new { kind = "condition", field = "StatusId", @operator = "Equals", value = doneId }));
         // The Query Builder's (and a saved query's) filters too.
         var run = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/query/run", new
         {

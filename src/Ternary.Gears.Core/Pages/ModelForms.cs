@@ -92,7 +92,7 @@ public static class ModelForms
                 : $"Shows the {model.Name} whose Id is recordId. Made by Gears from the model: it follows the model until it's edited.",
             Width = 6, Height = formHeight,
             Generated = new GeneratedModule { Model = model.Name, Kind = kind },
-            Data = [new DataItem { Id = "records", Name = "records", Model = model.Name }],
+            Data = [new DataItem { Id = "record", Name = "record", Kind = DataItemKinds.Record, Model = model.Name, RecordId = "{{ recordId }}" }],
             Variables = [new PageVariable { Id = "recordId", Name = "recordId", Type = "text", Default = "", Input = true }],
             Components =
             [
@@ -102,7 +102,7 @@ public static class ModelForms
                     Layout = new GridLayout { X = 0, Y = 0, W = 12, H = formHeight },
                     Props =
                     {
-                        ["data"] = new JsonObject { ["item"] = "records" }, ["mode"] = form ? "edit" : "view", ["recordId"] = "{{ recordId }}",
+                        ["data"] = new JsonObject { ["item"] = "record" }, ["mode"] = form ? "edit" : "view",
                         ["title"] = form ? model.Name : $"{model.Name} details",
                         // Details only shows the record: no Submit or Reset.
                         ["showFooter"] = form

@@ -123,7 +123,6 @@ public sealed class AiToolset(AiChecker checker)
                 if (string.IsNullOrWhiteSpace(component.Id))
                     component.Id = Next("c");
                 Handlers(component.Events);
-                Items(component.Data);
                 foreach (var slot in component.Slots.Values)
                     Components(slot);
             }

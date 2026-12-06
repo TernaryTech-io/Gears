@@ -92,7 +92,7 @@ public class ProjectExportExitTests
                 page = new
                 {
                     name = "Engagements",
-                    data = new[] { new { id = "d-all", name = "all", query, filters = Array.Empty<object>() } },
+                    data = new[] { new { id = "d-all", name = "all", kind = "query", query } },
                     components = new object[]
                     {
                         new { id = "t", type = "table", name = "engagements", layout = new { x = 0, y = 0, w = 12, h = 30 }, props = new { data = new { item = "all", pageSize = 25 } } },

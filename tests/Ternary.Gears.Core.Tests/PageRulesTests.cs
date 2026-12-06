@@ -277,7 +277,7 @@ public class PageRulesTests
         };
         JsonObject Data(Action<JsonObject>? change = null)
         {
-            var data = new JsonObject { ["item"] = "orderData", ["pageSize"] = 25, ["filter"] = null, ["sort"] = null };
+            var data = new JsonObject { ["item"] = "orderData", ["pageSize"] = 25, ["filters"] = new JsonArray(), ["sort"] = null };
             change?.Invoke(data);
             return data;
         }
@@ -286,13 +286,13 @@ public class PageRulesTests
         Assert.Empty(PageRules.Validate(With(p => p.Components.Add(Table(Data(d => d["item"] = null))))));
         Assert.Empty(PageRules.Validate(With(p => p.Components.Add(Table(Data(d =>
         {
-            d["filter"] = new JsonObject { ["field"] = "Status", ["operator"] = "Equals", ["value"] = "Open" };
+            d["filters"] = new JsonArray(new JsonObject { ["field"] = "Status", ["operator"] = "Equals", ["value"] = "Open" });
             d["sort"] = new JsonObject { ["field"] = "Created", ["descending"] = true };
         }), [new JsonObject { ["field"] = "Number", ["label"] = "No." }, new JsonObject { ["field"] = "Id", ["hidden"] = true }])))));
         Contains("There's no data item missing on the page", Issues(p => p.Components.Add(Table(Data(d => d["item"] = "missing")))));
-        Contains("chooses one of the page's data items now", Issues(p => p.Components.Add(Table(Data(d => d["model"] = "Order")))));
+        Contains("chooses one of the page's data items, not a model", Issues(p => p.Components.Add(Table(Data(d => d["model"] = "Order")))));
         Contains("rows per page must be one of", Issues(p => p.Components.Add(Table(Data(d => d["pageSize"] = 30)))));
-        Contains("comparison isn't one Gears knows", Issues(p => p.Components.Add(Table(Data(d => d["filter"] = new JsonObject { ["field"] = "Status", ["operator"] = "Like" })))));
+        Contains("comparison Gears knows", Issues(p => p.Components.Add(Table(Data(d => d["filters"] = new JsonArray(new JsonObject { ["field"] = "Status", ["operator"] = "Like" }))))));
         Contains("has no setting extra", Issues(p => p.Components.Add(Table(Data(d => d["extra"] = 1)))));
         Contains("Number is listed twice", Issues(p => p.Components.Add(Table(Data(), [new JsonObject { ["field"] = "Number" }, new JsonObject { ["field"] = "Number" }]))));
 
@@ -315,7 +315,7 @@ public class PageRulesTests
         Contains("editable must be on or off", Issues(p => p.Components.Add(Table(Data(), One(new() { ["field"] = "Status", ["editable"] = "yes" })))));
 
         // A filter on another component's value names one on the page, not the table itself.
-        JsonObject From(string name) => Data(d => d["filter"] = new JsonObject { ["field"] = "Status", ["operator"] = "Equals", ["component"] = name });
+        JsonObject From(string name) => Data(d => d["filters"] = new JsonArray(new JsonObject { ["field"] = "Status", ["operator"] = "Equals", ["component"] = name }));
         Assert.Empty(PageRules.Validate(With(p => p.Components.Add(Table(From("header"))))));
         Contains("no other component named status", Issues(p => p.Components.Add(Table(From("status")))));
         Contains("no other component named orders", Issues(p => p.Components.Add(Table(From("orders")))));
@@ -326,52 +326,32 @@ public class PageRulesTests
     {
         DataItem Item(Action<DataItem>? change = null)
         {
-            var item = new DataItem { Id = "d2", Name = "open", Model = "Order", Filters = [new() { Field = "Status", Operator = Ternary.Data.Query.FilterOperator.Equals, Value = "Open" }] };
+            var item = new DataItem { Id = "d2", Name = "open", Model = "Order" };
             change?.Invoke(item);
             return item;
         }
 
         Assert.Empty(PageRules.Validate(With(p => p.Data.Add(Item()))));
-        Assert.Empty(PageRules.Validate(With(p => p.Data.Add(Item(i => { i.Model = null; i.Query = "6542a1b2c3d4e5f601234567"; i.Filters = []; })))));
-        Assert.Empty(PageRules.Validate(With(p => p.Data.Add(Item(i => i.Filters[0].Component = "header")))));
-        Contains("a model or a saved query, not both", Issues(p => p.Data.Add(Item(i => i.Query = "q1"))));
-        Contains("A saved query's filter and sort are its own", Issues(p => p.Data.Add(Item(i => { i.Model = null; i.Query = "q1"; }))));
+        Assert.Empty(PageRules.Validate(With(p => p.Data.Add(Item(i => { i.Kind = DataItemKinds.Query; i.Model = null; i.Query = "6542a1b2c3d4e5f601234567"; })))));
+        Contains("reads a model, not a saved query", Issues(p => p.Data.Add(Item(i => i.Query = "q1"))));
         // Names and ids: shared with the components', unique, and not kept for Gears.
         Contains("There's already a component named header", Issues(p => p.Data.Add(Item(i => i.Name = "header"))));
         Contains("There's already a data item named orderData", Issues(p => p.Data.Add(Item(i => i.Name = "orderData"))));
         Contains("user is kept for Gears", Issues(p => p.Data.Add(Item(i => i.Name = "user"))));
         Contains("Its id d1 is used twice", Issues(p => p.Data.Add(Item(i => i.Id = "d1"))));
-        // Its filters: at most 10, each with a field, taking values from components on the page.
-        Contains("at most 10 filters", Issues(p => p.Data.Add(Item(i => i.Filters = [.. Enumerable.Range(0, 11).Select(_ => new DataFilter { Field = "Status" })]))));
-        Contains("Its filter needs a field", Issues(p => p.Data.Add(Item(i => i.Filters[0].Field = ""))));
-        Contains("there's no component named gone", Issues(p => p.Data.Add(Item(i => i.Filters[0].Component = "gone"))));
         Contains("at most 50 data items", Issues(p => p.Data.AddRange(Enumerable.Range(0, 50).Select(n => Item(i => { i.Id = $"x{n}"; i.Name = $"x{n}"; })))));
-        // A container's or panel's items are read only inside it; one inside can't take an outer one's name; siblings may share one.
-        PageComponent Reader(string name, string item, bool onGrid = false) => new()
+        // A component's own data property ("data" on a container) isn't an item: format 4 has the page's only.
+        Contains("A container has no property data", Issues(p => p.Components.Add(new PageComponent
         {
-            Id = $"r-{name}", Type = "table", Name = name, Layout = onGrid ? new() { X = 0, Y = 20, W = 12, H = 40 } : null,
-            Props = { ["data"] = new JsonObject { ["item"] = item, ["pageSize"] = 25 } }
-        };
-        Assert.Empty(PageRules.Validate(With(p => { p.Frames[0].Data.Add(Item()); p.Frames[0].Slots["body"].Add(Reader("inside", "open")); })));
-        Contains("open isn't available here: it's in details's data", Issues(p => { p.Frames[0].Data.Add(Item()); p.Components.Add(Reader("outside", "open", onGrid: true)); }));
-        Contains("There's already a data item named open outside details", Issues(p => { p.Data.Add(Item(i => i.Id = "d3")); p.Frames[0].Data.Add(Item()); }));
-        Assert.Empty(PageRules.Validate(With(p => { p.Frames[0].Data.Add(Item()); p.Frames[1].Data.Add(Item(i => i.Id = "d3")); })));
-        Contains("A text doesn't hold data items", Issues(p => p.Components[0].Data.Add(Item())));
-        var scoped = With(p => { p.Frames[0].Data.Add(Item()); });
-        Assert.Equal(["open", "orderData"], PageRules.Scopes(scoped).Single(s => s.Component.Name == "panelText").Visible.Select(i => i.Name));
-        Assert.Equal(["orderData"], PageRules.Scopes(scoped).Single(s => s.Component.Name == "splitText").Visible.Select(i => i.Name));
+            Id = "box", Type = "container", Name = "box", Layout = new() { X = 0, Y = 40, W = 12, H = 10 }, Props = { ["data"] = new JsonArray() }
+        })));
 
-        // Handlers call a data item's refresh (one the handler's component can read), and an item's own load and error run handlers.
+        // Handlers call a data item's refresh, and an item's own load and error run handlers.
         Assert.Empty(PageRules.Validate(With(p => p.Components[1].Events.Add(Handler("again", "click", "orderData", "refresh")))));
         Contains("orderData has no method show", Issues(p => p.Components[1].Events.Add(Handler("again", "click", "orderData", "show"))));
-        Contains("There's no component or data item named open to control here", Issues(p =>
-        {
-            p.Frames[0].Data.Add(Item());
-            p.Components[1].Events.Add(Handler("again", "click", "open", "refresh"));
-        }));
         Assert.Empty(PageRules.Validate(With(p =>
         {
-            p.Frames[0].Data.Add(Item());
+            p.Data.Add(Item());
             p.Frames[0].Events.Add(Handler("again", "show", "open", "refresh"));
         })));
         Assert.Empty(PageRules.Validate(With(p => p.Data[0].Events.Add(Handler("loaded", "load", "details", "show")))));
@@ -379,7 +359,6 @@ public class PageRulesTests
         Assert.Equal(["load", "error", "notFound"], ComponentCatalog.DataItemType.Events.Select(e => e.Name));
         Assert.Equal(["refresh"], ComponentCatalog.DataItemType.Methods.Select(m => m.Name));
 
-        // A component's filter that names another component, as before.
         var page = With(p => p.Data.Add(Item()));
         Assert.Equal(2, page.Data.Count);
         Assert.Contains("\"data\"", PageRules.Serialize(page));
@@ -475,12 +454,6 @@ public class PageRulesTests
         Assert.Empty(On(new ComponentEventHandler { Id = "a", Event = "click", Action = ComponentCatalog.ShowNotification, Params = { ["title"] = "x" }, When = "{{ orderData.total > 0 && !header.hidden }}" }));
         Contains("Only when: it must be one expression and nothing else", On(new ComponentEventHandler { Id = "a", Event = "click", Action = ComponentCatalog.ShowNotification, Params = { ["title"] = "x" }, When = "header.hidden" }));
         Contains("Only when: there's no component, data item or variable named nobody.", On(new ComponentEventHandler { Id = "a", Event = "click", Action = ComponentCatalog.ShowNotification, Params = { ["title"] = "x" }, When = "{{ nobody.value }}" }));
-        // A container's data item is read only inside it.
-        Contains("local isn't available here: it's in details's data", Issues(p =>
-        {
-            p.Components[1].Events = [new() { Id = "a", Event = "click", Action = ComponentCatalog.ShowNotification, Params = { ["title"] = "x" }, When = "{{ local.loading }}" }];
-            p.Frames[0].Data = [new() { Id = "d2", Name = "local", Model = "Order" }];
-        }));
 
         // Then and If it fails: handlers after an action, checked as the others are.
         var then = Refresh("a");
@@ -540,8 +513,7 @@ public class PageRulesTests
             },
             [new() { Id = "d", Name = "orders", Model = "Order" }],
             [new() { Id = "v", Name = "chosen", Type = "object" }],
-            [new() { Name = "ticket", Type = "number" }],
-            [(new DataItem { Id = "d2", Name = "local", Model = "Order" }, new PageComponent { Id = "box", Type = "container", Name = "box" })]);
+            [new() { Name = "ticket", Type = "number" }]);
         string? Check(string text, bool whole = false) => PageExpressions.Check(text, scope, whole);
 
         // What reads.
@@ -569,10 +541,9 @@ public class PageRulesTests
 
         // Names: each is there, with the values it has.
         Assert.Equal("ordersTable has no value selected. It has selectedRow, selectedRows, page, total, rows, hidden.", Check("{{ ordersTable.selected }}"));
-        Assert.Equal("orders has no value count. It has loading, error, total, record, found.", Check("{{ orders.count }}"));
+        Assert.Equal("orders has no value count. It has loading, error, total.", Check("{{ orders.count }}"));
         Assert.Equal("user has no value password. It has name, email, groups.", Check("{{ user.password }}"));
         Assert.Equal("the page's address has no value id. It has ticket.", Check("{{ page.params.id }}"));
-        Assert.Equal("local isn't available here: it's in box's data, which only the components inside box can read.", Check("{{ local.total }}"));
         Assert.Equal("count is a function: call it, as count(list).", Check("{{ count }}"));
         Assert.Equal("count takes 1 value: count(list).", Check("{{ count(1, 2) }}"));
         Assert.Equal("there's no component, data item or variable named nobody.", Check("{{ chosen[nobody] }}"));
@@ -713,9 +684,12 @@ public class PageRulesTests
         Assert.True(ComponentCatalog.ActionTypes.Single(a => a.Name == ComponentCatalog.RunScript).CanFail);
         Assert.True(PageRules.HasScripts(With(p => p.Components[1].Events = [Run(new() { ["script"] = "return 1" })])));
         Assert.False(PageRules.HasScripts(With(_ => { })));
-        // A data item's transformer is a script too.
-        Assert.True(PageRules.HasScripts(With(p => p.Data[0].Transform = "return rows")));
-        Contains("Its transformer can be at most 20,000 characters", Issues(p => p.Data[0].Transform = new string('x', 20_001)));
+        // A component's transformer is a script too.
+        Assert.True(PageRules.HasScripts(With(p => p.Components.Add(new PageComponent
+        {
+            Id = "tt", Type = "table", Name = "scripted", Layout = new() { X = 0, Y = 40, W = 12, H = 10 },
+            Props = { ["data"] = new JsonObject { ["item"] = "orderData", ["transform"] = "return rows" } }
+        }))));
     }
 
     [Fact]
@@ -724,13 +698,13 @@ public class PageRulesTests
         ModuleDocument Module() => new()
         {
             Name = "Customer summary", Width = 6, Height = 40,
-            Data = [new() { Id = "d", Name = "orders", Model = "Order", Filters = [new() { Field = "CustomerId", Operator = Ternary.Data.Query.FilterOperator.Equals, Component = "customerId" }] }],
+            Data = [new() { Id = "d", Name = "orders", Model = "Order" }],
             Variables = [new() { Id = "i1", Name = "customerId", Type = "text", Input = true, Required = true }, new() { Id = "i2", Name = "title", Type = "text", Input = true, Default = "Orders" },
                 new() { Id = "v1", Name = "opened", Type = "number", Default = 0 }],
             Components =
             [
                 new() { Id = "t", Type = "text", Name = "heading", Layout = new() { X = 0, Y = 0, W = 12, H = 4 }, Props = { ["value"] = "## {{ title }} for {{ customerId }}" } },
-                new() { Id = "tb", Type = "table", Name = "ordersTable", Layout = new() { X = 0, Y = 4, W = 12, H = 30 }, Props = { ["data"] = new JsonObject { ["item"] = "orders" } },
+                new() { Id = "tb", Type = "table", Name = "ordersTable", Layout = new() { X = 0, Y = 4, W = 12, H = 30 }, Props = { ["data"] = new JsonObject { ["item"] = "orders", ["filters"] = new JsonArray(new JsonObject { ["field"] = "CustomerId", ["operator"] = "Equals", ["component"] = "customerId" }) } },
                     Events = [new() { Id = "h", Event = "rowClick", Action = ComponentCatalog.SetVariable, Target = "opened", Params = { ["value"] = "{{ opened + 1 }}" } }] }
             ]
         };
@@ -783,15 +757,16 @@ public class PageRulesTests
         PageComponent Form(params PageComponent[] inputs) => new()
         {
             Id = "form", Type = ComponentCatalog.Form, Name = "orderForm", Layout = new() { X = 0, Y = 60, W = 6, H = 48 },
-            Props = { ["data"] = new JsonObject { ["item"] = "orderData" }, ["mode"] = "edit", ["recordId"] = "{{ page.params.order ?? \"\" }}" },
+            Props = { ["data"] = new JsonObject { ["item"] = "order" }, ["mode"] = "edit" },
             Events = [new() { Id = "ok", Event = "success", Action = ComponentCatalog.ShowNotification, Params = { ["title"] = "Saved {{ orderForm.record.Id }}" } }],
             Slots = { ["body"] = [.. inputs] }
         };
 
-        // Each input edits a field; a container inside the form holds inputs too.
+        // Each input edits a field of the Record item it's bound to; a container inside the form holds inputs too.
         Assert.Empty(Issues(p =>
         {
             p.Params.Add(new() { Name = "order", Type = "text" });
+            p.Data.Add(new() { Id = "d2", Name = "order", Kind = DataItemKinds.Record, Model = "Order", RecordId = "{{ page.params.order ?? \"\" }}" });
             p.Components.Add(Form(Input("customerInput", "textInput", 0, "Customer"), Input("totalInput", "numberInput", 9, "Total"),
                 new PageComponent { Id = "box", Type = "container", Name = "box", Layout = new() { X = 0, Y = 18, W = 12, H = 20 },
                     Slots = { ["body"] = [Input("shippedInput", "dateInput", 0, "Shipped"), Input("noteInput", "textArea", 9, null)] } }));
@@ -984,7 +959,7 @@ public class PageRulesTests
                 Id = "ch", Type = type, Name = "sales", Layout = new() { X = 0, Y = 20, W = 6, H = 40 },
                 Props =
                 {
-                    ["data"] = new JsonObject { ["item"] = "orderData", ["pageSize"] = 25, ["filter"] = null, ["sort"] = null },
+                    ["data"] = new JsonObject { ["item"] = "orderData", ["pageSize"] = 25, ["filters"] = new JsonArray(), ["sort"] = null },
                     ["chart"] = chart
                 }
             };
@@ -1023,7 +998,7 @@ public class PageRulesTests
         PageComponent Card(JsonNode total) => new()
         {
             Id = "cd", Type = "trendCard", Name = "revenue", Layout = new() { X = 0, Y = 20, W = 3, H = 20 },
-            Props = { ["data"] = new JsonObject { ["item"] = "orderData", ["pageSize"] = 25, ["filter"] = null, ["sort"] = null }, ["total"] = total }
+            Props = { ["data"] = new JsonObject { ["item"] = "orderData", ["pageSize"] = 25, ["filters"] = new JsonArray(), ["sort"] = null }, ["total"] = total }
         };
         JsonObject Total(string aggregate, string? field = null, JsonObject? trend = null) => new() { ["aggregate"] = aggregate, ["field"] = field, ["trend"] = trend };
         JsonObject Periods(string bucket = "Month", int periods = 12) => new() { ["field"] = "Placed", ["bucket"] = bucket, ["periods"] = periods };

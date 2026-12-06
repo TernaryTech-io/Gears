@@ -66,6 +66,7 @@ internal static class PageEndpoints
         {
             var environment = HostingEndpoints.Kind(kind);
             DataItem item;
+            DataItem? parent = null;
             GearsProject project;
             Func<IReadOnlyList<string>, Task>? mayRead = null;
             Func<Ternary.Data.Query.QueryModel, Task>? limit = null;
@@ -75,6 +76,7 @@ internal static class PageEndpoints
                 if (!environment.IsDevelopment)
                     throw new GearsException(GearsError.Validation, "An unsaved page's data is read from Development. Save the page to read it elsewhere.");
                 item = definition;
+                parent = request.ParentDefinition;
             }
             else
             {
@@ -91,14 +93,14 @@ internal static class PageEndpoints
                 {
                     if (!await UsesModuleAsync(access, environment, request.Module, pages, context, token))
                         throw new GearsException(GearsError.NotFound, $"There's no module named {request.Module} in {environment}.");
-                    item = await modules.DataItemAsync(project, environment, request.Module, request.Item, request.Component, token);
+                    (item, parent) = await modules.DataItemAsync(project, environment, request.Module, request.Item, request.Component, token);
                 }
                 else if (string.IsNullOrEmpty(request.Page) || string.IsNullOrEmpty(request.Item))
                     throw new GearsException(GearsError.Validation, "Name the page and its data item.");
                 else
-                    item = await pages.DataItemAsync(project, environment, request.Page, request.Item, request.Component, token);
+                    (item, parent) = await pages.DataItemAsync(project, environment, request.Page, request.Item, request.Component, token);
             }
-            return Results.Ok(await data.QueryAsync(project, environment, item, request, token, mayRead, limit, ReaderOf(context, project, environment, groups, request.TimeZone)));
+            return Results.Ok(await data.QueryAsync(project, environment, item, request, token, mayRead, limit, ReaderOf(context, project, environment, groups, request.TimeZone), parent));
         }).RequireAuthorization();
 
         // record('Model', key) (Related-Records-Plan step 5): records of a model by key, for a saved

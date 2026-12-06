@@ -49,7 +49,10 @@ public sealed class ModelFormsTests : IDisposable
         Assert.Equal("number", body[2].Props["format"]!.GetValue<string>());
         Assert.Equal(2, body[2].Props["decimals"]!.GetValue<int>());
         Assert.Equal("edit", form.Components[0].Props["mode"]!.GetValue<string>());
-        Assert.Equal("{{ recordId }}", form.Components[0].Props["recordId"]!.GetValue<string>());
+        // The form edits the module's Record item, which reads the record whose Id is the input.
+        var record = Assert.Single(form.Data);
+        Assert.Equal((DataItemKinds.Record, "Ticket", "{{ recordId }}"), (record.Kind, record.Model, record.RecordId));
+        Assert.Equal("record", form.Components[0].Props["data"]!["item"]!.GetValue<string>());
         var details = ModelForms.Make(Ticket(), ModelForms.Details);
         Assert.Equal("Ticket details", details.Name);
         Assert.Equal("view", details.Components[0].Props["mode"]!.GetValue<string>());

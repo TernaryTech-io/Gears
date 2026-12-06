@@ -161,7 +161,7 @@ public class AiToolsTests
         AiTools.SaveModel(draft, Customer());
         AiTools.SaveModel(draft, Job());
         draft.Files[".gears/notes.json"] = JsonNode.Parse("""{ "by": "the AI" }""");
-        var page = JsonDocument.Parse("""{ "name": "Jobs", "data": [ { "name": "jobs", "model": "Job", "filters": [] } ], "components": [] }""").RootElement;
+        var page = JsonDocument.Parse("""{ "name": "Jobs", "data": [ { "name": "jobs", "model": "Job" } ], "components": [] }""").RootElement;
         Assert.True((await host.Services.GetRequiredService<AiToolset>().SavePageAsync(draft, page, token)).Saved);
         var first = await drafts.CommitAsync(draft, admin, token);
         Assert.Empty(first.Issues);
