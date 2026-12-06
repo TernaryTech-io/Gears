@@ -38,9 +38,14 @@ const maxWidth = computed(() => sizeOf(null, 'maxWidth') ?? '100%')
 // The device the page is shown on: its width decides the Columns' (a container query on the
 // sheet, as on the app's page). A desktop is at least 1200 px (the canvas scrolls, or zoom out),
 // unless the page is narrower; a tablet 834 px; a phone 390 px. The density can be previewed too.
+// With split panels, the desktop's width is the row's: the panels take their share of it and the
+// page the rest, as in the app.
+const desktop = computed(() => builder.device.value !== 'phone' && builder.device.value !== 'tablet')
 const sheetStyle = computed(() => builder.device.value === 'phone' ? { width: '390px', maxWidth: '390px' }
   : builder.device.value === 'tablet' ? { width: '834px', maxWidth: '834px' }
+  : splits.value.length ? { maxWidth: maxWidth.value }
   : { maxWidth: maxWidth.value, minWidth: maxWidth.value === '100%' ? '1200px' : maxWidth.value })
+const rowStyle = computed(() => (desktop.value && splits.value.length ? { minWidth: '1200px' } : {}))
 const canvasTheme = computed(() => ({ ...props.theme, density: builder.previewDensity.value ?? props.theme.density }))
 const pagePadding = computed(() => builder.prop(null, 'padding') !== 'none')
 const title = computed(() => String(builder.shown(null, 'title') ?? ''))
@@ -104,7 +109,7 @@ const buttonColor = (color: string) => ({ primary: 'primary', secondary: 'neutra
   <TThemeScope :theme="canvasTheme" class="canvas-viewport" data-canvas @click="builder.select(null)">
     <div class="canvas-scroll">
       <div class="canvas-zoom" :style="{ transform: `scale(${builder.zoom.value})`, width: `${100 / builder.zoom.value}%` }">
-        <div class="canvas-row">
+        <div class="canvas-row" :style="rowStyle">
           <template v-for="side in ['left', 'right']" :key="side">
             <section v-if="split(side)" :class="['split-panel card mb-0', side, { selected: builder.selected.value === split(side)!.id, hidden: builder.shown(split(side), 'hidden') === true }]"
               :style="{ width: sizeOf(split(side), 'width') ?? '50%', order: side === 'left' ? 0 : 2 }" :data-component-id="split(side)!.id"
@@ -183,7 +188,7 @@ const buttonColor = (color: string) => ({ primary: 'primary', secondary: 'neutra
 .page-sheet { container: page / inline-size; }
 .page-sheet > .stack-surface, .split-body > .stack-surface { flex: 1 1 auto; }
 .split-panel {
-  position: relative; flex: 0 1 auto; min-width: 10rem; display: flex; flex-direction: column;
+  position: relative; flex: 0 0 auto; min-width: 10rem; max-width: 75%; display: flex; flex-direction: column;
   background: var(--tblr-bg-surface); border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius-lg); cursor: default;
 }
 .split-panel.selected { outline: 2px solid var(--tblr-primary); }
