@@ -506,7 +506,7 @@ const previewDensity = computed({
               <TIcon :name="consoleOpen ? 'chevron-down' : 'chevron-up'" /> Console
               <TBadge v-if="consoleLines.length" :color="consoleLines.some(l => l.level === 'error') ? 'error' : 'neutral'" :label="String(consoleLines.length)" />
             </button>
-            <span class="small text-secondary text-truncate">Data items' transformers, as the canvas runs them.</span>
+            <span class="small text-secondary text-truncate">Components' transformers, as the canvas runs them.</span>
             <TButton v-if="consoleOpen && consoleLines.length" size="sm" variant="ghost" color="neutral" icon="clear-all" label="Clear" class="ms-auto"
               @click="consoleLines = []" />
           </div>

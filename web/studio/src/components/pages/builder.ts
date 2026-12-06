@@ -6,8 +6,9 @@
 import { computed, inject, reactive, ref, type InjectionKey, type Ref } from 'vue'
 import type {
   ComponentCatalog, ComponentEventHandler, ComponentType, DataItem, GridLayout, JsonValue, ModuleDocument, PageComponent, PageDocument, PageParam, PageVariable,
-  PageDataField, PropertyDefinition, SlotLayout
+  PageDataField, PageDataRelated, PropertyDefinition, SlotLayout
 } from '../../api'
+import { kindOf } from '../../api'
 import { slotLayoutOf, slotsOf, type Slot } from './slots'
 import { itemNameFor, labelOf } from './pageData'
 import { inputFor, startingProps } from './formFields'
@@ -329,51 +330,131 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     return found
   }
 
-  /** Adds a data item (named from its model) to the page's data, and returns it. */
-  function addItem(start: Partial<DataItem> = {}): DataItem | null {
-    if (!canEdit.value) return null
-    const item: DataItem = { id: newId(), name: itemNameFor(start.model ?? null, names()), source: null, model: null, query: null, ...start }
-    change(p => { (p.data ??= []).push(item) })
-    return locateItem(item.id)?.item ?? null
+  /** Settings an item no longer has are left out of the file. */
+  function tidyItem(item: DataItem) {
+    const optional = ['recordId', 'recordField', 'include', 'refreshSeconds', 'parent', 'relation'] as const
+    for (const key of optional) if (item[key] === null || item[key] === undefined) delete item[key]
+    if (!item.events?.length) delete item.events
   }
 
-  /** Changes a data item (one undo step, or part of the last for the same `coalesce`). Settings it no longer has are left out of the file. */
-  function setItem(id: string, next: Partial<DataItem>, coalesce?: string) {
-    change(() => {
-      const item = locateItem(id)?.item
-      if (!item) return
-      Object.assign(item, clone(next as unknown as JsonValue))
-      const optional = ['recordId', 'recordField', 'include', 'refreshSeconds'] as const
-      for (const key of optional) if (item[key] === null) delete item[key]
-    }, coalesce)
+  /** An item's children, and theirs: what goes with it. */
+  function descendantsOf(id: string): DataItem[] {
+    const found: DataItem[] = []
+    const walk = (parent: string) => {
+      for (const child of page.value.data ?? []) if (child.parent === parent && !found.includes(child)) { found.push(child); walk(child.id) }
+    }
+    walk(id)
+    return found
+  }
+  /** The components reading `id` or any item under it. */
+  const readersUnder = (id: string): PageComponent[] =>
+    [...new Set([id, ...descendantsOf(id).map(i => i.id)].flatMap(i => usersOf(i).map(u => u.component)))]
+
+  /** Renames a data item inside a change: the components that read it, the handlers that call it and the expressions that read it follow. */
+  function renameItemIn(item: DataItem, name: string) {
+    const users = usersOf(item.id)
+    const before = item.name
+    item.name = name
+    for (const { component, key } of users) (component.props![key] as Record<string, JsonValue>).item = name
+    // Event handlers that call it follow, unless a component has the old name.
+    if (![...all()].some(l => l.component.name === before)) {
+      for (const h of allHandlers()) if (h.target === before) h.target = name
+      // Expressions that read it, unless another data item keeps the name.
+      if (![...allItems()].some(a => a.item.name === before)) renameExpressions(before, name)
+    }
   }
 
-  /** Renames a data item; the components that read it follow. */
-  function renameItem(id: string, name: string) {
-    const at = locateItem(id)
-    if (!at || nameProblem(name, id)) return
-    const users = usersOf(id)
-    const before = at.item.name
-    change(() => {
-      at.item.name = name
-      for (const { component, key } of users) (component.props![key] as Record<string, JsonValue>).item = name
-      // Event handlers that call it follow, unless a component has the old name.
-      if (![...all()].some(l => l.component.name === before)) {
-        for (const h of allHandlers()) if (h.target === before) h.target = name
-        // Expressions that read it, unless another data item keeps the name.
-        if (![...allItems()].some(a => a.item.name === before)) renameExpressions(before, name)
-      }
-    })
-  }
 
-  /** Deletes a data item; refused (returning who reads it) while a component reads it. */
+  /** Deletes a data item and the child items under it; refused (returning who reads them) while a component reads one. */
   function removeItem(id: string): PageComponent[] {
     const at = locateItem(id)
     if (!at) return []
-    const users = usersOf(id)
-    if (users.length) return [...new Set(users.map(u => u.component))]
-    change(() => { at.list.splice(at.list.indexOf(at.item), 1) })
+    const readers = readersUnder(id)
+    if (readers.length) return readers
+    const gone = new Set([id, ...descendantsOf(id).map(i => i.id)])
+    change(p => { p.data = (p.data ?? []).filter(i => !gone.has(i.id)) })
     return []
+  }
+
+  /** A child item's name, from its parent's and the relation's: project and Tasks → projectTasks. */
+  function childNameFor(parent: string, relation: PageDataRelated, taken: Set<string>): string {
+    // A relation pointing back (Task.Project) is named after its model.
+    const base = relation.name.includes('.') ? (relation.many ? itemNameFor(relation.target, new Set()) : relation.target) : relation.name
+    const name = `${parent}${base[0]!.toUpperCase()}${base.slice(1)}`.replace(/[^A-Za-z0-9_]/g, '').slice(0, 64)
+    for (let n = 1; ; n++) {
+      const next = n === 1 ? name : `${name}${n}`
+      if (!taken.has(next.toLowerCase())) return next
+    }
+  }
+
+  /** The address value a new Record item reads: `id`, or `{model}Id` when `id` is taken. */
+  function addressValueFor(model: string | null): string {
+    const taken = new Set((page.value.params ?? []).map(p => p.name.toLowerCase()))
+    if (!taken.has('id')) return 'id'
+    const base = model ? `${model[0]!.toLowerCase()}${model.slice(1).replace(/[^A-Za-z0-9_]/g, '')}Id` : 'recordId'
+    for (let n = 1; ; n++) if (!taken.has((n === 1 ? base : `${base}${n}`).toLowerCase())) return n === 1 ? base : `${base}${n}`
+  }
+
+  /**
+   * Saves a data item from the setup modal, as one undo step: the item (new or changed, renamed with
+   * what reads it), its related items (a Record item's child items: one per relation in `related`,
+   * kept, made or removed with what's under them), and a new Record item's address value. When it
+   * reads other data, the columns, filters and sort of the components reading it start over.
+   */
+  function saveItem(draft: DataItem, related: PageDataRelated[] | null, options: { addressValue?: string | null } = {}): DataItem | null {
+    if (!canEdit.value) return null
+    const at = locateItem(draft.id)
+    const before = at ? clone(at.item) : null
+    const rereads = !!before && ((before.source ?? null) !== (draft.source ?? null) || (before.model ?? null) !== (draft.model ?? null)
+      || (before.query ?? null) !== (draft.query ?? null) || kindOf(before) !== kindOf(draft))
+    const readers = rereads ? usersOf(draft.id) : []
+    change(p => {
+      const data = (p.data ??= [])
+      const { name, ...rest } = clone(draft)
+      let item: DataItem
+      if (at) {
+        item = at.item
+        if (name !== item.name) renameItemIn(item, name)
+        for (const key of Object.keys(item) as (keyof DataItem)[]) if (key !== 'id' && key !== 'name' && !(key in rest)) delete item[key]
+        Object.assign(item, rest)
+      } else {
+        item = { ...rest, name }
+        data.push(item)
+      }
+      tidyItem(item)
+      // Other data: its readers' columns, filters and sort start over.
+      for (const { component, key } of readers) {
+        const binding = component.props![key] as Record<string, JsonValue>
+        delete binding.filters
+        delete binding.sort
+        if (Array.isArray(component.props!.columns) && component.props!.columns.length) component.props!.columns = []
+      }
+      // Its related items: only a Record item has them.
+      if (related) {
+        const wanted = kindOf(item) === 'record' ? related : []
+        const gone = new Set<string>()
+        for (const child of data.filter(i => i.parent === item.id))
+          if (!wanted.some(r => r.name === child.relation) || child.source !== item.source) {
+            gone.add(child.id)
+            for (const under of descendantsOf(child.id)) gone.add(under.id)
+          }
+        p.data = data.filter(i => !gone.has(i.id))
+        const taken = names()
+        for (const relation of wanted)
+          if (!p.data.some(i => i.parent === item.id && i.relation === relation.name)) {
+            const childName = childNameFor(item.name, relation, taken)
+            taken.add(childName.toLowerCase())
+            const child: DataItem = { id: newId(), name: childName, kind: relation.many ? 'model' : 'record', source: item.source ?? null, model: relation.target, query: null, parent: item.id, relation: relation.name }
+            p.data.push(child)
+          }
+      }
+      // A new Record item opens the record its address names.
+      if (options.addressValue) {
+        const params = (p.params ??= [])
+        if (!params.some(x => x.name === options.addressValue)) params.push({ name: options.addressValue, type: 'text', default: null })
+      }
+    })
+    return locateItem(draft.id)?.item ?? null
   }
 
   // ---- Page variables and address values ----
@@ -554,7 +635,8 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     }
     const variable = page.value.variables?.find(v => v.name === name)
     if (variable) return variable.default ?? null
-    if ((page.value.data ?? []).some(i => i.name === name)) return { loading: false, error: null, total: null }
+    const item = (page.value.data ?? []).find(i => i.name === name)
+    if (item) return kindOf(item) === 'record' ? { loading: false, error: null, record: null, found: false } : { loading: false, error: null, total: null }
     const component = [...all()].find(l => l.component.name.toLowerCase() === name.toLowerCase())?.component
     if (!component) return null
     const type = types.get(component.type)
@@ -956,7 +1038,7 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
     catalog, types, page, selected, drag, zoom, device, previewDensity, canEdit, editingStep, slots, activeSlot, isRow, rowPreviews, listAround, generateFormFields,
     undoStack, redoStack, load, change, undo, redo,
     all, locate, listOf, within, slotLayout, uniqueName, nameProblem, names,
-    usersOf, addItem, setItem, renameItem, removeItem, locateItem,
+    usersOf, saveItem, removeItem, locateItem, descendantsOf, readersUnder, childNameFor, addressValueFor,
     addVariable, setVariable, renameVariable, removeVariable, setParams,
     otherPages, handlersOf, setHandlers, itemsFor, kind, modules, moduleNamed, moduleFrom, placeModule, addModule, detachModule,
     typeOf, prop, shown, previewName, partsOf, partNoun, setProp, make, canAdd, add, drop, place, remove, duplicate, rename,

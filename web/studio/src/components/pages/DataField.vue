@@ -1,13 +1,13 @@
 <script setup lang="ts">
 // A component's data in the inspector (the Data property kind): the page's data item it reads
-// (chosen, or a new one made here), which can be edited in place, and how the component shows it:
+// (one of a kind it takes, chosen or made here in the setup modal) and how the component shows it:
 // rows per page, its filters (ANDed together) and its sort.
 import { computed, ref } from 'vue'
-import type { DataBinding, DataFilter, DataItem, JsonValue, PageComponent, PropertyDefinition } from '../../api'
+import { kindOf, type DataBinding, type DataFilter, type DataItem, type JsonValue, type PageComponent, type PropertyDefinition } from '../../api'
 import { useBuilder } from './builder'
-import DataItemEditor from './DataItemEditor.vue'
+import DataItemModal from './DataItemModal.vue'
 import FilterEditor from './FilterEditor.vue'
-import { bindingOf, fieldsFor, maxFilters, ownBindingOf, pageSizes, savesTo, useDataScope, usePageData } from './pageData'
+import { bindingOf, fieldsFor, kindLabels, kindsFor, maxFilters, ownBindingOf, pageSizes, savesTo, useDataScope, usePageData } from './pageData'
 import { isChart } from './charts/chartData'
 // The code editor's own entry; Monaco loads the first time an editor is shown.
 import CodeField from './CodeField.vue'
@@ -28,7 +28,11 @@ const chart = computed(() => isChart(props.component.type) || ['statCard', 'tren
 const form = computed(() => props.component.type === 'form')
 const editsModel = computed(() => props.component.type === 'editableTable' || form.value)
 const schema = computed(() => data?.schema.value ?? null)
-const editing = ref(false)
+/** The setup modal: open on its item (null for a new one). */
+const modalOpen = ref(false)
+const modalItem = ref<string | null>(null)
+/** The kinds of item it takes: a form a Record item, the others a Model or Query item. */
+const accepts = computed(() => kindsFor(props.component.type))
 // A transformer reads values and logs; it gets the rows it reshapes.
 const transformCompletions = scriptCompletionsFor('transformer')
 
@@ -40,13 +44,15 @@ function set(change: Partial<DataBinding>) {
 
 const readOnly = (i: DataItem) => !savesTo(schema.value, i)
 function describe(i: DataItem) {
-  if (i.query) return schema.value?.queries.find(q => q.id === i.query)?.name ?? 'A saved query'
-  if (i.model) return i.source ? `${i.model} · ${i.source}` : i.model
-  return 'Reads nothing yet'
+  const what = i.parent ? `through ${i.relation}` : kindOf(i) === 'query' ? schema.value?.queries.find(q => q.id === i.query)?.name ?? 'A saved query'
+    : i.model ? (i.source ? `${i.model} · ${i.source}` : i.model) : 'Reads nothing yet'
+  return `${kindLabels[kindOf(i)]} · ${what}`
 }
 const itemChoices = computed(() => scope.items.value
-  .filter(i => !editsModel.value || !readOnly(i) || i.name === own.value.item)
+  .filter(i => i.name === own.value.item || (accepts.value.includes(kindOf(i)) && (!editsModel.value || !readOnly(i))))
   .map(i => ({ label: i.name, value: i.name, description: describe(i) })))
+/** Its item is of a kind it doesn't take. */
+const wrongKind = computed(() => !!item.value && !accepts.value.includes(kindOf(item.value)))
 const readsSame = (a: DataItem | null, b: DataItem | null) => !!a && !!b && (a.source ?? null) === (b.source ?? null) && (a.model ?? null) === (b.model ?? null) && (a.query ?? null) === (b.query ?? null)
 /** Other data, other fields: its columns, filters and sort start over. */
 function choose(name: string | null | undefined) {
@@ -58,10 +64,16 @@ function choose(name: string | null | undefined) {
   if (!same && Array.isArray(columns) && columns.length) builder.setProp(props.component.id, 'columns', [])
 }
 function create() {
-  const made = builder.addItem({})
-  if (!made) return
-  choose(made.name)
-  editing.value = true
+  modalItem.value = null
+  modalOpen.value = true
+}
+function edit() {
+  modalItem.value = item.value?.id ?? null
+  modalOpen.value = true
+}
+/** A new item, made in the modal, is the one it reads. */
+function saved(made: DataItem) {
+  if (!modalItem.value) choose(made.name)
 }
 const readers = computed(() => (item.value ? builder.usersOf(item.value.id).length : 0))
 
@@ -94,19 +106,14 @@ function addSort() {
     <div class="d-flex gap-1">
       <TSelect :model-value="own.item" :items="itemChoices" size="sm" class="flex-fill" :placeholder="itemChoices.length ? 'Choose a data item' : 'No data items yet'"
         :disabled="disabled" :invalid="missing" aria-label="Data item" @update:model-value="choose" />
-      <TButton v-if="item" size="sm" :variant="editing ? 'solid' : 'outline'" color="neutral" icon="pencil" square :aria-label="`Edit ${item.name}`"
-        :aria-pressed="editing" @click="editing = !editing" />
+      <TButton v-if="item" size="sm" variant="outline" color="neutral" icon="pencil" square :aria-label="`Edit ${item.name}`" :disabled="disabled" @click="edit" />
     </div>
     <div v-if="missing" class="small text-danger">The page has no data item {{ own.item }} now.</div>
-    <template v-if="!item || !editing">
-      <TButton size="sm" variant="ghost" color="primary" icon="plus" label="New data item…" class="align-self-start" :disabled="disabled" @click="create" />
-    </template>
-    <div v-if="editsModel" class="small text-secondary">A model of the Project Database, saved through the environment's app.</div>
-
-    <div v-if="item && editing" class="item-box">
-      <div class="small text-secondary">Editing the page's data item {{ item.name }}{{ readers > 1 ? `, which ${readers} components read` : '' }}.</div>
-      <DataItemEditor :item="item" :disabled="disabled" :edits-model="editsModel" />
-    </div>
+    <div v-else-if="wrongKind" class="small text-danger">{{ form ? `A form edits one record: choose a Record item, not ${item!.name}.` : `${item!.name} is a Record item, one record: this shows rows, from a Model or Query item.` }}</div>
+    <div v-else-if="item && readers > 1" class="small text-secondary">{{ readers }} components read {{ item.name }}: a change to it changes theirs.</div>
+    <TButton size="sm" variant="ghost" color="primary" icon="plus" label="New data item…" class="align-self-start" :disabled="disabled" @click="create" />
+    <div v-if="editsModel" class="small text-secondary">A model of the Project Database or a read-write database, saved through the environment's app.</div>
+    <DataItemModal v-model:open="modalOpen" :item-id="modalItem" :accepts="accepts" :saves="editsModel" :disabled="disabled" @saved="saved" />
 
     <template v-if="item && (binding.model || binding.query) && !chart && !form">
       <div class="data-row">

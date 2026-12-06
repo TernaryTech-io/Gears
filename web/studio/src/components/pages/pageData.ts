@@ -156,10 +156,34 @@ export const bindingKey = (binding: BoundData) => JSON.stringify({ ...binding, v
 /** A filter and what the page works out for the item, as one key to wait on. */
 export const filterKey = (filter: FilterGroup | null, binding: BoundData) => JSON.stringify([filter, binding.values])
 
-/** A name for a new data item, from what it reads: Ticket → tickets, then tickets2. */
-export function itemNameFor(model: string | null, taken: Set<string>): string {
+/** How the Page Builder names and shows each kind of data item. */
+export const kindLabels: Record<DataItemKind, string> = { model: 'Model', record: 'Record', query: 'Query' }
+export const kindIcons: Record<DataItemKind, string> = { model: 'database', record: 'file-text', query: 'list-search' }
+
+/** Data items in order, each child under its parent, with how deep it is (a child whose parent is gone shows at the top). */
+export function itemTree(items: DataItem[]): { item: DataItem; depth: number }[] {
+  const ids = new Set(items.map(i => i.id))
+  const out: { item: DataItem; depth: number }[] = []
+  const seen = new Set<string>()
+  const walk = (item: DataItem, depth: number) => {
+    if (seen.has(item.id)) return
+    seen.add(item.id)
+    out.push({ item, depth })
+    for (const child of items) if (child.parent === item.id) walk(child, depth + 1)
+  }
+  for (const item of items) if (!item.parent || !ids.has(item.parent)) walk(item, 0)
+  // Children in a circle (which the rules refuse) still show.
+  for (const item of items) walk(item, 0)
+  return out
+}
+
+/** The kinds of data item a component takes: a form a Record item, the others a Model or Query item. */
+export const kindsFor = (type: string): DataItemKind[] => (type === 'form' ? ['record'] : ['model', 'query'])
+
+/** A name for a new data item, from what it reads: Ticket → tickets, then tickets2; a Record item's → ticket. */
+export function itemNameFor(model: string | null, taken: Set<string>, kind?: DataItemKind | null): string {
   const base = model ? model[0]!.toLowerCase() + model.slice(1).replace(/[^A-Za-z0-9_]/g, '') : 'data'
-  const plural = /s$/.test(base) || base === 'data' ? base : /y$/.test(base) && !/[aeiou]y$/.test(base) ? `${base.slice(0, -1)}ies` : `${base}s`
+  const plural = kind === 'record' || /s$/.test(base) || base === 'data' ? base : /y$/.test(base) && !/[aeiou]y$/.test(base) ? `${base.slice(0, -1)}ies` : `${base}s`
   for (let n = 1; ; n++) {
     const name = n === 1 && plural !== 'data' ? plural : `${plural}${n}`
     if (!taken.has(name.toLowerCase())) return name

@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type Route } from '@playwright/test'
 
-// Included relations (Related-Records-Plan step 3): a page's record includes its client (a has-one)
-// and its tasks (a has-many), so its title reads {{ page.record.Client.Name }} and counts the tasks;
-// a table reading the projects doesn't show the included columns unless they're chosen; and a page
-// action passes the whole record, client and tasks too, to a workflow. A small fake Gears server
-// answers here; the reads themselves are the server's (PageDataTests, IncludeManyTests).
+// Related records in format 4 (Page-Data-Plan steps 2.1 and 2.2): a Project page's Record item
+// brings its client (a Record child, through Client) and its tasks (a Model child, through
+// Task.Project); each child reads with its parent's record, sent as $parent, so the title reads
+// {{ projectClient.record.Name }} and the tasks' total, and a table shows the tasks. A Model item
+// includes its has-one Client; a table reading it doesn't show the included columns unless they're
+// chosen. A page action passes the record on to a workflow. A small fake Gears server answers here;
+// the reads themselves are the server's (PageDataTests, ChildItemsTests).
 
 const at = '2026-12-01T10:00:00Z'
 const catalog = readFileSync(new URL('../src/kitchen-sink/catalog.json', import.meta.url), 'utf8')
@@ -13,30 +15,28 @@ const json = (route: Route, body: unknown) => route.fulfill({ status: 200, conte
 const page = {
   name: 'Project',
   params: [{ name: 'id', type: 'text' }],
-  props: { title: '{{ page.record.Title }} for {{ page.record.Client.Name }}: {{ count(page.record.Tasks) }} tasks{{ page.record.TasksMore ? \' and more\' : \'\' }}' },
-  data: [{
-    id: 'd-project', name: 'project', source: null, model: 'Project', query: null, one: true, recordId: '{{ page.params.id }}', pageRecord: true,
-    filters: [], include: ['Client', 'Tasks']
-  }, {
-    id: 'd-projects', name: 'projects', source: null, model: 'Project', query: null, filters: [], include: ['Client']
-  }],
+  props: { title: '{{ project.record.Title }} for {{ projectClient.record.Name }}: {{ projectTasks.total }} tasks' },
+  data: [
+    { id: 'd-project', name: 'project', kind: 'record', source: null, model: 'Project', query: null, recordId: '{{ page.params.id }}' },
+    { id: 'd-client', name: 'projectClient', kind: 'record', source: null, model: 'Client', query: null, parent: 'd-project', relation: 'Client' },
+    { id: 'd-tasks', name: 'projectTasks', kind: 'model', source: null, model: 'Task', query: null, parent: 'd-project', relation: 'Task.Project' },
+    { id: 'd-projects', name: 'projects', kind: 'model', source: null, model: 'Project', query: null, include: ['Client'] }
+  ],
   components: [
-    { id: 't', type: 'table', name: 'projectTable', layout: { x: 0, y: 0, w: 12, h: 30 }, props: { data: { item: 'projects', pageSize: 25 } } },
+    { id: 't', type: 'table', name: 'projectTable', layout: { x: 0, y: 0, w: 12, h: 20 }, props: { data: { item: 'projects', pageSize: 25 } } },
+    { id: 'k', type: 'table', name: 'taskTable', layout: { x: 0, y: 20, w: 12, h: 20 }, props: { data: { item: 'projectTasks', pageSize: 25 } } },
     {
-      id: 'b', type: 'button', name: 'notify', layout: { x: 0, y: 30, w: 3, h: 5 }, props: { label: 'Notify the client' },
-      events: [{ id: 'h', event: 'click', action: 'runAutomation', params: { kind: 'workflow', name: 'Notify client', rows: '{{ page.record }}' } }]
+      id: 'b', type: 'button', name: 'notify', layout: { x: 0, y: 40, w: 3, h: 5 }, props: { label: 'Notify the client' },
+      events: [{ id: 'h', event: 'click', action: 'runAutomation', params: { kind: 'workflow', name: 'Notify client', rows: '{{ project.record }}' } }]
     }
   ]
 }
 const client = { Id: 'c1', Name: 'Acme Ltd', Email: 'hello@acme.test' }
 const project = (id: string, title: string) => [id, title, 'c1']
-const included = (many: boolean) => ({
-  Client: { key: 'ClientId', many: false, values: { c1: client } },
-  ...(many ? { Tasks: { key: 'Id', many: true, values: { p1: { records: [{ Id: 't1', Summary: 'Launch' }, { Id: 't2', Summary: 'Land' }], more: true } } } } : {})
-})
 
-test('Rows carry the records their item includes, and a page action passes them on', async ({ page: browser }) => {
+test('Child items read through their parent\'s record, and a page action passes the record on', async ({ page: browser }) => {
   const ran: unknown[] = []
+  const asked: { item: string; values?: Record<string, unknown> }[] = []
   await browser.route(url => url.pathname.startsWith('/api/'), async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -55,10 +55,25 @@ test('Rows carry the records their item includes, and a page action passes them 
       })
     if (path === '/api/projects/p1/environments/development/page-data') {
       const body = request.postDataJSON()
+      asked.push(body)
+      const parent = body.values?.$parent as Record<string, unknown> | undefined
       const columns = [{ name: 'Id', type: 'Key' }, { name: 'Title', type: 'Text' }, { name: 'ClientId', type: 'Key' }]
       if (body.item === 'project')
-        return json(route, body.values?.$record === 'p1' ? { columns, rows: [project('p1', 'Apollo')], total: 1, included: included(true) } : { columns, rows: [], total: 0 })
-      return json(route, { columns, rows: [project('p1', 'Apollo'), project('p2', 'Gemini')], total: 2, included: included(false) })
+        return json(route, body.values?.$record === 'p1' ? { columns, rows: [project('p1', 'Apollo')], total: 1 } : { columns, rows: [], total: 0 })
+      // A child: by its parent's record; what keeps a new row under it comes back.
+      if (body.item === 'projectClient')
+        return json(route, { columns: [{ name: 'Id', type: 'Key' }, { name: 'Name', type: 'Text' }, { name: 'Email', type: 'Text' }],
+          rows: parent?.ClientId === 'c1' ? [[client.Id, client.Name, client.Email]] : [], total: parent?.ClientId === 'c1' ? 1 : 0,
+          child: { relation: 'Client', many: false, key: 'ClientId', targetKey: 'Id', value: parent?.ClientId ?? null } })
+      if (body.item === 'projectTasks') {
+        const tasks = parent?.Id === 'p1' ? [['t1', 'Launch', 'p1'], ['t2', 'Land', 'p1'], ['t3', 'Lift off', 'p1']] : []
+        const child = { relation: 'Task.Project', many: true, key: 'Id', targetKey: 'ProjectId', value: parent?.Id ?? null }
+        // Its total: a count, asked for when the title reads it.
+        if (body.aggregates?.length) return json(route, { columns: [{ name: 'v', type: 'Number' }], rows: [[tasks.length]], total: 1, child })
+        return json(route, { columns: [{ name: 'Id', type: 'Key' }, { name: 'Summary', type: 'Text' }, { name: 'ProjectId', type: 'Key' }],
+          rows: tasks, total: tasks.length, child })
+      }
+      return json(route, { columns, rows: [project('p1', 'Apollo'), project('p2', 'Gemini')], total: 2, included: { Client: { key: 'ClientId', values: { c1: client } } } })
     }
     if (path === '/api/projects/p1/environments/development/page-actions/run') {
       ran.push(request.postDataJSON())
@@ -70,25 +85,28 @@ test('Rows carry the records their item includes, and a page action passes them 
   browser.setDefaultTimeout(15_000)
 
   await browser.goto('/projects/p1/app/development/Project?id=p1')
-  // The page's record, with its client and its tasks (two of more).
-  await expect(browser.locator('h2.page-title')).toHaveText('Apollo for Acme Ltd: 2 tasks and more')
+  // The record, its client and how many tasks it has: the children read once the record is there.
+  await expect(browser.locator('h2.page-title')).toHaveText('Apollo for Acme Ltd: 3 tasks')
+  expect(asked.find(a => a.item === 'projectClient' && a.values?.$parent)?.values?.$parent).toMatchObject({ Id: 'p1', ClientId: 'c1' })
+  // The task table shows the project's tasks.
+  await expect(browser.getByText('Lift off')).toBeVisible()
 
   // The table shows the projects' own fields; the included client only when it's chosen.
   await expect(browser.getByText('Gemini')).toBeVisible()
   await expect(browser.getByRole('columnheader', { name: 'Title' })).toBeVisible()
   await expect(browser.getByRole('columnheader', { name: 'Client' })).toHaveCount(0)
 
-  // A page action gets the whole record: its key, its client and its tasks.
+  // A page action gets the whole record.
   await browser.getByRole('button', { name: 'Notify the client' }).click()
   await expect.poll(() => ran.length).toBe(1)
   expect(ran[0]).toMatchObject({
     kind: 'workflow', name: 'Notify client',
-    rows: [{ Id: 'p1', Title: 'Apollo', ClientId: 'c1', Client: client, Tasks: [{ Summary: 'Launch' }, { Summary: 'Land' }], TasksMore: true }]
+    rows: [{ Id: 'p1', Title: 'Apollo', ClientId: 'c1' }]
   })
 })
 
 // record('Model', key) (Related-Records-Plan step 5): the title reads a client the page doesn't
-// load as a data item, by the key the page's record holds; a page action whose values read a
+// load as a data item, by the key the invoice's record holds; a page action whose values read a
 // record waits for it, so the workflow gets the client, not null. The page asks for the records
 // by its own name, a request per model, and the server says which it may read.
 test('record() reads a record by key, and a page action waits for it', async ({ page: browser }) => {
@@ -97,13 +115,13 @@ test('record() reads a record by key, and a page action waits for it', async ({ 
   const recordPage = {
     name: 'Invoice',
     params: [{ name: 'id', type: 'text' }],
-    props: { title: '{{ page.record.Number }} for {{ record(\'Client\', page.record.ClientId).Name ?? \'…\' }}' },
-    data: [{ id: 'd-invoice', name: 'invoice', source: null, model: 'Invoice', query: null, one: true, recordId: '{{ page.params.id }}', pageRecord: true, filters: [] }],
+    props: { title: '{{ invoice.record.Number }} for {{ record(\'Client\', invoice.record.ClientId).Name ?? \'…\' }}' },
+    data: [{ id: 'd-invoice', name: 'invoice', kind: 'record', source: null, model: 'Invoice', query: null, recordId: '{{ page.params.id }}' }],
     components: [{
       id: 'b', type: 'button', name: 'send', layout: { x: 0, y: 0, w: 3, h: 5 }, props: { label: 'Send to the client' },
       // The owner's record isn't read until the button's values are worked out: the action waits for it.
       events: [{ id: 'h', event: 'click', action: 'runAutomation', params: {
-        kind: 'workflow', name: 'Send invoice', values: { client: '{{ record(\'Client\', page.record.ClientId) }}', owner: '{{ record(\'Person\', page.record.OwnerId).Email }}' }
+        kind: 'workflow', name: 'Send invoice', values: { client: '{{ record(\'Client\', invoice.record.ClientId) }}', owner: '{{ record(\'Person\', invoice.record.OwnerId).Email }}' }
       } }]
     }]
   }

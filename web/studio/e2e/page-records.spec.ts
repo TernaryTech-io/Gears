@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type Route } from '@playwright/test'
 
-// One record (Page-Records-Plan step 2): a page opened with ?email= loads that customer, by an
-// item that loads one record and is the page's record; its title reads {{ page.record.CustomerName }}.
-// An address without one, or a customer there isn't, loads none and runs the item's Not found.
-// A small fake Gears server answers here; the read itself is the server's (PageRecordsServerTests).
+// A Record item (Page-Data-Plan step 2.1): a page opened with ?email= loads that customer, found by
+// Email; its title reads {{ customer.record.CustomerName }}. A table's own filter follows the record
+// (step 2.3). An address without one, or a customer there isn't, loads none and runs the item's Not
+// found. A small fake Gears server answers here; the read itself is the server's (PageRecordsServerTests).
 
 const at = '2026-11-20T10:00:00Z'
 const catalog = readFileSync(new URL('../src/kitchen-sink/catalog.json', import.meta.url), 'utf8')
@@ -13,16 +13,27 @@ const customers: Record<string, string> = { 'alan@example.com': 'Alan Turing', '
 const page = {
   name: 'Customer',
   params: [{ name: 'email', type: 'text' }],
-  props: { title: '{{ page.record.CustomerName ?? \'No customer\' }}' },
+  props: { title: '{{ customer.record.CustomerName ?? \'No customer\' }}' },
   data: [{
-    id: 'd-customer', name: 'customer', source: 'Customer List', model: 'Customer', query: null, one: true, recordId: '{{ page.params.email }}', recordField: 'Email',
-    pageRecord: true, filters: [], events: [{ id: 'h', event: 'notFound', action: 'showNotification', params: { title: 'There\'s no such customer.' } }]
+    id: 'd-customer', name: 'customer', kind: 'record', source: 'Customer List', model: 'Customer', query: null, recordId: '{{ page.params.email }}', recordField: 'Email',
+    events: [{ id: 'h', event: 'notFound', action: 'showNotification', params: { title: 'There\'s no such customer.' } }]
   }, {
-    // Step 3: the customer's orders, by an expression filter on the page's record; none while there's no customer.
-    id: 'd-orders', name: 'orders', source: null, model: 'Order', query: null,
-    filters: [{ field: 'CustomerEmail', operator: 'Equals', expression: '{{ page.record.Email }}', whenEmpty: 'None' }]
+    id: 'd-orders', name: 'orders', kind: 'model', source: null, model: 'Order', query: null
   }],
-  components: [{ id: 't', type: 'table', name: 'orderTable', layout: { x: 0, y: 0, w: 12, h: 30 }, props: { data: { item: 'orders', pageSize: 25 } } }]
+  // The customer's orders, by the table's own filter on the record; none while there's no customer.
+  components: [{
+    id: 't', type: 'table', name: 'orderTable', layout: { x: 0, y: 0, w: 12, h: 30 },
+    props: { data: { item: 'orders', pageSize: 25, filters: [{ field: 'CustomerEmail', operator: 'Equals', expression: '{{ customer.record.Email }}', whenEmpty: 'None' }] } }
+  }]
+}
+
+type Condition = { kind: string; field?: string; operator?: string; value?: string; children?: Condition[] }
+type Read = { item: string; filter?: Condition | null }
+/** The email a read filters on: the page works the table's filter (and its expression) out into the read's filter. */
+const expressionValue = (read: Read): string | undefined => {
+  const find = (c: Condition | null | undefined): string | undefined =>
+    c?.kind === 'condition' ? (c.field === 'CustomerEmail' && c.operator === 'Equals' ? c.value : undefined) : c?.children?.map(find).find(Boolean)
+  return find(read.filter)
 }
 
 test('A page loads the record its address names, and says so when there is none', async ({ page: browser }) => {
@@ -46,8 +57,10 @@ test('A page loads the record its address names, and says so when there is none'
     if (path === '/api/projects/p1/environments/development/page-data') {
       const body = request.postDataJSON()
       asked.push(body)
-      if (body.item === 'orders')
-        return json(route, { columns: [{ name: 'Number', type: 'Text' }], rows: body.values?.$expr0 ? [[`${body.values.$expr0}-1`]] : [], total: body.values?.$expr0 ? 1 : 0 })
+      if (body.item === 'orders') {
+        const email = expressionValue(body)
+        return json(route, { columns: [{ name: 'Number', type: 'Text' }], rows: email ? [[`${email}-1`]] : [], total: email ? 1 : 0 })
+      }
       const name = customers[String(body.values?.$record ?? '')]
       return json(route, { columns: [{ name: 'CustomerName', type: 'Text' }, { name: 'Email', type: 'Text' }], rows: name ? [[name, body.values.$record]] : [], total: name ? 1 : 0 })
     }
@@ -60,10 +73,10 @@ test('A page loads the record its address names, and says so when there is none'
   await expect(browser.locator('h2.page-title')).toHaveText('Alan Turing')
   // The page sent its Record id, worked out from the address, as $record, for the item by name.
   expect(asked.find(a => (a as { item: string }).item === 'customer')).toMatchObject({ page: 'Customer', item: 'customer', values: { $record: 'alan@example.com' }, take: 1 })
-  // The orders follow the record: their filter's expression, worked out, goes as $expr0.
+  // The orders follow the record: the table's filter's expression, worked out where the table is, matches
+  // nothing until there's a record (When empty: None), then the customer's email.
   await expect(browser.getByText('alan@example.com-1')).toBeVisible()
-  expect(asked.some(a => (a as { item: string; values?: Record<string, unknown> }).item === 'orders'
-    && (a as { values: Record<string, unknown> }).values.$expr0 === 'alan@example.com')).toBe(true)
+  expect(asked.some(a => (a as { item: string }).item === 'orders' && expressionValue(a as Read) === 'alan@example.com')).toBe(true)
 
   // Another address, another record.
   await browser.goto('/projects/p1/app/development/Customer?email=grace@example.com')

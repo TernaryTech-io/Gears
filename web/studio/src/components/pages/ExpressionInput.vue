@@ -7,7 +7,7 @@ import { computed, nextTick, ref } from 'vue'
 import { kindOf, type DataItem, type ModuleDocument, type PageComponent } from '../../api'
 import { useBuilder } from './builder'
 import { vFloating } from '../../floating'
-import { fieldsFor, usePageData } from './pageData'
+import { fieldsFor, kindLabels, usePageData } from './pageData'
 import { ExpressionError, FUNCTIONS, GLOBALS, asKind, completionAt, display, evaluateText, hasExpression, namesIn, read, recordCompletionAt } from './expressions'
 
 const props = withDefaults(defineProps<{
@@ -48,6 +48,9 @@ const listItem = computed(() => {
   const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
   return name && list.value ? items.value.find(i => i.name === name) ?? null : null
 })
+
+/** The state a data item gives expressions, by its kind. */
+const itemState = (item: DataItem) => kindOf(item) === 'record' ? ['loading', 'error', 'record', 'found'] : ['loading', 'error', 'total']
 
 // ---- Records, forms and modules (Page-Records-Plan step 5): what their values hold ----
 /** A data item's (or a model's) fields, as suggestions. */
@@ -118,7 +121,7 @@ function suggestionsFor(path: string[]): Suggestion[] {
         { label: 'index', detail: 'number', insert: 'index', description: 'Its place on the page, 0 first.' }
       ] : []),
       ...components.value.map(c => ({ label: c.name, detail: builder.types.get(c.type)?.label ?? c.type, insert: c.name })),
-      ...items.value.map(i => ({ label: i.name, detail: 'Data item', insert: i.name })),
+      ...items.value.map(i => ({ label: i.name, detail: `${kindLabels[kindOf(i)]} item`, insert: i.name })),
       ...(builder.page.value.variables ?? []).map(v => ({ label: v.name, detail: `Variable · ${typeLabel[v.type] ?? v.type}`, insert: v.name })),
       ...Object.entries(GLOBALS).map(([name, g]) => ({ label: name, detail: 'Gears', insert: name, description: g.description })),
       ...FUNCTIONS.map(f => ({ label: f.signature, detail: 'Function', insert: `${f.name}(`, description: f.description }))
@@ -137,7 +140,8 @@ function suggestionsFor(path: string[]): Suggestion[] {
   if (component) return componentPath(component, rest, items.value)
   const item = items.value.find(i => i.name === root)
   if (item) {
-    if (!rest.length) return builder.catalog.dataItem.state.map(s => ({ label: s.name, detail: typeLabel[s.type] ?? s.type, insert: s.name, description: s.description }))
+    if (!rest.length) return builder.catalog.dataItem.state.filter(s => itemState(item).includes(s.name))
+      .map(s => ({ label: s.name, detail: typeLabel[s.type] ?? s.type, insert: s.name, description: s.description }))
     // A Record item's: its fields.
     if (rest.length >= 1 && rest[0] === 'record' && kindOf(item) === 'record') return recordPath(item, rest.slice(1))
     return []

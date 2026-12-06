@@ -253,20 +253,43 @@ step needs them.
   items, moving items into reach and the item's own filters, sort and transformer are gone.
 
 ### Phase 3: the Page Builder
-- `[ ]` **3.1 The page's data items** in the inspector: each shows its kind, its model or query, its
-  parent, and what reads it. Add and Edit open the setup modal. Child items show under their parent.
-- `[ ]` **3.2 The setup modal.**
-  - Source tab: the kind; the data source; the model or query; for a Record item, its Record id
-    and Found by; for a Model item, Include; for a Record item, Related items.
-  - Events tab: the item's handlers, and the refresh interval.
-- `[ ]` **3.3 Related items.** Choosing a Record item's relations makes its child items, named
-  after the relation (`projectClient`, `projectTasks`) and renamable. Removing one asks first if
-  something reads it.
-- `[ ]` **3.4 The address value.** Adding a Record item (not a child) adds the page's `id` value
-  (`{model}Id` when `id` is taken) and sets its Record id to read it.
-- `[ ]` **3.5 A component's data.** Choose an item of a kind it accepts, or make one (in the modal).
-  Then set its own filters, sort and transform.
-- `[ ]` **3.6 Suggestions** in `{{ }}` follow the new names.
+- `[x]` **3.1 The page's data items** in the inspector (`DataItemsSection`): each shows its kind, its
+  model or query (a child: the relation it reads through) and how many components read it. Child
+  items sit under their parent, here and in the Outline. Add and Edit open the setup modal. Deleting
+  an item deletes the items under it, and is refused while a component reads any of them.
+- `[x]` **3.2 The setup modal** (`DataItemModal`). It edits a copy, and Save applies everything as
+  one undo step (`builder.saveItem`).
+  - **Source tab:** the name (from the model until it's typed: `projects`, a Record item's
+    `project`), the kind, the data source, the model or query; for a Record item, its Record id,
+    Found by and Related items; for a Model item, Include (has-one only).
+  - **Events tab:** the item's handlers, and Refresh every.
+  - **A child item** shows what it reads through; only its name, handlers and refresh change.
+  - **Reading other data** starts its readers' columns, filters and sort over.
+  - **On the way:** checkboxes inside a `TFormField` all get the field's id, so a label ticks the
+    first box. The related items aren't in one.
+- `[x]` **3.3 Related items.** Each relation ticked makes a child item: a has-one a Record child, a
+  has-many a Model child. It's named after the parent and the relation (`projectClient`;
+  `projectTasks` for `Task.Project`) and can be renamed. Unticking one, changing the model or kind,
+  or leaving Record removes the children (and what's under them). Saving says so, and asks first
+  when a component reads one.
+- `[x]` **3.4 The address value.** A new Record item's Record id is `{{ page.params.id }}`
+  (`{model}Id` when `id` is taken), following the model until it's changed by hand. On save, a
+  Record item whose Record id is just `{{ page.params.x }}` adds `x` to the page's address values.
+- `[x]` **3.5 A component's data.** It chooses from the kinds it takes (a form a Record item, the
+  others a Model or Query item; `kindsFor`). An item of another kind says why. New data item… and
+  Edit open the modal; a new one is chosen when it's added. Then its own filters (a list, up to
+  10), sort and transformer.
+- `[x]` **3.6 Suggestions.** An item offers the state of its kind (`record` and `found` for a
+  Record item, `total` for the others), and `page.record` is gone. A Record item's record offers its
+  fields; a Model item's rows offer what they include. The canvas previews items by kind too.
+- **Not yet:** the canvas has no record to preview, so a Record item and its children show empty
+  there. Probably fine; revisit with Phase 4's components.
+- **Tests:** `e2e/data-items.spec.ts` (new) covers making a Record item with its related items,
+  choosing by kind, the saved format-4 page, and unticking a related item that a component reads.
+  These specs are now in format 4 too: `suggestions.spec.ts`, `page-records.spec.ts` (a Record item
+  and a table's expression filter) and `related-records.spec.ts` (child items read with
+  `$parent`, a child Model item's total, `record()`). The e2e suite passes on Linux, apart from the
+  `docs.spec.ts` screenshots, which have Windows pictures only.
 
 ### Phase 4: the test components
 - `[ ]` **4.1** Table and Advanced table on Model and Query items.
@@ -329,3 +352,7 @@ step needs them.
   so their work folders don't fill /tmp. Known failure, not ours: `MovingFilesExitTests` expects a
   held-open file to stay after a move, which Linux doesn't enforce. Not yet tried in a browser: that
   waits for Phase 4's test components.
+- 2026-12-05: Phase 3 done. First browser runs of the format-4 runtime and builder, with the e2e
+  specs' fake servers (Playwright's Chromium installed on this machine for it). Found on the way:
+  the checkbox ids in a `TFormField` (3.2). In those specs, a component's filter arrives as the
+  read's `filter`, already worked out, and a total is a Count aggregate (column `v`).
