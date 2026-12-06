@@ -73,6 +73,18 @@ Decided by the user on 2026-12-05, after the first round.
     model, on top of the component's own filters.
   - Transforms stay on components only.
 
+- `[x]` **Q3. Setting a Record item's record from a handler** (2026-12-06, from the user's employee
+  directory: a row's click should open a side panel with a form on that employee, and the form had
+  lost its own record id). Agreed: the method belongs on the data item, so several components (a
+  form, a card of Text components, a module given the item) follow one record.
+  - A Record item (not a child) has `setRecord(id)`: Control component, or `gears.call` in a script.
+  - The id it's given replaces its Record id's until that Record id's value changes, or another is set.
+    An empty id reads none.
+  - A Record id is no longer required: without one, the item reads none until it's set.
+  - A form that makes a record on such an item gives it the new record (the address takes it only
+    when the Record id reads the address).
+  - A module's data input passes the call on to the page's item.
+
 ### Assumptions, confirmed
 
 These follow from the decisions. The user confirmed them on 2026-12-05.
@@ -393,7 +405,8 @@ step needs them.
 
 ## Parking lot
 
-- A primary data source for a page (decision 6).
+- A primary data source for a page (decision 6). Q3's setRecord covers the case that raised it
+  again; a primary item would only add a default target.
 - An API as a data source.
 - A form saving its record and its related rows together.
 - Reading rows from a data item directly, if components' rows turn out not to be enough
@@ -432,3 +445,13 @@ step needs them.
   specs skipped). Core: the de-CH failure only.
 - 2026-12-06: Phase 6 done. Container filters were designed from Q2 as written (on a model, for
   Model items inside, on top of the components' own); the details above are mine.
+- 2026-12-06: Q3, setRecord, from the user's testing. Also a fix on the way: split panels in the
+  Builder canvas pushed off it (the sheet's 1200px minimum is on the row now). Browser spec
+  `set-record.spec.ts`: a row's click sets the item and shows a side panel; the form, a card and a
+  page text follow it without a reload; New empties it and the form's new record becomes its own.
+- 2026-12-06: Bug from the user's testing: editing a record on a Record item always failed with
+  "Someone else changed this record". Since Phase 2 a form shows its item's record, and page reads
+  carry no Version (the data source keeps it), so the save's check never matched the app's. A form
+  in Edit mode now notes the version from the app when it shows a record (and from what a save
+  returns), and compares version numbers. Reset reads the item again, as its message says. The
+  e2e fake app API now gives versions, as the real one does.

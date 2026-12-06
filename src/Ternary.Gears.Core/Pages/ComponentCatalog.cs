@@ -2584,7 +2584,13 @@ public static class ComponentCatalog
             new("error", "Error", "A component reading it couldn't load its rows (a Record item: its record)."),
             new("notFound", "Not found", "A Record item: there's no record with that id (or no id, or no parent record).")
         ],
-        [new("refresh", "Refresh", "Every component reading it loads again.", [])],
+        [
+            new("refresh", "Refresh", "Every component reading it loads again.", []),
+            new("setRecord", "Set record",
+                "A Record item (not a child): reads the record with this id (by its Found by field) instead of its Record id's, until its Record id's value changes "
+                + "or another is set. An empty id reads none. Its children, and every component reading it, follow.",
+                [new("id", "Id", PropertyKind.Text, true)])
+        ],
         []);
 
     /// <summary>The catalog as the Studio gets it.</summary>

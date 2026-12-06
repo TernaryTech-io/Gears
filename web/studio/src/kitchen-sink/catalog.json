@@ -29623,6 +29623,19 @@
         "label": "Refresh",
         "description": "Every component reading it loads again.",
         "parameters": []
+      },
+      {
+        "name": "setRecord",
+        "label": "Set record",
+        "description": "A Record item (not a child): reads the record with this id (by its Found by field) instead of its Record id\u0027s, until its Record id\u0027s value changes or another is set. An empty id reads none. Its children, and every component reading it, follow.",
+        "parameters": [
+          {
+            "name": "id",
+            "label": "Id",
+            "kind": "Text",
+            "required": true
+          }
+        ]
       }
     ],
     "slots": [],

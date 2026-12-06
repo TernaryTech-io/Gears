@@ -113,6 +113,8 @@ export interface GivenItem {
   countFrom: () => void
   /** A record made through the module (its form, creating): the page's address takes it, as the page's own form would. */
   made: (record: Record<string, unknown>) => void
+  /** setRecord on the input: the page's item reads that record. */
+  setRecord: (id: JsonValue) => Promise<boolean>
 }
 
 /** What Confirm is asking, while it's open; `answer` closes it. */
@@ -640,6 +642,23 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     state.record = record
     dropUploads(form)
     fillForm(form, record)
+    noteVersion(form)
+  }
+  /**
+   * The version of the record a form edits, as it was when the form showed it: a save checks that
+   * no one changed it since. The page's reads carry a record's values, not its version (the data
+   * source keeps that), so it's read from the app when an Edit form starts showing a record.
+   */
+  const startVersions = new Map<string, Promise<number | null>>()
+  function noteVersion(form: PageComponent, saved?: Record<string, unknown>) {
+    const state = forms[form.id]!
+    const model = formModel(form)
+    const id = String(fieldOf(state.record, 'Id') ?? '')
+    if (state.mode !== 'edit' || !model || !id) return void startVersions.delete(form.id)
+    const known = versionNumber(fieldOf(saved ?? state.record, 'Version'))
+    startVersions.set(form.id, known !== null ? Promise.resolve(known)
+      : appData.fetch(data.projectId, data.environment, model.model.route, id)
+        .then(r => versionNumber(fieldOf(r as Record<string, unknown>, 'Version')), () => null))
   }
   for (const form of byId.values())
     if (form.type === 'form') forms[form.id]!.mode = ['create', 'edit', 'view'].includes(String(prop(form, 'mode') ?? '')) ? String(prop(form, 'mode')) : 'create'
@@ -738,7 +757,9 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
         if (!id) throw new Error('There\'s no record loaded to save.')
         // Read again: one someone else changed since it was loaded isn't overwritten.
         const current = await appData.fetch(data.projectId, data.environment, model.model.route, id) as Record<string, unknown>
-        if (JSON.stringify(fieldOf(current, 'Version') ?? null) !== JSON.stringify(fieldOf(state.record, 'Version') ?? null))
+        const started = await (startVersions.get(form.id) ?? Promise.resolve(versionNumber(fieldOf(state.record, 'Version'))))
+        const now = versionNumber(fieldOf(current, 'Version'))
+        if (started !== null && now !== null && started !== now)
           throw new Error('Someone else changed this record since it was loaded. Reset to load their changes, then make yours again.')
         const next = { ...current }
         for (const [name, v] of changes) next[Object.keys(current).find(k => k.toLowerCase() === name.toLowerCase()) ?? name[0]!.toLowerCase() + name.slice(1)] = v
@@ -750,6 +771,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       deleteFiles(letGo(before, after))
       dropUploads(form, after)
       state.record = named(saved, model.model)
+      noteVersion(form, state.record)
       if (state.mode === 'create' && prop(form, 'clearAfterCreate') !== false) fillForm(form, null)
       else if (state.mode !== 'create') fillForm(form, state.record)
       else state.start = JSON.stringify(formValues(form))
@@ -791,21 +813,35 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
    * module's own): the address takes it, so the page reads it (and its child items can add to it).
    */
   function madeRecord(item: DataItem, record: Record<string, unknown>) {
-    const address = !item.parent && !data.module ? addressValueOf(item) : null
-    if (!address || !data.navigate) return
+    if (item.parent) return
     const key = fieldOf(record, item.recordField?.trim() || 'Id')
-    if (key !== null && key !== undefined) data.navigate({ page: page.name, values: { ...(data.query?.() ?? {}), [address]: String(key) }, replace: true })
+    if (key === null || key === undefined) return
+    const address = !data.module ? addressValueOf(item) : null
+    if (address && data.navigate) data.navigate({ page: page.name, values: { ...(data.query?.() ?? {}), [address]: String(key) }, replace: true })
+    // Read by no address value: the item takes it, as setRecord would.
+    else chosen[item.id] = typeof key === 'number' ? key : String(key)
   }
   /** A form's methods: submit, reset, clear, load, setMode, validate. */
-  function formMethod(form: PageComponent, method: string, params: Record<string, JsonValue>): unknown {
+  /**
+   * Puts a form back as it was shown. Editing its item's record, the item is read again first, so
+   * changes someone else saved meanwhile are what it shows (and what its next save starts from).
+   */
+  async function resetForm(form: PageComponent) {
     const state = forms[form.id]!
+    state.error = null
+    dropUploads(form)
+    fillForm(form, state.mode === 'create' ? null : state.record)
+    const item = formItem(form)
+    if (state.mode !== 'create' && item && state.record) {
+      await refreshItem(item)
+      showItemRecord(form)
+    }
+    return fire(form, 'reset')
+  }
+  function formMethod(form: PageComponent, method: string, params: Record<string, JsonValue>): unknown {
     switch (method) {
       case 'submit': return submitForm(form)
-      case 'reset':
-        state.error = null
-        dropUploads(form)
-        fillForm(form, state.mode === 'create' ? null : state.record)
-        return fire(form, 'reset')
+      case 'reset': return resetForm(form)
       case 'clear':
         for (const input of formInputs(form))
           fill(input, lists.has(input.type) ? [] : numbers.has(input.type) ? null : toggles.has(input.type) ? false : '')
@@ -987,8 +1023,17 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
   }
 
   // ---- Record items: each loads its record, by its Record id or (a child) its parent's record. ----
-  /** A Record item's Record id, worked out on the page: text or a number; null when it's empty or fails. */
+  /**
+   * The record a handler chose for a Record item (setRecord), by id; it's the item's until its Record
+   * id's value changes, or another is chosen. Null chooses none.
+   */
+  const chosen = reactive<Record<string, JsonValue>>({})
+  /** A Record item's record: the one a handler chose, else its Record id's. */
   function recordIdOf(item: DataItem): JsonValue {
+    return item.id in chosen ? chosen[item.id]! : givenIdOf(item)
+  }
+  /** A Record item's Record id, worked out on the page: text or a number; null when there's none, it's empty or it fails. */
+  function givenIdOf(item: DataItem): JsonValue {
     if (!item.recordId) return null
     try {
       const v = evaluateText(item.recordId, names(null))
@@ -1027,6 +1072,19 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       done(errorText(e, 'The record couldn\'t be read.'))
     }
   }
+  // A Record id whose value changes takes over from a record a handler chose.
+  for (const { item } of items)
+    if (kindOf(item) === 'record' && !item.parent && !item.input && item.recordId)
+      watch(() => JSON.stringify(givenIdOf(item)), () => { delete chosen[item.id] })
+  /** Reads the record `id` into a Record item (setRecord): done when it, and what reads it, have; false when one failed. */
+  async function setRecord(item: DataItem, id: JsonValue): Promise<boolean> {
+    const given = givenOf(item)
+    if (given) return given.setRecord(id)
+    if (kindOf(item) !== 'record' || item.parent) return false
+    const next: JsonValue = id === undefined || id === null || id === '' ? null : typeof id === 'number' ? id : typeof id === 'string' ? id.trim() || null : String(id)
+    chosen[item.id] = next
+    return whenRead([item, ...descendants(item)])
+  }
   for (const { item } of items) {
     // A data input's record is the page item's.
     if (kindOf(item) !== 'record' || item.input) continue
@@ -1049,7 +1107,10 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     if (given) return given.refresh()
     const all = [item, ...descendants(item)]
     for (const each of all) versions[each.id] = (versions[each.id] ?? 0) + 1
-    // Its readers start on Vue's next update.
+    return whenRead(all)
+  }
+  /** Waits for what's reading `all` to start (on Vue's next update) and finish: false when one of them failed. */
+  async function whenRead(all: DataItem[]): Promise<boolean> {
     await nextTick()
     await new Promise(resolve => setTimeout(resolve, 0))
     const results = await Promise.all(all.map(each => !pending.get(each.id)?.size ? Promise.resolve(true) : new Promise<boolean>(resolve => {
@@ -1077,7 +1138,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       item, state: itemState[item.id]!,
       values: () => itemValues(item), version: () => versionOf(item),
       reading: reader => reading([item], reader), refresh: () => refreshItem(item),
-      countFrom: () => countFrom(item), made: record => madeRecord(item, record)
+      countFrom: () => countFrom(item), made: record => madeRecord(item, record), setRecord: id => setRecord(item, id)
     }
   }
   /** The data item a handler means by `name`. */
@@ -1346,6 +1407,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     if (!component) {
       const item = itemNamed(name)
       if (item && method === 'refresh') return refreshItem(item)
+      if (item && method === 'setRecord' && kindOf(item) === 'record' && !item.parent) return setRecord(item, params.id ?? null)
       console.warn(`Page ${page.name}: there's no ${name}.${method}().`)
       return false
     }
@@ -1507,7 +1569,8 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
         const component = byName.get(n.toLowerCase())
         if (!component && !itemNamed(n)) throw new Error(`There's no component or data item ${n}.`)
         if (component && !typeOf(component)?.methods.some(m => m.name === method)) throw new Error(`${n} has no method ${method}.`)
-        if (!component && method !== 'refresh') throw new Error(`A data item's method is refresh.`)
+        if (!component && method !== 'refresh' && method !== 'setRecord') throw new Error('A data item\'s methods are refresh and setRecord (a Record item\'s).')
+        if (!component && method === 'setRecord' && (kindOf(itemNamed(n)!) !== 'record' || itemNamed(n)!.parent)) throw new Error(`${n} isn't a Record item with a record of its own to set.`)
         return await call(n, String(method), (params && typeof params === 'object' ? params : {}) as Record<string, JsonValue>, from)
       },
       set: (variable, value) => {
@@ -1627,4 +1690,24 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     forms, openForm, registerModule, componentNames, refreshModel, dispose, transform, files, names, itemValues, children,
     versionOf, countFrom, madeRecord, itemNamed, give
   }
+}
+
+/**
+ * A record's version number, however it comes: the app's API gives an object
+ * ({ versionNum: 2, updatedAt, ... }), a database column its JSON text, an older row a number.
+ * Null when there's none to read.
+ */
+export function versionNumber(version: unknown): number | null {
+  if (typeof version === 'number') return Number.isFinite(version) ? version : null
+  if (typeof version === 'string') {
+    const text = version.trim()
+    if (/^-?\d+$/.test(text)) return Number(text)
+    if (!text.startsWith('{')) return null
+    try { return versionNumber(JSON.parse(text)) } catch { return null }
+  }
+  if (version && typeof version === 'object' && !Array.isArray(version)) {
+    const key = Object.keys(version).find(k => k.toLowerCase() === 'versionnum')
+    return key ? versionNumber((version as Record<string, unknown>)[key]) : null
+  }
+  return null
 }

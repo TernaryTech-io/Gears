@@ -357,7 +357,7 @@ public class PageRulesTests
         Assert.Empty(PageRules.Validate(With(p => p.Data[0].Events.Add(Handler("loaded", "load", "details", "show")))));
         Contains("A data item has no event click", Issues(p => p.Data[0].Events.Add(Handler("loaded", "click", "details", "show"))));
         Assert.Equal(["load", "error", "notFound"], ComponentCatalog.DataItemType.Events.Select(e => e.Name));
-        Assert.Equal(["refresh"], ComponentCatalog.DataItemType.Methods.Select(m => m.Name));
+        Assert.Equal(["refresh", "setRecord"], ComponentCatalog.DataItemType.Methods.Select(m => m.Name));
 
         var page = With(p => p.Data.Add(Item()));
         Assert.Equal(2, page.Data.Count);

@@ -600,11 +600,10 @@ public static partial class PageRules
                     Add(label, item.IsRecord
                         ? "A Record item doesn't include relations: its related records are child items."
                         : "Only a Model item includes relations.");
+                // A Record item's Record id is optional: without one, it reads none until a handler sets its record (setRecord).
                 if (item.IsRecord && !item.IsChild)
                 {
-                    if (string.IsNullOrWhiteSpace(item.RecordId))
-                        Add(label, "Say which record it reads: its Record id, such as {{ page.params.id }}.");
-                    else if (item.RecordId.Length > PageExpressions.MaxLength)
+                    if (item.RecordId is { } recordId && recordId.Length > PageExpressions.MaxLength)
                         Add(label, $"Its Record id can be at most {PageExpressions.MaxLength} characters.");
                 }
                 else if (!string.IsNullOrEmpty(item.RecordId) || !string.IsNullOrEmpty(item.RecordField))
@@ -1708,12 +1707,22 @@ public static partial class PageRules
                 add(where, $"{targetName} has no method {handler.Method}.");
                 return;
             }
+            if (method.Name == SetRecord && items.FirstOrDefault(i => i.Name == targetName) is { } set && !(set.IsRecord && !set.IsChild))
+            {
+                add(where, set.IsChild
+                    ? $"{targetName} is a child item: its record is its parent's to choose. Set the parent's record."
+                    : $"{targetName} is a {KindLabel(set.Kind)} item: only a Record item has a record to set.");
+                return;
+            }
             foreach (var parameter in method.Parameters.Where(p => p.Required && handler.Params.GetValueOrDefault(p.Name) is null))
                 add(where, $"{targetName}.{method.Name} needs {parameter.Label.ToLowerInvariant()}.");
             foreach (var name in handler.Params.Keys.Where(k => method.Parameters.All(p => p.Name != k)))
                 add(where, $"{targetName}.{method.Name} takes no {name}.");
         }
     }
+
+    /// <summary>A Record item's method choosing the record it reads.</summary>
+    public const string SetRecord = "setRecord";
 
     /// <summary>An action's target and values (Control component's are its method's).</summary>
     private static void CheckAction(ActionDefinition action, ComponentEventHandler handler, string where, IReadOnlyList<DataItem> items,

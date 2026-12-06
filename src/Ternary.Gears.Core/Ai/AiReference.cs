@@ -371,6 +371,9 @@ public static class AiReference
           - "kind": "model" (the default): a model's rows (of the Project Database). "include": ["Customer"] (its has-one relations, at most 10):
             each row also carries the related record ({{ jobsTable.selectedRow.Customer.Name }}).
           - "kind": "record": one record, "recordId": "{{ page.params.id }}"; read anywhere on the page as {{ job.record.Title }} (and job.found).
+            Without a recordId it reads none until a handler sets it: { "event": "rowClick", "action": "controlComponent", "target": "job", "method": "setRecord",
+            "params": { "id": "{{ jobsTable.selectedRow.Id }}" } } (then show a sidePanel with a form on it). Everything reading it follows; "id": "" empties it,
+            for a form that makes a new one, which the item then takes.
           - "kind": "query": a shared saved query ("query": its id).
           - A child item reads through a Record item's relation: "parent" (the Record item's id: give it one, "id": "job") and "relation", the parent model's.
             A has-one is a Record item ({ "name": "jobCustomer", "kind": "record", "model": "Customer", "parent": "job", "relation": "Customer" }); a has-many

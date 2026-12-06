@@ -8,7 +8,8 @@
 //   parent: only its name, handlers and refresh change.
 // - Events: its handlers, and how often it refreshes on its own.
 // A new Record item reads the page's address value (id, or {model}Id when id is taken), which is
-// added to the page when it's saved.
+// added to the page when it's saved. Its Record id can be emptied: it then reads none until a
+// handler sets its record (setRecord); a form that makes a record there gives it that one.
 // In a module, a Record or Model item can be a data input: the page gives it one of its items (by the
 // Module component), so it has no Record id, includes or events of its own; it reads as that item.
 import { computed, ref, watch } from 'vue'
@@ -190,7 +191,6 @@ const problem = computed(() => {
   if (nameProblem.value) return nameProblem.value
   if (isChild.value) return refreshProblem.value
   if (kind.value === 'query' ? !draft.value.query : !draft.value.model) return kind.value === 'query' ? 'Choose a saved query.' : 'Choose a model.'
-  if (kind.value === 'record' && !isInput.value && !draft.value.recordId?.trim()) return 'Say which record it reads: its Record id.'
   if (missingIncludes.value.length) return `${draft.value.model} can't include ${missingIncludes.value.join(', ')} now.`
   return refreshProblem.value
 })
@@ -261,8 +261,8 @@ function save() {
         </div>
 
         <template v-if="kind === 'record' && draft.model">
-          <TFormField v-if="!isInput" label="Record id" required class="mb-0" :error="tried && !draft.recordId?.trim() ? 'Say which record it reads.' : undefined"
-            description="Which record: {{ page.params.id }} opens the one the page's address names (?id=42).">
+          <TFormField v-if="!isInput" label="Record id" class="mb-0"
+            description="Which record: {{ page.params.id }} opens the one the page's address names (?id=42), {{ peopleTable.selectedRow.Id }} follows a table's row. Empty: none, until a handler sets it (Control component, setRecord).">
             <ExpressionInput :model-value="draft.recordId ?? ''" whole placeholder="{{ page.params.id }}" aria-label="Record id" :disabled="disabled"
               @update:model-value="setRecordId" />
           </TFormField>

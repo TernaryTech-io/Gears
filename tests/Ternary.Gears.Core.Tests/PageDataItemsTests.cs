@@ -39,13 +39,39 @@ public class PageDataItemsTests
     // ---- Kinds ----
 
     [Fact]
+    public void A_handler_sets_a_record_items_record_and_only_a_record_items()
+    {
+        static ComponentEventHandler Set(string target) => new()
+        {
+            Id = "h", Event = "rowClick", Action = ComponentCatalog.ControlComponent, Target = target, Method = PageRules.SetRecord,
+            Params = { ["id"] = "{{ peopleTable.selectedRow.Id }}" }
+        };
+        PageDocument With(ComponentEventHandler handler, params DataItem[] items)
+        {
+            var page = Page(items);
+            page.Components.Add(Reading("table", "peopleTable", "projects"));
+            page.Components[0].Events.Add(handler);
+            return page;
+        }
+        var record = Record(recordId: null);
+        Assert.Empty(Issues(With(Set("project"), record, Rows())));
+        Assert.Contains(Issues(With(Set("projects"), record, Rows())), i => i.Contains("projects is a Model item: only a Record item has a record to set"));
+        Assert.Contains(Issues(With(Set("projectClient"), record, Rows(), Child("projectClient", record, "Client", "Client", DataItemKinds.Record))),
+            i => i.Contains("projectClient is a child item"));
+        var noId = Set("project");
+        noId.Params.Clear();
+        Assert.Contains(Issues(With(noId, record, Rows())), i => i.Contains("project.setRecord needs id"));
+    }
+
+    [Fact]
     public void A_record_item_names_its_record_by_an_expression_that_reads()
     {
         var page = Page(Record());
         page.Props["title"] = "{{ project.record.Name }} ({{ project.found }})";
         Assert.Empty(Issues(page));
 
-        Assert.Contains(Issues(Page(Record(recordId: null))), i => i.Contains("Say which record it reads"));
+        // Without a Record id it reads none, until a handler sets its record.
+        Assert.Empty(Issues(Page(Record(recordId: null))));
         Assert.Contains(Issues(Page(Record(recordId: "{{ page.params.nope }}"))), i => i.Contains("data.project.recordId") && i.Contains("has no value nope"));
         Assert.Contains(Issues(Page(new DataItem { Id = "d-r", Name = "rows", Model = "Project", RecordId = "1" })), i => i.Contains("Only a Record item has a Record id"));
         Assert.Contains(Issues(Page(new DataItem { Id = "d-x", Name = "x", Kind = "list", Model = "Project" })), i => i.Contains("Its kind must be model, record, query"));
