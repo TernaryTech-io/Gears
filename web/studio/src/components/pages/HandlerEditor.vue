@@ -43,11 +43,17 @@ const events = computed(() => props.type?.events ?? [])
 const eventItems = computed(() => events.value.map(e => ({ label: `${e.name} · ${e.label}`, value: e.name })))
 const event = computed(() => events.value.find(e => e.name === h.value.event))
 // An event from part of the component (a footer button, a button of a group, a menu item) names the part.
-const partItems = computed(() => (event.value?.source ? builder.partsOf(props.component, event.value.source) : []).map(p => ({ label: p.label, value: p.id })))
+// A hero's click can be any slide's (no source).
+const ANY = '\u0000any'
+const anyPart = computed(() => event.value?.source === 'slides')
+const partItems = computed(() => [
+  ...(anyPart.value ? [{ label: 'Any slide', value: ANY }] : []),
+  ...(event.value?.source ? builder.partsOf(props.component, event.value.source) : []).map(p => ({ label: p.label, value: p.id }))
+])
 function chooseEvent(name: string | number | null | undefined) {
   const next = events.value.find(e => e.name === name)
   if (!next) return
-  set({ event: next.name, source: next.source ? (builder.partsOf(props.component, next.source)[0]?.id ?? null) : null })
+  set({ event: next.name, source: next.source && next.source !== 'slides' ? (builder.partsOf(props.component, next.source)[0]?.id ?? null) : null })
 }
 
 // ---- The action ----
@@ -242,8 +248,8 @@ const isConfirm = computed(() => h.value.action === 'confirm')
         <TSelect :model-value="h.event" :items="eventItems" size="sm" :disabled="disabled" @update:model-value="chooseEvent" />
       </TFormField>
       <TFormField v-if="event?.source" :label="builder.partNoun(event.source)" class="mb-0">
-        <TSelect :model-value="h.source ?? null" :items="partItems" size="sm" :disabled="disabled" :placeholder="partItems.length ? undefined : `No ${builder.partNoun(event.source).toLowerCase()}s yet`"
-          @update:model-value="v => set({ source: v == null ? null : String(v) })" />
+        <TSelect :model-value="h.source ?? (anyPart ? ANY : null)" :items="partItems" size="sm" :disabled="disabled" :placeholder="partItems.length ? undefined : `No ${builder.partNoun(event.source).toLowerCase()}s yet`"
+          :aria-label="builder.partNoun(event.source)" @update:model-value="v => set({ source: v == null || v === ANY ? null : String(v) })" />
       </TFormField>
     </template>
 

@@ -504,6 +504,7 @@
           "description": "The page\u0027s record (its data item marked so), by field; null for none."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -820,6 +821,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -1117,6 +1119,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -1409,6 +1412,7 @@
           "description": "Whether it\u0027s showing."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -1629,6 +1633,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -1842,6 +1847,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -2449,6 +2455,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -2620,6 +2627,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -3485,6 +3493,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -4452,6 +4461,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -5252,6 +5262,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -5889,6 +5900,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -6575,6 +6587,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -7267,7 +7280,701 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
+    },
+    {
+      "type": "hero",
+      "label": "Hero",
+      "icon": "carousel-horizontal",
+      "group": "Containers",
+      "description": "Slides shown one at a time, fading from one to the next, each a container of its own on a picture, a color or nothing; dots move between them. Always the whole width: the theme\u0027s page width, or the window\u0027s.",
+      "placement": "Content",
+      "namePrefix": "hero",
+      "width": 12,
+      "height": 50,
+      "properties": [
+        {
+          "key": "slides",
+          "label": "Slides",
+          "section": "Content",
+          "kind": "Slides",
+          "default": [
+            {
+              "id": "slide1",
+              "label": "Slide 1",
+              "background": "none"
+            },
+            {
+              "id": "slide2",
+              "label": "Slide 2",
+              "background": "none"
+            }
+          ],
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Each slide holds its own components, on its own background. Choose a slide\u0027s dot on the canvas to edit it.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "fullWidth",
+          "label": "Full width",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Out to the window\u0027s edges (beside the navigation), as the footer is; otherwise the theme\u0027s page width. On the page itself, not inside another component.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "indicators",
+          "label": "Indicators",
+          "section": "Appearance",
+          "kind": "Choice",
+          "default": "horizontal",
+          "options": [
+            {
+              "value": "horizontal",
+              "label": "Across the bottom",
+              "hint": null,
+              "icon": "dots"
+            },
+            {
+              "value": "vertical",
+              "label": "Down the side",
+              "hint": null,
+              "icon": "dots-vertical"
+            },
+            {
+              "value": "none",
+              "label": "None",
+              "hint": null,
+              "icon": "circle-off"
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Dots, one for each slide; clicking one shows it.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "showArrows",
+          "label": "Arrows",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Previous and next, at the sides.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "controls",
+          "label": "Dots and arrows",
+          "section": "Appearance",
+          "kind": "Choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Auto",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "light",
+              "label": "Light",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "dark",
+              "label": "Dark",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Auto: white on a picture or a color, the text\u0027s color on a slide without a background.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "autoPlay",
+          "label": "Auto play",
+          "section": "Interaction",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Moves on to the next slide by itself, after the last back to the first. It waits while the pointer is on it.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "interval",
+          "label": "Every",
+          "section": "Interaction",
+          "kind": "Number",
+          "default": 5,
+          "options": null,
+          "units": null,
+          "min": 1,
+          "max": 600,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": {
+            "key": "autoPlay",
+            "values": [
+              "true"
+            ]
+          },
+          "unit": "s",
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "showBorder",
+          "label": "Show border",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "borderColor",
+          "label": "Border color",
+          "section": "Appearance",
+          "kind": "Color",
+          "default": "default",
+          "options": [
+            {
+              "value": "default",
+              "label": "Default",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "primary",
+              "label": "Accent",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "secondary",
+              "label": "Secondary",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "muted",
+              "label": "Muted",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "success",
+              "label": "Success",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "warning",
+              "label": "Warning",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "danger",
+              "label": "Danger",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "info",
+              "label": "Info",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": {
+            "key": "showBorder",
+            "values": [
+              "true"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "borderWidth",
+          "label": "Border thickness",
+          "section": "Appearance",
+          "kind": "Number",
+          "default": 1,
+          "options": null,
+          "units": null,
+          "min": 1,
+          "max": 8,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": {
+            "key": "showBorder",
+            "values": [
+              "true"
+            ]
+          },
+          "unit": "px",
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "hidden",
+          "label": "Hidden",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": true,
+          "help": null,
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "display",
+          "label": "Display",
+          "section": "Layout",
+          "kind": "Choice",
+          "default": "stack",
+          "options": [
+            {
+              "value": "grid",
+              "label": "Grid",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "stack",
+              "label": "Stack",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "A grid places components by column and row; a stack lines them up one after another.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "direction",
+          "label": "Direction",
+          "section": "Layout",
+          "kind": "Choice",
+          "default": "column",
+          "options": [
+            {
+              "value": "column",
+              "label": "Column",
+              "hint": "Top to bottom",
+              "icon": null
+            },
+            {
+              "value": "row",
+              "label": "Row",
+              "hint": "Left to right",
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": {
+            "key": "display",
+            "values": [
+              "stack"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "distribute",
+          "label": "Distribute",
+          "section": "Layout",
+          "kind": "Choice",
+          "default": "center",
+          "options": [
+            {
+              "value": "start",
+              "label": "Start",
+              "hint": null,
+              "icon": "arrow-bar-to-up"
+            },
+            {
+              "value": "center",
+              "label": "Center",
+              "hint": null,
+              "icon": "arrow-bar-both"
+            },
+            {
+              "value": "end",
+              "label": "End",
+              "hint": null,
+              "icon": "arrow-bar-to-down"
+            },
+            {
+              "value": "space-between",
+              "label": "Space between",
+              "hint": null,
+              "icon": "arrow-autofit-content"
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Along the direction: left to right in a row, top to bottom in a column.",
+          "showWhen": {
+            "key": "display",
+            "values": [
+              "stack"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "align",
+          "label": "Align",
+          "section": "Layout",
+          "kind": "Choice",
+          "default": "center",
+          "options": [
+            {
+              "value": "start",
+              "label": "Start",
+              "hint": null,
+              "icon": "arrow-bar-to-up"
+            },
+            {
+              "value": "center",
+              "label": "Center",
+              "hint": null,
+              "icon": "arrow-bar-both"
+            },
+            {
+              "value": "end",
+              "label": "End",
+              "hint": null,
+              "icon": "arrow-bar-to-down"
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Across the direction: top to bottom in a row, left to right in a column.",
+          "showWhen": {
+            "key": "display",
+            "values": [
+              "stack"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "gap",
+          "label": "Gap",
+          "section": "Layout",
+          "kind": "Size",
+          "default": "8px",
+          "options": [
+            {
+              "value": "0px",
+              "label": "None",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "8px",
+              "label": "Small",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "16px",
+              "label": "Medium",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "24px",
+              "label": "Large",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": [
+            "px",
+            "%"
+          ],
+          "min": 0,
+          "max": 200,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": {
+            "key": "display",
+            "values": [
+              "stack"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "wrap",
+          "label": "Allow wrap",
+          "section": "Layout",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Components that don\u0027t fit go on to another line.",
+          "showWhen": {
+            "key": "display",
+            "values": [
+              "stack"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "padding",
+          "label": "Padding",
+          "section": "Spacing",
+          "kind": "Choice",
+          "default": "normal",
+          "options": [
+            {
+              "value": "normal",
+              "label": "Normal",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "none",
+              "label": "None",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "margin",
+          "label": "Margin",
+          "section": "Spacing",
+          "kind": "Choice",
+          "default": "none",
+          "options": [
+            {
+              "value": "normal",
+              "label": "Normal",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "none",
+              "label": "None",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "The space around it in its place.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        }
+      ],
+      "events": [
+        {
+          "name": "click",
+          "label": "Click",
+          "description": "A slide is clicked (not a button, link or field on it). A handler can be for one slide, or any.",
+          "source": "slides"
+        },
+        {
+          "name": "slideChange",
+          "label": "Slide change",
+          "description": "Another slide is shown.",
+          "source": null
+        }
+      ],
+      "methods": [
+        {
+          "name": "next",
+          "label": "Next",
+          "description": "Shows the next slide (after the last, the first).",
+          "parameters": []
+        },
+        {
+          "name": "previous",
+          "label": "Previous",
+          "description": "Shows the slide before (before the first, the last).",
+          "parameters": []
+        },
+        {
+          "name": "setSlide",
+          "label": "Set slide",
+          "description": "Shows a slide, by its id.",
+          "parameters": [
+            {
+              "name": "slide",
+              "label": "Slide",
+              "kind": "Text",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "show",
+          "label": "Show",
+          "description": "Shows the hero.",
+          "parameters": []
+        },
+        {
+          "name": "hide",
+          "label": "Hide",
+          "description": "Hides the hero.",
+          "parameters": []
+        }
+      ],
+      "slots": [
+        {
+          "name": "slide",
+          "label": "Slide",
+          "layout": "Grid",
+          "layoutProperty": "display",
+          "listProperty": "slides"
+        }
+      ],
+      "state": [
+        {
+          "name": "slide",
+          "type": "text",
+          "description": "The slide shown (its id)."
+        },
+        {
+          "name": "hidden",
+          "type": "boolean",
+          "description": "Whether it\u0027s hidden."
+        }
+      ],
+      "wholeWidth": true,
+      "sizing": "Fixed"
     },
     {
       "type": "fileInput",
@@ -7755,6 +8462,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -8079,6 +8787,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -8472,6 +9181,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -8823,6 +9533,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -9151,6 +9862,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -9515,6 +10227,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -9897,6 +10610,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -10279,6 +10993,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -10540,6 +11255,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -10920,6 +11636,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -11259,6 +11976,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -11608,6 +12326,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -12019,6 +12738,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -12405,6 +13125,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -12666,6 +13387,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -13046,6 +13768,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -13549,6 +14272,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -14070,6 +14794,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -14549,6 +15274,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -15126,6 +15852,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -15629,6 +16356,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -16137,6 +16865,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -16539,6 +17268,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -17037,6 +17767,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -17388,6 +18119,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -17652,6 +18384,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -17916,6 +18649,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -18376,6 +19110,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -18968,6 +19703,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -19632,6 +20368,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -20027,6 +20764,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -20409,6 +21147,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -20796,6 +21535,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -21129,6 +21869,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -21505,6 +22246,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -21838,6 +22580,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -22171,6 +22914,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -22504,6 +23248,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -22874,6 +23619,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -23207,6 +23953,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -23540,6 +24287,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -23855,6 +24603,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -24170,6 +24919,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -24503,6 +25253,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -24729,6 +25480,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -25171,6 +25923,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -25787,6 +26540,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -26269,6 +27023,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -26569,6 +27324,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -26921,6 +27677,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -27278,6 +28035,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -27529,6 +28287,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -27676,6 +28435,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -28023,6 +28783,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -28317,6 +29078,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -28549,6 +29311,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -28838,6 +29601,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -29103,6 +29867,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -29477,6 +30242,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     }
   ],
@@ -29666,6 +30432,7 @@
         "description": "A Record item: whether there\u0027s one."
       }
     ],
+    "wholeWidth": false,
     "sizing": "Hug"
   },
   "variableTypes": [

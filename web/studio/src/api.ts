@@ -506,7 +506,7 @@ export interface MailServerInfo { settings: MailServerSettings | null; updatedAt
 // The component types (ComponentCatalog on the server) and pages as saved in .gears/pages/.
 export type ComponentPlacement = 'Content' | 'Frame' | 'Page'
 export type SlotLayout = 'Grid' | 'Stack'
-export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons' | 'Steps' | 'ColumnSpans' | 'Rules' | 'Options' | 'TreeOptions' | 'Tags' | 'Date' | 'Dates' | 'Time' | 'DateTime' | 'Html' | 'Css' | 'Fields' | 'FormField' | 'ModuleInputs' | 'ModuleDataInputs' | 'ContainerFilters'
+export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons' | 'Steps' | 'ColumnSpans' | 'Slides' | 'Rules' | 'Options' | 'TreeOptions' | 'Tags' | 'Date' | 'Dates' | 'Time' | 'DateTime' | 'Html' | 'Css' | 'Fields' | 'FormField' | 'ModuleInputs' | 'ModuleDataInputs' | 'ContainerFilters'
   | 'Data' | 'Columns' | 'Chart' | 'Json' | 'Image' | 'Pdf' | 'Total' | 'Images' | 'Gallery' | 'ButtonItems' | 'MenuItems' | 'Link'
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 /** A choice; with an icon (a Tabler icon), the inspector shows the icon with the label as its tooltip. */
@@ -540,6 +540,8 @@ export interface ComponentType {
   properties: PropertyDefinition[]; events: EventDefinition[]; methods: MethodDefinition[]; slots: SlotDefinition[]
   /** The values others can read of it (expressions: ticketsTable.selectedRow). */
   state: StateDefinition[]
+  /** Always as wide as where it is (12 columns): a hero. */
+  wholeWidth?: boolean
 }
 /** A value others can read of a component; its type is text, number, boolean, date, list or object. */
 export interface StateDefinition { name: string; type: string; description: string }
@@ -602,6 +604,15 @@ export interface PageDocument {
 }
 export interface FooterButton { id: string; label: string; variant: 'solid' | 'outline' | 'ghost'; color: string }
 export interface ContainerStep { id: string; label: string }
+/**
+ * A hero's slide: its components are in the hero's slot named by its id, over its background (none,
+ * a color, or a picture fitted to it), with an optional fade from a color at one edge to transparent.
+ */
+export interface HeroSlide {
+  id: string; label: string; background: 'none' | 'color' | 'image'
+  color?: string | null; image?: MediaSource | null; fit?: 'cover' | 'contain' | null
+  fade?: 'none' | 'bottom' | 'top' | 'left' | 'right' | null; fadeColor?: string | null
+}
 /** An option: its value and label; an icon (a segment control's); in a checkbox tree, the value of the option it sits under. */
 export interface SelectOption { value: string; label: string; icon?: string | null; parent?: string | null }
 /** A rule an input's value must meet (see pages/validation.ts). */

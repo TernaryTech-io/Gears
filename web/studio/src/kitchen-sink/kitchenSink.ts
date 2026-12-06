@@ -87,8 +87,8 @@ export function kitchenSink(catalog: ComponentCatalog): PageDocument {
     const slot = t.slots[0]
     if (t.type === 'listView' || t.type === 'gridView') c.slots = { [slot!.name]: template(types) }
     else if (t.type === 'container' || t.type === 'collapsibleContainer') c.slots = { [slot!.name]: contents(types, t.type === 'collapsibleContainer') }
-    else if (t.type === 'steppedContainer' || t.type === 'tabbedContainer') {
-      const list = (t.properties.find(p => p.key === (t.type === 'steppedContainer' ? 'steps' : 'tabs'))?.default ?? []) as { id?: string; value?: string }[]
+    else if (t.type === 'steppedContainer' || t.type === 'tabbedContainer' || t.type === 'hero') {
+      const list = (t.properties.find(p => p.key === (t.type === 'steppedContainer' ? 'steps' : t.type === 'hero' ? 'slides' : 'tabs'))?.default ?? []) as { id?: string; value?: string }[]
       const first = list[0]?.id ?? list[0]?.value
       if (first) c.slots = { [first]: contents(types, false) }
     }

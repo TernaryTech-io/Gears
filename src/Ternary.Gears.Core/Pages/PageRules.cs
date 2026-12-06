@@ -812,6 +812,9 @@ public static partial class PageRules
                 // In a stack, order is the list's; only the width (in columns of 12) and height count.
                 add(child.Name, $"In {where}'s stack a component is 1 to {ComponentCatalog.Columns} columns wide and 0 to {MaxRows:N0} rows high.");
             }
+            // A hero is always the whole width.
+            if (type.WholeWidth && child.Layout is { } whole && (whole.W != ComponentCatalog.Columns || whole.X != 0))
+                add(child.Name, $"A {type.Label.ToLowerInvariant()} is the whole width: {ComponentCatalog.Columns} columns, from the first.");
             if (depth > MaxDepth)
             {
                 add(child.Name, $"Containers nest at most {MaxDepth} deep.");
@@ -831,7 +834,7 @@ public static partial class PageRules
                 add(component.Name, type.Slots.Count == 0
                     ? $"A {type.Label.ToLowerInvariant()} doesn't hold components."
                     : type.Slots.Any(s => s.ListProperty is not null)
-                        ? $"{component.Name} has no {type.Slots.First(s => s.ListProperty is not null).ListProperty switch { "tabs" => "tab", "columns" => "column", _ => "step" }} {slot}."
+                        ? $"{component.Name} has no {type.Slots.First(s => s.ListProperty is not null).ListProperty switch { "tabs" => "tab", "columns" => "column", "slides" => "slide", _ => "step" }} {slot}."
                         : $"A {type.Label.ToLowerInvariant()} has no {slot}.");
                 continue;
             }
@@ -944,6 +947,8 @@ public static partial class PageRules
                 return CheckButtons(value);
             case PropertyKind.Steps:
                 return CheckSteps(value);
+            case PropertyKind.Slides:
+                return CheckSlides(value);
             case PropertyKind.ColumnSpans:
                 return CheckColumnSpans(value);
             case PropertyKind.ButtonItems:
@@ -1568,6 +1573,60 @@ public static partial class PageRules
         return null;
     }
 
+    /// <summary>A hero's slides: at least one, each with its own id and a label, and a background that fits.</summary>
+    private static string? CheckSlides(JsonNode value)
+    {
+        if (value is not JsonArray array || array.Count == 0)
+            return "it must be a list of at least one slide.";
+        if (array.Count > ComponentCatalog.MaxSlides)
+            return $"a hero has at most {ComponentCatalog.MaxSlides} slides.";
+        string[] keys = ["id", "label", "background", "color", "image", "fit", "fade", "fadeColor"];
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        foreach (var item in array)
+        {
+            if (item is not JsonObject node)
+                return "each slide must be an object with an id and a label.";
+            if (node.Select(p => p.Key).FirstOrDefault(k => !keys.Contains(k)) is { } unknown)
+                return $"a slide has no setting {unknown}.";
+            HeroSlide? slide;
+            try
+            {
+                slide = node.Deserialize<HeroSlide>(Json);
+            }
+            catch (JsonException)
+            {
+                slide = null;
+            }
+            if (slide is null || !ComponentId().IsMatch(slide.Id))
+                return "each slide's id must be 1 to 40 letters, digits, - or _.";
+            if (!ids.Add(slide.Id))
+                return $"the id {slide.Id} is used twice.";
+            if (string.IsNullOrWhiteSpace(slide.Label) || slide.Label.Length > 100)
+                return "each slide needs a label of at most 100 characters.";
+            if (slide.Background is not ("none" or "color" or "image"))
+                return $"{slide.Label}'s background is none, color or image.";
+            if (slide.Color is { } color && !IsColor(color))
+                return $"{slide.Label}'s color is one of the theme's ({string.Join(", ", ComponentCatalog.Colors.Select(o => o.Value))}) or #rrggbb.";
+            if (slide.FadeColor is { } fadeColor && !IsColor(fadeColor))
+                return $"{slide.Label}'s fade color is one of the theme's or #rrggbb.";
+            if (slide.Fit is not (null or "cover" or "contain"))
+                return $"{slide.Label}'s picture fits as cover or contain.";
+            if (slide.Fade is not (null or "none" or "bottom" or "top" or "left" or "right"))
+                return $"{slide.Label}'s fade is none, bottom, top, left or right.";
+            if (node["image"] is { } image)
+            {
+                // Its URL is fixed: a slide's settings aren't worked out as expressions.
+                if (image is JsonObject source && PageExpressions.Has(source["url"]))
+                    return $"{slide.Label}'s picture URL is a fixed address, without {{{{ }}}}.";
+                if (CheckSource(image) is { } problem)
+                    return $"{slide.Label}'s picture: {problem}";
+            }
+        }
+        return null;
+    }
+
+    private static bool IsColor(string color) => ComponentCatalog.Colors.Any(o => o.Value == color) || HexColor().IsMatch(color);
+
     private static string? CheckSteps(JsonNode value)
     {
         if (value is not JsonArray array || array.Count == 0)
@@ -1644,8 +1703,9 @@ public static partial class PageRules
             {
                 var parts = component?.Props.GetValueOrDefault(list) as JsonArray
                     ?? ComponentCatalog.Find(component?.Type ?? "")?.Property(list)?.Default as JsonArray ?? [];
-                var part = list switch { "footerButtons" => "footer button", "buttons" => "button", _ => "menu item" };
-                if (!parts.Any(b => AsString(b?["id"]) == handler.Source && b?["divider"]?.GetValue<bool>() != true))
+                var part = list switch { "footerButtons" => "footer button", "buttons" => "button", "slides" => "slide", _ => "menu item" };
+                // A hero's click can be any slide's (no source).
+                if (!(list == "slides" && handler.Source is null) && !parts.Any(b => AsString(b?["id"]) == handler.Source && b?["divider"]?.GetValue<bool>() != true))
                     add(where, $"{handler.Event} needs a {part} to listen to; there's none with the id {handler.Source}.");
             }
             else if (handler.Source is not null)

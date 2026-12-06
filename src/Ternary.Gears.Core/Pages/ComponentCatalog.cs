@@ -69,6 +69,11 @@ public enum PropertyKind
     /// stack) and its width on a desktop, a tablet and a phone.
     /// </summary>
     ColumnSpans,
+    /// <summary>
+    /// A hero's slides: a list of <see cref="HeroSlide"/>, each with its own slot and background (none,
+    /// a color or a picture, with an optional fade to transparent).
+    /// </summary>
+    Slides,
     /// <summary>An input's validation rules: a list of <see cref="ValidationRule"/>.</summary>
     Rules,
     /// <summary>A select's options: a list of <see cref="SelectOption"/>.</summary>
@@ -239,6 +244,9 @@ public sealed record ComponentType(string Type, string Label, string Icon, strin
     /// <summary>The values others can read of it (<see cref="ComponentCatalog.StateOf"/>).</summary>
     public IReadOnlyList<StateDefinition> State => ComponentCatalog.StateOf(this);
 
+    /// <summary>Whether it's always as wide as where it is (12 columns): a hero.</summary>
+    public bool WholeWidth => Type == ComponentCatalog.Hero;
+
     /// <summary>How its height is decided (<see cref="ComponentCatalog.SizingOf"/>).</summary>
     public ComponentSizing Sizing => ComponentCatalog.SizingOf(Type);
 }
@@ -298,6 +306,16 @@ public static class ComponentCatalog
 
     /// <summary>Columns side by side (<see cref="PageColumn"/>), each a stack of components: how a page lays components beside each other.</summary>
     public const string ColumnsType = "columns";
+
+    /// <summary>
+    /// A hero: slides (<see cref="HeroSlide"/>) shown one at a time, fading from one to the next, each
+    /// a container on its own background; always 12 columns wide, and on the page itself it can reach
+    /// the window's edges.
+    /// </summary>
+    public const string Hero = "hero";
+
+    /// <summary>The most slides a hero has.</summary>
+    public const int MaxSlides = 12;
 
     /// <summary>The Field setting every input has: in a form, the model's property it edits.</summary>
     private static readonly PropertyDefinition FormFieldProperty = new("field", "Field", "Content", PropertyKind.FormField)
@@ -396,7 +414,7 @@ public static class ComponentCatalog
 
     /// <summary>The types with no height of their own: their place's (<see cref="ComponentSizing.Fixed"/>). Charts are too.</summary>
     private static readonly HashSet<string> Placed =
-        ["image", "circularImage", "icon", "divider", "imageGrid", "pdfViewer", "iframe", "html", "textArea", "codeEditor", "richTextEditor", "listBox", "recordFiles"];
+        ["image", "circularImage", "icon", "divider", "imageGrid", "pdfViewer", "iframe", "html", "textArea", "codeEditor", "richTextEditor", "listBox", "recordFiles", Hero];
 
     /// <summary>How a type's height is decided: it holds others, it takes its place's, or it hugs its content.</summary>
     public static ComponentSizing SizingOf(string type) =>
@@ -455,6 +473,9 @@ public static class ComponentCatalog
                 break;
             case "tabbedContainer":
                 state.Add(new("tab", "text", "The tab shown (its value)."));
+                break;
+            case Hero:
+                state.Add(new("slide", "text", "The slide shown (its id)."));
                 break;
             case "dataItem":
                 state.AddRange([new("loading", "boolean", "Whether a component reading it is loading."),
@@ -1548,6 +1569,62 @@ public static class ComponentCatalog
                 new("hide", "Hide", "Hides the container.", [])
             ],
             [new("tab", "Tab", SlotLayout.Grid, LayoutProperty: "display", ListProperty: "tabs")]),
+
+        new(Hero, "Hero", "carousel-horizontal", "Containers",
+            "Slides shown one at a time, fading from one to the next, each a container of its own on a picture, a color or nothing; dots move between them. "
+            + "Always the whole width: the theme's page width, or the window's.",
+            ComponentPlacement.Content, "hero", 12, 50,
+            [
+                new("slides", "Slides", Content, PropertyKind.Slides)
+                {
+                    Default = new JsonArray(
+                        new JsonObject { ["id"] = "slide1", ["label"] = "Slide 1", ["background"] = "none" },
+                        new JsonObject { ["id"] = "slide2", ["label"] = "Slide 2", ["background"] = "none" }),
+                    Help = "Each slide holds its own components, on its own background. Choose a slide's dot on the canvas to edit it."
+                },
+                new("fullWidth", "Full width", Appearance, PropertyKind.Boolean)
+                {
+                    Default = false,
+                    Help = "Out to the window's edges (beside the navigation), as the footer is; otherwise the theme's page width. On the page itself, not inside another component."
+                },
+                new("indicators", "Indicators", Appearance, PropertyKind.Choice)
+                {
+                    Default = "horizontal",
+                    Options = [new("horizontal", "Across the bottom", Icon: "dots"), new("vertical", "Down the side", Icon: "dots-vertical"), new("none", "None", Icon: "circle-off")],
+                    Help = "Dots, one for each slide; clicking one shows it."
+                },
+                new("showArrows", "Arrows", Appearance, PropertyKind.Boolean) { Default = false, Help = "Previous and next, at the sides." },
+                new("controls", "Dots and arrows", Appearance, PropertyKind.Choice)
+                {
+                    Default = "auto",
+                    Options = [new("auto", "Auto"), new("light", "Light"), new("dark", "Dark")],
+                    Help = "Auto: white on a picture or a color, the text's color on a slide without a background."
+                },
+                new("autoPlay", "Auto play", Interaction, PropertyKind.Boolean) { Default = false, Help = "Moves on to the next slide by itself, after the last back to the first. It waits while the pointer is on it." },
+                new("interval", "Every", Interaction, PropertyKind.Number) { Default = 5, Min = 1, Max = 600, Unit = "s", ShowWhen = new("autoPlay", ["true"]) },
+                .. ContainerProperties("", header: false, footer: false)
+                    .Where(p => p.Key is not ("title" or "height"))
+                    .Select(p => p.Key switch
+                    {
+                        "display" => p with { Default = "stack" },
+                        "distribute" or "align" => p with { Default = "center" },
+                        "showBorder" => p with { Default = false },
+                        "margin" => p with { Default = "none" },
+                        _ => p
+                    })
+            ],
+            [
+                new("click", "Click", "A slide is clicked (not a button, link or field on it). A handler can be for one slide, or any.", "slides"),
+                new("slideChange", "Slide change", "Another slide is shown.")
+            ],
+            [
+                new("next", "Next", "Shows the next slide (after the last, the first).", []),
+                new("previous", "Previous", "Shows the slide before (before the first, the last).", []),
+                new("setSlide", "Set slide", "Shows a slide, by its id.", [new("slide", "Slide", PropertyKind.Text, true)]),
+                new("show", "Show", "Shows the hero.", []),
+                new("hide", "Hide", "Hides the hero.", [])
+            ],
+            [new("slide", "Slide", SlotLayout.Grid, LayoutProperty: "display", ListProperty: "slides")]),
 
         new("fileInput", "File input", "file-upload", "Forms",
             "A file, picked or dropped, kept in the environment's File Storage. Its value is the file's id, name, size and type, as JSON; with Several files, a JSON list of them.",

@@ -22,7 +22,9 @@ const selected = computed(() => builder.selected.value === props.component.id)
 const moving = computed(() => drag.active && drag.mode === 'move' && drag.id === props.component.id)
 const resizing = computed(() => drag.active && drag.mode === 'resize' && drag.id === props.component.id)
 const hidden = computed(() => builder.shown(props.component, 'hidden') === true)
-const edges = computed(() => props.layout === 'Grid' && selected.value && builder.canEdit.value ? (['e', 'w', 's', 'se', 'sw'] as const) : [])
+// A hero is always the whole width: only its height changes.
+const edges = computed(() => !(props.layout === 'Grid' && selected.value && builder.canEdit.value) ? []
+  : builder.types.get(props.component.type)?.wholeWidth ? (['s'] as const) : (['e', 'w', 's', 'se', 'sw'] as const))
 // In a stack a component takes its width in columns of 12; on a grid the grid places it. Margin
 // None drops the space around it.
 const stackStyle = computed(() => {

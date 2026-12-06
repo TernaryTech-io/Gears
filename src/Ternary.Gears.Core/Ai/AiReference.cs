@@ -149,6 +149,11 @@ public static class AiReference
         - A "container" is a card: { "title": "Jobs by month" }, its components in its "body" slot. Each chart and list goes in one.
         - Inside a slot, a component's layout is on the slot's own 12 columns: { "x": 0, "y": 0, "w": 12, "h": 40 } (charts and tables 40 rows, cards 10).
         - A "tabbedContainer" has tabs ({ "value": "details", "label": "Details", "icon": "list-details" }), each tab a slot named by its value.
+        - A "hero" is a banner of slides at the top of a landing page, always the whole width (w 12, x 0): "slides" are
+          { "id": "welcome", "label": "Welcome", "background": "image", "image": { "from": "url", "url": "https://..." }, "fade": "bottom" }
+          (background none, color with "color", or image; fade none, bottom, top, left or right, with "fadeColor"), each a slot named by its id,
+          a stack by default (text and buttons, centered). "fullWidth": true reaches the window's edges; "autoPlay" with "interval" (seconds) moves on by itself.
+          Its click event can be one slide's ("source": the slide's id) or any slide's (no source): { "event": "click", "source": "welcome", "action": "goTo", ... }.
 
         A dashboard (the app's first page):
         - Row 1: 3 or 4 cards, span 3 (tablet 6): statCard (a Count or Sum of a data item) and trendCard (a total with how it went, by month).

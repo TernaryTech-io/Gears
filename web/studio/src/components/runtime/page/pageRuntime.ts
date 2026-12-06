@@ -363,7 +363,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     const to = Math.max(0, Math.min(all.length - 1, index))
     if (!all[to] || to === step(component)) return
     shownStep[component.id] = all[to].id
-    fire(component, component.type === 'tabbedContainer' ? 'tabChange' : 'stepChange')
+    fire(component, component.type === 'tabbedContainer' ? 'tabChange' : component.type === 'hero' ? 'slideChange' : 'stepChange')
   }
 
   // ---- Inputs: their values (the default until changed), what's wrong with them once checked,
@@ -1217,6 +1217,7 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       }
       if (component.type === 'steppedContainer') own.step = steps(component)[step(component)]?.id ?? null
       if (component.type === 'tabbedContainer') own.tab = steps(component)[step(component)]?.id ?? null
+      if (component.type === 'hero') own.slide = steps(component)[step(component)]?.id ?? null
       return Object.fromEntries(declared.map(s => [s.name, own[s.name] ?? null]))
     }
     const item = itemNamed(name)
@@ -1450,8 +1451,17 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
       case 'expand': return setCollapsed(component, false)
       case 'collapse': return setCollapsed(component, true)
       case 'toggleCollapse': return setCollapsed(component, !collapsed(component))
-      case 'next': return setStep(component, step(component) + 1)
-      case 'previous': return setStep(component, step(component) - 1)
+      // A hero goes round: after the last, the first.
+      case 'next': return setStep(component, component.type === 'hero' ? (step(component) + 1) % Math.max(1, steps(component).length) : step(component) + 1)
+      case 'previous': {
+        const count = Math.max(1, steps(component).length)
+        return setStep(component, component.type === 'hero' ? (step(component) - 1 + count) % count : step(component) - 1)
+      }
+      case 'setSlide': {
+        const index = steps(component).findIndex(s => s.id === String(params.slide ?? ''))
+        if (index < 0) return console.warn(`Page ${page.name}: ${component.name} has no slide ${String(params.slide)}.`), false
+        return setStep(component, index)
+      }
       case 'setTab': {
         const index = steps(component).findIndex(s => s.id === String(params.tab ?? ''))
         if (index < 0) return console.warn(`Page ${page.name}: ${component.name} has no tab ${String(params.tab)}.`), false

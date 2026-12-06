@@ -17,6 +17,7 @@ import PageListView from './PageListView.vue'
 import PageForm from './PageForm.vue'
 import PageModule from './PageModule.vue'
 import PageColumns from './PageColumns.vue'
+import PageHero from './PageHero.vue'
 import InputView from '../../pages/InputView.vue'
 import TableView from '../../pages/TableView.vue'
 import ChartView from '../../pages/charts/ChartView.vue'
@@ -197,4 +198,5 @@ const box = computed(() => (fixed.value ? { height: height.value } : props.stack
   <PageModule v-else-if="component.type === 'module'" :component="component" :height="height" />
   <PageListView v-else-if="component.type === 'listView' || component.type === 'gridView'" :component="component" :height="height" />
   <PageContainer v-else-if="['container', 'collapsibleContainer', 'steppedContainer', 'tabbedContainer'].includes(component.type)" :component="component" :height="height" />
+  <PageHero v-else-if="component.type === 'hero'" :component="component" :height="height" />
 </template>

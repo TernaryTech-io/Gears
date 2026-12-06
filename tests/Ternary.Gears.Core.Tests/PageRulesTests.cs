@@ -268,6 +268,59 @@ public class PageRulesTests
     }
 
     [Fact]
+    public void A_heros_slides_are_its_slots_each_with_a_background_and_it_is_the_whole_width()
+    {
+        PageComponent Hero(JsonArray? slides = null, int width = 12) => new()
+        {
+            Id = "h", Type = ComponentCatalog.Hero, Name = "banner", Layout = new() { X = 0, Y = 20, W = width, H = 50 },
+            Props = slides is null ? [] : new() { ["slides"] = slides },
+            Slots = { ["slide1"] = [new() { Id = "x", Type = "text", Name = "inSlide", Layout = new() { W = 12, H = 5 } }] }
+        };
+        JsonObject Slide(string id, Action<JsonObject>? change = null)
+        {
+            var slide = new JsonObject { ["id"] = id, ["label"] = id, ["background"] = "none" };
+            change?.Invoke(slide);
+            return slide;
+        }
+
+        // Its defaults: two slides, a stack.
+        Assert.Empty(PageRules.Validate(With(p => p.Components.Add(Hero()))));
+        Assert.Equal(SlotLayout.Stack, PageRules.All(With(p => p.Components.Add(Hero()))).Single(c => c.Component.Id == "x").Layout);
+        // Backgrounds: a color, a picture with a fade.
+        Assert.Empty(PageRules.Validate(With(p => p.Components.Add(Hero([
+            Slide("slide1", s => { s["background"] = "color"; s["color"] = "#1d4ed8"; }),
+            Slide("slide2", s =>
+            {
+                s["background"] = "image"; s["image"] = new JsonObject { ["from"] = "url", ["name"] = null, ["url"] = "https://example.com/a.jpg" };
+                s["fit"] = "contain"; s["fade"] = "bottom"; s["fadeColor"] = "primary";
+            })
+        ])))));
+        Contains("has no slide slide9", Issues(p => { var h = Hero(); h.Slots["slide9"] = []; p.Components.Add(h); }));
+        Contains("at least one slide", Issues(p => p.Components.Add(Hero([]))));
+        Contains("the id slide1 is used twice", Issues(p => p.Components.Add(Hero([Slide("slide1"), Slide("slide1")]))));
+        Contains("background is none, color or image", Issues(p => p.Components.Add(Hero([Slide("slide1", s => s["background"] = "video")]))));
+        Contains("color is one of the theme's", Issues(p => p.Components.Add(Hero([Slide("slide1", s => s["color"] = "pink")]))));
+        Contains("fade is none, bottom, top, left or right", Issues(p => p.Components.Add(Hero([Slide("slide1", s => s["fade"] = "middle")]))));
+        Contains("a slide has no setting caption", Issues(p => p.Components.Add(Hero([Slide("slide1", s => s["caption"] = "Hi")]))));
+        Contains("its URL must start with https://", Issues(p => p.Components.Add(Hero([Slide("slide1", s =>
+            s["image"] = new JsonObject { ["from"] = "url", ["url"] = "javascript:alert(1)" })]))));
+        Contains("a fixed address", Issues(p => p.Components.Add(Hero([Slide("slide1", s =>
+            s["image"] = new JsonObject { ["from"] = "url", ["url"] = "{{ page.params.picture }}" })]))));
+        Contains($"at most {ComponentCatalog.MaxSlides} slides", Issues(p => p.Components.Add(Hero([.. Enumerable.Range(1, 13).Select(i => (JsonNode)Slide($"s{i}"))]))));
+        // Always the whole width.
+        Contains("A hero is the whole width", Issues(p => p.Components.Add(Hero(width: 6))));
+        Assert.True(ComponentCatalog.Find(ComponentCatalog.Hero)!.WholeWidth);
+        Assert.Equal(ComponentSizing.Fixed, ComponentCatalog.Find(ComponentCatalog.Hero)!.Sizing);
+
+        // Its click: one slide's, or any slide's (no source); not a slide it hasn't.
+        Assert.Empty(PageRules.Validate(With(p => { var h = Hero(); h.Events.Add(Handler("c", "click", "details", "show", source: "slide2")); p.Components.Add(h); })));
+        Assert.Empty(PageRules.Validate(With(p => { var h = Hero(); h.Events.Add(Handler("c", "click", "details", "show")); p.Components.Add(h); })));
+        Contains("needs a slide to listen to; there's none with the id slide7",
+            Issues(p => { var h = Hero(); h.Events.Add(Handler("c", "click", "details", "show", source: "slide7")); p.Components.Add(h); }));
+        Assert.Equal(["slide", "hidden"], ComponentCatalog.Find(ComponentCatalog.Hero)!.State.Select(s => s.Name));
+    }
+
+    [Fact]
     public void A_tables_data_and_columns_are_checked()
     {
         PageComponent Table(JsonObject data, JsonArray? columns = null) => new()

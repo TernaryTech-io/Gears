@@ -608,7 +608,7 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
       ? [{ id: p.id, label: String(p.label || p.tooltip || p.icon || p.id) }] : [])
   }
   /** What a part is called: a footer button, a button, a menu item. */
-  const partNoun = (list: string) => ({ footerButtons: 'Footer button', buttons: 'Button', items: 'Menu item' } as Record<string, string>)[list] ?? 'Part'
+  const partNoun = (list: string) => ({ footerButtons: 'Footer button', buttons: 'Button', items: 'Menu item', slides: 'Slide' } as Record<string, string>)[list] ?? 'Part'
 
   // ---- Expressions, as the canvas shows them ----
 
@@ -698,7 +698,7 @@ export function createBuilder(catalog: ComponentCatalog, canEdit: Ref<boolean>) 
       // Steps are named by their id, tabs by their value.
       const kept = new Set(Array.isArray(value) ? value.map(v => (v && typeof v === 'object' && !Array.isArray(v) ? String(v.id ?? v.value) : '')) : [])
       const lost = Object.entries(component.slots ?? {}).filter(([name, list]) => !kept.has(name) && list.length)
-      const what = key === 'tabs' ? 'tab' : key === 'columns' ? 'column' : 'step'
+      const what = key === 'tabs' ? 'tab' : key === 'columns' ? 'column' : key === 'slides' ? 'slide' : 'step'
       if (lost.length && !confirm(`Remove ${lost.length === 1 ? `a ${what}` : `${lost.length} ${what}s`} and the components in ${lost.length === 1 ? 'it' : 'them'}?`)) return
     }
     change(p => {

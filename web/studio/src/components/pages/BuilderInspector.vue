@@ -32,6 +32,7 @@ import FormFieldField from './FormFieldField.vue'
 import ModuleInputsField from './ModuleInputsField.vue'
 import ModuleDataInputsField from './ModuleDataInputsField.vue'
 import ContainerFiltersField from './ContainerFiltersField.vue'
+import SlidesField from './SlidesField.vue'
 import { api, errorText } from '../../api'
 import { fieldsFor, savesTo, usePageData } from './pageData'
 
@@ -174,6 +175,8 @@ function applyName() {
 // Its place on a grid, in columns and rows; in a stack, only its width and height.
 const onGrid = computed(() => location.value?.layout === 'Grid' && !!component.value?.layout)
 const inStack = computed(() => location.value?.layout === 'Stack' && !!component.value)
+/** A hero: always 12 columns wide, from the first. */
+const wholeWidth = computed(() => !!component.value && builder.types.get(component.value.type)?.wholeWidth === true)
 function setSize(key: 'w' | 'h', value: number | null | undefined) {
   const target = component.value
   if (!target || value == null) return
@@ -335,6 +338,8 @@ const where = computed(() => {
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <MediaSourceField v-else-if="(definition.kind === 'Image' || definition.kind === 'Pdf') && component" :definition="definition" :component="component"
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
+            <SlidesField v-else-if="definition.kind === 'Slides' && component" :definition="definition" :component="component"
+              :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <ImagesField v-else-if="definition.kind === 'Images' && component" :definition="definition"
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <GalleryField v-else-if="definition.kind === 'Gallery' && component" :definition="definition" :component="component"
@@ -367,8 +372,8 @@ const where = computed(() => {
           </div>
           <template v-if="section === 'Spacing' && onGrid">
             <div class="place-grid">
-              <label for="place-column">Column<TInputNumber id="place-column" :model-value="component!.layout!.x + 1" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setPlace('x', v == null ? v : v - 1)" /></label>
-              <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout!.w" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setPlace('w', v)" /></label>
+              <label for="place-column">Column<TInputNumber id="place-column" :model-value="component!.layout!.x + 1" size="sm" :min="1" :max="12" :disabled="disabled || wholeWidth" @update:model-value="v => setPlace('x', v == null ? v : v - 1)" /></label>
+              <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout!.w" size="sm" :min="1" :max="12" :disabled="disabled || wholeWidth" @update:model-value="v => setPlace('w', v)" /></label>
               <label for="place-row">Row<TInputNumber id="place-row" :model-value="component!.layout!.y + 1" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('y', v == null ? v : v - 1)" /></label>
               <label for="place-height">Height<TInputNumber id="place-height" :model-value="component!.layout!.h" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('h', v)" /></label>
             </div>
@@ -380,17 +385,17 @@ const where = computed(() => {
       <section v-if="inStack" class="inspector-section">
         <h4 class="inspector-section-title">Size</h4>
         <div class="place-grid">
-          <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout?.w ?? 12" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setSize('w', v)" /></label>
+          <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout?.w ?? 12" size="sm" :min="1" :max="12" :disabled="disabled || wholeWidth" @update:model-value="v => setSize('w', v)" /></label>
           <label for="place-height">Height<TInputNumber id="place-height" :model-value="component!.layout?.h ?? builder.types.get(component!.type)?.height ?? 5" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setSize('h', v)" /></label>
         </div>
-        <div class="small text-secondary">In a stack: columns of 12 wide, rows high (rows of {{ builder.catalog.rowHeight }} px at comfortable density).</div>
+        <div class="small text-secondary">In a stack: columns of 12 wide, rows high (rows of {{ builder.catalog.rowHeight }} px at comfortable density).{{ wholeWidth ? ` A ${builder.types.get(component!.type)?.label.toLowerCase()} is always the whole width.` : '' }}</div>
       </section>
 
       <section v-if="onGrid && !sections.some(s => s.section === 'Spacing')" class="inspector-section">
         <h4 class="inspector-section-title">Spacing</h4>
         <div class="place-grid">
-          <label for="place-column">Column<TInputNumber id="place-column" :model-value="component!.layout!.x + 1" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setPlace('x', v == null ? v : v - 1)" /></label>
-          <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout!.w" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setPlace('w', v)" /></label>
+          <label for="place-column">Column<TInputNumber id="place-column" :model-value="component!.layout!.x + 1" size="sm" :min="1" :max="12" :disabled="disabled || wholeWidth" @update:model-value="v => setPlace('x', v == null ? v : v - 1)" /></label>
+          <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout!.w" size="sm" :min="1" :max="12" :disabled="disabled || wholeWidth" @update:model-value="v => setPlace('w', v)" /></label>
           <label for="place-row">Row<TInputNumber id="place-row" :model-value="component!.layout!.y + 1" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('y', v == null ? v : v - 1)" /></label>
           <label for="place-height">Height<TInputNumber id="place-height" :model-value="component!.layout!.h" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('h', v)" /></label>
         </div>

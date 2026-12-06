@@ -120,7 +120,7 @@ const buttonColor = (color: string) => ({ primary: 'primary', secondary: 'neutra
               </div>
             </section>
           </template>
-          <section :class="['page-sheet', { flush: !pagePadding }]" :style="sheetStyle" @click.stop="builder.select(null)">
+          <section :class="['page-sheet', { flush: !pagePadding }]" :style="sheetStyle" data-full-bleed @click.stop="builder.select(null)">
             <h2 v-if="title" class="page-title mb-3">{{ title }}</h2>
             <StackSurface :owner="PAGE" :list="page.components ?? []" :stack-style="column" fill />
           </section>

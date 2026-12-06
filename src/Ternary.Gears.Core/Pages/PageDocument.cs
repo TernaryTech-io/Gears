@@ -397,6 +397,38 @@ public sealed class PageColumn
     public JsonNode? Phone { get; set; }
 }
 
+/// <summary>
+/// A hero's slide: its components are in the hero's slot named by its id, over its background:
+/// none, a color (a theme color's name or #rrggbb) or a picture (as an Image's source, fitted), and,
+/// over that, an optional fade from a color at one edge to transparent across the slide.
+/// </summary>
+public sealed class HeroSlide
+{
+    /// <summary>Unique among the hero's slides; names its slot, and <c>setSlide</c> takes it.</summary>
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary>What it's called: the builder's, its dot's tooltip, and screen readers'.</summary>
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary><c>none</c>, <c>color</c> or <c>image</c>.</summary>
+    public string Background { get; set; } = "none";
+
+    /// <summary>A color background's color.</summary>
+    public string? Color { get; set; }
+
+    /// <summary>A picture background: where it comes from, as an Image's <c>src</c>.</summary>
+    public JsonObject? Image { get; set; }
+
+    /// <summary>How the picture fills the slide: <c>cover</c> (the default) or <c>contain</c>.</summary>
+    public string? Fit { get; set; }
+
+    /// <summary>The fade's edge, where its color is strongest: <c>none</c> (the default), <c>bottom</c>, <c>top</c>, <c>left</c> or <c>right</c>.</summary>
+    public string? Fade { get; set; }
+
+    /// <summary>The fade's color, as <see cref="Color"/>; black when it isn't set.</summary>
+    public string? FadeColor { get; set; }
+}
+
 /// <summary>A step of a stepped container; its components are in the container's slot named by its id.</summary>
 public sealed class ContainerStep
 {
