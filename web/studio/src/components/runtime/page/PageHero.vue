@@ -7,6 +7,8 @@
 // slide, but not on a button, link or field in it, reports click with the slide's id.
 // On the page itself (not inside another component, nor in a module), Full width takes it out to
 // the edges beside the navigation, as the footer: the app's page wrapper's, the canvas sheet's.
+// First on a page without its header (the canvas has none), it reaches up to the top edge too,
+// over the page's padding: right under the navigation.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { HeroSlide, PageComponent } from '../../../api'
 import { containerLook, stackLook } from '../../pages/look'
@@ -35,8 +37,9 @@ const go = (method: string, params: Record<string, string> = {}) => runtime.call
 // ---- Full width: out to the bounds' edges, measured from where it would be. ----
 const place = ref<HTMLElement | null>(null)
 /** Out to the edges: where it starts and how wide it is, and how far in its content stays (where the page's content is, as the footer's). */
-const bleed = ref<{ left: number; width: number; inLeft: number; inRight: number } | null>(null)
+const bleed = ref<{ left: number; width: number; inLeft: number; inRight: number; up: number } | null>(null)
 const wanted = computed(() => prop('fullWidth') === true && !runtime.data.module && (runtime.page.components ?? []).some(c => c.id === props.component.id))
+const first = computed(() => runtime.page.components?.[0]?.id === props.component.id)
 // Beside a split panel, its edges are the page's own: it doesn't spread over the panel.
 const boundsOf = (element: HTMLElement) => (element.closest('.rt-row')?.querySelector(':scope > .rt-split')
   ? element.closest<HTMLElement>('.rt-main') : element.closest<HTMLElement>('[data-full-bleed], .page-wrapper'))
@@ -53,7 +56,9 @@ function measure() {
   const scale = element.offsetWidth ? at.width / element.offsetWidth : 1
   bleed.value = {
     left: Math.round((edges.left - at.left) / scale), width: Math.round(edges.width / scale),
-    inLeft: Math.max(0, Math.round((at.left - edges.left) / scale)), inRight: Math.max(0, Math.round((edges.right - at.right) / scale))
+    inLeft: Math.max(0, Math.round((at.left - edges.left) / scale)), inRight: Math.max(0, Math.round((edges.right - at.right) / scale)),
+    // Its place doesn't move, so this doesn't change as it's applied.
+    up: first.value && !bounds.querySelector('.page-header') ? Math.max(0, Math.round((at.top - edges.top) / scale)) : 0
   }
 }
 let observer: ResizeObserver | null = null
@@ -65,7 +70,7 @@ onMounted(() => {
   window.addEventListener('resize', measure)
   measure()
 })
-watch(wanted, () => measure())
+watch([wanted, first], () => measure())
 
 // ---- Auto play: it waits while the pointer or the focus is on it. ----
 const section = ref<HTMLElement | null>(null)
@@ -101,6 +106,7 @@ const style = computed(() => {
   return [
     prop('showBorder') === true ? { ...look, borderStyle: 'solid' } : {},
     bleed.value ? { marginLeft: `${bleed.value.left}px`, width: `${bleed.value.width}px`, borderRadius: '0' } : {},
+    bleed.value?.up ? { top: `-${bleed.value.up}px`, height: `calc(100% + ${bleed.value.up}px)` } : {},
     { '--hero-controls': controlsColor(prop('controls'), shown.value) }
   ]
 })
@@ -114,7 +120,7 @@ const style = computed(() => {
           :aria-label="`${shown.label} (${current + 1} of ${slides.length})`" :tabindex="clickable ? 0 : undefined" @click="click" @keydown.enter.self="click">
           <div v-if="fadeOf(shown)" class="rt-hero-fade" :style="fadeOf(shown)!" />
           <div v-if="slot" :class="['rt-hero-body', { 'p-0': prop('padding') === 'none', design: design?.editable }]"
-            :style="bleed ? { '--hero-in-left': `${bleed.inLeft}px`, '--hero-in-right': `${bleed.inRight}px` } : undefined">
+            :style="bleed ? { '--hero-in-left': `${bleed.inLeft}px`, '--hero-in-right': `${bleed.inRight}px`, '--hero-in-top': `${bleed.up}px` } : undefined">
             <template v-if="design?.editable">
               <component :is="design.Stack" v-if="slot.layout === 'Stack'" :owner="component.id" :slot-name="slot.name" :list="list" :stack-style="stack.style" :row="stack.row" fill />
               <component :is="design.Grid" v-else :owner="component.id" :slot-name="slot.name" :list="list" fill />
@@ -152,8 +158,8 @@ const style = computed(() => {
 .rt-hero-fade { position: absolute; inset: 0; pointer-events: none; }
 .rt-hero-body { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: auto;
   --hero-pad: var(--t-space-4, 1rem);
-  padding: var(--hero-pad) calc(var(--hero-in-right, 0px) + var(--hero-pad)) var(--hero-pad) calc(var(--hero-in-left, 0px) + var(--hero-pad)); }
-.rt-hero-body.p-0 { padding: 0 var(--hero-in-right, 0px) 0 var(--hero-in-left, 0px) !important; }
+  padding: calc(var(--hero-in-top, 0px) + var(--hero-pad)) calc(var(--hero-in-right, 0px) + var(--hero-pad)) var(--hero-pad) calc(var(--hero-in-left, 0px) + var(--hero-pad)); }
+.rt-hero-body.p-0 { padding: var(--hero-in-top, 0px) var(--hero-in-right, 0px) 0 var(--hero-in-left, 0px) !important; }
 .rt-hero-body > :deep(*) { flex: 1 1 auto; }
 /* The slides cross-fade: the one leaving and the one coming are on top of each other. */
 .rt-hero-fade-enter-active, .rt-hero-fade-leave-active { transition: opacity 0.6s ease; }

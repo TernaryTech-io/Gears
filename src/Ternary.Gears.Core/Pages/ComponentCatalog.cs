@@ -1277,6 +1277,11 @@ public static class ComponentCatalog
                     Options = NotificationPositions,
                     Help = "Where its notifications show: Show notification's, and its toasts'."
                 },
+                new("header", "Show the header", Appearance, PropertyKind.Boolean)
+                {
+                    Default = true,
+                    Help = "Whether the page's header (its title, or the breadcrumbs) shows at the top. Off, a Full width hero first on the page reaches up to the navigation."
+                },
                 new("footer", "Show the footer", Appearance, PropertyKind.Boolean)
                 {
                     Default = true,

@@ -450,6 +450,24 @@
           "picker": null
         },
         {
+          "key": "header",
+          "label": "Show the header",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": true,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Whether the page\u0027s header (its title, or the breadcrumbs) shows at the top. Off, a Full width hero first on the page reaches up to the navigation.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
           "key": "footer",
           "label": "Show the footer",
           "section": "Appearance",

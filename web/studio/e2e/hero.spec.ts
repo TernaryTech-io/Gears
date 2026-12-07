@@ -29,7 +29,8 @@ const home = {
     text('shownText', 'Shown: {{ banner.slide }}')
   ]
 }
-const show = { name: 'Show', props: { title: 'Show' }, components: [hero({ autoPlay: true, interval: 1 })] }
+const show = { name: 'Show', props: { title: 'Show', header: false }, components: [hero({ autoPlay: true, interval: 1 })] }
+const bare = { name: 'Bare', props: { title: 'Bare', header: false }, components: [hero({ fullWidth: true }), text('afterText', 'After the hero')] }
 const tour = { name: 'Tour', props: { title: 'The tour' }, components: [] }
 
 async function serve(page: Page, saved: unknown[] = []) {
@@ -47,7 +48,7 @@ async function serve(page: Page, saved: unknown[] = []) {
     if (path === '/api/projects/p1/app-stub') return json(route, { stub: 'agency' })
     if (path === '/api/projects/p1/environments/development/runtime')
       return json(route, {
-        environment: 'development', commit: 'abc', role: 'Owner', models: [], pages: [home, show, tour], modules: [], groups: [], footer: null, files: null, resultLimit: 2000,
+        environment: 'development', commit: 'abc', role: 'Owner', models: [], pages: [home, show, tour, bare], modules: [], groups: [], footer: null, files: null, resultLimit: 2000,
         app: { kind: 'development', status: 'Running', commit: 'abc', started: at, message: null, wanted: true, address: 'http://localhost', stub: 'agency' },
         builder: { commit: 'abc', hasApplication: true, theme: {}, logo: false, frameDomains: null,
           navigation: { menu: [{ name: 'Home', children: [] }, { name: 'Show', children: [] }, { name: 'Tour', children: [] }], hidden: [], access: {}, files: null } }
@@ -77,6 +78,7 @@ test('In the app, a hero reaches the edges, moves between its slides, and a slid
   const banner = page.getByRole('region', { name: 'banner' })
   await expect(banner.getByText('Welcome aboard')).toBeVisible()
   await expect(page.getByText('Shown: welcome')).toBeVisible()
+  await expect(page.locator('.page-header')).toHaveCount(1)
   await expect(banner.getByRole('group', { name: 'Welcome (1 of 2)' })).toHaveCSS('background-color', 'rgb(29, 78, 216)')
 
   // Full width: the page wrapper's edges, though the page is 900px wide in the theme's container.
@@ -109,11 +111,27 @@ test('In the app, a hero reaches the edges, moves between its slides, and a slid
   await expect(page).toHaveURL(/\/Tour$/)
 })
 
+test('First on a page without its header, a full-width hero reaches up to the navigation', async ({ page }) => {
+  await serve(page)
+  await page.goto('/projects/p1/app/development/Bare')
+  const banner = page.getByRole('region', { name: 'banner' })
+  await expect(banner.getByText('Welcome aboard')).toBeVisible()
+  await expect(page.locator('.page-header')).toHaveCount(0)
+  const wrapper = (await page.locator('.page-wrapper').boundingBox())!
+  const box = (await banner.boundingBox())!
+  expect(Math.abs(box.y - wrapper.y)).toBeLessThanOrEqual(1)
+  // Its content and what's under it stay where they were.
+  expect((await banner.getByText('Welcome aboard').boundingBox())!.y).toBeGreaterThan(box.y + 20)
+  expect((await page.getByText('After the hero').boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height)
+})
+
 test('Auto play moves on by itself, going round, and waits while the pointer is on the hero', async ({ page }) => {
   await serve(page)
   await page.goto('/projects/p1/app/development/Show')
   const banner = page.getByRole('region', { name: 'banner' })
   await expect(banner.getByText('Welcome aboard')).toBeVisible()
+  // The page turns its header off.
+  await expect(page.locator('.page-header')).toHaveCount(0)
   // Not full width: in the page.
   expect((await banner.boundingBox())!.x).toBeGreaterThan((await page.locator('.page-wrapper').boundingBox())!.x + 4)
   await expect(banner.getByText('Take the tour')).toBeVisible({ timeout: 4000 })
