@@ -84,7 +84,20 @@ public static class GearsServer
         app.UseExceptionHandler(error => error.Run(ErrorHandling.WriteProblemAsync));
         app.UseStatusCodePages();
         app.UseDefaultFiles();
-        app.UseStaticFiles();
+        // The Studio as an installable app: its manifest, and its service worker, which is never cached
+        // (a browser checks it for updates; a stale one would stay in charge).
+        var types = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
+        types.Mappings[".webmanifest"] = "application/manifest+json";
+        var files = new StaticFileOptions
+        {
+            ContentTypeProvider = types,
+            OnPrepareResponse = file =>
+            {
+                if (file.File.Name is "sw.js" or "manifest.webmanifest" or "index.html" or "offline.html")
+                    file.Context.Response.Headers.CacheControl = "no-cache";
+            }
+        };
+        app.UseStaticFiles(files);
         app.UseAuthentication();
         app.UseMiddleware<SetupGate>();
         app.UseAuthorization();
@@ -130,7 +143,7 @@ public static class GearsServer
         app.MapWebHookEndpoints();
 
         // Everything else is the Studio (a single-page app).
-        app.MapFallbackToFile("index.html");
+        app.MapFallbackToFile("index.html", files);
 
         app.Lifetime.ApplicationStarted.Register(() =>
         {

@@ -18,7 +18,8 @@ export default defineConfig({
   reporter: [['list'], ['html', { outputFolder: 'e2e/.report', open: 'never' }]],
   timeout: 120_000,
   expect: { timeout: 15_000, toHaveScreenshot: { maxDiffPixels: 50, animations: 'disabled', caret: 'hide' } },
-  use: { baseURL: 'http://localhost:5174', ...devices['Desktop Chrome'], deviceScaleFactor: 1 },
+  // Service workers are off but in the spec for them (pwa.spec.ts): page.route doesn't see what one fetches.
+  use: { baseURL: 'http://localhost:5174', ...devices['Desktop Chrome'], deviceScaleFactor: 1, serviceWorkers: 'block' },
   webServer: {
     command: 'npx vite --port 5174 --strictPort',
     url: 'http://localhost:5174/kitchen-sink',
