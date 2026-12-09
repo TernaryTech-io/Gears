@@ -6,8 +6,10 @@
 // credential, secret and storage's location, mail, and the User Groups its pages are limited to.
 import { computed, onMounted, ref } from 'vue'
 import type { StepItem } from '@ternarytech-io/gears-ui'
-import { api, errorText, type ExportNeeds, type GearsExportDocument, type ImportPlan, type Project, type Provider, type ProviderInfo, type StorageView } from '../api'
+import { api, errorText, type BuildRun, type ExportNeeds, type GearsExportDocument, type ImportPlan, type Project, type Provider, type ProviderInfo, type StorageView } from '../api'
 import StudioPage from '../components/StudioPage.vue'
+import DatabaseConnectionForm from '../components/DatabaseConnectionForm.vue'
+import BuildLog from '../components/BuildLog.vue'
 import CredentialModal from '../components/CredentialModal.vue'
 import StorageLocationModal from '../components/StorageLocationModal.vue'
 import { kindName } from '../components/sharing/sharing'
@@ -63,8 +65,8 @@ const providers = ref<ProviderInfo[]>([])
 const form = ref({ name: '', provider: 'PgSql' as Provider, connectionString: '' })
 const providerNames: Record<Provider, string> = { PgSql: 'PostgreSQL', MsSql: 'SQL Server', MySql: 'MySQL', SqlLite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB' }
 const providerItems = computed(() => providers.value.map(p => ({ value: p.provider, label: providerNames[p.provider] + (p.provider === file.value?.document.provider ? ' (as designed)' : '') })))
-const fileProvider = computed(() => ['SqlLite', 'LiteDb'].includes(form.value.provider))
-const projectReady = computed(() => !!form.value.name.trim() && (fileProvider.value || !!form.value.connectionString.trim()))
+const connectionReady = ref(false)
+const projectReady = computed(() => !!form.value.name.trim() && connectionReady.value)
 
 // The review: what it holds, by kind, and what may need changing.
 const plan = ref<ImportPlan | null>(null)
@@ -90,35 +92,39 @@ const needs = computed<ExportNeeds | null>(() => plan.value?.needs ?? null)
 const needCount = computed(() => !needs.value ? 0
   : needs.value.credentials.length + needs.value.secrets.length + needs.value.storages.length + (needs.value.mail ? 1 : 0) + needs.value.groups.length)
 
-// Made: the new project, and its save's run.
+// Made: the new project, saved and built in Development, so its database exists: what it needs
+// (credentials and secrets in the Vault, storages' locations, groups) is kept there.
 const project = ref<string | null>(null)
-const runLog = ref('')
+const runId = ref<string | null>(null)
+const buildFailed = ref(false)
 async function create() {
-  if (!file.value) return
+  if (!file.value || project.value) return
   busy.value = true
   error.value = ''
   try {
-    const started = await api.importProject(file.value.document, form.value.name.trim(), form.value.provider, fileProvider.value ? null : form.value.connectionString.trim())
+    const started = await api.importProject(file.value.document, form.value.name.trim(), form.value.provider, form.value.connectionString.trim() || null, true)
     project.value = started.project
     await loadLicense()
-    if (started.run) {
-      let run = started.run
-      while (run.status === 'Running' || run.status === 'Queued') {
-        await new Promise(resolve => setTimeout(resolve, 1000))
-        run = await api.build(started.project, run.id)
-      }
-      if (run.status !== 'Succeeded') {
-        runLog.value = run.log ?? ''
-        throw new Error('The project was made, but saving its design failed. Its log is below.')
-      }
-    }
-    step.value = 3
-    await loadDone()
+    // The build's log follows it (BuildLog), and `built` carries on when it's done.
+    if (started.run) runId.value = started.run.id
+    else await made()
   } catch (e) {
     error.value = errorText(e, 'The project couldn\'t be made.')
-  } finally {
     busy.value = false
   }
+}
+
+async function built(run: BuildRun) {
+  if (run.status === 'Succeeded') return made()
+  busy.value = false
+  buildFailed.value = true
+  error.value = `${form.value.name.trim()} was made, but building Development failed. Its log is below: open the project, fix it, and Build from Models.`
+}
+
+async function made() {
+  busy.value = false
+  step.value = 3
+  await loadDone()
 }
 
 // ---- What it needs, in the new project's Development ----
@@ -177,7 +183,8 @@ function restart() {
   file.value = null
   plan.value = null
   project.value = null
-  runLog.value = ''
+  runId.value = null
+  buildFailed.value = false
   done.value = new Set()
   error.value = ''
 }
@@ -204,7 +211,6 @@ function restart() {
 
     <TCard>
       <TAlert v-if="error" color="error" :title="error" class="mb-3" />
-      <pre v-if="runLog" class="small bg-body-tertiary p-2 rounded mb-3 import-log">{{ runLog }}</pre>
 
       <!-- The file. -->
       <template v-if="step === 0">
@@ -232,10 +238,8 @@ function restart() {
         <TFormField label="Database" description="Development's database. Another provider than it was designed on works too: its models are built for it.">
           <TSelect v-model="form.provider" :items="providerItems" aria-label="Database provider" />
         </TFormField>
-        <TFormField v-if="!fileProvider" label="Connection string" required description="The first save makes the database there.">
-          <TInput v-model="form.connectionString" class="font-monospace" aria-label="Connection string" />
-        </TFormField>
-        <p v-else class="small text-secondary">{{ providerNames[form.provider] }} keeps each environment's database in a file of its own.</p>
+        <DatabaseConnectionForm v-model="form.connectionString" v-model:valid="connectionReady" :provider="form.provider" :database="form.name"
+          label="Development connection" description="The first save makes the database there." class="mt-3" />
         <div class="d-flex justify-content-between mt-3">
           <TButton variant="ghost" color="neutral" icon="arrow-left" label="Back" @click="step = 0" />
           <TButton label="Review" trailing-icon="arrow-right" :disabled="!projectReady" :loading="busy" @click="review" />
@@ -256,16 +260,24 @@ function restart() {
         <p v-if="needs?.nodePackages.length" class="small text-secondary">
           Node packages: {{ needs.nodePackages.map(p => `${p.id} ${p.version}`).join(', ') }}, fetched from the package feeds as it's made.
         </p>
-        <div class="d-flex justify-content-between mt-3">
-          <TButton variant="ghost" color="neutral" icon="arrow-left" label="Back" @click="step = 1" />
-          <TButton icon="package-import" :label="`Make ${form.name.trim()}`" :loading="busy" @click="create" />
+        <p class="small text-secondary">Making it saves its design and builds Development, which creates its database, so what it needs can be set
+          right after. Building takes a minute or two.</p>
+        <BuildLog v-if="project && runId" :key="runId" class="mb-3" :project-id="project" :run-id="runId" @finished="built" />
+        <div v-if="buildFailed" class="d-flex justify-content-between mt-3">
+          <TButton variant="ghost" color="neutral" icon="plus" label="Import another" @click="restart" />
+          <TButton icon="arrow-right" label="Open the project" :to="`/projects/${project}`" />
+        </div>
+        <div v-else class="d-flex justify-content-between mt-3">
+          <TButton variant="ghost" color="neutral" icon="arrow-left" label="Back" :disabled="busy" @click="step = 1" />
+          <TButton icon="package-import" :label="busy && project ? `Building ${form.name.trim()}…` : `Make ${form.name.trim()}`" :loading="busy"
+            :disabled="!!project" @click="create" />
         </div>
       </template>
 
       <!-- What it needs. -->
       <template v-else-if="step === 3 && project && needs">
-        <TAlert color="success" :title="`${form.name.trim()} is made, with its design saved to Development.`" class="mb-3"
-          description="Build it from Models when you're ready. Set what it needs first, here or later in the project." />
+        <TAlert color="success" :title="`${form.name.trim()} is made and built in Development.`" class="mb-3"
+          description="Set what it needs here, or later in the project." />
         <TEmpty v-if="!needCount" icon="check" title="It needs nothing else." />
         <div v-else class="vstack gap-3">
           <section v-if="needs.credentials.length">
@@ -324,5 +336,4 @@ function restart() {
 
 <style scoped>
 .secret-input { max-width: 12rem; }
-.import-log { max-height: 16rem; overflow: auto; white-space: pre-wrap; }
 </style>

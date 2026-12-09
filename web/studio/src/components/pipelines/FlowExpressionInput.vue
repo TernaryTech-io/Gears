@@ -10,6 +10,7 @@ import { useRoute } from 'vue-router'
 import type { DropdownItem } from '@ternarytech-io/gears-ui'
 import type { PageDataSchema } from '../../api'
 import { projectSchema } from '../pages/pageData'
+import { vFloating } from '../../floating'
 import { ExpressionError, FUNCTIONS, display, evaluateText, hasExpression, namesIn, read, recordCompletionAt } from '../pages/expressions'
 
 const props = withDefaults(defineProps<{
@@ -274,7 +275,7 @@ const result = computed<{ problem: string } | { value: string; type: string } | 
         :aria-label="`Expand ${ariaLabel ?? 'the field'}`" @mousedown.prevent @click="expanding = true">
         <TIcon name="arrows-maximize" />
       </button>
-      <div v-if="open" class="dropdown-menu show flow-expression-menu" role="listbox">
+      <div v-if="open" v-floating class="dropdown-menu show flow-expression-menu" role="listbox">
         <button v-for="(s, i) in suggestions" :key="s.label" type="button" role="option" :aria-selected="i === active"
           :class="['dropdown-item flow-expression-option', { active: i === active }]" :title="s.description" @mousedown.prevent="accept(s)">
           <span class="font-monospace text-truncate">{{ s.label }}</span>

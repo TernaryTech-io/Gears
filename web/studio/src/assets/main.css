@@ -8,3 +8,7 @@
 /* A date picker's calendar opens on the page's body, under Tabler's z-index 1000: above that, so it
    shows over modals (Tabler's at 1055, the app's panels at 1051). */
 [data-vc=calendar][data-vc-input] { z-index: 1090; }
+
+/* A font icon in an avatar, centered: Tabler's `.avatar .icon` gives icons a fixed box (sized for
+   SVG icons), and a larger glyph (fs-2) overflows it from its top-left corner. */
+.avatar > .ti.icon { width: auto; height: auto; vertical-align: 0; }

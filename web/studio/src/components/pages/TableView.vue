@@ -22,6 +22,7 @@ import { filesIn } from '../../files'
 import { editFields, useTableEdits } from './tableEdits'
 import { alignOf, cellView, formatOf } from './cellFormat'
 import TableCell from './TableCell.vue'
+import { vFloating } from '../../floating'
 import { bindingKey, bindingOf, columnsOf, filterOf, isBound, listValues, loadPage, loadUpTo, shownColumns, sortOf, twoValues, useDataScope } from './pageData'
 import { combine, headingGroup, headingOperatorLabels, headingOperators, headingValueReady, saveFile, searchGroup, toCsv, useHiddenColumns, type HeadingFilter } from './tableTools'
 
@@ -480,7 +481,7 @@ defineExpose({
       <div v-if="tool('columnChooser')" ref="chooser" class="position-relative">
         <TButton size="sm" variant="ghost" color="neutral" icon="columns-3" square aria-label="Choose columns" title="Choose columns"
           :aria-expanded="chooserOpen" @click="chooserOpen = !chooserOpen" />
-        <div v-if="chooserOpen" class="dropdown-menu dropdown-menu-end show page-table-chooser" role="group" aria-label="Columns shown">
+        <div v-if="chooserOpen" v-floating="'end'" class="dropdown-menu dropdown-menu-end show page-table-chooser" role="group" aria-label="Columns shown">
           <label v-for="c in allColumns" :key="c.field" class="dropdown-item form-check m-0">
             <input type="checkbox" class="form-check-input" :checked="!userHidden.includes(c.field)" @change="toggleColumn(c.field)">
             <span class="form-check-label">{{ c.label }}</span>

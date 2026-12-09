@@ -44,12 +44,18 @@ public sealed class WorkspaceOptions
     public string TemplatesPath { get; set; } = Path.Combine(AppContext.BaseDirectory, "templates");
 
     /// <summary>
-    /// The NuGet feed with the Ternary.Data packages: a folder (see <c>build/pack-local.ps1</c>) or
-    /// a URL. Generated projects get it in their <c>nuget.config</c>.
+    /// The NuGet feed generated projects take <c>Ternary.*</c> packages from: a folder (the Docker
+    /// image's <c>/app/packages</c>, or <c>build/pack-local.ps1</c>'s) or a URL. It must have
+    /// Ternary.Gears.Core and the Ternary.Data packages at <see cref="TernaryDataVersion"/>.
+    /// Generated projects get it in their <c>nuget.config</c>.
     /// </summary>
     public string PackageFeed { get; set; } = "https://api.nuget.org/v3/index.json";
 
-    /// <summary>The Ternary.Data version generated projects use. Empty: the newest in <see cref="PackageFeed"/> when it's a folder.</summary>
+    /// <summary>
+    /// The Ternary.Data version generated projects use. Empty (the default): the one this Gears was
+    /// built with, <c>TernaryDataVersion</c> in its <c>Directory.Packages.props</c>. The feed must
+    /// have Ternary.Gears.Core at the same version.
+    /// </summary>
     public string? TernaryDataVersion { get; set; }
 
     /// <summary>The <c>dotnet</c> executable.</summary>

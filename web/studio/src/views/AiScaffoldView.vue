@@ -9,6 +9,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, errorText, type AiBuildView, type AiChatMessage, type AiEvent, type AiPlan, type AiPlanItem, type BuildRun, type Provider, type ProviderInfo } from '../api'
 import StudioPage from '../components/StudioPage.vue'
+import DatabaseConnectionForm from '../components/DatabaseConnectionForm.vue'
 import AiBuildSteps from '../components/ai/AiBuildSteps.vue'
 import AiQuestionsCard from '../components/ai/AiQuestionsCard.vue'
 import AiReply from '../components/ai/AiReply.vue'
@@ -92,11 +93,11 @@ const connectionString = ref('')
 const build = ref(true)
 const providerNames: Record<Provider, string> = { PgSql: 'PostgreSQL', MsSql: 'SQL Server', MySql: 'MySQL', SqlLite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB' }
 const providerItems = computed(() => providers.value.map(p => ({ value: p.provider, label: providerNames[p.provider] + (p.provider === 'SqlLite' ? ' (a file Gears keeps)' : '') })))
-const fileProvider = computed(() => ['SqlLite', 'LiteDb'].includes(provider.value))
-const ready = computed(() => !!plan.value && !!name.value.trim() && plan.value.models.some(m => m.name.trim()) && (fileProvider.value || !!connectionString.value.trim()))
+const connectionReady = ref(false)
+const ready = computed(() => !!plan.value && !!name.value.trim() && plan.value.models.some(m => m.name.trim()) && connectionReady.value)
 // The database is chosen before the first message, and kept: the plan is made for it.
 const started = computed(() => entries.value.length > 0)
-const canSend = computed(() => !!draft.value.trim() && (fileProvider.value || !!connectionString.value.trim()))
+const canSend = computed(() => !!draft.value.trim() && connectionReady.value)
 
 // ---- Making it ----
 const phase = ref<'plan' | 'making' | 'building' | 'done'>('plan')
@@ -241,9 +242,8 @@ onMounted(async () => {
             <TFormField label="Database" description="The plan is made for it: what it can and can't store." class="col-sm-6">
               <TSelect v-model="provider" :items="providerItems" aria-label="Database" />
             </TFormField>
-            <TFormField v-if="!fileProvider" label="Development connection string" required class="col-12">
-              <TTextarea v-model="connectionString" :rows="2" autoresize class="font-monospace" autocomplete="off" aria-label="Development connection string" />
-            </TFormField>
+            <DatabaseConnectionForm v-model="connectionString" v-model:valid="connectionReady" :provider="provider" :database="name"
+              label="Development connection" class="col-12" />
           </div>
           <div v-else class="small text-secondary mb-2">Database: {{ providerNames[provider] }}</div>
           <div v-if="phase === 'plan'" class="d-flex gap-2 align-items-end">

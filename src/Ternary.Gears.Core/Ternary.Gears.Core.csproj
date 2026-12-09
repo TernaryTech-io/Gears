@@ -6,6 +6,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The Ternary.Data version generated projects get (ProjectWorkspace), from Directory.Packages.props. -->
+    <AssemblyMetadata Include="TernaryDataVersion" Value="$(TernaryDataVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="CliWrap" />
     <PackageReference Include="Anthropic" />
     <PackageReference Include="OpenAI" />

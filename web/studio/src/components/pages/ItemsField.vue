@@ -2,6 +2,7 @@
 // A button group's buttons (ButtonItems) or a split button's menu (MenuItems), in the inspector:
 // each a label and an icon; a button's tooltip, or an item off or in the danger color; lines
 // between items. Each has an id, made from its label when added, that click handlers name it by.
+import { vFloatingPanels } from '../../floating'
 import { computed, getCurrentInstance, type Component } from 'vue'
 import type { JsonValue, PropertyDefinition } from '../../api'
 
@@ -65,7 +66,7 @@ const event = computed(() => (menu.value ? 'itemClick' : 'click'))
           :disabled="disabled || (!menu && items.length <= 1)" @click="set(items.filter((_, i) => i !== index))" />
       </div>
       <template v-if="!item.divider">
-        <component :is="iconPicker" v-if="iconPicker" :model-value="item.icon || null" size="sm" placeholder="No icon" :disabled="disabled"
+        <component :is="iconPicker" v-floating-panels="'.t-icon-picker-panel'" v-if="iconPicker" :model-value="item.icon || null" size="sm" placeholder="No icon" :disabled="disabled"
           :aria-label="`${item.label || 'Item'} icon`" @update:model-value="(v: string | null) => change(index, { icon: v || null })" />
         <TInput v-if="!menu" :model-value="item.tooltip ?? ''" size="sm" placeholder="Tooltip" :disabled="disabled" :aria-label="`${item.label || 'Button'} tooltip`"
           @update:model-value="v => change(index, { tooltip: String(v ?? '') })" />

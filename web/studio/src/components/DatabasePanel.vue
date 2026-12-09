@@ -8,6 +8,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText, formatDate, type BuildRun, type EnvironmentInfo, type Project } from '../api'
 import BuildLog from './BuildLog.vue'
+import DatabaseConnectionForm from './DatabaseConnectionForm.vue'
+import { providerLabels } from '../dataSources'
 import { session } from '../session'
 
 const props = defineProps<{ project: Project }>()
@@ -17,6 +19,8 @@ const env = ref<EnvironmentInfo | null>(null)
 const error = ref('')
 const editing = ref(false)
 const connection = ref('')
+const connectionValid = ref(false)
+const savingConnection = ref(false)
 const confirmOpen = ref(false)
 const typed = ref('')
 const runId = ref<string | null>(null)
@@ -42,7 +46,6 @@ async function saveLimit() {
 }
 
 const isOwner = computed(() => props.project.role === 'Owner')
-const fileProvider = computed(() => ['SqlLite', 'LiteDb'].includes(props.project.provider))
 const isDevelopment = computed(() => env.value ? env.value.order === 0 : session.environment === 'development')
 const name = computed(() => env.value?.name ?? session.environment)
 // Why recreating can't start, if it can't.
@@ -68,20 +71,24 @@ watch(() => session.environment, () => {
 })
 
 function edit() {
-  // Passwords come back masked, so only a connection without one starts from what's stored.
-  const current = env.value?.connectionString ?? ''
-  connection.value = env.value?.isDefault || current.includes('****') ? '' : current
+  // Gears' own file starts as Let Gears decide. Passwords come back masked: the form keeps the
+  // rest and asks for the password again.
+  connection.value = env.value?.isDefault ? '' : env.value?.connectionString ?? ''
   editing.value = true
 }
 
 async function saveConnection() {
+  if (!connectionValid.value) return
   error.value = ''
+  savingConnection.value = true
   try {
     env.value = await api.setConnection(props.project.id, session.environment, connection.value.trim() || null)
     editing.value = false
     toast.add({ title: `Saved the ${name.value} database connection.`, color: 'success', icon: 'check' })
   } catch (e) {
     error.value = errorText(e, 'The connection could not be saved.')
+  } finally {
+    savingConnection.value = false
   }
 }
 
@@ -118,12 +125,12 @@ async function finished(run: BuildRun) {
       <TButton v-if="isOwner" size="sm" color="neutral" icon="pencil" label="Edit" @click="edit" />
     </template>
 
-    <form v-if="editing" class="d-flex flex-column gap-2" @submit.prevent="saveConnection">
-      <TTextarea v-model="connection" autocomplete="off" autoresize :rows="2" class="font-monospace" aria-label="Connection string"
-        :placeholder="project.provider === 'PgSql' ? `Host=…;Database=${project.slug.replace(/-/g, '_')}_${session.environment.replace(/-/g, '_')};Username=…;Password=…` : 'Connection string'" />
-      <div class="small text-secondary">Stored encrypted. Leave it empty to clear it{{ fileProvider ? ' and use the default file' : '' }}.</div>
+    <form v-if="editing" class="d-flex flex-column gap-3" @submit.prevent="saveConnection">
+      <DatabaseConnectionForm v-model="connection" v-model:valid="connectionValid" :provider="project.provider" :project-id="project.id"
+        :database="`${project.slug} ${session.environment}`" :label="`${name}'s connection`"
+        description="Stored encrypted. Gears creates the database when it's next built, if it doesn't exist yet." />
       <div class="d-flex gap-2">
-        <TButton type="submit" size="sm" label="Save" />
+        <TButton type="submit" size="sm" label="Save" :loading="savingConnection" :disabled="!connectionValid" />
         <TButton size="sm" color="neutral" variant="ghost" label="Cancel" @click="editing = false" />
       </div>
     </form>
@@ -131,13 +138,10 @@ async function finished(run: BuildRun) {
       <div class="text-secondary">Environment</div>
       <div>{{ name }}</div>
       <div class="text-secondary">Provider</div>
-      <div>{{ project.provider }}</div>
+      <div>{{ providerLabels[project.provider] ?? project.provider }}</div>
       <div class="text-secondary">Connection</div>
       <div class="min-w-0">
-        <div v-if="env?.connectionString" class="connection">{{ env.connectionString }}</div>
-        <span v-else class="text-secondary">Not configured</span>
-        <div v-if="env?.isDefault" class="small text-secondary mt-1">The default file. Set a connection to use another database.</div>
-        <div v-else-if="env?.connectionString?.includes('****')" class="small text-secondary mt-1">Passwords are hidden.</div>
+        <DatabaseConnectionForm readonly :model-value="env?.connectionString ?? ''" :managed="env?.isDefault" :provider="project.provider" />
       </div>
       <div class="text-secondary">Schema</div>
       <div>
@@ -196,14 +200,4 @@ async function finished(run: BuildRun) {
 <style scoped>
 /* Labels and values, side by side. */
 .details { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 0.75rem 1rem; }
-.connection {
-  padding: 0.5rem 0.75rem;
-  font-family: var(--tblr-font-monospace);
-  font-size: 0.75rem;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  background: var(--tblr-bg-surface-secondary);
-  border: var(--tblr-border-width) solid var(--tblr-border-color);
-  border-radius: var(--tblr-border-radius);
-}
 </style>

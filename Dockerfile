@@ -27,10 +27,12 @@ RUN dotnet publish src/Ternary.Gears.Server/Ternary.Gears.Server.csproj -c Relea
 
 # Generated projects use Ternary.Gears.Core and Ternary.Gears.Integrations.S3 at the Ternary.Data
 # version (their Directory.Packages.props), so both are packed at the version this Gears builds
-# with, and the Ternary.Data packages at that version are taken from nuget.org.
+# with (TernaryDataVersion in Directory.Packages.props, stamped into the server too), and the
+# Ternary.Data packages at that version are taken from nuget.org.
 RUN set -eu; \
-    version=$(sed -n 's/.*"Ternary\.Data\.Core" Version="\([^"]*\)".*/\1/p' Directory.Packages.props); \
+    version=$(dotnet msbuild src/Ternary.Gears.Core -getProperty:TernaryDataVersion -nologo | tr -d '[:space:]'); \
     test -n "$version"; \
+    echo "Ternary.Data $version"; \
     for project in Ternary.Gears.Core Ternary.Gears.Integrations.S3; do \
         dotnet pack src/$project -c Release -o /feed -p:Version=$version --nologo -v quiet; \
     done; \

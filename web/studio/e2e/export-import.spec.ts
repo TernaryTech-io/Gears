@@ -74,7 +74,7 @@ test('A project is made from an export, then asks for what it needs', async ({ p
 
   // Made: what it needs, each to set.
   await expect(page.getByText('Tracker copy is made')).toBeVisible()
-  expect(calls.find(c => c.path === '/api/imports')?.body).toMatchObject({ name: 'Tracker copy', provider: 'SqlLite', connectionString: null, build: false })
+  expect(calls.find(c => c.path === '/api/imports')?.body).toMatchObject({ name: 'Tracker copy', provider: 'SqlLite', connectionString: null, build: true })
   await expect(page.getByText('Drive.Key')).toBeVisible()
   await expect(page.getByText('Storage Drive')).toBeVisible()
   await page.getByLabel('Hook.Token\'s value').fill('s3cret')

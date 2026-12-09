@@ -65,11 +65,15 @@ export function useEditorDraft<T>(key: () => string | null, value: () => T, save
   const restored = ref<string | null>(null)
   const stale = ref<StoredDraft<T> | null>(null) as Ref<StoredDraft<T> | null>
   let applying = false
+  // What was just discarded (or saved), as JSON: an editor reopening its item keeps what it holds
+  // first (flush), which is still that, and keeping it would only put it back again.
+  let dropped: string | null = null
 
   function write() {
     const k = key()
     const s = saved()
     if (!k || s === null || applying) return
+    if (dropped !== null && JSON.stringify(value()) === dropped) return
     try {
       if (dirty()) localStorage.setItem(k, JSON.stringify({ base: hash(s), value: value(), at: restored.value ?? new Date().toISOString() } satisfies StoredDraft<T>))
       // An offered older draft stays until it's put back or dropped.
@@ -82,6 +86,7 @@ export function useEditorDraft<T>(key: () => string | null, value: () => T, save
   // Kept as they change, a moment after typing stops.
   let timer: ReturnType<typeof setTimeout> | undefined
   watch(() => [key(), JSON.stringify(value()), dirty()], () => {
+    if (dropped !== null && JSON.stringify(value()) !== dropped) dropped = null
     clearTimeout(timer)
     timer = setTimeout(write, 300)
   })
@@ -99,6 +104,12 @@ export function useEditorDraft<T>(key: () => string | null, value: () => T, save
       apply(JSON.parse(JSON.stringify(draft.value)))
     } finally {
       applying = false
+    }
+    // Nothing to put back after all (the editor tidied it into what's saved): it goes.
+    if (!dirty()) {
+      const k = key()
+      try { if (k) localStorage.removeItem(k) } catch { /* nothing to drop */ }
+      return
     }
     restored.value = draft.at
   }
@@ -134,6 +145,7 @@ export function useEditorDraft<T>(key: () => string | null, value: () => T, save
     },
     clear() {
       clearTimeout(timer)
+      dropped = JSON.stringify(value())
       const k = key()
       try { if (k) localStorage.removeItem(k) } catch { /* nothing to drop */ }
       restored.value = null

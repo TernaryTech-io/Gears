@@ -44,24 +44,31 @@
     <PackageVersion Include="xunit.v3" Version="3.2.2" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
+  <PropertyGroup Label="Ternary">
+    <!--
+      The Ternary.Data version: Gears builds with it, and it's the one Gears writes into the projects
+      it generates (stamped into Ternary.Gears.Core, see its csproj). Change it here only.
+    -->
+    <TernaryDataVersion>10.0.4</TernaryDataVersion>
+  </PropertyGroup>
   <ItemGroup Label="Ternary">
-    <PackageVersion Include="Ternary.Code.Core" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.Api" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.Query" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.Code" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.Conversion" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.Core" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.LiteDb" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.MongoDb" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.MsSql" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.MySql" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.PgSql" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.SqlLite" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.DuckDb" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.Snowflake" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.Cosmos" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.Csv" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Data.Spreadsheet" Version="10.0.4" />
-    <PackageVersion Include="Ternary.Cmd" Version="10.0.4" />
+    <PackageVersion Include="Ternary.Code.Core" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.Api" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.Query" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.Code" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.Conversion" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.Core" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.LiteDb" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.MongoDb" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.MsSql" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.MySql" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.PgSql" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.SqlLite" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.DuckDb" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.Snowflake" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.Cosmos" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.Csv" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.Spreadsheet" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Cmd" Version="$(TernaryDataVersion)" />
   </ItemGroup>
 </Project>
