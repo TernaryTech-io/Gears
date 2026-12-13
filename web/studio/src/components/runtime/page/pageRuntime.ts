@@ -563,28 +563,45 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     if (!choiceReads.has(key)) {
       askedChoices.add(key)
       choiceReads.set(key, api.pageDataChoices(data.projectId, data.environment, model, field)
-        .then(r => { choices[key] = r.choices.map(c => ({ value: c.key, label: c.name ?? c.key })) })
+        .then(r => { choices[key] = r.choices.map(c => ({ value: c.key, label: c.name ?? c.key, ...(c.value != null ? { data: c.value } : {}) })) })
         .catch(() => { choices[key] = [] }))
     }
     return choiceReads.get(key)!
   }
   /**
-   * A chooser's value given by its option's name (a dataset's "Approved", a customer's name) rather
-   * than its own value (the record's key): each turned into the option's value, matched in any case;
-   * a value that's an option's already, or matches none, stays. A form's relation field's options are
-   * read first. (AI-Build-Quality-Plan step 1's lookup, for Set value.)
+   * A value given by its option's data value (a dataset's "approved") or name (its "Approved", a
+   * customer's name) rather than its own value (the record's key): each turned into the option's
+   * value, matched in any case, by data value before name (as the server's filters match them); a
+   * value that's an option's already, or matches none, stays.
+   */
+  function matchOption(options: unknown, given: JsonValue): JsonValue {
+    if (!Array.isArray(options) || options.length === 0) return given
+    const all = options as { value?: JsonValue; label?: JsonValue; data?: JsonValue }[]
+    const one = (v: JsonValue): JsonValue => {
+      if (v === null || v === '' || all.some(o => String(o.value) === String(v))) return v
+      const name = String(v).trim().toLowerCase()
+      const like = (x: JsonValue | undefined) => x !== undefined && x !== null && String(x).trim().toLowerCase() === name
+      return (all.find(o => like(o.data)) ?? all.find(o => like(o.label)))?.value ?? v
+    }
+    return Array.isArray(given) ? given.map(one) : one(given)
+  }
+  /**
+   * A chooser's value given by its option's data value or name, as its option's value. A form's
+   * relation field's options are read first. (AI-Build-Quality-Plan step 1's lookup, for Set value.)
    */
   async function byOption(component: PageComponent, given: JsonValue): Promise<JsonValue> {
     const at = formFieldOf(component)
     if (at?.field?.relation && at.model) await loadChoices(at.model, at.field.name)
-    const options = (prop(component, 'options') as { value?: JsonValue; label?: JsonValue }[] | undefined) ?? []
-    if (!Array.isArray(options) || options.length === 0) return given
-    const one = (v: JsonValue): JsonValue => {
-      if (v === null || v === '' || options.some(o => String(o.value) === String(v))) return v
-      const name = String(v).trim().toLowerCase()
-      return options.find(o => String(o.label ?? '').trim().toLowerCase() === name)?.value ?? v
-    }
-    return Array.isArray(given) ? given.map(one) : one(given)
+    return matchOption(prop(component, 'options') ?? [], given)
+  }
+  /**
+   * A relation field's value as its record's key, when it's given by a dataset's data value or a
+   * record's name (an input's default of "pending", as a page made by AI has it): the app takes keys only.
+   */
+  async function relationKey(model: string, field: string, given: JsonValue): Promise<JsonValue> {
+    if (given === null || given === '' || (Array.isArray(given) && given.length === 0)) return given
+    await loadChoices(model, field)
+    return matchOption(choices[`${model}.${field}`] ?? [], given)
   }
   /** What a form says of one of its inputs' properties (View mode, the model's Required, a relation's choices); undefined to leave it to the input. */
   function formProp(input: PageComponent, key: string): JsonValue | undefined {
@@ -737,10 +754,13 @@ export function createPageRuntime(page: PageDocument, catalog: ComponentCatalog,
     }
     state.saving = true
     try {
-      const changes = formInputs(form).flatMap(input => {
+      // A relation's value given by a dataset's value or a record's name is sent as its key.
+      const changes = await Promise.all(formInputs(form).flatMap(input => {
         const field = model.fields.get(fieldOfInput(input)!)
-        return field ? [[field.name, toApp(field, value(input))] as const] : []
-      })
+        if (!field) return []
+        const given = value(input)
+        return [(field.relation ? relationKey(model.model.name, field.name, given) : Promise.resolve(given)).then(v => [field.name, toApp(field, v)] as const)]
+      }))
       let saved: Record<string, unknown>
       /** The files the record held before this save. */
       let before = new Set<string>()

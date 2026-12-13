@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -266,8 +267,8 @@ public sealed record PageDataIncluded(string Key, Dictionary<string, Dictionary<
 /// <summary>A relation key's choices for an editor: the related model (or dataset) and field asked for.</summary>
 public sealed record PageDataChoicesRequest(string Model, string Field);
 
-/// <summary>One record a relation key can point to: its key and its name.</summary>
-public sealed record PageDataChoice(string Key, string? Name);
+/// <summary>One record a relation key can point to: its key and its name; a dataset's, its data value too (what a page may give it by).</summary>
+public sealed record PageDataChoice(string Key, string? Name, string? Value = null);
 
 /// <summary>
 /// A relation key's choices, by name; <paramref name="More"/> when there were more than
@@ -819,15 +820,17 @@ public sealed class PageDataService(ModelService models, ProjectWorkspace worksp
         if (mayRead is not null)
             await mayRead([model.Name, target.Name]);
         var from = QuerySchema.Build(new ModelDocument { Models = [target] }, project.Provider)[0].Source;
+        var dataset = document.Datasets.Any(d => d.Name == key.Target);
         var found = await queries.RunOnAsync(project, from, new QueryModel
         {
             Source = target.Name,
-            Columns = display == "Id" ? ["Id"] : ["Id", display],
+            Columns = display == "Id" ? ["Id"] : dataset ? ["Id", display, Datasets.ValueProperty] : ["Id", display],
             Sort = [new QuerySort(display)],
             Take = QueryRunner.MaxRows
         }, environment, token);
         var choices = found.Rows.Where(r => r[0] is not null)
-            .Select(r => new PageDataChoice(r[0]!.ToString()!, r.Length > 1 ? r[1]?.ToString() : r[0]!.ToString())).ToList();
+            .Select(r => new PageDataChoice(r[0]!.ToString()!, r.Length > 1 ? r[1]?.ToString() : r[0]!.ToString(),
+                r.Length > 2 ? Convert.ToString(r[2], CultureInfo.InvariantCulture) : null)).ToList();
         return new PageDataChoices(choices, found.Total is { } total && total > choices.Count);
     }
 

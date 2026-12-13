@@ -1271,7 +1271,8 @@ export interface PageFile { name: string; size: number; contentType: string; upd
 /** `fields`: a joined query's fields (the joined ones named by their join, Customer.Name); null for one that doesn't join. */
 export interface PageDataQuery { id: string; name: string; source: string | null; model: string; columns: string[]; summarizes: boolean; fields?: PageDataField[] | null }
 /** The records a relation's key can point to, by name (an Editable table's editor); `more` when there were more than given. */
-export interface PageDataChoices { choices: { key: string; name: string | null }[]; more: boolean }
+/** A relation key's choices: each record's key and name; a dataset's, its data value too. */
+export interface PageDataChoices { choices: { key: string; name: string | null; value?: string | null }[]; more: boolean }
 export interface PageDataSchema { sources: PageDataSource[]; queries: PageDataQuery[] }
 /**
  * A page of a data item's rows: the saved page's item by name (`page`, `item`), or on the builder's

@@ -151,7 +151,7 @@ internal static class AiEndpoints
             var commit = environments.Info(project, EnvironmentSlug.Development).AppliedCommit
                 ?? throw new GearsException(GearsError.Conflict, "Development isn't built yet: build, and the samples load with it.");
             var load = await samples.LoadAsync(project, EnvironmentSlug.Development, commit, force: true, token);
-            return Results.Ok(new { load.Loaded, load.Removed, Summary = AiSamples.Describe(load) });
+            return Results.Ok(new { load.Loaded, load.Replaced, load.Kept, Summary = AiSamples.Describe(load) });
         }).RequireAuthorization();
 
         // A turn of a chat in a project: Builders, while AI is theirs to use and the project can be saved.
