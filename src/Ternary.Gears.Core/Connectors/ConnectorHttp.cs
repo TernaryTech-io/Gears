@@ -50,12 +50,14 @@ public static class ConnectorHttp
     /// <param name="authenticate">Signs a try in; null for none.</param>
     /// <param name="options">How it behaves; null for the defaults.</param>
     /// <param name="logger">Where requests are logged (at Debug, failures at Warning).</param>
-    /// <param name="inner">What sends the requests; null for a new <see cref="SocketsHttpHandler"/>.</param>
+    /// <param name="inner">What sends the requests (left open when the client is disposed); null for a new <see cref="SocketsHttpHandler"/>.</param>
     public static HttpClient Create(Func<HttpRequestMessage, CancellationToken, ValueTask>? authenticate, ConnectorHttpOptions? options = null,
         ILogger? logger = null, HttpMessageHandler? inner = null)
     {
         options ??= new();
-        HttpMessageHandler handler = inner ?? new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) };
+        // A handler the caller gives stays theirs: disposing the client leaves it open.
+        HttpMessageHandler handler = inner is null ? new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }
+            : new LeaveOpenHandler { InnerHandler = inner };
         if (authenticate != null)
             handler = new SignInHandler(authenticate) { InnerHandler = handler };
         handler = new RetryHandler(options, logger ?? NullLogger.Instance) { InnerHandler = handler };
@@ -224,5 +226,14 @@ public static class ConnectorHttp
             }
             return clone;
         }
+    }
+}
+
+/// <summary>Passes requests to a handler it doesn't own: disposing it leaves that one open.</summary>
+internal sealed class LeaveOpenHandler : DelegatingHandler
+{
+    protected override void Dispose(bool disposing)
+    {
+        // DelegatingHandler's own disposal would dispose the inner handler.
     }
 }

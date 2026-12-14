@@ -190,32 +190,66 @@ can proxy list and read through the Worker.
 
 ## The template: `gears-connector`
 
+*Built in C2; this section is what was built.*
+
 - **Rename:**
   - `gears-node` → `gears-connector`;
   - identity `Ternary.Gears.Nodes` → `Ternary.Gears.Connector`;
-  - `sourceName` `GearsNodes` → `GearsConnector`.
-- **Template options,** as `bool` symbols with conditional sources in `template.json`:
+  - `sourceName` `GearsNodes` → `MyConnector`. `GearsConnector` would also have replaced the
+    `[GearsConnector]` attribute's name.
+- **The key:** a `connectorKey` parameter (`my-connector` in the template) is filled from the name
+  (`GearsConnectorAttribute.KeyOf`: Acme.Dropbox is `acme-dropbox`). Everything that needs a key
+  uses it:
+  - the connector itself;
+  - the credentials shape;
+  - the storage kind;
+  - the options source (`acme-dropbox.folders`);
+  - the example node type (`acme-dropbox.get`). Keys default to the class name, which would
+    collide between connectors.
+- **The options** are `choice` and `bool` symbols with conditional sources in `template.json`:
 
   | Option | Adds | Default |
   |---|---|---|
-  | `--auth` `none\|apikey\|basic\|bearer\|oauth2-client\|oauth2-code\|custom` | `Authentication/`, with the shape and test for the kind | `custom` |
-  | `--api` | `Functions/` client on `IntegrationHttp` | on, unless `--auth none` |
-  | `--storage` | `Storage/`: a capability and an `IStorageProvider` with each member stubbed and `Capabilities` set to none | off |
-  | `--database` `<provider>` | `Database/`: a capability for that provider | off |
-  | `--nodes` | `Nodes/` with one example node | on |
-  | `--options` | `Options/` with one picker | on with storage or database |
-  | `--tests` | a test project using the test kit | on |
+  | `--auth` `none\|apikey\|basic\|bearer\|custom` | `Authentication/` (the shape, its sign-in and its test, for the kind) and `Functions/` (the client on `ConnectorHttp`). `none` has neither: node types only. The OAuth 2 kinds come in C3. | `custom` |
+  | `--storage` | `Storage/`: a capability, and an `IStorageProvider` doing list, get, read, write and delete, with `Capabilities` none and the rest throwing `StorageNotSupportedException`. It brings `Options/` with it, for its folder picker. | off |
+  | `--options` | `Options/`: a folder picker | off, but on with a storage |
+  | `--no-nodes` | leaves out `Nodes/`: the Get node, or Greeting with `--auth none` | nodes on |
+  | `--no-tests` | leaves out `{Name}.Tests/`, which tests sign-in, the credential test, the node, the storage and the picker against `FakeHttpHandler` | tests on |
+  | `--database` `<provider>` | `Database/`: comes in C4 | — |
 
-- **One example per part, each kept small and working:** the template builds and its tests pass
-  as generated.
-- **`--auth none --nodes` only is today's plain node project,** so there's one template, not
-  two.
+  - **`--api` was folded into `--auth`:** a connector has a client exactly when it has a
+    service to sign in to.
+  - **The options are checked** (`ConnectorTemplateOptions.Problems`): a storage or a picker
+    needs `--auth`, and `--auth none` needs the nodes.
+- **One example per part, each kept small and working:** each combination builds and its tests
+  pass as generated (`ConnectorTemplateTests`, five cases covering every branch).
+- **Tests sit inside the connector's folder,** as `{Name}.Tests/`:
+  - the project file leaves them out (`DefaultItemExcludes`);
+  - `WorkerProject.NodeProjects` skips `*.Tests.csproj`;
+  - `gears build` runs them (`nodes/**/*.Tests.csproj`).
+- **The template engine** (`TemplateEngine`, not `dotnet new`) learned the conditions it needed,
+  in `dotnet new`'s own form, so the folder still works with `dotnet new`:
+  - `bool`, `choice` and `computed` symbols;
+  - `sources.modifiers` with a `condition` and `exclude` globs;
+  - `#if (…)`/`#elif`/`#else`/`#endif` blocks, also as `<!--#if (…) -->`. A file's own
+    `#if DEBUG` stays.
+- **The test kit gained a node runner,** and the HTTP pipeline changed how it handles a handler
+  it's given:
+  - `ConnectorTestKit.RunNodeAsync<TNode>(services, settings, input)` runs a node as a pipeline
+    would, so a connector's tests can run its nodes.
+  - `ConnectorHttp` leaves a handler it's given open when the client is disposed, so a test's
+    or DI's handler can be shared.
 - **CLI:**
-  - `gears connectors new <Name> [--storage] [--database MsSql] [--auth oauth2-code] …`;
-  - `gears connectors list` (what's installed, and what each provides);
-  - `gears connectors pack` (packs it for a feed).
-  - `gears nodes new` stays, as `gears connectors new --auth none --api false`.
-- **The README** explains each folder and how to publish to a feed.
+  - `gears connectors new <Name> [--auth …] [--storage] [--options] [--no-nodes] [--no-tests]`;
+  - `gears connectors list [-e env]`: what an environment's connectors bring;
+  - `gears nodes new <Name>`: node types only (`--auth none`). Its `--connector` flag from C1
+    is gone.
+  - There's no `gears connectors pack`: `dotnet pack`, as the README says.
+- **Server:**
+  - `GET /api/projects/{id}/connectors/template?name=&auth=&storage=&options=&nodes=&tests=`
+    (Builders);
+  - `/nodes/template` stays for older CLIs.
+- **The README** describes only the parts that were generated, and how to test and share it.
 
 ## The manifest: what a connector provides
 
@@ -279,7 +313,7 @@ Google Drive isn't shipped.
 | # | Phase | State |
 |---|---|---|
 | C1 | Rename | done, 2026-12-14 (tests below) |
-| C2 | Template | next |
+| C2 | Template | done, 2026-12-14 |
 | C3 | OAuth 2 | |
 | C4 | Database capability | |
 | C5 | Installed connectors | |
@@ -317,3 +351,16 @@ Google Drive isn't shipped.
   - **Docs:** the glossary's Integration entry is now Connector. Older plans keep their wording.
   - **Before release:** `Ternary.Gears.Connectors.S3` must be published to NuGet beside Core.
     `build/pack-local.ps1` already packs it under the new id.
+- 2026-12-14: Ternary.Gears.Core and Ternary.Gears.Connectors.S3 10.0.5 published to nuget.org
+  and the gitea feed (the user).
+- 2026-12-14: **C2 done** (see [The template](#the-template-gears-connector)).
+  - **Tests:**
+    - `TemplateEngineTests` (new): expressions, `#if` blocks, symbols and modifiers, option
+      checks.
+    - `ConnectorTemplateTests`: five combinations generated, built, and their own tests run.
+    - Passing too: `WorkerProjectTests`, `WorkerHostingTests`, `CredentialTests` and
+      `ConnectorsExitTests`. The last one now runs `gears connectors new`, pushes, builds the
+      Worker, and tests the connector's credential through it.
+  - **Release:** generated tests call `ConnectorTestKit.RunNodeAsync`, which is new in Core.
+    A project restoring Core 10.0.5 from nuget.org lacks it until the next Core release.
+    `build/pack-local.ps1` has it locally.

@@ -6,6 +6,7 @@ namespace Ternary.Gears.Cli;
 /// <summary>The <c>gears</c> commands.</summary>
 [HasSubCommands(typeof(DbCommands), "db", Description = "Database commands: migrate your own database, or update the server's Development database.")]
 [HasSubCommands(typeof(NodesCommands), "nodes", Description = "Node types and node projects: what pipelines can use.")]
+[HasSubCommands(typeof(ConnectorsCommands), "connectors", Description = "Connectors: an outside system's credentials, calls, storage and nodes.")]
 public sealed class GearsCommands
 {
     private static GearsCli Cli => new(AnsiConsole.Console);
@@ -80,10 +81,26 @@ public sealed class NodesCommands
         [Option("refresh", Description = "Have the server build the head of Development first")] bool refresh = false)
         => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesListAsync(Environment.CurrentDirectory, environment, refresh));
 
-    [Command("new", Description = "Create a node project in the clone's nodes/ folder: node types the Worker builds with, sent with gears push.")]
-    public Task<int> New([Argument(Description = "Its name, like a namespace: Acme.Nodes")] string name,
-        [Option("connector", Description = "Make it a connector: credentials for an outside system, its calls, and its nodes")] bool connector = false)
-        => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesNewAsync(Environment.CurrentDirectory, name, connector));
+    [Command("new", Description = "Create a node project in the clone's nodes/ folder: node types the Worker builds with, sent with gears push. For an outside system, use gears connectors new.")]
+    public Task<int> New([Argument(Description = "Its name, like a namespace: Acme.Nodes")] string name)
+        => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesNewAsync(Environment.CurrentDirectory, name));
+}
+
+public sealed class ConnectorsCommands
+{
+    [Command("new", Description = "Create a connector in the clone's nodes/ folder: an outside system's credentials, its calls, and the storage, picker, nodes and tests asked for.")]
+    public Task<int> New([Argument(Description = "Its name, like a namespace: Acme.Dropbox")] string name,
+        [Option("auth", Description = "How it signs in: none, apikey, basic, bearer or custom (its own fields; the default)")] string auth = "custom",
+        [Option("storage", Description = "Add a storage kind: a connected storage, and a drive in the File Explorer")] bool storage = false,
+        [Option("options", Description = "Add a pick list for settings (a storage has one)")] bool options = false,
+        [Option("no-nodes", Description = "Leave out the example node type")] bool noNodes = false,
+        [Option("no-tests", Description = "Leave out the test project")] bool noTests = false)
+        => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).ConnectorsNewAsync(Environment.CurrentDirectory, name,
+            new ConnectorOptions(auth, storage, options, !noNodes, !noTests)));
+
+    [Command("list", Description = "List the connectors an environment can use, and what each brings: credentials, storages, pickers and node types.")]
+    public Task<int> List([Option('e', Description = "The environment (development by default)")] string environment = "development")
+        => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).ConnectorsListAsync(Environment.CurrentDirectory, environment));
 }
 
 public sealed class DbCommands

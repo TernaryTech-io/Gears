@@ -350,7 +350,7 @@ A folder in the side list of pipelines or of workflows, for organizing and class
 
 A **node type** is what a step can do: built in, written by a developer in C#, brought by a connector, or described by a **node template**. A **node** is a node type placed on a pipeline's or workflow's canvas, with its settings. (The Migrator's runner and step.)
 
-A developer writes node types in a **node project** in the project's `nodes/` folder (from the `gears-node` template, with `gears nodes new` in a clone), and sends it with `gears push`. The **Worker** is the host that runs a project's pipelines: `src/{Project}.Worker` in its code, whose files Gears keeps current, referencing the node projects. A **node package** (`.nupkg`) is a node project packed to share; one kept in `.gears/nodes` is referenced as a package (Project-Build-Plan decisions 4, 5 and 12).
+A developer writes node types in a **node project** in the project's `nodes/` folder (from the `gears-connector` template, with `gears nodes new` in a clone; `gears connectors new` makes a [connector](#connector)), and sends it with `gears push`. The **Worker** is the host that runs a project's pipelines: `src/{Project}.Worker` in its code, whose files Gears keeps current, referencing the node projects. A **node package** (`.nupkg`) is a node project packed to share; one kept in `.gears/nodes` is referenced as a package (Project-Build-Plan decisions 4, 5 and 12).
 
 ### Source record
 

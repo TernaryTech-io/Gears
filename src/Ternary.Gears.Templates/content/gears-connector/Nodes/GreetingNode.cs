@@ -1,6 +1,6 @@
 using Ternary.Gears.Pipelines;
 
-namespace GearsNodes.Nodes;
+namespace MyConnector.Nodes;
 
 /// <summary>The Greeting node's settings: what the inspector shows when the node is opened.</summary>
 public sealed class GreetingSettings

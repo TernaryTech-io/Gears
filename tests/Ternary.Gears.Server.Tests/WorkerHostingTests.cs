@@ -55,7 +55,7 @@ public class WorkerHostingTests
         // A developer's node project in nodes/ (the server's template, as gears nodes new writes it)
         // and a pipeline, committed with the next change Gears makes.
         var nodeProject = Path.Combine(root, "nodes", "GreeterShop.Nodes");
-        foreach (var (path, text) in workspace.NodeProjectFiles(project, "GreeterShop.Nodes").Where(f => f.Path != "Nodes/GreetingNode.cs"))
+        foreach (var (path, text) in workspace.ConnectorFiles(project, "GreeterShop.Nodes", ConnectorTemplateOptions.NodesOnly).Where(f => f.Path != "Nodes/GreetingNode.cs"))
         {
             var file = Path.Combine(nodeProject, path.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);

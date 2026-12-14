@@ -35,6 +35,9 @@ public sealed record PipelineChecks(string Name, List<PipelineProblem> Issues);
 public sealed record NodeCatalog(string? Commit, bool Described, DateTime? Since, List<NodeType> NodeTypes, List<PipelineChecks> Pipelines, List<JsonElement> Unreadable);
 public sealed record NodeTemplate(string Name, List<SourceFile> Files);
 
+/// <summary>A new connector's parts (<c>gears connectors new</c>): how it signs in, and whether it has a storage, a picker, nodes and tests.</summary>
+public sealed record ConnectorOptions(string Auth = "custom", bool Storage = false, bool Options = false, bool Nodes = true, bool Tests = true);
+
 /// <summary>The Gears server API the CLI uses, authenticated with a personal access token.</summary>
 public sealed class GearsClient : IDisposable
 {
@@ -97,9 +100,20 @@ public sealed class GearsClient : IDisposable
     public async Task<BuildRun> RefreshNodesAsync(string project, CancellationToken token = default)
         => (await Send<JsonElement>(HttpMethod.Post, $"api/projects/{project}/nodes/refresh", null, token)).GetProperty("run").Deserialize<BuildRun>(Json)!;
 
-    /// <summary>A new node project's files (the server's gears-node template).</summary>
-    public Task<NodeTemplate> NodeTemplateAsync(string project, string name, bool connector = false, CancellationToken token = default)
-        => Get<NodeTemplate>($"api/projects/{project}/nodes/template?name={Uri.EscapeDataString(name)}{(connector ? "&connector=true" : "")}", token);
+    /// <summary>A new node project's files: node types only (the server's gears-connector template).</summary>
+    public Task<NodeTemplate> NodeTemplateAsync(string project, string name, CancellationToken token = default)
+        => Get<NodeTemplate>($"api/projects/{project}/nodes/template?name={Uri.EscapeDataString(name)}", token);
+
+    /// <summary>A new connector's files, with the parts <paramref name="options"/> ask for (the server's gears-connector template).</summary>
+    public Task<NodeTemplate> ConnectorTemplateAsync(string project, string name, ConnectorOptions options, CancellationToken token = default)
+        => Get<NodeTemplate>($"api/projects/{project}/connectors/template?name={Uri.EscapeDataString(name)}&auth={Uri.EscapeDataString(options.Auth)}"
+            + $"&storage={Flag(options.Storage)}&options={Flag(options.Options)}&nodes={Flag(options.Nodes)}&tests={Flag(options.Tests)}", token);
+
+    /// <summary>What an environment can use: Gears' own credential shapes and storage kinds, and its connectors.</summary>
+    public Task<JsonElement> ConnectorsAsync(string project, string environment, CancellationToken token = default)
+        => Get<JsonElement>($"api/projects/{project}/environments/{Uri.EscapeDataString(environment)}/connectors", token);
+
+    private static string Flag(bool value) => value ? "true" : "false";
 
     public async Task<BuildRun> UpdateDevelopmentAsync(string project, CancellationToken token = default)
         => (await Send<JsonElement>(HttpMethod.Post, $"api/projects/{project}/environments/development/update", null, token)).GetProperty("run").Deserialize<BuildRun>(Json)!;

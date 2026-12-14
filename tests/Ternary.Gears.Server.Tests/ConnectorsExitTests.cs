@@ -18,7 +18,7 @@ namespace Ternary.Gears.Server.Tests;
 /// <list type="bullet">
 /// <item>an S3 credential is saved through the API and tested on the server, and its buckets
 /// are offered to a picker;</item>
-/// <item>a developer adds a connector of their own (<c>gears nodes new --connector</c>)
+/// <item>a developer adds a connector of their own (<c>gears connectors new</c>)
 /// and a pipeline using the shipped S3 node, and pushes them;</item>
 /// <item>the Worker's catalog describes both connectors, and the pipeline runs in the Worker,
 /// which reads the credential from the environment's vault and makes a bucket;</item>
@@ -70,8 +70,10 @@ public class ConnectorsExitTests
             var cli = new GearsCli(console, (uri, t) => new GearsClient(uri, t, app.CreateClient()), config);
             var cancel = TestContext.Current.CancellationToken;
             Assert.Equal(0, await cli.CloneAsync("bucket-mill", root, null, cancel));
-            Assert.True(await cli.NodesNewAsync(root, "BucketMill.Service", connector: true, cancel) == 0, output.ToString());
-            Assert.True(File.Exists(Path.Combine(root, "nodes", "BucketMill.Service", "Connector", "Authentication", "ServiceCredentials.cs")));
+            Assert.True(await cli.ConnectorsNewAsync(root, "BucketMill.Service", new ConnectorOptions(), cancel) == 0, output.ToString());
+            Assert.True(File.Exists(Path.Combine(root, "nodes", "BucketMill.Service", "Authentication", "ServiceCredentials.cs")));
+            // Its tests are beside it, and not a node project of their own.
+            Assert.True(File.Exists(Path.Combine(root, "nodes", "BucketMill.Service", "BucketMill.Service.Tests", "BucketMill.Service.Tests.csproj")));
             var pipelines = Path.Combine(root, ".gears", "pipelines");
             Directory.CreateDirectory(pipelines);
             File.WriteAllText(Path.Combine(pipelines, "buckets.json"), $$"""
@@ -94,13 +96,13 @@ public class ConnectorsExitTests
             var catalog = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/nodes"));
             var types = catalog.GetProperty("nodeTypes").EnumerateArray().ToList();
             Assert.Contains(types, t => t.GetProperty("key").GetString() == "S3CreateBucket" && t.GetProperty("connector").GetString() == "s3");
-            Assert.Contains(types, t => t.GetProperty("key").GetString() == "GetResourceNode" && t.GetProperty("connector").GetString() == "bucketmill-service");
+            Assert.Contains(types, t => t.GetProperty("key").GetString() == "bucketmill-service.get" && t.GetProperty("connector").GetString() == "bucketmill-service");
             var known = await Ok<JsonElement>(await owner.GetAsync($"{environment}/connectors"));
             var connectors = known.GetProperty("connectors").EnumerateArray().ToList();
             Assert.Contains(connectors, i => i.GetProperty("key").GetString() == "s3" && i.GetProperty("shipped").GetBoolean());
             var own = Assert.Single(connectors, i => i.GetProperty("key").GetString() == "bucketmill-service");
             Assert.False(own.GetProperty("shipped").GetBoolean());
-            Assert.Equal("BucketMill.Service", own.GetProperty("credentials")[0].GetProperty("key").GetString());
+            Assert.Equal("bucketmill-service", own.GetProperty("credentials")[0].GetProperty("key").GetString());
 
             // The pipeline runs in the Worker, which reads the credential from the vault and makes the bucket.
             await RunSucceedsAsync(owner, id, await Ok<JsonElement>(await owner.PostAsync($"{environment}/worker/start", null)));
@@ -118,7 +120,7 @@ public class ConnectorsExitTests
             // (its service isn't there, so it says so).
             await Ok<JsonElement>(await owner.PutAsJsonAsync($"{environment}/vault/Service/credential", new
             {
-                shape = "BucketMill.Service",
+                shape = "bucketmill-service",
                 fields = new { baseUrl = "http://127.0.0.1:9/", apiKey = "a-key" }
             }, Json));
             var viaWorker = await Ok<JsonElement>(await owner.PostAsync($"{environment}/vault/Service/credential/test", null));

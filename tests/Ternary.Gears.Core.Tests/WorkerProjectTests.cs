@@ -215,7 +215,10 @@ public class WorkerProjectTests
 
             // A node project with a node type, and its tests beside it (their own versions, as the node project has).
             var nodes = Path.Combine(root, "nodes", "Demo.Nodes");
-            TemplateEngine.Instantiate(Path.Combine(Templates, "gears-node"), nodes, "Demo.Nodes", parameters);
+            var nodeParameters = new Dictionary<string, string>(parameters);
+            foreach (var (key, value) in ConnectorTemplateOptions.NodesOnly.Parameters("Demo.Nodes"))
+                nodeParameters[key] = value;
+            TemplateEngine.Instantiate(Path.Combine(Templates, ProjectWorkspace.ConnectorTemplate), nodes, "Demo.Nodes", nodeParameters);
             var tests = Directory.CreateDirectory(Path.Combine(root, "nodes", "Demo.Nodes.Tests")).FullName;
             foreach (var props in new[] { "Directory.Build.props", "Directory.Packages.props" })
                 File.Copy(Path.Combine(nodes, props), Path.Combine(tests, props));

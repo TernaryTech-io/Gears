@@ -199,14 +199,16 @@ internal static partial class WorkerEndpoints
             return Results.Accepted($"/api/projects/{id}/builds/{run.Id}", new { run = BuildRunDto.From(run, false) });
         });
 
-        // A new node project's files (the gears-node template), for gears nodes new; ?connector=true for a connector.
+        // A new node project's files, for gears nodes new from a CLI before connectors (?connector=true for one with the default options).
         nodes.MapGet("/template", (string id, string? name, bool? connector, ProjectService projects, ProjectWorkspace workspace, HttpContext context) =>
-        {
-            var access = Access(projects, context, id, ProjectRole.Builder);
-            if (string.IsNullOrWhiteSpace(name) || !NodeProjectName().IsMatch(name))
-                throw new GearsException(GearsError.Validation, "Name the node project like a C# namespace: Acme.Nodes, say.");
-            return Results.Ok(new { name, files = workspace.NodeProjectFiles(access.Project, name, connector ?? false).Select(f => new { path = f.Path, content = f.Text }) });
-        });
+            ConnectorTemplate(projects, workspace, context, id, name, connector == true ? new ConnectorTemplateOptions() : ConnectorTemplateOptions.NodesOnly));
+
+        // A new connector's files (the gears-connector template with its options), for gears connectors new.
+        api.MapGet("/projects/{id}/connectors/template", (string id, string? name, string? auth, bool? storage, bool? options, bool? nodes, bool? tests,
+                ProjectService projects, ProjectWorkspace workspace, HttpContext context) =>
+            ConnectorTemplate(projects, workspace, context, id, name,
+                new ConnectorTemplateOptions(auth ?? "custom", storage ?? false, options ?? false, nodes ?? true, tests ?? true)))
+            .RequireAuthorization();
 
         // Runs: started through the environment's running Worker; read and cancelled in its database (decision 34).
         var runs = api.MapGroup("/projects/{id}/environments/{kind}/runs").RequireAuthorization();
@@ -308,6 +310,16 @@ internal static partial class WorkerEndpoints
 
     private static ProjectAccess Access(ProjectService projects, HttpContext context, string id, ProjectRole minimum)
         => projects.Get(context.CurrentUser(), Key.TryParse(id, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such project."), minimum);
+
+    // A connector's files from the template, for a Builder: its name like a C# namespace.
+    private static IResult ConnectorTemplate(ProjectService projects, ProjectWorkspace workspace, HttpContext context, string id, string? name,
+        ConnectorTemplateOptions options)
+    {
+        var access = Access(projects, context, id, ProjectRole.Builder);
+        if (string.IsNullOrWhiteSpace(name) || !NodeProjectName().IsMatch(name))
+            throw new GearsException(GearsError.Validation, "Name the connector like a C# namespace: Acme.Dropbox, say.");
+        return Results.Ok(new { name, files = workspace.ConnectorFiles(access.Project, name, options).Select(f => new { path = f.Path, content = f.Text }) });
+    }
 
     [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")]
     private static partial System.Text.RegularExpressions.Regex NodeProjectName();

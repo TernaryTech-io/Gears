@@ -26,7 +26,7 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
 
     private WorkspaceOptions Options => options.Value;
 
-    /// <summary>The folder with Gears' templates (gears-solution, gears-node).</summary>
+    /// <summary>The folder with Gears' templates (gears-solution, gears-connector).</summary>
     public string TemplatesPath => Options.TemplatesPath;
 
     /// <summary>The repository folder of <paramref name="project"/>.</summary>
@@ -654,30 +654,30 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         => DotnetAsync(folder, ["run", "--project", GeneratedWorker.ProjectFile(folder, project.RootNamespace), "--no-build", "--", "gears-work", "describe"],
             null, null, token);
 
+    /// <summary>The template a connector or node project is made from.</summary>
+    public const string ConnectorTemplate = "gears-connector";
+
     /// <summary>
-    /// The files of a new node project named <paramref name="name"/> (the <c>gears-node</c>
-    /// template), at the engine version and package feed of the project's Worker. A connector
-    /// (<paramref name="connector"/>) also has the template's <c>Connector/</c> folder: its
-    /// descriptor, a credentials shape with its authentication and test, its functions and a node.
+    /// The files of a new connector named <paramref name="name"/> (the <c>gears-connector</c>
+    /// template, with <paramref name="options"/>), at the engine version and package feed of the
+    /// project's Worker. With <see cref="ConnectorTemplateOptions.NodesOnly"/> it's a plain node project.
     /// </summary>
-    public IReadOnlyList<(string Path, string Text)> NodeProjectFiles(GearsProject project, string name, bool connector = false)
-        => NodeProjectFiles(project, name, connector, Options.TemplatesPath);
-
-    /// <summary>The <c>gears-node</c> template's folder that only a connector has.</summary>
-    public const string ConnectorFolder = "Connector/";
-
-    private IReadOnlyList<(string Path, string Text)> NodeProjectFiles(GearsProject project, string name, bool connector, string templates)
+    /// <exception cref="GearsException">The options don't go together (<see cref="ConnectorTemplateOptions.Problems"/>).</exception>
+    public IReadOnlyList<(string Path, string Text)> ConnectorFiles(GearsProject project, string name, ConnectorTemplateOptions options)
     {
-        var folder = Path.Combine(Path.GetTempPath(), "gears-node", Guid.NewGuid().ToString("N"));
+        if (options.Problems().FirstOrDefault() is { } problem)
+            throw new GearsException(GearsError.Validation, problem);
+        var folder = Path.Combine(Path.GetTempPath(), ConnectorTemplate, Guid.NewGuid().ToString("N"));
         try
         {
             var version = Exists(project) && File.Exists(Path.Combine(Root(project), "Directory.Packages.props"))
                 && CorePackageVersion().Match(File.ReadAllText(Path.Combine(Root(project), "Directory.Packages.props"))) is { Success: true } match
                 ? match.Groups[1].Value
                 : TernaryDataVersion();
-            var written = TemplateEngine.Instantiate(Path.Combine(templates, "gears-node"), folder, name,
-                new Dictionary<string, string> { ["ternaryDataVersion"] = version, ["packageFeed"] = Feed() },
-                path => connector || !path.StartsWith(ConnectorFolder, StringComparison.Ordinal));
+            var parameters = options.Parameters(name);
+            parameters["ternaryDataVersion"] = version;
+            parameters["packageFeed"] = Feed();
+            var written = TemplateEngine.Instantiate(Path.Combine(Options.TemplatesPath, ConnectorTemplate), folder, name, parameters);
             return [.. written.Order(StringComparer.Ordinal).Select(path => (path.Replace('\\', '/'), File.ReadAllText(Path.Combine(folder, path))))];
         }
         finally
