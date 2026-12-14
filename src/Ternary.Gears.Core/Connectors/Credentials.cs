@@ -18,7 +18,11 @@ public enum CredentialKind
     /// <summary>A fixed bearer token.</summary>
     Bearer,
     /// <summary>Fields of the connector's own, signed in by its own code (S3's access key, OnBase).</summary>
-    Custom
+    Custom,
+    /// <summary>OAuth 2, client credentials: the client signs in as itself (<see cref="OAuth2ClientCredentialsBase"/>).</summary>
+    OAuth2ClientCredentials,
+    /// <summary>OAuth 2, authorization code: a person signs in once with Connect, and the server keeps the token fresh (<see cref="OAuth2SignInCredentials"/>).</summary>
+    OAuth2AuthorizationCode
 }
 
 /// <summary>
@@ -221,6 +225,8 @@ public static class CredentialJson
     {
         var json = JsonSerializer.SerializeToNode(credentials, credentials.GetType(), Options)!.AsObject();
         json.Insert(0, ShapeProperty, ShapeOf(credentials.GetType()));
+        if (credentials is OAuth2SignInCredentials { Token: { } token })
+            json[OAuth2.TokenProperty] = JsonSerializer.SerializeToNode(token, Options);
         return json.ToJsonString();
     }
 
@@ -260,6 +266,8 @@ public static class CredentialJson
         if (!string.Equals(marked, shape, StringComparison.OrdinalIgnoreCase))
             throw new GearsException(GearsError.Validation, $"The Vault secret {name} is a {marked ?? "plain"} credential, not a {shape} one.");
         json.Remove(ShapeProperty);
+        var kept = json[OAuth2.TokenProperty];
+        json.Remove(OAuth2.TokenProperty);
         object credentials;
         try
         {
@@ -275,6 +283,11 @@ public static class CredentialJson
             .ToList();
         if (missing.Count > 0)
             throw new GearsException(GearsError.Validation, $"The credential {name} has no {string.Join(", ", missing)}.");
+        if (credentials is OAuth2SignInCredentials signIn)
+        {
+            signIn.CredentialName = name;
+            signIn.Token = kept is JsonObject token ? token.Deserialize<OAuth2Token>(Options) : null;
+        }
         return credentials;
     }
 }

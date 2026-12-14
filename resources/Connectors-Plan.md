@@ -86,28 +86,58 @@ already does.
 
 ### Credentials (extend)
 
-Add the two OAuth 2 kinds that A6 planned, as built-in kinds a shape can be:
+The two OAuth 2 kinds are built-in kinds a shape can be (built in C3):
 
-- **OAuth 2 client credentials:** client id, client secret, token URL and scopes. The token is
-  fetched and cached until it expires.
-- **OAuth 2 authorization code:**
-  - The Studio has a **Connect** button that opens the provider's sign-in page.
-  - The provider returns to `/oauth/callback` on the Gears server.
-  - The access and refresh tokens go into the Vault, beside the credential.
-- **Tokens are refreshed in one place.** Only the server refreshes them. The Worker and the app
-  ask for the current token through `IIntegrationCredentials`. Otherwise two hosts refresh one
-  token and invalidate each other's.
-- **A shape can extend a built-in kind.** For example, `GoogleCredentials : OAuth2AuthorizationCode`
-  fills in the Google URLs and scopes, and adds a `Subject` for domain-wide delegation.
+- **OAuth 2 client credentials** (`CredentialKind.OAuth2ClientCredentials`):
+  - Fields: client id, client secret, token URL, scopes, and whether the client goes in the
+    form or a Basic header.
+  - Whatever host signs a request in gets the token itself and keeps it in memory until a
+    minute before it expires. Nothing but the client goes in the Vault.
+- **OAuth 2 authorization code** (`CredentialKind.OAuth2AuthorizationCode`):
+  - Adds the authorization URL, PKCE (on by default) and extra sign-in parameters (Google's
+    `access_type=offline&prompt=consent`).
+  - The Studio's **Connect** button opens the provider's sign-in in a pop-up. The provider
+    returns to `/api/oauth/callback` on the Gears server, which exchanges the code. The page
+    posts the result back to the Studio and closes.
+  - **The token is kept inside the credential's own Vault secret**, under `"$token"`, next to
+    `"$shape"`. That's simpler than the separate secret first planned:
+    - promotion copies names without values, so a token never moves;
+    - deleting the credential deletes the token;
+    - listing needs no hidden secrets;
+    - re-saving the credential keeps the token unless the client, its secret, the URLs or the
+      scopes changed.
+- **Tokens are refreshed in one place: the server.**
+  - `OAuth2Connections` keeps an index of what to refresh in the Gears database
+    (`gears_oauth_connections`: due time, last refresh, last error).
+  - `OAuth2RefreshService` refreshes what's due every minute. A token is due a quarter of its
+    life before it ends, at most 10 minutes. There's also a lock per credential, and a Refresh
+    now button.
+  - A refresh token the provider refuses (`invalid_grant`) stops the retries. The Studio then
+    says to Connect again.
+  - The Worker and the app only read the token (`IConnectorCredentials`). An expired one fails
+    with a message instead of being refreshed there.
+- **A shape extends a built-in kind** by deriving from `OAuth2SignInCredentials` or
+  `OAuth2ClientCredentialsBase`, with the provider's URLs and scopes as defaults.
+  - For example, `GoogleCredentials : OAuth2SignInCredentials` fills in the Google URLs and
+    scopes, and adds a `Subject` for domain-wide delegation.
+  - The OAuth fields' JSON names are fixed, so the server signs a project's own shape in from
+    the Vault's JSON without its class.
+  - The registry refuses a shape whose kind and base class disagree.
 - **Google service accounts** use the JWT bearer flow. That's a Custom shape inside the Google
   connector, not a built-in kind.
 
 ### API connections (keep and polish)
 
-The `Functions/` client over `IntegrationHttp` already does this. Two additions:
+The `Functions/` client over `ConnectorHttp` already does this.
 
-- paging helpers (page number, offset, cursor, link header) on `IntegrationHttp`;
-- an `OAuth2Authentication` that applies the current token and retries once after a 401.
+- **Built in C3:**
+  - `OAuth2Authentication`: a sign-in's kept token, or a client credentials token it gets and
+    keeps.
+  - The HTTP request node's new **Credential** authentication: any of Gears' own shapes,
+    OAuth 2 included.
+- **Still to do:** paging helpers (page number, offset, cursor, link header) on `ConnectorHttp`.
+- **Left out:** retrying once after a 401. Only the server may refresh a sign-in, so a retry
+  can't get a new token. A client credentials token is replaced a minute before it expires.
 
 ### Storage (keep)
 
@@ -210,7 +240,7 @@ can proxy list and read through the Worker.
 
   | Option | Adds | Default |
   |---|---|---|
-  | `--auth` `none\|apikey\|basic\|bearer\|custom` | `Authentication/` (the shape, its sign-in and its test, for the kind) and `Functions/` (the client on `ConnectorHttp`). `none` has neither: node types only. The OAuth 2 kinds come in C3. | `custom` |
+  | `--auth` `none\|apikey\|basic\|bearer\|custom\|oauth2-client\|oauth2-code` | `Authentication/` (the shape, its sign-in and its test, for the kind) and `Functions/` (the client on `ConnectorHttp`). `none` has neither: node types only. The OAuth 2 kinds derive from the SDK's bases and sign in through `OAuth2Authentication`. | `custom` |
   | `--storage` | `Storage/`: a capability, and an `IStorageProvider` doing list, get, read, write and delete, with `Capabilities` none and the rest throwing `StorageNotSupportedException`. It brings `Options/` with it, for its folder picker. | off |
   | `--options` | `Options/`: a folder picker | off, but on with a storage |
   | `--no-nodes` | leaves out `Nodes/`: the Get node, or Greeting with `--auth none` | nodes on |
@@ -314,7 +344,7 @@ Google Drive isn't shipped.
 |---|---|---|
 | C1 | Rename | done, 2026-12-14 (tests below) |
 | C2 | Template | done, 2026-12-14 |
-| C3 | OAuth 2 | |
+| C3 | OAuth 2 | done, 2026-12-14 |
 | C4 | Database capability | |
 | C5 | Installed connectors | |
 | C6 | Google Drive | |
@@ -364,3 +394,36 @@ Google Drive isn't shipped.
   - **Release:** generated tests call `ConnectorTestKit.RunNodeAsync`, which is new in Core.
     A project restoring Core 10.0.5 from nuget.org lacks it until the next Core release.
     `build/pack-local.ps1` has it locally.
+- 2026-12-14: **C3 done** (see [Credentials](#credentials-extend)).
+  - **SDK (Core):**
+    - `OAuth2.cs`: the kinds, the base shapes, the built-in `oauth2Client` and `oauth2Code`
+      shapes, `OAuth2Token`, the protocol (`OAuth2`), `OAuth2Authentication`, and
+      `OAuth2CredentialTest`.
+    - `CredentialJson` reads and writes `$token`.
+    - `ProjectVault.Replace` lets Gears rewrite a value: it keeps the description and the
+      last editor, and isn't refused on a read-only license.
+  - **Server:**
+    - `OAuth2Connections`: Connect, the callback, Disconnect, refresh and status.
+    - `OAuth2RefreshService` runs every minute.
+    - Endpoints: `…/credential/connect`, `/disconnect` and `/refresh`, and the anonymous
+      `/api/oauth/callback`. The credential view gains `signIn` and `redirectUri`.
+    - `Gears:PublicUrl` sets the redirect URI when a proxy hides the server's address.
+      Otherwise each request's address is used.
+    - A deleted project's sign-ins go with it.
+  - **Studio:** `CredentialModal` shows sign-in shapes' status, the redirect URI to register,
+    and Connect, Refresh now and Disconnect.
+  - **Template:** `--auth oauth2-client` and `oauth2-code`.
+  - **HTTP request node:** Credential authentication.
+  - **Tests:**
+    - `OAuth2Tests` (new): the shapes, the token in the JSON, the sign-in address, PKCE (RFC
+      7636's example), exchange, refresh, refusal, client token caching, and expiry messages.
+    - `CoreNodeTests`: the HTTP request node with credentials.
+    - `ConnectorTemplateTests`: seven combinations, both OAuth kinds among them.
+    - `OAuthExitTests` (new) is the exit test:
+      - a provider on Kestrel checks PKCE and rotates refresh tokens, refusing an old one;
+      - Connect goes through the provider's sign-in to the callback;
+      - the server refreshes the token when it's due;
+      - the Worker's pipeline then calls the provider's API with the refreshed token, and the
+        provider saw only the server's token grants.
+  - **Release:** the HTTP node's Credential option and the OAuth types are new in Core. A
+    Worker needs the next Core release for them.

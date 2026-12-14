@@ -3,10 +3,12 @@
 // access key, a user name and password, a connector's own), as JSON. The form is the shape's:
 // secret fields are hidden as they're typed and never come back, so one left empty keeps its
 // value. Test tries to sign in with what's saved (on the server for Gears' own and the shipped
-// connectors, through the environment's running Worker for the project's own).
-import { computed, ref, watch } from 'vue'
+// connectors, through the environment's running Worker for the project's own). An OAuth 2
+// sign-in credential also Connects: someone signs in at the provider in a pop-up, Gears keeps
+// the token with the credential, and the server refreshes it.
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
-import { api, errorText, type CredentialShape, type CredentialTestResult, type EnvironmentConnectors } from '../api'
+import { api, errorText, type CredentialShape, type CredentialTestResult, type EnvironmentConnectors, type OAuth2Message, type OAuth2Status } from '../api'
 import { environmentName, session } from '../session'
 
 // `suggested`: a new one's name and shape to start with (an import's needs, Project-Export-Plan step 4).
@@ -26,6 +28,11 @@ const testing = ref(false)
 const result = ref<CredentialTestResult | null>(null)
 // The name it's saved under: the one it was opened with, or the new one once it's first saved (it's then edited, not added).
 const saved = ref<string | null>(null)
+// An OAuth 2 sign-in's state, and the address the provider sends people back to.
+const signIn = ref<OAuth2Status | null>(null)
+const redirectUri = ref<string | null>(null)
+const connecting = ref(false)
+const refreshing = ref(false)
 
 /** Every shape the environment knows, each with the connector it's from. */
 const shapes = computed(() => {
@@ -53,10 +60,14 @@ async function load() {
       form.value = { name: view.name, description: view.description ?? '', shape: view.shape }
       values.value = { ...view.values }
       secretsSet.value = view.secretsSet
+      signIn.value = view.signIn ?? null
+      redirectUri.value = view.redirectUri ?? null
     } else {
       form.value = { name: props.suggested?.name ?? '', description: '', shape: props.suggested?.shape ?? '' }
       values.value = {}
       secretsSet.value = []
+      signIn.value = null
+      redirectUri.value = null
     }
   } catch (e) {
     error.value = errorText(e, 'The credential couldn\'t be read.')
@@ -86,6 +97,10 @@ const missing = computed(() => (shape.value?.fields ?? [])
   .filter(f => values.value[f.name] === undefined || values.value[f.name] === null || values.value[f.name] === '')
   .map(f => f.label))
 const canSave = computed(() => !!form.value.name.trim() && !!shape.value && !missing.value.length)
+const isSignIn = computed(() => shape.value?.kind === 'OAuth2AuthorizationCode')
+// Before it's saved the server hasn't said; the callback is on the address the Studio is at.
+const callback = computed(() => redirectUri.value ?? `${window.location.origin}/api/oauth/callback`)
+const when = (at: string | null) => at ? new Date(at).toLocaleString() : ''
 
 async function save(quiet = false) {
   saving.value = true
@@ -106,6 +121,69 @@ async function save(quiet = false) {
     return false
   } finally {
     saving.value = false
+  }
+}
+
+/** Saves, then opens the provider's sign-in in a pop-up; the callback page posts back when it ends. */
+async function connect() {
+  result.value = null
+  // Opened now, while the click still counts, so it isn't blocked; it's sent to the provider once the server says where.
+  const popup = window.open('', 'gears-oauth', 'popup,width=520,height=700')
+  if (!popup) {
+    error.value = 'The sign-in window was blocked. Allow pop-ups for Gears, then Connect again.'
+    return
+  }
+  connecting.value = true
+  if (!await save(true)) {
+    popup.close()
+    connecting.value = false
+    return
+  }
+  try {
+    const start = await api.connectCredential(props.projectId, session.environment, form.value.name.trim())
+    redirectUri.value = start.redirectUri
+    popup.location.href = start.url
+  } catch (e) {
+    popup.close()
+    connecting.value = false
+    error.value = errorText(e, 'The sign-in couldn\'t start.')
+  }
+}
+
+async function onMessage(event: MessageEvent) {
+  const data = event.data as OAuth2Message | undefined
+  if (event.origin !== window.location.origin || data?.type !== 'gears-oauth' || !saved.value) return
+  if (data.name && data.name.toLowerCase() !== saved.value.toLowerCase()) return
+  connecting.value = false
+  result.value = { succeeded: data.succeeded, message: data.message }
+  try {
+    signIn.value = (await api.credential(props.projectId, session.environment, saved.value)).signIn ?? null
+  } catch { /* the result says what happened */ }
+}
+window.addEventListener('message', onMessage)
+onBeforeUnmount(() => window.removeEventListener('message', onMessage))
+
+async function disconnect() {
+  if (!saved.value) return
+  error.value = ''
+  try {
+    signIn.value = (await api.disconnectCredential(props.projectId, session.environment, saved.value)).signIn ?? null
+    result.value = null
+  } catch (e) {
+    error.value = errorText(e, 'It couldn\'t be disconnected.')
+  }
+}
+
+async function refresh() {
+  if (!saved.value) return
+  refreshing.value = true
+  error.value = ''
+  try {
+    signIn.value = await api.refreshCredential(props.projectId, session.environment, saved.value)
+  } catch (e) {
+    error.value = errorText(e, 'It couldn\'t be refreshed.')
+  } finally {
+    refreshing.value = false
   }
 }
 
@@ -155,6 +233,30 @@ async function saveAndTest() {
             </TFormField>
           </template>
         </template>
+        <div v-if="shape && isSignIn" class="vstack gap-2 border rounded p-3">
+          <div class="d-flex align-items-center gap-2">
+            <strong>Sign-in</strong>
+            <TBadge v-if="signIn?.connected && !signIn.error" color="success" variant="soft" icon="plug-connected" label="Connected" />
+            <TBadge v-else-if="signIn?.connected" color="warning" variant="soft" icon="alert-triangle" label="Refresh failed" />
+            <TBadge v-else color="neutral" variant="soft" icon="plug-x" label="Not connected" />
+          </div>
+          <p class="small text-secondary mb-0">
+            Register this address with the provider as the app's redirect URI:
+            <code class="user-select-all">{{ callback }}</code>
+          </p>
+          <p v-if="signIn?.connected" class="small mb-0">
+            <template v-if="signIn.connectedBy">{{ signIn.connectedBy }} connected it {{ when(signIn.connectedAt) }}.</template>
+            <template v-if="signIn.expiresAt"> The token is good until {{ when(signIn.expiresAt) }}</template><template v-if="signIn.expiresAt && signIn.canRefresh">; Gears refreshes it before then.</template><template v-else-if="signIn.expiresAt">; then Connect again.</template>
+          </p>
+          <p v-if="signIn?.error" class="small text-danger mb-0">{{ signIn.error }}</p>
+          <div class="d-flex gap-2">
+            <TButton size="sm" icon="login" :label="signIn?.connected ? 'Connect again' : 'Connect'" :loading="connecting" :disabled="!canSave || saving"
+              :title="missing.length ? `It needs ${missing.join(', ')}.` : 'Save, then sign in at the provider'" @click="connect" />
+            <TButton v-if="signIn?.connected && signIn.canRefresh" size="sm" color="neutral" variant="soft" icon="refresh" label="Refresh now" :loading="refreshing"
+              @click="refresh" />
+            <TButton v-if="signIn?.connected" size="sm" color="neutral" variant="ghost" icon="plug-x" label="Disconnect" @click="disconnect" />
+          </div>
+        </div>
         <TAlert v-if="result" :color="result.succeeded ? 'success' : 'warning'" :icon="result.succeeded ? 'circle-check' : 'alert-triangle'"
           :title="result.succeeded ? 'It signed in.' : 'It didn\'t sign in.'" :description="result.message" class="mb-0" />
       </template>

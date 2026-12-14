@@ -28,7 +28,7 @@ public class CredentialTests
 
         // What the environment knows: Gears' own shapes and storages, and the shipped S3.
         var known = await Ok<JsonElement>(await editor.GetAsync($"{environment}/connectors"));
-        Assert.Equal(["apiKey", "basic", "bearer"], known.GetProperty("shapes").EnumerateArray().Select(s => s.GetProperty("key").GetString()).Order());
+        Assert.Equal(["apiKey", "basic", "bearer", "oauth2Client", "oauth2Code"], known.GetProperty("shapes").EnumerateArray().Select(s => s.GetProperty("key").GetString()).Order());
         Assert.Contains(known.GetProperty("storages").EnumerateArray(), s => s.GetProperty("kind").GetString() == "Path");
         var s3 = Assert.Single(known.GetProperty("connectors").EnumerateArray(), i => i.GetProperty("key").GetString() == "s3");
         Assert.True(s3.GetProperty("shipped").GetBoolean());

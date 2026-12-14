@@ -40,7 +40,9 @@
         { "choice": "apikey", "description": "An API key in a header." },
         { "choice": "basic", "description": "A user name and password." },
         { "choice": "bearer", "description": "A fixed bearer token." },
-        { "choice": "custom", "description": "Fields of its own, signed in by its own code." }
+        { "choice": "custom", "description": "Fields of its own, signed in by its own code." },
+        { "choice": "oauth2-client", "description": "OAuth 2, client credentials: the client signs in as itself." },
+        { "choice": "oauth2-code", "description": "OAuth 2, authorization code: someone signs in once with Connect; the Gears server keeps the token fresh." }
       ]
     },
     "storage": {

@@ -144,7 +144,7 @@ namespace Ternary.Gears.Core.Tests
             var registry = ConnectorRegistry.BuiltIn;
 
             Assert.Empty(registry.Connectors);
-            Assert.Equal(["apiKey", "basic", "bearer"], registry.CredentialShapes.Select(s => s.Key).Order());
+            Assert.Equal(["apiKey", "basic", "bearer", "oauth2Client", "oauth2Code"], registry.CredentialShapes.Select(s => s.Key).Order());
             Assert.True(registry.Shape("basic")!.Fields.Single(f => f.Name == "password").Secret);
             Assert.False(registry.Shape("basic")!.Fields.Single(f => f.Name == "user").Secret);
             var path = registry.StorageKind("Path")!;

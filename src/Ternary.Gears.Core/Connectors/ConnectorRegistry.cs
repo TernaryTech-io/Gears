@@ -275,6 +275,17 @@ public sealed class ConnectorRegistry
     {
         if (_shapes.TryGetValue(shape.Key, out var existing) && existing.Type != type)
             throw new ArgumentException($"Two credential shapes use the key {shape.Key}: {existing.Type.FullName} and {type.FullName}.");
+        // The server signs OAuth 2 credentials in from their fields alone, so a shape's kind and base class must agree.
+        var signIn = typeof(OAuth2SignInCredentials).IsAssignableFrom(type);
+        var client = typeof(OAuth2ClientCredentialsBase).IsAssignableFrom(type);
+        if ((shape.Kind == CredentialKind.OAuth2AuthorizationCode) != signIn)
+            throw new ArgumentException(signIn
+                ? $"{type.FullName} derives from {nameof(OAuth2SignInCredentials)}, so its kind must be {nameof(CredentialKind.OAuth2AuthorizationCode)}."
+                : $"{type.FullName}'s kind is {nameof(CredentialKind.OAuth2AuthorizationCode)}, so it must derive from {nameof(OAuth2SignInCredentials)}.");
+        if ((shape.Kind == CredentialKind.OAuth2ClientCredentials) != client)
+            throw new ArgumentException(client
+                ? $"{type.FullName} derives from {nameof(OAuth2ClientCredentialsBase)}, so its kind must be {nameof(CredentialKind.OAuth2ClientCredentials)}."
+                : $"{type.FullName}'s kind is {nameof(CredentialKind.OAuth2ClientCredentials)}, so it must derive from {nameof(OAuth2ClientCredentialsBase)}.");
         var fields = NodeTypeRegistry.FieldsOf(type)
             .Select(f =>
             {

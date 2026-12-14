@@ -131,6 +131,25 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
         });
     }
 
+    /// <summary>
+    /// Replaces a secret's value for Gears itself (an OAuth 2 token it refreshed), keeping its
+    /// description and who last changed it. Not refused on a read-only license: it keeps what's
+    /// running signed in.
+    /// </summary>
+    /// <exception cref="GearsException">There's no such secret, or the vault couldn't be written.</exception>
+    internal void Replace(GearsProject project, EnvironmentSlug slug, string name, string value)
+    {
+        if (value.Length > MaxValueLength)
+            throw new GearsException(GearsError.Validation, $"A value can be at most {MaxValueLength / 1024} KB.");
+        Use(project, slug, source =>
+        {
+            var record = Find(source, name) ?? throw new GearsException(GearsError.NotFound, $"The vault has no secret named {name}.");
+            record.ProtectedValue = VaultCipher.Encrypt(keys.For(project, slug), record.Name, value);
+            record.UpdatedAt = DateTime.UtcNow;
+            return source.Update(record);
+        });
+    }
+
     /// <summary>A secret's value; <see langword="null"/> when it has none.</summary>
     /// <exception cref="GearsException">There's no such secret, or its value can't be decrypted.</exception>
     public string? Reveal(GearsProject project, EnvironmentSlug slug, string name)

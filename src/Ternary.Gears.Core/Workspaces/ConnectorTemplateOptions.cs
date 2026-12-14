@@ -14,7 +14,7 @@ namespace Ternary.Gears.Workspaces;
 public sealed record ConnectorTemplateOptions(string Auth = "custom", bool Storage = false, bool Options = false, bool Nodes = true, bool Tests = true)
 {
     /// <summary>The ways a connector can sign in: <c>none</c>, then the credential kinds the template writes.</summary>
-    public static IReadOnlyList<string> AuthKinds { get; } = ["none", "apikey", "basic", "bearer", "custom"];
+    public static IReadOnlyList<string> AuthKinds { get; } = ["none", "apikey", "basic", "bearer", "custom", "oauth2-client", "oauth2-code"];
 
     /// <summary>A plain node project: node types, with no service to sign in to, and no tests.</summary>
     public static ConnectorTemplateOptions NodesOnly { get; } = new("none", Tests: false);

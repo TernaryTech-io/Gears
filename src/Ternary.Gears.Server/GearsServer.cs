@@ -19,6 +19,12 @@ public sealed class GearsServerOptions
 
     /// <summary>Where the server keeps its files (Data Protection keys; the default SQLite database and dev key live here too).</summary>
     public string DataPath { get; set; } = "data";
+
+    /// <summary>
+    /// The address people reach Gears at (<c>https://gears.example.com</c>), when a proxy hides it:
+    /// OAuth 2 sign-in sends people back to it. Unset, the address of each request is used.
+    /// </summary>
+    public string? PublicUrl { get; set; }
 }
 
 /// <summary>Builds the Gears server.</summary>
@@ -58,6 +64,7 @@ public static class GearsServer
         services.AddHostedService<ScheduleService>();
         services.AddHostedService<FileEventService>();
         services.AddHostedService<StorageCleanupService>();
+        services.AddHostedService<OAuth2RefreshService>();
         services.AddHttpForwarder();
         services.AddProblemDetails();
         services.Configure<JsonOptions>(json =>
@@ -128,6 +135,7 @@ public static class GearsServer
         api.MapFileShareEndpoints();
         api.MapVaultEndpoints();
         api.MapConnectorEndpoints();
+        api.MapOAuth2Callback();
         api.MapStorageEndpoints();
         api.MapMailEndpoints();
         api.MapSharingEndpoints();

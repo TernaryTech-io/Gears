@@ -366,7 +366,7 @@ A pipeline node where items wait for a person to review, correct or approve them
 
 ### Credential
 
-A named, typed entry in an environment's **Vault** for signing in to another system (an API key, a password, an OAuth 2 connection). A **service** credential belongs to the environment and is preferred; a **personal** credential is a person's own connected account, for when a system requires one.
+A named, typed entry in an environment's **Vault** for signing in to another system (an API key, a password, an OAuth 2 connection). A **service** credential belongs to the environment and is preferred; a **personal** credential is a person's own connected account, for when a system requires one. An OAuth 2 sign-in credential is connected once with **Connect**: Gears keeps its token with it in the Vault, and only the server refreshes it.
 
 ### Node template
 

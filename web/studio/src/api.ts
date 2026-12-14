@@ -432,7 +432,7 @@ export interface CredentialField {
 }
 /** A credential shape: what a credential of it holds, and whether it has a Test. */
 export interface CredentialShape {
-  key: string; name: string; kind: 'ApiKey' | 'Basic' | 'Bearer' | 'Custom'; description: string | null
+  key: string; name: string; kind: 'ApiKey' | 'Basic' | 'Bearer' | 'Custom' | 'OAuth2ClientCredentials' | 'OAuth2AuthorizationCode'; description: string | null
   fields: CredentialField[]; connector: string | null; testable: boolean
 }
 /** A kind of storage an environment can connect. */
@@ -479,7 +479,20 @@ export interface ConnectorInfo {
 /** What an environment can use: Gears' own shapes and storages, and its connectors. */
 export interface EnvironmentConnectors { shapes: CredentialShape[]; storages: StorageKind[]; connectors: ConnectorInfo[] }
 /** A credential as the Studio edits it: its fields, never its secrets' values (`secretsSet` says which have one). */
-export interface CredentialView { name: string; description: string | null; shape: string; values: Record<string, unknown>; secretsSet: string[] }
+export interface CredentialView {
+  name: string; description: string | null; shape: string; values: Record<string, unknown>; secretsSet: string[]
+  /** For an OAuth 2 sign-in credential: whether it's connected, and until when. */
+  signIn?: OAuth2Status | null
+  /** For an OAuth 2 sign-in credential: the address to register with the provider. */
+  redirectUri?: string | null
+}
+/** Where an OAuth 2 sign-in credential stands: the server keeps its token fresh while it `canRefresh`. */
+export interface OAuth2Status {
+  connected: boolean; expiresAt: string | null; canRefresh: boolean; connectedAt: string | null; connectedBy: string | null
+  refreshedAt: string | null; error: string | null
+}
+/** What the sign-in window posts back to the Studio when it ends. */
+export interface OAuth2Message { type: 'gears-oauth'; succeeded: boolean; message: string; name: string | null }
 /** Whether a credential signed in. */
 export interface CredentialTestResult { succeeded: boolean; message: string }
 /** A page of values an options source gives a picker. */
@@ -1837,6 +1850,15 @@ export const api = {
   /** Tests a credential against its outside system. Builders and up. */
   testCredential: (id: string, kind: EnvironmentSlug, name: string) =>
     request<CredentialTestResult>('POST', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential/test`),
+  /** Starts an OAuth 2 sign-in: the provider's address to open, and where it sends people back. Builders and up. */
+  connectCredential: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<{ url: string; redirectUri: string }>('POST', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential/connect`),
+  /** Forgets an OAuth 2 sign-in's token. Builders and up. */
+  disconnectCredential: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<CredentialView>('POST', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential/disconnect`),
+  /** Refreshes an OAuth 2 sign-in's token now. Builders and up. */
+  refreshCredential: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<OAuth2Status>('POST', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential/refresh`),
   /** A page of a connector's options for a picker (the form's settings so far, what's typed). */
   connectorOptions: (id: string, kind: EnvironmentSlug, source: string, settings: Record<string, unknown>, filter?: string, cursor?: string) =>
     request<OptionsPage>('POST', `/projects/${id}/environments/${kind}/connectors/options/${encodeURIComponent(source)}`, { settings, filter: filter ?? null, cursor: cursor ?? null }),

@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Jint;
 using Jint.Runtime;
 using Microsoft.Extensions.Logging;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Expressions;
 using Ternary.Gears.Pipelines.Data;
 using Expr = Ternary.Gears.Expressions.Expressions;
@@ -346,7 +347,9 @@ public enum RequestAuth
     /// <summary><c>Authorization: Basic</c> with a user name and a Vault secret as the password.</summary>
     Basic,
     /// <summary>A header of its own (X-Api-Key) with a Vault secret.</summary>
-    Header
+    Header,
+    /// <summary>A credential of one of Gears' own shapes: an API key, a user name and password, a bearer token, or OAuth 2.</summary>
+    Credential
 }
 
 /// <summary>What an HTTP request's body is.</summary>
@@ -401,6 +404,10 @@ public sealed class HttpRequestSettings
     [Display(Name = "Header", Description = "The header the secret goes in (X-Api-Key).")]
     public string? Header { get; set; }
 
+    [Picks(SettingPicks.Credential, Kinds = "apiKey,basic,bearer,oauth2Client,oauth2Code"), ShownWhen(nameof(Auth), RequestAuth.Credential)]
+    [Display(Name = "Credential", Description = "A Vault credential: an API key, a user name and password, a bearer token, or OAuth 2 (a client, or a sign-in Gears keeps fresh).")]
+    public string? Credential { get; set; }
+
     [Display(Name = "Into", Description = "The value the response goes in: its status, headers and body.")]
     public string Into { get; set; } = "response";
 
@@ -451,6 +458,17 @@ public sealed class HttpRequestNode(IGearsSecrets? secrets = null, NodeRunOption
         }
         using (request)
         {
+            if (Settings.Auth == RequestAuth.Credential)
+            {
+                try
+                {
+                    await SignInAsync(request, context.Cancellation);
+                }
+                catch (RequestException e)
+                {
+                    return Failure(e.Message);
+                }
+            }
             var into = string.IsNullOrWhiteSpace(Settings.Into) ? "response" : Settings.Into.Trim();
             if (options?.DryRun == true && Settings.Method is not (RequestMethod.Get or RequestMethod.Head))
             {
@@ -543,9 +561,34 @@ public sealed class HttpRequestNode(IGearsSecrets? secrets = null, NodeRunOption
         return (request, body);
     }
 
+    /// <summary>Signs the request in with a credential of one of Gears' own shapes; an OAuth 2 client gets (and keeps) its token here.</summary>
+    private async Task SignInAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(Settings.Credential))
+            throw new RequestException("Credential authentication needs a credential.");
+        if (secrets is null)
+            throw new RequestException("This host has no Vault to read the credential from.");
+        var name = Settings.Credential.Trim();
+        try
+        {
+            var value = secrets.Reveal(name) ?? throw new RequestException($"The Vault secret {name} has no value in this environment.");
+            var shape = (CredentialJson.ShapeIn(value) is { } key ? ConnectorRegistry.BuiltIn.Shape(key) : null)
+                ?? throw new RequestException($"{name} isn't a credential of one of Gears' own shapes (API key, user name and password, bearer token, OAuth 2).");
+            var credentials = CredentialJson.Read(name, value, shape.Type);
+            if (credentials is OAuth2Credentials oauth)
+                await OAuth2Authentication.Shared.ApplyAsync(request, oauth, token);
+            else
+                await BuiltInAuthentication.Instance.ApplyAsync(request, credentials, token);
+        }
+        catch (Exception e) when (e is GearsException or OAuth2Exception or HttpRequestException)
+        {
+            throw new RequestException(e is HttpRequestException ? $"{name}'s token couldn't be got: {e.Message}" : e.Message);
+        }
+    }
+
     private void Authenticate(HttpRequestMessage request)
     {
-        if (Settings.Auth == RequestAuth.None)
+        if (Settings.Auth is RequestAuth.None or RequestAuth.Credential)
             return;
         if (string.IsNullOrWhiteSpace(Settings.Secret))
             throw new RequestException($"{Settings.Auth} authentication needs a Vault secret.");

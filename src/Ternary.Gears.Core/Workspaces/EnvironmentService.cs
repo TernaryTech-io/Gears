@@ -295,7 +295,7 @@ public sealed class EnvironmentService(
     private List<GearsRelease> ReleaseRecords(GearsProject project, EnvironmentSlug slug)
         => [.. db.Find<GearsRelease>(q => q.ToList()).Where(r => r.ProjectId == project.Id && r.Environment == slug.Value)];
 
-    /// <summary>Removes a deleted project's environments, and their vault keys.</summary>
+    /// <summary>Removes a deleted project's environments, their vault keys, and its OAuth 2 sign-ins.</summary>
     public void DeleteAll(GearsProject project)
     {
         var records = db.Find<GearsEnvironment>(q => q.ToList()).Where(e => e.ProjectId == project.Id).ToList();
@@ -313,6 +313,9 @@ public sealed class EnvironmentService(
         var vaultKeys = db.Find<Vault.GearsVaultKey>(q => q.ToList()).Where(k => k.ProjectId == project.Id).ToList();
         if (vaultKeys.Count > 0)
             db.Delete<Vault.GearsVaultKey>(vaultKeys);
+        var signIns = db.Find<Connectors.GearsOAuthConnection>(q => q.ToList()).Where(c => c.ProjectId == project.Id).ToList();
+        if (signIns.Count > 0)
+            db.Delete<Connectors.GearsOAuthConnection>(signIns);
     }
 
     private GearsEnvironment Get(GearsProject project, EnvironmentSlug slug)

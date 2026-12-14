@@ -26,7 +26,10 @@ public sealed record EnvironmentConnectors(IReadOnlyList<CredentialShapeInfo> Sh
 /// <param name="Shape">Its shape's key.</param>
 /// <param name="Values">Its fields that aren't secrets.</param>
 /// <param name="SecretsSet">Its secret fields that have a value.</param>
-public sealed record CredentialView(string Name, string? Description, string Shape, JsonObject Values, IReadOnlyList<string> SecretsSet);
+/// <param name="SignIn">For an OAuth 2 sign-in credential: whether it's connected, and until when.</param>
+/// <param name="RedirectUri">For an OAuth 2 sign-in credential: the address to register with the provider.</param>
+public sealed record CredentialView(string Name, string? Description, string Shape, JsonObject Values, IReadOnlyList<string> SecretsSet,
+    OAuth2Status? SignIn = null, string? RedirectUri = null);
 
 /// <summary>
 /// A project's connectors and credentials for the Studio: what an environment can use, saving
@@ -111,6 +114,9 @@ public sealed class ProjectConnectors(ProjectVault vault, NodeCatalogs catalogs,
             if (value is not null)
                 json[field.Name] = value;
         }
+        // A sign-in's token stays while it's for the same client, scopes and provider.
+        if (kept?[OAuth2.TokenProperty] is JsonObject token && SignInFields.All(f => JsonNode.DeepEquals(kept[f], json[f])))
+            json[OAuth2.TokenProperty] = token.DeepClone();
         vault.Set(project, user, slug, name, description, json.ToJsonString());
         return Read(project, slug, name);
     }
@@ -152,6 +158,9 @@ public sealed class ProjectConnectors(ProjectVault vault, NodeCatalogs catalogs,
             .ToList();
         return new OptionsPage(items, result.TryGetProperty("cursor", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null);
     }
+
+    /// <summary>The fields a sign-in's token was got for: changing one means signing in again.</summary>
+    private static readonly string[] SignInFields = ["clientId", "clientSecret", "tokenUrl", "authorizeUrl", "scopes"];
 
     /// <summary>A stored credential's JSON and its shape; null when it has no value, isn't a credential, or its shape isn't known here.</summary>
     private (JsonObject Json, CredentialShapeInfo Shape)? Stored(GearsProject project, EnvironmentSlug slug, string name)

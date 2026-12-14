@@ -36,7 +36,16 @@ public class ConnectorTemplateTests
         // Its own fields, everything but tests.
         { "Acme.Dropbox", "custom", true, true, true, false,
             ["Connector.cs", "Storage/ServiceStorage.cs", "Options/FolderOptions.cs", "Nodes/GetResourceNode.cs"],
-            ["Acme.Dropbox.Tests/"] }
+            ["Acme.Dropbox.Tests/"] },
+        // OAuth 2 as a client, with a storage and a node.
+        { "Acme.Client", "oauth2-client", true, false, true, true,
+            ["Connector.cs", "Authentication/ServiceCredentials.cs", "Storage/ServiceStorage.cs", "Options/FolderOptions.cs", "Nodes/GetResourceNode.cs",
+                "Acme.Client.Tests/ConnectorTests.cs"],
+            ["Nodes/GreetingNode.cs"] },
+        // OAuth 2 with a person's sign-in, and a node.
+        { "Acme.Drive", "oauth2-code", false, false, true, true,
+            ["Connector.cs", "Authentication/ServiceCredentials.cs", "Nodes/GetResourceNode.cs", "Acme.Drive.Tests/ConnectorTests.cs"],
+            ["Storage/", "Options/"] }
     };
 
     [Theory]

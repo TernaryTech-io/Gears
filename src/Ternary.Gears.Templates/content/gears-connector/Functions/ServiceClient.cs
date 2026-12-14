@@ -32,7 +32,11 @@ public sealed record ServicePage(List<ServiceItem> Items, string? Next);
 /// <param name="inner">What sends the requests: null for the network; a test's fake.</param>
 public sealed class ServiceClient(ServiceCredentials credentials, ILogger? logger = null, HttpMessageHandler? inner = null) : IDisposable
 {
+#if (auth == "oauth2-client" || auth == "oauth2-code")
+    private readonly HttpClient _http = ConnectorHttp.Create(new ServiceAuthentication(inner), credentials,
+#else
     private readonly HttpClient _http = ConnectorHttp.Create(new ServiceAuthentication(), credentials,
+#endif
         new ConnectorHttpOptions { BaseAddress = new Uri(credentials.BaseUrl), RequestsPerSecond = 10 }, logger, inner);
 
     /// <summary>Checks the service answers to the credential.</summary>
