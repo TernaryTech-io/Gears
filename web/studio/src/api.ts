@@ -5,7 +5,7 @@ import type { ThemeBase, ThemeContainer, ThemeDensity, ThemeFont, ThemeNav, Them
 export type SeatKind = 'None' | 'Editor' | 'Builder'
 export type ProjectRole = 'Viewer' | 'Editor' | 'Builder' | 'Developer' | 'Owner'
 export const projectRoles: ProjectRole[] = ['Viewer', 'Editor', 'Builder', 'Developer', 'Owner']
-export type Provider = 'PgSql' | 'MsSql' | 'MySql' | 'MongoDb' | 'LiteDb' | 'SqlLite'
+export type Provider = 'PgSql' | 'MsSql' | 'MySql' | 'MongoDb' | 'LiteDb' | 'Sqlite'
 
 export interface User {
   id: string
@@ -266,7 +266,7 @@ export interface RecordModel {
   view?: boolean
   /** A database's table Check again didn't find: kept for what uses it, not read. */
   missing?: boolean
-  /** A document database's (MongoDB, LiteDB): part of another model's documents, saved inside them, with no collection or key of its own. */
+  /** A document database's (MongoDB, LiteDB, Azure Cosmos DB): part of another model's documents, saved inside them, with no collection or key of its own. */
   embedded?: boolean
   /** A shape (Automation): a structure only, such as a pipeline's target. It has a class but no table, migrations, routes or forms. */
   shape?: boolean
@@ -306,8 +306,11 @@ export interface ModelDocument {
   dataSources: DataSourceModel[]
 }
 export type DataSourceKind = 'Csv' | 'Xlsx' | 'Database'
-/** The providers a Database Data Source can use: SQL databases, and the document databases MongoDB and LiteDB. */
-export type DatabaseProvider = 'MsSql' | 'PgSql' | 'MySql' | 'SqlLite' | 'MongoDb' | 'LiteDb'
+/**
+ * The providers a Database Data Source can use: SQL databases (DuckDB and Snowflake among them), and the document databases
+ * MongoDB, LiteDB and Azure Cosmos DB. DuckDB, Snowflake and Cosmos DB are only for these, never a project's own database (`Provider`).
+ */
+export type DatabaseProvider = 'MsSql' | 'PgSql' | 'MySql' | 'Sqlite' | 'DuckDb' | 'Snowflake' | 'MongoDb' | 'LiteDb' | 'Cosmos'
 /** A Database Data Source's connection: each environment's connection string is in its Vault, under `secret`. */
 export interface DatabaseConnection {
   provider: DatabaseProvider
@@ -430,11 +433,11 @@ export interface CredentialField {
 /** A credential shape: what a credential of it holds, and whether it has a Test. */
 export interface CredentialShape {
   key: string; name: string; kind: 'ApiKey' | 'Basic' | 'Bearer' | 'Custom'; description: string | null
-  fields: CredentialField[]; integration: string | null; testable: boolean
+  fields: CredentialField[]; connector: string | null; testable: boolean
 }
 /** A kind of storage an environment can connect. */
 export interface StorageKind {
-  kind: string; name: string; description: string | null; credentials: string | null; settings: NodeSettingField[]; integration: string | null
+  kind: string; name: string; description: string | null; credentials: string | null; settings: NodeSettingField[]; connector: string | null
   /** Whether Gears can make its locations (a managed storage's folder or bucket). */
   creatable?: boolean
 }
@@ -468,13 +471,13 @@ export interface StorageScanView {
 }
 /** Where a storage is in an environment: its kind's settings (the defaults while it isn't set). */
 export interface StorageLocation { storage: string; kind: string; settings: Record<string, unknown>; set: boolean }
-/** An integration: an outside system's credentials, storages, options and nodes. `shipped` ones come with Gears. */
-export interface IntegrationInfo {
+/** A connector: an outside system's credentials, storages, options and nodes. `shipped` ones come with Gears. */
+export interface ConnectorInfo {
   key: string; name: string; description: string | null; icon: string | null; docsUrl: string | null; version: string | null; assembly: string
   credentials: CredentialShape[]; storages: StorageKind[]; options: string[]; nodeTypes: string[]; shipped: boolean
 }
-/** What an environment can use: Gears' own shapes and storages, and its integrations. */
-export interface EnvironmentIntegrations { shapes: CredentialShape[]; storages: StorageKind[]; integrations: IntegrationInfo[] }
+/** What an environment can use: Gears' own shapes and storages, and its connectors. */
+export interface EnvironmentConnectors { shapes: CredentialShape[]; storages: StorageKind[]; connectors: ConnectorInfo[] }
 /** A credential as the Studio edits it: its fields, never its secrets' values (`secretsSet` says which have one). */
 export interface CredentialView { name: string; description: string | null; shape: string; values: Record<string, unknown>; secretsSet: string[] }
 /** Whether a credential signed in. */
@@ -767,7 +770,7 @@ export interface NodeSettingField {
   of?: string | null
   /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. For a credential: the shapes' keys. */
   kinds?: string | null
-  /** For an option: the integration's options source (`s3.buckets`). */
+  /** For an option: the connector's options source (`s3.buckets`). */
   source?: string | null
   /** Its value when it isn't set: the settings class's initial value. */
   default?: unknown
@@ -890,8 +893,8 @@ export interface NodeTypeInfo {
   package?: string | null
   /** It runs only in the Worker (the Code node): not in workflows, nor with Execute step. */
   workerOnly?: boolean
-  /** The key of the integration it's part of. */
-  integration?: string | null
+  /** The key of the connector it's part of. */
+  connector?: string | null
 }
 export type NodeKind = 'Ai' | 'App' | 'Transform' | 'Flow' | 'Core' | 'HumanReview' | 'Trigger'
 /** A node package at the commit: its node types, and whether a Worker has been built with it to list them. */
@@ -1822,9 +1825,9 @@ export const api = {
     request<{ name: string; value: string | null }>('GET', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/value`),
   deleteSecret: (id: string, kind: EnvironmentSlug, name: string) =>
     request<void>('DELETE', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}`),
-  /** What an environment can use: credential shapes, storage kinds and integrations. */
-  integrations: (id: string, kind: EnvironmentSlug) =>
-    request<EnvironmentIntegrations>('GET', `/projects/${id}/environments/${kind}/integrations`),
+  /** What an environment can use: credential shapes, storage kinds and connectors. */
+  connectors: (id: string, kind: EnvironmentSlug) =>
+    request<EnvironmentConnectors>('GET', `/projects/${id}/environments/${kind}/connectors`),
   /** A credential's fields, without its secrets. Builders and up. */
   credential: (id: string, kind: EnvironmentSlug, name: string) =>
     request<CredentialView>('GET', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential`),
@@ -1834,9 +1837,9 @@ export const api = {
   /** Tests a credential against its outside system. Builders and up. */
   testCredential: (id: string, kind: EnvironmentSlug, name: string) =>
     request<CredentialTestResult>('POST', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential/test`),
-  /** A page of an integration's options for a picker (the form's settings so far, what's typed). */
-  integrationOptions: (id: string, kind: EnvironmentSlug, source: string, settings: Record<string, unknown>, filter?: string, cursor?: string) =>
-    request<OptionsPage>('POST', `/projects/${id}/environments/${kind}/integrations/options/${encodeURIComponent(source)}`, { settings, filter: filter ?? null, cursor: cursor ?? null }),
+  /** A page of a connector's options for a picker (the form's settings so far, what's typed). */
+  connectorOptions: (id: string, kind: EnvironmentSlug, source: string, settings: Record<string, unknown>, filter?: string, cursor?: string) =>
+    request<OptionsPage>('POST', `/projects/${id}/environments/${kind}/connectors/options/${encodeURIComponent(source)}`, { settings, filter: filter ?? null, cursor: cursor ?? null }),
   /** An environment's storages (`.gears/storage.json` at its commit), with the kinds it knows. */
   /** Gears' templates for a kind, and one built into a definition (unsaved) from its values. */
   automationTemplates: (id: string, kind: 'pipeline' | 'workflow') => request<AutomationTemplateView[]>('GET', `/projects/${id}/automation-templates?kind=${kind}`),

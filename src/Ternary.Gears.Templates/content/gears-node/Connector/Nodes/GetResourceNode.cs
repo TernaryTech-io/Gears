@@ -1,10 +1,10 @@
 using System.ComponentModel.DataAnnotations;
-using GearsNodes.Integration.Authentication;
-using GearsNodes.Integration.Functions;
-using Ternary.Gears.Integrations;
+using GearsNodes.Connector.Authentication;
+using GearsNodes.Connector.Functions;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Pipelines;
 
-namespace GearsNodes.Integration.Nodes;
+namespace GearsNodes.Connector.Nodes;
 
 public sealed class GetResourceSettings
 {
@@ -23,7 +23,7 @@ public sealed class GetResourceSettings
 
 /// <summary>Reads a resource from the service into the item's state.</summary>
 [NodeType("GearsNodes: Get", Category = "GearsNodes", Description = "Reads a resource from the service into the item.")]
-public sealed class GetResourceNode(IIntegrationCredentials credentials) : Node<GetResourceSettings>
+public sealed class GetResourceNode(IConnectorCredentials credentials) : Node<GetResourceSettings>
 {
     public override async Task<NodeResult> RunAsync(NodeContext context)
     {

@@ -18,7 +18,7 @@ public class TriggerFitServerTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Fit", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Fit", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new
         {
             models = new[] { new { name = "Customer", properties = new object[] { new { name = "Name", type = "String", maxLength = 20, required = true }, new { name = "Balance", type = "Decimal", nullable = true } } } }

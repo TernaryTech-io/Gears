@@ -8,7 +8,7 @@ using Amazon.S3.Model;
 using Amazon.S3.Util;
 using Ternary.Data;
 
-namespace Ternary.Gears.Integrations.S3;
+namespace Ternary.Gears.Connectors.S3;
 
 /// <summary>
 /// An S3 bucket (or a folder of one, its prefix) as a storage. Entry ids are paths from the
@@ -34,7 +34,7 @@ namespace Ternary.Gears.Integrations.S3;
 public sealed class S3StorageProvider : IStorageProvider, IStorageUploads, IDisposable
 {
     /// <summary>The <see cref="Kind"/> of an S3 storage.</summary>
-    public const string StorageKindName = S3Integration.StorageKind;
+    public const string StorageKindName = S3Connector.StorageKind;
 
     /// <summary>The folder uploads in parts work in, under the storage's prefix.</summary>
     public const string WorkingFolder = ".gears-uploads";

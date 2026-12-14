@@ -3,8 +3,8 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup Label="IdentityModel: one version for the whole family (SqlClient brings 7.x; see Ternary.Gears.Core.csproj)">
-    <PackageVersion Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.20.0" />
-    <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.20.0" />
+    <PackageVersion Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.21.0" />
+    <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.21.0" />
   </ItemGroup>
   <ItemGroup Label="Microsoft">
     <PackageVersion Include="CliWrap" Version="3.10.5" />
@@ -20,18 +20,23 @@
     <!-- The automation engine in Ternary.Gears.Core (for the projects' Workers). -->
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
+    <!-- The design-time services DuckDB's and Snowflake's EF providers scaffold with (schema reading), at Ternary.Data's EF version. -->
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
+    <!-- EF's design-time packages pin Roslyn's workspaces at 5.0.0; Ternary.Code.Core's Roslyn is 5.12.0, so they're raised to it, as in Ternary.Data. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.12.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.12.0" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Identity.Core" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.20.0" />
+    <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.21.0" />
   </ItemGroup>
   <ItemGroup Label="Parsing: YAML into models (Models › New from file)">
     <PackageVersion Include="YamlDotNet" Version="16.3.0" />
     <PackageVersion Include="Jint" Version="4.18.0" />
     <PackageVersion Include="MailKit" Version="4.18.2" />
-    <!-- The S3 integration (Ternary.Gears.Integrations.S3), and its tests on a RustFS container (MinIO no longer publishes images). -->
+    <!-- The S3 connector (Ternary.Gears.Connectors.S3), and its tests on a RustFS container (MinIO no longer publishes images). -->
     <PackageVersion Include="AWSSDK.S3" Version="4.0.104.11" />
     <!-- A scan's Read properties node (Files/FileProperties.cs): EXIF, and PDF document information. Both Apache-2.0. -->
     <PackageVersion Include="MetadataExtractor" Version="2.9.3" />
@@ -49,7 +54,7 @@
       The Ternary.Data version: Gears builds with it, and it's the one Gears writes into the projects
       it generates (stamped into Ternary.Gears.Core, see its csproj). Change it here only.
     -->
-    <TernaryDataVersion>10.0.4</TernaryDataVersion>
+    <TernaryDataVersion>10.0.5</TernaryDataVersion>
   </PropertyGroup>
   <ItemGroup Label="Ternary">
     <PackageVersion Include="Ternary.Code.Core" Version="$(TernaryDataVersion)" />
@@ -63,7 +68,7 @@
     <PackageVersion Include="Ternary.Data.MsSql" Version="$(TernaryDataVersion)" />
     <PackageVersion Include="Ternary.Data.MySql" Version="$(TernaryDataVersion)" />
     <PackageVersion Include="Ternary.Data.PgSql" Version="$(TernaryDataVersion)" />
-    <PackageVersion Include="Ternary.Data.SqlLite" Version="$(TernaryDataVersion)" />
+    <PackageVersion Include="Ternary.Data.Sqlite" Version="$(TernaryDataVersion)" />
     <PackageVersion Include="Ternary.Data.DuckDb" Version="$(TernaryDataVersion)" />
     <PackageVersion Include="Ternary.Data.Snowflake" Version="$(TernaryDataVersion)" />
     <PackageVersion Include="Ternary.Data.Cosmos" Version="$(TernaryDataVersion)" />

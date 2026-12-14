@@ -18,7 +18,7 @@ public class RecordFilesTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Works", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Works", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new { models = new[] { new { name = "Project", properties = new[] { new { name = "Number", type = "String", maxLength = 20 } } } } });
         var files = $"/api/projects/{id}/environments/development/files";
         async Task<string> Upload(string name) => (await Ok<JsonElement>(await owner.PostAsync($"{files}?fileName={name}", new ByteArrayContent(Encoding.UTF8.GetBytes(name)))))

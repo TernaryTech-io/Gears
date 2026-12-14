@@ -19,6 +19,12 @@ const props = defineProps<{
 const value = defineModel<string>({ default: '' })
 const emit = defineEmits<{ tested: [result: ConnectionTest | null] }>()
 
+/** What a provider's connection string needs beyond its driver's own. */
+const providerNotes: Partial<Record<DatabaseProvider, string>> = {
+  Cosmos: ' Use the account\'s connection string (Keys, in the Azure portal) with the database added: …;Database=crm.',
+  DuckDb: ' A full path on Gears\' server; Gears opens the file read-only, so it can\'t be read while another application writes it.'
+}
+
 const testing = ref(false)
 const result = ref<ConnectionTest | null>(null)
 const error = ref('')
@@ -47,7 +53,7 @@ async function test() {
 <template>
   <div class="vstack gap-2">
     <TFormField :label="label ?? 'Connection string'"
-      :description="description ?? `${environmentName(session.environment)}'s connection to the ${providerLabels[provider]} database. It's kept in the environment's Vault, never in git.`">
+      :description="description ?? `${environmentName(session.environment)}'s connection to the ${providerLabels[provider]} database. It's kept in the environment's Vault, never in git.${providerNotes[provider] ?? ''}`">
       <TTextarea v-model="value" :rows="2" class="font-monospace small" spellcheck="false" autocomplete="off"
         :placeholder="connectionExamples[provider]" />
     </TFormField>

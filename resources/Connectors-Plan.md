@@ -1,0 +1,319 @@
+# Connectors: a plan (2026-12-14; questions decided the same day)
+
+Today `gears-node` makes a node project, and with `--integration` it also adds credentials and a
+client for an outside system. This plan turns it into **`gears-connector`**: one project type for
+everything Gears connects to. A connector can supply any mix of the following:
+
+- **credentials** for the outside system;
+- **API calls** to it;
+- **storage** (a drive in File Storage and the File Explorer);
+- **database connections** (a Database Data Source on one of the 9 providers);
+- **nodes** for pipelines and workflows;
+- **options** (pick lists for settings).
+
+A connector can ship with Gears (like S3), be a project's own in `nodes/`, or be a NuGet package
+installed from a feed.
+
+**Google Drive is the example to design against.** It's API-first, but it's also storage. One
+connector gives:
+- a Google credential;
+- a `GoogleDriveClient`;
+- a **Google Drive** storage kind, listed in File Storage and with a drive in the File Explorer;
+- nodes such as Export as PDF and Share file;
+- folder and shared-drive pickers.
+
+## What there is today
+
+Most of this is already built. The File Storage plan (decisions 5 and 9) and the S3 work did it
+under the name **integration**.
+
+| Part | Where | State |
+|---|---|---|
+| Descriptor | `[assembly: GearsIntegration]` (`Core/Integrations/GearsIntegrationAttribute.cs`) | done; one per assembly |
+| Discovery | `IntegrationRegistry.FromAssemblies`, `IntegrationCatalog`; the Worker describes its own | done |
+| Credential shapes | `[CredentialShape]`, `[CredentialField]`, `CredentialJson`, `IIntegrationCredentials` | done. Kinds: ApiKey, Basic, Bearer, Custom. **No OAuth 2.** |
+| Auth functions | `ICredentialAuthentication<T>`, `ICredentialTest<T>` | done |
+| HTTP pipeline | `IntegrationHttp`: signing, retries, rate limits, logging | done |
+| Storage capability | `IStorageCapability`, `StorageCapability<TSettings, TCredentials>`; `Path` is built in, `S3` comes from its package | done; shows in File Storage (`StorageModal`) |
+| Options | `IIntegrationOptions`, `[Picks(SettingPicks.Option, Source = …)]` | done |
+| Running project code from the server | `IntegrationCommands`: test-credential, options, test-storage, create-storage, run in the Worker | done |
+| App (API) | `GearsStorage.cs` loads the integration assemblies the build names (`GEARS_INTEGRATION_REFERENCES`) | done for `nodes/` projects |
+| Test kit | `Integrations/Testing/IntegrationTestKit.cs` | done |
+| Packages from a feed | `NodePackageSources`, `.gears/nodes/packages.json` | done, for node packages |
+| Template | `gears-node` with `Integration/{Authentication,Functions,Nodes}` | done; no storage or database parts |
+| Database Data Sources | `DatabaseConnection { Provider, ReadOnly, Secret }` in `.gears/datasources.json`. The 9 providers are MsSql, PgSql, MySql, Sqlite, DuckDb, Snowflake, MongoDb, LiteDb and Cosmos. | **built in only.** A connector can't supply one. |
+
+**The gaps:**
+1. **Naming:** the user-facing name, the template and the code all say "integration" or "node".
+2. **No database capability:** a connector can't supply or resolve a Database Data Source's
+   connection.
+3. **No OAuth 2:** Google Drive, Microsoft 365, Dropbox and Box all need it.
+4. **Connectors that aren't shipped can't run on the server.** `EnvironmentCatalogs` opens only
+   kinds in `ProjectIntegrations.ServerRegistry`. A project's or a NuGet connector's storage is
+   reported as "runs in the app, not on the Gears server". The Studio's File Explorer and server
+   workflows can't use it.
+5. **The template can't scaffold storage, a database, options or tests.**
+6. **No single view of what a connector provides,** and no Studio page for installed connectors.
+
+## The shape of a connector
+
+```
+nodes/Acme.GoogleDrive/                    a connector project; a NuGet package to share
+  Acme.GoogleDrive.csproj
+  Connector.cs                             [assembly: GearsConnector("Google Drive", Icon = "brand-google-drive")]
+  Authentication/
+    GoogleCredentials.cs                   [CredentialShape]: the fields, kept in the Vault
+    GoogleAuthentication.cs                ICredentialAuthentication<T>, ICredentialTest<T>
+  Functions/
+    GoogleDriveClient.cs                   every call to the service; everything below uses it
+  Storage/              (--storage)
+    DriveStorage.cs                        StorageCapability<DriveLocation, GoogleCredentials>
+    DriveStorageProvider.cs                IStorageProvider (+ ChangesAsync over the Drive changes feed)
+  Database/             (--database)
+    DatabaseConnection.cs                  DatabaseCapability<TSettings, TCredentials> (below)
+  Options/              (--options, on by default with storage or database)
+    DriveOptions.cs                        IConnectorOptions: shared drives, folders
+  Nodes/                (--nodes, on by default)
+    ExportPdfNode.cs                       Node<TSettings>, [NodeType], listed under the connector
+tests/Acme.GoogleDrive.Tests/              the test kit, against a fake or a real account
+```
+
+**Every part uses the same credential.** One Google credential in the Vault serves the storage,
+the nodes and the pickers. Each capability names its credentials shape, as `StorageCapability`
+already does.
+
+## Capabilities
+
+### Credentials (extend)
+
+Add the two OAuth 2 kinds that A6 planned, as built-in kinds a shape can be:
+
+- **OAuth 2 client credentials:** client id, client secret, token URL and scopes. The token is
+  fetched and cached until it expires.
+- **OAuth 2 authorization code:**
+  - The Studio has a **Connect** button that opens the provider's sign-in page.
+  - The provider returns to `/oauth/callback` on the Gears server.
+  - The access and refresh tokens go into the Vault, beside the credential.
+- **Tokens are refreshed in one place.** Only the server refreshes them. The Worker and the app
+  ask for the current token through `IIntegrationCredentials`. Otherwise two hosts refresh one
+  token and invalidate each other's.
+- **A shape can extend a built-in kind.** For example, `GoogleCredentials : OAuth2AuthorizationCode`
+  fills in the Google URLs and scopes, and adds a `Subject` for domain-wide delegation.
+- **Google service accounts** use the JWT bearer flow. That's a Custom shape inside the Google
+  connector, not a built-in kind.
+
+### API connections (keep and polish)
+
+The `Functions/` client over `IntegrationHttp` already does this. Two additions:
+
+- paging helpers (page number, offset, cursor, link header) on `IntegrationHttp`;
+- an `OAuth2Authentication` that applies the current token and retries once after a 401.
+
+### Storage (keep)
+
+`IStorageCapability` stays as it is. The only change is the server-side gap, which is solved by
+installed connectors (below).
+
+### Database connections (new)
+
+**A connector doesn't bring a database driver.** It resolves a connection for **one of the 9
+providers** Gears already reads and queries. That covers the real cases:
+- Azure SQL with an Entra service principal;
+- AWS RDS with IAM tokens;
+- Snowflake with a key pair;
+- Supabase, Neon or PlanetScale from an account and project picker;
+- a vendor's reporting replica whose address comes from their API.
+
+```csharp
+public interface IDatabaseCapability
+{
+    string Kind { get; }                       // "AzureSqlEntra"
+    string Name { get; }                       // "Azure SQL (Entra ID)"
+    string? Description { get; }
+    DataSourceProvider Provider { get; }       // one of the 9
+    Type SettingsType { get; }                 // server, database, pickers…
+    Type? CredentialsType { get; }
+    Task<ResolvedConnection> ConnectAsync(object settings, object? credentials, IServiceProvider services, CancellationToken token);
+}
+
+public sealed record ResolvedConnection(string ConnectionString, DateTimeOffset? ExpiresAt = null);
+```
+
+- **In `.gears/datasources.json`,** a Database Data Source keeps its connection in one of two
+  ways:
+  - `Secret`: a connection string in the Vault, as today;
+  - `Connector`: `{ "kind": "AzureSqlEntra", "credential": "crm-sp" }`. Each environment's
+    settings live in its Vault, as a storage's location does. So Testing and Production can point
+    at different servers.
+- **The connection is resolved where it's used:**
+  - **On the server** (Query Builder, schema import, workflows): shipped and installed
+    connectors resolve it in-process. A project's own connector resolves it through a new Worker
+    command, `resolve-database`, which returns only the string and its expiry. The server keeps
+    the result in memory until `ExpiresAt`, and never writes it to disk. The server still
+    queries with its own providers.
+  - **In the Worker and the app:** `GearsDb` and `GearsWorkDatabases` ask the registry instead of
+    reading `Secret`.
+- **In the Studio,** the Database Data Source modal lists the connector kinds under their
+  provider. The connection-string field becomes the connector's settings form, with its
+  pickers. After that come the schema reader, the models and the queries, unchanged.
+
+### Later capabilities (named here, so the manifest leaves room)
+
+- **Record source:** an API Data Source that the Query Builder and pages read, such as Google
+  Sheets rows or a CRM's contacts. It fills the API Data Source stub.
+- **Trigger source:** web hooks or change notifications that start scans or workflows.
+- **Declarative connectors:** A6's JSON node templates, run by the same generic layers.
+
+## Where connector code runs
+
+| Where it comes from | Server (Studio, workflows, File Explorer) | Worker (pipelines) | App (API) |
+|---|---|---|---|
+| **Shipped** (S3, Path) | in-process | referenced | referenced |
+| **Installed** (NuGet, added to the instance by an admin) | **in-process (new)** | referenced | referenced |
+| **Project** (`nodes/`, or a project's `.gears/nodes` package) | through Worker commands: test, options, create storage, resolve database | referenced | referenced |
+
+**An installed connector is S3's path for any package.**
+- A Gears **instance admin** adds it from a feed, such as `Acme.Connectors.GoogleDrive 1.2.0`.
+- It's restored into the server's connectors folder and loaded into its own
+  `AssemblyLoadContext`. It's added to `ShippedIntegrations` (to be renamed `ServerConnectors`),
+  as S3 is.
+- Projects then see its storage kinds, database kinds and nodes. Generated Workers and apps get a
+  `PackageReference` to the same version, the way `GeneratedWorker.ShippedIntegrationPackage`
+  works for S3. That list becomes a list of connectors.
+- **Trust:** the code runs in the Gears server, so only an instance admin can add one, and the
+  Studio shows the package's id, version, author and feed. A project can still bring its own
+  connector, but only the Worker and the app run it.
+
+**This closes gap 4.** Google Drive installed for the instance browses in the Studio's File
+Explorer. A project's own storage connector still shows "use it through the app". A later step
+can proxy list and read through the Worker.
+
+## The template: `gears-connector`
+
+- **Rename:**
+  - `gears-node` → `gears-connector`;
+  - identity `Ternary.Gears.Nodes` → `Ternary.Gears.Connector`;
+  - `sourceName` `GearsNodes` → `GearsConnector`.
+- **Template options,** as `bool` symbols with conditional sources in `template.json`:
+
+  | Option | Adds | Default |
+  |---|---|---|
+  | `--auth` `none\|apikey\|basic\|bearer\|oauth2-client\|oauth2-code\|custom` | `Authentication/`, with the shape and test for the kind | `custom` |
+  | `--api` | `Functions/` client on `IntegrationHttp` | on, unless `--auth none` |
+  | `--storage` | `Storage/`: a capability and an `IStorageProvider` with each member stubbed and `Capabilities` set to none | off |
+  | `--database` `<provider>` | `Database/`: a capability for that provider | off |
+  | `--nodes` | `Nodes/` with one example node | on |
+  | `--options` | `Options/` with one picker | on with storage or database |
+  | `--tests` | a test project using the test kit | on |
+
+- **One example per part, each kept small and working:** the template builds and its tests pass
+  as generated.
+- **`--auth none --nodes` only is today's plain node project,** so there's one template, not
+  two.
+- **CLI:**
+  - `gears connectors new <Name> [--storage] [--database MsSql] [--auth oauth2-code] …`;
+  - `gears connectors list` (what's installed, and what each provides);
+  - `gears connectors pack` (packs it for a feed).
+  - `gears nodes new` stays, as `gears connectors new --auth none --api false`.
+- **The README** explains each folder and how to publish to a feed.
+
+## The manifest: what a connector provides
+
+`IntegrationInfo` becomes `ConnectorInfo`, one record per connector. It holds:
+- its key, name, icon, version, docs and source (shipped, installed or project);
+- its credential shapes;
+- its storage kinds;
+- its database kinds;
+- its node types;
+- its options sources.
+
+The Worker's catalog and the server's registry both produce it, so the Studio shows one list.
+
+**A Connectors page** under Settings lists each connector, its source and version, and what it
+provides as chips: *Credentials · Storage · Database · 6 nodes*. Admins also get **Add from
+feed** for the instance. Builders get **Add to project**, which is today's node package flow.
+
+## Phases
+
+| # | Phase | What it delivers | Exit |
+|---|---|---|---|
+| C1 | **Rename** | `[GearsConnector]`, the `Ternary.Gears.Connectors` namespace, `ConnectorInfo`, the glossary and Studio wording, and `Ternary.Gears.Connectors.S3`. Generated Workers and apps are rewritten to the new package on their next refresh. | All tests pass under the new names. An existing project builds after a refresh. |
+| C2 | **Template** | `gears-connector` with the options above, `gears connectors new`, the generated test project | Each option combination builds and its tests pass (a template test matrix in `Ternary.Gears.Templates` tests) |
+| C3 | **OAuth 2** | both OAuth 2 kinds, `/oauth/callback`, the Connect button, the token store, server-only refresh, `OAuth2Authentication` | A test provider signs in, its token refreshes, and the Worker gets the new token without refreshing it itself |
+| C4 | **Database capability** | `IDatabaseCapability`, `Connector` on `DatabaseConnection`, `resolve-database`, the server cache, `GearsDb` and Worker resolution, the Studio modal | A test connector that resolves a SQLite or PostgreSQL connection drives schema import, a query and a page, in both its project and installed forms |
+| C5 | **Installed connectors** | admin install from a feed, a load context per connector, `ServerConnectors`, generated references, the Connectors page | A connector package from a local feed adds a storage kind that the Studio's File Explorer browses |
+| C6 | **Google Drive** | `Ternary.Gears.Connectors.GoogleDrive`, **published to NuGet and installed through C5**, not referenced by the server: service-account and OAuth credentials, Drive storage with the changes feed, shared-drive and folder pickers, 3–4 nodes | The File Storage plan's scan, move and explorer tests pass against a Drive test account |
+| C7 | *Later* | record source (API Data Source), trigger source, declarative JSON connectors, Worker-proxied browsing for project storage | — |
+
+**Order:** C1 and C2 first, so new work starts in the new shape. C3 and C4 are independent of
+each other. C6 needs C3 and C5.
+
+S3 proves the shipped path, and Google Drive proves the installable path. That's the reason
+Google Drive isn't shipped.
+
+## Decisions (the user, 2026-12-14: all as recommended)
+
+1. **Rename everywhere, or only the template?** *Recommended: everywhere* (attribute, namespace,
+   packages, glossary, Studio), with no `[GearsIntegration]` alias, since S3 is the only
+   connector today. One name for one thing. The cost is C1's churn, and existing generated
+   projects need a refresh.
+2. **Should installed connectors run on the server?** *Recommended: yes, admin-only.* The other
+   choice is proxying everything through the Worker. That keeps outside code off the server, but
+   streaming files through Worker commands is slow and hard to get right.
+3. **Database capability scope:** *Recommended: resolve connections for the 9 providers only.*
+   New engines stay in Ternary.Data or Gears' own providers (as Cosmos and Snowflake are), never
+   in connectors.
+4. **Google Drive's first credential:** a service account with a shared drive (the File Storage
+   plan's decision 3: shared service accounts), or OAuth authorization code? *Recommended:
+   service account first, then OAuth in C3.* C6 can then start before C3 is done.
+5. **One connector per package?** *Recommended: yes* (`AllowMultiple = false`, as now). Google
+   Drive and Google Sheets would be two packages sharing a `Ternary.Gears.Connectors.Google.Common`
+   for credentials.
+6. **Connector versions across environments:** do installed connectors pin a version per project
+   (promoted with the commit), or follow the instance? *Recommended: pin per project in
+   `.gears/connectors.json`.* An instance can hold several versions side by side, as `.gears/nodes`
+   does for node packages.
+
+## Tracker
+
+| # | Phase | State |
+|---|---|---|
+| C1 | Rename | done, 2026-12-14 (tests below) |
+| C2 | Template | next |
+| C3 | OAuth 2 | |
+| C4 | Database capability | |
+| C5 | Installed connectors | |
+| C6 | Google Drive | |
+
+## Log
+
+- 2026-12-14: Plan written from the current code (integrations, S3, `gears-node`, Database
+  Data Sources with 9 providers) and the user's brief.
+- 2026-12-14: All six questions decided as recommended.
+- 2026-12-14: **C1 done.**
+  - **Code:** `Ternary.Gears.Integrations` became `Ternary.Gears.Connectors` (folder
+    `Core/Connectors`).
+    - `[GearsIntegration]` is `[GearsConnector]`, with no alias.
+    - Renamed types: `ConnectorRegistry`, `ConnectorCatalog`, `ConnectorInfo`,
+      `ConnectorDescriptor`, `ConnectorCommands`, `ConnectorHttp`, `IConnectorCredentials`,
+      `IConnectorOptions`, `ProjectConnectors`, `EnvironmentConnectors`, `ShippedConnectors`
+      (to become `ServerConnectors` in C5) and `ConnectorTestKit`.
+    - The `Integration` properties are `Connector`.
+  - **Packages:** the S3 package and its tests are `Ternary.Gears.Connectors.S3`, with
+    `S3Connector`. The API targets' metadata key is `GearsConnector` (`GEARS_CONNECTOR_REFERENCES`).
+  - **Server and Studio:** the endpoints are `…/environments/{kind}/connectors`, the JSON says
+    `connector` and `connectors`, and the Studio's wording follows.
+  - **The `gears-node` template:** its `Integration/` folder is `Connector/`. The template itself
+    is renamed in C2. The CLI flag is `gears nodes new --connector` until C2 replaces it.
+  - **Existing data and repositories:**
+    - Catalogs kept with the old JSON keys (`integrations`, and each node type's, shape's and
+      storage's `integration`) are read as connectors (`NodeCatalogs.Renamed`).
+    - `UpdatePackages` moves a Worker off `Ternary.Gears.Integrations.S3`
+      (`WorkerProject.MoveOffOldPackages`, which also handles the old `Ternary.Gears.Runtime`).
+      When both names are present, the old line is removed.
+    - A project's own node project that uses `[GearsIntegration]` or
+      `using Ternary.Gears.Integrations` has to be updated by hand: Gears doesn't rewrite the
+      project's code.
+  - **Docs:** the glossary's Integration entry is now Connector. Older plans keep their wording.
+  - **Before release:** `Ternary.Gears.Connectors.S3` must be published to NuGet beside Core.
+    `build/pack-local.ps1` already packs it under the new id.

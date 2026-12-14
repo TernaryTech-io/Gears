@@ -74,7 +74,7 @@ public sealed class QueryTests : IDisposable
         var connection = Sqlite();
         var query = QueryTranslator.Translate(CheapOrTea(), Product("Id"), QueryDialect.Sqlite);
 
-        var result = await _runner.RunAsync(DataSourceProvider.SqlLite, connection, query);
+        var result = await _runner.RunAsync(DataSourceProvider.Sqlite, connection, query);
 
         // Green Tea (12.50) sorts above Iced Tea (9.00), which "9.00" > "12.50" as text would get wrong.
         Assert.Equal(["Name", "Price", "InStock"], result.Columns.Select(c => c.Name));
@@ -95,7 +95,7 @@ public sealed class QueryTests : IDisposable
             Filter = new FilterGroup { Children = [new FilterCondition { Field = "Id", Operator = FilterOperator.Equals, Value = "0102030405060708090A0B0C" }] }
         }, Product("Id"), QueryDialect.Sqlite);
 
-        var result = await _runner.RunAsync(DataSourceProvider.SqlLite, connection, query);
+        var result = await _runner.RunAsync(DataSourceProvider.Sqlite, connection, query);
 
         Assert.Equal(["0102030405060708090a0b0c", "Green Tea"], Assert.Single(result.Rows));
     }
@@ -109,13 +109,13 @@ public sealed class QueryTests : IDisposable
     {
         var connection = Sqlite();
 
-        var error = await Assert.ThrowsAsync<GearsException>(() => _runner.RunRawAsync(DataSourceProvider.SqlLite, connection, sql, allowWrites: false));
+        var error = await Assert.ThrowsAsync<GearsException>(() => _runner.RunRawAsync(DataSourceProvider.Sqlite, connection, sql, allowWrites: false));
 
         if (keyword is null)
             Assert.Equal("Run one statement at a time.", error.Message);
         else
             Assert.Contains(keyword, error.Message);
-        var count = await _runner.RunRawAsync(DataSourceProvider.SqlLite, connection, "SELECT COUNT(*) AS n FROM \"Product\"", allowWrites: false);
+        var count = await _runner.RunRawAsync(DataSourceProvider.Sqlite, connection, "SELECT COUNT(*) AS n FROM \"Product\"", allowWrites: false);
         Assert.Equal(4L, count.Rows[0][0]);
     }
 
@@ -125,15 +125,15 @@ public sealed class QueryTests : IDisposable
         var connection = Sqlite();
 
         // Keywords in text and comments don't count.
-        var read = await _runner.RunRawAsync(DataSourceProvider.SqlLite, connection,
+        var read = await _runner.RunRawAsync(DataSourceProvider.Sqlite, connection,
             "SELECT \"Name\", 'delete me' AS note FROM \"Product\" -- update later\nWHERE \"Name\" LIKE '%Tea' ORDER BY \"Name\"", allowWrites: false);
         Assert.Equal(["Name", "note"], read.Columns.Select(c => c.Name));
         Assert.Equal(["Green Tea", "Iced Tea"], read.Rows.Select(r => r[0]));
 
-        var write = await _runner.RunRawAsync(DataSourceProvider.SqlLite, connection, "DELETE FROM \"Product\" WHERE \"Name\" = 'Mug'", allowWrites: true);
+        var write = await _runner.RunRawAsync(DataSourceProvider.Sqlite, connection, "DELETE FROM \"Product\" WHERE \"Name\" = 'Mug'", allowWrites: true);
         Assert.Equal(1L, write.Affected);
 
-        var after = await _runner.RunRawAsync(DataSourceProvider.SqlLite, connection, "SELECT COUNT(*) FROM \"Product\"", allowWrites: false);
+        var after = await _runner.RunRawAsync(DataSourceProvider.Sqlite, connection, "SELECT COUNT(*) FROM \"Product\"", allowWrites: false);
         Assert.Equal(3L, after.Rows[0][0]);
     }
 
@@ -142,7 +142,7 @@ public sealed class QueryTests : IDisposable
     {
         var file = Path.Combine(_folder, "missing.db");
 
-        await Assert.ThrowsAsync<GearsException>(() => _runner.RunRawAsync(DataSourceProvider.SqlLite, $"Data Source={file}", "SELECT 1", allowWrites: false));
+        await Assert.ThrowsAsync<GearsException>(() => _runner.RunRawAsync(DataSourceProvider.Sqlite, $"Data Source={file}", "SELECT 1", allowWrites: false));
 
         Assert.False(File.Exists(file));
     }
@@ -308,7 +308,7 @@ public sealed class QueryTests : IDisposable
     {
         using var host = new GearsHost();
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Shop", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Shop", null, DataSourceProvider.Sqlite);
         var queries = host.Services.GetRequiredService<QueryService>();
 
         var error = await Assert.ThrowsAsync<GearsException>(() => queries.RunRawAsync(project, ProjectRole.Developer, "DELETE FROM \"Product\"", allowWrites: true));
@@ -343,7 +343,7 @@ public sealed class QueryTests : IDisposable
         var withFiles = QuerySchema.Build(document, DataSourceProvider.PgSql);
         var files = withFiles.Single(s => s.Source.Name == QuerySchema.FilesSource).Source;
         Assert.Equal(("FileRecord", "storage"), (files.StoredName, files.Schema));
-        Assert.Null(QuerySchema.Build(document, DataSourceProvider.SqlLite).Single(s => s.Source.Name == QuerySchema.FilesSource).Source.Schema);
+        Assert.Null(QuerySchema.Build(document, DataSourceProvider.Sqlite).Single(s => s.Source.Name == QuerySchema.FilesSource).Source.Schema);
         Assert.Equal("_id", QuerySchema.Build(document, DataSourceProvider.MongoDb).Single(s => s.Source.Name == QuerySchema.FilesSource).Source.Fields[0].StoredName);
         var link = withFiles.Single(s => s.Source.Name == "Product").Relations.Single(r => r.Name == "Files").Link!;
         Assert.Equal(("FileLink", "RecordId", "FileId"), (link.Table, link.From.To, link.To.From));

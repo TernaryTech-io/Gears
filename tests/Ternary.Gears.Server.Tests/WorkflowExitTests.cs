@@ -40,7 +40,7 @@ public class WorkflowExitTests(ITestOutputHelper output)
         var shipping = new Shipping();
         using var app = new GearsApp(Edition.Enterprise, services => services.AddHttpClient(HttpRequestNode.ClientName).ConfigurePrimaryHttpMessageHandler(() => shipping));
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop Exit", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop Exit", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new
         {
             models = new[]

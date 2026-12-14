@@ -23,7 +23,7 @@ public class AiAppToolsTests
     {
         var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.Sqlite);
         var draft = new AiDraft(project, new ModelDocument(), new(StringComparer.Ordinal));
         AiTools.SaveModel(draft, new AiModel
         {

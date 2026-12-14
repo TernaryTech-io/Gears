@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// A picker for a setting whose values come from an integration (its options source: an S3
+// A picker for a setting whose values come from a connector (its options source: an S3
 // credential's buckets, a SharePoint site's libraries). The values are read from the outside
 // system with the node's settings so far (its credential), in Development: on the server for an
-// integration that ships with Gears, through Development's running Worker for the project's own.
+// connector that ships with Gears, through Development's running Worker for the project's own.
 // The value it has stays listed when the source doesn't give it (or can't be read).
 import { computed, ref, watch } from 'vue'
 import { api, errorText, type EnvironmentSlug } from '../../api'
@@ -30,7 +30,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    items.value = (await api.integrationOptions(props.projectId, props.environment ?? 'development', props.source, props.settings)).items
+    items.value = (await api.connectorOptions(props.projectId, props.environment ?? 'development', props.source, props.settings)).items
   } catch (e) {
     items.value = []
     error.value = errorText(e, 'The choices couldn\'t be read.')

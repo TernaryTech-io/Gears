@@ -23,7 +23,7 @@ public class FileCategoryTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Filed", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Filed", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         var categories = $"/api/projects/{id}/file-categories";
         static string?[] Names(JsonElement list) => [.. list.EnumerateArray().Select(c => c.GetProperty("name").GetString())];
         static object Fields() => new object[] { new { name = "Counterparty", type = "String", maxLength = 100, nullable = true } };

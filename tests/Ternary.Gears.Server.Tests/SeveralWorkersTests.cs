@@ -42,7 +42,7 @@ public class SeveralWorkersTests
             "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Split Mill", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Split Mill", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new { models = new[] { new { name = "Order", properties = new object[] { new { name = "Number", type = "String", maxLength = 20 } } } } });
         await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/pipelines", Pipeline, Json));
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
@@ -97,7 +97,7 @@ public class SeveralWorkersTests
             start.ArgumentList.Add(arg);
         foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("Gears__", StringComparison.Ordinal) || k.StartsWith("TernaryData__", StringComparison.Ordinal)).ToList())
             start.Environment.Remove(name);
-        start.Environment["TernaryData__DataSources__Database__Provider"] = "SqlLite";
+        start.Environment["TernaryData__DataSources__Database__Provider"] = "Sqlite";
         start.Environment["TernaryData__DataSources__Database__ConnectionString"] = app.Services.GetRequiredService<EnvironmentService>().ConnectionString(project, EnvironmentSlug.Development)!;
         using (var west = Process.Start(start)!)
         {

@@ -1,13 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The S3 integration, shipped with Gears: S3-compatible buckets (AWS, MinIO, Wasabi, Cloudflare R2,
+    The S3 connector, shipped with Gears: S3-compatible buckets (AWS, MinIO, Wasabi, Cloudflare R2,
     Backblaze B2) as connected storage, with their credentials, a bucket picker and nodes. It's a
-    node project like any other (an assembly with [assembly: GearsIntegration]).
+    node project like any other (an assembly with [assembly: GearsConnector]).
   -->
   <PropertyGroup>
-    <RootNamespace>Ternary.Gears.Integrations.S3</RootNamespace>
-    <Description>The Gears S3 integration: S3-compatible buckets as connected storage, with their credentials, a bucket picker and nodes.</Description>
+    <RootNamespace>Ternary.Gears.Connectors.S3</RootNamespace>
+    <Description>The Gears S3 connector: S3-compatible buckets as connected storage, with their credentials, a bucket picker and nodes.</Description>
   </PropertyGroup>
 
   <ItemGroup>

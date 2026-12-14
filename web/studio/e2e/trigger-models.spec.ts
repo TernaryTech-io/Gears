@@ -7,7 +7,7 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 
 const at = '2026-11-29T10:00:00Z'
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
-const project = { id: 'p1', name: 'Shop', slug: 'shop', description: null, rootNamespace: 'Shop', provider: 'SqlLite', role: 'Owner', created: at }
+const project = { id: 'p1', name: 'Shop', slug: 'shop', description: null, rootNamespace: 'Shop', provider: 'Sqlite', role: 'Owner', created: at }
 const field = (name: string, label: string, extra: Record<string, unknown> = {}) => ({ name, type: 'text', label, description: null, required: false, ...extra })
 const nodeTypes = [
   { key: 'ManualTrigger', name: 'Manual', category: 'Triggers', description: 'Starts a run by hand.', gather: 'Item', changesShape: false, outputs: ['Success'],
@@ -72,7 +72,7 @@ async function serve(page: Page) {
       return json(route, { document: { interface: 'IShop', models: [
         { name: 'Statement', shape: true, properties: [] }, { name: 'Invoice', fileType: true, properties: [] },
         { name: 'CustomerRow', source: 'Customer List', properties: [] }, { name: 'Customer', properties: [] }
-      ] }, provider: 'SqlLite', canEdit: true, build: { builtCommit: 'abc', saves: 0, since: null, changes: [], needsConfirmation: false } })
+      ] }, provider: 'Sqlite', canEdit: true, build: { builtCommit: 'abc', saves: 0, since: null, changes: [], needsConfirmation: false } })
     if (path === '/api/projects/p1/nodes') return json(route, { commit: 'abc', described: true, since: null, builtAt: null, nodeTypes, pipelines: [], unreadable: [], packages: [] })
     if (path === '/api/projects/p1/workflows')
       return json(route, { commit: 'abc', pipelines: [{ name: 'greet', description: null, nodes: 2, connections: 1, workers: [] }, { name: 'review', description: null, nodes: 1, connections: 0, workers: [] },

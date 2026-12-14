@@ -40,8 +40,8 @@ public sealed record SchemaModel(string? Schema, string Table, string Model);
 /// <item>Single-column indexes; a has-one per single-column foreign key to a model read.</item>
 /// <item>Title Case labels and the database's comments.</item>
 /// </list>
-/// Nothing is written to the database: a SQLite file is opened read-only. MongoDB and LiteDB
-/// are read by <see cref="DocumentSchemaReader"/>, by sampling.
+/// Nothing is written to the database: a SQLite or DuckDB file is opened read-only. MongoDB,
+/// LiteDB and Azure Cosmos DB are read by <see cref="DocumentSchemaReader"/>, by sampling.
 /// </remarks>
 public static partial class DatabaseSchemaReader
 {
@@ -260,11 +260,11 @@ public static partial class DatabaseSchemaReader
         if (mapping is not null && TypeOf(mapping.ClrType) is { } type)
         {
             // SQLite's mapping doesn't keep a declared length (VARCHAR(50)), though people declare one.
-            if (provider == DataSourceProvider.SqlLite && type == PropertyType.String && mapping.Size is null)
+            if (provider == DataSourceProvider.Sqlite && type == PropertyType.String && mapping.Size is null)
                 return new(type, SqliteAffinity(storeType).Size);
             return new(type, mapping.Size, mapping.Precision, mapping.Scale);
         }
-        return provider == DataSourceProvider.SqlLite ? SqliteAffinity(storeType) : new(null);
+        return provider == DataSourceProvider.Sqlite ? SqliteAffinity(storeType) : new(null);
     }
 
     /// <summary>SQLite's affinity rules for a declared type (sqlite.org/datatype3.html), with decimals, dates and yes/no as people declare them.</summary>
@@ -307,7 +307,13 @@ public static partial class DatabaseSchemaReader
         try
         {
             var factory = services.GetRequiredService<IDatabaseModelFactory>();
-            var connection = provider == DataSourceProvider.SqlLite ? Data.SqlitePools.ReadOnly(connectionString) : connectionString;
+            // Files are opened read-only: a missing one fails rather than being made.
+            var connection = provider switch
+            {
+                DataSourceProvider.Sqlite => Data.SqlitePools.ReadOnly(connectionString),
+                DataSourceProvider.DuckDb => Data.DuckDbFiles.ReadOnly(connectionString),
+                _ => connectionString
+            };
             var model = factory.Create(connection, new DatabaseModelFactoryOptions(tables, []));
             // MySQL's schema is the database connected to, which each environment names its own way.
             if (provider == DataSourceProvider.MySql)
@@ -332,6 +338,8 @@ public static partial class DatabaseSchemaReader
             // Oracle's provider keeps its design-time services internal; EF's tools find them by name too.
             DataSourceProvider.MySql => (IDesignTimeServices)Activator.CreateInstance(
                 Type.GetType("MySql.EntityFrameworkCore.Design.Internal.MySQLDesignTimeServices, MySql.EntityFrameworkCore", throwOnError: true)!, nonPublic: true)!,
+            DataSourceProvider.DuckDb => new DuckDB.EFCoreProvider.Design.Internal.DuckDBDesignTimeServices(),
+            DataSourceProvider.Snowflake => new EFCore.Snowflake.Design.Internal.SnowflakeDesignTimeServices(),
             _ => new Microsoft.EntityFrameworkCore.Sqlite.Design.Internal.SqliteDesignTimeServices()
         };
         design.ConfigureDesignTimeServices(services);

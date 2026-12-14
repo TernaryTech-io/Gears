@@ -31,8 +31,8 @@ public static class GearsServer
         var options = builder.Configuration.GetSection(GearsServerOptions.Section).Get<GearsServerOptions>() ?? new GearsServerOptions();
         services.Configure<GearsServerOptions>(builder.Configuration.GetSection(GearsServerOptions.Section));
 
-        // The integrations shipped with Gears, before anything reads the standard node types.
-        Ternary.Gears.Integrations.ShippedIntegrations.Add(typeof(Ternary.Gears.Integrations.S3.S3Integration).Assembly);
+        // The connectors shipped with Gears, before anything reads the standard node types.
+        Ternary.Gears.Connectors.ShippedConnectors.Add(typeof(Ternary.Gears.Connectors.S3.S3Connector).Assembly);
         services.AddGearsCore(builder.Configuration);
         services.AddSingleton<Workspaces.ISecretProtector, DataProtectionSecretProtector>();
         // Workspace folders default to the data folder.
@@ -127,7 +127,7 @@ public static class GearsServer
         api.MapFileEndpoints();
         api.MapFileShareEndpoints();
         api.MapVaultEndpoints();
-        api.MapIntegrationEndpoints();
+        api.MapConnectorEndpoints();
         api.MapStorageEndpoints();
         api.MapMailEndpoints();
         api.MapSharingEndpoints();

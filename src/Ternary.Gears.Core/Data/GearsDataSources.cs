@@ -6,7 +6,7 @@ using Ternary.Data.MongoDb;
 using Ternary.Data.MsSql;
 using Ternary.Data.MySql;
 using Ternary.Data.PgSql;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Records;
 
 namespace Ternary.Gears.Data;
@@ -15,12 +15,12 @@ namespace Ternary.Gears.Data;
 // interface's assembly, so they must stay in this assembly next to IGearsRecord.
 
 /// <summary>The Gears database on SQLite.</summary>
-public class GearsSqlLiteDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
-    : SqlLiteDataSource<GearsSqlLiteDb, IGearsRecord>(settings, options, logger);
+public class GearsSqliteDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
+    : SqliteDataSource<GearsSqliteDb, IGearsRecord>(settings, options, logger);
 
 /// <summary>The Gears provider on SQLite.</summary>
-public class GearsSqlLiteProvider(ILogger<GearsSqlLiteProvider> logger, SqlLiteDataSourceFactory factory)
-    : SqlLiteProvider<GearsSqlLiteDb, IGearsRecord>(logger, factory);
+public class GearsSqliteProvider(ILogger<GearsSqliteProvider> logger, SqliteDataSourceFactory factory)
+    : SqliteProvider<GearsSqliteDb, IGearsRecord>(logger, factory);
 
 /// <summary>The Gears database on SQL Server.</summary>
 public class GearsMsSqlDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)

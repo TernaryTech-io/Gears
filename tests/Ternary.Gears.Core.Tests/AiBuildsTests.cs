@@ -55,7 +55,7 @@ public class AiBuildsTests
         Assert.SkipUnless(Directory.Exists(GearsHost.PackageFeed), "Run build/pack-local.ps1 first.");
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.Sqlite);
         var token = TestContext.Current.CancellationToken;
         // Step 1 saves the model; step 2's provider fails (the SDK tries three times).
         var provider = new FakeAiProvider(

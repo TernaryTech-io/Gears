@@ -24,7 +24,7 @@ public class FolderRuleTests
         {
             using var app = new GearsApp(Edition.Enterprise);
             var owner = await app.ActivateAsync();
-            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Ruled files", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Ruled files", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
             var env = $"/api/projects/{id}/environments/development";
             await SaveFileCategoriesAsync(owner, id, "Finance");
             static object Fields() => new object[] { new { name = "Note", type = "String", maxLength = 100, nullable = true } };

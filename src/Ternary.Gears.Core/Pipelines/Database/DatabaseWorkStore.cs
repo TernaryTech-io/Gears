@@ -698,7 +698,7 @@ public sealed class DatabaseWorkStore<TRun, TItem, TState, TLineage, TCount, THo
         var entity = db.Model.FindEntityType(typeof(TItem))!;
         var table = entity.GetSchema() is { } schema ? $"[{schema}].[{entity.GetTableName()}]" : $"[{entity.GetTableName()}]";
 #pragma warning disable EF1002 // The table name comes from the model, not from input.
-        return db.Set<TItem>().FromSqlRaw($"SELECT * FROM {table} WITH (READPAST)");
+        return RelationalQueryableExtensions.FromSqlRaw(db.Set<TItem>(), $"SELECT * FROM {table} WITH (READPAST)");
 #pragma warning restore EF1002
     }
 

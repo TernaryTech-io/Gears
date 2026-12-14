@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Ternary.Data;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
@@ -42,18 +42,18 @@ public sealed class ExternalDatabaseNodeTests : IAsyncLifetime
             new DataSourceOptions("Shop Database", null, DataSourceKind.Database, null, null, null, Models:
             [
                 new RecordModel { Name = nameof(TestCustomer), ProjectModel = copy, Properties = [new PropertyModel { Name = "Name" }, new PropertyModel { Name = "Balance", Type = PropertyType.Decimal }] }
-            ], Database: new DatabaseConnection { Provider = DataSourceProvider.SqlLite, Secret = "Shop.ConnectionString", ReadOnly = true })
+            ], Database: new DatabaseConnection { Provider = DataSourceProvider.Sqlite, Secret = "Shop.ConnectionString", ReadOnly = true })
         ]
     };
 
     public ValueTask InitializeAsync()
     {
-        var settings = new DatabaseSettings { Provider = DataSourceProvider.SqlLite, ConnectionString = $"Data Source={_file}" };
+        var settings = new DatabaseSettings { Provider = DataSourceProvider.Sqlite, ConnectionString = $"Data Source={_file}" };
         var services = new ServiceCollection().AddLogging();
-        services.UseSqlLiteDataSource(typeof(ITestShop), settings);
+        services.UseSqliteDataSource(typeof(ITestShop), settings);
         services.AddSingleton(_kept).AddSingleton(sp => new GearsModels(sp, [typeof(ITestShop)], []));
         _services = services.BuildServiceProvider();
-        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestShop), DataSourceProvider.SqlLite);
+        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestShop), DataSourceProvider.Sqlite);
         Assert.True(((IDataSourceBuilder)_services.GetRequiredService(config.BuilderType!)).UpdateTables().IsSuccess);
 
         // The "other application's" rows: 2,500 customers, so the reads take several pages.

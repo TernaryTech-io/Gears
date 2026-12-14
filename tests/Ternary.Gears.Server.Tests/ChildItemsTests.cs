@@ -23,7 +23,7 @@ public class ChildItemsTests
             "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Include Many", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Include Many", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         object Text(string name) => new { name, type = "String", nullable = false, required = true, maxLength = 100 };
         await SaveModelAsync(owner, id, new
         {

@@ -9,14 +9,15 @@ namespace Ternary.Gears.Modeling.Import;
 
 /// <summary>
 /// Reads a document database's collections into models by sampling their documents, for a
-/// Database Data Source on MongoDB or LiteDB (Database Data Sources, step 7). What
-/// <see cref="DatabaseSchemaReader"/> does for tables, for collections.
+/// Database Data Source on MongoDB, LiteDB or Azure Cosmos DB (Database Data Sources, step 7). What
+/// <see cref="DatabaseSchemaReader"/> does for tables, for collections (Cosmos DB's containers).
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
 /// <item>A model per collection, keyed by its <c>_id</c>: an ObjectId is held as text (store type
 /// <c>objectId</c>) and made on insert; text and numbers are the application's (LiteDB numbers a
-/// whole-number one itself); a Guid is made on insert. Any other <c>_id</c> leaves it read-only.</item>
+/// whole-number one itself); a Guid is made on insert. Any other <c>_id</c> leaves it read-only.
+/// Cosmos DB's documents are keyed by their <c>id</c>, always text and the application's.</item>
 /// <item>A property per field, typed by the values sampled. A field of mixed types, or one models
 /// don't hold, is left out with a warning; fields the model leaves out are kept on writes.</item>
 /// <item>Documents promise no field is there, so properties are optional unless MongoDB's
@@ -24,13 +25,16 @@ namespace Ternary.Gears.Modeling.Import;
 /// <item>A nested object is an embedded model (<see cref="RelationKind.EmbedsOne"/>), an array of
 /// objects a list of one (<see cref="RelationKind.EmbedsMany"/>), and an array of values an
 /// Array property.</item>
-/// <item>Single-field indexes, nested ones too; Title Case labels.</item>
+/// <item>Single-field indexes, nested ones too (Cosmos DB indexes every field: its unique keys);
+/// Title Case labels.</item>
+/// <item>Cosmos DB's documents are JSON: whole numbers are ints or longs, others doubles, and
+/// text in ISO 8601 with a time is a date; its system fields (<c>_rid</c>, <c>_ts</c>, …) are left out.</item>
 /// </list>
-/// Nothing is written: a LiteDB file is opened read-only.
+/// Nothing is written: a LiteDB file is opened read-only, and Cosmos DB is only queried.
 /// </remarks>
-public static class DocumentSchemaReader
+public static partial class DocumentSchemaReader
 {
-    /// <summary>How many documents a MongoDB collection is sampled by (<c>$sample</c>).</summary>
+    /// <summary>How many documents a MongoDB collection is sampled by (<c>$sample</c>), or a Cosmos DB container's first read.</summary>
     public const int SampleSize = 1000;
 
     /// <summary>How many documents of a LiteDB collection are read: a local file, read in order.</summary>
@@ -197,6 +201,8 @@ public static class DocumentSchemaReader
         HashSet<string> names, List<string> warnings)
     {
         names.Add(name);
+        if (store.Warning(collection.Name, name) is { } warning)
+            warnings.Add(warning);
         var builder = new ModelBuilder(provider, names, warnings, store.Indexes(collection.Name));
         var model = builder.Collection(collection, name, Shape(store.Sample(collection.Name, provider == DataSourceProvider.LiteDb ? LiteDbScan : SampleSize)));
         if (collection.Validator is { } validator)
@@ -279,8 +285,14 @@ public static class DocumentSchemaReader
             HashSet<string> taken = new(StringComparer.OrdinalIgnoreCase) { name };
             if (collection.View)
                 warnings.Add($"{name} reads the view {collection.Name}: it's read-only.");
-            else if (!fields.ByName.ContainsKey("_id"))
-                warnings.Add($"{name}: {collection.Name} has no documents to read its key from, so its model is read-only. Read it again once it has some.");
+            else if (!fields.ByName.ContainsKey(ExternalDataSources.DocumentKey(provider)))
+            {
+                // Every Cosmos DB document has an id, and it's text.
+                if (provider == DataSourceProvider.Cosmos)
+                    Key(model, ["string"], taken);
+                else
+                    warnings.Add($"{name}: {collection.Name} has no documents to read its key from, so its model is read-only. Read it again once it has some.");
+            }
             Fill(model, fields, "", 0, taken, key: !collection.View);
             return model;
         }
@@ -293,9 +305,9 @@ public static class DocumentSchemaReader
                 var field = fields.ByName[stored];
                 var at = path + stored;
                 var kinds = field.Kinds.Where(k => k != "null").ToHashSet(StringComparer.Ordinal);
-                if (key && stored == "_id")
+                if (key && stored == ExternalDataSources.DocumentKey(provider))
                 {
-                    Key(model, field, kinds, taken);
+                    Key(model, kinds, taken);
                     continue;
                 }
                 var position = model.Properties.Count + model.Relations.Count;
@@ -348,13 +360,15 @@ public static class DocumentSchemaReader
             }
         }
 
-        /// <summary>The document's <c>_id</c> as the model's key, or none (read-only) when it isn't one value.</summary>
-        private void Key(RecordModel model, Field field, HashSet<string> kinds, HashSet<string> taken)
+        /// <summary>The document's <c>_id</c> (Cosmos DB's <c>id</c>) as the model's key, or none (read-only) when it isn't one value.</summary>
+        private void Key(RecordModel model, HashSet<string> kinds, HashSet<string> taken)
         {
-            var type = TypeOf(kinds);
+            var field = ExternalDataSources.DocumentKey(provider);
+            // Cosmos DB's id is always text; dates are text that looks like one.
+            var type = provider == DataSourceProvider.Cosmos ? (PropertyType.String, "string") : TypeOf(kinds);
             if (type is null || type.Value.Type is not (PropertyType.String or PropertyType.Int or PropertyType.Long or PropertyType.Guid))
             {
-                warnings.Add($"{model.Name}: its documents' _id is {(kinds.Count == 0 ? "empty" : string.Join(" and ", kinds.Order(StringComparer.Ordinal)))}, not one value, so the model has no key and is read-only.");
+                warnings.Add($"{model.Name}: its documents' {field} is {(kinds.Count == 0 ? "empty" : string.Join(" and ", kinds.Order(StringComparer.Ordinal)))}, not one value, so the model has no key and is read-only.");
                 return;
             }
             var name = $"{model.Name}Id";
@@ -363,10 +377,10 @@ public static class DocumentSchemaReader
             var objectId = type.Value.Store == ExternalDataSources.ObjectIdStoreType;
             model.Properties.Add(new PropertyModel
             {
-                Name = name, StoredName = "_id", StoreType = type.Value.Store, Type = type.Value.Type, Key = 0, Label = ModelImport.Label(name, name),
+                Name = name, StoredName = field, StoreType = type.Value.Store, Type = type.Value.Type, Key = 0, Label = ModelImport.Label(name, name),
                 Position = model.Properties.Count + model.Relations.Count,
-                // An ObjectId or a Guid is made on insert, and LiteDB numbers a whole number; MongoDB makes no numbers.
-                Generated = objectId || type.Value.Type == PropertyType.Guid
+                // An ObjectId or a Guid is made on insert, and LiteDB numbers a whole number; MongoDB makes no numbers, and Cosmos DB no ids.
+                Generated = objectId || (type.Value.Type == PropertyType.Guid && provider != DataSourceProvider.Cosmos)
                     || (provider == DataSourceProvider.LiteDb && type.Value.Type is PropertyType.Int or PropertyType.Long)
                     ? KeyGenerated.Database : KeyGenerated.None
             });
@@ -497,6 +511,7 @@ public static class DocumentSchemaReader
             {
                 DataSourceProvider.MongoDb => new MongoStore(connectionString),
                 DataSourceProvider.LiteDb => new LiteStore(connectionString),
+                DataSourceProvider.Cosmos => new CosmosStore(connectionString),
                 _ => throw new GearsException(GearsError.Validation, $"{ExternalDataSources.ProviderName(provider)} isn't a document database.")
             };
         }
@@ -506,6 +521,8 @@ public static class DocumentSchemaReader
         public abstract IReadOnlyList<(string Path, bool Unique)> Indexes(string collection);
         /// <summary>Whether any document of the collection has a value at <paramref name="path"/> (<c>ship_to.zip</c>, through arrays too).</summary>
         public abstract bool Exists(string collection, string path);
+        /// <summary>What to know about reading the collection as <paramref name="model"/>, or <see langword="null"/>.</summary>
+        public virtual string? Warning(string collection, string model) => null;
         public virtual void Dispose() { }
     }
 
@@ -647,6 +664,97 @@ public static class DocumentSchemaReader
         public override void Dispose() => database.Dispose();
     }
 
+    private sealed class CosmosStore : DocumentStore
+    {
+        /// <summary>Cosmos DB's own fields on every document.</summary>
+        private static readonly HashSet<string> SystemFields = new(StringComparer.Ordinal) { "_rid", "_self", "_etag", "_attachments", "_ts", "_lsn" };
+
+        private readonly Microsoft.Azure.Cosmos.CosmosClient client;
+        private readonly Microsoft.Azure.Cosmos.Database database;
+        private readonly Dictionary<string, Microsoft.Azure.Cosmos.ContainerProperties> properties = new(StringComparer.Ordinal);
+
+        public CosmosStore(string connectionString)
+        {
+            var connection = Data.CosmosConnection.Parse(connectionString);
+            client = connection.Open();
+            database = connection.DatabaseOn(client);
+        }
+
+        public override IReadOnlyList<CollectionInfo> Collections()
+        {
+            List<CollectionInfo> found = [];
+            using var iterator = database.GetContainerQueryIterator<Microsoft.Azure.Cosmos.ContainerProperties>();
+            while (iterator.HasMoreResults)
+                foreach (var container in Data.CosmosConnection.Wait(iterator.ReadNextAsync()))
+                {
+                    properties[container.Id] = container;
+                    found.Add(new CollectionInfo(container.Id, false, null));
+                }
+            return found;
+        }
+
+        public override IEnumerable<Node.Document> Sample(string collection, int size)
+            => Data.CosmosConnection.Query(database.GetContainer(collection), new($"SELECT TOP {size} * FROM c"))
+                .Select(d => (Node.Document)ToNode(d, top: true)).ToList();
+
+        // Cosmos DB indexes every field; its unique keys are what's unique.
+        public override IReadOnlyList<(string Path, bool Unique)> Indexes(string collection)
+            => [.. (Properties(collection)?.UniqueKeyPolicy?.UniqueKeys ?? [])
+                .Where(k => k.Paths.Count == 1)
+                .Select(k => (k.Paths[0].Trim('/').Replace('/', '.'), true))];
+
+        public override bool Exists(string collection, string path)
+        {
+            // Documents with the first field, then the rest of the path through their objects and arrays.
+            var parts = path.Split('.');
+            var first = Data.CosmosConnection.Path(parts[0]);
+            return Data.CosmosConnection.Query(database.GetContainer(collection), new($"SELECT VALUE {first} FROM c WHERE IS_DEFINED({first})"))
+                .Any(value => Has(value, parts, 1));
+        }
+
+        public override string? Warning(string collection, string model)
+        {
+            var paths = Properties(collection)?.PartitionKeyPaths ?? [];
+            return paths is ["/id"] or []
+                ? null
+                : $"{model}: {collection} is partitioned on {string.Join(", ", paths)}, not /id. Gears reads it, but the app finds and saves a record by its id as its partition key, so it can't fetch or save one by key.";
+        }
+
+        private Microsoft.Azure.Cosmos.ContainerProperties? Properties(string collection)
+        {
+            if (!properties.TryGetValue(collection, out var found))
+                properties[collection] = found = Data.CosmosConnection.Wait(database.GetContainer(collection).ReadContainerAsync()).Resource;
+            return found;
+        }
+
+        private static bool Has(JsonElement value, string[] parts, int at)
+        {
+            if (at == parts.Length)
+                return value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined);
+            if (value.ValueKind == JsonValueKind.Array)
+                return value.EnumerateArray().Any(item => Has(item, parts, at));
+            return value.ValueKind == JsonValueKind.Object && value.TryGetProperty(parts[at], out var next) && Has(next, parts, at + 1);
+        }
+
+        private static Node ToNode(JsonElement value, bool top = false) => value.ValueKind switch
+        {
+            JsonValueKind.Object => new Node.Document([.. value.EnumerateObject()
+                .Where(p => !top || !SystemFields.Contains(p.Name))
+                .Select(p => (p.Name, ToNode(p.Value)))]),
+            JsonValueKind.Array => new Node.Array([.. value.EnumerateArray().Select(item => ToNode(item))]),
+            JsonValueKind.String => new Node.Value(DateText().IsMatch(value.GetString()!) ? "date" : "string"),
+            JsonValueKind.Number => new Node.Value(value.TryGetInt32(out _) ? "int" : value.TryGetInt64(out _) ? "long" : "double"),
+            JsonValueKind.True or JsonValueKind.False => new Node.Value("bool"),
+            _ => new Node.Value("null")
+        };
+
+        public override void Dispose() => client.Dispose();
+    }
+
+    /// <summary>ISO 8601 text with a time, as Cosmos DB's documents hold dates: <c>2026-11-26T10:00:00.0000000Z</c>.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})?$")]
+    private static partial System.Text.RegularExpressions.Regex DateText();
+
     // ---- Helpers ----
 
     private static T Guard<T>(DataSourceProvider provider, Func<T> read)
@@ -655,8 +763,12 @@ public static class DocumentSchemaReader
         {
             return read();
         }
+        catch (Microsoft.Azure.Cosmos.CosmosException e)
+        {
+            throw new GearsException(GearsError.Validation, $"{ExternalDataSources.ProviderName(provider)}: {Data.CosmosConnection.Describe(e)}", e);
+        }
         catch (Exception e) when (e is MongoDriver.MongoException or Mongo.BsonException or Lite.LiteException or TimeoutException
-            or FormatException or ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
+            or FormatException or ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
             throw new GearsException(GearsError.Validation, $"{ExternalDataSources.ProviderName(provider)}: {e.GetBaseException().Message}", e);
         }

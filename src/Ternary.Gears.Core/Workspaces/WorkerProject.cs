@@ -288,14 +288,24 @@ public static partial class WorkerProject
         if (!File.Exists(program))
             changed |= WriteText(program, TemplateEngine.Render(template, $"{TemplateFolder}Program.cs", rootNamespace, parameters));
         var data = WriteData(root, rootNamespace, provider);
-        return MoveOffRuntime(root, rootNamespace) | data || changed;
+        return MoveOffOldPackages(root, rootNamespace) | data || changed;
     }
 
+    /// <summary>The packages Gears' own were once called, and what they're called now.</summary>
+    private static readonly (string Old, string New)[] RenamedPackages =
+    [
+        // The engine moved into Ternary.Gears.Core.
+        ("Ternary.Gears.Runtime", "Ternary.Gears.Core"),
+        // Integrations were renamed connectors (Connectors-Plan C1).
+        ("Ternary.Gears.Integrations.S3", GeneratedWorker.ShippedConnectorPackage)
+    ];
+
     /// <summary>
-    /// A Worker from before the engine moved into Ternary.Gears.Core references its old package
-    /// (Ternary.Gears.Runtime): it references Core's now, in its project and the package versions.
+    /// A Worker from before one of Gears' packages was renamed (<see cref="RenamedPackages"/>)
+    /// references it by its old name: it references the new one now, in its project and the
+    /// package versions.
     /// </summary>
-    internal static bool MoveOffRuntime(string root, string rootNamespace)
+    internal static bool MoveOffOldPackages(string root, string rootNamespace)
     {
         var changed = false;
         foreach (var file in new[] { Path.Combine(Folder(root, rootNamespace), $"{rootNamespace}.Worker.csproj"), Path.Combine(root, "Directory.Packages.props") })
@@ -303,13 +313,23 @@ public static partial class WorkerProject
             if (!File.Exists(file))
                 continue;
             var text = File.ReadAllText(file);
-            var moved = text.Replace("\"Ternary.Gears.Runtime\"", "\"Ternary.Gears.Core\"", StringComparison.Ordinal);
+            var moved = RenamedPackages.Aggregate(text, Moved);
             if (moved == text)
                 continue;
             File.WriteAllText(file, moved);
             changed = true;
         }
         return changed;
+    }
+
+    // The old name becomes the new one; a line with the old one goes when the new one's there too.
+    private static string Moved(string text, (string Old, string New) package)
+    {
+        if (!text.Contains($"\"{package.Old}\"", StringComparison.Ordinal))
+            return text;
+        return text.Contains($"\"{package.New}\"", StringComparison.Ordinal)
+            ? Regex.Replace(text, $@"[ \t]*<Package(Reference|Version)\s+Include=""{Regex.Escape(package.Old)}""[^>]*/>[ \t]*\r?\n?", "")
+            : text.Replace($"\"{package.Old}\"", $"\"{package.New}\"", StringComparison.Ordinal);
     }
 
     /// <summary>The Worker's registration of the Database Data Sources (<see cref="Modeling.DatabaseCode.WorkerRegistration"/>).</summary>
@@ -400,8 +420,8 @@ public static partial class WorkerProject
         List<string> lines = [];
         if (!text.Contains("\"Ternary.Gears.Core\"", StringComparison.Ordinal))
             lines.Add($"    <PackageVersion Include=\"Ternary.Gears.Core\" Version=\"{ternaryDataVersion}\" />");
-        if (!text.Contains($"\"{GeneratedWorker.ShippedIntegrationPackage}\"", StringComparison.Ordinal))
-            lines.Add($"    <PackageVersion Include=\"{GeneratedWorker.ShippedIntegrationPackage}\" Version=\"{ternaryDataVersion}\" />");
+        if (!text.Contains($"\"{GeneratedWorker.ShippedConnectorPackage}\"", StringComparison.Ordinal))
+            lines.Add($"    <PackageVersion Include=\"{GeneratedWorker.ShippedConnectorPackage}\" Version=\"{ternaryDataVersion}\" />");
         if (!text.Contains("\"Microsoft.Extensions.Hosting\"", StringComparison.Ordinal))
             lines.Add($"    <PackageVersion Include=\"Microsoft.Extensions.Hosting\" Version=\"{ProjectWorkspace.FrameworkPackages["Microsoft.Extensions.Hosting"]}\" />");
         if (lines.Count == 0)

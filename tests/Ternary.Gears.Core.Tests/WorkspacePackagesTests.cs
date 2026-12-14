@@ -14,7 +14,7 @@ public class WorkspacePackagesTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsHost.GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.Sqlite);
         var workspace = host.Services.GetRequiredService<ProjectWorkspace>();
         var root = workspace.Root(project);
         Directory.CreateDirectory(root);
@@ -46,7 +46,7 @@ public class WorkspacePackagesTests
     {
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.Sqlite);
         var workspace = host.Services.GetRequiredService<ProjectWorkspace>();
         // As a project the app's start left half moved: its package versions name Core, its Worker's project still the old package.
         var worker = Path.Combine(workspace.Root(project), "src", $"{project.RootNamespace}.Worker");
@@ -54,9 +54,41 @@ public class WorkspacePackagesTests
         var csproj = Path.Combine(worker, $"{project.RootNamespace}.Worker.csproj");
         File.WriteAllText(csproj, """<Project><ItemGroup><PackageReference Include="Ternary.Gears.Runtime" /></ItemGroup></Project>""");
 
-        Assert.Contains("Moved the Worker off Ternary.Gears.Runtime", workspace.UpdatePackages(project));
+        Assert.Contains("Moved the Worker onto the renamed Gears packages.", workspace.UpdatePackages(project));
         Assert.Contains("\"Ternary.Gears.Core\"", File.ReadAllText(csproj));
         Assert.DoesNotContain("Ternary.Gears.Runtime", File.ReadAllText(csproj));
+        Assert.Null(workspace.UpdatePackages(project));
+    }
+
+    [Fact]
+    public async Task UpdatePackages_moves_a_workers_project_off_the_old_s3_integration_package()
+    {
+        using var host = new GearsHost(Edition.Enterprise);
+        var admin = await host.ActivateAsync();
+        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.Sqlite);
+        var workspace = host.Services.GetRequiredService<ProjectWorkspace>();
+        var root = workspace.Root(project);
+        var worker = Path.Combine(root, "src", $"{project.RootNamespace}.Worker");
+        Directory.CreateDirectory(worker);
+        var csproj = Path.Combine(worker, $"{project.RootNamespace}.Worker.csproj");
+        File.WriteAllText(csproj, """<Project><ItemGroup><PackageReference Include="Ternary.Gears.Integrations.S3" /></ItemGroup></Project>""");
+        // The package versions name both, as a props file the Worker's addition topped up would.
+        var props = Path.Combine(root, "Directory.Packages.props");
+        File.WriteAllText(props, """
+            <Project>
+              <ItemGroup>
+                <PackageVersion Include="Ternary.Gears.Integrations.S3" Version="1.0.0" />
+                <PackageVersion Include="Ternary.Gears.Connectors.S3" Version="1.0.0" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        Assert.Contains("Moved the Worker onto the renamed Gears packages.", workspace.UpdatePackages(project));
+        Assert.Contains("\"Ternary.Gears.Connectors.S3\"", File.ReadAllText(csproj));
+        Assert.DoesNotContain("Integrations", File.ReadAllText(csproj));
+        var versions = File.ReadAllText(props);
+        Assert.DoesNotContain("Ternary.Gears.Integrations.S3", versions);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(versions, "\"Ternary.Gears.Connectors.S3\""));
         Assert.Null(workspace.UpdatePackages(project));
     }
 }

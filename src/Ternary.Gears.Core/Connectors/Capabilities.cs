@@ -2,13 +2,13 @@ using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Nodes;
 using Ternary.Data;
 
-namespace Ternary.Gears.Integrations;
+namespace Ternary.Gears.Connectors;
 
 /// <summary>
-/// A <b>capability</b>: a generic thing Gears knows how to use, which an integration provides.
+/// A <b>capability</b>: a generic thing Gears knows how to use, which a connector provides.
 /// This one is file storage: a kind of connected storage (a drive in the File Explorer, a
 /// storage Scan and Move nodes work with). Gears finds the public, non-abstract classes
-/// implementing it in an integration's assembly, and makes them with no arguments.
+/// implementing it in a connector's assembly, and makes them with no arguments.
 /// </summary>
 public interface IStorageCapability
 {
@@ -138,7 +138,7 @@ public sealed class PathStorageSettings
     public bool FollowLinks { get; set; }
 }
 
-/// <summary>Gears' own storage kind for folders and shares (<see cref="PathStorageProvider"/>): built in, with no integration.</summary>
+/// <summary>Gears' own storage kind for folders and shares (<see cref="PathStorageProvider"/>): built in, with no connector.</summary>
 public sealed class PathStorageCapability : StorageCapability<PathStorageSettings>
 {
     /// <summary>The kind's key.</summary>
@@ -173,19 +173,19 @@ public sealed class PathStorageCapability : StorageCapability<PathStorageSetting
 }
 
 /// <summary>
-/// A source of pick-list values for settings: an integration's buckets, sites, libraries or
+/// A source of pick-list values for settings: a connector's buckets, sites, libraries or
 /// folders, read from the outside system with a credential. A setting uses one with
 /// <c>[Picks(SettingPicks.Option, Source = "…")]</c>. Gears finds the public, non-abstract classes
-/// implementing it in an integration's assembly, and makes them with no arguments.
+/// implementing it in a connector's assembly, and makes them with no arguments.
 /// </summary>
-public interface IIntegrationOptions
+public interface IConnectorOptions
 {
-    /// <summary>The source's key, unique among the sources Gears knows: the integration's key, a dot, and a name (<c>s3.buckets</c>).</summary>
+    /// <summary>The source's key, unique among the sources Gears knows: the connector's key, a dot, and a name (<c>s3.buckets</c>).</summary>
     string Key { get; }
 
     /// <summary>One page of values.</summary>
     /// <param name="request">The settings so far, what's typed to filter by, and the page.</param>
-    /// <param name="services">The run's or the Studio's services: <see cref="IIntegrationCredentials"/> among them.</param>
+    /// <param name="services">The run's or the Studio's services: <see cref="IConnectorCredentials"/> among them.</param>
     /// <param name="token">A token to cancel the call.</param>
     Task<OptionsPage> ListAsync(OptionsRequest request, IServiceProvider services, CancellationToken token);
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // A storage's definition in .gears/storage.json, saved to Development as a commit (no build):
-// its kind (Gears' folders, or an integration's), its name, managed or connected, read-only, its
+// its kind (Gears' folders, or a connector's), its name, managed or connected, read-only, its
 // upload limit, and the credential it signs in with. The name and kind can't change once it's
 // added: its files are recorded under its name. Where it is in each environment is its location,
 // set apart (StorageLocationModal). A connected storage is scanned by its Index pipeline, with
@@ -65,7 +65,7 @@ function moveRule(index: number, by: number) {
 const kind = computed(() => props.kinds.find(k => k.kind.toLowerCase() === form.value.kind.toLowerCase()) ?? null)
 const kindItems = computed(() => [
   { label: 'Pick a kind', value: '' },
-  ...props.kinds.map(k => ({ label: k.name, value: k.kind, description: k.integration ? `From the ${k.integration} integration` : 'Gears\' own', icon: k.integration ? 'plug-connected' : 'folder' }))
+  ...props.kinds.map(k => ({ label: k.name, value: k.kind, description: k.connector ? `From the ${k.connector} connector` : 'Gears\' own', icon: k.connector ? 'plug-connected' : 'folder' }))
 ])
 // The credentials of the kind's shape in this environment's vault (the name is the same in every environment).
 const credentialItems = computed(() => {
@@ -121,7 +121,7 @@ async function credentialSaved(name: string) {
   <TModal v-model:open="open" :title="editing ? `Edit ${storage?.storage.name}` : 'Add a storage'">
     <div class="vstack gap-3">
       <TAlert v-if="error" color="error" :title="error" class="mb-0" />
-      <TFormField label="Kind" description="What it is: a folder or share, a bucket, or an integration's storage.">
+      <TFormField label="Kind" description="What it is: a folder or share, a bucket, or a connector's storage.">
         <TSelect v-model="form.kind" :items="kindItems" :disabled="editing" aria-label="Kind" />
       </TFormField>
       <p v-if="kind?.description" class="small text-secondary mb-0">{{ kind.description }}</p>

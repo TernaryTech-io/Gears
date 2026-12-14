@@ -10,7 +10,7 @@ const notify = {
   name: 'notify', description: null, stages: [], connections: [],
   nodes: [{ id: 'start', type: 'ManualTrigger', name: 'Start', stage: null, worker: 'default', settings: {}, retry: { attempts: 3, delaySeconds: 30, whenQuiet: false }, position: { x: 24, y: 64 } }]
 }
-const piece = { format: 'gears-export/1', kind: 'Piece', name: 'Intake', exportedAt: at, provider: 'SqlLite', files: {}, assets: {}, savedQueries: [], needs: {} }
+const piece = { format: 'gears-export/1', kind: 'Piece', name: 'Intake', exportedAt: at, provider: 'Sqlite', files: {}, assets: {}, savedQueries: [], needs: {} }
 
 test('A workflow exports with what it uses, and an export imports with each clash answered', async ({ page }) => {
   const posts: { path: string; body: any }[] = []
@@ -22,7 +22,7 @@ test('A workflow exports with what it uses, and an export imports with each clas
     if (path === '/api/setup') return json(route, { complete: true, mode: 'Dev' })
     if (path === '/api/auth/me') return json(route, { id: 'u1', email: 'pat@example.com', name: 'Pat Builder', isAdmin: true, disabled: false, mustChangePassword: false, hasPassword: true, externalLogins: [] })
     if (path === '/api/license') return json(route, { state: 'Valid', readOnly: false, growthBlocked: false, edition: 'Team', organization: 'Example', limits: null, usage: { projects: 1, builderSeats: 1, editorSeats: 0, viewers: 0, seats: 1 }, offline: false })
-    if (path === '/api/projects/p1') return json(route, { id: 'p1', name: 'Shop', slug: 'shop', description: null, rootNamespace: 'Shop', provider: 'SqlLite', role: 'Owner', created: at })
+    if (path === '/api/projects/p1') return json(route, { id: 'p1', name: 'Shop', slug: 'shop', description: null, rootNamespace: 'Shop', provider: 'Sqlite', role: 'Owner', created: at })
     if (path === '/api/projects/p1/environments')
       return json(route, [{ slug: 'development', name: 'Development', description: null, order: 0, configured: true, isDefault: true, connectionString: null, appliedCommit: 'abc', appliedAt: at, resultLimit: 2000 }])
     if (path === '/api/projects/p1/workflows') return json(route, { commit: 'abc', pipelines: [{ name: 'notify', description: null, nodes: 1, connections: 0, workers: ['default'] }], unreadable: [] })
@@ -30,7 +30,7 @@ test('A workflow exports with what it uses, and an export imports with each clas
     if (path === '/api/projects/p1/nodes') return json(route, { commit: 'abc', described: true, since: null, builtAt: null, nodeTypes: [], pipelines: [], unreadable: [] })
     // What the workflow editor's pickers read.
     if (path === '/api/projects/p1/model')
-      return json(route, { document: { models: [], datasets: [], dataSources: [] }, provider: 'SqlLite', navigations: true, references: true, migrations: true, canEdit: true, build: null })
+      return json(route, { document: { models: [], datasets: [], dataSources: [] }, provider: 'Sqlite', navigations: true, references: true, migrations: true, canEdit: true, build: null })
     if (path === '/api/projects/p1/pipelines') return json(route, { commit: 'abc', pipelines: [], unreadable: [] })
     if (path === '/api/projects/p1/converters') return json(route, { commit: 'abc', converters: [], uses: [] })
     if (path === '/api/projects/p1/environments/development/storages') return json(route, { commit: 'abc', kinds: [], storages: [] })
@@ -41,7 +41,7 @@ test('A workflow exports with what it uses, and an export imports with each clas
     if (path === '/api/projects/p1/export/piece') return json(route, { ...piece, name: request.postDataJSON().name })
     if (path === '/api/projects/p1/import/plan')
       return json(route, {
-        name: 'Intake', provider: 'SqlLite', warnings: [],
+        name: 'Intake', provider: 'Sqlite', warnings: [],
         needs: { credentials: [], secrets: [{ name: 'Hook.Token', usedBy: ['Workflow intake'] }], storages: [], mail: false, groups: [], nodePackages: [] },
         items: [{ kind: 'workflow', name: 'intake', status: 'New' }, { kind: 'model', name: 'Ticket', status: 'Clash' }, { kind: 'storage', name: 'Archive', status: 'Same' }]
       })

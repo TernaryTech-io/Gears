@@ -35,7 +35,7 @@ public class DocumentDataSourceTests
         using var app = new GearsApp(Edition.Enterprise);
         using var store = provider == "LiteDb" ? new LiteStore(Path.Combine(app.DataPath, "shop.db")) : MongoStore.Create();
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop Link", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop Link", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         var note = new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } };
         await SaveModelAsync(owner, id, new { models = new[] { note } });
 

@@ -31,7 +31,7 @@ public class PageDataExitTests
             "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Agency", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Agency", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         object Text(string name) => new { name, type = "String", maxLength = 100, required = true };
         object HasOne(string target) => new { name = target, kind = "HasOne", target };
         await SaveModelAsync(owner, id, new

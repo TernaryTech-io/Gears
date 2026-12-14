@@ -9,7 +9,7 @@ using Ternary.Data.MongoDb;
 using Ternary.Data.MsSql;
 using Ternary.Data.MySql;
 using Ternary.Data.PgSql;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Licensing;
 using Ternary.Gears.Records;
 using Ternary.Gears.Workspaces;
@@ -213,7 +213,7 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
         finally
         {
             // Pooled connections keep a SQLite file open, and the recreate deletes it.
-            if (project.Provider == DataSourceProvider.SqlLite)
+            if (project.Provider == DataSourceProvider.Sqlite)
                 Data.SqlitePools.Release(environments.ConnectionString(project, slug));
         }
     }
@@ -306,7 +306,7 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
             return null;
         try
         {
-            return Integrations.CredentialJson.ShapeIn(VaultCipher.Decrypt(key, r.Name, stored));
+            return Connectors.CredentialJson.ShapeIn(VaultCipher.Decrypt(key, r.Name, stored));
         }
         catch (Exception e) when (e is CryptographicException or FormatException)
         {
@@ -348,7 +348,7 @@ public sealed partial class ProjectVault(EnvironmentService environments, Licens
                 DataSourceProvider.MySql => services.UseMySqlDataSource(recordInterface, settings),
                 DataSourceProvider.MongoDb => services.UseMongoDbDataSource(recordInterface, settings),
                 DataSourceProvider.LiteDb => services.UseLiteDbDataSource(recordInterface, settings),
-                DataSourceProvider.SqlLite => services.UseSqlLiteDataSource(recordInterface, settings),
+                DataSourceProvider.Sqlite => services.UseSqliteDataSource(recordInterface, settings),
                 _ => throw new GearsException(GearsError.Validation, $"Gears can't open a vault on {provider}.")
             };
             _config = ITernaryData.GetDynamicConfiguraton(recordInterface, provider);

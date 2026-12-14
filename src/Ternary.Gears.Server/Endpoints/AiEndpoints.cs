@@ -83,8 +83,8 @@ internal static class AiEndpoints
             licenses.EnsureWritable();
             if (service.Status(user) is { Available: false } status)
                 throw new GearsException(GearsError.Forbidden, status.Reason!);
-            var provider = request.Provider ?? DataSourceProvider.SqlLite;
-            if (string.IsNullOrWhiteSpace(request.ConnectionString) && provider is not (DataSourceProvider.SqlLite or DataSourceProvider.LiteDb))
+            var provider = request.Provider ?? DataSourceProvider.Sqlite;
+            if (string.IsNullOrWhiteSpace(request.ConnectionString) && provider is not (DataSourceProvider.Sqlite or DataSourceProvider.LiteDb))
                 throw new GearsException(GearsError.Validation, "Enter the Development database's connection string.");
             var plan = request.Plan ?? throw new GearsException(GearsError.Validation, "Send the plan.");
             var project = projects.Create(user, string.IsNullOrWhiteSpace(request.Name) ? plan.Name : request.Name.Trim(),

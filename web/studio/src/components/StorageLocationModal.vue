@@ -98,7 +98,7 @@ async function run(what: 'test' | 'create') {
       <TSkeleton v-if="loading" :lines="3" />
       <TAlert v-else-if="!kind" color="warning" icon="alert-triangle" class="mb-0"
         :title="`${environmentName(session.environment)} doesn't know ${storage?.storage.kind} storages.`"
-        description="Is its integration added and built? Its location's form comes from it." />
+        description="Is its connector added and built? Its location's form comes from it." />
       <template v-else>
         <p class="small text-secondary mb-0">
           {{ kind.name }}. Kept in {{ environmentName(session.environment) }}'s vault as <code>Storage.{{ name }}</code>; each environment has its own.

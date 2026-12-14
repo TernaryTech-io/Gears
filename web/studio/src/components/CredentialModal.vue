@@ -1,12 +1,12 @@
 <script setup lang="ts">
 // A credential in the environment's Vault: one secret holding the fields of its shape (an S3
-// access key, a user name and password, an integration's own), as JSON. The form is the shape's:
+// access key, a user name and password, a connector's own), as JSON. The form is the shape's:
 // secret fields are hidden as they're typed and never come back, so one left empty keeps its
 // value. Test tries to sign in with what's saved (on the server for Gears' own and the shipped
-// integrations, through the environment's running Worker for the project's own).
+// connectors, through the environment's running Worker for the project's own).
 import { computed, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
-import { api, errorText, type CredentialShape, type CredentialTestResult, type EnvironmentIntegrations } from '../api'
+import { api, errorText, type CredentialShape, type CredentialTestResult, type EnvironmentConnectors } from '../api'
 import { environmentName, session } from '../session'
 
 // `suggested`: a new one's name and shape to start with (an import's needs, Project-Export-Plan step 4).
@@ -15,7 +15,7 @@ const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ saved: [name: string] }>()
 const toast = useToast()
 
-const known = ref<EnvironmentIntegrations | null>(null)
+const known = ref<EnvironmentConnectors | null>(null)
 const loading = ref(false)
 const error = ref('')
 const form = ref({ name: '', description: '', shape: '' })
@@ -27,12 +27,12 @@ const result = ref<CredentialTestResult | null>(null)
 // The name it's saved under: the one it was opened with, or the new one once it's first saved (it's then edited, not added).
 const saved = ref<string | null>(null)
 
-/** Every shape the environment knows, each with the integration it's from. */
+/** Every shape the environment knows, each with the connector it's from. */
 const shapes = computed(() => {
   const all: { shape: CredentialShape; from: string }[] = (known.value?.shapes ?? []).map(shape => ({ shape, from: 'Gears' }))
-  for (const integration of known.value?.integrations ?? [])
-    for (const shape of integration.credentials)
-      all.push({ shape, from: integration.name })
+  for (const connector of known.value?.connectors ?? [])
+    for (const shape of connector.credentials)
+      all.push({ shape, from: connector.name })
   return all
 })
 const shapeItems = computed(() => [
@@ -47,7 +47,7 @@ async function load() {
   result.value = null
   saved.value = props.name
   try {
-    known.value = await api.integrations(props.projectId, session.environment)
+    known.value = await api.connectors(props.projectId, session.environment)
     if (props.name) {
       const view = await api.credential(props.projectId, session.environment, props.name)
       form.value = { name: view.name, description: view.description ?? '', shape: view.shape }
@@ -129,7 +129,7 @@ async function saveAndTest() {
       <TAlert v-if="error" color="error" :title="error" class="mb-0" />
       <TSkeleton v-if="loading" :lines="4" />
       <template v-else>
-        <TFormField label="Signs in to" description="The kind of credential: Gears' own, or an integration's.">
+        <TFormField label="Signs in to" description="The kind of credential: Gears' own, or a connector's.">
           <TSelect v-model="form.shape" :items="shapeItems" :disabled="!!saved" aria-label="Signs in to" />
         </TFormField>
         <p v-if="shape?.description" class="small text-secondary mb-0">{{ shape.description }}</p>

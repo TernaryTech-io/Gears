@@ -282,7 +282,7 @@ None of these folders is a git repository yet.
 - **Back end:** .NET. Hosts target `net10.0`; libraries target `net9.0;net10.0`.
 - **Self-hosted Gears**, licensed through the Ternary platform. The Gears database is separate
   from project databases.
-- **Gears database providers:** PgSql (the default), MsSql, MySql, MongoDb, LiteDb and SqlLite.
+- **Gears database providers:** PgSql (the default), MsSql, MySql, MongoDb, LiteDb and Sqlite.
 - **Categories:** a category is a record interface. "Online Shop" becomes `IOnlineShop`, and every
   model in the category implements it.
 - **Project data:** a project has one database, the database holds several data sources, and each
@@ -682,7 +682,7 @@ A design phase, with no Gears code.
    - check that `CreateMigration` runs headless;
    - extend the shared test models and suites.
 4. **Ternary.Data.Code** (new, D18): the record preset, data source and provider classes per
-   provider, and an end-to-end test (spec → generate → build → CRUD on SqlLite).
+   provider, and an end-to-end test (spec → generate → build → CRUD on Sqlite).
 5. **Ternary.Gears cleanup:**
    - Move the work-engine port out of the build. Phase 8 rebuilds it in the runtime.
    - Strip Core's references to Ternary.Command and to the test projects.
@@ -703,7 +703,7 @@ succeeds.
   nav.
 
 **Exit:**
-- A fresh install works on SqlLite and PgSql.
+- A fresh install works on Sqlite and PgSql.
 - On Community, a second project and a sixth seat are refused, while Viewers can still be added.
 - A tampered or expired token is rejected.
 
@@ -4289,7 +4289,7 @@ shown whether or not the project has an Application.
    **Done 2026-11-11:**
    - **StereoDB 0.7.0 has no SQL.** Its public API is transactions, get and set by key, and value
      and range-scan indexes. SQL was measured with an in-memory **SQLite** table instead, copied
-     from Gears' load. SQLite is the flavor asked for, and Ternary.Data.SqlLite already ships it.
+     from Gears' load. SQLite is the flavor asked for, and Ternary.Data.Sqlite already ships it.
    - **Setup:**
      - The spike is a console app run on one machine, Release build. Each run is its own process.
      - The file: 7 columns (3 text, a decimal, an int, a date, a bool), written as CSV and as XLSX
@@ -4696,6 +4696,20 @@ a long-lived integration that supplements or complements the project's own data.
     `Data/Generated/`, as each category does, with its own connection string.
   - **Providers first:** the current ones (SQL Server, PostgreSQL, MySQL, SQLite, then MongoDB
     and LiteDB). Ternary.Data's libraries are improved as needed.
+  - **External-only providers (added 2026-12-13):** DuckDB, Snowflake and Azure Cosmos DB (for
+    NoSQL) are Database Data Source providers only, never the Gears database or a Project Database
+    (`ExternalDataSources.DatabaseProviders` beside `ProjectService.ProjectProviders` and
+    `GearsDatabaseExtensions.SupportedProviders`).
+    - DuckDB: a file on Gears' server, opened read-only (`access_mode=READ_ONLY`; a missing file
+      isn't made). DuckDB lets one process write a file, so Gears can't read it while the app writes it.
+    - Snowflake: the connector's connection string; queries bind `:p0` parameters and roll back.
+    - Cosmos DB: a document database, like MongoDB. Its connection string is the account's with
+      the database added (`AccountEndpoint=…;AccountKey=…;Database=crm`), as MongoDB's names its
+      database; the client ignores the key, and the app's `ModelLibrary.DatabaseSettings` takes
+      `DatabaseName` from it. A container's model is keyed by its text `id`, which the app gives; a
+      container not partitioned on `/id` gets a warning, since Ternary.Data finds and saves a
+      record by its id as its partition key. Raw queries name their container in `FROM`
+      (`SELECT * FROM orders o`), and the Query Builder's text does too.
   - **Durable** (github.com/jchristn/Durable) is looked at again after them, for a provider EF
     Core doesn't cover. It's beta, with breaking minor versions, and has no change tracking, which
     Ternary.Data's providers rely on.
@@ -4715,6 +4729,8 @@ a long-lived integration that supplements or complements the project's own data.
   | SQL Server, PostgreSQL, MySQL, SQLite | EF Core's design-time model factory (`IDatabaseModelFactory`, what `dotnet ef dbcontext scaffold` uses), called in code | tables and views, columns, store types, nullability, primary keys, foreign keys, indexes and unique constraints, defaults, comments |
   | MongoDB | sampling documents per collection, read with the JSON importer's shape inference (`ModelImport.Tree`); the collection's `$jsonSchema` validator when it has one; `listIndexes` | inferred types, nested shapes as relations, indexes |
   | LiteDB | sampling, as for MongoDB, with its collections and indexes | the same |
+  | DuckDB, Snowflake | EF Core's design-time model factory, as for SQL Server (their EF providers' design-time services) | the same as SQL Server, less Snowflake's indexes (it has none) |
+  | Azure Cosmos DB | sampling, as for MongoDB (`SELECT TOP 1000 * FROM c`), without its system fields; unique keys as unique indexes | the same; ISO 8601 text with a time is a date |
   | none reachable | a script the Builder provides: DBML (built), later SQL `CREATE TABLE` per dialect | what it declares |
 
   Each provider's options are checked when its step comes. Detection needs only a login that

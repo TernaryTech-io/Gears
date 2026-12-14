@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Ternary.Data;
 using Ternary.Gears.Files;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 
 namespace Ternary.Gears.Pipelines.Data;
 
@@ -21,20 +21,20 @@ public interface IGearsStorages
 
 /// <summary>
 /// <see cref="IGearsStorages"/> from a storage file and a Vault: the Worker's (its build copies
-/// <c>.gears/storage.json</c> beside it), with the storage kinds its integrations give.
+/// <c>.gears/storage.json</c> beside it), with the storage kinds its connectors give.
 /// </summary>
-/// <param name="services">Where the integrations' credentials (<see cref="IIntegrationCredentials"/>) and the Vault (<see cref="IGearsSecrets"/>) come from.</param>
+/// <param name="services">Where the connectors' credentials (<see cref="IConnectorCredentials"/>) and the Vault (<see cref="IGearsSecrets"/>) come from.</param>
 /// <param name="openDatabase">Opens the Project Database's file store: App files, and the catalog's records.</param>
 /// <param name="registry">The storage kinds this host has.</param>
 /// <param name="definitions">Reads the storage file's text; null when there's none.</param>
-public sealed class DefinedStorages(IServiceProvider services, Func<IFileStore> openDatabase, IntegrationRegistry registry, Func<string?> definitions)
+public sealed class DefinedStorages(IServiceProvider services, Func<IFileStore> openDatabase, ConnectorRegistry registry, Func<string?> definitions)
     : IGearsStorages
 {
     /// <summary>Where a Worker's build puts the storage file: <c>gears/storage.json</c> beside it.</summary>
     public static string BesideApp => Path.Combine(AppContext.BaseDirectory, "gears", "storage.json");
 
     /// <summary>The storages from the file beside the host (<see cref="BesideApp"/>).</summary>
-    public static DefinedStorages FromBuild(IServiceProvider services, Func<IFileStore> openDatabase, IntegrationRegistry registry)
+    public static DefinedStorages FromBuild(IServiceProvider services, Func<IFileStore> openDatabase, ConnectorRegistry registry)
         => new(services, openDatabase, registry, () => File.Exists(BesideApp) ? File.ReadAllText(BesideApp) : null);
 
     public Task<EnvironmentCatalog> OpenAsync(CancellationToken token = default)
@@ -50,7 +50,7 @@ public sealed class DefinedStorages(IServiceProvider services, Func<IFileStore> 
             {
                 if (registry.StorageKind(storage.Kind) is null)
                 {
-                    unavailable[storage.Name] = $"{storage.Name} is a {storage.Kind} storage, and this host has no {storage.Kind} integration.";
+                    unavailable[storage.Name] = $"{storage.Name} is a {storage.Kind} storage, and this host has no {storage.Kind} connector.";
                     continue;
                 }
                 string? value = null;

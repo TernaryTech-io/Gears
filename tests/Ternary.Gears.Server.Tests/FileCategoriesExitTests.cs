@@ -28,7 +28,7 @@ public class FileCategoriesExitTests
         {
             using var app = new GearsApp(Edition.Enterprise);
             var owner = await app.ActivateAsync();
-            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Filed Office", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Filed Office", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
             await AddEnvironmentsAsync(owner, id, "Testing");
             await SaveFileCategoriesAsync(owner, id, "HR", "Legal");
             await SaveModelAsync(owner, id, new

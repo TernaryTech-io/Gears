@@ -22,7 +22,7 @@ public class ApiDocsTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await AddEnvironmentsAsync(owner, id, "Production");
         var builder = await MemberAsync(app, owner, id, "builder@example.com", "Builder");
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
@@ -119,7 +119,7 @@ public class ApiDocsTests
         Assert.SkipUnless(Directory.Exists(PackageFeed), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Late Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Late Shop", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new { models = new[] { new { name = "Product", properties = new object[] { new { name = "Name", type = "String", maxLength = 50 } } } } });
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/api-builder/documentation", new { enabled = true }, Json));
         var anonymous = app.CreateClient();
@@ -150,7 +150,7 @@ public class ApiDocsTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         foreach (var name in new[] { "Docs", "apps", "API" })
             await Problem(await owner.PostAsJsonAsync($"/api/projects/{id}/environments", new { name }, Json), 400, "validation");
         await AddEnvironmentsAsync(owner, id, "Documentation");

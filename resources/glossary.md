@@ -76,7 +76,7 @@ An external API that provides access to another set of data.
 
 ### Database Data Source
 
-An external database connection to another database.
+An external database connection to another database. Besides the providers a Project Database can use, it can connect to DuckDB, Snowflake and Azure Cosmos DB, which are only for Database Data Sources.
 
 ### Read-Only Data Source
 
@@ -84,7 +84,7 @@ A qualifier for external data sources indicating there should be no modification
 
 ### Embedded Model
 
-A model for part of a document database's documents (MongoDB, LiteDB), such as an order's address or its lines: saved inside the documents of the model that embeds it, not in a collection of its own, so it has no key and is read and written with that model's records. Gears reads one from each nested object it finds when it samples a collection.
+A model for part of a document database's documents (MongoDB, LiteDB, Azure Cosmos DB), such as an order's address or its lines: saved inside the documents of the model that embeds it, not in a collection of its own, so it has no key and is read and written with that model's records. Gears reads one from each nested object it finds when it samples a collection.
 
 # File Storage
 
@@ -99,7 +99,7 @@ Each project database provider has a file storage component, designed for smalle
 A storage outside the Project Database that the environment uses for files:
 - a **path**, meaning a local folder or a UNC share reachable from the server (and from the Worker, for pipelines);
 - an **S3-compatible** bucket;
-- a **file service** through its integration: SharePoint, OneDrive, Google Drive, Dropbox or Box.
+- a **file service** through its connector: SharePoint, OneDrive, Google Drive, Dropbox or Box.
 
 It's listed in `.gears/storage.json`. Each environment's location and credential are in its Vault. A connected storage is one of two kinds:
 - **Managed:** the app owns it. Gears creates the folder, bucket or library, and only Gears and the app write to it, so the catalog is always current.
@@ -372,16 +372,21 @@ A named, typed entry in an environment's **Vault** for signing in to another sys
 
 A JSON description of a REST service (its sign-in, operations, paging and limits) that a generic node runs, so a connector to a well-known system needs no code.
 
-### Integration
+### Connector
 
-Everything Gears needs to work with one outside system, such as Dropbox or Microsoft 365, packaged as a **node project** that declares `[assembly: GearsIntegration]`. Its parts:
+Everything Gears needs to work with one outside system, such as Google Drive or Microsoft 365, packaged as a .NET project that declares `[assembly: GearsConnector]`. It can provide any mix of these parts:
 - **Authentication:** a credentials shape (the fields, kept in the Vault) and the functions that sign in, attach, refresh and test.
 - **Functions:** the client holding every call to the system. Everything else calls it.
-- **Capabilities:** generic interfaces Gears knows how to use, such as storage, which makes it a connected storage and a drive.
+- **Capabilities:** generic interfaces Gears knows how to use. **Storage** makes it a connected storage and a drive. A **database connection** (planned) resolves a Database Data Source's connection on one of Gears' providers.
 - **Nodes:** its node types, listed under its name in the palette.
 - **Options:** pick lists for settings, such as choosing a site or a folder.
 
-A generic layer underneath (`Ternary.Gears.Integrations`) gives every integration the same discovery, credential kinds, OAuth, and HTTP handling (retries, rate limits, paging). Gears ships some, such as S3. A project can add its own in `nodes/`, or a shared one as a node package. Planned 2026-11-23 (File-Storage-Plan decisions 5 and 9). It supersedes the Automation plan's connector package.
+A generic layer underneath (`Ternary.Gears.Connectors`) gives every connector the same discovery, credential kinds, OAuth, and HTTP handling (retries, rate limits, paging). A connector comes from one of three places:
+- **Shipped** with Gears, such as S3 (`Ternary.Gears.Connectors.S3`).
+- **Installed** from a NuGet feed (planned).
+- **The project's own,** in `nodes/` or as a node package.
+
+The `gears-connector` template starts one. Planned as "integrations" on 2026-11-23 (File-Storage-Plan decisions 5 and 9), and renamed connectors on 2026-12-14 (Connectors-Plan). It supersedes the Automation plan's connector package.
 
 ### Configuration export and import
 

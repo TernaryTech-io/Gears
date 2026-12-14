@@ -22,7 +22,7 @@ public class StorageScanTests
         {
             using var app = new GearsApp(Edition.Enterprise);
             var owner = await app.ActivateAsync();
-            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Scanned", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Scanned", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
             await SaveModelAsync(owner, id, new { models = new[] { new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } } } });
             var development = $"/api/projects/{id}/environments/development/storages";
 

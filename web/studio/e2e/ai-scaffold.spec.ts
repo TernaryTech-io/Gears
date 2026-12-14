@@ -35,7 +35,7 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
     if (path === '/api/license') return json(route, { state: 'Valid', readOnly: false, growthBlocked: false, edition: 'Team', organization: 'Example', limits: null, usage: { projects: 0, builderSeats: 1, editorSeats: 0, viewers: 0, seats: 1 }, offline: false })
     if (path === '/api/ai/status') return json(route, { available: true, reason: null, model: 'claude-opus-5-5' })
     if (path === '/api/projects' && request.method() === 'GET') return json(route, [])
-    if (path === '/api/projects/providers') return json(route, [{ provider: 'SqlLite', navigations: true, references: true, migrations: true, isDefault: false }, { provider: 'PgSql', navigations: true, references: true, migrations: true, isDefault: true }])
+    if (path === '/api/projects/providers') return json(route, [{ provider: 'Sqlite', navigations: true, references: true, migrations: true, isDefault: false }, { provider: 'PgSql', navigations: true, references: true, migrations: true, isDefault: true }])
     if (path === '/api/ai/plan') {
       asked.push(request.postDataJSON())
       // First it asks (AI-Build-Quality-Plan step 5); then it proposes.
@@ -80,7 +80,7 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
     }
     if (path === '/api/projects/p9/builds/r1')
       return json(route, { id: 'r1', title: 'Build', status: ++reads < 2 ? 'Running' : 'Succeeded', commit: 'abc', started: at, finished: at, log: '' })
-    if (path === '/api/projects/p9') return json(route, { id: 'p9', name: 'Field Desk', slug: 'field-desk', description: null, rootNamespace: 'FieldDesk', provider: 'SqlLite', role: 'Owner', created: at })
+    if (path === '/api/projects/p9') return json(route, { id: 'p9', name: 'Field Desk', slug: 'field-desk', description: null, rootNamespace: 'FieldDesk', provider: 'Sqlite', role: 'Owner', created: at })
     return json(route, request.method() === 'GET' ? [] : {}, request.method() === 'GET' ? 200 : 404)
   })
   await page.setViewportSize({ width: 1440, height: 1000 })
@@ -95,7 +95,7 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
   await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('A field desk for jobs and customers.')
   await expect(page.getByRole('combobox', { name: 'Database' }).locator('option:checked')).toHaveText('SQLite (a file Gears keeps)')
   await page.getByRole('button', { name: 'Send' }).click()
-  expect(asked[0]).toEqual({ history: [], message: 'A field desk for jobs and customers.', provider: 'SqlLite' })
+  expect(asked[0]).toEqual({ history: [], message: 'A field desk for jobs and customers.', provider: 'Sqlite' })
   // It asks as cards: one choice, several, or in their own words; the answers are the next message.
   const questions = page.getByTestId('ai-questions')
   await expect(questions.getByText('Who uses it?')).toBeVisible()
@@ -107,7 +107,7 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
   await questions.getByRole('textbox', { name: 'Your own answer: What should the dashboard show?' }).fill('jobs due this week')
   await questions.getByRole('button', { name: 'Send answers' }).click()
   await expect(page.getByText('Here\'s a first version.')).toBeVisible()
-  expect(asked[1]).toMatchObject({ provider: 'SqlLite', message: 'My answers:\n- Who uses it? The office\n- What should the dashboard show? Open jobs; jobs due this week' })
+  expect(asked[1]).toMatchObject({ provider: 'Sqlite', message: 'My answers:\n- Who uses it? The office\n- What should the dashboard show? Open jobs; jobs due this week' })
   await expect(questions.getByText('Answered.')).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('Field Desk')
 
@@ -151,7 +151,7 @@ test('A described app becomes a plan, then a project', async ({ page }) => {
   await expect(feed).toBeHidden()
   await page.getByRole('button', { name: 'Show what it\'s doing' }).click()
   await expect(feed).toBeVisible()
-  expect(made).toMatchObject({ name: 'Field Desk Pro', provider: 'SqlLite', build: true, connectionString: null })
+  expect(made).toMatchObject({ name: 'Field Desk Pro', provider: 'Sqlite', build: true, connectionString: null })
   expect((made!.plan as typeof plan).pages.map(p => p.name)).toEqual(['Jobs'])
   // Built, then opened.
   await expect(page.getByText('Built.')).toBeVisible()

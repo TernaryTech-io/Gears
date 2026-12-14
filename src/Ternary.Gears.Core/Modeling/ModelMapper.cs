@@ -32,8 +32,8 @@ public static class ModelMapper
     private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase) { "Id", "Version", "TimeStamp" };
 
     private static readonly HashSet<string> DataSourceBases =
-        ["SqlLiteDataSource", "MsSqlDataSource", "PgSqlDataSource", "MySqlDataSource", "MongoDbDataSource", "LiteDbDataSource",
-         "SqlLiteProvider", "MsSqlDataSourceProvider", "PgSqlDataProvider", "MySqlDataSourceProvider", "MongoDbDataProvider", "LiteDbDataProvider"];
+        ["SqliteDataSource", "MsSqlDataSource", "PgSqlDataSource", "MySqlDataSource", "MongoDbDataSource", "LiteDbDataSource",
+         "SqliteProvider", "MsSqlDataSourceProvider", "PgSqlDataProvider", "MySqlDataSourceProvider", "MongoDbDataProvider", "LiteDbDataProvider"];
 
     #region Reading
 

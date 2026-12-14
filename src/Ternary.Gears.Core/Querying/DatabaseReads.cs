@@ -21,7 +21,7 @@ namespace Ternary.Gears.Querying;
 /// run in a read-only transaction. Writes come with the generated code, on read-write connections.</item>
 /// </list>
 /// </remarks>
-public sealed class DatabaseReads(ProjectWorkspace workspace, EnvironmentService environments, ProjectVault vault, QueryRunner runner)
+public sealed partial class DatabaseReads(ProjectWorkspace workspace, EnvironmentService environments, ProjectVault vault, QueryRunner runner)
 {
     /// <summary>
     /// The data source named <paramref name="name"/> as <paramref name="environment"/> has it:
@@ -47,7 +47,10 @@ public sealed class DatabaseReads(ProjectWorkspace workspace, EnvironmentService
 
     /// <summary>Translates a builder query on a database's model into the database's language.</summary>
     /// <exception cref="GearsException">It isn't a database, the model doesn't exist or is missing, or the query doesn't fit it.</exception>
-    public static TranslatedQuery Translate(DataSourceOptions source, QueryModel query)
+    public static TranslatedQuery Translate(DataSourceOptions source, QueryModel query) => Translated(source, query).Query;
+
+    /// <summary><see cref="Translate"/>, and the model it reads.</summary>
+    private static (TranslatedQuery Query, RecordModel Model) Translated(DataSourceOptions source, QueryModel query)
     {
         var connection = Database(source);
         var model = (source.Models ?? []).FirstOrDefault(m => string.Equals(m.Name, query.Source, StringComparison.OrdinalIgnoreCase))
@@ -62,7 +65,7 @@ public sealed class DatabaseReads(ProjectWorkspace workspace, EnvironmentService
         {
             // Joins stay within the database: its models, along its foreign keys.
             var (expanded, sources) = QueryRelations.Expand(query, Schema(source), name => QueryRelations.OfDatabase(source.Models ?? [], name));
-            return QueryTranslator.Translate(expanded, sources, QuerySchema.DialectOf(connection.Provider));
+            return (Named(QueryTranslator.Translate(expanded, sources, QuerySchema.DialectOf(connection.Provider)), model.StoredName), model);
         }
         catch (QueryException e)
         {
@@ -75,8 +78,8 @@ public sealed class DatabaseReads(ProjectWorkspace workspace, EnvironmentService
     public async Task<(TranslatedQuery Query, QueryResult Result)> RunAsync(GearsProject project, EnvironmentSlug environment, DataSourceOptions source,
         QueryModel query, CancellationToken token = default)
     {
-        var translated = Translate(source, query);
-        return (translated, await runner.RunAsync(Database(source).Provider, ConnectionString(project, environment, source), translated, token));
+        var (translated, model) = Translated(source, query);
+        return (translated, await runner.RunAsync(Database(source).Provider, ConnectionString(project, environment, source), translated, token, model.StoredName));
     }
 
     /// <summary>
@@ -97,7 +100,7 @@ public sealed class DatabaseReads(ProjectWorkspace workspace, EnvironmentService
         {
             throw new GearsException(GearsError.Validation, e.Message, e);
         }
-        return await runner.RunAsync(provider, ConnectionString(project, environment, source), translated, token);
+        return await runner.RunAsync(provider, ConnectionString(project, environment, source), translated, token, from.StoredName);
     }
 
     /// <summary>Runs a query written in the database's language, read-only, on <paramref name="environment"/>'s database.</summary>
@@ -114,6 +117,26 @@ public sealed class DatabaseReads(ProjectWorkspace workspace, EnvironmentService
             throw new GearsException(GearsError.Forbidden, e.Message.Replace(OwnersOnly, $"Gears only reads {source.Name}, another application's database."), e);
         }
     }
+
+    /// <summary>
+    /// An Azure Cosmos DB query's text naming its container (<c>FROM Orders c</c>, not <c>FROM c</c>),
+    /// as a raw query names the container it runs on. Cosmos DB reads the name as the container
+    /// queried, so the text runs as written. Other queries are as translated.
+    /// </summary>
+    private static TranslatedQuery Named(TranslatedQuery query, string container)
+        => query.Dialect != QueryDialect.Cosmos || query.Joined is not null || !SimpleName().IsMatch(container)
+            ? query
+            : new TranslatedQuery
+            {
+                Dialect = query.Dialect, Text = CosmosFrom().Replace(query.Text, $"FROM {container} c", 1), Columns = query.Columns, Warnings = query.Warnings,
+                Command = query.Command, Mongo = query.Mongo, MongoAggregate = query.MongoAggregate, Summary = query.Summary, Joined = query.Joined
+            };
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\bFROM c\b")]
+    private static partial System.Text.RegularExpressions.Regex CosmosFrom();
+
+    [System.Text.RegularExpressions.GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
+    private static partial System.Text.RegularExpressions.Regex SimpleName();
 
     private const string OwnersOnly = "Only project owners can change data, on Development.";
 

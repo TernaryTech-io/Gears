@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Ternary.Data;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Licensing;
 using Ternary.Gears.Records;
 using Ternary.Gears.Workspaces;
@@ -64,7 +64,7 @@ public sealed record EnvironmentCatalog(FileCatalog Catalog, IReadOnlyDictionary
 /// unavailable here (S3 decision 4). Catalog errors come back as <see cref="GearsException"/>s:
 /// a refused change as Forbidden or Conflict, a missing file as NotFound, the rest as Validation.
 /// </remarks>
-public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages storages, ProjectIntegrations integrations, LicenseService licenses,
+public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages storages, ProjectConnectors connectors, LicenseService licenses,
     ILoggerFactory loggers, FileGrantService grants)
 {
     /// <summary>The largest file an App files upload takes in one request; larger ones go in parts.</summary>
@@ -83,12 +83,12 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
         List<CatalogStorage> opened = [];
         if (definitions.Count > 0)
         {
-            await using var services = integrations.Services(project, slug);
+            await using var services = connectors.Services(project, slug);
             foreach (var storage in file.Storages)
             {
                 try
                 {
-                    if (ProjectIntegrations.ServerRegistry.StorageKind(storage.Kind) is null)
+                    if (ProjectConnectors.ServerRegistry.StorageKind(storage.Kind) is null)
                     {
                         unavailable[storage.Name] = $"{storage.Name} is a {storage.Kind} storage, which runs in the app, not on the Gears server: use it through the app's API.";
                         continue;
@@ -99,7 +99,7 @@ public sealed class EnvironmentCatalogs(ProjectFiles files, ProjectStorages stor
                         unavailable[storage.Name] = $"{storage.Name} has no location here yet: a Builder sets it on the Storages page.";
                         continue;
                     }
-                    opened.Add(new CatalogStorage(storage.Name, ProjectIntegrations.ServerRegistry.CreateStorage(storage.Kind, location, storage.Credential, services))
+                    opened.Add(new CatalogStorage(storage.Name, ProjectConnectors.ServerRegistry.CreateStorage(storage.Kind, location, storage.Credential, services))
                     {
                         ReadOnly = storage.ReadOnly
                     });

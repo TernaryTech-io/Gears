@@ -28,7 +28,7 @@ public class SaveWithoutBuildTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Build Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Build Shop", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, Model(customer: false, orderNumber: true));
         async Task<JsonElement> ModelAsync() => await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"));
         async Task<JsonElement> PreviewAsync() => await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/build"));

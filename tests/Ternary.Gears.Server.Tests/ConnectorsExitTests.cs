@@ -6,46 +6,46 @@ using Amazon.S3.Util;
 using DotNet.Testcontainers.Builders;
 using Spectre.Console;
 using Ternary.Gears.Cli;
-using Ternary.Gears.Integrations.S3;
+using Ternary.Gears.Connectors.S3;
 using Ternary.Gears.Licensing;
 using static Ternary.Gears.Server.Tests.GearsApp;
 
 namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
-/// The exit of File-Storage-Plan S2 (the integration SDK and S3), end to end on SQLite with a
+/// The exit of File-Storage-Plan S2 (the connector SDK and S3), end to end on SQLite with a
 /// real S3-compatible server (RustFS in a container, or <c>TERNARY_S3</c>):
 /// <list type="bullet">
 /// <item>an S3 credential is saved through the API and tested on the server, and its buckets
 /// are offered to a picker;</item>
-/// <item>a developer adds an integration of their own (<c>gears nodes new --integration</c>)
+/// <item>a developer adds a connector of their own (<c>gears nodes new --connector</c>)
 /// and a pipeline using the shipped S3 node, and pushes them;</item>
-/// <item>the Worker's catalog describes both integrations, and the pipeline runs in the Worker,
+/// <item>the Worker's catalog describes both connectors, and the pipeline runs in the Worker,
 /// which reads the credential from the environment's vault and makes a bucket;</item>
-/// <item>the project's own integration's credential is tested through the Worker.</item>
+/// <item>the project's own connector's credential is tested through the Worker.</item>
 /// </list>
 /// Real builds and processes; needs a package feed with Ternary.Gears.Core and the S3
-/// integration (build/pack-local.ps1, or GEARS_PACKAGE_FEED), and Docker or TERNARY_S3. Minutes.
+/// connector (build/pack-local.ps1, or GEARS_PACKAGE_FEED), and Docker or TERNARY_S3. Minutes.
 /// </summary>
 [Trait("Category", "Integration")]
-public class IntegrationsExitTests
+public class ConnectorsExitTests
 {
     [Fact]
-    public async Task A_pipeline_in_the_worker_uses_an_S3_credential_from_the_vault_and_a_projects_integration_is_tested_through_it()
+    public async Task A_pipeline_in_the_worker_uses_an_S3_credential_from_the_vault_and_a_projects_connector_is_tested_through_it()
     {
-        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Integrations.S3.*.nupkg").Any(),
-            "No Ternary.Gears.Integrations.S3 in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
+        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Connectors.S3.*.nupkg").Any(),
+            "No Ternary.Gears.Connectors.S3 in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         var s3 = await S3ServiceAsync();
         using var client = S3Clients.Create(s3);
         var existing = "gears-exit-" + Guid.NewGuid().ToString("N")[..12];
         var made = "gears-made-" + Guid.NewGuid().ToString("N")[..12];
         await client.PutBucketAsync(new PutBucketRequest { BucketName = existing });
-        var root = Path.Combine(Path.GetTempPath(), "ternary-gears-integrations", Guid.NewGuid().ToString("N"), "mill");
+        var root = Path.Combine(Path.GetTempPath(), "ternary-gears-connectors", Guid.NewGuid().ToString("N"), "mill");
         try
         {
             using var app = new GearsApp(Edition.Enterprise);
             var owner = await app.ActivateAsync();
-            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Bucket Mill", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Bucket Mill", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
             await SaveModelAsync(owner, id, new { models = new[] { new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } } } });
             var environment = $"/api/projects/{id}/environments/development";
 
@@ -58,11 +58,11 @@ public class IntegrationsExitTests
             }, Json));
             var tested = await Ok<JsonElement>(await owner.PostAsync($"{environment}/vault/Archive/credential/test", null));
             Assert.True(tested.GetProperty("succeeded").GetBoolean(), tested.GetProperty("message").GetString());
-            var buckets = await Ok<JsonElement>(await owner.PostAsJsonAsync($"{environment}/integrations/options/s3.buckets",
+            var buckets = await Ok<JsonElement>(await owner.PostAsJsonAsync($"{environment}/connectors/options/s3.buckets",
                 new { settings = new { credential = "Archive" }, filter = existing }, Json));
             Assert.Contains(buckets.GetProperty("items").EnumerateArray(), i => i.GetProperty("value").GetString() == existing);
 
-            // The developer adds an integration of their own and a pipeline using the shipped S3 node, and pushes them.
+            // The developer adds a connector of their own and a pipeline using the shipped S3 node, and pushes them.
             var token = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/tokens", new { name = "cli" }, Json))).GetProperty("token").GetString()!;
             var output = new StringWriter();
             var console = AnsiConsole.Create(new AnsiConsoleSettings { Out = new AnsiConsoleOutput(output), Ansi = AnsiSupport.No, ColorSystem = ColorSystemSupport.NoColors });
@@ -70,8 +70,8 @@ public class IntegrationsExitTests
             var cli = new GearsCli(console, (uri, t) => new GearsClient(uri, t, app.CreateClient()), config);
             var cancel = TestContext.Current.CancellationToken;
             Assert.Equal(0, await cli.CloneAsync("bucket-mill", root, null, cancel));
-            Assert.True(await cli.NodesNewAsync(root, "BucketMill.Service", integration: true, cancel) == 0, output.ToString());
-            Assert.True(File.Exists(Path.Combine(root, "nodes", "BucketMill.Service", "Integration", "Authentication", "ServiceCredentials.cs")));
+            Assert.True(await cli.NodesNewAsync(root, "BucketMill.Service", connector: true, cancel) == 0, output.ToString());
+            Assert.True(File.Exists(Path.Combine(root, "nodes", "BucketMill.Service", "Connector", "Authentication", "ServiceCredentials.cs")));
             var pipelines = Path.Combine(root, ".gears", "pipelines");
             Directory.CreateDirectory(pipelines);
             File.WriteAllText(Path.Combine(pipelines, "buckets.json"), $$"""
@@ -88,17 +88,17 @@ public class IntegrationsExitTests
             output.GetStringBuilder().Clear();
             Assert.True(await cli.PushAsync(root, confirm: false, [], null, compile: false, cancel) == 0, output.ToString());
 
-            // The Worker's build describes both integrations; the environment knows them.
+            // The Worker's build describes both connectors; the environment knows them.
             output.GetStringBuilder().Clear();
             Assert.True(await cli.NodesListAsync(root, "development", refresh: true, cancel) == 0, output.ToString());
             var catalog = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/nodes"));
             var types = catalog.GetProperty("nodeTypes").EnumerateArray().ToList();
-            Assert.Contains(types, t => t.GetProperty("key").GetString() == "S3CreateBucket" && t.GetProperty("integration").GetString() == "s3");
-            Assert.Contains(types, t => t.GetProperty("key").GetString() == "GetResourceNode" && t.GetProperty("integration").GetString() == "bucketmill-service");
-            var known = await Ok<JsonElement>(await owner.GetAsync($"{environment}/integrations"));
-            var integrations = known.GetProperty("integrations").EnumerateArray().ToList();
-            Assert.Contains(integrations, i => i.GetProperty("key").GetString() == "s3" && i.GetProperty("shipped").GetBoolean());
-            var own = Assert.Single(integrations, i => i.GetProperty("key").GetString() == "bucketmill-service");
+            Assert.Contains(types, t => t.GetProperty("key").GetString() == "S3CreateBucket" && t.GetProperty("connector").GetString() == "s3");
+            Assert.Contains(types, t => t.GetProperty("key").GetString() == "GetResourceNode" && t.GetProperty("connector").GetString() == "bucketmill-service");
+            var known = await Ok<JsonElement>(await owner.GetAsync($"{environment}/connectors"));
+            var connectors = known.GetProperty("connectors").EnumerateArray().ToList();
+            Assert.Contains(connectors, i => i.GetProperty("key").GetString() == "s3" && i.GetProperty("shipped").GetBoolean());
+            var own = Assert.Single(connectors, i => i.GetProperty("key").GetString() == "bucketmill-service");
             Assert.False(own.GetProperty("shipped").GetBoolean());
             Assert.Equal("BucketMill.Service", own.GetProperty("credentials")[0].GetProperty("key").GetString());
 
@@ -114,7 +114,7 @@ public class IntegrationsExitTests
             Assert.True(status.GetProperty("status").GetString() == "Completed", status.GetRawText());
             Assert.True(await AmazonS3Util.DoesS3BucketExistV2Async(client, made), $"The Worker didn't make {made}.");
 
-            // The project's own integration's credential is saved as its shape and tested in the Worker
+            // The project's own connector's credential is saved as its shape and tested in the Worker
             // (its service isn't there, so it says so).
             await Ok<JsonElement>(await owner.PutAsJsonAsync($"{environment}/vault/Service/credential", new
             {

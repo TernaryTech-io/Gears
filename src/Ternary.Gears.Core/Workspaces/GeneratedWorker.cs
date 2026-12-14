@@ -21,8 +21,8 @@ public static partial class GeneratedWorker
     public static string ProjectFile(string folder, string rootNamespace)
         => Path.Combine(folder, "src", $"{rootNamespace}.Worker", $"{rootNamespace}.Worker.csproj");
 
-    /// <summary>The package of the integrations shipped with Gears, which every Worker references.</summary>
-    public const string ShippedIntegrationPackage = "Ternary.Gears.Integrations.S3";
+    /// <summary>The package of the connectors shipped with Gears, which every Worker references.</summary>
+    public const string ShippedConnectorPackage = "Ternary.Gears.Connectors.S3";
 
     /// <summary>The template files it's made of (the in-repository Worker's own), as template paths.</summary>
     private static readonly string[] TemplateFiles = ["src/GearsApp.Worker/GearsWorker.cs", "src/GearsApp.Worker/GearsWork.cs", "src/GearsApp.Worker/GearsVault.cs"];
@@ -167,8 +167,8 @@ public static partial class GeneratedWorker
             .Append("  </ItemGroup>\n\n")
             .Append("  <ItemGroup>\n")
             .Append("    <PackageReference Include=\"Ternary.Gears.Core\" Version=\"").Append(Escape(coreVersion)).Append("\" />\n")
-            // The integrations shipped with Gears, at the engine's version.
-            .Append("    <PackageReference Include=\"").Append(ShippedIntegrationPackage).Append("\" Version=\"").Append(Escape(coreVersion)).Append("\" />\n")
+            // The connectors shipped with Gears, at the engine's version.
+            .Append("    <PackageReference Include=\"").Append(ShippedConnectorPackage).Append("\" Version=\"").Append(Escape(coreVersion)).Append("\" />\n")
             .Append("    <PackageReference Include=\"Microsoft.Extensions.Hosting\" Version=\"").Append(Escape(hostingVersion)).Append("\" />\n");
         // A node project in the repository that uses the models by type depends on them: the Worker has their project.
         foreach (var dependency in packages.SelectMany(p => p.Dependencies)

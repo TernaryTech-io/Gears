@@ -26,7 +26,7 @@ public class PipelineRunTests
             "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Greeter Mill", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Greeter Mill", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new
         {
             models = new[] { new
@@ -124,9 +124,9 @@ public class PipelineRunTests
         var all = catalog.GetProperty("nodeTypes").EnumerateArray().ToList();
         // The standard nodes (the runtime's own) are in every Worker's catalog; the project's are the rest.
         Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Core");
-        // So are the shipped integrations' (S3's), with their integration.
-        Assert.Contains(all, t => t.GetProperty("key").GetString() == "S3CreateBucket" && t.GetProperty("integration").GetString() == "s3");
-        var types = all.Where(t => t.GetProperty("assembly").GetString() is not ("Ternary.Gears.Core" or "Ternary.Gears.Integrations.S3")).ToList();
+        // So are the shipped connectors' (S3's), with their connector.
+        Assert.Contains(all, t => t.GetProperty("key").GetString() == "S3CreateBucket" && t.GetProperty("connector").GetString() == "s3");
+        var types = all.Where(t => t.GetProperty("assembly").GetString() is not ("Ternary.Gears.Core" or "Ternary.Gears.Connectors.S3")).ToList();
         Assert.Equal(["Greet", "SplitNames"], types.Select(t => t.GetProperty("key").GetString()));
         Assert.Equal("greeting", types[0].GetProperty("settings")[0].GetProperty("name").GetString());
         Assert.Equal(["Success", "Failure", "Name"], types[1].GetProperty("outputs").EnumerateArray().Select(o => o.GetString()));

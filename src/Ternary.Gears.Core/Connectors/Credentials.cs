@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Ternary.Gears.Pipelines.Data;
 
-namespace Ternary.Gears.Integrations;
+namespace Ternary.Gears.Connectors;
 
 /// <summary>The kind of a credential: how it signs in.</summary>
 public enum CredentialKind
@@ -17,7 +17,7 @@ public enum CredentialKind
     Basic,
     /// <summary>A fixed bearer token.</summary>
     Bearer,
-    /// <summary>Fields of the integration's own, signed in by its own code (S3's access key, OnBase).</summary>
+    /// <summary>Fields of the connector's own, signed in by its own code (S3's access key, OnBase).</summary>
     Custom
 }
 
@@ -58,7 +58,7 @@ public sealed class CredentialFieldAttribute : Attribute
 
 /// <summary>A credentials shape, as the Studio draws its form.</summary>
 public sealed record CredentialShapeDescriptor(string Key, string Name, CredentialKind Kind, string? Description, Type Type,
-    IReadOnlyList<CredentialFieldDescriptor> Fields, string? Integration);
+    IReadOnlyList<CredentialFieldDescriptor> Fields, string? Connector);
 
 /// <summary>A field of a credentials shape.</summary>
 /// <param name="Name">Its JSON name.</param>
@@ -120,7 +120,7 @@ public sealed class BearerCredentials
     public string Token { get; set; } = "";
 }
 
-/// <summary>Attaches a shape's credentials to a request: an integration's authentication functions, for REST calls.</summary>
+/// <summary>Attaches a shape's credentials to a request: a connector's authentication functions, for REST calls.</summary>
 /// <typeparam name="TCredentials">The credentials shape.</typeparam>
 public interface ICredentialAuthentication<in TCredentials> where TCredentials : class
 {
@@ -284,7 +284,7 @@ public static class CredentialJson
 /// capabilities and options take it in their constructors; a definition only ever names a
 /// credential.
 /// </summary>
-public interface IIntegrationCredentials
+public interface IConnectorCredentials
 {
     /// <summary>The credential, read into its shape.</summary>
     /// <param name="name">The credential's Vault name.</param>
@@ -297,9 +297,9 @@ public interface IIntegrationCredentials
     object Get(string name, Type type);
 }
 
-/// <summary><see cref="IIntegrationCredentials"/> over the environment's Vault (<see cref="IGearsSecrets"/>).</summary>
+/// <summary><see cref="IConnectorCredentials"/> over the environment's Vault (<see cref="IGearsSecrets"/>).</summary>
 /// <param name="secrets">The environment's Vault.</param>
-public sealed class VaultCredentials(IGearsSecrets secrets) : IIntegrationCredentials
+public sealed class VaultCredentials(IGearsSecrets secrets) : IConnectorCredentials
 {
     /// <inheritdoc/>
     public TCredentials Get<TCredentials>(string name) where TCredentials : class => (TCredentials)Get(name, typeof(TCredentials));

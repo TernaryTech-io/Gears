@@ -112,7 +112,8 @@ const maximized = ref(false)
 
 const source = computed(() => schema.value?.sources.find(s => s.name === sourceName.value))
 const dialectNames: Record<string, string> = {
-  PostgreSql: 'PostgreSQL', SqlServer: 'SQL Server', MySql: 'MySQL', Sqlite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB'
+  PostgreSql: 'PostgreSQL', SqlServer: 'SQL Server', MySql: 'MySQL', Sqlite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB',
+  DuckDb: 'DuckDB', Snowflake: 'Snowflake', Cosmos: 'Azure Cosmos DB'
 }
 const dialect = computed(() => dialectNames[schema.value?.dialect ?? ''] ?? schema.value?.dialect ?? '')
 const languageName = computed(() => schema.value?.language === 'json' ? 'JSON' : 'SQL')
@@ -196,7 +197,7 @@ async function loadSchema() {
       loads.value = (await api.dataSourceLoads(props.projectId, environment.value)).filter(l => l.source === name)
       schema.value = loads.value.length
         ? {
-            provider: 'SqlLite', dialect: 'Memory', language: 'sql', canWrite: false,
+            provider: 'Sqlite', dialect: 'Memory', language: 'sql', canWrite: false,
             sources: await Promise.all(loads.value.map(l => api.dataSourceSchema(props.projectId, environment.value, name, l.model)))
           }
         : null
@@ -652,7 +653,8 @@ function addSort() {
           <template #header>
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 w-100">
               <span class="small text-secondary">
-                {{ schema.language === 'json' ? 'A MongoDB command document, such as find or aggregate.' : `${dialect} SQL.` }}
+                {{ schema.language === 'json' ? 'A MongoDB command document, such as find or aggregate.'
+                  : schema.dialect === 'Cosmos' ? 'Azure Cosmos DB SQL, naming its container in FROM (SELECT * FROM Orders o).' : `${dialect} SQL.` }}
                 Ctrl+Enter runs it.
               </span>
               <div class="d-flex align-items-center gap-3">

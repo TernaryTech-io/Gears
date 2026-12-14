@@ -7,11 +7,11 @@ using Ternary.Data;
 #if HAS_SHARED_STORAGE_CONTRACT
 using Ternary.Data.Tests;
 #endif
-using Ternary.Gears.Integrations.S3;
-using Ternary.Gears.Integrations.Testing;
+using Ternary.Gears.Connectors.S3;
+using Ternary.Gears.Connectors.Testing;
 using Ternary.Gears.Pipelines;
 
-namespace Ternary.Gears.Integrations.S3.Tests;
+namespace Ternary.Gears.Connectors.S3.Tests;
 
 /// <summary>
 /// The S3 service the tests use: <c>TERNARY_S3</c> (<c>address|access key|secret</c>), or a RustFS
@@ -192,28 +192,28 @@ public class S3PrefixedStorageContractTests : S3StorageContractTests
 }
 #endif
 
-/// <summary>The S3 integration as Gears finds and uses it: its registry entry, storages from credentials, the bucket picker, the credential test.</summary>
-public class S3IntegrationTests
+/// <summary>The S3 connector as Gears finds and uses it: its registry entry, storages from credentials, the bucket picker, the credential test.</summary>
+public class S3ConnectorTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private static IntegrationRegistry Registry => IntegrationRegistry.FromAssemblies(typeof(S3StorageCapability).Assembly);
+    private static ConnectorRegistry Registry => ConnectorRegistry.FromAssemblies(typeof(S3StorageCapability).Assembly);
 
     [Fact]
-    public void TheRegistry_FindsTheIntegration()
+    public void TheRegistry_FindsTheConnector()
     {
-        var integration = Registry.Find("s3")!;
+        var connector = Registry.Find("s3")!;
 
-        Assert.Equal("S3", integration.Name);
-        Assert.Equal(["s3"], integration.Credentials);
-        Assert.Equal(["S3"], integration.Storages);
-        Assert.Equal(["s3.buckets"], integration.Options);
-        Assert.Equal(["S3CreateBucket"], integration.NodeTypes);
+        Assert.Equal("S3", connector.Name);
+        Assert.Equal(["s3"], connector.Credentials);
+        Assert.Equal(["S3"], connector.Storages);
+        Assert.Equal(["s3.buckets"], connector.Options);
+        Assert.Equal(["S3CreateBucket"], connector.NodeTypes);
         var kind = Registry.StorageKind("S3")!;
         Assert.Equal("s3", kind.Credentials);
         Assert.Equal("s3.buckets", kind.Settings.Single(f => f.Name == "bucket").Source);
         Assert.True(Registry.Shape("s3")!.Fields.Single(f => f.Name == "secretAccessKey").Secret);
-        Assert.Equal("s3", NodeTypeRegistry.FromAssemblies(typeof(S3StorageCapability).Assembly).Find("S3CreateBucket")!.Integration);
+        Assert.Equal("s3", NodeTypeRegistry.FromAssemblies(typeof(S3StorageCapability).Assembly).Find("S3CreateBucket")!.Connector);
     }
 
     [Fact]
@@ -221,7 +221,7 @@ public class S3IntegrationTests
     {
         var credentials = await TestS3.CredentialsAsync();
         var bucket = TestS3.NewBucket();
-        using var services = IntegrationTestKit.Services(new MemorySecrets().SetCredential("archive", credentials));
+        using var services = ConnectorTestKit.Services(new MemorySecrets().SetCredential("archive", credentials));
         using var client = S3Clients.Create(credentials);
         try
         {
@@ -242,7 +242,7 @@ public class S3IntegrationTests
     public async Task TheCredentialTest_SignsIn_OrSaysWhyNot()
     {
         var credentials = await TestS3.CredentialsAsync();
-        using var services = IntegrationTestKit.Services(new MemorySecrets());
+        using var services = ConnectorTestKit.Services(new MemorySecrets());
         var test = new S3CredentialTest();
 
         var good = await test.TestAsync(credentials, services, Token);
@@ -262,7 +262,7 @@ public class S3IntegrationTests
         var credentials = await TestS3.CredentialsAsync();
         var bucket = TestS3.NewBucket();
         var wrong = new S3Credentials { ServiceUrl = credentials.ServiceUrl, AccessKeyId = credentials.AccessKeyId, SecretAccessKey = "wrong", ForcePathStyle = true };
-        using var services = IntegrationTestKit.Services(new MemorySecrets().SetCredential("wrong", wrong));
+        using var services = ConnectorTestKit.Services(new MemorySecrets().SetCredential("wrong", wrong));
         using var client = S3Clients.Create(credentials);
         try
         {

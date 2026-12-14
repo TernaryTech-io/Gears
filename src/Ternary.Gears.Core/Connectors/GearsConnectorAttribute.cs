@@ -1,18 +1,18 @@
 using System.Text;
 
-namespace Ternary.Gears.Integrations;
+namespace Ternary.Gears.Connectors;
 
 /// <summary>
-/// Marks a node project's assembly as an <b>integration</b>: everything Gears needs to work with
+/// Marks a node project's assembly as a <b>connector</b>: everything Gears needs to work with
 /// one outside system. Its node types are listed under its name, and Gears finds its credential
 /// shapes (<see cref="CredentialShapeAttribute"/>), its capabilities (such as
-/// <see cref="IStorageCapability"/>) and its options (<see cref="IIntegrationOptions"/>) in the
-/// same assembly (see <see cref="IntegrationRegistry"/>).
+/// <see cref="IStorageCapability"/>) and its options (<see cref="IConnectorOptions"/>) in the
+/// same assembly (see <see cref="ConnectorRegistry"/>).
 /// </summary>
-/// <example><c>[assembly: GearsIntegration("Dropbox", Icon = "brand-dropbox", DocsUrl = "https://www.dropbox.com/developers")]</c></example>
+/// <example><c>[assembly: GearsConnector("Dropbox", Icon = "brand-dropbox", DocsUrl = "https://www.dropbox.com/developers")]</c></example>
 /// <param name="name">What Gears calls it.</param>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = false)]
-public sealed class GearsIntegrationAttribute(string name) : Attribute
+public sealed class GearsConnectorAttribute(string name) : Attribute
 {
     /// <summary>What Gears calls it.</summary>
     public string Name { get; } = name;

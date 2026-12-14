@@ -6,11 +6,11 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Ternary.Data;
 using Ternary.Gears.Core.Tests.Sample;
-using Ternary.Gears.Integrations;
-using Ternary.Gears.Integrations.Testing;
+using Ternary.Gears.Connectors;
+using Ternary.Gears.Connectors.Testing;
 using Ternary.Gears.Pipelines;
 
-[assembly: GearsIntegration("Sample Service", Description = "A service for the SDK's tests.", Icon = "cloud", DocsUrl = "https://example.test/docs")]
+[assembly: GearsConnector("Sample Service", Description = "A service for the SDK's tests.", Icon = "cloud", DocsUrl = "https://example.test/docs")]
 
 namespace Ternary.Gears.Core.Tests.Sample
 {
@@ -39,7 +39,7 @@ namespace Ternary.Gears.Core.Tests.Sample
         }
     }
 
-    /// <summary>The integration's functions: every call to the service.</summary>
+    /// <summary>The connector's functions: every call to the service.</summary>
     public sealed class SampleClient(HttpClient http)
     {
         public async Task<string[]> FoldersAsync(CancellationToken token)
@@ -52,7 +52,7 @@ namespace Ternary.Gears.Core.Tests.Sample
         public string Root { get; set; } = "";
     }
 
-    /// <summary>A storage kind of the integration's: a folder, signed in for the test's sake.</summary>
+    /// <summary>A storage kind of the connector's: a folder, signed in for the test's sake.</summary>
     public sealed class SampleStorageCapability : StorageCapability<SampleStorageSettings, SampleCredentials>
     {
         public static SampleCredentials? LastCredentials { get; private set; }
@@ -68,15 +68,15 @@ namespace Ternary.Gears.Core.Tests.Sample
     }
 
     /// <summary>The service's folders, for pickers.</summary>
-    public sealed class SampleFolders : IIntegrationOptions
+    public sealed class SampleFolders : IConnectorOptions
     {
         public string Key => "sample-service.folders";
 
         public async Task<OptionsPage> ListAsync(OptionsRequest request, IServiceProvider services, CancellationToken token)
         {
-            var credentials = services.GetRequiredService<IIntegrationCredentials>().Get<SampleCredentials>(request.Settings["credential"]!.GetValue<string>());
-            using var http = IntegrationHttp.Create(new SampleAuthentication(), credentials,
-                new IntegrationHttpOptions { BaseAddress = new Uri("https://sample.test/") }, inner: services.GetRequiredService<FakeHttpHandler>());
+            var credentials = services.GetRequiredService<IConnectorCredentials>().Get<SampleCredentials>(request.Settings["credential"]!.GetValue<string>());
+            using var http = ConnectorHttp.Create(new SampleAuthentication(), credentials,
+                new ConnectorHttpOptions { BaseAddress = new Uri("https://sample.test/") }, inner: services.GetRequiredService<FakeHttpHandler>());
             var folders = await new SampleClient(http).FoldersAsync(token);
             return new OptionsPage([.. folders.Where(f => request.Filter is null || f.Contains(request.Filter, StringComparison.OrdinalIgnoreCase))
                 .Select(f => new OptionItem(f, f))]);
@@ -110,46 +110,46 @@ namespace Ternary.Gears.Core.Tests.Sample
 
 namespace Ternary.Gears.Core.Tests
 {
-    public class IntegrationSdkTests
+    public class ConnectorSdkTests
     {
         private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-        private static IntegrationRegistry Registry => IntegrationRegistry.FromAssemblies(typeof(SampleCredentials).Assembly);
+        private static ConnectorRegistry Registry => ConnectorRegistry.FromAssemblies(typeof(SampleCredentials).Assembly);
 
         [Fact]
-        public void TheRegistry_FindsTheIntegration_AndWhatItHas()
+        public void TheRegistry_FindsTheConnector_AndWhatItHas()
         {
-            var integration = Registry.Find("sample-service");
+            var connector = Registry.Find("sample-service");
 
-            Assert.NotNull(integration);
-            Assert.Equal("Sample Service", integration!.Name);
-            Assert.Equal("cloud", integration.Icon);
-            Assert.Equal("https://example.test/docs", integration.DocsUrl);
-            Assert.Equal(["sample"], integration.Credentials);
-            Assert.Equal(["Sample"], integration.Storages);
-            Assert.Equal(["sample-service.folders"], integration.Options);
-            Assert.Contains("SampleListFolder", integration.NodeTypes);
+            Assert.NotNull(connector);
+            Assert.Equal("Sample Service", connector!.Name);
+            Assert.Equal("cloud", connector.Icon);
+            Assert.Equal("https://example.test/docs", connector.DocsUrl);
+            Assert.Equal(["sample"], connector.Credentials);
+            Assert.Equal(["Sample"], connector.Storages);
+            Assert.Equal(["sample-service.folders"], connector.Options);
+            Assert.Contains("SampleListFolder", connector.NodeTypes);
 
             var node = NodeTypeRegistry.FromAssemblies(typeof(SampleCredentials).Assembly).Find("SampleListFolder")!;
-            Assert.Equal("sample-service", node.Integration);
+            Assert.Equal("sample-service", node.Connector);
             Assert.Equal("credential", node.Settings.Single(f => f.Name == "credential").Picks);
             Assert.Equal("sample", node.Settings.Single(f => f.Name == "credential").Kinds);
             Assert.Equal("sample-service.folders", node.Settings.Single(f => f.Name == "folder").Source);
-            Assert.Null(Ternary.Gears.Automation.NodeHost.Standard.Types.First().Integration);
+            Assert.Null(Ternary.Gears.Automation.NodeHost.Standard.Types.First().Connector);
         }
 
         [Fact]
         public void TheBuiltIns_AreAlwaysThere()
         {
-            var registry = IntegrationRegistry.BuiltIn;
+            var registry = ConnectorRegistry.BuiltIn;
 
-            Assert.Empty(registry.Integrations);
+            Assert.Empty(registry.Connectors);
             Assert.Equal(["apiKey", "basic", "bearer"], registry.CredentialShapes.Select(s => s.Key).Order());
             Assert.True(registry.Shape("basic")!.Fields.Single(f => f.Name == "password").Secret);
             Assert.False(registry.Shape("basic")!.Fields.Single(f => f.Name == "user").Secret);
             var path = registry.StorageKind("Path")!;
             Assert.Null(path.Credentials);
-            Assert.Null(path.Integration);
+            Assert.Null(path.Connector);
             Assert.True(path.Settings.Single(f => f.Name == "root").Required);
             Assert.Contains(Registry.StorageKinds, k => k.Kind == "Path");
         }
@@ -159,7 +159,7 @@ namespace Ternary.Gears.Core.Tests
         {
             var shape = Registry.Shape("sample")!;
 
-            Assert.Equal("sample-service", shape.Integration);
+            Assert.Equal("sample-service", shape.Connector);
             Assert.Equal(CredentialKind.Custom, shape.Kind);
             Assert.Equal(["account", "secret", "region"], shape.Fields.Select(f => f.Name));
             var secret = shape.Fields.Single(f => f.Name == "secret");
@@ -216,7 +216,7 @@ namespace Ternary.Gears.Core.Tests
             try
             {
                 var secrets = new MemorySecrets().SetCredential("acme", new SampleCredentials { Account = "acme", Secret = "x" });
-                using var services = IntegrationTestKit.Services(secrets);
+                using var services = ConnectorTestKit.Services(secrets);
                 var registry = Registry;
 
                 var folder = registry.CreateStorage("path", new JsonObject { ["root"] = root }, null, services);
@@ -241,7 +241,7 @@ namespace Ternary.Gears.Core.Tests
         {
             var http = new FakeHttpHandler().Answer(HttpStatusCode.OK, "[\"Invoices\",\"Contracts\",\"Archive\"]");
             var secrets = new MemorySecrets().SetCredential("acme", new SampleCredentials { Account = "acme", Secret = "x" });
-            using var services = IntegrationTestKit.Services(secrets, s => s.AddSingleton(http));
+            using var services = ConnectorTestKit.Services(secrets, s => s.AddSingleton(http));
 
             var page = await Registry.OptionsAsync("sample-service.folders", new OptionsRequest(new JsonObject { ["credential"] = "acme" }, "c"), services, Token);
 
@@ -252,13 +252,13 @@ namespace Ternary.Gears.Core.Tests
             await Assert.ThrowsAsync<GearsException>(() => Registry.OptionsAsync("nope", new OptionsRequest(new JsonObject()), services, Token));
         }
 
-        private static readonly IntegrationHttpOptions Quick = new() { BaseAddress = new Uri("https://api.test/"), RetryDelay = TimeSpan.FromMilliseconds(1) };
+        private static readonly ConnectorHttpOptions Quick = new() { BaseAddress = new Uri("https://api.test/"), RetryDelay = TimeSpan.FromMilliseconds(1) };
 
         [Fact]
         public async Task Http_SignsInEachTry_Once_AndHonorsRetryAfter()
         {
             var http = new FakeHttpHandler().Answer(HttpStatusCode.ServiceUnavailable, retryAfter: TimeSpan.Zero).Answer(HttpStatusCode.OK, "{}");
-            using var client = IntegrationHttp.Create(BuiltInAuthentication.Instance, new ApiKeyCredentials { Key = "k1", Name = "X-Key" }, Quick, inner: http);
+            using var client = ConnectorHttp.Create(BuiltInAuthentication.Instance, new ApiKeyCredentials { Key = "k1", Name = "X-Key" }, Quick, inner: http);
 
             using var response = await client.GetAsync("things", Token);
 
@@ -271,7 +271,7 @@ namespace Ternary.Gears.Core.Tests
         public async Task Http_PutsAQueryKey_InOnce_OnEachTry()
         {
             var http = new FakeHttpHandler().Answer(HttpStatusCode.BadGateway).Answer(HttpStatusCode.OK);
-            using var client = IntegrationHttp.Create(BuiltInAuthentication.Instance,
+            using var client = ConnectorHttp.Create(BuiltInAuthentication.Instance,
                 new ApiKeyCredentials { Key = "k 2", In = ApiKeyPlacement.Query, Name = "api_key" }, Quick, inner: http);
 
             await client.GetAsync("things?page=2", Token);
@@ -286,7 +286,7 @@ namespace Ternary.Gears.Core.Tests
             var http = new FakeHttpHandler()
                 .Answer(HttpStatusCode.InternalServerError)
                 .Answer(HttpStatusCode.TooManyRequests, retryAfter: TimeSpan.Zero).Answer(HttpStatusCode.Created);
-            using var client = IntegrationHttp.Create(authenticate: null, Quick, inner: http);
+            using var client = ConnectorHttp.Create(authenticate: null, Quick, inner: http);
 
             using var failed = await client.PostAsync("orders", new StringContent("{\"n\":1}"), Token);
             using var made = await client.PostAsync("orders", new StringContent("{\"n\":2}"), Token);
@@ -301,7 +301,7 @@ namespace Ternary.Gears.Core.Tests
         public async Task Http_GivesUp_AfterItsTries()
         {
             var http = new FakeHttpHandler { Otherwise = _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) };
-            using var client = IntegrationHttp.Create(authenticate: null, Quick with { MaxAttempts = 3 }, inner: http);
+            using var client = ConnectorHttp.Create(authenticate: null, Quick with { MaxAttempts = 3 }, inner: http);
 
             using var response = await client.GetAsync("busy", Token);
 
@@ -313,7 +313,7 @@ namespace Ternary.Gears.Core.Tests
         public async Task Http_RetriesAFailedConnection_ForAGet_NotAPost()
         {
             var http = new FakeHttpHandler().Fail().Answer(HttpStatusCode.OK).Fail();
-            using var client = IntegrationHttp.Create(authenticate: null, Quick, inner: http);
+            using var client = ConnectorHttp.Create(authenticate: null, Quick, inner: http);
 
             using var got = await client.GetAsync("things", Token);
             await Assert.ThrowsAsync<HttpRequestException>(() => client.PostAsync("things", new StringContent("x"), Token));
@@ -326,7 +326,7 @@ namespace Ternary.Gears.Core.Tests
         public async Task Http_KeepsToItsRate()
         {
             var http = new FakeHttpHandler();
-            using var client = IntegrationHttp.Create(authenticate: null, Quick with { RequestsPerSecond = 20 }, inner: http);
+            using var client = ConnectorHttp.Create(authenticate: null, Quick with { RequestsPerSecond = 20 }, inner: http);
             var sw = System.Diagnostics.Stopwatch.StartNew();
 
             for (var i = 0; i < 4; i++)
@@ -340,7 +340,7 @@ namespace Ternary.Gears.Core.Tests
         {
             var log = new ListLogger();
             var http = new FakeHttpHandler().Answer(HttpStatusCode.ServiceUnavailable, retryAfter: TimeSpan.Zero).Answer(HttpStatusCode.OK);
-            using var client = IntegrationHttp.Create(BuiltInAuthentication.Instance,
+            using var client = ConnectorHttp.Create(BuiltInAuthentication.Instance,
                 new ApiKeyCredentials { Key = "top-secret", In = ApiKeyPlacement.Query, Name = "key" }, Quick, log, http);
 
             await client.GetAsync("things?customer=42", Token);
@@ -354,9 +354,9 @@ namespace Ternary.Gears.Core.Tests
         public async Task BuiltInAuthentication_SignsBasicAndBearer()
         {
             var http = new FakeHttpHandler();
-            using (var basic = IntegrationHttp.Create(BuiltInAuthentication.Instance, new BasicCredentials { User = "ann", Password = "pw" }, Quick, inner: http))
+            using (var basic = ConnectorHttp.Create(BuiltInAuthentication.Instance, new BasicCredentials { User = "ann", Password = "pw" }, Quick, inner: http))
                 await basic.GetAsync("a", Token);
-            using (var bearer = IntegrationHttp.Create((r, t) => BuiltInAuthentication.Instance.ApplyAsync(r, (object)new BearerCredentials { Token = "tok" }, t), Quick, inner: http))
+            using (var bearer = ConnectorHttp.Create((r, t) => BuiltInAuthentication.Instance.ApplyAsync(r, (object)new BearerCredentials { Token = "tok" }, t), Quick, inner: http))
                 await bearer.GetAsync("b", Token);
 
             Assert.Equal("Basic " + Convert.ToBase64String("ann:pw"u8.ToArray()), http.Requests[0].Headers["Authorization"]);
@@ -364,12 +364,12 @@ namespace Ternary.Gears.Core.Tests
         }
 
         [Fact]
-        public void IntegrationKeys_AreMadeFromNames()
+        public void ConnectorKeys_AreMadeFromNames()
         {
-            Assert.Equal("microsoft-365", GearsIntegrationAttribute.KeyOf("Microsoft 365"));
-            Assert.Equal("box", GearsIntegrationAttribute.KeyOf(" Box! "));
-            Assert.Equal("google-drive", new GearsIntegrationAttribute("Google Drive").Key);
-            Assert.Equal("gdrive", new GearsIntegrationAttribute("Google Drive") { Key = "gdrive" }.Key);
+            Assert.Equal("microsoft-365", GearsConnectorAttribute.KeyOf("Microsoft 365"));
+            Assert.Equal("box", GearsConnectorAttribute.KeyOf(" Box! "));
+            Assert.Equal("google-drive", new GearsConnectorAttribute("Google Drive").Key);
+            Assert.Equal("gdrive", new GearsConnectorAttribute("Google Drive") { Key = "gdrive" }.Key);
         }
 
         [Fact]
@@ -379,7 +379,7 @@ namespace Ternary.Gears.Core.Tests
                 .SetCredential("good", new SampleCredentials { Account = "acme", Secret = "right" })
                 .SetCredential("bad", new SampleCredentials { Account = "acme", Secret = "wrong" })
                 .SetCredential("plain", new BasicCredentials { User = "u", Password = "p" });
-            using var services = IntegrationTestKit.Services(secrets);
+            using var services = ConnectorTestKit.Services(secrets);
 
             Assert.True(Registry.HasTest("sample"));
             Assert.False(Registry.HasTest("basic"));
@@ -394,21 +394,21 @@ namespace Ternary.Gears.Core.Tests
         {
             var http = new FakeHttpHandler().Answer(HttpStatusCode.OK, "[\"Invoices\",\"Archive\"]");
             var secrets = new MemorySecrets().SetCredential("acme", new SampleCredentials { Account = "acme", Secret = "right" });
-            using var services = IntegrationTestKit.Services(secrets, s => s.AddSingleton(http));
+            using var services = ConnectorTestKit.Services(secrets, s => s.AddSingleton(http));
 
-            var tested = await IntegrationCommands.RunAsync("test-credential", ["gears-work", "test-credential", "sample", "acme"], Registry, services, Token);
-            var options = await IntegrationCommands.RunAsync("options",
+            var tested = await ConnectorCommands.RunAsync("test-credential", ["gears-work", "test-credential", "sample", "acme"], Registry, services, Token);
+            var options = await ConnectorCommands.RunAsync("options",
                 ["gears-work", "options", "sample-service.folders", "--settings", "{\"credential\":\"acme\"}", "--filter", "arch"], Registry, services, Token);
-            var missing = await IntegrationCommands.RunAsync("options", ["gears-work", "options", "nope"], Registry, services, Token);
-            var short_ = await IntegrationCommands.RunAsync("test-credential", ["gears-work", "test-credential"], Registry, services, Token);
+            var missing = await ConnectorCommands.RunAsync("options", ["gears-work", "options", "nope"], Registry, services, Token);
+            var short_ = await ConnectorCommands.RunAsync("test-credential", ["gears-work", "test-credential"], Registry, services, Token);
 
             Assert.True(tested["succeeded"]!.GetValue<bool>());
             Assert.Equal("Signed in as acme.", tested["message"]!.GetValue<string>());
             Assert.Equal(["Archive"], options["items"]!.AsArray().Select(i => i!["value"]!.GetValue<string>()));
             Assert.Contains("no options source nope", missing["error"]!.GetValue<string>());
             Assert.NotNull(short_["error"]);
-            Assert.True(IntegrationCommands.Handles("options"));
-            Assert.False(IntegrationCommands.Handles("drain"));
+            Assert.True(ConnectorCommands.Handles("options"));
+            Assert.False(ConnectorCommands.Handles("drain"));
         }
 
         [Fact]
@@ -421,24 +421,55 @@ namespace Ternary.Gears.Core.Tests
                 ["nodeTypes"] = new JsonArray([.. types.Types.Select(t => (JsonNode)new JsonObject
                 {
                     ["key"] = t.Key, ["name"] = t.Name, ["gather"] = t.Gather.ToString(), ["changesShape"] = false,
-                    ["outputs"] = new JsonArray(), ["settings"] = JsonSerializer.SerializeToNode(t.Settings, json), ["integration"] = t.Integration
+                    ["outputs"] = new JsonArray(), ["settings"] = JsonSerializer.SerializeToNode(t.Settings, json), ["connector"] = t.Connector
                 })]),
-                ["integrations"] = JsonSerializer.SerializeToNode(IntegrationCatalog.Describe(Registry), json)
+                ["connectors"] = JsonSerializer.SerializeToNode(ConnectorCatalog.Describe(Registry), json)
             };
 
             var catalog = Ternary.Gears.Hosting.NodeCatalogs.Read("abc", described.ToJsonString());
 
-            Assert.Equal("sample-service", catalog.NodeTypes.Single(t => t.Key == "SampleListFolder").Integration);
-            var integration = Assert.Single(catalog.Integrations);
-            Assert.Equal("sample-service", integration.Key);
-            Assert.False(integration.Shipped);
-            var shape = Assert.Single(integration.Credentials);
+            Assert.Equal("sample-service", catalog.NodeTypes.Single(t => t.Key == "SampleListFolder").Connector);
+            var connector = Assert.Single(catalog.Connectors);
+            Assert.Equal("sample-service", connector.Key);
+            Assert.False(connector.Shipped);
+            var shape = Assert.Single(connector.Credentials);
             Assert.True(shape.Testable);
             Assert.True(shape.Fields.Single(f => f.Name == "secret").Secret);
-            Assert.Equal("Folder", Assert.Single(integration.Storages).Settings.Single(f => f.Name == "root").Label);
-            Assert.Equal(["sample-service.folders"], integration.Options);
-            Assert.Contains(IntegrationCatalog.BuiltInShapes, s => s.Key == "apiKey" && !s.Testable);
-            Assert.Contains(IntegrationCatalog.BuiltInStorages, s => s.Kind == "Path");
+            Assert.Equal("Folder", Assert.Single(connector.Storages).Settings.Single(f => f.Name == "root").Label);
+            Assert.Equal(["sample-service.folders"], connector.Options);
+            Assert.Contains(ConnectorCatalog.BuiltInShapes, s => s.Key == "apiKey" && !s.Testable);
+            Assert.Contains(ConnectorCatalog.BuiltInStorages, s => s.Kind == "Path");
+        }
+
+        [Fact]
+        public void ACatalogFromBeforeConnectors_ReadsItsIntegrationsAsConnectors()
+        {
+            var json = new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
+            // As a catalog kept before the rename has them: integrations, and the integration each thing is from.
+            var integrations = JsonSerializer.SerializeToNode(ConnectorCatalog.Describe(Registry), json)!.AsArray();
+            foreach (var item in integrations.OfType<JsonObject>()
+                .SelectMany(i => i["credentials"]!.AsArray().Concat(i["storages"]!.AsArray())).OfType<JsonObject>())
+            {
+                item["integration"] = item["connector"]!.DeepClone();
+                item.Remove("connector");
+            }
+            var described = new JsonObject
+            {
+                ["nodeTypes"] = new JsonArray(new JsonObject
+                {
+                    ["key"] = "SampleListFolder", ["name"] = "List folder", ["gather"] = "Each", ["changesShape"] = false,
+                    ["outputs"] = new JsonArray(), ["settings"] = new JsonArray(), ["integration"] = "sample-service"
+                }),
+                ["integrations"] = integrations
+            };
+
+            var catalog = Ternary.Gears.Hosting.NodeCatalogs.Read("abc", described.ToJsonString());
+
+            Assert.Equal("sample-service", Assert.Single(catalog.NodeTypes).Connector);
+            var connector = Assert.Single(catalog.Connectors);
+            Assert.Equal("sample-service", connector.Key);
+            Assert.Equal("sample-service", Assert.Single(connector.Credentials).Connector);
+            Assert.Equal("sample-service", Assert.Single(connector.Storages).Connector);
         }
 
         [Fact]

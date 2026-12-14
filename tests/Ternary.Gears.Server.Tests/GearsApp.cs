@@ -31,7 +31,7 @@ public sealed class GearsApp(Edition edition = Edition.Community, Action<IServic
         builder.UseSetting("Gears:DataPath", _folder);
         builder.UseSetting("Gears:Licensing:Mode", "Dev");
         builder.UseSetting("Gears:Licensing:DevEdition", edition.ToString());
-        builder.UseSetting("TernaryData:DataSources:Gears:Provider", "SqlLite");
+        builder.UseSetting("TernaryData:DataSources:Gears:Provider", "Sqlite");
         builder.UseSetting("TernaryData:DataSources:Gears:ConnectionString", $"Data Source={Path.Combine(_folder, "gears.db")}");
         builder.UseSetting("TernaryData:DataSources:Gears:Mode", "NewDatabase");
         builder.UseSetting("Gears:Workspaces:PackageFeed", PackageFeed);

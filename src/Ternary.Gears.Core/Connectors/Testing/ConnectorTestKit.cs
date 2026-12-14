@@ -5,10 +5,10 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Ternary.Gears.Pipelines.Data;
 
-namespace Ternary.Gears.Integrations.Testing;
+namespace Ternary.Gears.Connectors.Testing;
 
 /// <summary>
-/// A Vault in memory, for an integration's tests: secrets by name, and credentials written as the
+/// A Vault in memory, for a connector's tests: secrets by name, and credentials written as the
 /// Vault keeps them (<see cref="CredentialJson"/>).
 /// </summary>
 public sealed class MemorySecrets : IGearsSecrets
@@ -39,7 +39,7 @@ public sealed class MemorySecrets : IGearsSecrets
 public sealed record RecordedRequest(HttpMethod Method, Uri? Uri, IReadOnlyDictionary<string, string> Headers, string? Body);
 
 /// <summary>
-/// An HTTP handler for an integration's tests: it answers from a queue of responses (or a
+/// An HTTP handler for a connector's tests: it answers from a queue of responses (or a
 /// function), and records every request it's sent.
 /// </summary>
 public sealed class FakeHttpHandler : HttpMessageHandler
@@ -90,18 +90,18 @@ public sealed class FakeHttpHandler : HttpMessageHandler
     }
 }
 
-/// <summary>Services for an integration's tests, as Gears gives them to nodes, capabilities and options.</summary>
-public static class IntegrationTestKit
+/// <summary>Services for a connector's tests, as Gears gives them to nodes, capabilities and options.</summary>
+public static class ConnectorTestKit
 {
     /// <summary>
     /// Services with the Vault (<see cref="IGearsSecrets"/>), credentials read from it
-    /// (<see cref="IIntegrationCredentials"/>), logging, and whatever <paramref name="configure"/> adds.
+    /// (<see cref="IConnectorCredentials"/>), logging, and whatever <paramref name="configure"/> adds.
     /// </summary>
     public static ServiceProvider Services(MemorySecrets secrets, Action<IServiceCollection>? configure = null, ILoggerFactory? loggers = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<IGearsSecrets>(secrets);
-        services.AddSingleton<IIntegrationCredentials>(new VaultCredentials(secrets));
+        services.AddSingleton<IConnectorCredentials>(new VaultCredentials(secrets));
         services.AddSingleton(loggers ?? NullLoggerFactory.Instance);
         services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
         configure?.Invoke(services);

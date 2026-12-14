@@ -118,7 +118,7 @@ public class AiStudioExitTests
         // ---- What do you want to build? A plan, then the project ----
         var planned = Events(await (await builder.PostAsJsonAsync("/api/ai/plan", new { message = "A field desk: customers, jobs with a status, a reminder." }, Json)).Content.ReadAsStringAsync());
         var plan = JsonDocument.Parse(TextOf(planned, "plan")!).RootElement;
-        var made = Events(await (await builder.PostAsJsonAsync("/api/ai/scaffold", new { name = "Field Desk", provider = "SqlLite", plan, build = true }, Json)).Content.ReadAsStringAsync());
+        var made = Events(await (await builder.PostAsJsonAsync("/api/ai/scaffold", new { name = "Field Desk", provider = "Sqlite", plan, build = true }, Json)).Content.ReadAsStringAsync());
         var id = TextOf(made, "project")!;
         Assert.Null(TextOf(made, "error"));
         // The refused page, then its fix: what Gears said came back to the AI.

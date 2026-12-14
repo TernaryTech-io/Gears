@@ -20,7 +20,7 @@ public class FileQueryTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Works", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Works", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         var env = $"/api/projects/{id}/environments/development";
         await Ok<JsonElement>(await owner.PutAsync($"{env}/data-source-files/{Uri.EscapeDataString("Project List")}?fileName=projects.csv", new ByteArrayContent(Encoding.UTF8.GetBytes(Csv))));
         object[] Columns(bool columns) =>

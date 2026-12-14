@@ -31,7 +31,7 @@ export interface ConnectionForm {
 
 /** The databases a project keeps in a file, which Gears can place itself. */
 export function isFileProvider(provider: Provider) {
-  return provider === 'SqlLite' || provider === 'LiteDb'
+  return provider === 'Sqlite' || provider === 'LiteDb'
 }
 
 /** What a masked password reads as in the connection strings Gears sends back. */
@@ -245,7 +245,7 @@ const mongo: ConnectionForm = {
 }
 
 export const connectionForms: Record<Provider, ConnectionForm> = {
-  PgSql: postgres, MsSql: sqlServer, MySql: mySql, SqlLite: sqlite, LiteDb: liteDb, MongoDb: mongo
+  PgSql: postgres, MsSql: sqlServer, MySql: mySql, Sqlite: sqlite, LiteDb: liteDb, MongoDb: mongo
 }
 
 /** A database name in the provider's usual casing: "Online Shop" → online_shop, or OnlineShop for SQL Server. */

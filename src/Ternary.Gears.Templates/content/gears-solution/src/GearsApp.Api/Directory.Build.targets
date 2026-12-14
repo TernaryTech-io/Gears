@@ -3,8 +3,8 @@
   <!--
     Gears owns this file: it's written again when the project's files are refreshed (a build, a
     model save, starting the app). It gives the app its files' storages (GearsStorage.cs): the
-    Gears engine with its storage kinds, the integrations shipped with Gears (S3), the node
-    projects in nodes/ that are integrations, and the storage file the app reads.
+    Gears engine with its storage kinds, the connectors shipped with Gears (S3), the node
+    projects in nodes/ that are connectors, and the storage file the app reads.
   -->
   <PropertyGroup>
     <GearsApiLayout>1</GearsApiLayout>
@@ -12,7 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Ternary.Gears.Core" />
-    <PackageReference Include="Ternary.Gears.Integrations.S3" />
+    <PackageReference Include="Ternary.Gears.Connectors.S3" />
     <!--
       The engine compiles with Roslyn 5.12 (Ternary.Code, through Ternary.Data.Code), while Entity Framework's Design
       package asks for 5.0's Workspaces: this lifts them to one version, as Ternary.Data does.
@@ -20,12 +20,12 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" VersionOverride="5.12.0" />
     <None Include="$(GearsDefinitions)storage.json" Condition="Exists('$(GearsDefinitions)storage.json')" Link="gears\storage.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <ItemGroup Label="Integrations">
+  <ItemGroup Label="Connectors">
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
-      <_Parameter1>GearsIntegration</_Parameter1>
-      <_Parameter2>Ternary.Gears.Integrations.S3</_Parameter2>
+      <_Parameter1>GearsConnector</_Parameter1>
+      <_Parameter2>Ternary.Gears.Connectors.S3</_Parameter2>
     </AssemblyAttribute>
-    <!-- GEARS_INTEGRATION_REFERENCES -->
+    <!-- GEARS_CONNECTOR_REFERENCES -->
   </ItemGroup>
 
 </Project>

@@ -28,7 +28,7 @@ const selected = computed(() => providers.value.find(p => p.provider === form.va
 const databaseReady = ref(false)
 
 const providerNames: Record<Provider, string> = {
-  PgSql: 'PostgreSQL', MsSql: 'SQL Server', MySql: 'MySQL', SqlLite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB'
+  PgSql: 'PostgreSQL', MsSql: 'SQL Server', MySql: 'MySQL', Sqlite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB'
 }
 function capabilities(p: ProviderInfo) {
   if (p.navigations) return 'Relations between records, and schema migrations.'

@@ -82,8 +82,8 @@ public sealed class NodesCommands
 
     [Command("new", Description = "Create a node project in the clone's nodes/ folder: node types the Worker builds with, sent with gears push.")]
     public Task<int> New([Argument(Description = "Its name, like a namespace: Acme.Nodes")] string name,
-        [Option("integration", Description = "Make it an integration: credentials for an outside system, its calls, and its nodes")] bool integration = false)
-        => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesNewAsync(Environment.CurrentDirectory, name, integration));
+        [Option("connector", Description = "Make it a connector: credentials for an outside system, its calls, and its nodes")] bool connector = false)
+        => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).NodesNewAsync(Environment.CurrentDirectory, name, connector));
 }
 
 public sealed class DbCommands

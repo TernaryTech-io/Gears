@@ -1,8 +1,8 @@
 using System.ComponentModel.DataAnnotations;
 using System.Net.Http.Headers;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 
-namespace GearsNodes.Integration.Authentication;
+namespace GearsNodes.Connector.Authentication;
 
 /// <summary>
 /// The credentials shape: its properties are the fields the Studio's Vault asks for. A credential

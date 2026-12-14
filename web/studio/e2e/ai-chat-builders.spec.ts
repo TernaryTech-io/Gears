@@ -29,7 +29,7 @@ async function serve(page: Page, turns: Record<string, unknown>[], reads: Record
     if (path === '/api/setup') return json(route, { complete: true, mode: 'Dev' })
     if (path === '/api/auth/me') return json(route, { id: 'u1', email: 'pat@example.com', name: 'Pat Builder', isAdmin: true, disabled: false, mustChangePassword: false, hasPassword: true, externalLogins: [] })
     if (path === '/api/license') return json(route, { state: 'Valid', readOnly: false, growthBlocked: false, edition: 'Team', organization: 'Example', limits: null, usage: { projects: 1, builderSeats: 1, editorSeats: 0, viewers: 0, seats: 1 }, offline: false })
-    if (path === '/api/projects/p1') return json(route, { id: 'p1', name: 'Field Desk', slug: 'field-desk', description: null, rootNamespace: 'FieldDesk', provider: 'SqlLite', role: 'Owner', created: at })
+    if (path === '/api/projects/p1') return json(route, { id: 'p1', name: 'Field Desk', slug: 'field-desk', description: null, rootNamespace: 'FieldDesk', provider: 'Sqlite', role: 'Owner', created: at })
     if (path === '/api/projects/p1/environments')
       return json(route, [{ slug: 'development', name: 'Development', description: null, order: 0, configured: true, isDefault: true, connectionString: null, appliedCommit: 'abc', appliedAt: at, resultLimit: 2000 }])
     if (path === '/api/ai/status') return json(route, { available: true, reason: null, model: 'claude-opus-5-5' })
@@ -48,7 +48,7 @@ async function serve(page: Page, turns: Record<string, unknown>[], reads: Record
     if (path === '/api/projects/p1/workflows/Remind') return json(route, { commit: 'abc', pipeline: remind, issues: [] })
     if (path === '/api/projects/p1/nodes') return json(route, { commit: 'abc', described: true, since: null, builtAt: null, nodeTypes: [], pipelines: [], unreadable: [] })
     if (path === '/api/projects/p1/model')
-      return json(route, { document: { models: [], datasets: [], dataSources: [] }, provider: 'SqlLite', navigations: true, references: true, migrations: true, canEdit: true, build: null })
+      return json(route, { document: { models: [], datasets: [], dataSources: [] }, provider: 'Sqlite', navigations: true, references: true, migrations: true, canEdit: true, build: null })
     if (path === '/api/projects/p1/automation-groups/workflows') return json(route, { groups: [] })
     if (path === '/api/projects/p1/ai/chat') {
       const turn = request.postDataJSON()

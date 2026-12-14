@@ -7,7 +7,7 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 
 const at = '2026-11-29T10:00:00Z'
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
-const project = { id: 'p1', name: 'Project Tracker', slug: 'project-tracker', description: null, rootNamespace: 'ProjectTracker', provider: 'SqlLite', role: 'Owner', created: at }
+const project = { id: 'p1', name: 'Project Tracker', slug: 'project-tracker', description: null, rootNamespace: 'ProjectTracker', provider: 'Sqlite', role: 'Owner', created: at }
 const converter = {
   name: 'Date Converter', description: null, output: 'DateTime', replace: [], trim: true, culture: null,
   numberStyles: [], dateStyles: [], dateFormats: [], datePattern: 'yyyy-MMM-dd hh:mm:ss.fffffffff tt', extract: null, casing: null

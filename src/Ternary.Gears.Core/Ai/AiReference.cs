@@ -115,7 +115,7 @@ public static class AiReference
         var name = provider switch
         {
             Ternary.Data.DataSourceProvider.PgSql => "PostgreSQL", Ternary.Data.DataSourceProvider.MsSql => "SQL Server", Ternary.Data.DataSourceProvider.MySql => "MySQL",
-            Ternary.Data.DataSourceProvider.SqlLite => "SQLite", Ternary.Data.DataSourceProvider.LiteDb => "LiteDB", Ternary.Data.DataSourceProvider.MongoDb => "MongoDB",
+            Ternary.Data.DataSourceProvider.Sqlite => "SQLite", Ternary.Data.DataSourceProvider.LiteDb => "LiteDB", Ternary.Data.DataSourceProvider.MongoDb => "MongoDB",
             _ => provider.ToString()
         };
         var limits = !provider.SupportsReferences()

@@ -102,18 +102,18 @@ public class AiBuildExitTests
         await Ok<JsonElement>(await owner.PutAsJsonAsync("/api/ai/settings", new { enabled = true, protocol = "Messages", apiKey = "sk-ant-test", model = "claude-opus-5-5", access = "Builders" }, Json));
 
         // ---- Planned: the database first; a question as a card, and the turn waits; then, answered, the plan ----
-        var asked = Events(await (await owner.PostAsJsonAsync("/api/ai/plan", new { message = "An expense tracker.", provider = "SqlLite" }, Json)).Content.ReadAsStringAsync());
+        var asked = Events(await (await owner.PostAsJsonAsync("/api/ai/plan", new { message = "An expense tracker.", provider = "Sqlite" }, Json)).Content.ReadAsStringAsync());
         Assert.Contains("Who approves a report?", OfType(asked, "questions").Single().GetProperty("text").GetString());
         Assert.Empty(OfType(asked, "plan"));
         Assert.Contains("database is SQLite", provider.Requests[0].Body["system"]!.ToJsonString());
         var answered = Events(await (await owner.PostAsJsonAsync("/api/ai/plan", new
         {
-            history = new[] { new { role = "user", text = "An expense tracker." } }, message = "My answers:\n- Who approves a report? The submitter's manager", provider = "SqlLite"
+            history = new[] { new { role = "user", text = "An expense tracker." } }, message = "My answers:\n- Who approves a report? The submitter's manager", provider = "Sqlite"
         }, Json)).Content.ReadAsStringAsync());
         var plan = JsonDocument.Parse(OfType(answered, "plan").Single().GetProperty("text").GetString()!).RootElement;
 
         // ---- Made step by step: the models; then the sample data fails, and the build waits ----
-        var made = Events(await (await owner.PostAsJsonAsync("/api/ai/scaffold", new { name = "Expense Desk", provider = "SqlLite", plan, build = true }, Json)).Content.ReadAsStringAsync());
+        var made = Events(await (await owner.PostAsJsonAsync("/api/ai/scaffold", new { name = "Expense Desk", provider = "Sqlite", plan, build = true }, Json)).Content.ReadAsStringAsync());
         var id = OfType(made, "project").Single().GetProperty("text").GetString()!;
         var builds = $"/api/projects/{id}/ai/builds";
         var latest = await Ok<JsonElement>(await owner.GetAsync($"{builds}/latest"));

@@ -12,7 +12,7 @@
     "provider": {
       "type": "parameter",
       "datatype": "text",
-      "description": "The Ternary.Data provider: SqlLite, MsSql, PgSql, MySql, MongoDb or LiteDb.",
+      "description": "The Ternary.Data provider: Sqlite, MsSql, PgSql, MySql, MongoDb or LiteDb.",
       "defaultValue": "PgSql",
       "replaces": "GearsProvider"
     },

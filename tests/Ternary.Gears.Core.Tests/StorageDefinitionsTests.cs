@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
 using Ternary.Gears.Files;
-using Ternary.Gears.Integrations;
-using Ternary.Gears.Integrations.Testing;
+using Ternary.Gears.Connectors;
+using Ternary.Gears.Connectors.Testing;
 using Ternary.Gears.Pipelines;
 
 namespace Ternary.Gears.Core.Tests;
@@ -15,9 +15,9 @@ public sealed class StorageDefinitionsTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "gears-storages-" + Guid.NewGuid().ToString("N"));
 
-    private static StorageKindInfo PathKind => IntegrationCatalog.BuiltInStorages.Single(k => k.Kind == "Path");
+    private static StorageKindInfo PathKind => ConnectorCatalog.BuiltInStorages.Single(k => k.Kind == "Path");
 
-    // A kind that signs in, as an integration's would.
+    // A kind that signs in, as a connector's would.
     private static StorageKindInfo SignedKind => new("Bucket", "A bucket", null, "bucketKey",
         [new NodeSettingField("bucket", "text", "Bucket", null, true), new NodeSettingField("tier", "choice", "Tier", null, false, Options: ["hot", "cold"])], "buckets");
 
@@ -115,8 +115,8 @@ public sealed class StorageDefinitionsTests : IDisposable
     [Fact]
     public async Task A_folder_is_tested_by_listing_it_and_made_when_its_managed()
     {
-        var registry = IntegrationRegistry.BuiltIn;
-        using var services = IntegrationTestKit.Services(new MemorySecrets());
+        var registry = ConnectorRegistry.BuiltIn;
+        using var services = ConnectorTestKit.Services(new MemorySecrets());
         var folder = Path.Combine(_root, "managed");
         var settings = new JsonObject { ["root"] = folder };
 
@@ -145,18 +145,18 @@ public sealed class StorageDefinitionsTests : IDisposable
     [Fact]
     public async Task The_workers_commands_test_a_storage_and_make_one()
     {
-        var registry = IntegrationRegistry.BuiltIn;
-        using var services = IntegrationTestKit.Services(new MemorySecrets());
+        var registry = ConnectorRegistry.BuiltIn;
+        using var services = ConnectorTestKit.Services(new MemorySecrets());
         var folder = Path.Combine(_root, "by-worker");
         var json = new JsonObject { ["root"] = folder }.ToJsonString();
-        Assert.True(IntegrationCommands.Handles(IntegrationCommands.TestStorage));
-        Assert.True(IntegrationCommands.Handles(IntegrationCommands.CreateStorage));
+        Assert.True(ConnectorCommands.Handles(ConnectorCommands.TestStorage));
+        Assert.True(ConnectorCommands.Handles(ConnectorCommands.CreateStorage));
 
-        var made = await IntegrationCommands.RunAsync(IntegrationCommands.CreateStorage, ["gears-work", "create-storage", "Path", "--settings", json], registry, services);
+        var made = await ConnectorCommands.RunAsync(ConnectorCommands.CreateStorage, ["gears-work", "create-storage", "Path", "--settings", json], registry, services);
         Assert.True(made["created"]!.GetValue<bool>());
-        var tested = await IntegrationCommands.RunAsync(IntegrationCommands.TestStorage, ["gears-work", "test-storage", "Path", "--settings", json], registry, services);
+        var tested = await ConnectorCommands.RunAsync(ConnectorCommands.TestStorage, ["gears-work", "test-storage", "Path", "--settings", json], registry, services);
         Assert.True(tested["succeeded"]!.GetValue<bool>());
-        Assert.Contains("Name the storage kind", (await IntegrationCommands.RunAsync(IntegrationCommands.TestStorage, ["gears-work", "test-storage"], registry, services))["error"]!.GetValue<string>());
-        Assert.Contains("no storage kind", (await IntegrationCommands.RunAsync(IntegrationCommands.CreateStorage, ["gears-work", "create-storage", "Nope", "--settings", json], registry, services))["error"]!.GetValue<string>());
+        Assert.Contains("Name the storage kind", (await ConnectorCommands.RunAsync(ConnectorCommands.TestStorage, ["gears-work", "test-storage"], registry, services))["error"]!.GetValue<string>());
+        Assert.Contains("no storage kind", (await ConnectorCommands.RunAsync(ConnectorCommands.CreateStorage, ["gears-work", "create-storage", "Nope", "--settings", json], registry, services))["error"]!.GetValue<string>());
     }
 }

@@ -13,7 +13,7 @@ public class SavedQueryTests
     {
         using var host = new GearsHost(Ternary.Gears.Licensing.Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Shop", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Shop", null, DataSourceProvider.Sqlite);
         var viewer = host.Users.Create("viewer@example.com", "Viewer", "correct horse battery");
         var editor = host.Users.Create("editor@example.com", "Editor", "correct horse battery");
         host.Projects.SetMember(admin, project.Id, viewer.Id, ProjectRole.Viewer);

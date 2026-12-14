@@ -6,7 +6,7 @@ using Ternary.Data.MongoDb;
 using Ternary.Data.MsSql;
 using Ternary.Data.MySql;
 using Ternary.Data.PgSql;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Records;
 
 namespace Ternary.Gears.Vault;
@@ -139,12 +139,12 @@ public class GearsVaultKey : RecordBase, IGearsRecord
 // interface's assembly, so they must stay in this assembly next to IGearsVaultRecord.
 
 /// <summary>A vault on SQLite.</summary>
-public class VaultSqlLiteDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
-    : SqlLiteDataSource<VaultSqlLiteDb, IGearsVaultRecord>(settings, options, logger);
+public class VaultSqliteDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
+    : SqliteDataSource<VaultSqliteDb, IGearsVaultRecord>(settings, options, logger);
 
 /// <summary>A vault provider on SQLite.</summary>
-public class VaultSqlLiteProvider(ILogger<VaultSqlLiteProvider> logger, SqlLiteDataSourceFactory factory)
-    : SqlLiteProvider<VaultSqlLiteDb, IGearsVaultRecord>(logger, factory);
+public class VaultSqliteProvider(ILogger<VaultSqliteProvider> logger, SqliteDataSourceFactory factory)
+    : SqliteProvider<VaultSqliteDb, IGearsVaultRecord>(logger, factory);
 
 /// <summary>A vault on SQL Server.</summary>
 public class VaultMsSqlDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)

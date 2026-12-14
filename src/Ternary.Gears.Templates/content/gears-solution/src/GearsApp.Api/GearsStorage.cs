@@ -3,7 +3,7 @@ using System.Security.Claims;
 using Ternary.Data;
 using Ternary.Gears;
 using Ternary.Gears.Files;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Pipelines.Data;
 
 [assembly: HostingStartup(typeof(GearsApp.Api.GearsStorageStartup))]
@@ -18,8 +18,8 @@ namespace GearsApp.Api;
 /// inject it too: uploads to a storage, in parts, downloads with ranges, links to records.
 /// </summary>
 /// <remarks>
-/// The storage kinds are Gears' own (folders and shares), the integrations shipped with Gears (S3),
-/// and the integrations in the project's node projects, which <c>Directory.Build.targets</c>
+/// The storage kinds are Gears' own (folders and shares), the connectors shipped with Gears (S3),
+/// and the connectors in the project's node projects, which <c>Directory.Build.targets</c>
 /// references. A storage whose location isn't set here, or can't be opened, is left out, and the
 /// app logs why. Gears owns this file: it's brought up to the current template when the model is saved.
 /// </remarks>
@@ -28,10 +28,10 @@ public static class GearsStorage
     /// <summary>The storage file, as the build copies it beside the app.</summary>
     public static string DefinitionsFile => Path.Combine(AppContext.BaseDirectory, "gears", "storage.json");
 
-    /// <summary>The integrations this app has: the shipped ones and its node projects', named in its assembly's metadata by the build.</summary>
-    public static IntegrationRegistry Registry => _registry.Value;
+    /// <summary>The connectors this app has: the shipped ones and its node projects', named in its assembly's metadata by the build.</summary>
+    public static ConnectorRegistry Registry => _registry.Value;
 
-    private static readonly Lazy<IntegrationRegistry> _registry = new(() => IntegrationRegistry.FromAssemblies(Integrations()));
+    private static readonly Lazy<ConnectorRegistry> _registry = new(() => ConnectorRegistry.FromAssemblies(Connectors()));
 
     /// <summary>The app's catalog, for the vault as it is now.</summary>
     public static IFileCatalog Open(IServiceProvider services)
@@ -94,14 +94,14 @@ public static class GearsStorage
         return CategoryRules.For(new FileCaller(role, [.. user.FindAll(GearsHost.GroupClaim).Select(c => c.Value)]), categories, grants);
     }
 
-    // The build names each integration's assembly in this one's metadata (GearsIntegration).
-    private static IEnumerable<Assembly> Integrations()
+    // The build names each connector's assembly in this one's metadata (GearsConnector).
+    private static IEnumerable<Assembly> Connectors()
         => (Assembly.GetEntryAssembly()?.GetCustomAttributes<AssemblyMetadataAttribute>() ?? [])
-            .Where(a => a.Key == "GearsIntegration" && !string.IsNullOrWhiteSpace(a.Value))
+            .Where(a => a.Key == "GearsConnector" && !string.IsNullOrWhiteSpace(a.Value))
             .Select(a => Assembly.Load(new AssemblyName(a.Value!)));
 }
 
-/// <summary>The app's vault, as integrations read secrets and credentials.</summary>
+/// <summary>The app's vault, as connectors read secrets and credentials.</summary>
 internal sealed class GearsVaultSecrets(IGearsVault vault) : IGearsSecrets
 {
     public string? Reveal(string name) => vault.Get(name);
@@ -109,7 +109,7 @@ internal sealed class GearsVaultSecrets(IGearsVault vault) : IGearsSecrets
 
 /// <summary>
 /// Registers <see cref="IFileCatalog"/> (for each request, so a changed location is used at once)
-/// and the vault as integrations read it. Loaded as a hosting startup, so <c>Program.cs</c> doesn't call it.
+/// and the vault as connectors read it. Loaded as a hosting startup, so <c>Program.cs</c> doesn't call it.
 /// </summary>
 internal sealed class GearsStorageStartup : IHostingStartup
 {
@@ -119,7 +119,7 @@ internal sealed class GearsStorageStartup : IHostingStartup
             // The request's caller, for the File Category grants.
             services.AddHttpContextAccessor();
             services.AddSingleton<IGearsSecrets, GearsVaultSecrets>();
-            services.AddSingleton<IIntegrationCredentials>(provider => new VaultCredentials(provider.GetRequiredService<IGearsSecrets>()));
+            services.AddSingleton<IConnectorCredentials>(provider => new VaultCredentials(provider.GetRequiredService<IGearsSecrets>()));
             services.AddScoped<IFileCatalog>(GearsStorage.Open);
         });
 }

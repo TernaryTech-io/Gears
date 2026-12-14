@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 using Ternary.Gears.Automation;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Sharing;
@@ -130,9 +130,9 @@ public class ProjectExportTests
     [Fact]
     public void A_plan_on_another_provider_warns_about_what_is_the_designs_own()
     {
-        var plan = ProjectImport.Plan(Sample(), null, "SqlLite");
+        var plan = ProjectImport.Plan(Sample(), null, "Sqlite");
 
-        Assert.Contains(plan.Warnings, w => w.Contains("designed on PgSql, and goes on SqlLite"));
+        Assert.Contains(plan.Warnings, w => w.Contains("designed on PgSql, and goes on Sqlite"));
         Assert.Contains(plan.Warnings, w => w.StartsWith("Tally reads a view"));
         Assert.Equal(2, plan.Warnings.Count);
     }

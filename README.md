@@ -131,13 +131,14 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
 - **Querying data** (the project's Query builder section, `/api/projects/{id}/query/…`):
   - The filter builder sends a neutral query. `Ternary.Data.Query` (in the Ternary.Data repo)
     translates it for the provider, and `QueryRunner` runs it on the Development database.
-  - The editor runs SQL, a MongoDB command (JSON) or LiteDB queries as written.
+  - The editor runs SQL, a MongoDB command (JSON) or LiteDB queries as written; on an Azure Cosmos
+    DB data source, its SQL, naming the container in `FROM`.
   - Every member can read. Only Owners can run queries that change data ("Allow changes"), and
     only on Development.
   - Queries can be saved (`/api/projects/{id}/queries`). Each is its author's until it's shared
     with the project; only its author or a project Owner can change a shared one.
-  - Reads are read-only in the database: a read-only SQLite file, read-only transactions on
-    PostgreSQL and MySQL, a rollback on SQL Server. Raw queries are also checked before they run.
+  - Reads are read-only in the database: a read-only SQLite or DuckDB file, read-only transactions
+    on PostgreSQL and MySQL, a rollback on SQL Server and Snowflake. Raw queries are also checked before they run.
 - **The Code section** shows `Models/Generated` read-only, in the same Monaco editor
   (Gears UI's `TCodeEditor`).
 

@@ -7,7 +7,7 @@ using Ternary.Data.MongoDb;
 using Ternary.Data.MsSql;
 using Ternary.Data.MySql;
 using Ternary.Data.PgSql;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Licensing;
 using Ternary.Gears.Records;
 using Ternary.Gears.Workspaces;
@@ -320,7 +320,7 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
         finally
         {
             // Pooled connections keep a SQLite file open, and the recreate deletes it.
-            if (project.Provider == DataSourceProvider.SqlLite)
+            if (project.Provider == DataSourceProvider.Sqlite)
                 Data.SqlitePools.Release(environments.ConnectionString(project, slug));
         }
     }
@@ -499,7 +499,7 @@ public sealed class ProjectFiles(EnvironmentService environments, LicenseService
                 DataSourceProvider.MySql => services.UseMySqlDataSource(recordInterface, settings),
                 DataSourceProvider.MongoDb => services.UseMongoDbDataSource(recordInterface, settings),
                 DataSourceProvider.LiteDb => services.UseLiteDbDataSource(recordInterface, settings),
-                DataSourceProvider.SqlLite => services.UseSqlLiteDataSource(recordInterface, settings),
+                DataSourceProvider.Sqlite => services.UseSqliteDataSource(recordInterface, settings),
                 _ => throw new GearsException(GearsError.Validation, $"Gears can't open a {provider} file store.")
             };
             _config = ITernaryData.GetDynamicConfiguraton(recordInterface, provider);

@@ -18,11 +18,14 @@ export const defaultXlsxSettings = (): XlsxSettings => ({ headerRow: 1 })
 export const kindLabels: Record<DataSourceKind, string> = { Csv: 'CSV file', Xlsx: 'XLSX workbook', Database: 'Database' }
 
 /** The databases a Database Data Source can connect to, as people know them. */
-export const providerLabels: Record<DatabaseProvider, string> = { MsSql: 'SQL Server', PgSql: 'PostgreSQL', MySql: 'MySQL', SqlLite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB' }
+export const providerLabels: Record<DatabaseProvider, string> = {
+  MsSql: 'SQL Server', PgSql: 'PostgreSQL', MySql: 'MySQL', Sqlite: 'SQLite', DuckDb: 'DuckDB', Snowflake: 'Snowflake',
+  MongoDb: 'MongoDB', LiteDb: 'LiteDB', Cosmos: 'Azure Cosmos DB'
+}
 
-/** Whether a database keeps documents (MongoDB, LiteDB): collections, read by sampling, whose documents embed others. */
+/** Whether a database keeps documents (MongoDB, LiteDB, Azure Cosmos DB): collections (containers), read by sampling, whose documents embed others. */
 export function isDocumentProvider(provider: DatabaseProvider | null | undefined) {
-  return provider === 'MongoDb' || provider === 'LiteDb'
+  return provider === 'MongoDb' || provider === 'LiteDb' || provider === 'Cosmos'
 }
 
 /** A relation's kind in words: "Has one", "Embeds a list of". */
@@ -56,9 +59,13 @@ export const connectionExamples: Record<DatabaseProvider, string> = {
   MsSql: 'Server=crm.example.com;Database=Crm;User Id=gears_reader;Password=…;TrustServerCertificate=true',
   PgSql: 'Host=crm.example.com;Port=5432;Database=crm;Username=gears_reader;Password=…',
   MySql: 'Server=crm.example.com;Port=3306;Database=crm;Uid=gears_reader;Pwd=…',
-  SqlLite: 'Data Source=C:\\data\\crm.db',
+  Sqlite: 'Data Source=C:\\data\\crm.db',
+  DuckDb: 'Data Source=C:\\data\\crm.duckdb',
+  Snowflake: 'account=myorg-crm;user=GEARS_READER;password=…;db=CRM;schema=PUBLIC;warehouse=REPORTING',
   MongoDb: 'mongodb://gears_reader:…@crm.example.com:27017/crm',
-  LiteDb: 'Filename=C:\\data\\crm.db'
+  LiteDb: 'Filename=C:\\data\\crm.db',
+  // The account's connection string, with the database added.
+  Cosmos: 'AccountEndpoint=https://crm.documents.azure.com:443/;AccountKey=…;Database=crm'
 }
 
 /** The Project Database's value in the Data Source selects (a select treats an empty value as no choice). */

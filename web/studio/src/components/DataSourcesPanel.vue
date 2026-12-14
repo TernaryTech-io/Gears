@@ -309,9 +309,12 @@ const providerItems: SelectItem<DatabaseProvider>[] = [
   { value: 'MsSql', label: 'SQL Server', description: 'Microsoft SQL Server and Azure SQL.' },
   { value: 'PgSql', label: 'PostgreSQL', description: 'PostgreSQL, and databases that speak it.' },
   { value: 'MySql', label: 'MySQL', description: 'MySQL and MariaDB.' },
-  { value: 'SqlLite', label: 'SQLite', description: 'A SQLite file Gears\' server can open.' },
+  { value: 'Sqlite', label: 'SQLite', description: 'A SQLite file Gears\' server can open.' },
+  { value: 'DuckDb', label: 'DuckDB', description: 'A DuckDB file Gears\' server can open, read while no other application is writing it.' },
+  { value: 'Snowflake', label: 'Snowflake', description: 'A Snowflake database: its tables and views, through a warehouse.' },
   { value: 'MongoDb', label: 'MongoDB', description: 'A MongoDB database: its collections, read by sampling their documents.' },
-  { value: 'LiteDb', label: 'LiteDB', description: 'A LiteDB file Gears\' server can open, shared with the application that uses it.' }
+  { value: 'LiteDb', label: 'LiteDB', description: 'A LiteDB file Gears\' server can open, shared with the application that uses it.' },
+  { value: 'Cosmos', label: 'Azure Cosmos DB', description: 'A Cosmos DB for NoSQL database: its containers, read by sampling their documents.' }
 ]
 const accessItems: SelectItem<'read' | 'write'>[] = [
   { value: 'read', label: 'Read-only', description: 'The project only reads it: no creates, updates or deletes, in the API, forms or the app\'s code.' },
@@ -602,7 +605,6 @@ async function finish() {
         <TRadioGroup v-if="family === 'File'" v-model="kind" :items="kindItems" variant="cards" legend="File type" />
         <template v-else-if="family === 'Database'">
           <TRadioGroup v-model="provider" :items="providerItems" variant="cards" :columns="2" legend="Database" />
-          <p class="small text-secondary mb-0">MongoDB and LiteDB come later.</p>
         </template>
         <div class="d-flex justify-content-between">
           <TButton color="neutral" variant="ghost" label="Cancel" @click="cancel" />

@@ -3,7 +3,7 @@
 // (its Vault secret): pick some, and Gears reads them into models (keys, foreign keys as
 // relations, indexes, Title Case labels) and adds them to the Models draft, for review in Models
 // before saving. Tables already read show their model. Nothing is written to the database.
-// A document database's (MongoDB, LiteDB) are its collections, read by sampling their documents:
+// A document database's (MongoDB, LiteDB, Azure Cosmos DB) are its collections, read by sampling their documents:
 // their nested objects become embedded models, added with them.
 import { computed, ref, watch } from 'vue'
 import { api, errorText, type DataSourceModel, type ModelDocument, type SchemaTable } from '../api'

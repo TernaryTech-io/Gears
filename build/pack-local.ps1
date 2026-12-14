@@ -8,7 +8,7 @@
   Everything is at one version: TernaryDataVersion in Gears' Directory.Packages.props, the
   Ternary.Data version Gears builds with and writes into the projects it generates.
    - Ternary.Gears.Core (the automation engine a project's Worker runs pipelines with) and the
-     integrations shipped with Gears (Ternary.Gears.Integrations.S3) are packed from this repository.
+     connectors shipped with Gears (Ternary.Gears.Connectors.S3) are packed from this repository.
    - The Ternary.Data packages are downloaded from nuget.org.
   Packing Gears' own packages again at the same version would leave NuGet serving its cached
   copy, so this also takes them out of the global packages folder.
@@ -29,7 +29,7 @@ Write-Host "Ternary.Data $version"
 New-Item -ItemType Directory -Force $Output | Out-Null
 
 # Gears' own packages, at the Ternary.Data version.
-$gearsPackages = 'Ternary.Gears.Core', 'Ternary.Gears.Integrations.S3'
+$gearsPackages = 'Ternary.Gears.Core', 'Ternary.Gears.Connectors.S3'
 $globalPackages = ((dotnet nuget locals global-packages --list) -replace '^global-packages:\s*', '').Trim()
 foreach ($id in $gearsPackages) {
     Write-Host "Packing $id $version"
@@ -41,7 +41,7 @@ foreach ($id in $gearsPackages) {
 
 # Ternary.Data's packages, from nuget.org: projects take every Ternary.* package from this feed.
 $dataPackages = 'Ternary.Data.Conversion', 'Ternary.Data.Core', 'Ternary.Data.Query', 'Ternary.Data.Api',
-    'Ternary.Data.SqlLite', 'Ternary.Data.MsSql', 'Ternary.Data.PgSql', 'Ternary.Data.MySql',
+    'Ternary.Data.Sqlite', 'Ternary.Data.MsSql', 'Ternary.Data.PgSql', 'Ternary.Data.MySql',
     'Ternary.Data.MongoDb', 'Ternary.Data.LiteDb', 'Ternary.Data.Csv', 'Ternary.Data.Spreadsheet',
     'Ternary.Data.Code', 'Ternary.Data.DuckDb', 'Ternary.Code.Core'
 $download = Join-Path ([System.IO.Path]::GetTempPath()) "gears-pack-$([guid]::NewGuid().ToString('n'))"

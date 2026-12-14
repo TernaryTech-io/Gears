@@ -29,7 +29,7 @@ public class AppStorageTests
         {
             using var app = new GearsApp(Edition.Enterprise);
             var owner = await app.ActivateAsync();
-            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shelved", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shelved", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
             var development = $"/api/projects/{id}/environments/development";
 
             // The storages: starting the app builds it with them.
@@ -42,7 +42,7 @@ public class AppStorageTests
             // The API project has the storage files Gears owns.
             var api = Directory.EnumerateDirectories(app.DataPath, "Shelved.Api", SearchOption.AllDirectories).First();
             Assert.True(File.Exists(Path.Combine(api, "GearsStorage.cs")));
-            Assert.Contains("Ternary.Gears.Integrations.S3", File.ReadAllText(Path.Combine(api, "Directory.Build.targets")));
+            Assert.Contains("Ternary.Gears.Connectors.S3", File.ReadAllText(Path.Combine(api, "Directory.Build.targets")));
 
             await RunSucceedsAsync(owner, id, await Ok<JsonElement>(await owner.PostAsync($"{development}/app/start", null)));
             var document = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"));

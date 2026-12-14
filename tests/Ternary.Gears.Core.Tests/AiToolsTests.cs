@@ -21,7 +21,7 @@ namespace Ternary.Gears.Core.Tests;
 public class AiToolsTests
 {
     private static AiDraft Draft(params RecordModel[] models)
-        => new(new GearsProject { Name = "Field Desk", Provider = DataSourceProvider.SqlLite }, new ModelDocument { Models = [.. models] }, new(StringComparer.Ordinal));
+        => new(new GearsProject { Name = "Field Desk", Provider = DataSourceProvider.Sqlite }, new ModelDocument { Models = [.. models] }, new(StringComparer.Ordinal));
 
     private static AiModel Customer() => new()
     {
@@ -149,7 +149,7 @@ public class AiToolsTests
         Assert.SkipUnless(Directory.Exists(GearsHost.PackageFeed), "Run build/pack-local.ps1 first.");
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.Sqlite);
         var drafts = host.Services.GetRequiredService<AiDrafts>();
         var workspace = host.Services.GetRequiredService<ProjectWorkspace>();
         var models = host.Services.GetRequiredService<ModelService>();

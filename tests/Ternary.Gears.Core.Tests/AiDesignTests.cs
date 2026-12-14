@@ -22,7 +22,7 @@ public class AiDesignTests
     {
         var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.Sqlite);
         var draft = new AiDraft(project, new ModelDocument(), new(StringComparer.Ordinal));
         var toolset = host.Services.GetRequiredService<AiToolset>();
         return (host, draft, toolset.For(draft, AiReference.Places.Scaffold).ToDictionary(t => t.Name), toolset);

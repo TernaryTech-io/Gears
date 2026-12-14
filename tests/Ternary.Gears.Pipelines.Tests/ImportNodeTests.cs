@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Ternary.Data;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Pipelines.Standard;
@@ -22,11 +22,11 @@ public sealed class ImportNodeTests : IAsyncLifetime
 
     public ValueTask InitializeAsync()
     {
-        var settings = new DatabaseSettings { Provider = DataSourceProvider.SqlLite, ConnectionString = $"Data Source={_file}" };
+        var settings = new DatabaseSettings { Provider = DataSourceProvider.Sqlite, ConnectionString = $"Data Source={_file}" };
         var services = new ServiceCollection().AddLogging();
-        services.UseSqlLiteDataSource(typeof(ITestShop), settings);
+        services.UseSqliteDataSource(typeof(ITestShop), settings);
         _services = services.BuildServiceProvider();
-        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestShop), DataSourceProvider.SqlLite);
+        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestShop), DataSourceProvider.Sqlite);
         var built = ((IDataSourceBuilder)_services.GetRequiredService(config.BuilderType!)).UpdateTables();
         Assert.True(built.IsSuccess, built.Message);
         return ValueTask.CompletedTask;

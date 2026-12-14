@@ -17,7 +17,7 @@ public class QueryJoinTests
 {
     [Fact]
     public Task Sqlite_joins_along_relationships_and_matched_fields()
-        => JoinsAsync("SqlLite", null);
+        => JoinsAsync("Sqlite", null);
 
     [Fact]
     public Task PostgreSql_joins_along_relationships_and_matched_fields()
@@ -87,7 +87,7 @@ public class QueryJoinTests
     {
         Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Core.*.nupkg").Any(),
             "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
-        var sqlite = provider == "SqlLite";
+        var sqlite = provider == "Sqlite";
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
         var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Join Shop", provider, connectionString }, Json))).GetProperty("id").GetString()!;

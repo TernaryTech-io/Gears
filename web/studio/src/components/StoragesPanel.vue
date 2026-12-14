@@ -164,9 +164,9 @@ async function test(view: StorageView) {
           <template #kind-cell="{ row }">
             <template v-if="row.kind">
               <div>{{ row.kind.name }}</div>
-              <div v-if="row.kind.integration" class="small text-secondary"><TIcon name="plug-connected" size="sm" /> {{ row.kind.integration }}</div>
+              <div v-if="row.kind.connector" class="small text-secondary"><TIcon name="plug-connected" size="sm" /> {{ row.kind.connector }}</div>
             </template>
-            <TBadge v-else color="warning" icon="alert-triangle" :label="row.storage.kind" title="This environment doesn't know this kind: is its integration added and built?" />
+            <TBadge v-else color="warning" icon="alert-triangle" :label="row.storage.kind" title="This environment doesn't know this kind: is its connector added and built?" />
           </template>
           <template #location-cell="{ row }">
             <TBadge v-if="row.locationSet" color="success" variant="soft" icon="map-pin" label="Location set" />

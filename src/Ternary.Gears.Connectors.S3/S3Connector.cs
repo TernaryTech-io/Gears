@@ -6,21 +6,21 @@ using Amazon.S3.Model;
 using Amazon.S3.Util;
 using Microsoft.Extensions.DependencyInjection;
 using Ternary.Data;
-using Ternary.Gears.Integrations;
-using Ternary.Gears.Integrations.S3;
+using Ternary.Gears.Connectors;
+using Ternary.Gears.Connectors.S3;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
 
-[assembly: GearsIntegration("S3", Key = S3Integration.Key, Icon = "bucket",
+[assembly: GearsConnector("S3", Key = S3Connector.Key, Icon = "bucket",
     Description = "S3-compatible buckets: AWS S3, MinIO, Wasabi, Cloudflare R2, Backblaze B2.",
     DocsUrl = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html")]
 
-namespace Ternary.Gears.Integrations.S3;
+namespace Ternary.Gears.Connectors.S3;
 
-/// <summary>The S3 integration's names.</summary>
-public static class S3Integration
+/// <summary>The S3 connector's names.</summary>
+public static class S3Connector
 {
-    /// <summary>The integration's key.</summary>
+    /// <summary>The connector's key.</summary>
     public const string Key = "s3";
 
     /// <summary>The credential shape's key.</summary>
@@ -34,7 +34,7 @@ public static class S3Integration
 }
 
 /// <summary>An S3 access key, with where the service is: AWS by region, or another service by its address.</summary>
-[CredentialShape(S3Integration.Credential, "S3 access key", Description = "An access key for AWS S3 or an S3-compatible service (MinIO, Wasabi, Cloudflare R2, Backblaze B2).")]
+[CredentialShape(S3Connector.Credential, "S3 access key", Description = "An access key for AWS S3 or an S3-compatible service (MinIO, Wasabi, Cloudflare R2, Backblaze B2).")]
 public sealed class S3Credentials
 {
     /// <summary>The access key's id.</summary>
@@ -85,7 +85,7 @@ public static class S3Clients
 public sealed class S3StorageSettings
 {
     /// <summary>The bucket.</summary>
-    [Required, Display(Name = "Bucket"), Picks(SettingPicks.Option, Source = S3Integration.Buckets)]
+    [Required, Display(Name = "Bucket"), Picks(SettingPicks.Option, Source = S3Connector.Buckets)]
     public string Bucket { get; set; } = "";
 
     /// <summary>A folder in the bucket the storage keeps to; empty for the whole bucket.</summary>
@@ -101,7 +101,7 @@ public sealed class S3StorageSettings
 public sealed class S3StorageCapability : StorageCapability<S3StorageSettings, S3Credentials>
 {
     /// <inheritdoc/>
-    public override string Kind => S3Integration.StorageKind;
+    public override string Kind => S3Connector.StorageKind;
 
     /// <inheritdoc/>
     public override string Name => "S3-compatible bucket";
@@ -128,16 +128,16 @@ public sealed class S3StorageCapability : StorageCapability<S3StorageSettings, S
 }
 
 /// <summary>The buckets a credential can see, for the bucket picker.</summary>
-public sealed class S3BucketOptions : IIntegrationOptions
+public sealed class S3BucketOptions : IConnectorOptions
 {
     /// <inheritdoc/>
-    public string Key => S3Integration.Buckets;
+    public string Key => S3Connector.Buckets;
 
     /// <inheritdoc/>
     public async Task<OptionsPage> ListAsync(OptionsRequest request, IServiceProvider services, CancellationToken token)
     {
         var name = request.Settings["credential"]?.GetValue<string>() ?? "";
-        var credentials = services.GetRequiredService<IIntegrationCredentials>().Get<S3Credentials>(name);
+        var credentials = services.GetRequiredService<IConnectorCredentials>().Get<S3Credentials>(name);
         using var client = S3Clients.Create(credentials);
         var buckets = (await client.ListBucketsAsync(token)).Buckets ?? [];
         return new OptionsPage([.. buckets
@@ -174,7 +174,7 @@ public sealed class S3CredentialTest : ICredentialTest<S3Credentials>
 public sealed class CreateBucketSettings
 {
     /// <summary>The S3 credential to use.</summary>
-    [Required, Display(Name = "Credential"), Picks(SettingPicks.Credential, Kinds = S3Integration.Credential)]
+    [Required, Display(Name = "Credential"), Picks(SettingPicks.Credential, Kinds = S3Connector.Credential)]
     public string Credential { get; set; } = "";
 
     /// <summary>The bucket's name.</summary>
@@ -184,7 +184,7 @@ public sealed class CreateBucketSettings
 
 /// <summary>Makes a bucket, unless it's there already.</summary>
 [NodeType("S3: Create bucket", Key = "S3CreateBucket", Category = "S3", Description = "Makes a bucket, unless it's there already.")]
-public sealed class S3CreateBucketNode(IIntegrationCredentials credentials, NodeRunOptions? options = null) : Node<CreateBucketSettings>
+public sealed class S3CreateBucketNode(IConnectorCredentials credentials, NodeRunOptions? options = null) : Node<CreateBucketSettings>
 {
     /// <inheritdoc/>
     public override async Task<NodeResult> RunAsync(NodeContext context)

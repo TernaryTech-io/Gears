@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 using ClosedXML.Excel;
 using Microsoft.Extensions.DependencyInjection;
 using Ternary.Data;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Converters;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Pipelines;
@@ -100,13 +100,13 @@ public sealed class DataSourceNodeTests : IAsyncLifetime
 
     public ValueTask InitializeAsync()
     {
-        var settings = new DatabaseSettings { Provider = DataSourceProvider.SqlLite, ConnectionString = $"Data Source={_file}" };
+        var settings = new DatabaseSettings { Provider = DataSourceProvider.Sqlite, ConnectionString = $"Data Source={_file}" };
         var services = new ServiceCollection().AddLogging();
-        services.UseSqlLiteDataSource(typeof(ITestShop), settings);
+        services.UseSqliteDataSource(typeof(ITestShop), settings);
         services.AddSingleton(Definitions).AddSingleton<IGearsFiles>(_files).AddSingleton(_kept);
         services.AddSingleton(sp => new GearsModels(sp, [typeof(ITestShop)], []));
         _services = services.BuildServiceProvider();
-        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestShop), DataSourceProvider.SqlLite);
+        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestShop), DataSourceProvider.Sqlite);
         Assert.True(((IDataSourceBuilder)_services.GetRequiredService(config.BuilderType!)).UpdateTables().IsSuccess);
         return ValueTask.CompletedTask;
     }

@@ -17,7 +17,7 @@ public class AiNotesServerTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Field Desk", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Field Desk", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         var builder = await MemberAsync(app, owner, id, "sam@example.com", "Builder");
         var viewer = await MemberAsync(app, owner, id, "vic@example.com", "Viewer");
 

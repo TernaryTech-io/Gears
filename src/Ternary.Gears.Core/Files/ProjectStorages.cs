@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 using Ternary.Gears.Hosting;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Licensing;
 using Ternary.Gears.Records;
 using Ternary.Gears.Vault;
@@ -10,7 +10,7 @@ namespace Ternary.Gears.Files;
 
 /// <summary>A storage in an environment: as <c>.gears/storage.json</c> has it there, its kind as the environment knows it, and whether its location is set.</summary>
 /// <param name="Storage">Its definition.</param>
-/// <param name="Kind">Its kind; null when the environment doesn't know it (its integration isn't added or built).</param>
+/// <param name="Kind">Its kind; null when the environment doesn't know it (its connector isn't added or built).</param>
 /// <param name="LocationSet">Whether the environment's Vault has its location (<see cref="StorageDefinitions.LocationSecret"/>).</param>
 public sealed record StorageView(StorageDefinition Storage, StorageKindInfo? Kind, bool LocationSet);
 
@@ -47,13 +47,13 @@ public sealed record StorageCreateResult(bool Created, string Message);
 /// A storage's name and kind can't change once it's added: its files are recorded under its name.
 /// </summary>
 public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue, EnvironmentService environments, LicenseService licenses,
-    ProjectVault vault, ProjectIntegrations integrations, AppHostManager hosts)
+    ProjectVault vault, ProjectConnectors connectors, AppHostManager hosts)
 {
     /// <summary>The storages in an environment: at the head of Development, or at another's applied commit.</summary>
     public async Task<StorageList> ListAsync(GearsProject project, EnvironmentSlug slug, CancellationToken token = default)
     {
         var (commit, file) = await FileAsync(project, slug, token);
-        var kinds = integrations.StorageKinds(project, slug);
+        var kinds = connectors.StorageKinds(project, slug);
         var set = LocationsSet(project, slug);
         return new StorageList(commit, [.. file.Storages.Select(s => View(s, kinds, set))], kinds);
     }
@@ -64,7 +64,7 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
     {
         var (_, file) = await FileAsync(project, slug, token);
         var storage = StorageDefinitions.Find(file, name) ?? throw NoStorage(project, slug, name);
-        return View(storage, integrations.StorageKinds(project, slug), LocationsSet(project, slug));
+        return View(storage, connectors.StorageKinds(project, slug), LocationsSet(project, slug));
     }
 
     /// <summary>
@@ -74,7 +74,7 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
     /// <exception cref="GearsException">It has problems (<see cref="StorageDefinitions.Problems"/>), the name is taken, or there's no such storage to save.</exception>
     public async Task<StorageView> SaveAsync(GearsProject project, GearsUser user, StorageDefinition storage, bool adding, CancellationToken token = default)
     {
-        var kinds = integrations.StorageKinds(project, EnvironmentSlug.Development);
+        var kinds = connectors.StorageKinds(project, EnvironmentSlug.Development);
         var cleaned = Clean(storage, kinds);
         var kind = KindOf(cleaned.Kind, kinds);
         if (StorageDefinitions.Problems(cleaned, kind).FirstOrDefault() is { } problem)
@@ -171,12 +171,12 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
     public async Task<CredentialTestResult> TestAsync(GearsProject project, EnvironmentSlug slug, string name, CancellationToken token = default)
     {
         var (storage, location) = await ReadyAsync(project, slug, name, token);
-        if (ProjectIntegrations.ServerRegistry.StorageKind(storage.Kind) is not null)
+        if (ProjectConnectors.ServerRegistry.StorageKind(storage.Kind) is not null)
         {
-            await using var services = integrations.Services(project, slug);
-            return await ProjectIntegrations.ServerRegistry.TestStorageAsync(storage.Kind, location, storage.Credential, services, token);
+            await using var services = connectors.Services(project, slug);
+            return await ProjectConnectors.ServerRegistry.TestStorageAsync(storage.Kind, location, storage.Credential, services, token);
         }
-        var result = await hosts.WorkerCommandAsync(project, slug, WorkerArgs(IntegrationCommands.TestStorage, storage, location), token);
+        var result = await hosts.WorkerCommandAsync(project, slug, WorkerArgs(ConnectorCommands.TestStorage, storage, location), token);
         return new CredentialTestResult(result.GetProperty("succeeded").GetBoolean(), result.GetProperty("message").GetString() ?? "");
     }
 
@@ -187,19 +187,19 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
         var (storage, location) = await ReadyAsync(project, slug, name, token);
         if (!storage.Managed)
             throw new GearsException(GearsError.Validation, $"{storage.Name} is connected: it's made and managed outside Gears.");
-        var kind = KindOf(storage.Kind, integrations.StorageKinds(project, slug))!;
+        var kind = KindOf(storage.Kind, connectors.StorageKinds(project, slug))!;
         if (!kind.Creatable)
             throw new GearsException(GearsError.Validation, $"{kind.Name} storages are made outside Gears.");
         bool created;
         try
         {
-            if (ProjectIntegrations.ServerRegistry.StorageKind(storage.Kind) is not null)
+            if (ProjectConnectors.ServerRegistry.StorageKind(storage.Kind) is not null)
             {
-                await using var services = integrations.Services(project, slug);
-                created = await ProjectIntegrations.ServerRegistry.CreateLocationAsync(storage.Kind, location, storage.Credential, services, token);
+                await using var services = connectors.Services(project, slug);
+                created = await ProjectConnectors.ServerRegistry.CreateLocationAsync(storage.Kind, location, storage.Credential, services, token);
             }
             else
-                created = (await hosts.WorkerCommandAsync(project, slug, WorkerArgs(IntegrationCommands.CreateStorage, storage, location), token))
+                created = (await hosts.WorkerCommandAsync(project, slug, WorkerArgs(ConnectorCommands.CreateStorage, storage, location), token))
                     .GetProperty("created").GetBoolean();
         }
         catch (Exception e) when (e is not (GearsException or OperationCanceledException))
@@ -223,8 +223,8 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
     {
         var (_, file) = await FileAsync(project, slug, token);
         var storage = StorageDefinitions.Find(file, name) ?? throw NoStorage(project, slug, name);
-        var kind = KindOf(storage.Kind, integrations.StorageKinds(project, slug))
-            ?? throw new GearsException(GearsError.Validation, $"{storage.Name} is a {storage.Kind} storage, which this environment doesn't know: is its integration added and built?");
+        var kind = KindOf(storage.Kind, connectors.StorageKinds(project, slug))
+            ?? throw new GearsException(GearsError.Validation, $"{storage.Name} is a {storage.Kind} storage, which this environment doesn't know: is its connector added and built?");
         return (storage, kind);
     }
 

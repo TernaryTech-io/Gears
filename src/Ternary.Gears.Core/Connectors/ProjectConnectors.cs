@@ -8,16 +8,16 @@ using Ternary.Gears.Records;
 using Ternary.Gears.Vault;
 using Ternary.Gears.Workspaces;
 
-namespace Ternary.Gears.Integrations;
+namespace Ternary.Gears.Connectors;
 
-/// <summary>What an environment can use: Gears' own credential shapes and storage kinds, and the integrations (shipped and the project's).</summary>
+/// <summary>What an environment can use: Gears' own credential shapes and storage kinds, and the connectors (shipped and the project's).</summary>
 /// <param name="Shapes">Gears' own credential shapes.</param>
 /// <param name="Storages">Gears' own storage kinds.</param>
-/// <param name="Integrations">The integrations: shipped ones first, then the project's from its Worker's catalog.</param>
-public sealed record EnvironmentIntegrations(IReadOnlyList<CredentialShapeInfo> Shapes, IReadOnlyList<StorageKindInfo> Storages, IReadOnlyList<IntegrationInfo> Integrations)
+/// <param name="Connectors">The connectors: shipped ones first, then the project's from its Worker's catalog.</param>
+public sealed record EnvironmentConnectors(IReadOnlyList<CredentialShapeInfo> Shapes, IReadOnlyList<StorageKindInfo> Storages, IReadOnlyList<ConnectorInfo> Connectors)
 {
     /// <summary>Every credential shape it knows.</summary>
-    public IEnumerable<CredentialShapeInfo> AllShapes => Shapes.Concat(Integrations.SelectMany(i => i.Credentials));
+    public IEnumerable<CredentialShapeInfo> AllShapes => Shapes.Concat(Connectors.SelectMany(i => i.Credentials));
 }
 
 /// <summary>A credential as the Studio edits it: its shape, and its fields without the secret ones' values.</summary>
@@ -29,36 +29,36 @@ public sealed record EnvironmentIntegrations(IReadOnlyList<CredentialShapeInfo> 
 public sealed record CredentialView(string Name, string? Description, string Shape, JsonObject Values, IReadOnlyList<string> SecretsSet);
 
 /// <summary>
-/// A project's integrations and credentials for the Studio: what an environment can use, saving
+/// A project's connectors and credentials for the Studio: what an environment can use, saving
 /// a credential's fields into the Vault as its shape says (a secret left blank keeps its value),
 /// reading it back without its secrets, testing it, and options for pickers. Tests and options
-/// run on the server for Gears' own and the shipped integrations, and in the environment's
+/// run on the server for Gears' own and the shipped connectors, and in the environment's
 /// running Worker for the project's own.
 /// </summary>
-public sealed class ProjectIntegrations(ProjectVault vault, NodeCatalogs catalogs, EnvironmentService environments, AppHostManager hosts,
+public sealed class ProjectConnectors(ProjectVault vault, NodeCatalogs catalogs, EnvironmentService environments, AppHostManager hosts,
     ILoggerFactory loggers, IHttpClientFactory? clients = null)
 {
-    private static readonly Lazy<IntegrationRegistry> Shipped = new(ShippedIntegrations.Registry);
+    private static readonly Lazy<ConnectorRegistry> Shipped = new(ShippedConnectors.Registry);
 
-    /// <summary>The built-ins and the shipped integrations: what the server runs itself.</summary>
-    internal static IntegrationRegistry ServerRegistry => Shipped.Value;
+    /// <summary>The built-ins and the shipped connectors: what the server runs itself.</summary>
+    internal static ConnectorRegistry ServerRegistry => Shipped.Value;
 
-    /// <summary>Every storage kind the environment knows: Gears' own, then the integrations'.</summary>
+    /// <summary>Every storage kind the environment knows: Gears' own, then the connectors'.</summary>
     public IReadOnlyList<StorageKindInfo> StorageKinds(GearsProject project, EnvironmentSlug slug)
     {
         var known = Known(project, slug);
-        return [.. known.Storages, .. known.Integrations.SelectMany(i => i.Storages)];
+        return [.. known.Storages, .. known.Connectors.SelectMany(i => i.Storages)];
     }
 
     /// <summary>What the environment can use: the catalog of its Worker's applied commit (Development's latest).</summary>
-    public EnvironmentIntegrations Known(GearsProject project, EnvironmentSlug slug)
+    public EnvironmentConnectors Known(GearsProject project, EnvironmentSlug slug)
     {
         var catalog = slug.IsDevelopment
             ? catalogs.Latest(project)
             : environments.Info(project, slug).AppliedCommit is { } commit ? catalogs.Get(project, commit) : null;
-        var shipped = IntegrationCatalog.Describe(Shipped.Value);
-        var own = (catalog?.Integrations ?? []).Where(i => !shipped.Any(s => string.Equals(s.Key, i.Key, StringComparison.OrdinalIgnoreCase)));
-        return new EnvironmentIntegrations(IntegrationCatalog.BuiltInShapes, IntegrationCatalog.BuiltInStorages, [.. shipped, .. own]);
+        var shipped = ConnectorCatalog.Describe(Shipped.Value);
+        var own = (catalog?.Connectors ?? []).Where(i => !shipped.Any(s => string.Equals(s.Key, i.Key, StringComparison.OrdinalIgnoreCase)));
+        return new EnvironmentConnectors(ConnectorCatalog.BuiltInShapes, ConnectorCatalog.BuiltInStorages, [.. shipped, .. own]);
     }
 
     /// <summary>A credential's shape and fields, without its secrets' values.</summary>
@@ -93,7 +93,7 @@ public sealed class ProjectIntegrations(ProjectVault vault, NodeCatalogs catalog
     public CredentialView Save(GearsProject project, GearsUser user, EnvironmentSlug slug, string name, string? description, string shapeKey, JsonObject fields)
     {
         var shape = Known(project, slug).AllShapes.FirstOrDefault(s => string.Equals(s.Key, shapeKey, StringComparison.OrdinalIgnoreCase))
-            ?? throw new GearsException(GearsError.Validation, $"Gears has no credential shape {shapeKey} in this environment: is its integration added and built?");
+            ?? throw new GearsException(GearsError.Validation, $"Gears has no credential shape {shapeKey} in this environment: is its connector added and built?");
         var unknown = fields.Select(f => f.Key).Where(k => !shape.Fields.Any(f => f.Name == k)).ToList();
         if (unknown.Count > 0)
             throw new GearsException(GearsError.Validation, $"{shape.Name} credentials have no {string.Join(", ", unknown)}.");
@@ -127,11 +127,11 @@ public sealed class ProjectIntegrations(ProjectVault vault, NodeCatalogs catalog
             await using var services = Services(project, slug);
             return await Shipped.Value.TestAsync(view.Shape, view.Name, services, token);
         }
-        var result = await hosts.WorkerCommandAsync(project, slug, [IntegrationCommands.TestCredential, view.Shape, view.Name], token);
+        var result = await hosts.WorkerCommandAsync(project, slug, [ConnectorCommands.TestCredential, view.Shape, view.Name], token);
         return new CredentialTestResult(result.GetProperty("succeeded").GetBoolean(), result.GetProperty("message").GetString() ?? "");
     }
 
-    /// <summary>One page of an options source's values: on the server for the shipped integrations, else in the environment's running Worker.</summary>
+    /// <summary>One page of an options source's values: on the server for the shipped connectors, else in the environment's running Worker.</summary>
     public async Task<OptionsPage> OptionsAsync(GearsProject project, EnvironmentSlug slug, string source, JsonObject settings, string? filter, string? cursor,
         CancellationToken token = default)
     {
@@ -140,7 +140,7 @@ public sealed class ProjectIntegrations(ProjectVault vault, NodeCatalogs catalog
             await using var services = Services(project, slug);
             return await Shipped.Value.OptionsAsync(source, new OptionsRequest(settings, filter, cursor), services, token);
         }
-        List<string> args = [IntegrationCommands.Options, source, "--settings", settings.ToJsonString()];
+        List<string> args = [ConnectorCommands.Options, source, "--settings", settings.ToJsonString()];
         if (filter is not null)
             args.AddRange(["--filter", filter]);
         if (cursor is not null)
@@ -160,7 +160,7 @@ public sealed class ProjectIntegrations(ProjectVault vault, NodeCatalogs catalog
         if (CredentialJson.ShapeIn(value) is not { } key || JsonNode.Parse(value!) is not JsonObject json)
             return null;
         var shape = Known(project, slug).AllShapes.FirstOrDefault(s => string.Equals(s.Key, key, StringComparison.OrdinalIgnoreCase))
-            ?? throw new GearsException(GearsError.Validation, $"{name} is a {key} credential, which this environment doesn't know: is its integration added and built?");
+            ?? throw new GearsException(GearsError.Validation, $"{name} is a {key} credential, which this environment doesn't know: is its connector added and built?");
         return (json, shape);
     }
 
@@ -170,7 +170,7 @@ public sealed class ProjectIntegrations(ProjectVault vault, NodeCatalogs catalog
         var services = new ServiceCollection();
         var secrets = new VaultSecrets(vault, project, slug);
         services.AddSingleton<IGearsSecrets>(secrets);
-        services.AddSingleton<IIntegrationCredentials>(new VaultCredentials(secrets));
+        services.AddSingleton<IConnectorCredentials>(new VaultCredentials(secrets));
         services.AddSingleton(loggers);
         services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
         if (clients is not null)

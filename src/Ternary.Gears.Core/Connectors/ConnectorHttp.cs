@@ -3,10 +3,10 @@ using System.Net;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace Ternary.Gears.Integrations;
+namespace Ternary.Gears.Connectors;
 
-/// <summary>How an integration's HTTP client behaves.</summary>
-public sealed record IntegrationHttpOptions
+/// <summary>How a connector's HTTP client behaves.</summary>
+public sealed record ConnectorHttpOptions
 {
     /// <summary>The service's base address; requests may then be relative.</summary>
     public Uri? BaseAddress { get; init; }
@@ -28,7 +28,7 @@ public sealed record IntegrationHttpOptions
 }
 
 /// <summary>
-/// The HTTP layer every REST integration shares: it signs each try in (so a refreshed token is
+/// The HTTP layer every REST connector shares: it signs each try in (so a refreshed token is
 /// used), retries what's safe to retry, keeps to a rate limit, and logs each request (never its
 /// headers, body or query, which can hold secrets).
 /// </summary>
@@ -40,18 +40,18 @@ public sealed record IntegrationHttpOptions
 /// request's content is buffered first so it can be sent again.
 /// </para>
 /// <para>
-/// Integrations built on a service's own SDK (S3, Microsoft Graph) use the SDK's client instead;
+/// Connectors built on a service's own SDK (S3, Microsoft Graph) use the SDK's client instead;
 /// the credential, options and capability layers are the same.
 /// </para>
 /// </remarks>
-public static class IntegrationHttp
+public static class ConnectorHttp
 {
     /// <summary>A client with the pipeline: logging, the rate limit, retries, then signing in, over <paramref name="inner"/>.</summary>
     /// <param name="authenticate">Signs a try in; null for none.</param>
     /// <param name="options">How it behaves; null for the defaults.</param>
     /// <param name="logger">Where requests are logged (at Debug, failures at Warning).</param>
     /// <param name="inner">What sends the requests; null for a new <see cref="SocketsHttpHandler"/>.</param>
-    public static HttpClient Create(Func<HttpRequestMessage, CancellationToken, ValueTask>? authenticate, IntegrationHttpOptions? options = null,
+    public static HttpClient Create(Func<HttpRequestMessage, CancellationToken, ValueTask>? authenticate, ConnectorHttpOptions? options = null,
         ILogger? logger = null, HttpMessageHandler? inner = null)
     {
         options ??= new();
@@ -71,7 +71,7 @@ public static class IntegrationHttp
 
     /// <summary>A client whose tries are signed in with credentials, through <paramref name="authentication"/>.</summary>
     public static HttpClient Create<TCredentials>(ICredentialAuthentication<TCredentials> authentication, TCredentials credentials,
-        IntegrationHttpOptions? options = null, ILogger? logger = null, HttpMessageHandler? inner = null) where TCredentials : class
+        ConnectorHttpOptions? options = null, ILogger? logger = null, HttpMessageHandler? inner = null) where TCredentials : class
         => Create((request, token) => authentication.ApplyAsync(request, credentials, token), options, logger, inner);
 
     /// <summary>What a request is logged as: its method, and its address without the query.</summary>
@@ -115,7 +115,7 @@ public static class IntegrationHttp
         }
     }
 
-    private sealed class RetryHandler(IntegrationHttpOptions options, ILogger logger) : DelegatingHandler
+    private sealed class RetryHandler(ConnectorHttpOptions options, ILogger logger) : DelegatingHandler
     {
         private static readonly HashSet<HttpMethod> Repeatable = [HttpMethod.Get, HttpMethod.Head, HttpMethod.Options, HttpMethod.Put, HttpMethod.Delete];
 

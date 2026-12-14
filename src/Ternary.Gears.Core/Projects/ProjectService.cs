@@ -77,7 +77,7 @@ public sealed class ProjectService(
     public static IReadOnlyList<DataSourceProvider> ProjectProviders { get; } =
     [
         DataSourceProvider.PgSql, DataSourceProvider.MsSql, DataSourceProvider.MySql,
-        DataSourceProvider.MongoDb, DataSourceProvider.LiteDb, DataSourceProvider.SqlLite
+        DataSourceProvider.MongoDb, DataSourceProvider.LiteDb, DataSourceProvider.Sqlite
     ];
 
     /// <summary>Renames or redescribes a project. Owners only.</summary>

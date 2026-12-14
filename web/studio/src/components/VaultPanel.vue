@@ -33,8 +33,8 @@ async function load() {
     secrets.value = listing.secrets
     // Which credentials' shapes have a test, and what they're called.
     if (listing.secrets.some(s => s.shape)) {
-      const known = await api.integrations(props.projectId, session.environment).catch(() => null)
-      shapeNames.value = Object.fromEntries([...(known?.shapes ?? []), ...(known?.integrations ?? []).flatMap(i => i.credentials)]
+      const known = await api.connectors(props.projectId, session.environment).catch(() => null)
+      shapeNames.value = Object.fromEntries([...(known?.shapes ?? []), ...(known?.connectors ?? []).flatMap(i => i.credentials)]
         .map(s => [s.key.toLowerCase(), { name: s.name, testable: s.testable }]))
     }
   } catch (e) {

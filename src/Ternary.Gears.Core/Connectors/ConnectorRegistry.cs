@@ -6,9 +6,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Ternary.Data;
 using Ternary.Gears.Pipelines;
 
-namespace Ternary.Gears.Integrations;
+namespace Ternary.Gears.Connectors;
 
-/// <summary>An integration, as Gears found it in an assembly.</summary>
+/// <summary>A connector, as Gears found it in an assembly.</summary>
 /// <param name="Key">Its key.</param>
 /// <param name="Name">Its name.</param>
 /// <param name="Description">What it's for.</param>
@@ -20,73 +20,73 @@ namespace Ternary.Gears.Integrations;
 /// <param name="Storages">The kinds of its storage capabilities.</param>
 /// <param name="Options">The keys of its options sources.</param>
 /// <param name="NodeTypes">The keys of its node types.</param>
-public sealed record IntegrationDescriptor(string Key, string Name, string? Description, string? Icon, string? DocsUrl, string? Version,
+public sealed record ConnectorDescriptor(string Key, string Name, string? Description, string? Icon, string? DocsUrl, string? Version,
     Assembly Assembly, IReadOnlyList<string> Credentials, IReadOnlyList<string> Storages, IReadOnlyList<string> Options, IReadOnlyList<string> NodeTypes);
 
-/// <summary>A kind of storage Gears can connect: built in (a folder) or an integration's.</summary>
+/// <summary>A kind of storage Gears can connect: built in (a folder) or a connector's.</summary>
 /// <param name="Kind">Its key.</param>
 /// <param name="Name">What the Studio calls it.</param>
 /// <param name="Description">What it's for.</param>
 /// <param name="Credentials">The key of the credential shape it signs in with; null for none.</param>
 /// <param name="Settings">The fields of its location.</param>
-/// <param name="Integration">The integration it's from; null for Gears' own.</param>
+/// <param name="Connector">The connector it's from; null for Gears' own.</param>
 /// <param name="Capability">What makes its storages.</param>
 public sealed record StorageKindDescriptor(string Kind, string Name, string? Description, string? Credentials,
-    IReadOnlyList<NodeSettingField> Settings, string? Integration, IStorageCapability Capability);
+    IReadOnlyList<NodeSettingField> Settings, string? Connector, IStorageCapability Capability);
 
 /// <summary>
-/// The integrations in a set of assemblies, with Gears' built-in credential shapes and storage
+/// The connectors in a set of assemblies, with Gears' built-in credential shapes and storage
 /// kinds: what's known by key when a storage is connected, a credential is read, or a picker asks
 /// for options.
 /// </summary>
 /// <remarks>
-/// An integration is an assembly with <see cref="GearsIntegrationAttribute"/>: a node project.
+/// A connector is an assembly with <see cref="GearsConnectorAttribute"/>: a node project.
 /// Its node types are found by <see cref="NodeTypeRegistry"/> as any node project's are, and
-/// tagged with its key (<see cref="NodeTypeDescriptor.Integration"/>). Credential shapes,
+/// tagged with its key (<see cref="NodeTypeDescriptor.Connector"/>). Credential shapes,
 /// capabilities and options sources are found in any assembly given, so a node project that
-/// isn't an integration can add them too.
+/// isn't a connector can add them too.
 /// </remarks>
-public sealed class IntegrationRegistry
+public sealed class ConnectorRegistry
 {
-    private readonly Dictionary<string, IntegrationDescriptor> _integrations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ConnectorDescriptor> _connectors = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CredentialShapeDescriptor> _shapes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, StorageKindDescriptor> _storages = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, IIntegrationOptions> _options = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IConnectorOptions> _options = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Func<object, IServiceProvider, CancellationToken, Task<CredentialTestResult>>> _tests = new(StringComparer.OrdinalIgnoreCase);
 
-    private IntegrationRegistry()
+    private ConnectorRegistry()
     {
-        Scan(typeof(IntegrationRegistry).Assembly, builtIn: true);
+        Scan(typeof(ConnectorRegistry).Assembly, builtIn: true);
     }
 
-    /// <summary>The integrations found.</summary>
-    public IReadOnlyCollection<IntegrationDescriptor> Integrations => _integrations.Values;
+    /// <summary>The connectors found.</summary>
+    public IReadOnlyCollection<ConnectorDescriptor> Connectors => _connectors.Values;
 
-    /// <summary>Every credential shape: the built-in ones and the integrations'.</summary>
+    /// <summary>Every credential shape: the built-in ones and the connectors'.</summary>
     public IReadOnlyCollection<CredentialShapeDescriptor> CredentialShapes => _shapes.Values;
 
-    /// <summary>Every storage kind: the built-in ones and the integrations'.</summary>
+    /// <summary>Every storage kind: the built-in ones and the connectors'.</summary>
     public IReadOnlyCollection<StorageKindDescriptor> StorageKinds => _storages.Values;
 
     /// <summary>Every options source's key.</summary>
     public IReadOnlyCollection<string> OptionsSources => _options.Keys;
 
     /// <summary>Gears' built-ins only.</summary>
-    public static IntegrationRegistry BuiltIn { get; } = new();
+    public static ConnectorRegistry BuiltIn { get; } = new();
 
     /// <summary>The built-ins and what's in the assemblies.</summary>
     /// <exception cref="ArgumentException">Two of them use one key.</exception>
-    public static IntegrationRegistry FromAssemblies(params IEnumerable<Assembly> assemblies)
+    public static ConnectorRegistry FromAssemblies(params IEnumerable<Assembly> assemblies)
     {
-        var registry = new IntegrationRegistry();
+        var registry = new ConnectorRegistry();
         foreach (var assembly in assemblies.Distinct())
-            if (assembly != typeof(IntegrationRegistry).Assembly)
+            if (assembly != typeof(ConnectorRegistry).Assembly)
                 registry.Scan(assembly, builtIn: false);
         return registry;
     }
 
-    /// <summary>The integration with the key, or null.</summary>
-    public IntegrationDescriptor? Find(string key) => _integrations.GetValueOrDefault(key);
+    /// <summary>The connector with the key, or null.</summary>
+    public ConnectorDescriptor? Find(string key) => _connectors.GetValueOrDefault(key);
 
     /// <summary>The credential shape with the key, or null.</summary>
     public CredentialShapeDescriptor? Shape(string key) => _shapes.GetValueOrDefault(key);
@@ -101,7 +101,7 @@ public sealed class IntegrationRegistry
     /// <param name="kind">The storage kind.</param>
     /// <param name="settings">The location, by its JSON names.</param>
     /// <param name="credential">The credential's Vault name, for kinds that sign in.</param>
-    /// <param name="services">Services with <see cref="IIntegrationCredentials"/> (for kinds that sign in), passed on to the capability.</param>
+    /// <param name="services">Services with <see cref="IConnectorCredentials"/> (for kinds that sign in), passed on to the capability.</param>
     /// <exception cref="GearsException">The kind isn't known, a required setting is missing, or the credential can't be read.</exception>
     public IStorageProvider CreateStorage(string kind, JsonObject settings, string? credential, IServiceProvider services)
     {
@@ -116,7 +116,7 @@ public sealed class IntegrationRegistry
     /// <param name="kind">The storage kind.</param>
     /// <param name="settings">The location, by its JSON names.</param>
     /// <param name="credential">The credential's Vault name, for kinds that sign in.</param>
-    /// <param name="services">Services with <see cref="IIntegrationCredentials"/> (for kinds that sign in).</param>
+    /// <param name="services">Services with <see cref="IConnectorCredentials"/> (for kinds that sign in).</param>
     /// <param name="token">A token to cancel it.</param>
     public async Task<CredentialTestResult> TestStorageAsync(string kind, JsonObject settings, string? credential, IServiceProvider services,
         CancellationToken token = default)
@@ -161,7 +161,7 @@ public sealed class IntegrationRegistry
 
     private (IStorageCapability Capability, object Location, object? Credentials) Open(string kind, JsonObject settings, string? credential, IServiceProvider services)
     {
-        var descriptor = StorageKind(kind) ?? throw new GearsException(GearsError.NotFound, $"Gears has no storage kind {kind}: is its integration added to the project?");
+        var descriptor = StorageKind(kind) ?? throw new GearsException(GearsError.NotFound, $"Gears has no storage kind {kind}: is its connector added to the project?");
         var capability = descriptor.Capability;
         var location = ReadSettings(capability.SettingsType, settings, $"The {descriptor.Name} storage");
         object? credentials = null;
@@ -169,8 +169,8 @@ public sealed class IntegrationRegistry
         {
             if (string.IsNullOrWhiteSpace(credential))
                 throw new GearsException(GearsError.Validation, $"{descriptor.Name} storages sign in: name a credential.");
-            var reader = services.GetService<IIntegrationCredentials>()
-                ?? throw new InvalidOperationException("Reading credentials needs IIntegrationCredentials in the services.");
+            var reader = services.GetService<IConnectorCredentials>()
+                ?? throw new InvalidOperationException("Reading credentials needs IConnectorCredentials in the services.");
             credentials = reader.Get(credential, shape);
         }
         return (capability, location, credentials);
@@ -182,15 +182,15 @@ public sealed class IntegrationRegistry
     /// <summary>Tests a credential from the Vault with its shape's test.</summary>
     /// <param name="shape">The credential's shape.</param>
     /// <param name="credential">The credential's Vault name.</param>
-    /// <param name="services">Services with <see cref="IIntegrationCredentials"/>.</param>
+    /// <param name="services">Services with <see cref="IConnectorCredentials"/>.</param>
     /// <param name="token">A token to cancel the test.</param>
     /// <exception cref="GearsException">The shape has no test, or the credential can't be read.</exception>
     public Task<CredentialTestResult> TestAsync(string shape, string credential, IServiceProvider services, CancellationToken token = default)
     {
         var descriptor = Shape(shape) ?? throw new GearsException(GearsError.NotFound, $"Gears has no credential shape {shape}.");
         var test = _tests.GetValueOrDefault(shape) ?? throw new GearsException(GearsError.NotFound, $"{descriptor.Name} credentials have no test.");
-        var reader = services.GetService<IIntegrationCredentials>()
-            ?? throw new InvalidOperationException("Testing a credential needs IIntegrationCredentials in the services.");
+        var reader = services.GetService<IConnectorCredentials>()
+            ?? throw new InvalidOperationException("Testing a credential needs IConnectorCredentials in the services.");
         return test(reader.Get(credential, descriptor.Type), services, token);
     }
 
@@ -224,7 +224,7 @@ public sealed class IntegrationRegistry
 
     private void Scan(Assembly assembly, bool builtIn)
     {
-        var integration = builtIn ? null : assembly.GetCustomAttribute<GearsIntegrationAttribute>();
+        var connector = builtIn ? null : assembly.GetCustomAttribute<GearsConnectorAttribute>();
         Type[] types;
         try
         {
@@ -239,39 +239,39 @@ public sealed class IntegrationRegistry
         {
             if (type.GetCustomAttribute<CredentialShapeAttribute>() is { } shape)
             {
-                AddShape(type, shape, integration?.Key);
+                AddShape(type, shape, connector?.Key);
                 shapes.Add(shape.Key);
             }
             if (typeof(IStorageCapability).IsAssignableFrom(type) && type.GetConstructor(Type.EmptyTypes) is not null)
             {
                 var capability = (IStorageCapability)Activator.CreateInstance(type)!;
-                AddStorage(capability, integration?.Key);
+                AddStorage(capability, connector?.Key);
                 storages.Add(capability.Kind);
             }
             if (type.GetConstructor(Type.EmptyTypes) is not null)
                 foreach (var tested in type.GetInterfaces().Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICredentialTest<>)))
                     AddTest(type, tested);
-            if (typeof(IIntegrationOptions).IsAssignableFrom(type) && type.GetConstructor(Type.EmptyTypes) is not null)
+            if (typeof(IConnectorOptions).IsAssignableFrom(type) && type.GetConstructor(Type.EmptyTypes) is not null)
             {
-                var source = (IIntegrationOptions)Activator.CreateInstance(type)!;
+                var source = (IConnectorOptions)Activator.CreateInstance(type)!;
                 if (_options.TryGetValue(source.Key, out var existing) && existing.GetType() != type)
                     throw new ArgumentException($"Two options sources use the key {source.Key}: {existing.GetType().FullName} and {type.FullName}.");
                 _options[source.Key] = source;
                 options.Add(source.Key);
             }
         }
-        if (integration is null)
+        if (connector is null)
             return;
-        if (_integrations.TryGetValue(integration.Key, out var other) && other.Assembly != assembly)
-            throw new ArgumentException($"Two integrations use the key {integration.Key}: {other.Assembly.GetName().Name} and {assembly.GetName().Name}.");
+        if (_connectors.TryGetValue(connector.Key, out var other) && other.Assembly != assembly)
+            throw new ArgumentException($"Two connectors use the key {connector.Key}: {other.Assembly.GetName().Name} and {assembly.GetName().Name}.");
         var nodeTypes = NodeTypeRegistry.FromAssemblies(assembly).Types.Select(t => t.Key).Order(StringComparer.OrdinalIgnoreCase).ToList();
         var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0]
             ?? assembly.GetName().Version?.ToString();
-        _integrations[integration.Key] = new IntegrationDescriptor(integration.Key, integration.Name, integration.Description, integration.Icon,
-            integration.DocsUrl, version, assembly, shapes, storages, options, nodeTypes);
+        _connectors[connector.Key] = new ConnectorDescriptor(connector.Key, connector.Name, connector.Description, connector.Icon,
+            connector.DocsUrl, version, assembly, shapes, storages, options, nodeTypes);
     }
 
-    private void AddShape(Type type, CredentialShapeAttribute shape, string? integration)
+    private void AddShape(Type type, CredentialShapeAttribute shape, string? connector)
     {
         if (_shapes.TryGetValue(shape.Key, out var existing) && existing.Type != type)
             throw new ArgumentException($"Two credential shapes use the key {shape.Key}: {existing.Type.FullName} and {type.FullName}.");
@@ -283,7 +283,7 @@ public sealed class IntegrationRegistry
                 return new CredentialFieldDescriptor(f.Name, f.Label, f.Type, field?.Secret ?? false, f.Required, field?.Help ?? f.Description, f.Options, f.Default);
             })
             .ToList();
-        _shapes[shape.Key] = new CredentialShapeDescriptor(shape.Key, shape.Name, shape.Kind, shape.Description, type, fields, integration);
+        _shapes[shape.Key] = new CredentialShapeDescriptor(shape.Key, shape.Name, shape.Kind, shape.Description, type, fields, connector);
     }
 
     private void AddTest(Type type, Type tested)
@@ -296,12 +296,12 @@ public sealed class IntegrationRegistry
         _tests[attribute.Key] = (credentials, services, token) => (Task<CredentialTestResult>)method.Invoke(instance, [credentials, services, token])!;
     }
 
-    private void AddStorage(IStorageCapability capability, string? integration)
+    private void AddStorage(IStorageCapability capability, string? connector)
     {
         if (_storages.TryGetValue(capability.Kind, out var existing) && existing.Capability.GetType() != capability.GetType())
             throw new ArgumentException($"Two storage capabilities use the kind {capability.Kind}: {existing.Capability.GetType().FullName} and {capability.GetType().FullName}.");
         var credentials = capability.CredentialsType is { } shape ? CredentialJson.ShapeOf(shape) : null;
         _storages[capability.Kind] = new StorageKindDescriptor(capability.Kind, capability.Name, capability.Description, credentials,
-            NodeTypeRegistry.FieldsOf(capability.SettingsType), integration, capability);
+            NodeTypeRegistry.FieldsOf(capability.SettingsType), connector, capability);
     }
 }

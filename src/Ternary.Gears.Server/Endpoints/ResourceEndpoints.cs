@@ -96,7 +96,7 @@ internal static class ResourceEndpoints
             var user = context.CurrentUser();
             var provider = request.Provider ?? DataSourceProvider.PgSql;
             // Without one, the first save can't create the database; file providers have a default.
-            if (string.IsNullOrWhiteSpace(request.ConnectionString) && provider is not (DataSourceProvider.SqlLite or DataSourceProvider.LiteDb))
+            if (string.IsNullOrWhiteSpace(request.ConnectionString) && provider is not (DataSourceProvider.Sqlite or DataSourceProvider.LiteDb))
                 throw new GearsException(GearsError.Validation, "Enter the Development database's connection string.");
             var project = service.Create(user, request.Name, request.Description, provider, request.ConnectionString);
             return Results.Created($"/api/projects/{project.Id}", ProjectDto.From(service.Get(user, project.Id)));

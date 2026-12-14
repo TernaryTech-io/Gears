@@ -63,7 +63,7 @@ async function choose(event: Event) {
 // The project: its name and Development's database.
 const providers = ref<ProviderInfo[]>([])
 const form = ref({ name: '', provider: 'PgSql' as Provider, connectionString: '' })
-const providerNames: Record<Provider, string> = { PgSql: 'PostgreSQL', MsSql: 'SQL Server', MySql: 'MySQL', SqlLite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB' }
+const providerNames: Record<Provider, string> = { PgSql: 'PostgreSQL', MsSql: 'SQL Server', MySql: 'MySQL', Sqlite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB' }
 const providerItems = computed(() => providers.value.map(p => ({ value: p.provider, label: providerNames[p.provider] + (p.provider === file.value?.document.provider ? ' (as designed)' : '') })))
 const connectionReady = ref(false)
 const projectReady = computed(() => !!form.value.name.trim() && connectionReady.value)

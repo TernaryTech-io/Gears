@@ -33,7 +33,7 @@ public class VaultCipherTests
     }
 
     [Theory]
-    [InlineData(DataSourceProvider.SqlLite)]
+    [InlineData(DataSourceProvider.Sqlite)]
     [InlineData(DataSourceProvider.MsSql)]
     [InlineData(DataSourceProvider.PgSql)]
     [InlineData(DataSourceProvider.MySql)]

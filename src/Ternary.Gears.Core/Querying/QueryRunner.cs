@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using MongoDB.Driver;
@@ -36,10 +37,11 @@ public sealed record QueryResult(IReadOnlyList<QueryColumn> Columns, IReadOnlyLi
 /// in the database where it can enforce that, and raw queries are checked before they run.
 /// </summary>
 /// <remarks>
-/// Read-only enforcement: SQLite opens the file read-only, PostgreSQL and MySQL run in read-only
-/// transactions, SQL Server rolls back. Raw SQL that reads must be one statement without
-/// data-changing keywords; raw MongoDB commands must be <c>find</c>, <c>aggregate</c> (without
-/// <c>$out</c>/<c>$merge</c>), <c>count</c> or <c>distinct</c>; raw LiteDB queries must be a <c>SELECT</c>.
+/// Read-only enforcement: SQLite and DuckDB open the file read-only, PostgreSQL and MySQL run in
+/// read-only transactions, SQL Server and Snowflake roll back. Raw SQL that reads must be one
+/// statement without data-changing keywords; raw MongoDB commands must be <c>find</c>,
+/// <c>aggregate</c> (without <c>$out</c>/<c>$merge</c>), <c>count</c> or <c>distinct</c>; raw LiteDB
+/// queries must be a <c>SELECT</c>. Azure Cosmos DB's queries can only read.
 /// </remarks>
 public sealed partial class QueryRunner
 {
@@ -49,10 +51,18 @@ public sealed partial class QueryRunner
     private const int TimeoutSeconds = 30;
 
     /// <summary>Runs a translated builder query: the rows and the total.</summary>
+    /// <param name="provider">The database.</param>
+    /// <param name="connectionString">Where it is.</param>
+    /// <param name="query">The query.</param>
+    /// <param name="container">Azure Cosmos DB: the container the query reads (its source's stored name), unless it joins.</param>
+    /// <param name="token">Cancels it.</param>
     /// <exception cref="GearsException">The database refused the query or couldn't be reached.</exception>
-    public Task<QueryResult> RunAsync(DataSourceProvider provider, string connectionString, TranslatedQuery query, CancellationToken token = default)
+    public Task<QueryResult> RunAsync(DataSourceProvider provider, string connectionString, TranslatedQuery query, CancellationToken token = default,
+        string? container = null)
         => Guard(provider, async () => provider switch
         {
+            DataSourceProvider.Cosmos when query.Joined is not null => await JoinCosmosAsync(connectionString, query, token),
+            DataSourceProvider.Cosmos => await RunCosmosAsync(connectionString, container, query, token),
             DataSourceProvider.MongoDb when query.MongoAggregate is not null => await RunMongoAggregateAsync(connectionString, query, token),
             DataSourceProvider.MongoDb => await RunMongoAsync(connectionString, query, token),
             DataSourceProvider.LiteDb when query.Joined is not null => JoinLiteDb(connectionString, query),
@@ -64,7 +74,7 @@ public sealed partial class QueryRunner
     /// <summary>Runs a query written in the database's language.</summary>
     /// <param name="provider">The database.</param>
     /// <param name="connectionString">Where it is.</param>
-    /// <param name="text">SQL, a MongoDB command document (JSON) or a LiteDB query.</param>
+    /// <param name="text">SQL, a MongoDB command document (JSON), a LiteDB query, or an Azure Cosmos DB query naming its container in <c>FROM</c>.</param>
     /// <param name="allowWrites">Whether the query may change data; otherwise it's checked and run read-only.</param>
     /// <param name="token">Cancels it.</param>
     /// <exception cref="GearsException">The query isn't allowed, or the database refused it.</exception>
@@ -76,6 +86,7 @@ public sealed partial class QueryRunner
         {
             DataSourceProvider.MongoDb => await RunMongoCommandAsync(connectionString, text, allowWrites, token),
             DataSourceProvider.LiteDb => RunLiteDbRaw(connectionString, text, allowWrites),
+            DataSourceProvider.Cosmos => await RunCosmosRawAsync(connectionString, text, token),
             _ => await RunSqlAsync(provider, connectionString, CheckSql(text, allowWrites), null, [], null, allowWrites, token)
         });
     }
@@ -101,29 +112,50 @@ public sealed partial class QueryRunner
                 return await TestMongoAsync(connectionString, watch, timeout.Token);
             if (provider == DataSourceProvider.LiteDb)
                 return await Task.Run(() => TestLiteDb(connectionString, watch), timeout.Token);
-            if (provider == DataSourceProvider.DuckDb)
-                RequireDuckDbFile(connectionString);
+            if (provider == DataSourceProvider.Cosmos)
+                return await TestCosmosAsync(connectionString, watch, timeout.Token);
             await using var connection = Factory(provider).CreateConnection()!;
-            connection.ConnectionString = provider == DataSourceProvider.SqlLite ? ReadOnlySqlite(connectionString) : connectionString;
+            connection.ConnectionString = ReadOnly(provider, connectionString);
             await connection.OpenAsync(timeout.Token);
             await using var command = connection.CreateCommand();
-            command.CommandText = "SELECT 1";
+            // Snowflake's connection doesn't know its server's version; a query does.
+            command.CommandText = provider == DataSourceProvider.Snowflake ? "SELECT CURRENT_VERSION()" : "SELECT 1";
             command.CommandTimeout = (int)TestTimeout.TotalSeconds;
-            await command.ExecuteScalarAsync(timeout.Token);
-            var database = string.IsNullOrEmpty(connection.Database) && provider == DataSourceProvider.SqlLite
-                ? new SqliteConnectionStringBuilder(connectionString).DataSource
+            var answer = await command.ExecuteScalarAsync(timeout.Token);
+            var database = string.IsNullOrEmpty(connection.Database) && provider is DataSourceProvider.Sqlite or DataSourceProvider.DuckDb
+                ? Path.GetFileName(provider == DataSourceProvider.Sqlite
+                    ? new SqliteConnectionStringBuilder(connectionString).DataSource
+                    : new Ternary.Data.DuckDb.DuckDbConnectionString(connectionString).DataSource)
                 : connection.Database;
-            return new ConnectionTest(connection.ServerVersion, string.IsNullOrEmpty(database) ? null : database, watch.ElapsedMilliseconds);
+            var version = provider == DataSourceProvider.Snowflake ? Convert.ToString(answer, CultureInfo.InvariantCulture) : connection.ServerVersion;
+            return new ConnectionTest(version, string.IsNullOrEmpty(database) ? null : database, watch.ElapsedMilliseconds);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new GearsException(GearsError.Validation, $"{provider}: no answer in {TestTimeout.TotalSeconds:0} seconds. Check the server's name and port, and that Gears' server can reach it.");
+            throw new GearsException(GearsError.Validation, $"{Modeling.ExternalDataSources.ProviderName(provider)}: no answer in {TestTimeout.TotalSeconds:0} seconds. Check the server's name and port, and that Gears' server can reach it.");
+        }
+        catch (Microsoft.Azure.Cosmos.CosmosException e)
+        {
+            throw new GearsException(GearsError.Validation, $"{Modeling.ExternalDataSources.ProviderName(provider)}: {Data.CosmosConnection.Describe(e)}", e);
         }
         catch (Exception e) when (e is DbException or InvalidOperationException or ArgumentException or FormatException or KeyNotFoundException or System.Net.Sockets.SocketException
-            or MongoException or Mongo.BsonException or Lite.LiteException or TimeoutException or IOException or UnauthorizedAccessException)
+            or MongoException or Mongo.BsonException or Lite.LiteException or TimeoutException or IOException or UnauthorizedAccessException or HttpRequestException)
         {
-            throw new GearsException(GearsError.Validation, $"{provider}: {e.GetBaseException().Message}", e);
+            throw new GearsException(GearsError.Validation, $"{Modeling.ExternalDataSources.ProviderName(provider)}: {e.GetBaseException().Message}", e);
         }
+    }
+
+    /// <summary>
+    /// Azure Cosmos DB: the account reached with its key, and the database the connection string
+    /// names (<see cref="Data.CosmosConnection"/>) read.
+    /// </summary>
+    private static async Task<ConnectionTest> TestCosmosAsync(string connectionString, Stopwatch watch, CancellationToken token)
+    {
+        var connection = Data.CosmosConnection.Parse(connectionString);
+        using var client = connection.Open(TestTimeout);
+        var account = await client.ReadAccountAsync();
+        await connection.DatabaseOn(client).ReadAsync(cancellationToken: token);
+        return new ConnectionTest($"account {account.Id}", connection.Database, watch.ElapsedMilliseconds);
     }
 
     /// <summary>MongoDB: the database the connection string names, pinged, and the server's version.</summary>
@@ -156,9 +188,14 @@ public sealed partial class QueryRunner
         {
             return await run();
         }
-        catch (Exception e) when (e is DbException or MongoException or Lite.LiteException or FormatException or Mongo.BsonException or InvalidOperationException or ArgumentException)
+        catch (Microsoft.Azure.Cosmos.CosmosException e)
         {
-            throw new GearsException(GearsError.Validation, $"{provider}: {e.Message}", e);
+            throw new GearsException(GearsError.Validation, $"{Modeling.ExternalDataSources.ProviderName(provider)}: {Data.CosmosConnection.Describe(e)}", e);
+        }
+        catch (Exception e) when (e is DbException or MongoException or Lite.LiteException or FormatException or Mongo.BsonException or InvalidOperationException or ArgumentException
+            or HttpRequestException)
+        {
+            throw new GearsException(GearsError.Validation, $"{Modeling.ExternalDataSources.ProviderName(provider)}: {e.Message}", e);
         }
     }
 
@@ -169,9 +206,9 @@ public sealed partial class QueryRunner
     {
         var watch = Stopwatch.StartNew();
         if (provider == DataSourceProvider.DuckDb)
-            RequireDuckDbFile(connectionString);
+            Data.DuckDbFiles.Require(connectionString);
         await using var connection = Factory(provider).CreateConnection()!;
-        connection.ConnectionString = provider == DataSourceProvider.SqlLite && !write ? ReadOnlySqlite(connectionString) : connectionString;
+        connection.ConnectionString = write ? connectionString : ReadOnly(provider, connectionString);
         await connection.OpenAsync(token);
 
         // MySQL's read-only transactions must be started by SQL; ADO.NET's BeginTransaction can't.
@@ -252,9 +289,12 @@ public sealed partial class QueryRunner
         foreach (var parameter in parameters)
         {
             var p = command.CreateParameter();
-            // DuckDB.NET names parameters without the $ its SQL writes; the others take @name.
-            p.ParameterName = provider == DataSourceProvider.DuckDb ? parameter.Name : "@" + parameter.Name;
+            // DuckDB.NET and Snowflake name parameters without the $ or : their SQL writes; the others take @name.
+            p.ParameterName = provider is DataSourceProvider.DuckDb or DataSourceProvider.Snowflake ? parameter.Name : "@" + parameter.Name;
             p.Value = parameter.Value ?? DBNull.Value;
+            // Snowflake's connector binds a value as its DbType says (text unless told).
+            if (provider == DataSourceProvider.Snowflake && SnowflakeType(parameter.Value) is { } type)
+                p.DbType = type;
             command.Parameters.Add(p);
         }
         return command;
@@ -268,29 +308,43 @@ public sealed partial class QueryRunner
 
     private static DbProviderFactory Factory(DataSourceProvider provider) => provider switch
     {
-        DataSourceProvider.SqlLite => SqliteFactory.Instance,
+        DataSourceProvider.Sqlite => SqliteFactory.Instance,
         DataSourceProvider.PgSql => Npgsql.NpgsqlFactory.Instance,
         DataSourceProvider.MsSql => Microsoft.Data.SqlClient.SqlClientFactory.Instance,
         DataSourceProvider.MySql => MySql.Data.MySqlClient.MySqlClientFactory.Instance,
         DataSourceProvider.DuckDb => DuckDB.NET.Data.DuckDBClientFactory.Instance,
-        _ => throw new GearsException(GearsError.Validation, $"{provider} databases can't be queried.")
+        DataSourceProvider.Snowflake => Snowflake.Data.Client.SnowflakeDbFactory.Instance,
+        _ => throw new GearsException(GearsError.Validation, $"{Modeling.ExternalDataSources.ProviderName(provider)} databases can't be queried.")
+    };
+
+    /// <summary>The DbType Snowflake's connector binds a parameter's value as.</summary>
+    private static System.Data.DbType? SnowflakeType(object? value) => value switch
+    {
+        byte[] => System.Data.DbType.Binary,
+        bool => System.Data.DbType.Boolean,
+        int => System.Data.DbType.Int32,
+        long => System.Data.DbType.Int64,
+        decimal => System.Data.DbType.Decimal,
+        double or float => System.Data.DbType.Double,
+        DateTime => System.Data.DbType.DateTime,
+        DateTimeOffset => System.Data.DbType.DateTimeOffset,
+        DateOnly => System.Data.DbType.Date,
+        TimeOnly => System.Data.DbType.Time,
+        string => System.Data.DbType.String,
+        _ => null
     };
 
     /// <summary>
-    /// A DuckDB file must exist: opening a missing one would create it. In-memory databases are
-    /// private to the connection (or shared while the app holds one), so there's nothing to test.
+    /// A file opened read-only, which also fails, rather than creating it, when it's missing: SQLite
+    /// (<see cref="Data.SqlitePools.ReadOnly"/>) and DuckDB (<see cref="Data.DuckDbFiles.ReadOnly"/>).
+    /// Other databases are as given.
     /// </summary>
-    private static void RequireDuckDbFile(string connectionString)
+    private static string ReadOnly(DataSourceProvider provider, string connectionString) => provider switch
     {
-        var duck = new Ternary.Data.DuckDb.DuckDbConnectionString(connectionString);
-        if (duck.IsMemory)
-            throw new GearsException(GearsError.Validation, "DuckDb: an in-memory database lives inside the application that opened it; Gears can only query a DuckDB file.");
-        if (!duck.File.Exists)
-            throw new GearsException(GearsError.Validation, $"DuckDb: {duck.File.FullName} doesn't exist.");
-    }
-
-    /// <summary>The SQLite file opened read-only (<see cref="Data.SqlitePools.ReadOnly"/>), which also fails, rather than creating it, when it's missing.</summary>
-    private static string ReadOnlySqlite(string connectionString) => Data.SqlitePools.ReadOnly(connectionString);
+        DataSourceProvider.Sqlite => Data.SqlitePools.ReadOnly(connectionString),
+        DataSourceProvider.DuckDb => Data.DuckDbFiles.ReadOnly(connectionString),
+        _ => connectionString
+    };
 
     /// <summary>Raw SQL that may only read: one statement, no keywords that change data or settings.</summary>
     private static string CheckSql(string text, bool allowWrites)
@@ -555,6 +609,138 @@ public sealed partial class QueryRunner
         Lite.BsonType.Document or Lite.BsonType.Array => Lite.JsonSerializer.Serialize(value),
         _ => value.RawValue
     };
+
+    // ---- Azure Cosmos DB ----
+
+    /// <summary>A builder query on one container: the rows (a page past <see cref="MaxRows"/> at most) and the total.</summary>
+    private static async Task<QueryResult> RunCosmosAsync(string connectionString, string? container, TranslatedQuery query, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(container))
+            throw new GearsException(GearsError.Validation, "Azure Cosmos DB: say which container the query reads.");
+        var watch = Stopwatch.StartNew();
+        var spec = query.Command!;
+        var connection = Data.CosmosConnection.Parse(connectionString);
+        using var client = connection.Open();
+        var target = connection.DatabaseOn(client).GetContainer(container);
+        List<JsonElement> documents = [];
+        await foreach (var document in Data.CosmosConnection.QueryAsync(target, CosmosQuery(spec.Select, spec.Parameters), MaxRows + 1, token))
+        {
+            documents.Add(document);
+            if (documents.Count > MaxRows)
+                break;
+        }
+        long total = 0;
+        await foreach (var count in Data.CosmosConnection.QueryAsync(target, CosmosQuery(spec.Count, spec.Parameters), token: token))
+            total += count.GetInt64();
+
+        // Each column is named for its field: the translator aliases those stored under another name.
+        var columns = query.Columns.Select(f => new QueryColumn(f.Name, f.Type)).ToList();
+        var rows = documents.Take(MaxRows)
+            .Select(d => query.Columns.Select(f => Display(FromJson(Field(d, f.Name) ?? Field(d, f.StoredName), f.Type), f.Type)).ToArray())
+            .ToList();
+        return new QueryResult(columns, rows, total, null, documents.Count > MaxRows, watch.ElapsedMilliseconds);
+    }
+
+    /// <summary>
+    /// A joined query on Azure Cosmos DB, which can't join containers: each is read whole (at most
+    /// <see cref="MaxJoinedRecords"/> documents), and joined, filtered, sorted and paged (or grouped
+    /// and totalled) here (<see cref="MemoryQuery"/>), as for LiteDB.
+    /// </summary>
+    private static async Task<QueryResult> JoinCosmosAsync(string connectionString, TranslatedQuery query, CancellationToken token)
+    {
+        var watch = Stopwatch.StartNew();
+        var spec = query.Joined!;
+        var connection = Data.CosmosConnection.Parse(connectionString);
+        using var client = connection.Open();
+        var database = connection.DatabaseOn(client);
+        var records = new Dictionary<string, List<Func<string, object?>>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var read in spec.Reads)
+        {
+            List<Func<string, object?>> found = [];
+            await foreach (var document in Data.CosmosConnection.QueryAsync(database.GetContainer(read.Collection), new("SELECT * FROM c"), token: token))
+            {
+                if (found.Count == MaxJoinedRecords)
+                    throw new GearsException(GearsError.Validation,
+                        $"{read.Source} has more than {MaxJoinedRecords:N0} documents, too many to join in memory: Azure Cosmos DB can't join containers, so Gears reads each one to. Query it without the join.");
+                found.Add(name => FromJson(Field(document, name), null));
+            }
+            records[read.Source] = found;
+        }
+        var result = MemoryQuery.Run(spec.Query, spec.Sources, name => records.GetValueOrDefault(name) ?? []);
+        var columns = result.Columns.Select(f => new QueryColumn(f.Name, f.Type)).ToList();
+        var rows = result.Rows.Take(MaxRows).Select(r => r.Select((v, i) => Display(v, columns[i].Type)).ToArray()).ToList();
+        return new QueryResult(columns, rows, result.Total, null, result.Rows.Count > MaxRows, watch.ElapsedMilliseconds);
+    }
+
+    /// <summary>
+    /// A query written in Cosmos DB's SQL, which only reads. It runs on the container its
+    /// <c>FROM</c> names (<c>SELECT * FROM Orders o</c>), or the database's only one.
+    /// </summary>
+    private static async Task<QueryResult> RunCosmosRawAsync(string connectionString, string text, CancellationToken token)
+    {
+        var watch = Stopwatch.StartNew();
+        var connection = Data.CosmosConnection.Parse(connectionString);
+        using var client = connection.Open();
+        var database = connection.DatabaseOn(client);
+        List<string> containers = [];
+        using (var iterator = database.GetContainerQueryIterator<Microsoft.Azure.Cosmos.ContainerProperties>())
+            while (iterator.HasMoreResults)
+                containers.AddRange((await iterator.ReadNextAsync(token)).Select(c => c.Id));
+        var named = CosmosFrom().Match(text) is { Success: true } match ? match.Groups[1].Value : null;
+        var container = containers.FirstOrDefault(c => string.Equals(c, named, StringComparison.Ordinal))
+            ?? containers.FirstOrDefault(c => string.Equals(c, named, StringComparison.OrdinalIgnoreCase))
+            ?? (containers.Count == 1 ? containers[0] : null)
+            ?? throw new GearsException(GearsError.Validation, containers.Count == 0
+                ? $"Azure Cosmos DB: {connection.Database} has no containers to query."
+                : $"Azure Cosmos DB: name the container in FROM, as in SELECT * FROM {containers[0]} c. {connection.Database} has {string.Join(", ", containers)}.");
+
+        List<JsonElement> documents = [];
+        await foreach (var document in Data.CosmosConnection.QueryAsync(database.GetContainer(container), new(text), MaxRows + 1, token))
+        {
+            documents.Add(document);
+            if (documents.Count > MaxRows)
+                break;
+        }
+        var result = Documents(documents.Take(MaxRows).Select(d => d.ValueKind == JsonValueKind.Object
+            ? d.EnumerateObject().Select(p => (p.Name, FromJson(p.Value, null)))
+            : new[] { ("value", FromJson(d, null)) }), null, watch.ElapsedMilliseconds);
+        return result with { Truncated = documents.Count > MaxRows };
+    }
+
+    /// <summary>The container a raw query names: <c>FROM Orders o</c>.</summary>
+    [GeneratedRegex(@"\bFROM\s+([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.IgnoreCase)]
+    private static partial Regex CosmosFrom();
+
+    private static Microsoft.Azure.Cosmos.QueryDefinition CosmosQuery(string text, IReadOnlyList<QueryParameter> parameters)
+    {
+        var definition = new Microsoft.Azure.Cosmos.QueryDefinition(text);
+        foreach (var parameter in parameters)
+            definition.WithParameter("@" + parameter.Name, parameter.Value);
+        return definition;
+    }
+
+    private static JsonElement? Field(JsonElement document, string name)
+        => document.ValueKind == JsonValueKind.Object && document.TryGetProperty(name, out var value) ? value : null;
+
+    /// <summary>A JSON value as the Studio shows it: numbers as the field's type, objects and arrays as JSON.</summary>
+    private static object? FromJson(JsonElement? json, QueryFieldType? type)
+    {
+        if (json is not { } value)
+            return null;
+        return value.ValueKind switch
+        {
+            JsonValueKind.Null or JsonValueKind.Undefined => null,
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Number when type == QueryFieldType.Decimal && value.TryGetDecimal(out var d) => d,
+            JsonValueKind.Number when type == QueryFieldType.Double => value.GetDouble(),
+            JsonValueKind.Number when value.TryGetInt64(out var l) => l,
+            JsonValueKind.Number when value.TryGetDecimal(out var d) => d,
+            JsonValueKind.Number => value.GetDouble(),
+            _ => value.GetRawText()
+        };
+    }
 
     // ---- Results ----
 

@@ -365,13 +365,13 @@ public sealed class EnvironmentService(
 
     private string? DefaultConnectionString(GearsProject project, EnvironmentSlug slug)
     {
-        if (project.Provider is not (DataSourceProvider.SqlLite or DataSourceProvider.LiteDb))
+        if (project.Provider is not (DataSourceProvider.Sqlite or DataSourceProvider.LiteDb))
             return null;
         // The folder must exist: EF's Migrate() won't create it.
         var folder = Directory.CreateDirectory(Path.Combine(options.Value.EnvironmentsPath, project.Slug)).FullName.Replace('\\', '/');
         return project.Provider switch
         {
-            DataSourceProvider.SqlLite => $"Data Source={folder}/{slug}.db;Foreign Keys=True",
+            DataSourceProvider.Sqlite => $"Data Source={folder}/{slug}.db;Foreign Keys=True",
             DataSourceProvider.LiteDb => $"Filename={folder}/{slug}.litedb",
             _ => null
         };

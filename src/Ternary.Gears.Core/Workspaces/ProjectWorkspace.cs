@@ -164,10 +164,11 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     {
         folder ??= Root(project);
         List<string> changed = [];
-        // A Worker in the code from before the engine moved into Ternary.Gears.Core: its project
-        // and the package versions both name Core, or the build fails (NU1010).
-        if (WorkerProject.MoveOffRuntime(folder, project.RootNamespace))
-            changed.Add("Moved the Worker off Ternary.Gears.Runtime onto Ternary.Gears.Core.");
+        // A Worker in the code from before one of Gears' packages was renamed (the engine into
+        // Ternary.Gears.Core, the S3 integration into Ternary.Gears.Connectors.S3): its project
+        // and the package versions both name the new one, or the build fails (NU1010).
+        if (WorkerProject.MoveOffOldPackages(folder, project.RootNamespace))
+            changed.Add("Moved the Worker onto the renamed Gears packages.");
         var config = Path.Combine(folder, "nuget.config");
         if (File.Exists(config))
         {
@@ -655,17 +656,17 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
 
     /// <summary>
     /// The files of a new node project named <paramref name="name"/> (the <c>gears-node</c>
-    /// template), at the engine version and package feed of the project's Worker. An integration
-    /// (<paramref name="integration"/>) also has the template's <c>Integration/</c> folder: its
+    /// template), at the engine version and package feed of the project's Worker. A connector
+    /// (<paramref name="connector"/>) also has the template's <c>Connector/</c> folder: its
     /// descriptor, a credentials shape with its authentication and test, its functions and a node.
     /// </summary>
-    public IReadOnlyList<(string Path, string Text)> NodeProjectFiles(GearsProject project, string name, bool integration = false)
-        => NodeProjectFiles(project, name, integration, Options.TemplatesPath);
+    public IReadOnlyList<(string Path, string Text)> NodeProjectFiles(GearsProject project, string name, bool connector = false)
+        => NodeProjectFiles(project, name, connector, Options.TemplatesPath);
 
-    /// <summary>The <c>gears-node</c> template's folder that only an integration has.</summary>
-    public const string IntegrationFolder = "Integration/";
+    /// <summary>The <c>gears-node</c> template's folder that only a connector has.</summary>
+    public const string ConnectorFolder = "Connector/";
 
-    private IReadOnlyList<(string Path, string Text)> NodeProjectFiles(GearsProject project, string name, bool integration, string templates)
+    private IReadOnlyList<(string Path, string Text)> NodeProjectFiles(GearsProject project, string name, bool connector, string templates)
     {
         var folder = Path.Combine(Path.GetTempPath(), "gears-node", Guid.NewGuid().ToString("N"));
         try
@@ -676,7 +677,7 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
                 : TernaryDataVersion();
             var written = TemplateEngine.Instantiate(Path.Combine(templates, "gears-node"), folder, name,
                 new Dictionary<string, string> { ["ternaryDataVersion"] = version, ["packageFeed"] = Feed() },
-                path => integration || !path.StartsWith(IntegrationFolder, StringComparison.Ordinal));
+                path => connector || !path.StartsWith(ConnectorFolder, StringComparison.Ordinal));
             return [.. written.Order(StringComparer.Ordinal).Select(path => (path.Replace('\\', '/'), File.ReadAllText(Path.Combine(folder, path))))];
         }
         finally

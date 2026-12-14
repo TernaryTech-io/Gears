@@ -69,7 +69,7 @@ public class AiScaffoldServerTests
         Assert.Empty((await Ok<JsonElement>(await owner.GetAsync("/api/projects"))).EnumerateArray());
 
         // Approved: the project's made, built by the AI step by step, each step its own change, then built.
-        var made = Events(await (await owner.PostAsJsonAsync("/api/ai/scaffold", new { name = "Field Desk", provider = "SqlLite", plan, build = true }, Json)).Content.ReadAsStringAsync());
+        var made = Events(await (await owner.PostAsJsonAsync("/api/ai/scaffold", new { name = "Field Desk", provider = "Sqlite", plan, build = true }, Json)).Content.ReadAsStringAsync());
         Assert.Equal(["project", "staged"], made.Take(2).Select(e => e.GetProperty("type").GetString()));
         var id = TextOf(made, "project")!;
         Assert.Equal(["AI: Add the model Customer, add the model Job", "AI: Add the sample data for Customer, add the sample data for Job", "AI: Add the page Jobs", "AI: Change the menu"],

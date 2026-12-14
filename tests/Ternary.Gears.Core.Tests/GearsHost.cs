@@ -23,7 +23,7 @@ public sealed class GearsHost : IDisposable
             var folder = Path.Combine(Path.GetTempPath(), "ternary-gears-tests");
             Directory.CreateDirectory(folder);
             _file = Path.Combine(folder, $"{Guid.NewGuid():N}.db");
-            database = new DatabaseSettings { Provider = DataSourceProvider.SqlLite }
+            database = new DatabaseSettings { Provider = DataSourceProvider.Sqlite }
                 .UseConnection($"Data Source={_file}")
                 .UseNewDatabase();
         }

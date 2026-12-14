@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
 
-namespace Ternary.Gears.Integrations;
+namespace Ternary.Gears.Connectors;
 
 /// <summary>
-/// The Worker's integration commands, for what only it can run (a project's own integration):
+/// The Worker's connector commands, for what only it can run (a project's own connector):
 /// <list type="bullet">
 /// <item><c>gears-work test-credential &lt;shape&gt; &lt;name&gt;</c>;</item>
 /// <item><c>gears-work options &lt;source&gt; [--settings json] [--filter text] [--cursor c]</c>;</item>
@@ -12,7 +12,7 @@ namespace Ternary.Gears.Integrations;
 /// </list>
 /// Each returns its result as JSON (an <c>error</c> when it fails), as the other commands do.
 /// </summary>
-public static class IntegrationCommands
+public static class ConnectorCommands
 {
     /// <summary>The command names.</summary>
     public const string TestCredential = "test-credential", Options = "options", TestStorage = "test-storage", CreateStorage = "create-storage";
@@ -23,10 +23,10 @@ public static class IntegrationCommands
     /// <summary>Runs one of the commands, with the Worker's services (its vault among them).</summary>
     /// <param name="command">The command.</param>
     /// <param name="args">The Worker's arguments: <c>gears-work</c>, the command, then its own.</param>
-    /// <param name="registry">The integrations the Worker has.</param>
+    /// <param name="registry">The connectors the Worker has.</param>
     /// <param name="services">The Worker's services.</param>
     /// <param name="token">A token to cancel the command.</param>
-    public static async Task<JsonObject> RunAsync(string command, string[] args, IntegrationRegistry registry, IServiceProvider services, CancellationToken token = default)
+    public static async Task<JsonObject> RunAsync(string command, string[] args, ConnectorRegistry registry, IServiceProvider services, CancellationToken token = default)
     {
         try
         {
@@ -58,7 +58,7 @@ public static class IntegrationCommands
                     var made = await registry.CreateLocationAsync(args[2], Settings(args), Option(args, "--credential"), services, token);
                     return new JsonObject { ["created"] = made };
                 default:
-                    return Error($"There's no integration command {command}.");
+                    return Error($"There's no connector command {command}.");
             }
         }
         catch (GearsException e)
