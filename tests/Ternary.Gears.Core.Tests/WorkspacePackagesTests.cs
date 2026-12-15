@@ -130,9 +130,11 @@ public class WorkspacePackagesTests
         var versions = File.ReadAllText(props);
         Assert.Contains($"<PackageVersion Include=\"Ternary.Gears.Connectors.S3\" Version=\"{version}\" />", versions);
         Assert.Contains($"<PackageVersion Include=\"Ternary.Gears.Connectors.Smb\" Version=\"{version}\" />", versions);
+        Assert.Contains($"<PackageVersion Include=\"Ternary.Gears.Connectors.Sftp\" Version=\"{version}\" />", versions);
         Assert.Contains("""
                 <PackageReference Include="Ternary.Gears.Connectors.S3" />
                 <PackageReference Include="Ternary.Gears.Connectors.Smb" />
+                <PackageReference Include="Ternary.Gears.Connectors.Sftp" />
                 <PackageReference Include="Microsoft.Extensions.Hosting" />
             """, File.ReadAllText(csproj));
         Assert.Null(workspace.UpdatePackages(project));

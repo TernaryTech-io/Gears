@@ -144,7 +144,11 @@ public sealed class ProjectConnectors(ProjectVault vault, NodeCatalogs catalogs,
             return await registry.TestAsync(view.Shape, view.Name, services, token);
         }
         var result = await hosts.WorkerCommandAsync(project, slug, [ConnectorCommands.TestCredential, view.Shape, view.Name], token);
-        return new CredentialTestResult(result.GetProperty("succeeded").GetBoolean(), result.GetProperty("message").GetString() ?? "");
+        return new CredentialTestResult(result.GetProperty("succeeded").GetBoolean(), result.GetProperty("message").GetString() ?? "")
+        {
+            Fill = result.TryGetProperty("fill", out var fill) && fill.ValueKind == JsonValueKind.Object
+                ? fill.EnumerateObject().ToDictionary(f => f.Name, f => f.Value.GetString() ?? "") : null
+        };
     }
 
     /// <summary>One page of an options source's values: on the server for the shipped connectors, else in the environment's running Worker.</summary>

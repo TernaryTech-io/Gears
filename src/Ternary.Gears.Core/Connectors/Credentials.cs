@@ -155,6 +155,13 @@ public sealed record CredentialTestResult(bool Succeeded, string Message)
 
     /// <summary>It didn't.</summary>
     public static CredentialTestResult Failure(string message) => new(false, message);
+
+    /// <summary>
+    /// What the test learned for fields left empty, by field name (an SFTP server's host key):
+    /// the Studio puts them in the form, and saving keeps them. Trusted on first use, the way
+    /// <c>ssh</c> asks once, so the message should show what to check.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? Fill { get; init; }
 }
 
 /// <summary>Tests a shape's credentials against the outside system: the Studio's Test button.</summary>

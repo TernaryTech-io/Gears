@@ -367,7 +367,7 @@ FTP/FTPS (FluentFTP, MIT) waits until someone asks.
 | Connector | Library | Credential shapes | Location | Capabilities |
 |---|---|---|---|---|
 | **SMB** (Windows shares, NAS, Samba) | SMBLibrary (LGPL-3.0, used unmodified from NuGet) | `smb`: server, port (445), domain, user (empty for a guest), password | share, folder, make the folder | Folders, Rename, ServerMove, RangeReads |
-| **SFTP** (Linux servers, NAS) | SSH.NET (MIT) | `sftp-password`; `sftp-key`: user, private key (secret), passphrase | host, port (22), folder, **host key fingerprint** | Folders, Rename, ServerMove, RangeReads |
+| **SFTP** (Linux servers, NAS) | SSH.NET (MIT) | `sftp-password`; `sftp-key`: host, port (22), user, password or private key (secret) and passphrase, **host key fingerprint** | folder (in the home, or a full path), make the folder | Folders, Rename, ServerMove, RangeReads |
 | **WebDAV** (Nextcloud, ownCloud, Synology, Box) | none: `PROPFIND`, `MKCOL`, `MOVE`, `COPY` over `ConnectorHttp`, as the Drive connector does | `webdav-basic`; `webdav-bearer` | address, folder | Folders, Rename, ServerMove, ServerCopy, RangeReads (when the server honours `Range`) |
 
 - **Pickers:**
@@ -459,7 +459,7 @@ Google Drive isn't shipped.
 | C4 | Database capability | done, 2026-12-14; its installed form with C5 |
 | C5 | Installed connectors | done, 2026-12-15 |
 | C6 | Google Drive | done, 2026-12-15, against the fake Drive; a real account runs the contract with `GEARS_GOOGLE_DRIVE`. Not yet published to nuget.org |
-| C8 | File servers | SMB done, 2026-12-15 (the Linux message, the connector, shipped, its exit); SFTP and WebDAV to do |
+| C8 | File servers | SMB and SFTP done, 2026-12-15 (each shipped, with its exit test); WebDAV to do |
 
 ## Log
 
@@ -751,3 +751,36 @@ Google Drive isn't shipped.
     - `MovingFilesExitTests` fails on Linux at its held-open file (Linux deletes an open file),
       using Folder or share storage only: not from this change.
   - **Still to do:** SFTP, then WebDAV.
+- 2026-12-15: SMB committed (`15390bf`).
+- 2026-12-15: **C8: SFTP done.**
+  - **`Ternary.Gears.Connectors.Sftp`, on SSH.NET 2026.0.1:**
+    - **Credentials:** two shapes, `sftp-password` and `sftp-key`, under `[CredentialShapes] ISftpCredentials`.
+    - **Like SMB:** the server, port and host key are in the credential.
+    - **Keys:** OpenSSH or PEM. A key pasted into the one-line secret field gets its line breaks back.
+    - **Folder:** in the user's home unless it starts with `/`.
+    - **Storage:** follows `PathStorageProvider`'s rules, and leaves out links. A write is renamed into place,
+      with OpenSSH's POSIX rename when it replaces a file.
+    - **Picker and test:** a folders picker, and a credential test that signs in and reads the home folder.
+  - **Host keys:**
+    - **Learned:** a test with Host key empty connects anyway, says the server's key (`SHA256:…`, as
+      OpenSSH shows it), and returns it in the new `CredentialTestResult.Fill`. The Studio puts it in
+      the empty field, and Save keeps it: trusted on first use, as the plan says.
+      Fill reaches the form from a Worker too (`ConnectorCommands`, `ProjectConnectors`).
+    - **Required:** a storage won't connect without a host key. A different key is refused, with
+      both keys in the message.
+  - **Found on the way:** `ConnectorRegistry` didn't find a credential test written for a
+    `[CredentialShapes]` interface (Google Drive's test names each class). It now registers that
+    test for each listed shape.
+  - **Shipped like SMB:** the shipped packages list, templates, server and `pack-local`.
+    THIRD-PARTY-NOTICES.md adds SSH.NET and Bouncy Castle (MIT), with the MIT text.
+  - **Tests:**
+    - `Ternary.Gears.Connectors.Sftp.Tests` runs against `atmoz/sftp:alpine` (pinned by digest)
+      with a password user and an RSA key made for the run: 78 passed, 8 skipped (uploads in parts).
+      It covers the contract (by password at a home folder, by key two deep at a full path), the
+      host key learned then held to, a wrong key, a key on one line, the picker and making the folder.
+    - `SftpExitTests` passed. It saves the password with no host key, tests it, saves again with the key
+      the test gave, then runs the storage test, the File Explorer and the Worker's scan.
+    - Core: 570 passed; the 1 failure is the known de-CH test.
+    - S3, SMB and Google Drive suites, the server's connector, credential and storage tests, and the
+      Studio's typecheck and build all pass.
+  - **Still to do:** WebDAV.

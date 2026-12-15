@@ -10,6 +10,7 @@
     <PackageVersion Include="Ternary.Gears.Core" Version="GEARS_TERNARY_DATA_VERSION" />
     <PackageVersion Include="Ternary.Gears.Connectors.S3" Version="GEARS_TERNARY_DATA_VERSION" />
     <PackageVersion Include="Ternary.Gears.Connectors.Smb" Version="GEARS_TERNARY_DATA_VERSION" />
+    <PackageVersion Include="Ternary.Gears.Connectors.Sftp" Version="GEARS_TERNARY_DATA_VERSION" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
   </ItemGroup>

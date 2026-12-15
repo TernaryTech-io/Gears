@@ -359,11 +359,15 @@ public sealed class ConnectorRegistry
     private void AddTest(Type type, Type tested)
     {
         var shape = tested.GetGenericArguments()[0];
-        if (shape.GetCustomAttribute<CredentialShapeAttribute>() is not { } attribute)
+        // A test of an interface that lists its shapes ([CredentialShapes]) tests each of them.
+        var shapes = shape.GetCustomAttribute<CredentialShapeAttribute>() is not null || shape.GetCustomAttribute<CredentialShapesAttribute>() is not null
+            ? CredentialJson.ShapeTypesOf(shape) : [];
+        if (shapes.Count == 0)
             return;
         var instance = Activator.CreateInstance(type)!;
         var method = tested.GetMethod(nameof(ICredentialTest<object>.TestAsync))!;
-        _tests[attribute.Key] = (credentials, services, token) => (Task<CredentialTestResult>)method.Invoke(instance, [credentials, services, token])!;
+        foreach (var each in shapes)
+            _tests[each.GetCustomAttribute<CredentialShapeAttribute>()!.Key] = (credentials, services, token) => (Task<CredentialTestResult>)method.Invoke(instance, [credentials, services, token])!;
     }
 
     private void AddDatabase(IDatabaseCapability capability, string? connector)

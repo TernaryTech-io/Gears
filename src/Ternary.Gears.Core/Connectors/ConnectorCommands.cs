@@ -38,7 +38,10 @@ public static class ConnectorCommands
                     if (args.Length < 4)
                         return Error("Name the credential: gears-work test-credential <shape> <name>.");
                     var result = await registry.TestAsync(args[2], args[3], services, token);
-                    return new JsonObject { ["succeeded"] = result.Succeeded, ["message"] = result.Message };
+                    var answer = new JsonObject { ["succeeded"] = result.Succeeded, ["message"] = result.Message };
+                    if (result.Fill is { Count: > 0 } fill)
+                        answer["fill"] = new JsonObject([.. fill.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)f.Value))]);
+                    return answer;
                 case Options:
                     if (args.Length < 3)
                         return Error("Name the options source: gears-work options <source>.");

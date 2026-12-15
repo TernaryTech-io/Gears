@@ -3,6 +3,7 @@
     <Project Path="src/Ternary.Gears.Cli/Ternary.Gears.Cli.csproj" />
     <Project Path="src/Ternary.Gears.Core/Ternary.Gears.Core.csproj" />
     <Project Path="src/Ternary.Gears.Connectors.S3/Ternary.Gears.Connectors.S3.csproj" />
+    <Project Path="src/Ternary.Gears.Connectors.Sftp/Ternary.Gears.Connectors.Sftp.csproj" />
     <Project Path="src/Ternary.Gears.Connectors.Smb/Ternary.Gears.Connectors.Smb.csproj" />
     <Project Path="src/Ternary.Gears.Connectors.GoogleDrive/Ternary.Gears.Connectors.GoogleDrive.csproj" />
     <Project Path="src/Ternary.Gears.Server/Ternary.Gears.Server.csproj" />
@@ -10,6 +11,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Ternary.Gears.Core.Tests/Ternary.Gears.Core.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Connectors.S3.Tests/Ternary.Gears.Connectors.S3.Tests.csproj" />
+    <Project Path="tests/Ternary.Gears.Connectors.Sftp.Tests/Ternary.Gears.Connectors.Sftp.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Connectors.Smb.Tests/Ternary.Gears.Connectors.Smb.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Connectors.GoogleDrive.Tests/Ternary.Gears.Connectors.GoogleDrive.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Pipelines.Tests/Ternary.Gears.Pipelines.Tests.csproj" />

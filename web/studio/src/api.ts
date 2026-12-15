@@ -526,7 +526,11 @@ export interface OAuth2Status {
 /** What the sign-in window posts back to the Studio when it ends. */
 export interface OAuth2Message { type: 'gears-oauth'; succeeded: boolean; message: string; name: string | null }
 /** Whether a credential signed in. */
-export interface CredentialTestResult { succeeded: boolean; message: string }
+export interface CredentialTestResult {
+  succeeded: boolean; message: string
+  /** What the test learned for fields left empty (an SFTP server's host key): put in the form, kept on Save. */
+  fill?: Record<string, string> | null
+}
 /** A page of values an options source gives a picker. */
 export interface OptionsPage { items: { value: string; label: string; description: string | null }[]; cursor: string | null }
 

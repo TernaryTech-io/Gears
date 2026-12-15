@@ -442,7 +442,7 @@ public static partial class WorkerProject
     }
 
     /// <summary>
-    /// A Worker from before a connector was shipped with Gears (SMB, Connectors-Plan C8) references
+    /// A Worker from before a connector was shipped with Gears (SMB and SFTP, Connectors-Plan C8) references
     /// the ones there were: it references each now, beside them. Returns whether it changed.
     /// </summary>
     internal static bool AddShippedConnectors(string root, string rootNamespace)

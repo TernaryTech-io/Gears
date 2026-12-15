@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The SFTP connector, shipped with Gears: folders on SSH servers (Linux servers, NAS boxes) as
+    connected storage, signed in with a password or a key from the Vault, with the server's host
+    key pinned (SSH.NET).
+  -->
+  <PropertyGroup>
+    <RootNamespace>Ternary.Gears.Connectors.Sftp</RootNamespace>
+    <Description>The Gears SFTP connector: folders on SSH servers as connected storage, signed in with a password or a key, the host key pinned.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SSH.NET" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ternary.Gears.Core\Ternary.Gears.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ternary.Gears.Connectors.Sftp.Tests" />
+  </ItemGroup>
+
+</Project>

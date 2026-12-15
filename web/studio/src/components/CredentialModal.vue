@@ -217,6 +217,10 @@ async function saveAndTest() {
   testing.value = true
   try {
     result.value = await api.testCredential(props.projectId, session.environment, form.value.name.trim())
+    // What it learned goes in the fields left empty; Save keeps it (trusted on first use, as ssh asks once).
+    for (const [name, value] of Object.entries(result.value.fill ?? {}))
+      if (values.value[name] === undefined || values.value[name] === null || values.value[name] === '')
+        values.value[name] = value
   } catch (e) {
     result.value = { succeeded: false, message: errorText(e, 'The test couldn\'t run.') }
   } finally {
