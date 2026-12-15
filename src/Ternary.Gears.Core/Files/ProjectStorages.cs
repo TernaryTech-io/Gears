@@ -40,7 +40,7 @@ public sealed record StorageCreateResult(bool Created, string Message);
 /// <item>each environment's location, one Vault secret per storage, checked against the kind's
 /// settings;</item>
 /// <item>Test, which opens the storage and lists its top; and Create, which makes a managed
-/// storage's folder or bucket. Both run on the server for Gears' own and the shipped kinds (a
+/// storage's folder or bucket. Both run on the server for Gears' own, the shipped and the installed kinds (a
 /// folder must be reachable from the server), and in the environment's running Worker for a
 /// project's own.</item>
 /// </list>
@@ -171,10 +171,11 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
     public async Task<CredentialTestResult> TestAsync(GearsProject project, EnvironmentSlug slug, string name, CancellationToken token = default)
     {
         var (storage, location) = await ReadyAsync(project, slug, name, token);
-        if (ProjectConnectors.ServerRegistry.StorageKind(storage.Kind) is not null)
+        var registry = connectors.ServerRegistry(project, slug);
+        if (registry.StorageKind(storage.Kind) is not null)
         {
             await using var services = connectors.Services(project, slug);
-            return await ProjectConnectors.ServerRegistry.TestStorageAsync(storage.Kind, location, storage.Credential, services, token);
+            return await registry.TestStorageAsync(storage.Kind, location, storage.Credential, services, token);
         }
         var result = await hosts.WorkerCommandAsync(project, slug, WorkerArgs(ConnectorCommands.TestStorage, storage, location), token);
         return new CredentialTestResult(result.GetProperty("succeeded").GetBoolean(), result.GetProperty("message").GetString() ?? "");
@@ -193,10 +194,11 @@ public sealed class ProjectStorages(ProjectWorkspace workspace, BuildQueue queue
         bool created;
         try
         {
-            if (ProjectConnectors.ServerRegistry.StorageKind(storage.Kind) is not null)
+            var registry = connectors.ServerRegistry(project, slug);
+            if (registry.StorageKind(storage.Kind) is not null)
             {
                 await using var services = connectors.Services(project, slug);
-                created = await ProjectConnectors.ServerRegistry.CreateLocationAsync(storage.Kind, location, storage.Credential, services, token);
+                created = await registry.CreateLocationAsync(storage.Kind, location, storage.Credential, services, token);
             }
             else
                 created = (await hosts.WorkerCommandAsync(project, slug, WorkerArgs(ConnectorCommands.CreateStorage, storage, location), token))

@@ -51,9 +51,10 @@ public sealed record DatabaseKindInfo(string Kind, string Name, string? Descript
 /// <param name="NodeTypes">Its node types' keys.</param>
 /// <param name="Shipped">Whether it ships with Gears (so the server can run it).</param>
 /// <param name="Databases">Its database kinds; null in catalogs from before them.</param>
+/// <param name="Installed">Whether it's a connector installed for the install that this environment uses (so the server runs it).</param>
 public sealed record ConnectorInfo(string Key, string Name, string? Description, string? Icon, string? DocsUrl, string? Version, string Assembly,
     IReadOnlyList<CredentialShapeInfo> Credentials, IReadOnlyList<StorageKindInfo> Storages, IReadOnlyList<string> Options,
-    IReadOnlyList<string> NodeTypes, bool Shipped = false, IReadOnlyList<DatabaseKindInfo>? Databases = null);
+    IReadOnlyList<string> NodeTypes, bool Shipped = false, IReadOnlyList<DatabaseKindInfo>? Databases = null, bool Installed = false);
 
 /// <summary>What Gears knows of connectors, as JSON-ready records: what a Worker describes, and what the server knows itself.</summary>
 public static class ConnectorCatalog

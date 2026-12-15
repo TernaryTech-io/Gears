@@ -406,7 +406,8 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
             foreach (var c in connectors)
                 table.AddRow(Markup.Escape(c.GetProperty("key").GetString() ?? ""), Markup.Escape(c.GetProperty("name").GetString() ?? ""),
                     Markup.Escape(c.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : ""),
-                    c.TryGetProperty("shipped", out var shipped) && shipped.GetBoolean() ? "Gears" : "the project",
+                    c.TryGetProperty("shipped", out var shipped) && shipped.GetBoolean() ? "Gears"
+                        : c.TryGetProperty("installed", out var installed) && installed.ValueKind == JsonValueKind.True ? "installed" : "the project",
                     Markup.Escape(List(c, "credentials", "key")), Markup.Escape(List(c, "storages", "kind")),
                     Markup.Escape(List(c, "options")), Markup.Escape(List(c, "nodeTypes")));
             console.Write(table);

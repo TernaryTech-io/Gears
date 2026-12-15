@@ -18,7 +18,7 @@ public delegate Task<JsonElement> WorkerCommand(IReadOnlyList<string> args, Canc
 /// <summary>
 /// Database Data Sources' connections on the Gears server (Connectors C4): a connection string
 /// from the environment's Vault as it is, or a connector's settings resolved into one. The shipped
-/// connectors resolve in-process; a project's own, in its Worker (<c>resolve-database</c>), which
+/// and installed connectors resolve in-process; a project's own, in its Worker (<c>resolve-database</c>), which
 /// returns only the string and its expiry. A resolved connection is kept in memory, never on
 /// disk, until shortly before it expires, and at most <see cref="Kept"/>.
 /// </summary>
@@ -88,11 +88,12 @@ public sealed class DatabaseResolver(ProjectVault vault, ProjectConnectors conne
     public async Task<ResolvedConnection> ConnectAsync(GearsProject project, EnvironmentSlug slug, DataSourceProvider provider, string kind, JsonObject settings,
         string? credential, WorkerCommand? worker = null, CancellationToken token = default)
     {
-        if (ProjectConnectors.ServerRegistry.DatabaseKind(kind) is { } shipped)
+        var registry = connectors.ServerRegistry(project, slug);
+        if (registry.DatabaseKind(kind) is { } onServer)
         {
-            Check(shipped.Name, shipped.Provider, provider);
+            Check(onServer.Name, onServer.Provider, provider);
             await using var services = connectors.Services(project, slug);
-            return await ProjectConnectors.ServerRegistry.ResolveDatabaseAsync(kind, settings, credential, services, token);
+            return await registry.ResolveDatabaseAsync(kind, settings, credential, services, token);
         }
         var own = connectors.Known(project, slug).AllDatabases.FirstOrDefault(d => string.Equals(d.Kind, kind, StringComparison.OrdinalIgnoreCase))
             ?? throw new GearsException(GearsError.Validation, $"Gears has no database kind {kind} in this environment: is its connector added and built?");

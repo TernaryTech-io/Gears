@@ -37,6 +37,12 @@ public sealed class WorkspaceOptions
     /// </summary>
     public string WorkersPath { get; set; } = Path.Combine("data", "workers");
 
+    /// <summary>
+    /// The folder for the connectors an administrator installed for the whole install (Connectors
+    /// C5): each version's package and the assemblies the server loads it from, by id and version.
+    /// </summary>
+    public string ConnectorsPath { get; set; } = Path.Combine("data", "connectors");
+
     /// <summary>How long a starting app may take to answer before the start fails.</summary>
     public TimeSpan AppStartTimeout { get; set; } = TimeSpan.FromSeconds(60);
 

@@ -7,8 +7,9 @@ namespace Ternary.Gears.Workspaces;
 /// The app's API project's storage files (File-Storage-Plan S3 step 3b): <c>GearsStorage.cs</c>
 /// (from the template; the app's <see cref="IFileCatalog"/>) and <c>Directory.Build.targets</c>,
 /// written here with a reference to each node project that's a connector (it has
-/// <c>[assembly: GearsConnector]</c>) and its assembly named in the app's metadata, so the app
-/// finds its storage kinds. Gears owns both.
+/// <c>[assembly: GearsConnector]</c>) and each package kept in <c>.gears/nodes</c> that's one,
+/// and their assemblies named in the app's metadata, so the app finds their storage kinds. Gears
+/// owns both.
 /// </summary>
 public static partial class ApiProject
 {
@@ -46,6 +47,13 @@ public static partial class ApiProject
             + $"    <AssemblyAttribute Include=\"System.Reflection.AssemblyMetadataAttribute\">{newline}"
             + $"      <_Parameter1>GearsConnector</_Parameter1>{newline}"
             + $"      <_Parameter2>{Escape(i.Assembly)}</_Parameter2>{newline}"
+            + $"    </AssemblyAttribute>{newline}"))
+            // The packages kept in .gears/nodes that are connectors (an installed connector added to the project, say).
+            + string.Concat(WorkerProject.KeptPackages(root, rootNamespace).Packages.Where(p => p.Connector is not null).Select(p =>
+            $"    <PackageReference Include=\"{Escape(p.Id)}\" VersionOverride=\"{Escape(p.Version)}\" />{newline}"
+            + $"    <AssemblyAttribute Include=\"System.Reflection.AssemblyMetadataAttribute\">{newline}"
+            + $"      <_Parameter1>GearsConnector</_Parameter1>{newline}"
+            + $"      <_Parameter2>{Escape(p.Connector!)}</_Parameter2>{newline}"
             + $"    </AssemblyAttribute>{newline}"));
         text = text.Replace($"    <!-- GEARS_CONNECTOR_REFERENCES -->{newline}", items, StringComparison.Ordinal);
         var path = Path.Combine(folder, TargetsFile);

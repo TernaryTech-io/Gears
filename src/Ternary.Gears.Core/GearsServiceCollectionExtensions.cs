@@ -97,6 +97,8 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Automation.PipelineRuns>();
         services.TryAddSingleton<Automation.AutomationTriggers>();
         services.TryAddSingleton<Automation.NodeHost>();
+        services.TryAddSingleton<Connectors.InstalledConnectors>();
+        services.TryAddSingleton<Connectors.ServerConnectors>();
         services.TryAddSingleton<Connectors.ProjectConnectors>();
         services.TryAddSingleton<Connectors.OAuth2Connections>();
         services.TryAddSingleton<Connectors.DatabaseResolver>();

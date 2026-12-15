@@ -961,6 +961,21 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         return ProcessRunner.RunAsync(Options.Dotnet, args, folder, environment, Options.CommandTimeout, log, token);
     }
 
+    /// <summary>
+    /// Publishes the project in <paramref name="folder"/> (an installed connector's host, Connectors
+    /// C5) into <paramref name="output"/> for <paramref name="runtime"/>, framework-dependent, with
+    /// the limits a build has.
+    /// </summary>
+    public Task<ProcessResult> PublishAsync(string folder, string output, string runtime, Action<string>? log, CancellationToken token = default)
+        => DotnetAsync(folder, ["publish", "-c", "Release", "-o", output, "-r", runtime, "--self-contained", "false", "-nologo",
+            "-p:GenerateDocumentationFile=false"], null, log, token);
+
+    /// <summary>The Ternary.Gears.Core version generated Workers use (the Ternary.Data version).</summary>
+    public string CoreVersion() => TernaryDataVersion();
+
+    /// <summary>The feed generated projects take <c>Ternary.*</c> packages from, as their <c>nuget.config</c> has it.</summary>
+    public string PackageFeed() => Feed();
+
     /// <summary>The feed for generated <c>nuget.config</c> files: a folder as an absolute path with forward slashes.</summary>
     private string Feed()
         => Uri.TryCreate(Options.PackageFeed, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)

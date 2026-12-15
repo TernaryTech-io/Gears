@@ -55,6 +55,8 @@ public static class GearsServer
                 workspaces.HostsPath = Path.Combine(options.DataPath, "hosts");
             if (section[nameof(Workspaces.WorkspaceOptions.WorkersPath)] is null)
                 workspaces.WorkersPath = Path.Combine(options.DataPath, "workers");
+            if (section[nameof(Workspaces.WorkspaceOptions.ConnectorsPath)] is null)
+                workspaces.ConnectorsPath = Path.Combine(options.DataPath, "connectors");
         });
         services.AddGearsAuth();
         services.AddSingleton<TernarySignIn>();
@@ -135,6 +137,7 @@ public static class GearsServer
         api.MapFileShareEndpoints();
         api.MapVaultEndpoints();
         api.MapConnectorEndpoints();
+        api.MapInstalledConnectorEndpoints();
         api.MapOAuth2Callback();
         api.MapStorageEndpoints();
         api.MapMailEndpoints();

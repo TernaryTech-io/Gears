@@ -25,6 +25,7 @@ const router = createRouter({
     { path: '/export-import', name: 'export-import', component: () => import('./views/ExportImportView.vue'), meta: { admin: true } },
     { path: '/ai', name: 'ai', component: () => import('./views/AiSettingsView.vue'), meta: { admin: true } },
     { path: '/package-feeds', name: 'package-feeds', component: () => import('./views/PackageFeedsView.vue'), meta: { admin: true } },
+    { path: '/connectors', name: 'connectors', component: () => import('./views/InstalledConnectorsView.vue'), meta: { admin: true } },
     { path: '/license', name: 'license', component: () => import('./views/LicenseView.vue') },
     { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },
     { path: '/tokens', redirect: '/account' },

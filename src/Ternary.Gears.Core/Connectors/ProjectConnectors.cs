@@ -38,16 +38,19 @@ public sealed record CredentialView(string Name, string? Description, string Sha
 /// A project's connectors and credentials for the Studio: what an environment can use, saving
 /// a credential's fields into the Vault as its shape says (a secret left blank keeps its value),
 /// reading it back without its secrets, testing it, and options for pickers. Tests and options
-/// run on the server for Gears' own and the shipped connectors, and in the environment's
-/// running Worker for the project's own.
+/// run on the server for Gears' own, the shipped and the installed connectors, and in the
+/// environment's running Worker for the project's own.
 /// </summary>
 public sealed class ProjectConnectors(ProjectVault vault, NodeCatalogs catalogs, EnvironmentService environments, AppHostManager hosts,
-    ILoggerFactory loggers, IHttpClientFactory? clients = null)
+    ILoggerFactory loggers, IHttpClientFactory? clients = null, ServerConnectors? server = null)
 {
     private static readonly Lazy<ConnectorRegistry> Shipped = new(ShippedConnectors.Registry);
 
-    /// <summary>The built-ins and the shipped connectors: what the server runs itself.</summary>
-    internal static ConnectorRegistry ServerRegistry => Shipped.Value;
+    /// <summary>
+    /// What the server runs itself for the environment: the built-ins, the shipped connectors, and
+    /// the installed ones the environment uses (Connectors C5).
+    /// </summary>
+    public ConnectorRegistry ServerRegistry(GearsProject project, EnvironmentSlug slug) => server?.Registry(project, slug) ?? Shipped.Value;
 
     /// <summary>Every storage kind the environment knows: Gears' own, then the connectors'.</summary>
     public IReadOnlyList<StorageKindInfo> StorageKinds(GearsProject project, EnvironmentSlug slug)
@@ -62,9 +65,12 @@ public sealed class ProjectConnectors(ProjectVault vault, NodeCatalogs catalogs,
         var catalog = slug.IsDevelopment
             ? catalogs.Latest(project)
             : environments.Info(project, slug).AppliedCommit is { } commit ? catalogs.Get(project, commit) : null;
-        var shipped = ConnectorCatalog.Describe(Shipped.Value);
-        var own = (catalog?.Connectors ?? []).Where(i => !shipped.Any(s => string.Equals(s.Key, i.Key, StringComparison.OrdinalIgnoreCase)));
-        return new EnvironmentConnectors(ConnectorCatalog.BuiltInShapes, ConnectorCatalog.BuiltInStorages, [.. shipped, .. own]);
+        // What the server runs (shipped, and installed ones the environment uses) first; the Worker's own after.
+        var installed = server?.InUse(project, slug) ?? [];
+        var onServer = ConnectorCatalog.Describe(ServerRegistry(project, slug))
+            .Select(i => installed.Any(c => string.Equals(c.Key, i.Key, StringComparison.OrdinalIgnoreCase)) ? i with { Installed = true } : i).ToList();
+        var own = (catalog?.Connectors ?? []).Where(i => !onServer.Any(s => string.Equals(s.Key, i.Key, StringComparison.OrdinalIgnoreCase)));
+        return new EnvironmentConnectors(ConnectorCatalog.BuiltInShapes, ConnectorCatalog.BuiltInStorages, [.. onServer, .. own]);
     }
 
     /// <summary>A credential's shape and fields, without its secrets' values.</summary>
@@ -129,12 +135,13 @@ public sealed class ProjectConnectors(ProjectVault vault, NodeCatalogs catalogs,
     public async Task<CredentialTestResult> TestAsync(GearsProject project, EnvironmentSlug slug, string name, CancellationToken token = default)
     {
         var view = Read(project, slug, name);
-        if (Shipped.Value.Shape(view.Shape) is not null)
+        var registry = ServerRegistry(project, slug);
+        if (registry.Shape(view.Shape) is not null)
         {
-            if (!Shipped.Value.HasTest(view.Shape))
+            if (!registry.HasTest(view.Shape))
                 throw new GearsException(GearsError.Validation, $"{view.Shape} credentials have no test.");
             await using var services = Services(project, slug);
-            return await Shipped.Value.TestAsync(view.Shape, view.Name, services, token);
+            return await registry.TestAsync(view.Shape, view.Name, services, token);
         }
         var result = await hosts.WorkerCommandAsync(project, slug, [ConnectorCommands.TestCredential, view.Shape, view.Name], token);
         return new CredentialTestResult(result.GetProperty("succeeded").GetBoolean(), result.GetProperty("message").GetString() ?? "");
@@ -144,10 +151,11 @@ public sealed class ProjectConnectors(ProjectVault vault, NodeCatalogs catalogs,
     public async Task<OptionsPage> OptionsAsync(GearsProject project, EnvironmentSlug slug, string source, JsonObject settings, string? filter, string? cursor,
         CancellationToken token = default)
     {
-        if (Shipped.Value.OptionsSources.Contains(source, StringComparer.OrdinalIgnoreCase))
+        var registry = ServerRegistry(project, slug);
+        if (registry.OptionsSources.Contains(source, StringComparer.OrdinalIgnoreCase))
         {
             await using var services = Services(project, slug);
-            return await Shipped.Value.OptionsAsync(source, new OptionsRequest(settings, filter, cursor), services, token);
+            return await registry.OptionsAsync(source, new OptionsRequest(settings, filter, cursor), services, token);
         }
         List<string> args = [ConnectorCommands.Options, source, "--settings", settings.ToJsonString()];
         if (filter is not null)

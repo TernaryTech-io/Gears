@@ -17,8 +17,9 @@ public sealed record NodePackageDependency(string Id, string Version);
 /// <param name="Assemblies">The assemblies there, by file name.</param>
 /// <param name="Dependencies">Its dependencies for that framework, besides the Ternary packages the Worker has.</param>
 /// <param name="CoreVersion">The Ternary.Gears.Core version it was built against.</param>
+/// <param name="Connector">The assembly that's a connector (it has <c>[assembly: GearsConnector]</c>), by name; null when none is.</param>
 public sealed record NodePackage(string Id, string Version, string Framework, IReadOnlyList<string> Assemblies,
-    IReadOnlyList<NodePackageDependency> Dependencies, string CoreVersion)
+    IReadOnlyList<NodePackageDependency> Dependencies, string CoreVersion, string? Connector = null)
 {
     /// <summary>Its assemblies' names, without <c>.dll</c>: what a node type's <c>Assembly</c> says.</summary>
     public IEnumerable<string> AssemblyNames => Assemblies.Select(Path.GetFileNameWithoutExtension)!;
@@ -93,9 +94,10 @@ public static partial class NodePackageFile
                 ?? throw Invalid(lib.Count == 0
                     ? $"{id} has no assemblies (lib/). Is it a class library?"
                     : $"{id} has no assemblies for net10.0 (its lib/ has {string.Join(", ", lib.Select(e => Segment(e.FullName, 1)).Distinct())}).");
-            var assemblies = lib.Where(e => Segment(e.FullName, 1).Equals(framework, StringComparison.OrdinalIgnoreCase)
+            var entries = lib.Where(e => Segment(e.FullName, 1).Equals(framework, StringComparison.OrdinalIgnoreCase)
                     && e.FullName.Count(c => c == '/') == 2 && e.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-                .Select(e => e.Name).Order(StringComparer.OrdinalIgnoreCase).ToList();
+                .OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            var assemblies = entries.Select(e => e.Name).ToList();
             if (assemblies.Count == 0)
                 throw Invalid($"{id} has no assemblies in lib/{framework}.");
             if (assemblies.FirstOrDefault(a => Reserved(Path.GetFileNameWithoutExtension(a), rootNamespace)) is { } taken)
@@ -104,8 +106,9 @@ public static partial class NodePackageFile
             var dependencies = Dependencies(metadata, framework);
             var core = dependencies.FirstOrDefault(d => d.Id.Equals(CorePackage, StringComparison.OrdinalIgnoreCase))
                 ?? throw Invalid($"{id} doesn't use {CorePackage}, so it has no node types. Reference {CorePackage} in its project.");
+            var connector = entries.FirstOrDefault(IsConnector)?.Name;
             return new NodePackage(id, version, framework, assemblies,
-                [.. dependencies.Where(d => !IsTernary(d.Id))], core.Version);
+                [.. dependencies.Where(d => !IsTernary(d.Id))], core.Version, connector is null ? null : Path.GetFileNameWithoutExtension(connector));
         }
     }
 
@@ -131,9 +134,79 @@ public static partial class NodePackageFile
         }
     }
 
+    /// <summary>
+    /// The identity of a package's file in a folder: its id and version from its <c>.nuspec</c>,
+    /// without checking it; null when it isn't a package that can be read.
+    /// </summary>
+    public static (string Id, string Version)? Identify(string path)
+    {
+        try
+        {
+            using var zip = ZipFile.OpenRead(path);
+            var nuspec = zip.Entries.FirstOrDefault(e => !e.FullName.Contains('/') && e.FullName.EndsWith(".nuspec", StringComparison.OrdinalIgnoreCase));
+            if (nuspec is null)
+                return null;
+            using var stream = nuspec.Open();
+            var metadata = XDocument.Load(stream).Root?.Elements().FirstOrDefault(e => e.Name.LocalName == "metadata");
+            string? Meta(string name) => metadata?.Elements().FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
+            return Meta("id") is { Length: > 0 } id && Meta("version") is { Length: > 0 } version ? (id, version) : null;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether an assembly in the package is a connector: it has <c>[assembly: GearsConnector]</c>,
+    /// read from its metadata (it's never loaded here).
+    /// </summary>
+    private static bool IsConnector(ZipArchiveEntry entry)
+    {
+        try
+        {
+            using var bytes = new MemoryStream();
+            using (var stream = entry.Open())
+                stream.CopyTo(bytes);
+            bytes.Position = 0;
+            using var pe = new System.Reflection.PortableExecutable.PEReader(bytes);
+            if (!pe.HasMetadata)
+                return false;
+            var reader = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
+            foreach (var handle in reader.GetAssemblyDefinition().GetCustomAttributes())
+            {
+                var constructor = reader.GetCustomAttribute(handle).Constructor;
+                if (constructor.Kind != System.Reflection.Metadata.HandleKind.MemberReference)
+                    continue;
+                var parent = reader.GetMemberReference((System.Reflection.Metadata.MemberReferenceHandle)constructor).Parent;
+                if (parent.Kind != System.Reflection.Metadata.HandleKind.TypeReference)
+                    continue;
+                var type = reader.GetTypeReference((System.Reflection.Metadata.TypeReferenceHandle)parent);
+                if (reader.GetString(type.Name) == ConnectorAttributeName && reader.GetString(type.Namespace) == ConnectorAttributeNamespace)
+                    return true;
+            }
+            return false;
+        }
+        catch (Exception e) when (e is BadImageFormatException or InvalidOperationException or InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    private const string ConnectorAttributeName = "GearsConnectorAttribute";
+    private const string ConnectorAttributeNamespace = "Ternary.Gears.Connectors";
+
+    /// <summary>
+    /// Whether an id is a connector of Gears' own that isn't shipped with it (Google Drive, say):
+    /// <c>Ternary.Gears.Connectors.*</c>, installed from a feed like anyone's.
+    /// </summary>
+    public static bool IsGearsConnectorPackage(string id)
+        => id.StartsWith("Ternary.Gears.Connectors.", StringComparison.OrdinalIgnoreCase)
+            && !id.Equals(GeneratedWorker.ShippedConnectorPackage, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Whether a package id or assembly name is Gears' own or the project's.</summary>
     private static bool Reserved(string name, string rootNamespace)
-        => IsTernary(name)
+        => IsTernary(name) && !IsGearsConnectorPackage(name)
             || name.Equals($"{rootNamespace}.Models", StringComparison.OrdinalIgnoreCase)
             || name.Equals($"{rootNamespace}.Worker", StringComparison.OrdinalIgnoreCase)
             || name.Equals($"{rootNamespace}.Api", StringComparison.OrdinalIgnoreCase);

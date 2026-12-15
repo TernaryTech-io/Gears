@@ -493,7 +493,16 @@ export interface ConnectorInfo {
   key: string; name: string; description: string | null; icon: string | null; docsUrl: string | null; version: string | null; assembly: string
   credentials: CredentialShape[]; storages: StorageKind[]; options: string[]; nodeTypes: string[]; shipped: boolean
   databases?: DatabaseKind[] | null
+  /** Installed for the install (Administration › Connectors) and used by this environment: the server runs it. */
+  installed?: boolean
 }
+/** A connector package an administrator installed for the install (Connectors C5). */
+export interface InstalledConnector {
+  id: string; version: string; feed: string; authors: string | null; description: string | null; sha256: string
+  assembly: string; key: string; name: string; installed: string; installedBy: string
+}
+/** An installed version: the package, what it provides (null when it couldn't be loaded, with the problem), and the projects using it (Administrators only). */
+export interface InstalledConnectorView { package: InstalledConnector; connector: ConnectorInfo | null; problem: string | null; projects: string[] }
 /** What an environment can use: Gears' own shapes and storages, and its connectors. */
 export interface EnvironmentConnectors { shapes: CredentialShape[]; storages: StorageKind[]; connectors: ConnectorInfo[] }
 /** A credential as the Studio edits it: its fields, never its secrets' values (`secretsSet` says which have one). */
@@ -1686,6 +1695,17 @@ export const api = {
   packageFeeds: () => request<PackageFeed[]>('GET', '/package-feeds'),
   /** Keeps the feeds, in order, in place of those there were (Administrators). */
   savePackageFeeds: (feeds: PackageFeedInput[]) => request<PackageFeed[]>('PUT', '/package-feeds', { feeds }),
+  /** The connectors installed for the install, each version with what it provides (Connectors C5). */
+  installedConnectors: () => request<InstalledConnectorView[]>('GET', '/installed-connectors'),
+  /** Installs a connector package from a feed (Administrators): the newest stable when no version is given. */
+  installConnector: (id: string, version: string | null, feed: string | null) =>
+    request<InstalledConnectorView>('POST', '/installed-connectors', { id, version, feed }),
+  /** Removes an installed version no project uses (Administrators). */
+  removeInstalledConnector: (id: string, version: string) =>
+    request<void>('DELETE', `/installed-connectors/${encodeURIComponent(id)}/${encodeURIComponent(version)}`),
+  /** Adds an installed connector to a project, as one commit (Builders): the newest installed when no version is given. */
+  addInstalledConnector: (projectId: string, id: string, version: string | null) =>
+    request<{ id: string; version: string; feed: string; commit: string }>('POST', `/projects/${projectId}/installed-connectors`, { id, version }),
   /** Adds a node package from a feed: the newest stable when no version is given, from the first feed that has it when none is named. */
   addNodePackage: (id: string, packageId: string, version: string | null, feed: string | null) =>
     request<NodePackageAdded>('POST', `/projects/${id}/node-packages`, { id: packageId, version, feed }),

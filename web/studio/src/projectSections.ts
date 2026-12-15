@@ -148,7 +148,11 @@ export const sectionGroups: SectionGroup[] = [
   {
     id: 'project', label: 'Project', icon: 'box',
     sections: [
-      { id: 'settings', label: 'Settings', icon: 'settings', description: 'The project\'s name, description and options.' }
+      { id: 'settings', label: 'Settings', icon: 'settings', description: 'The project\'s name, description and options.' },
+      {
+        id: 'connectors', label: 'Connectors', icon: 'plug',
+        description: 'What the environment selected in the top bar connects to: the connectors shipped with Gears, those installed for this Gears that the project uses, and the project\'s own, with what each provides.'
+      }
     ]
   }
 ]

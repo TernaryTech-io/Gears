@@ -180,8 +180,7 @@ public sealed record ResolvedConnection(string ConnectionString, DateTimeOffset?
 - **The server resolves every connection** (`DatabaseResolver`):
   - A **shipped** kind resolves in-process. A **project's own** kind resolves through the
     Worker command `resolve-database <kind> --settings <json> [--credential <name>]`, which
-    returns only the string and its expiry. **Installed** kinds (C5) will resolve in-process
-    too.
+    returns only the string and its expiry. **Installed** kinds (C5) resolve in-process too.
   - The result is kept in memory until a minute before `ExpiresAt`, and for at most five
     minutes. It is never written to disk.
   - The server's own reads (the test, schema import, the Query Builder, page data and
@@ -216,21 +215,56 @@ public sealed record ResolvedConnection(string ConnectionString, DateTimeOffset?
 | **Installed** (NuGet, added to the instance by an admin) | **in-process (new)** | referenced | referenced |
 | **Project** (`nodes/`, or a project's `.gears/nodes` package) | through Worker commands: test, options, create storage, resolve database | referenced | referenced |
 
-**An installed connector is S3's path for any package.**
-- A Gears **instance admin** adds it from a feed, such as `Acme.Connectors.GoogleDrive 1.2.0`.
-- It's restored into the server's connectors folder and loaded into its own
-  `AssemblyLoadContext`. It's added to `ShippedIntegrations` (to be renamed `ServerConnectors`),
-  as S3 is.
-- Projects then see its storage kinds, database kinds and nodes. Generated Workers and apps get a
-  `PackageReference` to the same version, the way `GeneratedWorker.ShippedIntegrationPackage`
-  works for S3. That list becomes a list of connectors.
-- **Trust:** the code runs in the Gears server, so only an instance admin can add one, and the
-  Studio shows the package's id, version, author and feed. A project can still bring its own
+**An installed connector is S3's path for any package** (built in C5; this is what was built).
+- **Install (Administration › Connectors, admins only):**
+  - The package comes from the install's package feeds, like a node package. It must be a
+    connector: one of its assemblies has `[assembly: GearsConnector]`, read from its metadata
+    without loading it (`NodePackage.Connector`).
+  - It must be built against this Gears' Ternary.Gears.Core or an older one (the lower bound of
+    its Core range).
+  - `InstalledConnectors` keeps its package and publishes it with its dependencies into
+    `{ConnectorsPath}/{id}/{version}/lib`, for the server's runtime (a portable id such as
+    `linux-x64`). It does that through a project of its own, restoring from the version's package,
+    Gears' package feed and the install's feeds. The temporary `nuget.config` holding feed
+    passwords is deleted afterwards. Assemblies the server has itself are left out.
+  - It's loaded into a load context of its own (`ConnectorLoadContext`). What the server has
+    (Core, the framework, the shipped connectors' packages) comes from the server, matched by
+    name whatever its version, so the connector's types are Gears' own and it can't replace one of
+    the server's assemblies. Its other dependencies come from its folder.
+  - Its keys (its own, its shapes', storages', database kinds' and pickers') mustn't be a shipped
+    connector's or another installed package's.
+  - `installed.json` in the connectors folder records each version: id, version, feed, authors,
+    description, the file's hash, who installed it and when. Several versions of one package sit
+    side by side. Installing the same file again does nothing; a different file under the same
+    version is refused.
+- **A project adds one** (its Connectors page, Builders, Development). The installed package
+  file is kept in `.gears/nodes` as a commit, which is today's node package flow
+  (`NodePackageSources.AddInstalledAsync`).
+  - **That's the pin** (decision 6). It's in the project's existing package record instead of a
+    new `.gears/connectors.json`: one place for a project's packages, it's promoted with the
+    commit, and an export takes it along, so the project builds anywhere. An install without it
+    installed runs it as the project's own.
+- **The server runs it for an environment that keeps the same file** (`ServerConnectors`): the
+  environment's checkout (Development's working copy) keeps a package whose hash is an installed
+  one's. The same id and version from another file is the project's own, run in its Worker.
+  `ProjectConnectors.ServerRegistry(project, environment)` is then built-ins, shipped and those
+  installed ones. The credential tests, pickers, storages (Test, Create, the File Explorer) and
+  database kinds (`DatabaseResolver`) all use it. `Known` lists them first, marked `installed`.
+- **The Worker and the app** reference the kept package as any other. The app's targets now also
+  reference each kept package that's a connector, and name its assembly (`GearsConnector`
+  metadata), as they do for a connector in `nodes/`.
+- **Its nodes run in the Worker,** as a project's own do. The server's standard node types stay
+  the engine's and the shipped connectors'.
+- **Removing a version** is refused while any project's repository or environment checkout keeps
+  it. Otherwise it's taken off the list at once. Its assemblies stay loaded until the server
+  restarts; its files go when nothing holds them.
+- **Trust:** the code runs in the Gears server, so only an instance admin installs one, and the
+  Studio shows the package's id, version, authors and feed. A project can still bring its own
   connector, but only the Worker and the app run it.
 
-**This closes gap 4.** Google Drive installed for the instance browses in the Studio's File
-Explorer. A project's own storage connector still shows "use it through the app". A later step
-can proxy list and read through the Worker.
+**This closes gap 4.** An installed storage connector is a drive in the Studio's File Explorer.
+A project's own storage connector still shows "use it through the app". A later step can proxy
+list and read through the Worker.
 
 ## The template: `gears-connector`
 
@@ -359,8 +393,8 @@ Google Drive isn't shipped.
 | C1 | Rename | done, 2026-12-14 (tests below) |
 | C2 | Template | done, 2026-12-14 |
 | C3 | OAuth 2 | done, 2026-12-14 |
-| C4 | Database capability | done, 2026-12-14 (project form; the installed form waits for C5) |
-| C5 | Installed connectors | |
+| C4 | Database capability | done, 2026-12-14; its installed form with C5 |
+| C5 | Installed connectors | done, 2026-12-15 |
 | C6 | Google Drive | |
 
 ## Log
@@ -481,3 +515,47 @@ Google Drive isn't shipped.
     restarts (see above). Renewing it needs Ternary.Data.
   - **Test hygiene:** the Core tests' `GearsHost` now deletes its work folder. Its built
     projects (1.2 GB each) had filled the `/tmp` tmpfs.
+- 2026-12-15: **C4 committed** (`72c1397`), with Ternary.Data 10.0.6. `build/pack-local.ps1`
+  now skips NuGet's HTTP cache: it keeps a feed's version list for 30 minutes, so a version
+  pushed just before was "not found".
+- 2026-12-15: **C5 done** (see [Where connector code runs](#where-connector-code-runs)).
+  - **Core:**
+    - `InstalledConnectors` (install, list, describe, remove, load), `ConnectorLoadContext` and
+      `ServerConnectors` (which installed connectors an environment uses, and its registry).
+      `ShippedConnectors` keeps its name: it's still the static list of what ships;
+    - `WorkspaceOptions.ConnectorsPath`, by default the data folder's `connectors`;
+    - `NodePackage.Connector` and `NodePackageFile.Identify`. `Ternary.Gears.Connectors.*`
+      packages other than S3 may be kept now, so Google Drive can be installed (C6);
+    - `ProjectConnectors.ServerRegistry(project, environment)` replaces the static registry, in
+      storages, the File Explorer's catalogs and `DatabaseResolver`. `ConnectorInfo.Installed`;
+    - `NodePackageSources.AddInstalledAsync`. `ApiProject` references kept connector packages;
+    - `PackageFeeds.Password`, and `ProjectWorkspace.PublishAsync`, `CoreVersion` and
+      `PackageFeed`.
+  - **Server:** `GET`/`POST /api/installed-connectors` (the list for anyone signed in, the
+    projects using each for admins only; installing is for admins).
+    `DELETE /api/installed-connectors/{package}/{version}` (admins; refused while used).
+    `POST /api/projects/{id}/installed-connectors` (Builders).
+  - **Studio:** Administration › Connectors (install from a feed, what each provides, who uses
+    it, remove). A project's **Connectors** page (under Project) lists the environment's
+    connectors, marked Shipped, Installed or Project, with what each provides. Builders add an
+    installed one there.
+  - **CLI:** `gears connectors list` says "installed". There are no install or add commands yet.
+  - **Tests:**
+    - `InstalledConnectorTests` (new): the connector assembly read from metadata, Gears' own
+      connector ids, a checkout using an installed connector only with the same file, the app's
+      references, and the Core range.
+    - `InstalledConnectorExitTests` (new) is the exit test:
+      - a `--storage --database` connector is packed into a folder feed;
+      - a Builder can't install it, an admin installs it, and a package no feed has is not found;
+      - a Builder adds it to a project. Without a Worker, the server lists it as installed, tests
+        the storage, takes an upload into the drive (the file lands in the folder), lists the
+        drive, and resolves its database kind in-process (C4's installed form), reading tables;
+      - the Worker builds with it and scans the storage, and the drive lists all three files;
+      - the app builds with it (its targets reference the package);
+      - admins see the project using it, Builders don't, and removing it is refused.
+    - Passing too: the connector, data source, storage, explorer, node package, OAuth,
+      credential and feed server tests (23, one MongoDB case skipped with no server), and the
+      Core unit tests (the de-CH converter test still fails, as before).
+  - **Release:** nothing new is needed in a Worker's Core. The server's own Core reads the
+    packages.
+

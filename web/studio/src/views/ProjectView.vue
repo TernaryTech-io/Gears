@@ -17,6 +17,7 @@ import FileStoragePanel from '../components/FileStoragePanel.vue'
 import StoragesPanel from '../components/StoragesPanel.vue'
 import FileExplorerPanel from '../components/FileExplorerPanel.vue'
 import VaultPanel from '../components/VaultPanel.vue'
+import ConnectorsPanel from '../components/ConnectorsPanel.vue'
 import MailPanel from '../components/MailPanel.vue'
 import SchedulesPanel from '../components/SchedulesPanel.vue'
 import EnvironmentsPanel from '../components/EnvironmentsPanel.vue'
@@ -205,6 +206,7 @@ async function destroy() {
       <FileExplorerPanel v-else-if="current.id === 'files'" :key="`files-${id}`" :project-id="id" :can-edit="isEditor" :can-purge="isBuilder" />
 
       <VaultPanel v-else-if="current.id === 'vault'" :key="`vault-${id}`" :project-id="id" :can-edit="isBuilder" />
+      <ConnectorsPanel v-else-if="current.id === 'connectors'" :key="`connectors-${id}`" :project-id="id" :can-edit="isBuilder" />
       <MailPanel v-else-if="current.id === 'mail'" :key="`mail-${id}`" :project-id="id" :can-edit="isBuilder" />
       <SchedulesPanel v-else-if="current.id === 'schedules'" :key="`schedules-${id}`" :project-id="id" :can-edit="isBuilder" />
 
