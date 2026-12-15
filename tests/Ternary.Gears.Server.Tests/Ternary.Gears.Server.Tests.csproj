@@ -26,6 +26,8 @@
   <ItemGroup>
     <!-- An AI provider in memory (AI-Studio-Plan), the Core tests' own. -->
     <Compile Include="..\Ternary.Gears.Core.Tests\FakeAiProvider.cs" Link="FakeAiProvider.cs" />
+    <!-- Google Drive's fake, compiled in: the connector itself is only ever an installed package here. -->
+    <Compile Include="..\..\src\Ternary.Gears.Connectors.GoogleDrive\Testing\FakeGoogleDrive.cs" Link="FakeGoogleDrive.cs" />
   </ItemGroup>
 
   <ItemGroup>

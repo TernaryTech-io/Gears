@@ -49,6 +49,19 @@ public sealed class CredentialShapeAttribute(string key, string name) : Attribut
     public string? Description { get; set; }
 }
 
+/// <summary>
+/// Marks a class or interface as standing for several credentials shapes: a capability, node or
+/// options source that takes it accepts a credential of any of them. Google Drive's storage takes
+/// a service account or a person's sign-in this way.
+/// </summary>
+/// <param name="shapes">The shapes' classes: each has <see cref="CredentialShapeAttribute"/> and is assignable to the marked type.</param>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface, Inherited = false)]
+public sealed class CredentialShapesAttribute(params Type[] shapes) : Attribute
+{
+    /// <summary>The shapes' classes.</summary>
+    public IReadOnlyList<Type> Shapes { get; } = shapes;
+}
+
 /// <summary>How the Studio treats one of a credential's fields.</summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = true)]
 public sealed class CredentialFieldAttribute : Attribute
@@ -220,6 +233,29 @@ public static class CredentialJson
         => (type.GetCustomAttributes(typeof(CredentialShapeAttribute), false).FirstOrDefault() as CredentialShapeAttribute)?.Key
            ?? throw new ArgumentException($"{type.Name} isn't a credentials shape: give it [CredentialShape].", nameof(type));
 
+    /// <summary>
+    /// The shape classes a type takes: the type itself when it's a shape, or those its
+    /// <see cref="CredentialShapesAttribute"/> lists.
+    /// </summary>
+    /// <exception cref="ArgumentException">The type is neither, or a listed class isn't a shape assignable to it.</exception>
+    public static IReadOnlyList<Type> ShapeTypesOf(Type type)
+    {
+        if (type.GetCustomAttributes(typeof(CredentialShapeAttribute), false).Length > 0)
+            return [type];
+        if (type.GetCustomAttributes(typeof(CredentialShapesAttribute), false).FirstOrDefault() is not CredentialShapesAttribute several || several.Shapes.Count == 0)
+            throw new ArgumentException($"{type.Name} isn't a credentials shape: give it [CredentialShape], or [CredentialShapes] naming its shapes.", nameof(type));
+        foreach (var shape in several.Shapes)
+        {
+            if (!type.IsAssignableFrom(shape))
+                throw new ArgumentException($"{shape.Name}, one of {type.Name}'s shapes, isn't a {type.Name}.", nameof(type));
+            ShapeOf(shape);
+        }
+        return several.Shapes;
+    }
+
+    /// <summary>The shape keys a type takes (<see cref="ShapeTypesOf"/>), separated by commas: what a capability's descriptor and a credential picker's <c>Kinds</c> hold.</summary>
+    public static string ShapesOf(Type type) => string.Join(',', ShapeTypesOf(type).Select(ShapeOf));
+
     /// <summary>The Vault value for credentials.</summary>
     public static string Write<TCredentials>(TCredentials credentials) where TCredentials : class
     {
@@ -252,7 +288,8 @@ public static class CredentialJson
     /// <exception cref="GearsException">It isn't a credential of the shape, or a required field is empty.</exception>
     public static object Read(string name, string value, Type type)
     {
-        var shape = ShapeOf(type);
+        var shapes = ShapeTypesOf(type);
+        var shape = string.Join(" or ", shapes.Select(ShapeOf));
         JsonObject json;
         try
         {
@@ -263,8 +300,9 @@ public static class CredentialJson
             throw new GearsException(GearsError.Validation, $"The Vault secret {name} isn't a credential: set it again as a {shape} credential.");
         }
         var marked = json[ShapeProperty]?.GetValue<string>();
-        if (!string.Equals(marked, shape, StringComparison.OrdinalIgnoreCase))
-            throw new GearsException(GearsError.Validation, $"The Vault secret {name} is a {marked ?? "plain"} credential, not a {shape} one.");
+        type = shapes.FirstOrDefault(s => string.Equals(marked, ShapeOf(s), StringComparison.OrdinalIgnoreCase))
+            ?? throw new GearsException(GearsError.Validation, $"The Vault secret {name} is a {marked ?? "plain"} credential, not a {shape} one.");
+        shape = ShapeOf(type);
         json.Remove(ShapeProperty);
         var kept = json[OAuth2.TokenProperty];
         json.Remove(OAuth2.TokenProperty);
@@ -321,7 +359,7 @@ public sealed class VaultCredentials(IGearsSecrets secrets) : IConnectorCredenti
     public object Get(string name, Type type)
     {
         if (string.IsNullOrWhiteSpace(name))
-            throw new GearsException(GearsError.Validation, $"No {CredentialJson.ShapeOf(type)} credential was chosen.");
+            throw new GearsException(GearsError.Validation, $"No {string.Join(" or ", CredentialJson.ShapeTypesOf(type).Select(CredentialJson.ShapeOf))} credential was chosen.");
         var value = secrets.Reveal(name)
             ?? throw new GearsException(GearsError.Validation, $"The Vault secret {name} has no value in this environment.");
         return CredentialJson.Read(name, value, type);

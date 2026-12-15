@@ -118,13 +118,18 @@ The two OAuth 2 kinds are built-in kinds a shape can be (built in C3):
     with a message instead of being refreshed there.
 - **A shape extends a built-in kind** by deriving from `OAuth2SignInCredentials` or
   `OAuth2ClientCredentialsBase`, with the provider's URLs and scopes as defaults.
-  - For example, `GoogleCredentials : OAuth2SignInCredentials` fills in the Google URLs and
-    scopes, and adds a `Subject` for domain-wide delegation.
+  - For example, `GoogleSignInCredentials : OAuth2SignInCredentials` fills in the Google URLs,
+    Drive's scope and `access_type=offline&prompt=consent` (built in C6).
   - The OAuth fields' JSON names are fixed, so the server signs a project's own shape in from
     the Vault's JSON without its class.
   - The registry refuses a shape whose kind and base class disagree.
 - **Google service accounts** use the JWT bearer flow. That's a Custom shape inside the Google
-  connector, not a built-in kind.
+  connector, not a built-in kind. Its `Subject` (Act as) is for domain-wide delegation.
+- **A capability can take several shapes** (built in C6): `TCredentials` is then an interface or
+  base class marked `[CredentialShapes(typeof(A), typeof(B))]`. The Vault's `$shape` picks the
+  class a credential is read into. A kind's `Credentials` (and a picker's `Kinds`) lists the
+  keys separated by commas, and the Studio's pickers take any of them. Google Drive's storage
+  takes `IGoogleCredentials`: a service account or a sign-in.
 
 ### API connections (keep and polish)
 
@@ -395,7 +400,7 @@ Google Drive isn't shipped.
 | C3 | OAuth 2 | done, 2026-12-14 |
 | C4 | Database capability | done, 2026-12-14; its installed form with C5 |
 | C5 | Installed connectors | done, 2026-12-15 |
-| C6 | Google Drive | |
+| C6 | Google Drive | done, 2026-12-15, against the fake Drive; a real account runs the contract with `GEARS_GOOGLE_DRIVE`. Not yet published to nuget.org |
 
 ## Log
 
@@ -558,4 +563,82 @@ Google Drive isn't shipped.
       Core unit tests (the de-CH converter test still fails, as before).
   - **Release:** nothing new is needed in a Worker's Core. The server's own Core reads the
     packages.
-
+- 2026-12-15: **C5 committed** (`bf88804`).
+- 2026-12-15: **C6 done**: `Ternary.Gears.Connectors.GoogleDrive` (`src/`, with its tests in
+  `tests/`). It isn't referenced by the server or shipped: `build/pack-local.ps1` packs it into the
+  local feed, and an admin installs it (C5).
+  - **No Google SDK:** a REST client over `ConnectorHttp` (`GoogleDriveClient`), so the package
+    brings nothing but itself, and a test's handler stands in for Google.
+  - **Credentials (decision 4, both kinds):**
+    - `GoogleServiceAccountCredentials` (`google-service-account`, Custom): the key file's JSON,
+      Act as (domain-wide delegation), scopes. `GoogleAuthentication` signs an RS256 assertion,
+      trades it at the key's `token_uri`, and keeps the token until a minute before it expires.
+      Google's refusals say what to check (delegation, a deleted key, the clock);
+    - `GoogleSignInCredentials` (`google-sign-in`, OAuth 2 sign-in): Google's addresses, Drive's
+      scope and the offline parameters as defaults. C3's Connect and refresh do the rest;
+    - both have an API address (Google's by default), for a proxy or the fake;
+    - `GoogleCredentialTest`: who it signs in as, and how many shared drives it sees.
+  - **Core:** `[CredentialShapes]`, `CredentialJson.ShapeTypesOf`/`ShapesOf`, and `Read` picking the
+    class by `$shape` (see Credentials above). The Studio's storage and database forms and the
+    new-credential modal take a comma-separated list (`shapeKeys`). **A Worker's Core needs this**
+    to load Google Drive: pack-local's Core has it.
+  - **Storage (`GoogleDrive`, `DriveStorageProvider`):**
+    - the location is a shared drive (empty for My Drive), a folder in it (empty for all of it),
+      and Delete for good (otherwise deleting moves to Drive's trash);
+    - ids are Drive's file ids, which stay the same when a file moves; paths are worked out
+      through the folders (kept as they're read) up to the storage's folder. Anything outside
+      it isn't found, listed, read or changed;
+    - folders, rename, server move and copy (files; Drive doesn't copy folders), ranges, the
+      file's SHA-256 checked on whole reads, custom properties (`properties`), and the web link;
+    - writes are resumable uploads sent 8 MB at a time. A stream of the wrong length, or a
+      cancelled write, abandons the upload, so nothing is kept. A taken name is refused, or its
+      content replaced with Overwrite (the id stays);
+    - Google's own files (Docs, Sheets, Slides, Drawings) are listed and read as their
+      Office or PDF exports, with no size. Shortcuts, Forms and the like are left out;
+    - **the change feed:** `ChangesAsync` over Drive's `changes`, kept to the folder. Drive
+      doesn't say what's new, so a file there comes as Changed, and one gone, trashed or moved
+      out as Removed. **Scans don't use change feeds yet:** they walk the storage, as they do
+      S3's. Using the feed is a File Storage follow-up.
+  - **Pickers:** `google-drive.drives` (shared drives, filtered by name) and
+    `google-drive.folders` (a drive's folders, found by name, each with its path).
+  - **Nodes:** Find files (by folder, name and type, newest first, into a list), Export as PDF
+    (a Google file saved as a PDF in Drive), Share (with someone, as reader, commenter or writer),
+    and Create folder (or the one of that name that's there). Their ids and names take `{{ }}`;
+    Execute steps change nothing.
+  - **`FakeGoogleDrive`** (in the package, `Testing`): an in-memory Drive as an
+    `HttpMessageHandler`. It covers the API the connector uses (resumable uploads, ranges, exports,
+    the trash, shared drives, permissions, the change feed) and the token endpoint, which checks
+    the assertion's signature. It uses nothing else of the connector, so a test can compile it in.
+  - **Ternary.Data (tests only):** the storage contract's move test expected the old id to find
+    nothing after a move. That holds where ids are paths; Drive's stay with the file. The
+    contract now accepts either. No package changes.
+  - **Tests:**
+    - `Ternary.Gears.Connectors.GoogleDrive.Tests` (75 passed):
+      - the storage contract on a shared drive's folder and on My Drive, in the fake, plus a
+        large write in three parts;
+      - the same contract against a real Drive when `GEARS_GOOGLE_DRIVE` names a settings file
+        (a service account key and a folder), skipped otherwise. **It hasn't run against Google
+        yet**;
+      - the registry entry and either shape read through `IGoogleCredentials`; the service
+        account's signed assertion and its token kept; refused sign-ins; a sign-in's kept token;
+      - the storage keeping to its folder; Google files as exports; the trash; an abandoned
+        upload; the change feed; the pickers; the nodes, and Execute steps.
+    - `GoogleDriveExitTests` (new, server) is the exit test, against the fake served over HTTP:
+      - the connector is packed from the repository and an admin installs it from a folder
+        feed. A Builder adds it;
+      - the service account tests, the drive picker lists the shared drive, and the storage
+        tests;
+      - on the server, the File Explorer uploads, makes a folder, renames, moves into the
+        folder, and moves to App files, each in Drive;
+      - the Worker builds with it and scans the folder: the drive lists the Google Doc, the
+        PDF that was there, and the new folder;
+      - admins see the project using it.
+    - Passing too: the connector, credential, storage, explorer, node package, OAuth, data
+      source and feed server tests (24, one MongoDB case skipped), the S3 tests with the changed
+      contract (77), the Core unit tests (the de-CH converter test still fails, as before), and
+      the Studio's typecheck and build.
+  - **Still to do:**
+    - publish the package to nuget.org (`dotnet pack src/Ternary.Gears.Connectors.GoogleDrive
+      -c Release -p:Version=…`, then push);
+    - run the real-account contract;
+    - use the change feed in scans (File Storage).

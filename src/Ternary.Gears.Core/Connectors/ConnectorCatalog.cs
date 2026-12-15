@@ -19,7 +19,7 @@ public sealed record CredentialShapeInfo(string Key, string Name, CredentialKind
 /// <param name="Kind">Its key.</param>
 /// <param name="Name">Its name.</param>
 /// <param name="Description">What it's for.</param>
-/// <param name="Credentials">The key of the credential shape it signs in with; null for none.</param>
+/// <param name="Credentials">The keys of the credential shapes it signs in with, separated by commas (most take one); null for none.</param>
 /// <param name="Settings">Its location's form.</param>
 /// <param name="Connector">The connector it's from; null for Gears' own.</param>
 /// <param name="Creatable">Whether Gears can make its locations (a managed storage's folder or bucket).</param>
@@ -31,7 +31,7 @@ public sealed record StorageKindInfo(string Kind, string Name, string? Descripti
 /// <param name="Name">Its name.</param>
 /// <param name="Description">What it's for.</param>
 /// <param name="Provider">The provider its connections are for.</param>
-/// <param name="Credentials">The key of the credential shape it signs in with; null for none.</param>
+/// <param name="Credentials">The keys of the credential shapes it signs in with, separated by commas (most take one); null for none.</param>
 /// <param name="Settings">Its settings' form.</param>
 /// <param name="Connector">The connector it's from.</param>
 public sealed record DatabaseKindInfo(string Kind, string Name, string? Description, DataSourceProvider Provider, string? Credentials,

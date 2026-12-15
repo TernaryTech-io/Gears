@@ -7,8 +7,9 @@
 .DESCRIPTION
   Everything is at one version: TernaryDataVersion in Gears' Directory.Packages.props, the
   Ternary.Data version Gears builds with and writes into the projects it generates.
-   - Ternary.Gears.Core (the automation engine a project's Worker runs pipelines with) and the
-     connectors shipped with Gears (Ternary.Gears.Connectors.S3) are packed from this repository.
+   - Ternary.Gears.Core (the automation engine a project's Worker runs pipelines with), the
+     connectors shipped with Gears (Ternary.Gears.Connectors.S3) and the ones published for
+     admins to install (Ternary.Gears.Connectors.GoogleDrive) are packed from this repository.
    - The Ternary.Data packages are downloaded from nuget.org.
   Packing Gears' own packages again at the same version would leave NuGet serving its cached
   copy, so this also takes them out of the global packages folder. Restores skip NuGet's HTTP
@@ -31,7 +32,7 @@ Write-Host "Ternary.Data $version"
 New-Item -ItemType Directory -Force $Output | Out-Null
 
 # Gears' own packages, at the Ternary.Data version.
-$gearsPackages = 'Ternary.Gears.Core', 'Ternary.Gears.Connectors.S3'
+$gearsPackages = 'Ternary.Gears.Core', 'Ternary.Gears.Connectors.S3', 'Ternary.Gears.Connectors.GoogleDrive'
 $globalPackages = ((dotnet nuget locals global-packages --list) -replace '^global-packages:\s*', '').Trim()
 foreach ($id in $gearsPackages) {
     Write-Host "Packing $id $version"

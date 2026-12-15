@@ -4,7 +4,7 @@
 // in with (one name, each environment's own value). Test resolves the connection with these
 // settings, from Gears' server, and connects, changing nothing.
 import { computed, ref, watch } from 'vue'
-import { api, errorText, type ConnectionTest, type DatabaseKind, type VaultSecret } from '../api'
+import { api, errorText, shapeKeys, type ConnectionTest, type DatabaseKind, type VaultSecret } from '../api'
 import CredentialModal from './CredentialModal.vue'
 import OptionPicker from './pipelines/OptionPicker.vue'
 import { databaseMissing, providerLabels } from '../dataSources'
@@ -19,8 +19,8 @@ const fields = computed(() => props.kind.settings)
 // What an options source reads: the credential, and the settings so far.
 const pickSettings = computed(() => ({ ...settings.value, credential: credential.value || null }))
 const credentialItems = computed(() => {
-  const shape = props.kind.credentials?.toLowerCase()
-  const listed = props.secrets.filter(s => s.shape?.toLowerCase() === shape).map(s => ({ label: s.name, value: s.name, description: s.description ?? undefined }))
+  const shapes = shapeKeys(props.kind.credentials)
+  const listed = props.secrets.filter(s => shapes.some(k => k.toLowerCase() === s.shape?.toLowerCase())).map(s => ({ label: s.name, value: s.name, description: s.description ?? undefined }))
   if (credential.value && !listed.some(i => i.value === credential.value))
     listed.unshift({ label: credential.value, value: credential.value, description: `Not in ${environmentName(session.environment)}'s Vault` })
   return [{ label: listed.length ? 'Pick a credential' : 'None of this kind yet', value: '' }, ...listed]

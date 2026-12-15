@@ -8,7 +8,7 @@
 // the token with the credential, and the server refreshes it.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
-import { api, errorText, type CredentialShape, type CredentialTestResult, type EnvironmentConnectors, type OAuth2Message, type OAuth2Status } from '../api'
+import { api, errorText, shapeKeys, type CredentialShape, type CredentialTestResult, type EnvironmentConnectors, type OAuth2Message, type OAuth2Status } from '../api'
 import { environmentName, session } from '../session'
 
 // `suggested`: a new one's name and shape to start with (an import's needs, Project-Export-Plan step 4).
@@ -63,7 +63,7 @@ async function load() {
       signIn.value = view.signIn ?? null
       redirectUri.value = view.redirectUri ?? null
     } else {
-      form.value = { name: props.suggested?.name ?? '', description: '', shape: props.suggested?.shape ?? '' }
+      form.value = { name: props.suggested?.name ?? '', description: '', shape: shapeKeys(props.suggested?.shape)[0] ?? '' }
       values.value = {}
       secretsSet.value = []
       signIn.value = null

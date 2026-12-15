@@ -448,6 +448,11 @@ export interface CredentialShape {
   fields: CredentialField[]; connector: string | null; testable: boolean
 }
 /** A kind of storage an environment can connect. */
+/** The shape keys a kind's or a setting's `credentials` names: one, or several separated by commas (Google Drive takes a service account or a sign-in). */
+export function shapeKeys(credentials: string | null | undefined): string[] {
+  return (credentials ?? '').split(',').map(k => k.trim()).filter(Boolean)
+}
+
 export interface StorageKind {
   kind: string; name: string; description: string | null; credentials: string | null; settings: NodeSettingField[]; connector: string | null
   /** Whether Gears can make its locations (a managed storage's folder or bucket). */

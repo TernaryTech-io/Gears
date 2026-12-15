@@ -29,7 +29,7 @@ public sealed record ConnectorDescriptor(string Key, string Name, string? Descri
 /// <param name="Kind">Its key.</param>
 /// <param name="Name">What the Studio calls it.</param>
 /// <param name="Description">What it's for.</param>
-/// <param name="Credentials">The key of the credential shape it signs in with; null for none.</param>
+/// <param name="Credentials">The keys of the credential shapes it signs in with, separated by commas (most take one); null for none.</param>
 /// <param name="Settings">The fields of its location.</param>
 /// <param name="Connector">The connector it's from; null for Gears' own.</param>
 /// <param name="Capability">What makes its storages.</param>
@@ -41,7 +41,7 @@ public sealed record StorageKindDescriptor(string Kind, string Name, string? Des
 /// <param name="Name">What the Studio calls it.</param>
 /// <param name="Description">What it's for.</param>
 /// <param name="Provider">The provider its connections are for.</param>
-/// <param name="Credentials">The key of the credential shape it signs in with; null for none.</param>
+/// <param name="Credentials">The keys of the credential shapes it signs in with, separated by commas (most take one); null for none.</param>
 /// <param name="Settings">The fields of its settings.</param>
 /// <param name="Connector">The connector it's from.</param>
 /// <param name="Capability">What resolves its connections.</param>
@@ -370,7 +370,7 @@ public sealed class ConnectorRegistry
     {
         if (_databases.TryGetValue(capability.Kind, out var existing) && existing.Capability.GetType() != capability.GetType())
             throw new ArgumentException($"Two database capabilities use the kind {capability.Kind}: {existing.Capability.GetType().FullName} and {capability.GetType().FullName}.");
-        var credentials = capability.CredentialsType is { } shape ? CredentialJson.ShapeOf(shape) : null;
+        var credentials = capability.CredentialsType is { } shape ? CredentialJson.ShapesOf(shape) : null;
         _databases[capability.Kind] = new DatabaseKindDescriptor(capability.Kind, capability.Name, capability.Description, capability.Provider, credentials,
             NodeTypeRegistry.FieldsOf(capability.SettingsType), connector, capability);
     }
@@ -379,7 +379,7 @@ public sealed class ConnectorRegistry
     {
         if (_storages.TryGetValue(capability.Kind, out var existing) && existing.Capability.GetType() != capability.GetType())
             throw new ArgumentException($"Two storage capabilities use the kind {capability.Kind}: {existing.Capability.GetType().FullName} and {capability.GetType().FullName}.");
-        var credentials = capability.CredentialsType is { } shape ? CredentialJson.ShapeOf(shape) : null;
+        var credentials = capability.CredentialsType is { } shape ? CredentialJson.ShapesOf(shape) : null;
         _storages[capability.Kind] = new StorageKindDescriptor(capability.Kind, capability.Name, capability.Description, credentials,
             NodeTypeRegistry.FieldsOf(capability.SettingsType), connector, capability);
     }

@@ -7,7 +7,7 @@
 // these filters: only some folders, name patterns to take or leave, and hidden and temporary files.
 import { computed, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
-import { api, errorText, type StorageKind, type StorageView, type VaultSecret } from '../api'
+import { api, errorText, shapeKeys, type StorageKind, type StorageView, type VaultSecret } from '../api'
 import CredentialModal from './CredentialModal.vue'
 import { environmentName, session } from '../session'
 
@@ -69,8 +69,8 @@ const kindItems = computed(() => [
 ])
 // The credentials of the kind's shape in this environment's vault (the name is the same in every environment).
 const credentialItems = computed(() => {
-  const shape = kind.value?.credentials?.toLowerCase()
-  const listed = secrets.value.filter(s => s.shape?.toLowerCase() === shape).map(s => ({ label: s.name, value: s.name, description: s.description ?? undefined }))
+  const shapes = shapeKeys(kind.value?.credentials)
+  const listed = secrets.value.filter(s => shapes.some(k => k.toLowerCase() === s.shape?.toLowerCase())).map(s => ({ label: s.name, value: s.name, description: s.description ?? undefined }))
   if (form.value.credential && !listed.some(i => i.value === form.value.credential))
     listed.unshift({ label: form.value.credential, value: form.value.credential, description: `Not in ${environmentName(session.environment)}'s vault` })
   return [{ label: listed.length ? 'Pick a credential' : 'None of this kind yet', value: '' }, ...listed]
