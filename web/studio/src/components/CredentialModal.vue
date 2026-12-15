@@ -52,6 +52,7 @@ async function load() {
   loading.value = true
   error.value = ''
   result.value = null
+  connecting.value = false
   saved.value = props.name
   try {
     known.value = await api.connectors(props.projectId, session.environment)
@@ -151,8 +152,13 @@ async function connect() {
 }
 
 async function onMessage(event: MessageEvent) {
-  const data = event.data as OAuth2Message | undefined
-  if (event.origin !== window.location.origin || data?.type !== 'gears-oauth' || !saved.value) return
+  if (event.origin !== window.location.origin) return
+  await finished(event.data as OAuth2Message | undefined)
+}
+
+/** The callback page says how a sign-in ended: through the opener, or the channel when the provider cut the opener off. */
+async function finished(data: OAuth2Message | undefined) {
+  if (data?.type !== 'gears-oauth' || !saved.value) return
   if (data.name && data.name.toLowerCase() !== saved.value.toLowerCase()) return
   connecting.value = false
   result.value = { succeeded: data.succeeded, message: data.message }
@@ -160,8 +166,26 @@ async function onMessage(event: MessageEvent) {
     signIn.value = (await api.credential(props.projectId, session.environment, saved.value)).signIn ?? null
   } catch { /* the result says what happened */ }
 }
+
+/** Back in the Studio while a sign-in was open: it ended, or was given up; what the server has says which. */
+async function onFocus() {
+  if (!connecting.value || !saved.value) return
+  connecting.value = false
+  try {
+    signIn.value = (await api.credential(props.projectId, session.environment, saved.value)).signIn ?? null
+  } catch { /* Connect again says more */ }
+}
+
+// Google's sign-in (and others') sends Cross-Origin-Opener-Policy, which leaves the pop-up no opener to post to.
+const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('gears-oauth')
+if (channel) channel.onmessage = event => finished(event.data as OAuth2Message | undefined)
 window.addEventListener('message', onMessage)
-onBeforeUnmount(() => window.removeEventListener('message', onMessage))
+window.addEventListener('focus', onFocus)
+onBeforeUnmount(() => {
+  window.removeEventListener('message', onMessage)
+  window.removeEventListener('focus', onFocus)
+  channel?.close()
+})
 
 async function disconnect() {
   if (!saved.value) return

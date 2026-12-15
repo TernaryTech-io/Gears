@@ -130,7 +130,11 @@ internal static class ConnectorEndpoints
             <style>body{font-family:system-ui,sans-serif;margin:3rem auto;max-width:32rem;padding:0 1rem;color:#222}</style></head>
             <body><h1>{{(finish.Succeeded ? "Connected" : "Not connected")}}</h1><p>{{html.Encode(finish.Message)}}</p><p>You can close this window.</p>
             <script>
-            if (window.opener) { window.opener.postMessage({{message}}, window.location.origin); window.close(); }
+            // A provider that sends Cross-Origin-Opener-Policy (Google does) leaves no opener: the channel reaches the Studio anyway.
+            var message = {{message}};
+            if (window.opener) window.opener.postMessage(message, window.location.origin);
+            if (window.BroadcastChannel) { var channel = new BroadcastChannel('gears-oauth'); channel.postMessage(message); channel.close(); }
+            window.close();
             </script></body></html>
             """;
     }

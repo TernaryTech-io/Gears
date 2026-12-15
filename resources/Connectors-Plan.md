@@ -642,3 +642,10 @@ Google Drive isn't shipped.
       -c Release -p:Version=…`, then push);
     - run the real-account contract;
     - use the change feed in scans (File Storage).
+- 2026-12-15: **C6 tried against real Google**: installed from a feed in Administration › Connectors and added to a project.
+  - Both credential types connected: "Google sign-in" with a personal account, and "Google service account".
+  - A file was written to Drive storage through the sign-in credential.
+  - Two fixes it found:
+    - An install's `nuget.config` gave a feed with a token but no user name an empty `Username`, which NuGet refuses, so every install failed. Such a feed now gets `token`, and folder feeds get no sign-in.
+    - Google's sign-in sends `Cross-Origin-Opener-Policy`, which leaves the callback page no `window.opener`, so the Studio kept waiting. The page now also posts on a `BroadcastChannel`. The credential form listens on it, rechecks the sign-in when the Studio window gets focus back, and resets when it opens.
+  - **Still to do:** a service account against a shared drive, and the real-account contract.

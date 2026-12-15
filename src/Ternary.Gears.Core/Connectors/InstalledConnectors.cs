@@ -302,13 +302,18 @@ public sealed class InstalledConnectors(IOptions<WorkspaceOptions> options, Pack
         for (var i = 0; i < all.Count; i++)
             config.Append("    <add key=\"feed").Append(i).Append("\" value=\"").Append(Escape(all[i].Source)).Append("\" />\n");
         config.Append("  </packageSources>\n");
-        var credentials = all.Select((f, i) => (Feed: f, Key: $"feed{i}")).Where(f => f.Feed.UserName is not null || f.Feed.Password is not null).ToList();
+        // A folder feed takes no sign-in. NuGet refuses one with an empty user name, and a feed with
+        // only a token (Gitea, GitHub, Azure DevOps) takes any, so it gets "token".
+        var credentials = all.Select((f, i) => (Feed: f, Key: $"feed{i}"))
+            .Where(f => (f.Feed.UserName is not null || f.Feed.Password is not null)
+                && Uri.TryCreate(f.Feed.Source, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+            .ToList();
         if (credentials.Count > 0)
         {
             config.Append("  <packageSourceCredentials>\n");
             foreach (var (source, key) in credentials)
                 config.Append("    <").Append(key).Append(">\n")
-                    .Append("      <add key=\"Username\" value=\"").Append(Escape(source.UserName ?? "")).Append("\" />\n")
+                    .Append("      <add key=\"Username\" value=\"").Append(Escape(source.UserName ?? "token")).Append("\" />\n")
                     .Append("      <add key=\"ClearTextPassword\" value=\"").Append(Escape(feeds.Password(source) ?? "")).Append("\" />\n")
                     .Append("    </").Append(key).Append(">\n");
             config.Append("  </packageSourceCredentials>\n");
