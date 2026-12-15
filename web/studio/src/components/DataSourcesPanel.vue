@@ -305,7 +305,12 @@ const throughItems = computed<SelectItem<string>[]>(() => [
   { value: '', label: 'A connection string', description: 'Each environment\'s connection string, kept in its Vault.' },
   ...providerKinds.value.map(k => ({ value: k.kind, label: k.name, description: k.description ?? `From the ${k.connector} connector.` }))
 ])
-watch(provider, () => { if (!providerKinds.value.some(k => k.kind === through.value)) through.value = '' })
+// Another database's connection string means nothing to this one.
+watch(provider, () => {
+  if (!providerKinds.value.some(k => k.kind === through.value)) through.value = ''
+  connectionString.value = ''
+  tested.value = null
+})
 watch(through, () => { throughSettings.value = {}; tested.value = null })
 const connectionString = ref('')
 const readOnly = ref(true)
@@ -666,8 +671,8 @@ async function finish() {
           </p>
         </template>
         <ConnectionStringField v-else v-model="editString" :project-id="projectId" :provider="editing.database.provider"
-          :secret="secretOf(editing)?.hasValue ? editing.database.secret : null" label="New connection string"
-          :description="`Replaces ${environmentName(session.environment)}'s value of the Vault secret ${editing.database.secret}. Leave it empty to keep it; Test then tries the one saved.`" />
+          :secret="secretOf(editing)?.hasValue ? editing.database.secret : null" label="New connection"
+          :description="`Replaces ${environmentName(session.environment)}'s value of the Vault secret ${editing.database.secret}. Leave it blank to keep it; Test then tries the one saved.`" />
         <TRadioGroup v-model="editAccess" :items="accessItems" variant="cards" :columns="2" legend="Access" />
         <p v-if="editReadOnly !== editing.database.readOnly" class="small text-secondary mb-0">
           The access is part of the model: it changes in the Models draft, and takes effect when you save there.
