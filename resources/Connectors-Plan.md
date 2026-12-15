@@ -350,6 +350,55 @@ The Worker's catalog and the server's registry both produce it, so the Studio sh
 provides as chips: *Credentials · Storage · Database · 6 nodes*. Admins also get **Add from
 feed** for the instance. Builders get **Add to project**, which is today's node package flow.
 
+## File servers: SMB, SFTP and WebDAV (C8, 2026-12-15)
+
+**Why.** File Share storage is a path the OS already reaches. On Windows a `\\server\share\folder`
+path works, using the Windows sign-in's connection to the share. On Linux it's only a strange file
+name: a share must be mounted first (`mount -t cifs` needs root; a file manager's gvfs mount lives
+under `/run/user/<uid>/gvfs/` and only that login session sees it). In a container neither works
+well. Gears can't sign in to a share the same way everywhere, so File Share **doesn't take
+credentials**. Each file server gets a connector that speaks its protocol in-process, with its
+credential in the Vault, and works the same on Windows, Linux and in containers.
+
+**Shipped, like S3.** Each is its own project, `Ternary.Gears.Connectors.{Smb,Sftp,WebDav}`,
+referenced by the server and added to `ShippedConnectors`. One connector per package (decision 5).
+FTP/FTPS (FluentFTP, MIT) waits until someone asks.
+
+| Connector | Library | Credential shapes | Location | Capabilities |
+|---|---|---|---|---|
+| **SMB** (Windows shares, NAS, Samba) | SMBLibrary (LGPL-3.0, used unmodified from NuGet) | `smb`: user, password, domain (empty for a guest) | server, port (445), share, folder; require encryption (SMB 3) | Folders, Rename, ServerMove, RangeReads |
+| **SFTP** (Linux servers, NAS) | SSH.NET (MIT) | `sftp-password`; `sftp-key`: user, private key (secret), passphrase | host, port (22), folder, **host key fingerprint** | Folders, Rename, ServerMove, RangeReads |
+| **WebDAV** (Nextcloud, ownCloud, Synology, Box) | none: `PROPFIND`, `MKCOL`, `MOVE`, `COPY` over `ConnectorHttp`, as the Drive connector does | `webdav-basic`; `webdav-bearer` | address, folder | Folders, Rename, ServerMove, ServerCopy, RangeReads (when the server honours `Range`) |
+
+- **Pickers:**
+  - SMB has a **shares** picker: it lists the server's shares with the credential.
+  - Each connector has a **folders** picker, like Google Drive's.
+- **SFTP host keys:**
+  - The fingerprint is pinned, never trusted blindly.
+  - Test shows the server's fingerprint when the field is empty, and Save keeps it.
+  - After that, a different key is an error that says so.
+- **IDs:** the IDs are paths, as for File Share. The shared contract's `Move_Rename_AndCopy` already
+  takes path-like IDs.
+- **No nodes in C8.** Storage covers what pipelines do with these servers: scan, read, write, move.
+- **Generated projects:**
+  - `GeneratedWorker.ShippedConnectorPackage` is a single constant today, for S3. It becomes a list.
+  - `WorkerProject`'s refresh adds every shipped package.
+  - The `gears-solution` template's `Directory.Packages.props`, Api and Worker reference them all.
+  - `NodePackageFile` keeps rejecting any of them as a node package.
+- **Licence:** SMBLibrary's LGPL-3.0 notice ships with Gears. If there's no third-party notices
+  file by then, C8 adds one.
+- **File Share on Linux:**
+  - A `\\server\share` path on a non-Windows server gets its own message: "Linux doesn't open
+    `\\server\share` paths: use the folder where the share is mounted, or SMB storage."
+  - The message replaces "isn't there, or can't be reached".
+  - It comes first in C8, since it's small.
+- **Tests:**
+  - Each connector runs `StorageProviderTestsBase` against a Testcontainers server: a Samba image,
+    an SFTP image (`atmoz/sftp` or similar) and a WebDAV image (Apache `mod_dav` or `rclone serve
+    webdav`).
+  - The images are chosen when each connector is built.
+  - Like S3's MinIO tests, they're skipped when Docker isn't there.
+
 ## Phases
 
 | # | Phase | What it delivers | Exit |
@@ -361,9 +410,11 @@ feed** for the instance. Builders get **Add to project**, which is today's node 
 | C5 | **Installed connectors** | admin install from a feed, a load context per connector, `ServerConnectors`, generated references, the Connectors page | A connector package from a local feed adds a storage kind that the Studio's File Explorer browses |
 | C6 | **Google Drive** | `Ternary.Gears.Connectors.GoogleDrive`, **published to NuGet and installed through C5**, not referenced by the server: service-account and OAuth credentials, Drive storage with the changes feed, shared-drive and folder pickers, 3–4 nodes | The File Storage plan's scan, move and explorer tests pass against a Drive test account |
 | C7 | *Later* | record source (API Data Source), trigger source, declarative JSON connectors, Worker-proxied browsing for project storage | — |
+| C8 | **File servers** | the Linux message for `\\server\share` paths; shipped `Ternary.Gears.Connectors.Smb`, `.Sftp` and `.WebDav` (above): credentials, storage, shares and folders pickers; every shipped package in generated projects | Each passes the storage contract against its container. From a Linux server, the File Explorer browses an SMB share with a Vault credential, and a Worker scan reads it |
 
 **Order:** C1 and C2 first, so new work starts in the new shape. C3 and C4 are independent of
 each other. C6 needs C3 and C5.
+C8 needs only C1; within it the order is SMB, SFTP, then WebDAV.
 
 S3 proves the shipped path, and Google Drive proves the installable path. That's the reason
 Google Drive isn't shipped.
@@ -391,6 +442,13 @@ Google Drive isn't shipped.
    `.gears/connectors.json`.* An instance can hold several versions side by side, as `.gears/nodes`
    does for node packages.
 
+### C8 decisions (the user, 2026-12-15)
+
+7. **Credentials on File Share?** No. Signing in to a share is the OS's job. File servers get their own
+   connectors instead.
+8. **SMB, SFTP and WebDAV: shipped or installed?** Shipped, like S3.
+9. **SMBLibrary's LGPL-3.0:** fine, used unmodified from NuGet, with its notice shipped.
+
 ## Tracker
 
 | # | Phase | State |
@@ -401,6 +459,7 @@ Google Drive isn't shipped.
 | C4 | Database capability | done, 2026-12-14; its installed form with C5 |
 | C5 | Installed connectors | done, 2026-12-15 |
 | C6 | Google Drive | done, 2026-12-15, against the fake Drive; a real account runs the contract with `GEARS_GOOGLE_DRIVE`. Not yet published to nuget.org |
+| C8 | File servers | planned, 2026-12-15 |
 
 ## Log
 
@@ -649,3 +708,6 @@ Google Drive isn't shipped.
     - An install's `nuget.config` gave a feed with a token but no user name an empty `Username`, which NuGet refuses, so every install failed. Such a feed now gets `token`, and folder feeds get no sign-in.
     - Google's sign-in sends `Cross-Origin-Opener-Policy`, which leaves the callback page no `window.opener`, so the Studio kept waiting. The page now also posts on a `BroadcastChannel`. The credential form listens on it, rechecks the sign-in when the Studio window gets focus back, and resets when it opens.
   - **Still to do:** a service account against a shared drive, and the real-account contract.
+- 2026-12-15: **C8 planned**, after File Share failed from Linux on a mounted, password-protected
+  share while it worked from Windows. The user decided: no credentials on File Share; SMB, SFTP and
+  WebDAV ship like S3; SMBLibrary's LGPL is fine. FTP waits.
