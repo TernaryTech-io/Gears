@@ -100,6 +100,8 @@ public sealed class GearsHost : IDisposable
     public void Dispose()
     {
         Services.Dispose();
+        // Its repositories hold built apps and Workers (over a gigabyte each), so they go with it.
+        try { Directory.Delete(WorkFolder, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         if (_file is null)
             return;
         Ternary.Gears.Data.SqlitePools.Release($"Data Source={_file}");

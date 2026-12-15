@@ -25,7 +25,7 @@ watch(open, async isOpen => {
   changes.value = []
   warnings.value = []
   try {
-    const result = await api.schemaCheck(props.projectId, session.environment, props.source.database.provider, props.source.database.secret,
+    const result = await api.schemaCheck(props.projectId, session.environment, props.source.database,
       JSON.parse(JSON.stringify(props.models)))
     changes.value = result.changes
     warnings.value = result.warnings

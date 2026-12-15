@@ -11,20 +11,24 @@
 // the environment's connection string (tested from Gears' server, then kept in its Vault) and
 // whether it's read-only. "Tables" on its row (`?tables=`, opened after the wizard too) reads
 // the tables and views picked into models in the Models draft (`DatabaseTablesModal`).
+// A connector's database kind (`ConnectorDatabaseForm`) connects instead from its settings and
+// a Vault credential: the environment's settings are kept in the Vault secret, and the server
+// resolves the connection from them (Connectors-Plan.md, C4).
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast, type SelectItem, type StepItem, type TabItem, type TableColumn } from '@ternarytech-io/gears-ui'
 import {
   api, errorText, formatDate,
-  type ConnectionTest, type CsvPreview, type CsvSettings, type DatabaseProvider, type DataSourceFile, type DataSourceKind, type DataSourceLoad,
+  type ConnectionTest, type CsvPreview, type CsvSettings, type DatabaseKind, type DatabaseProvider, type DataSourceFile, type DataSourceKind, type DataSourceLoad,
   type DataSourceModel, type ModelDocument, type RecordModel, type VaultSecret, type XlsxPreview, type XlsxSettings
 } from '../api'
 import ConnectionStringField from './ConnectionStringField.vue'
+import ConnectorDatabaseForm from './ConnectorDatabaseForm.vue'
 import DataSourceLoadCard from './DataSourceLoadCard.vue'
 import DatabaseTablesModal from './DatabaseTablesModal.vue'
 import { toIdentifier } from '../casing'
 import {
-  addToProjectDatabase,
+  addToProjectDatabase, databaseMissing,
   defaultCsvSettings, defaultSecret, defaultXlsxSettings, draftModel, isSecretName, previewBytes, providerLabels, sourceInterface, sourceLabel,
   textProperty, uniqueName
 } from '../dataSources'
@@ -67,6 +71,20 @@ async function loadSecrets() {
   const vault = await api.vault(props.projectId, session.environment)
   secrets.value = vault.secrets
   vaultMessage.value = vault.available ? null : vault.message
+  if (current.value.dataSources.some(s => s.database?.connector)) await loadDatabaseKinds()
+}
+/** The connectors' database kinds the environment knows (none when its Worker hasn't described them). */
+const databaseKinds = ref<DatabaseKind[]>([])
+async function loadDatabaseKinds() {
+  try {
+    const known = await api.connectors(props.projectId, session.environment)
+    databaseKinds.value = known.connectors.flatMap(c => c.databases ?? [])
+  } catch {
+    databaseKinds.value = []
+  }
+}
+function databaseKind(key: string | null | undefined) {
+  return key ? databaseKinds.value.find(k => k.kind.toLowerCase() === key.toLowerCase()) ?? null : null
 }
 /** A database's connection string in the environment's Vault: whether it has a value. */
 function secretOf(source: DataSourceModel) {
@@ -153,7 +171,7 @@ async function testSaved(source: DataSourceModel) {
   if (!source.database) return
   testingSource.value = source.name
   try {
-    const result = await api.testConnection(props.projectId, session.environment, source.database.provider, null, source.database.secret)
+    const result = await api.testDatabase(props.projectId, session.environment, source.database)
     toast.add({
       title: `${source.name} connects${result.database ? ` to ${result.database}` : ''}.`, color: 'success', icon: 'plug-connected',
       description: `${environmentName(session.environment)}, in ${result.milliseconds} ms${result.serverVersion ? ` · ${providerLabels[source.database.provider]} ${result.serverVersion}` : ''}.`
@@ -174,12 +192,30 @@ const editReadOnly = ref(true)
 const editSaving = ref(false)
 const editError = ref('')
 const editAccess = computed<'read' | 'write'>({ get: () => editReadOnly.value ? 'read' : 'write', set: v => { editReadOnly.value = v === 'read' } })
-function editConnection(source: DataSourceModel) {
+// A connector's database: its settings in this environment, and its credential (a change to the draft).
+const editKind = computed(() => databaseKind(editing.value?.database?.connector))
+const editSettings = ref<Record<string, unknown>>({})
+const editCredential = ref('')
+const editLoading = ref(false)
+async function editConnection(source: DataSourceModel) {
   editing.value = source
   editString.value = ''
   editReadOnly.value = source.database?.readOnly ?? true
   editError.value = ''
+  editSettings.value = {}
+  editCredential.value = source.database?.credential ?? ''
   editOpen.value = true
+  if (!source.database?.connector) return
+  editLoading.value = true
+  try {
+    if (!databaseKinds.value.length) await loadDatabaseKinds()
+    const location = await api.databaseLocation(props.projectId, session.environment, source.database.secret)
+    editSettings.value = location.connector ? { ...location.settings } : {}
+  } catch (e) {
+    editError.value = errorText(e, 'The connection\'s settings couldn\'t be read.')
+  } finally {
+    editLoading.value = false
+  }
 }
 async function saveConnection() {
   const source = editing.value
@@ -187,12 +223,18 @@ async function saveConnection() {
   editSaving.value = true
   editError.value = ''
   try {
-    if (editString.value.trim())
+    const credential = editCredential.value || null
+    if (source.database.connector)
+      await api.saveDatabaseLocation(props.projectId, session.environment, source.database.secret, source.database.connector, editSettings.value,
+        settingsDescription(source.name))
+    else if (editString.value.trim())
       await api.setSecret(props.projectId, session.environment, source.database.secret, secretDescription(source.name), editString.value.trim())
-    if (editReadOnly.value !== source.database.readOnly)
+    if (editReadOnly.value !== source.database.readOnly || (source.database.connector && credential !== (source.database.credential ?? null)))
       await changeDraft(props.projectId, document => {
         const found = document.dataSources.find(s => s.name === source.name)
-        if (found?.database) found.database.readOnly = editReadOnly.value
+        if (!found?.database) return
+        found.database.readOnly = editReadOnly.value
+        if (found.database.connector) found.database.credential = credential
       })
     editOpen.value = false
     await load()
@@ -205,10 +247,13 @@ async function saveConnection() {
 function secretDescription(name: string) {
   return `The connection string of the ${name} data source.`
 }
+function settingsDescription(name: string) {
+  return `The connection settings of the ${name} data source.`
+}
 
 async function remove(row: Row) {
   const kept = row.source.kind === 'Database'
-    ? `the database isn't touched, and its connection string stays in each environment's Vault (${row.source.database?.secret}).`
+    ? `the database isn't touched, and its connection ${row.source.database?.connector ? 'settings stay' : 'string stays'} in each environment's Vault (${row.source.database?.secret}).`
     : 'files stay in each environment\'s database.'
   if (!confirm(`Remove ${row.source.name} and its models from the draft? Saving in Models removes them from the project; ${kept}`)) return
   await changeDraft(props.projectId, document => {
@@ -248,8 +293,20 @@ const truncated = ref(false)
 const readError = ref('')
 const preview = ref<CsvPreview | null>(null)
 const finishing = ref(false)
-// A database's connection.
+// A database's connection: a connection string, or a connector's database kind (`through`) with its settings and credential.
 const provider = ref<DatabaseProvider>('MsSql')
+const through = ref('')
+const throughKind = computed(() => databaseKind(through.value))
+const throughSettings = ref<Record<string, unknown>>({})
+const throughCredential = ref('')
+/** The connectors' database kinds for the provider picked. */
+const providerKinds = computed(() => databaseKinds.value.filter(k => k.provider === provider.value))
+const throughItems = computed<SelectItem<string>[]>(() => [
+  { value: '', label: 'A connection string', description: 'Each environment\'s connection string, kept in its Vault.' },
+  ...providerKinds.value.map(k => ({ value: k.kind, label: k.name, description: k.description ?? `From the ${k.connector} connector.` }))
+])
+watch(provider, () => { if (!providerKinds.value.some(k => k.kind === through.value)) through.value = '' })
+watch(through, () => { throughSettings.value = {}; tested.value = null })
 const connectionString = ref('')
 const readOnly = ref(true)
 const tested = ref<ConnectionTest | null>(null)
@@ -286,6 +343,9 @@ watch(creating, open => {
   copied.value = []
   file.value = null
   provider.value = 'MsSql'
+  through.value = ''
+  throughSettings.value = {}
+  throughCredential.value = ''
   connectionString.value = ''
   readOnly.value = true
   tested.value = null
@@ -293,6 +353,7 @@ watch(creating, open => {
   secretEdited.value = false
   // The wizard warns when the Vault already has the secret it would write.
   api.vault(props.projectId, session.environment).then(v => { secrets.value = v.secrets; vaultMessage.value = v.available ? null : v.message }).catch(() => { /* the save says why */ })
+  void loadDatabaseKinds()
 }, { immediate: true })
 
 const familyItems: SelectItem<Family>[] = [
@@ -421,8 +482,11 @@ const nameError = computed(() => {
   if (current.value?.dataSources.some(s => s.name.toLowerCase() === value.toLowerCase())) return 'The project already has a data source with that name.'
   return ''
 })
+/** The connection is filled in: a connection string, or the connector's settings and credential. */
+const connectionReady = computed(() => throughKind.value
+  ? databaseMissing(throughKind.value, throughSettings.value, throughCredential.value).length === 0 : !!connectionString.value.trim())
 const ready = computed(() => !!name.value.trim() && !nameError.value && (family.value === 'Database'
-  ? !!connectionString.value.trim() && !!secret.value.trim() && !secretError.value
+  ? connectionReady.value && !!secret.value.trim() && !secretError.value
   : kind.value === 'Xlsx'
   ? !!workbook.value && !workbook.value.error && chosenSheets.value.length > 0
   : !!preview.value?.columns.length && !preview.value.error))
@@ -433,15 +497,22 @@ async function finishDatabase() {
   const source: DataSourceModel = {
     name: name.value.trim(), originalName: null, description: description.value.trim() || null, kind: 'Database',
     csv: null, fileName: null, columns: [],
-    database: { provider: provider.value, readOnly: readOnly.value, secret: secret.value.trim() }
+    database: {
+      provider: provider.value, readOnly: readOnly.value, secret: secret.value.trim(),
+      ...(throughKind.value ? { connector: throughKind.value.kind, credential: throughCredential.value || null } : {})
+    }
   }
   try {
-    // The connection string first: without the environment's Vault there's nothing to connect with.
-    await api.setSecret(props.projectId, session.environment, source.database!.secret, secretDescription(source.name), connectionString.value.trim())
+    // The connection first: without the environment's Vault there's nothing to connect with.
+    if (throughKind.value)
+      await api.saveDatabaseLocation(props.projectId, session.environment, source.database!.secret, throughKind.value.kind, throughSettings.value,
+        settingsDescription(source.name))
+    else
+      await api.setSecret(props.projectId, session.environment, source.database!.secret, secretDescription(source.name), connectionString.value.trim())
     await changeDraft(props.projectId, document => { document.dataSources.push(source) })
     toast.add({
       title: `${source.name} is in the Models draft.`, color: 'success', icon: 'database-share',
-      description: `Its connection string is in ${environmentName(session.environment)}'s Vault. Save in Models to add it to the project.`
+      description: `Its connection ${throughKind.value ? 'settings are' : 'string is'} in ${environmentName(session.environment)}'s Vault. Save in Models to add it to the project.`
     })
     await load()
     // Straight on to its tables.
@@ -451,6 +522,14 @@ async function finishDatabase() {
   } finally {
     finishing.value = false
   }
+}
+
+/** The Vault again, after a credential was added from the wizard. */
+async function refreshSecrets() {
+  try {
+    const vault = await api.vault(props.projectId, session.environment)
+    secrets.value = vault.secrets
+  } catch { /* the list stays as it was */ }
 }
 
 async function finish() {
@@ -533,9 +612,13 @@ async function finish() {
         <template #file-cell="{ row }">
           <template v-if="row.source.kind === 'Database'">
             <div class="small font-monospace">{{ row.source.database?.secret }}</div>
+            <div v-if="row.source.database?.connector" class="small text-secondary">
+              Through {{ databaseKind(row.source.database.connector)?.name ?? row.source.database.connector }}<template v-if="row.source.database.credential">,
+              signed in with <code>{{ row.source.database.credential }}</code></template>
+            </div>
             <div v-if="vaultMessage" class="small text-secondary">{{ vaultMessage }}</div>
             <div v-else-if="secretOf(row.source)?.hasValue" class="small text-secondary">Set in {{ environmentName(session.environment) }}'s Vault</div>
-            <div v-else class="small text-warning">No connection string in {{ environmentName(session.environment) }}'s Vault yet</div>
+            <div v-else class="small text-warning">No connection {{ row.source.database?.connector ? 'settings' : 'string' }} in {{ environmentName(session.environment) }}'s Vault yet</div>
           </template>
           <template v-else-if="row.file">
             <div class="small">{{ row.file.fileName }} <span class="text-secondary">· {{ size(row.file.size) }}</span></div>
@@ -571,7 +654,18 @@ async function finish() {
     <DatabaseTablesModal v-if="canEdit" v-model:open="tablesOpen" :project-id="projectId" :source="tablesFor" :document="current" @added="load" />
     <TModal v-model:open="editOpen" :title="`${editing?.name}'s connection`" size="lg">
       <div v-if="editing?.database" class="vstack gap-3">
-        <ConnectionStringField v-model="editString" :project-id="projectId" :provider="editing.database.provider"
+        <template v-if="editing.database.connector">
+          <TSkeleton v-if="editLoading" :lines="3" />
+          <TAlert v-else-if="!editKind" color="warning" icon="alert-triangle" class="mb-0"
+            :title="`${environmentName(session.environment)} doesn't know the ${editing.database.connector} database kind.`"
+            description="Is its connector added and built? The connection's form comes from it." />
+          <ConnectorDatabaseForm v-else v-model:settings="editSettings" v-model:credential="editCredential" :project-id="projectId"
+            :kind="editKind" :secrets="secrets" @credential-added="loadSecrets" />
+          <p v-if="editKind && editCredential !== (editing.database.credential ?? '')" class="small text-secondary mb-0">
+            The credential is part of the model: it changes in the Models draft, and takes effect when you save there.
+          </p>
+        </template>
+        <ConnectionStringField v-else v-model="editString" :project-id="projectId" :provider="editing.database.provider"
           :secret="secretOf(editing)?.hasValue ? editing.database.secret : null" label="New connection string"
           :description="`Replaces ${environmentName(session.environment)}'s value of the Vault secret ${editing.database.secret}. Leave it empty to keep it; Test then tries the one saved.`" />
         <TRadioGroup v-model="editAccess" :items="accessItems" variant="cards" :columns="2" legend="Access" />
@@ -583,7 +677,9 @@ async function finish() {
       <template #footer>
         <TButton color="neutral" label="Cancel" @click="editOpen = false" />
         <TButton icon="check" label="Save" :loading="editSaving"
-          :disabled="!editString.trim() && editReadOnly === editing?.database?.readOnly" @click="saveConnection" />
+          :disabled="editing?.database?.connector
+            ? !editKind || editLoading || databaseMissing(editKind, editSettings, editCredential).length > 0
+            : !editString.trim() && editReadOnly === editing?.database?.readOnly" @click="saveConnection" />
       </template>
     </TModal>
     <DataSourceLoadCard v-if="selected && canEdit" :project-id="projectId" :source="selected.source" :models="selected.models"
@@ -605,6 +701,7 @@ async function finish() {
         <TRadioGroup v-if="family === 'File'" v-model="kind" :items="kindItems" variant="cards" legend="File type" />
         <template v-else-if="family === 'Database'">
           <TRadioGroup v-model="provider" :items="providerItems" variant="cards" :columns="2" legend="Database" />
+          <TRadioGroup v-if="providerKinds.length" v-model="through" :items="throughItems" variant="cards" :columns="2" legend="How it connects" />
         </template>
         <div class="d-flex justify-content-between">
           <TButton color="neutral" variant="ghost" label="Cancel" @click="cancel" />
@@ -620,14 +717,16 @@ async function finish() {
             connection string; the others are set from this page when you switch to them. Gears never changes the database's tables.
           </p>
         </div>
-        <ConnectionStringField v-model="connectionString" :project-id="projectId" :provider="provider" @tested="r => tested = r" />
+        <ConnectorDatabaseForm v-if="throughKind" v-model:settings="throughSettings" v-model:credential="throughCredential"
+          :project-id="projectId" :kind="throughKind" :secrets="secrets" @tested="r => tested = r" @credential-added="refreshSecrets" />
+        <ConnectionStringField v-else v-model="connectionString" :project-id="projectId" :provider="provider" @tested="r => tested = r" />
         <TRadioGroup v-model="access" :items="accessItems" variant="cards" :columns="2" legend="Access" />
         <p class="small text-secondary mb-0">
           For a read-only connection, a login that can only read is safest. Seeing the tables needs only a login that reads the database's catalog.
         </p>
         <div class="d-flex justify-content-between">
           <TButton color="neutral" icon="arrow-left" label="Back" @click="step = 0" />
-          <TButton trailing-icon="arrow-right" :label="tested ? 'Next' : 'Next without testing'" :disabled="!connectionString.trim()" @click="step = 2" />
+          <TButton trailing-icon="arrow-right" :label="tested ? 'Next' : 'Next without testing'" :disabled="!connectionReady" @click="step = 2" />
         </div>
       </div>
 
@@ -738,7 +837,7 @@ async function finish() {
           </div>
           <div class="col-md-6">
             <TFormField label="Vault secret" required :error="secretError"
-              description="Holds each environment's connection string. Every environment uses this name, with its own value.">
+              :description="`Holds each environment's connection ${throughKind ? 'settings' : 'string'}. Every environment uses this name, with its own value.`">
               <TInput v-model="secret" class="font-monospace" maxlength="100" placeholder="CrmDatabase.ConnectionString"
                 @update:model-value="secretEdited = true" />
             </TFormField>
@@ -748,7 +847,7 @@ async function finish() {
               :description="vaultMessage" />
             <TAlert v-else-if="secretTaken" color="warning" icon="alert-triangle" class="mb-0"
               :title="`${environmentName(session.environment)}'s Vault already has ${secretTaken.name}.`"
-              description="Its value is replaced with this connection string. Choose another name to keep it." />
+              :description="`Its value is replaced with this connection ${throughKind ? 'settings' : 'string'}. Choose another name to keep it.`" />
           </div>
         </div>
         <div class="d-flex justify-content-between">

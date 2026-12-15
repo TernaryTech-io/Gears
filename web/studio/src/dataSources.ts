@@ -5,7 +5,7 @@
 // environment's file is uploaded to Gears, which writes it into that environment's Project
 // Database, and each environment's connection string is in its Vault.
 import { toIdentifier, toTitleCase } from './casing'
-import type { CsvSettings, DatabaseProvider, DataSourceKind, DataSourceLoad, DataSourceModel, DataSourceSheet, ModelDocument, PropertyModel, RecordModel, RelationModel, XlsxSettings } from './api'
+import type { CsvSettings, DatabaseKind, DatabaseProvider, DataSourceKind, DataSourceLoad, DataSourceModel, DataSourceSheet, ModelDocument, PropertyModel, RecordModel, RelationModel, XlsxSettings } from './api'
 
 export const defaultCsvSettings = (): CsvSettings => ({
   rowsToSkip: 0, separator: '', trimData: false, headerMode: 'HeaderPresent', validateColumnCount: false,
@@ -193,4 +193,13 @@ export function staleReasons(load: DataSourceLoad, source: DataSourceModel | und
   const properties = (model?.properties ?? []).map(p => `${p.name}:${p.type}:${p.column}:${!!p.required}`).join('|')
   if (properties !== load.properties.map(p => `${p.name}:${p.type}:${p.column}:${p.required}`).join('|')) reasons.push('The model changed since.')
   return reasons
+}
+
+/** What a connector's database still needs before it can connect: its required settings (by label), and its credential. */
+export function databaseMissing(kind: DatabaseKind, settings: Record<string, unknown>, credential: string | null | undefined): string[] {
+  return [
+    ...kind.settings.filter(f => f.required && (settings[f.name] === undefined || settings[f.name] === null || String(settings[f.name]).trim() === ''))
+      .map(f => f.label),
+    ...(kind.credentials && !credential ? ['a credential'] : [])
+  ]
 }

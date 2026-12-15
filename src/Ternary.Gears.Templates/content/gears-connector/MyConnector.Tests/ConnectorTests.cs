@@ -78,6 +78,9 @@ public class ConnectorTests
 #if (useOptions)
         Assert.Contains("my-connector.folders", connector.Options);
 #endif
+#if (useDatabase)
+        Assert.Equal(["my-connector"], connector.Databases);
+#endif
     }
 
     [Fact]
@@ -143,6 +146,24 @@ public class ConnectorTests
         var file = Assert.Single(page.Entries);
         Assert.Equal(("f1", "report.pdf", 1024L), (file.Id, file.Name, file.Size));
         Assert.Contains("folder=inbox", Assert.Single(ToService(service)).Uri?.Query);
+    }
+#endif
+#if (useDatabase)
+
+    [Fact]
+    public async Task A_database_resolves_to_the_login_the_service_gives()
+    {
+        var service = Fake().Answer(HttpStatusCode.OK, """
+            { "host": "db.example.test", "port": 5432, "database": "reports", "user": "ann", "password": "p;w", "expiresAt": "2030-01-01T00:00:00Z" }
+            """);
+        using var services = Services(service);
+
+        var resolved = await Registry.ResolveDatabaseAsync("my-connector", new JsonObject { ["database"] = "reports" }, "acme", services, Token);
+
+        Assert.Contains("host=db.example.test", resolved.ConnectionString, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("password=\"p;w\"", resolved.ConnectionString, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero), resolved.ExpiresAt);
+        Assert.Equal("https://api.example.test/databases/reports/login", Assert.Single(ToService(service)).Uri?.ToString());
     }
 #endif
 #if (useOptions)

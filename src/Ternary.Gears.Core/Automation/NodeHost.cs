@@ -91,11 +91,17 @@ public sealed class NodeHost(ModelLibraries libraries, ProjectWorkspace workspac
         var settings = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var source in DatabaseCode.Databases(definitions.DataSources))
         {
-            if (vault.Reveal(project, environment, source.Database!.Secret) is { Length: > 0 } value)
-                settings[$"TernaryData:DataSources:{DatabaseCode.ConfigurationName(source)}:ConnectionString"] = value;
-            else
-                log.LogWarning("{Source} has no connection string in {Environment} (the Vault secret {Secret} has no value), so it can't be read.", source.Name,
-                    environments.Info(project, environment).Name, source.Database.Secret);
+            // A connection string from the Vault, or one its connector resolves (Connectors C4).
+            try
+            {
+                var resolved = await root.GetRequiredService<Connectors.DatabaseResolver>().ResolveAsync(project, environment, source.Name, source.Database!, token: token);
+                settings[$"TernaryData:DataSources:{DatabaseCode.ConfigurationName(source)}:ConnectionString"] = resolved.ConnectionString;
+            }
+            catch (GearsException e)
+            {
+                log.LogWarning("{Source} can't be connected in {Environment}, so it can't be read: {Reason}", source.Name,
+                    environments.Info(project, environment).Name, e.Message);
+            }
         }
         if (!dryRun)
         {

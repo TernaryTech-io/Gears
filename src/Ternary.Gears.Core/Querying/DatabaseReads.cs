@@ -21,7 +21,7 @@ namespace Ternary.Gears.Querying;
 /// run in a read-only transaction. Writes come with the generated code, on read-write connections.</item>
 /// </list>
 /// </remarks>
-public sealed partial class DatabaseReads(ProjectWorkspace workspace, EnvironmentService environments, ProjectVault vault, QueryRunner runner)
+public sealed partial class DatabaseReads(ProjectWorkspace workspace, EnvironmentService environments, Connectors.DatabaseResolver resolver, QueryRunner runner)
 {
     /// <summary>
     /// The data source named <paramref name="name"/> as <paramref name="environment"/> has it:
@@ -79,7 +79,7 @@ public sealed partial class DatabaseReads(ProjectWorkspace workspace, Environmen
         QueryModel query, CancellationToken token = default)
     {
         var (translated, model) = Translated(source, query);
-        return (translated, await runner.RunAsync(Database(source).Provider, ConnectionString(project, environment, source), translated, token, model.StoredName));
+        return (translated, await runner.RunAsync(Database(source).Provider, await ConnectionStringAsync(project, environment, source, token), translated, token, model.StoredName));
     }
 
     /// <summary>
@@ -100,7 +100,7 @@ public sealed partial class DatabaseReads(ProjectWorkspace workspace, Environmen
         {
             throw new GearsException(GearsError.Validation, e.Message, e);
         }
-        return await runner.RunAsync(provider, ConnectionString(project, environment, source), translated, token, from.StoredName);
+        return await runner.RunAsync(provider, await ConnectionStringAsync(project, environment, source, token), translated, token, from.StoredName);
     }
 
     /// <summary>Runs a query written in the database's language, read-only, on <paramref name="environment"/>'s database.</summary>
@@ -109,7 +109,7 @@ public sealed partial class DatabaseReads(ProjectWorkspace workspace, Environmen
     {
         try
         {
-            return await runner.RunRawAsync(Database(source).Provider, ConnectionString(project, environment, source), text, allowWrites: false, token);
+            return await runner.RunRawAsync(Database(source).Provider, await ConnectionStringAsync(project, environment, source, token), text, allowWrites: false, token);
         }
         catch (GearsException e) when (e.Error == GearsError.Forbidden && e.Message.Contains(OwnersOnly, StringComparison.Ordinal))
         {
@@ -140,16 +140,13 @@ public sealed partial class DatabaseReads(ProjectWorkspace workspace, Environmen
 
     private const string OwnersOnly = "Only project owners can change data, on Development.";
 
-    /// <summary>The environment's connection string for <paramref name="source"/>, from its Vault.</summary>
-    /// <exception cref="GearsException">The Vault has no value for the source's secret in that environment.</exception>
-    public string ConnectionString(GearsProject project, EnvironmentSlug environment, DataSourceOptions source)
-    {
-        var secret = Database(source).Secret;
-        return vault.Reveal(project, environment, secret) is { Length: > 0 } value
-            ? value
-            : throw new GearsException(GearsError.Validation,
-                $"{source.Name} has no connection string in {environment}: the Vault secret {secret} has no value there. Set it with Connection on External Data Sources.");
-    }
+    /// <summary>
+    /// The environment's connection string for <paramref name="source"/>: its Vault's, or the one its
+    /// connector resolves (Connectors C4).
+    /// </summary>
+    /// <exception cref="GearsException">The Vault has no value for the source's secret in that environment, or its connector couldn't resolve it.</exception>
+    public async Task<string> ConnectionStringAsync(GearsProject project, EnvironmentSlug environment, DataSourceOptions source, CancellationToken token = default)
+        => (await resolver.ResolveAsync(project, environment, source.Name, Database(source), token: token)).ConnectionString;
 
     private static DatabaseConnection Database(DataSourceOptions source)
         => source is { Kind: DataSourceKind.Database, Database: { } database }

@@ -20,8 +20,10 @@ namespace Ternary.Gears.Connectors;
 /// <param name="Storages">The kinds of its storage capabilities.</param>
 /// <param name="Options">The keys of its options sources.</param>
 /// <param name="NodeTypes">The keys of its node types.</param>
+/// <param name="Databases">The kinds of its database capabilities.</param>
 public sealed record ConnectorDescriptor(string Key, string Name, string? Description, string? Icon, string? DocsUrl, string? Version,
-    Assembly Assembly, IReadOnlyList<string> Credentials, IReadOnlyList<string> Storages, IReadOnlyList<string> Options, IReadOnlyList<string> NodeTypes);
+    Assembly Assembly, IReadOnlyList<string> Credentials, IReadOnlyList<string> Storages, IReadOnlyList<string> Options, IReadOnlyList<string> NodeTypes,
+    IReadOnlyList<string> Databases);
 
 /// <summary>A kind of storage Gears can connect: built in (a folder) or a connector's.</summary>
 /// <param name="Kind">Its key.</param>
@@ -33,6 +35,18 @@ public sealed record ConnectorDescriptor(string Key, string Name, string? Descri
 /// <param name="Capability">What makes its storages.</param>
 public sealed record StorageKindDescriptor(string Kind, string Name, string? Description, string? Credentials,
     IReadOnlyList<NodeSettingField> Settings, string? Connector, IStorageCapability Capability);
+
+/// <summary>A kind of database connection a connector resolves, for one of the External Data Source providers.</summary>
+/// <param name="Kind">Its key.</param>
+/// <param name="Name">What the Studio calls it.</param>
+/// <param name="Description">What it's for.</param>
+/// <param name="Provider">The provider its connections are for.</param>
+/// <param name="Credentials">The key of the credential shape it signs in with; null for none.</param>
+/// <param name="Settings">The fields of its settings.</param>
+/// <param name="Connector">The connector it's from.</param>
+/// <param name="Capability">What resolves its connections.</param>
+public sealed record DatabaseKindDescriptor(string Kind, string Name, string? Description, DataSourceProvider Provider, string? Credentials,
+    IReadOnlyList<NodeSettingField> Settings, string? Connector, IDatabaseCapability Capability);
 
 /// <summary>
 /// The connectors in a set of assemblies, with Gears' built-in credential shapes and storage
@@ -51,6 +65,7 @@ public sealed class ConnectorRegistry
     private readonly Dictionary<string, ConnectorDescriptor> _connectors = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CredentialShapeDescriptor> _shapes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, StorageKindDescriptor> _storages = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DatabaseKindDescriptor> _databases = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IConnectorOptions> _options = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Func<object, IServiceProvider, CancellationToken, Task<CredentialTestResult>>> _tests = new(StringComparer.OrdinalIgnoreCase);
 
@@ -67,6 +82,9 @@ public sealed class ConnectorRegistry
 
     /// <summary>Every storage kind: the built-in ones and the connectors'.</summary>
     public IReadOnlyCollection<StorageKindDescriptor> StorageKinds => _storages.Values;
+
+    /// <summary>Every database kind the connectors resolve.</summary>
+    public IReadOnlyCollection<DatabaseKindDescriptor> DatabaseKinds => _databases.Values;
 
     /// <summary>Every options source's key.</summary>
     public IReadOnlyCollection<string> OptionsSources => _options.Keys;
@@ -93,6 +111,41 @@ public sealed class ConnectorRegistry
 
     /// <summary>The storage kind with the key, or null.</summary>
     public StorageKindDescriptor? StorageKind(string kind) => _storages.GetValueOrDefault(kind);
+
+    /// <summary>The database kind with the key, or null.</summary>
+    public DatabaseKindDescriptor? DatabaseKind(string kind) => _databases.GetValueOrDefault(kind);
+
+    /// <summary>
+    /// Resolves a database connection: the settings' JSON read into the kind's settings (and
+    /// checked), the credential read from the Vault into its shape, then the capability's
+    /// <see cref="IDatabaseCapability.ConnectAsync"/>.
+    /// </summary>
+    /// <param name="kind">The database kind.</param>
+    /// <param name="settings">Where the database is, by its JSON names.</param>
+    /// <param name="credential">The credential's Vault name, for kinds that sign in.</param>
+    /// <param name="services">Services with <see cref="IConnectorCredentials"/> (for kinds that sign in), passed on to the capability.</param>
+    /// <param name="token">A token to cancel it.</param>
+    /// <exception cref="GearsException">The kind isn't known, a required setting is missing, the credential can't be read, or it resolved nothing.</exception>
+    public async Task<ResolvedConnection> ResolveDatabaseAsync(string kind, JsonObject settings, string? credential, IServiceProvider services,
+        CancellationToken token = default)
+    {
+        var descriptor = DatabaseKind(kind) ?? throw new GearsException(GearsError.NotFound, $"Gears has no database kind {kind}: is its connector added to the project?");
+        var capability = descriptor.Capability;
+        var read = ReadSettings(capability.SettingsType, settings, $"The {descriptor.Name} connection");
+        object? credentials = null;
+        if (capability.CredentialsType is { } shape)
+        {
+            if (string.IsNullOrWhiteSpace(credential))
+                throw new GearsException(GearsError.Validation, $"{descriptor.Name} connections sign in: name a credential.");
+            var reader = services.GetService<IConnectorCredentials>()
+                ?? throw new InvalidOperationException("Reading credentials needs IConnectorCredentials in the services.");
+            credentials = reader.Get(credential, shape);
+        }
+        var resolved = await capability.ConnectAsync(read, credentials, services, token);
+        if (string.IsNullOrWhiteSpace(resolved?.ConnectionString))
+            throw new GearsException(GearsError.Validation, $"The {descriptor.Name} connector resolved no connection string.");
+        return resolved;
+    }
 
     /// <summary>
     /// A storage of a kind, for a location and a credential: the location's JSON read into the
@@ -234,7 +287,7 @@ public sealed class ConnectorRegistry
         {
             types = [.. e.Types.Where(t => t is not null).Cast<Type>()];
         }
-        List<string> shapes = [], storages = [], options = [];
+        List<string> shapes = [], storages = [], options = [], databases = [];
         foreach (var type in types.Where(t => t is { IsClass: true, IsAbstract: false, IsPublic: true }))
         {
             if (type.GetCustomAttribute<CredentialShapeAttribute>() is { } shape)
@@ -247,6 +300,12 @@ public sealed class ConnectorRegistry
                 var capability = (IStorageCapability)Activator.CreateInstance(type)!;
                 AddStorage(capability, connector?.Key);
                 storages.Add(capability.Kind);
+            }
+            if (typeof(IDatabaseCapability).IsAssignableFrom(type) && type.GetConstructor(Type.EmptyTypes) is not null)
+            {
+                var capability = (IDatabaseCapability)Activator.CreateInstance(type)!;
+                AddDatabase(capability, connector?.Key);
+                databases.Add(capability.Kind);
             }
             if (type.GetConstructor(Type.EmptyTypes) is not null)
                 foreach (var tested in type.GetInterfaces().Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICredentialTest<>)))
@@ -268,7 +327,7 @@ public sealed class ConnectorRegistry
         var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0]
             ?? assembly.GetName().Version?.ToString();
         _connectors[connector.Key] = new ConnectorDescriptor(connector.Key, connector.Name, connector.Description, connector.Icon,
-            connector.DocsUrl, version, assembly, shapes, storages, options, nodeTypes);
+            connector.DocsUrl, version, assembly, shapes, storages, options, nodeTypes, databases);
     }
 
     private void AddShape(Type type, CredentialShapeAttribute shape, string? connector)
@@ -305,6 +364,15 @@ public sealed class ConnectorRegistry
         var instance = Activator.CreateInstance(type)!;
         var method = tested.GetMethod(nameof(ICredentialTest<object>.TestAsync))!;
         _tests[attribute.Key] = (credentials, services, token) => (Task<CredentialTestResult>)method.Invoke(instance, [credentials, services, token])!;
+    }
+
+    private void AddDatabase(IDatabaseCapability capability, string? connector)
+    {
+        if (_databases.TryGetValue(capability.Kind, out var existing) && existing.Capability.GetType() != capability.GetType())
+            throw new ArgumentException($"Two database capabilities use the kind {capability.Kind}: {existing.Capability.GetType().FullName} and {capability.GetType().FullName}.");
+        var credentials = capability.CredentialsType is { } shape ? CredentialJson.ShapeOf(shape) : null;
+        _databases[capability.Kind] = new DatabaseKindDescriptor(capability.Kind, capability.Name, capability.Description, capability.Provider, credentials,
+            NodeTypeRegistry.FieldsOf(capability.SettingsType), connector, capability);
     }
 
     private void AddStorage(IStorageCapability capability, string? connector)

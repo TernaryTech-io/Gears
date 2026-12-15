@@ -11,7 +11,9 @@ namespace Ternary.Gears.Workspaces;
 /// <param name="Options">A pick list for settings (a folder picker).</param>
 /// <param name="Nodes">An example node type.</param>
 /// <param name="Tests">A test project, which <c>gears build</c> runs.</param>
-public sealed record ConnectorTemplateOptions(string Auth = "custom", bool Storage = false, bool Options = false, bool Nodes = true, bool Tests = true)
+/// <param name="Database">A database kind: a Database Data Source whose connection the service resolves.</param>
+public sealed record ConnectorTemplateOptions(string Auth = "custom", bool Storage = false, bool Options = false, bool Nodes = true, bool Tests = true,
+    bool Database = false)
 {
     /// <summary>The ways a connector can sign in: <c>none</c>, then the credential kinds the template writes.</summary>
     public static IReadOnlyList<string> AuthKinds { get; } = ["none", "apikey", "basic", "bearer", "custom", "oauth2-client", "oauth2-code"];
@@ -27,8 +29,8 @@ public sealed record ConnectorTemplateOptions(string Auth = "custom", bool Stora
     {
         if (!AuthKinds.Contains(Auth, StringComparer.OrdinalIgnoreCase))
             yield return $"A connector signs in with one of {string.Join(", ", AuthKinds)}, not {Auth}.";
-        else if (!HasService && (Storage || Options))
-            yield return "A storage or a picker reads from a service: pick how the connector signs in to it (--auth).";
+        else if (!HasService && (Storage || Options || Database))
+            yield return "A storage, a picker or a database comes from a service: pick how the connector signs in to it (--auth).";
         else if (!HasService && !Nodes)
             yield return "With no service and no node types it would be empty: keep the nodes, or pick how it signs in (--auth).";
     }
@@ -41,7 +43,8 @@ public sealed record ConnectorTemplateOptions(string Auth = "custom", bool Stora
         ["storage"] = Bool(Storage),
         ["options"] = Bool(Options),
         ["nodes"] = Bool(Nodes),
-        ["tests"] = Bool(Tests)
+        ["tests"] = Bool(Tests),
+        ["database"] = Bool(Database)
     };
 
     private static string Bool(bool value) => value ? "true" : "false";

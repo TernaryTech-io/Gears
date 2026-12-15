@@ -302,6 +302,31 @@ public class DataSourceTests
     }
 
     [Fact]
+    public void A_connector_database_is_kept_with_its_kind_and_credential()
+    {
+        var document = Crm();
+        var crm = document.DataSources[1].Database!;
+        crm.Connector = " azure-sql-entra ";
+        crm.Credential = " CrmPrincipal ";
+        Assert.Empty(ModelMapper.Validate(document, DataSourceProvider.Sqlite));
+
+        var options = ExternalDataSources.Options(document).Single(o => o.Kind == DataSourceKind.Database);
+        Assert.Equal(("azure-sql-entra", "CrmPrincipal"), (options.Database!.Connector, options.Database.Credential));
+        var added = ExternalDataSources.CompareOptions(ExternalDataSources.Options(Shop()), document).Single();
+        Assert.Contains("by the azure-sql-entra connector, from the Vault secret CrmDatabase.ConnectionString", added.Description);
+
+        // A credential without a connector means nothing, so it isn't kept.
+        crm.Connector = " ";
+        Assert.Null(ExternalDataSources.Options(document).Single(o => o.Kind == DataSourceKind.Database).Database!.Credential);
+
+        crm.Connector = "not a kind";
+        crm.Credential = "1 bad";
+        var issues = ModelMapper.Validate(document, DataSourceProvider.Sqlite);
+        Assert.Contains(issues, i => i.Path == "dataSources[1].database.connector");
+        Assert.Contains(issues, i => i.Path == "dataSources[1].database.credential");
+    }
+
+    [Fact]
     public async Task A_connection_test_reaches_the_database_and_changes_nothing()
     {
         var folder = Path.Combine(Path.GetTempPath(), "gears-connection-tests");

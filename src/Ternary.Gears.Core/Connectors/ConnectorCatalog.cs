@@ -1,3 +1,4 @@
+using Ternary.Data;
 using System.Reflection;
 using Ternary.Gears.Pipelines;
 
@@ -25,6 +26,17 @@ public sealed record CredentialShapeInfo(string Key, string Name, CredentialKind
 public sealed record StorageKindInfo(string Kind, string Name, string? Description, string? Credentials,
     IReadOnlyList<NodeSettingField> Settings, string? Connector, bool Creatable = false);
 
+/// <summary>A database kind, as the catalog and the Studio know it.</summary>
+/// <param name="Kind">Its key.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="Description">What it's for.</param>
+/// <param name="Provider">The provider its connections are for.</param>
+/// <param name="Credentials">The key of the credential shape it signs in with; null for none.</param>
+/// <param name="Settings">Its settings' form.</param>
+/// <param name="Connector">The connector it's from.</param>
+public sealed record DatabaseKindInfo(string Kind, string Name, string? Description, DataSourceProvider Provider, string? Credentials,
+    IReadOnlyList<NodeSettingField> Settings, string? Connector);
+
 /// <summary>A connector, as a Worker describes it and the catalog keeps it.</summary>
 /// <param name="Key">Its key.</param>
 /// <param name="Name">Its name.</param>
@@ -38,9 +50,10 @@ public sealed record StorageKindInfo(string Kind, string Name, string? Descripti
 /// <param name="Options">Its options sources' keys.</param>
 /// <param name="NodeTypes">Its node types' keys.</param>
 /// <param name="Shipped">Whether it ships with Gears (so the server can run it).</param>
+/// <param name="Databases">Its database kinds; null in catalogs from before them.</param>
 public sealed record ConnectorInfo(string Key, string Name, string? Description, string? Icon, string? DocsUrl, string? Version, string Assembly,
     IReadOnlyList<CredentialShapeInfo> Credentials, IReadOnlyList<StorageKindInfo> Storages, IReadOnlyList<string> Options,
-    IReadOnlyList<string> NodeTypes, bool Shipped = false);
+    IReadOnlyList<string> NodeTypes, bool Shipped = false, IReadOnlyList<DatabaseKindInfo>? Databases = null);
 
 /// <summary>What Gears knows of connectors, as JSON-ready records: what a Worker describes, and what the server knows itself.</summary>
 public static class ConnectorCatalog
@@ -51,7 +64,8 @@ public static class ConnectorCatalog
             i.Key, i.Name, i.Description, i.Icon, i.DocsUrl, i.Version, i.Assembly.GetName().Name ?? "",
             [.. i.Credentials.Select(registry.Shape).OfType<CredentialShapeDescriptor>().Select(s => Shape(registry, s))],
             [.. i.Storages.Select(registry.StorageKind).OfType<StorageKindDescriptor>().Select(Storage)],
-            i.Options, i.NodeTypes, ShippedConnectors.Assemblies.Contains(i.Assembly)))];
+            i.Options, i.NodeTypes, ShippedConnectors.Assemblies.Contains(i.Assembly),
+            [.. i.Databases.Select(registry.DatabaseKind).OfType<DatabaseKindDescriptor>().Select(Database)]))];
 
     /// <summary>Gears' own credential shapes (API key, Basic, Bearer).</summary>
     public static IReadOnlyList<CredentialShapeInfo> BuiltInShapes
@@ -64,6 +78,10 @@ public static class ConnectorCatalog
     /// <summary>A shape's record.</summary>
     public static CredentialShapeInfo Shape(ConnectorRegistry registry, CredentialShapeDescriptor shape)
         => new(shape.Key, shape.Name, shape.Kind, shape.Description, shape.Fields, shape.Connector, registry.HasTest(shape.Key));
+
+    /// <summary>A database kind's record.</summary>
+    public static DatabaseKindInfo Database(DatabaseKindDescriptor kind)
+        => new(kind.Kind, kind.Name, kind.Description, kind.Provider, kind.Credentials, kind.Settings, kind.Connector);
 
     /// <summary>A storage kind's record.</summary>
     public static StorageKindInfo Storage(StorageKindDescriptor kind)

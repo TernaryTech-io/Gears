@@ -51,6 +51,12 @@
       "description": "Add a storage kind: a connected storage, and a drive in the File Explorer.",
       "defaultValue": "false"
     },
+    "database": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Add a database kind: a Database Data Source whose connection the service resolves.",
+      "defaultValue": "false"
+    },
     "options": {
       "type": "parameter",
       "datatype": "bool",
@@ -72,7 +78,8 @@
     "service": { "type": "computed", "value": "(auth != \"none\")" },
     "useStorage": { "type": "computed", "value": "(service && storage)" },
     "useOptions": { "type": "computed", "value": "(service && (options || storage))" },
-    "connector": { "type": "computed", "value": "(service || useStorage || useOptions)" }
+    "useDatabase": { "type": "computed", "value": "(service && database)" },
+    "connector": { "type": "computed", "value": "(service || useStorage || useOptions || useDatabase)" }
   },
   "sources": [
     {
@@ -82,6 +89,7 @@
         { "condition": "(service)", "exclude": [ "Nodes/GreetingNode.cs" ] },
         { "condition": "(!useStorage)", "exclude": [ "Storage/**" ] },
         { "condition": "(!useOptions)", "exclude": [ "Options/**" ] },
+        { "condition": "(!useDatabase)", "exclude": [ "Database/**" ] },
         { "condition": "(!nodes)", "exclude": [ "Nodes/**" ] },
         { "condition": "(!tests)", "exclude": [ "MyConnector.Tests/**" ] }
       ]

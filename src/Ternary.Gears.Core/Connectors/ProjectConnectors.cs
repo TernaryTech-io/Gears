@@ -18,6 +18,9 @@ public sealed record EnvironmentConnectors(IReadOnlyList<CredentialShapeInfo> Sh
 {
     /// <summary>Every credential shape it knows.</summary>
     public IEnumerable<CredentialShapeInfo> AllShapes => Shapes.Concat(Connectors.SelectMany(i => i.Credentials));
+
+    /// <summary>Every database kind its connectors resolve.</summary>
+    public IEnumerable<DatabaseKindInfo> AllDatabases => Connectors.SelectMany(i => i.Databases ?? []);
 }
 
 /// <summary>A credential as the Studio edits it: its shape, and its fields without the secret ones' values.</summary>

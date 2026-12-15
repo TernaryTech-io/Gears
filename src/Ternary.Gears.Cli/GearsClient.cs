@@ -35,8 +35,8 @@ public sealed record PipelineChecks(string Name, List<PipelineProblem> Issues);
 public sealed record NodeCatalog(string? Commit, bool Described, DateTime? Since, List<NodeType> NodeTypes, List<PipelineChecks> Pipelines, List<JsonElement> Unreadable);
 public sealed record NodeTemplate(string Name, List<SourceFile> Files);
 
-/// <summary>A new connector's parts (<c>gears connectors new</c>): how it signs in, and whether it has a storage, a picker, nodes and tests.</summary>
-public sealed record ConnectorOptions(string Auth = "custom", bool Storage = false, bool Options = false, bool Nodes = true, bool Tests = true);
+/// <summary>A new connector's parts (<c>gears connectors new</c>): how it signs in, and whether it has a storage, a picker, nodes, tests and a database kind.</summary>
+public sealed record ConnectorOptions(string Auth = "custom", bool Storage = false, bool Options = false, bool Nodes = true, bool Tests = true, bool Database = false);
 
 /// <summary>The Gears server API the CLI uses, authenticated with a personal access token.</summary>
 public sealed class GearsClient : IDisposable
@@ -107,7 +107,7 @@ public sealed class GearsClient : IDisposable
     /// <summary>A new connector's files, with the parts <paramref name="options"/> ask for (the server's gears-connector template).</summary>
     public Task<NodeTemplate> ConnectorTemplateAsync(string project, string name, ConnectorOptions options, CancellationToken token = default)
         => Get<NodeTemplate>($"api/projects/{project}/connectors/template?name={Uri.EscapeDataString(name)}&auth={Uri.EscapeDataString(options.Auth)}"
-            + $"&storage={Flag(options.Storage)}&options={Flag(options.Options)}&nodes={Flag(options.Nodes)}&tests={Flag(options.Tests)}", token);
+            + $"&storage={Flag(options.Storage)}&options={Flag(options.Options)}&nodes={Flag(options.Nodes)}&tests={Flag(options.Tests)}&database={Flag(options.Database)}", token);
 
     /// <summary>What an environment can use: Gears' own credential shapes and storage kinds, and its connectors.</summary>
     public Task<JsonElement> ConnectorsAsync(string project, string environment, CancellationToken token = default)

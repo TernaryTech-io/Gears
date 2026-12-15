@@ -316,8 +316,20 @@ export interface DatabaseConnection {
   provider: DatabaseProvider
   /** A Read-Only Data Source: no creates, updates or deletes, anywhere. */
   readOnly: boolean
-  /** The Vault secret with the connection string: one name, each environment's own value. */
+  /** The Vault secret with the connection string, or with the connector's settings: one name, each environment's own value. */
   secret: string
+  /** A connector's database kind that resolves the connection from the settings in `secret`; null for a connection string. */
+  connector?: string | null
+  /** The Vault credential the connector signs in with, the same name in every environment. */
+  credential?: string | null
+}
+/** A connector's database settings in an environment's Vault (empty while they're not set). */
+export interface DatabaseLocation { secret: string; connector: string | null; settings: Record<string, unknown> }
+/** How a database connects through a connector: its kind, its settings (null for the environment's, in the Vault) and credential. */
+export interface DatabaseVia { connector: string | null; settings: Record<string, unknown> | null; credential: string | null }
+/** The connector fields of a request about a saved data source: its kind and credential, with the environment's settings. */
+function via(database: DatabaseConnection): DatabaseVia {
+  return { connector: database.connector ?? null, settings: null, credential: database.credential ?? null }
 }
 /** A table or view of a database, for picking which become models. */
 export interface SchemaTable { schema: string | null; name: string; view: boolean; columns: number; keyed: boolean; comment: string | null }
@@ -471,10 +483,16 @@ export interface StorageScanView {
 }
 /** Where a storage is in an environment: its kind's settings (the defaults while it isn't set). */
 export interface StorageLocation { storage: string; kind: string; settings: Record<string, unknown>; set: boolean }
-/** A connector: an outside system's credentials, storages, options and nodes. `shipped` ones come with Gears. */
+/** A connector's database kind: a connection to one of Gears' providers, which the connector resolves from its settings and credential. */
+export interface DatabaseKind {
+  kind: string; name: string; description: string | null; provider: DatabaseProvider; credentials: string | null; settings: NodeSettingField[]
+  connector: string | null
+}
+/** A connector: an outside system's credentials, storages, databases, options and nodes. `shipped` ones come with Gears. */
 export interface ConnectorInfo {
   key: string; name: string; description: string | null; icon: string | null; docsUrl: string | null; version: string | null; assembly: string
   credentials: CredentialShape[]; storages: StorageKind[]; options: string[]; nodeTypes: string[]; shipped: boolean
+  databases?: DatabaseKind[] | null
 }
 /** What an environment can use: Gears' own shapes and storages, and its connectors. */
 export interface EnvironmentConnectors { shapes: CredentialShape[]; storages: StorageKind[]; connectors: ConnectorInfo[] }
@@ -1954,20 +1972,37 @@ export const api = {
     request<ModuleSet>('PUT', `/projects/${id}/modules/${encodeURIComponent(originalName ?? module.name)}`, { module, originalName: originalName ?? null }),
   deleteModule: (id: string, name: string) =>
     request<ModuleSet>('DELETE', `/projects/${id}/modules/${encodeURIComponent(name)}`),
-  /** Tries a Database Data Source's connection from Gears' server: `connectionString`, or the environment's value of `secret`. Builders. */
-  testConnection: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, connectionString: string | null, secret: string | null = null) =>
-    request<ConnectionTest>('POST', `/projects/${id}/environments/${kind}/data-sources/test-connection`, { provider, connectionString, secret }),
-  /** A database's tables and views, read live with the environment's connection string (Builders). */
-  schemaTables: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string) =>
-    request<SchemaTable[]>('POST', `/projects/${id}/environments/${kind}/data-sources/schema`, { provider, connectionString: null, secret }),
+  /**
+   * Tries a Database Data Source's connection from Gears' server: `connectionString`, or the environment's value of `secret`; or
+   * through a connector's database kind (`through`), with its settings (or the environment's, in `secret`). Builders.
+   */
+  testConnection: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, connectionString: string | null, secret: string | null = null,
+    through: DatabaseVia | null = null) =>
+    request<ConnectionTest>('POST', `/projects/${id}/environments/${kind}/data-sources/test-connection`, { provider, connectionString, secret, ...through }),
+  /** A saved Database Data Source's connection test, as the environment has it. */
+  testDatabase: (id: string, kind: EnvironmentSlug, database: DatabaseConnection) =>
+    request<ConnectionTest>('POST', `/projects/${id}/environments/${kind}/data-sources/test-connection`,
+      { provider: database.provider, connectionString: null, secret: database.secret, ...via(database) }),
+  /** A database's tables and views, read live with the environment's connection (Builders). */
+  schemaTables: (id: string, kind: EnvironmentSlug, database: DatabaseConnection) =>
+    request<SchemaTable[]>('POST', `/projects/${id}/environments/${kind}/data-sources/schema`,
+      { provider: database.provider, connectionString: null, secret: database.secret, ...via(database) }),
   /** Models for a database's tables and views, named apart from `taken`; nothing is saved (Builders). */
-  schemaModels: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string,
+  schemaModels: (id: string, kind: EnvironmentSlug, database: DatabaseConnection,
     tables: { schema: string | null; name: string }[], taken: string[], existing: SchemaModel[]) =>
     request<ModelParseResult>('POST', `/projects/${id}/environments/${kind}/data-sources/schema/models`,
-      { provider, connectionString: null, secret, tables, taken, existing }),
+      { provider: database.provider, connectionString: null, secret: database.secret, ...via(database), tables, taken, existing }),
   /** Check again: a database's models (the draft's) compared with its live schema; nothing is saved (Builders). */
-  schemaCheck: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string, models: RecordModel[]) =>
-    request<SchemaCheckResult>('POST', `/projects/${id}/environments/${kind}/data-sources/schema/check`, { provider, connectionString: null, secret, models }),
+  schemaCheck: (id: string, kind: EnvironmentSlug, database: DatabaseConnection, models: RecordModel[]) =>
+    request<SchemaCheckResult>('POST', `/projects/${id}/environments/${kind}/data-sources/schema/check`,
+      { provider: database.provider, connectionString: null, secret: database.secret, ...via(database), models }),
+  /** A connector database's settings in an environment's Vault secret (Builders). */
+  databaseLocation: (id: string, kind: EnvironmentSlug, secret: string) =>
+    request<DatabaseLocation>('GET', `/projects/${id}/environments/${kind}/data-sources/connection/${encodeURIComponent(secret)}`),
+  /** Keeps a connector database's settings in an environment's Vault secret (Builders). */
+  saveDatabaseLocation: (id: string, kind: EnvironmentSlug, secret: string, connector: string, settings: Record<string, unknown>, description: string | null) =>
+    request<DatabaseLocation>('PUT', `/projects/${id}/environments/${kind}/data-sources/connection/${encodeURIComponent(secret)}`,
+      { connector, settings, description }),
   dataSourceFiles: (id: string, kind: EnvironmentSlug) =>
     request<DataSourceFile[]>('GET', `/projects/${id}/environments/${kind}/data-source-files`),
   /** Uploads a data source's file straight into an environment's file store; the file it replaces is deleted (kept until it's purged). `run` is always null now. */

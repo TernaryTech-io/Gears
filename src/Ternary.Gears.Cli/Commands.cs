@@ -88,15 +88,16 @@ public sealed class NodesCommands
 
 public sealed class ConnectorsCommands
 {
-    [Command("new", Description = "Create a connector in the clone's nodes/ folder: an outside system's credentials, its calls, and the storage, picker, nodes and tests asked for.")]
+    [Command("new", Description = "Create a connector in the clone's nodes/ folder: an outside system's credentials, its calls, and the storage, picker, database, nodes and tests asked for.")]
     public Task<int> New([Argument(Description = "Its name, like a namespace: Acme.Dropbox")] string name,
         [Option("auth", Description = "How it signs in: none, apikey, basic, bearer, custom (its own fields; the default), oauth2-client or oauth2-code")] string auth = "custom",
         [Option("storage", Description = "Add a storage kind: a connected storage, and a drive in the File Explorer")] bool storage = false,
         [Option("options", Description = "Add a pick list for settings (a storage has one)")] bool options = false,
+        [Option("database", Description = "Add a database kind: a Database Data Source whose connection the service resolves")] bool database = false,
         [Option("no-nodes", Description = "Leave out the example node type")] bool noNodes = false,
         [Option("no-tests", Description = "Leave out the test project")] bool noTests = false)
         => GearsCommands.Run(() => new GearsCli(AnsiConsole.Console).ConnectorsNewAsync(Environment.CurrentDirectory, name,
-            new ConnectorOptions(auth, storage, options, !noNodes, !noTests)));
+            new ConnectorOptions(auth, storage, options, !noNodes, !noTests, database)));
 
     [Command("list", Description = "List the connectors an environment can use, and what each brings: credentials, storages, pickers and node types.")]
     public Task<int> List([Option('e', Description = "The environment (development by default)")] string environment = "development")

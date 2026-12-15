@@ -205,9 +205,9 @@ internal static partial class WorkerEndpoints
 
         // A new connector's files (the gears-connector template with its options), for gears connectors new.
         api.MapGet("/projects/{id}/connectors/template", (string id, string? name, string? auth, bool? storage, bool? options, bool? nodes, bool? tests,
-                ProjectService projects, ProjectWorkspace workspace, HttpContext context) =>
+                bool? database, ProjectService projects, ProjectWorkspace workspace, HttpContext context) =>
             ConnectorTemplate(projects, workspace, context, id, name,
-                new ConnectorTemplateOptions(auth ?? "custom", storage ?? false, options ?? false, nodes ?? true, tests ?? true)))
+                new ConnectorTemplateOptions(auth ?? "custom", storage ?? false, options ?? false, nodes ?? true, tests ?? true, database ?? false)))
             .RequireAuthorization();
 
         // Runs: started through the environment's running Worker; read and cancelled in its database (decision 34).

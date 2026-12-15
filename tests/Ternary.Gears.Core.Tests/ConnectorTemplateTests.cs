@@ -14,36 +14,36 @@ public class ConnectorTemplateTests
     private static readonly string Templates = Path.Combine(GearsHost.GearsRoot, "src", "Ternary.Gears.Templates", "content");
 
     /// <summary>The cases: between them, every option and every way of signing in.</summary>
-    public static TheoryData<string, string, bool, bool, bool, bool, string[], string[]> Cases => new()
+    public static TheoryData<string, string, bool, bool, bool, bool, bool, string[], string[]> Cases => new()
     {
         // Node types only: no connector, the Greeting example, and its test.
-        { "Acme.Nodes", "none", false, false, true, true,
+        { "Acme.Nodes", "none", false, false, true, true, false,
             ["Acme.Nodes.csproj", "Nodes/GreetingNode.cs", "Acme.Nodes.Tests/ConnectorTests.cs"],
             ["Connector.cs", "Authentication/", "Functions/", "Storage/", "Options/", "Nodes/GetResourceNode.cs"] },
         // An API key, a storage (with its folder picker) and a node.
-        { "Acme.Files", "apikey", true, false, true, true,
+        { "Acme.Files", "apikey", true, false, true, true, false,
             ["Connector.cs", "Authentication/ServiceCredentials.cs", "Functions/ServiceClient.cs", "Storage/ServiceStorage.cs",
                 "Storage/ServiceStorageProvider.cs", "Options/FolderOptions.cs", "Nodes/GetResourceNode.cs", "Acme.Files.Tests/ConnectorTests.cs"],
-            ["Nodes/GreetingNode.cs"] },
+            ["Nodes/GreetingNode.cs", "Database/"] },
         // A user name and password, and a picker without a storage or nodes.
-        { "Acme.Basic", "basic", false, true, false, true,
+        { "Acme.Basic", "basic", false, true, false, true, false,
             ["Connector.cs", "Authentication/ServiceCredentials.cs", "Options/FolderOptions.cs", "Acme.Basic.Tests/ConnectorTests.cs"],
             ["Storage/", "Nodes/"] },
         // A token and a node.
-        { "Acme.Token", "bearer", false, false, true, true,
+        { "Acme.Token", "bearer", false, false, true, true, false,
             ["Connector.cs", "Nodes/GetResourceNode.cs", "Acme.Token.Tests/ConnectorTests.cs"],
             ["Storage/", "Options/"] },
         // Its own fields, everything but tests.
-        { "Acme.Dropbox", "custom", true, true, true, false,
+        { "Acme.Dropbox", "custom", true, true, true, false, false,
             ["Connector.cs", "Storage/ServiceStorage.cs", "Options/FolderOptions.cs", "Nodes/GetResourceNode.cs"],
             ["Acme.Dropbox.Tests/"] },
-        // OAuth 2 as a client, with a storage and a node.
-        { "Acme.Client", "oauth2-client", true, false, true, true,
+        // OAuth 2 as a client, with a storage, a database kind and a node.
+        { "Acme.Client", "oauth2-client", true, false, true, true, true,
             ["Connector.cs", "Authentication/ServiceCredentials.cs", "Storage/ServiceStorage.cs", "Options/FolderOptions.cs", "Nodes/GetResourceNode.cs",
-                "Acme.Client.Tests/ConnectorTests.cs"],
+                "Database/ServiceDatabase.cs", "Acme.Client.Tests/ConnectorTests.cs"],
             ["Nodes/GreetingNode.cs"] },
         // OAuth 2 with a person's sign-in, and a node.
-        { "Acme.Drive", "oauth2-code", false, false, true, true,
+        { "Acme.Drive", "oauth2-code", false, false, true, true, false,
             ["Connector.cs", "Authentication/ServiceCredentials.cs", "Nodes/GetResourceNode.cs", "Acme.Drive.Tests/ConnectorTests.cs"],
             ["Storage/", "Options/"] }
     };
@@ -51,7 +51,7 @@ public class ConnectorTemplateTests
     [Theory]
     [MemberData(nameof(Cases))]
     public async Task A_connector_has_the_parts_asked_for_builds_and_passes_its_tests(string name, string auth, bool storage, bool options, bool nodes, bool tests,
-        string[] has, string[] hasNot)
+        bool database, string[] has, string[] hasNot)
     {
         var feed = GearsHost.PackageFeed;
         var core = Directory.Exists(feed) ? Directory.GetFiles(feed, "Ternary.Gears.Core.*.nupkg").Order().LastOrDefault() : null;
@@ -60,7 +60,7 @@ public class ConnectorTemplateTests
         var folder = Directory.CreateTempSubdirectory("gears-connector-").FullName;
         try
         {
-            var parameters = new ConnectorTemplateOptions(auth, storage, options, nodes, tests).Parameters(name);
+            var parameters = new ConnectorTemplateOptions(auth, storage, options, nodes, tests, database).Parameters(name);
             parameters["ternaryDataVersion"] = version;
             parameters["packageFeed"] = feed;
             var files = TemplateEngine.Instantiate(Path.Combine(Templates, ProjectWorkspace.ConnectorTemplate), folder, name, parameters)

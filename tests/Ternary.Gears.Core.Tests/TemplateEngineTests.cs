@@ -132,6 +132,7 @@ public class TemplateEngineTests
         Assert.Empty(new ConnectorTemplateOptions("apikey", Storage: true).Problems());
         Assert.Contains("one of none, apikey", Assert.Single(new ConnectorTemplateOptions("oauth").Problems()));
         Assert.Contains("--auth", Assert.Single(new ConnectorTemplateOptions("none", Storage: true).Problems()));
+        Assert.Contains("--auth", Assert.Single(new ConnectorTemplateOptions("none", Database: true).Problems()));
         Assert.Contains("empty", Assert.Single(new ConnectorTemplateOptions("none", Nodes: false).Problems()));
         Assert.Equal("acme-dropbox", new ConnectorTemplateOptions().Parameters("Acme.Dropbox")["connectorKey"]);
     }

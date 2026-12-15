@@ -1,5 +1,5 @@
 using System.Net;
-#if (useStorage || useOptions)
+#if (useStorage || useOptions || useDatabase)
 using System.Net.Http.Json;
 #endif
 using System.Text.Json.Nodes;
@@ -9,6 +9,11 @@ using Ternary.Gears.Connectors;
 
 namespace MyConnector.Functions;
 
+#if (useDatabase)
+/// <summary>Where one of the account's databases is, and a login for it that expires.</summary>
+public sealed record ServiceDatabaseLogin(string Host, int Port, string Database, string User, string Password, DateTimeOffset? ExpiresAt);
+
+#endif
 #if (useStorage || useOptions)
 /// <summary>A file or folder on the service, as its API gives it.</summary>
 public sealed record ServiceItem(string Id, string Name, string? Folder, bool IsFolder, long? Size = null, string? ContentType = null,
@@ -68,6 +73,13 @@ public sealed class ServiceClient(ServiceCredentials credentials, ILogger? logge
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<ServiceItem>(token);
     }
+#endif
+#if (useDatabase)
+
+    /// <summary>A database's address and a login for it.</summary>
+    public async Task<ServiceDatabaseLogin> DatabaseLoginAsync(string database, CancellationToken token)
+        => await _http.GetFromJsonAsync<ServiceDatabaseLogin>($"databases/{Uri.EscapeDataString(database)}/login", token)
+            ?? throw new HttpRequestException($"The service gave no login for {database}.");
 #endif
 #if (useStorage)
 

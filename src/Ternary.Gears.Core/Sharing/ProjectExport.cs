@@ -215,7 +215,11 @@ public sealed class ProjectExport(ProjectWorkspace workspace, ModelService model
 
         foreach (var source in export.Model?.DataSources ?? [])
             if (source.Database is { } database)
+            {
                 Secret(database.Secret, $"Data source {source.Name}");
+                if (database.Credential is { Length: > 0 } credential)
+                    Credential(credential, null, $"Data source {source.Name}");
+            }
 
         if (export.Files.GetValueOrDefault(AppBuilderRules.NavigationPath) is { } navigationJson
             && navigationJson.Deserialize<AppNavigation>(GearsExport.Json) is { } navigation)

@@ -11,7 +11,9 @@
      connectors shipped with Gears (Ternary.Gears.Connectors.S3) are packed from this repository.
    - The Ternary.Data packages are downloaded from nuget.org.
   Packing Gears' own packages again at the same version would leave NuGet serving its cached
-  copy, so this also takes them out of the global packages folder.
+  copy, so this also takes them out of the global packages folder. Restores skip NuGet's HTTP
+  cache: it keeps a feed's version list for 30 minutes, so a version pushed just before this
+  runs would otherwise not be found.
 
 .EXAMPLE
   ./build/pack-local.ps1
@@ -33,7 +35,7 @@ $gearsPackages = 'Ternary.Gears.Core', 'Ternary.Gears.Connectors.S3'
 $globalPackages = ((dotnet nuget locals global-packages --list) -replace '^global-packages:\s*', '').Trim()
 foreach ($id in $gearsPackages) {
     Write-Host "Packing $id $version"
-    dotnet pack (Join-Path $root "src/$id") -c Release -o $Output -p:Version=$version --nologo -v quiet
+    dotnet pack (Join-Path $root "src/$id") -c Release -o $Output -p:Version=$version -p:RestoreNoHttpCache=true --nologo -v quiet
     if ($LASTEXITCODE -ne 0) { throw "Packing $id failed." }
     $cached = Join-Path $globalPackages "$($id.ToLowerInvariant())/$version"
     if (Test-Path $cached) { Remove-Item -Recurse -Force $cached }
@@ -57,7 +59,7 @@ $items
 </Project>
 "@
     Write-Host "Downloading $($dataPackages.Count) Ternary.Data packages $version"
-    dotnet restore (Join-Path $download 'download.csproj') --packages (Join-Path $download 'packages') --configfile (Join-Path $root 'nuget.config') -v quiet
+    dotnet restore (Join-Path $download 'download.csproj') --packages (Join-Path $download 'packages') --configfile (Join-Path $root 'nuget.config') --no-http-cache -v quiet
     if ($LASTEXITCODE -ne 0) { throw "Downloading the Ternary.Data packages $version failed." }
     Get-ChildItem (Join-Path $download 'packages') -Recurse -Filter '*.nupkg' | Copy-Item -Destination $Output -Force
 }

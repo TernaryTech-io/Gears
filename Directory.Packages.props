@@ -54,7 +54,7 @@
       The Ternary.Data version: Gears builds with it, and it's the one Gears writes into the projects
       it generates (stamped into Ternary.Gears.Core, see its csproj). Change it here only.
     -->
-    <TernaryDataVersion>10.0.5</TernaryDataVersion>
+    <TernaryDataVersion>10.0.6</TernaryDataVersion>
   </PropertyGroup>
   <ItemGroup Label="Ternary">
     <PackageVersion Include="Ternary.Code.Core" Version="$(TernaryDataVersion)" />

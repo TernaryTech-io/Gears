@@ -99,6 +99,7 @@ public static class GearsServiceCollectionExtensions
         services.TryAddSingleton<Automation.NodeHost>();
         services.TryAddSingleton<Connectors.ProjectConnectors>();
         services.TryAddSingleton<Connectors.OAuth2Connections>();
+        services.TryAddSingleton<Connectors.DatabaseResolver>();
         services.AddHttpClient(Connectors.OAuth2.ClientName, client => client.Timeout = TimeSpan.FromSeconds(100));
         services.TryAddSingleton<Files.ProjectStorages>();
         services.TryAddSingleton<Files.EnvironmentCatalogs>();

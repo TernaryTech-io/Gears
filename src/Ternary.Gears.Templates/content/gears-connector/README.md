@@ -14,6 +14,9 @@ finds its parts by their attributes and interfaces, so nothing else needs regist
 <!--#if (useStorage) -->
 | `Storage/` | A **storage kind**: it's listed on the Storages page, and each storage is a drive in the File Explorer. `ServiceStorageProvider` does the basic operations; add a capability flag for each thing the service does itself (folders, moves, a change feed). |
 <!--#endif -->
+<!--#if (useDatabase) -->
+| `Database/` | A **database kind**: a Database Data Source whose connection the service resolves (an address and a login that expires). Gears queries it with its own provider (PostgreSQL here); the server resolves it again before it expires. |
+<!--#endif -->
 <!--#if (useOptions) -->
 | `Options/` | A **pick list** for settings: the folders a credential can see. A setting uses it with `[Picks(SettingPicks.Option, Source = FolderOptions.Key)]`. |
 <!--#endif -->

@@ -171,21 +171,35 @@ public sealed record ResolvedConnection(string ConnectionString, DateTimeOffset?
 
 - **In `.gears/datasources.json`,** a Database Data Source keeps its connection in one of two
   ways:
-  - `Secret`: a connection string in the Vault, as today;
-  - `Connector`: `{ "kind": "AzureSqlEntra", "credential": "crm-sp" }`. Each environment's
-    settings live in its Vault, as a storage's location does. So Testing and Production can point
-    at different servers.
-- **The connection is resolved where it's used:**
-  - **On the server** (Query Builder, schema import, workflows): shipped and installed
-    connectors resolve it in-process. A project's own connector resolves it through a new Worker
-    command, `resolve-database`, which returns only the string and its expiry. The server keeps
-    the result in memory until `ExpiresAt`, and never writes it to disk. The server still
-    queries with its own providers.
-  - **In the Worker and the app:** `GearsDb` and `GearsWorkDatabases` ask the registry instead of
-    reading `Secret`.
-- **In the Studio,** the Database Data Source modal lists the connector kinds under their
-  provider. The connection-string field becomes the connector's settings form, with its
-  pickers. After that come the schema reader, the models and the queries, unchanged.
+  - a connection string in the Vault secret `secret`, as before;
+  - a connector's database kind: `"connector": "azure-sql-entra", "credential": "crm-sp"`
+    beside `secret`. Each environment's Vault value of `secret` is then the kind's settings,
+    as JSON marked `{"$database": kind, ...}` (`DatabaseLocation`), as a storage's location is.
+    So Testing and Production can point at different servers. The credential's name is the
+    same in every environment.
+- **The server resolves every connection** (`DatabaseResolver`):
+  - A **shipped** kind resolves in-process. A **project's own** kind resolves through the
+    Worker command `resolve-database <kind> --settings <json> [--credential <name>]`, which
+    returns only the string and its expiry. **Installed** kinds (C5) will resolve in-process
+    too.
+  - The result is kept in memory until a minute before `ExpiresAt`, and for at most five
+    minutes. It is never written to disk.
+  - The server's own reads (the test, schema import, the Query Builder, page data and
+    workflows) query with its own providers, as before.
+- **The Worker and the app get the resolved string at launch,** as the
+  `TernaryData__DataSources__{Name}__ConnectionString` variable they already read:
+  - The Worker resolves its own kinds with the build it's launching.
+  - The app's kinds are resolved by the running Worker.
+  - So the generated `GearsDb` and `GearsWorkDatabases` don't change.
+  - **Limitation:** a connection that expires (an IAM or Entra token) stays fixed until the app
+    or Worker restarts. Gears logs when that will be. Renewing it in a running process needs
+    Ternary.Data to read the connection string per connection rather than once. That is a
+    follow-up, done when a shipped kind needs it.
+- **In the Studio,** the Database Data Source wizard lists the connectors' kinds for the picked
+  provider ("How it connects"). The connection-string field becomes the kind's settings form
+  (`ConnectorDatabaseForm`), with its pickers and a credential picker. "Connection" on a row
+  edits the environment's settings, and the credential in the draft. After that come the schema
+  reader, the models and the queries, unchanged.
 
 ### Later capabilities (named here, so the manifest leaves room)
 
@@ -245,12 +259,12 @@ can proxy list and read through the Worker.
   | `--options` | `Options/`: a folder picker | off, but on with a storage |
   | `--no-nodes` | leaves out `Nodes/`: the Get node, or Greeting with `--auth none` | nodes on |
   | `--no-tests` | leaves out `{Name}.Tests/`, which tests sign-in, the credential test, the node, the storage and the picker against `FakeHttpHandler` | tests on |
-  | `--database` `<provider>` | `Database/`: comes in C4 | — |
+  | `--database` | `Database/`: a database kind (PostgreSQL) whose address and expiring login come from the service's API, built with `DbConnectionStringBuilder`. Needs `--auth`. | off |
 
   - **`--api` was folded into `--auth`:** a connector has a client exactly when it has a
     service to sign in to.
-  - **The options are checked** (`ConnectorTemplateOptions.Problems`): a storage or a picker
-    needs `--auth`, and `--auth none` needs the nodes.
+  - **The options are checked** (`ConnectorTemplateOptions.Problems`): a storage, a picker or
+    a database needs `--auth`, and `--auth none` needs the nodes.
 - **One example per part, each kept small and working:** each combination builds and its tests
   pass as generated (`ConnectorTemplateTests`, five cases covering every branch).
 - **Tests sit inside the connector's folder,** as `{Name}.Tests/`:
@@ -345,7 +359,7 @@ Google Drive isn't shipped.
 | C1 | Rename | done, 2026-12-14 (tests below) |
 | C2 | Template | done, 2026-12-14 |
 | C3 | OAuth 2 | done, 2026-12-14 |
-| C4 | Database capability | |
+| C4 | Database capability | done, 2026-12-14 (project form; the installed form waits for C5) |
 | C5 | Installed connectors | |
 | C6 | Google Drive | |
 
@@ -427,3 +441,43 @@ Google Drive isn't shipped.
         provider saw only the server's token grants.
   - **Release:** the HTTP node's Credential option and the OAuth types are new in Core. A
     Worker needs the next Core release for them.
+- 2026-12-14: **C4 done** (see [Database connections](#database-connections-new)).
+  - **SDK (Core):**
+    - `DatabaseCapability.cs`: `IDatabaseCapability`, the two `DatabaseCapability` bases,
+      `ResolvedConnection`, and `DatabaseLocation` (the Vault value `{"$database": kind, ...}`).
+    - `ConnectorRegistry` finds the kinds (`DatabaseKinds`, `DatabaseKind`,
+      `ResolveDatabaseAsync`). Two kinds with one key are refused.
+    - The catalog's `ConnectorInfo.Databases`; the Worker command `resolve-database`.
+  - **Model:** `DatabaseConnection` gains `Connector` (the kind) and `Credential`. They're
+    validated, shown in the change summary, and an export needs the credential.
+  - **Resolution:** `DatabaseResolver`:
+    - shipped kinds in-process, a project's own through the Worker;
+    - a memory cache, kept until a minute before expiry and for at most five minutes.
+    - `DatabaseReads` (queries and page data), `NodeHost` (workflows), the data source
+      endpoints and `AppHostManager` (launch) all use it.
+    - The Worker resolves its own kinds with the build being launched. The app's are resolved
+      by the running Worker.
+  - **Server:** the test, schema and schema-check requests take `connector`, `settings` and
+    `credential`. `GET`/`PUT …/data-sources/connection/{secret}` read and write a kind's
+    settings in the Vault.
+  - **Studio:**
+    - the wizard's "How it connects" step;
+    - `ConnectorDatabaseForm`, for the settings and the credential;
+    - Connection on a row edits them;
+    - the tables and check calls pass the kind.
+  - **Template:** `--database` (`Database/ServiceDatabase.cs` and its test).
+  - **Tests:**
+    - `ConnectorSdkTests`: a sample kind, resolution and its refusals, `DatabaseLocation`,
+      the command, and the catalog.
+    - `DataSourceTests`: the kind and credential are kept and validated.
+    - `TemplateEngineTests`: `--database` needs `--auth`.
+    - `ConnectorTemplateTests`: the OAuth client case adds `--database`.
+    - `DatabaseConnectorExitTests` (new): a project's own connector resolves a SQLite file
+      through the Worker. It drives the test (refusing a wrong key), the settings in the Vault,
+      tables, models, saving, a query, page data, and the launched app's API.
+    - `DatabaseDataSourceTests` still passes. The server suite: 137 passed. The one other
+      failure, `MovingFilesExitTests`, expects Windows file locking and fails on Linux.
+  - **Follow-up:** a connection that expires stays fixed in a running app or Worker until it
+    restarts (see above). Renewing it needs Ternary.Data.
+  - **Test hygiene:** the Core tests' `GearsHost` now deletes its work folder. Its built
+    projects (1.2 GB each) had filled the `/tmp` tmpfs.

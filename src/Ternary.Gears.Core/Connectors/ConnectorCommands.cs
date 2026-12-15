@@ -8,17 +8,19 @@ namespace Ternary.Gears.Connectors;
 /// <item><c>gears-work test-credential &lt;shape&gt; &lt;name&gt;</c>;</item>
 /// <item><c>gears-work options &lt;source&gt; [--settings json] [--filter text] [--cursor c]</c>;</item>
 /// <item><c>gears-work test-storage &lt;kind&gt; --settings json [--credential name]</c>;</item>
-/// <item><c>gears-work create-storage &lt;kind&gt; --settings json [--credential name]</c>.</item>
+/// <item><c>gears-work create-storage &lt;kind&gt; --settings json [--credential name]</c>;</item>
+/// <item><c>gears-work resolve-database &lt;kind&gt; --settings json [--credential name]</c>: the connection string and its expiry.</item>
 /// </list>
 /// Each returns its result as JSON (an <c>error</c> when it fails), as the other commands do.
 /// </summary>
 public static class ConnectorCommands
 {
     /// <summary>The command names.</summary>
-    public const string TestCredential = "test-credential", Options = "options", TestStorage = "test-storage", CreateStorage = "create-storage";
+    public const string TestCredential = "test-credential", Options = "options", TestStorage = "test-storage", CreateStorage = "create-storage",
+        ResolveDatabase = "resolve-database";
 
     /// <summary>Whether a command is one of these.</summary>
-    public static bool Handles(string? command) => command is TestCredential or Options or TestStorage or CreateStorage;
+    public static bool Handles(string? command) => command is TestCredential or Options or TestStorage or CreateStorage or ResolveDatabase;
 
     /// <summary>Runs one of the commands, with the Worker's services (its vault among them).</summary>
     /// <param name="command">The command.</param>
@@ -57,6 +59,11 @@ public static class ConnectorCommands
                         return Error("Name the storage kind: gears-work create-storage <kind> --settings <json>.");
                     var made = await registry.CreateLocationAsync(args[2], Settings(args), Option(args, "--credential"), services, token);
                     return new JsonObject { ["created"] = made };
+                case ResolveDatabase:
+                    if (args.Length < 3)
+                        return Error("Name the database kind: gears-work resolve-database <kind> --settings <json>.");
+                    var resolved = await registry.ResolveDatabaseAsync(args[2], Settings(args), Option(args, "--credential"), services, token);
+                    return new JsonObject { ["connectionString"] = resolved.ConnectionString, ["expiresAt"] = resolved.ExpiresAt };
                 default:
                     return Error($"There's no connector command {command}.");
             }

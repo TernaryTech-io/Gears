@@ -67,6 +67,26 @@ namespace Ternary.Gears.Core.Tests.Sample
         }
     }
 
+    public sealed class SampleDatabaseSettings
+    {
+        [Required, Display(Name = "Database")]
+        public string Database { get; set; } = "";
+    }
+
+    /// <summary>A database kind of the connector's: a SQLite file, with a login that expires, for the test's sake.</summary>
+    public sealed class SampleDatabaseCapability : DatabaseCapability<SampleDatabaseSettings, SampleCredentials>
+    {
+        public static readonly DateTimeOffset Expiry = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        public override string Kind => "sample-db";
+        public override string Name => "Sample database";
+        public override DataSourceProvider Provider => DataSourceProvider.Sqlite;
+
+        public override Task<ResolvedConnection> ConnectAsync(SampleDatabaseSettings settings, SampleCredentials credentials, IServiceProvider services,
+            CancellationToken token = default)
+            => Task.FromResult(new ResolvedConnection($"Data Source={settings.Database}.db;Application Name={credentials.Account}", Expiry));
+    }
+
     /// <summary>The service's folders, for pickers.</summary>
     public sealed class SampleFolders : IConnectorOptions
     {
@@ -129,6 +149,7 @@ namespace Ternary.Gears.Core.Tests
             Assert.Equal(["Sample"], connector.Storages);
             Assert.Equal(["sample-service.folders"], connector.Options);
             Assert.Contains("SampleListFolder", connector.NodeTypes);
+            Assert.Equal(["sample-db"], connector.Databases);
 
             var node = NodeTypeRegistry.FromAssemblies(typeof(SampleCredentials).Assembly).Find("SampleListFolder")!;
             Assert.Equal("sample-service", node.Connector);
@@ -234,6 +255,48 @@ namespace Ternary.Gears.Core.Tests
             {
                 Directory.Delete(root, recursive: true);
             }
+        }
+
+        [Fact]
+        public async Task Databases_AreResolvedFromSettings_AndACredential()
+        {
+            var secrets = new MemorySecrets().SetCredential("acme", new SampleCredentials { Account = "acme", Secret = "x" });
+            using var services = ConnectorTestKit.Services(secrets);
+            var registry = Registry;
+
+            var resolved = await registry.ResolveDatabaseAsync("sample-db", new JsonObject { ["database"] = "sales" }, "acme", services, Token);
+
+            Assert.Equal("Data Source=sales.db;Application Name=acme", resolved.ConnectionString);
+            Assert.Equal(SampleDatabaseCapability.Expiry, resolved.ExpiresAt);
+            var kind = registry.DatabaseKind("SAMPLE-DB")!;
+            Assert.Equal(DataSourceProvider.Sqlite, kind.Provider);
+            Assert.Equal("sample-service", kind.Connector);
+            Assert.Contains("Database", (await Assert.ThrowsAsync<GearsException>(
+                () => registry.ResolveDatabaseAsync("sample-db", new JsonObject(), "acme", services, Token))).Message);
+            Assert.Contains("credential", (await Assert.ThrowsAsync<GearsException>(
+                () => registry.ResolveDatabaseAsync("sample-db", new JsonObject { ["database"] = "sales" }, null, services, Token))).Message);
+            Assert.Equal(GearsError.NotFound, (await Assert.ThrowsAsync<GearsException>(
+                () => registry.ResolveDatabaseAsync("nowhere", new JsonObject(), null, services, Token))).Error);
+        }
+
+        [Fact]
+        public void ADatabaseLocation_IsTheKindsSettings_MarkedWithItsKind()
+        {
+            var value = DatabaseLocation.Write("sample-db", new JsonObject { ["database"] = "sales", ["$database"] = "other" });
+            var read = DatabaseLocation.Read(value)!.Value;
+
+            Assert.StartsWith("{\"$database\":\"sample-db\"", value);
+            Assert.Equal("sample-db", read.Kind);
+            Assert.Equal("sales", read.Settings["database"]!.GetValue<string>());
+            Assert.False(read.Settings.ContainsKey("$database"));
+            Assert.Null(DatabaseLocation.Read("Host=db;Database=sales"));
+            Assert.Null(DatabaseLocation.Read("{\"database\":\"sales\"}"));
+            Assert.Null(DatabaseLocation.Read("{not json"));
+            Assert.Null(DatabaseLocation.Read(null));
+            Assert.True(DatabaseLocation.IsKind("Azure.Sql-Entra_1"));
+            Assert.False(DatabaseLocation.IsKind("1sql"));
+            Assert.False(DatabaseLocation.IsKind("a b"));
+            Assert.False(DatabaseLocation.IsKind(new string('a', 101)));
         }
 
         [Fact]
@@ -407,6 +470,13 @@ namespace Ternary.Gears.Core.Tests
             Assert.Equal(["Archive"], options["items"]!.AsArray().Select(i => i!["value"]!.GetValue<string>()));
             Assert.Contains("no options source nope", missing["error"]!.GetValue<string>());
             Assert.NotNull(short_["error"]);
+            var database = await ConnectorCommands.RunAsync("resolve-database",
+                ["gears-work", "resolve-database", "sample-db", "--settings", "{\"database\":\"sales\"}", "--credential", "acme"], Registry, services, Token);
+            Assert.Equal("Data Source=sales.db;Application Name=acme", database["connectionString"]!.GetValue<string>());
+            Assert.Equal(SampleDatabaseCapability.Expiry, database["expiresAt"]!.GetValue<DateTimeOffset>());
+            Assert.Contains("credential", (await ConnectorCommands.RunAsync("resolve-database",
+                ["gears-work", "resolve-database", "sample-db", "--settings", "{\"database\":\"sales\"}"], Registry, services, Token))["error"]!.GetValue<string>());
+            Assert.True(ConnectorCommands.Handles("resolve-database"));
             Assert.True(ConnectorCommands.Handles("options"));
             Assert.False(ConnectorCommands.Handles("drain"));
         }
@@ -437,6 +507,9 @@ namespace Ternary.Gears.Core.Tests
             Assert.True(shape.Fields.Single(f => f.Name == "secret").Secret);
             Assert.Equal("Folder", Assert.Single(connector.Storages).Settings.Single(f => f.Name == "root").Label);
             Assert.Equal(["sample-service.folders"], connector.Options);
+            var database = Assert.Single(connector.Databases!);
+            Assert.Equal(("sample-db", DataSourceProvider.Sqlite, "sample", "sample-service"), (database.Kind, database.Provider, database.Credentials, database.Connector));
+            Assert.Equal("database", Assert.Single(database.Settings).Name);
             Assert.Contains(ConnectorCatalog.BuiltInShapes, s => s.Key == "apiKey" && !s.Testable);
             Assert.Contains(ConnectorCatalog.BuiltInStorages, s => s.Kind == "Path");
         }

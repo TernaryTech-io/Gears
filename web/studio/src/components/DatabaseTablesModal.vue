@@ -44,7 +44,7 @@ watch(open, async isOpen => {
   error.value = ''
   loading.value = true
   try {
-    tables.value = await api.schemaTables(props.projectId, session.environment, props.source.database.provider, props.source.database.secret)
+    tables.value = await api.schemaTables(props.projectId, session.environment, props.source.database)
   } catch (e) {
     tables.value = []
     error.value = errorText(e, 'The database\'s tables couldn\'t be read.')
@@ -83,7 +83,7 @@ async function add() {
     const taken = [...(document?.models ?? []).map(m => m.name), ...(document?.datasets ?? []).map(d => d.name)]
     const existing = (document?.models ?? []).filter(m => m.source === source.name && m.storedName)
       .map(m => ({ schema: m.schema ?? null, table: m.storedName!, model: m.name }))
-    const result = await api.schemaModels(props.projectId, session.environment, source.database.provider, source.database.secret, picked, taken, existing)
+    const result = await api.schemaModels(props.projectId, session.environment, source.database, picked, taken, existing)
     await changeDraft(props.projectId, draft => {
       for (const model of result.models) draft.models.push({ ...model, source: source.name, originalName: null })
     })

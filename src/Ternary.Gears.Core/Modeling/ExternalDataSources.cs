@@ -118,6 +118,8 @@ public static partial class ExternalDataSources
             {
                 var database = Copy(source.Database) ?? new DatabaseConnection();
                 database.Secret = database.Secret.Trim();
+                database.Connector = Blank(database.Connector);
+                database.Credential = database.Connector is null ? null : Blank(database.Credential);
                 return options with { FileName = null, Database = database, Models = models };
             }
             return source.Kind == DataSourceKind.Xlsx
@@ -304,7 +306,7 @@ public static partial class ExternalDataSources
             var old = before.FirstOrDefault(b => b.Name == (original ?? source.Name));
             if (old is null)
                 yield return new ModelChange(ChangeRisk.Safe, source.Name, source.Database is { } database
-                    ? $"New {(database.ReadOnly ? "read-only " : "")}{ProviderName(database.Provider)} database, connected with the Vault secret {database.Secret}{Read(source)}."
+                    ? $"New {(database.ReadOnly ? "read-only " : "")}{ProviderName(database.Provider)} database, connected {(database.Connector is { } kind ? $"by the {kind} connector, from" : "with")} the Vault secret {database.Secret}{Read(source)}."
                     : $"New {source.Kind} data source{Read(source)}.");
             else if (!Same([old with { Name = source.Name }], [source]))
                 yield return new ModelChange(ChangeRisk.Safe, source.Name, old.Name != source.Name ? $"Renamed from {old.Name}." : "Changed its settings or model.");
@@ -376,10 +378,17 @@ public static partial class ExternalDataSources
             issues.Add(new ModelIssue($"{path}.database.provider", $"{name}: Gears connects to {ProviderNames} databases, not {ProviderName(database.Provider)}."));
         if (!Vault.ProjectVault.IsSecretName(database.Secret.Trim()))
             issues.Add(new ModelIssue($"{path}.database.secret", $"{name}: the Vault secret's name starts with a letter and has only letters, digits, dots, dashes, underscores and colons, in at most 100 characters."));
+        if (database.Connector is { } connector && !string.IsNullOrWhiteSpace(connector) && !Connectors.DatabaseLocation.IsKind(connector.Trim()))
+            issues.Add(new ModelIssue($"{path}.database.connector", $"{name}: a connector's database kind has only letters, digits, dots, dashes and underscores."));
+        if (!string.IsNullOrWhiteSpace(database.Credential) && !Vault.ProjectVault.IsSecretName(database.Credential.Trim()))
+            issues.Add(new ModelIssue($"{path}.database.credential", $"{name}: the credential's name starts with a letter and has only letters, digits, dots, dashes, underscores and colons, in at most 100 characters."));
     }
 
     private static DatabaseConnection? Copy(DatabaseConnection? database)
-        => database is null ? null : new DatabaseConnection { Provider = database.Provider, ReadOnly = database.ReadOnly, Secret = database.Secret };
+        => database is null ? null : new DatabaseConnection
+        {
+            Provider = database.Provider, ReadOnly = database.ReadOnly, Secret = database.Secret, Connector = database.Connector, Credential = database.Credential
+        };
 
     private static readonly char[] SheetNameCharacters = [':', '\\', '/', '?', '*', '[', ']'];
 
