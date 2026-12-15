@@ -13,6 +13,7 @@
     <ProjectReference Include="..\Ternary.Gears.Core\Ternary.Gears.Core.csproj" />
     <!-- The connectors shipped with Gears: workflows on the server and the Studio's credential tests use them. -->
     <ProjectReference Include="..\Ternary.Gears.Connectors.S3\Ternary.Gears.Connectors.S3.csproj" />
+    <ProjectReference Include="..\Ternary.Gears.Connectors.Smb\Ternary.Gears.Connectors.Smb.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -22,6 +23,11 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Ternary.Gears.Server.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The licences of what Gears includes (SMBLibrary, LGPL-3.0: Connectors-Plan decision 9). -->
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

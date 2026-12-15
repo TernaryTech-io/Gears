@@ -229,6 +229,20 @@ namespace Ternary.Gears.Core.Tests
             Assert.Throws<GearsException>(() => credentials.Get<SampleCredentials>(""));
         }
 
+        [Theory]
+        [InlineData(@"\\192.168.1.134\shares\gears", false, true)]
+        [InlineData("//nas/shares/gears", false, true)]
+        [InlineData("smb://nas/shares", false, true)]
+        [InlineData("/mnt/gears", false, false)]
+        [InlineData(@"\\nas\shares\gears", true, false)]
+        public void SharePaths_OffWindows_SayToMountOrUseSmb(string root, bool windows, bool refused)
+        {
+            var problem = PathStorageCapability.ShareNotOpenedHere(root, windows);
+            Assert.Equal(refused, problem is not null);
+            if (refused)
+                Assert.Contains("mounted", problem);
+        }
+
         [Fact]
         public async Task Storages_AreMadeFromALocation_AndACredential()
         {

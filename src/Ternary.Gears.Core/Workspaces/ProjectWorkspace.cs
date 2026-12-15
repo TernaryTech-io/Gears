@@ -189,6 +189,10 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             // Workers from before the engine moved into Ternary.Gears.Core named its old package.
             var updated = TernaryDataPackage().Replace(text.Replace("\"Ternary.Gears.Runtime\"", "\"Ternary.Gears.Core\"", StringComparison.Ordinal),
                 m => $"{m.Groups[1].Value}{version}{m.Groups[2].Value}");
+            // The connectors shipped with Gears move with the engine too.
+            foreach (var shipped in GeneratedWorker.ShippedConnectorPackages)
+                updated = new System.Text.RegularExpressions.Regex($"(<PackageVersion\\s+Include=\"{System.Text.RegularExpressions.Regex.Escape(shipped)}\"\\s+Version=\")[^\"]*(\")")
+                    .Replace(updated, m => $"{m.Groups[1].Value}{version}{m.Groups[2].Value}");
             if (updated != text)
                 changed.Add($"Updated Ternary.Data to {version}.");
             // The framework packages a project pins move up with Ternary.Data, never down: Ternary.Data
@@ -205,6 +209,9 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             }
             if (updated != text)
                 File.WriteAllText(file, updated);
+            // A connector shipped since the project was made (SMB) is referenced by the app's targets, which are written again.
+            if (WorkerProject.AddPackages(folder, version))
+                changed.Add("Added the packages of the connectors shipped with Gears.");
             // Node projects keep their own versions, but the engine moves with the project's.
             foreach (var node in WorkerProject.NodeProjects(folder))
             {

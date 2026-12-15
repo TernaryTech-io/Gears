@@ -91,4 +91,51 @@ public class WorkspacePackagesTests
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(versions, "\"Ternary.Gears.Connectors.S3\""));
         Assert.Null(workspace.UpdatePackages(project));
     }
+
+    [Fact]
+    public async Task UpdatePackages_gives_a_project_from_before_smb_the_shipped_connectors_at_the_engines_version()
+    {
+        using var host = new GearsHost(Edition.Enterprise);
+        var admin = await host.ActivateAsync();
+        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.Sqlite);
+        var workspace = host.Services.GetRequiredService<ProjectWorkspace>();
+        var root = workspace.Root(project);
+        var worker = Path.Combine(root, "src", $"{project.RootNamespace}.Worker");
+        Directory.CreateDirectory(worker);
+        var props = Path.Combine(root, "Directory.Packages.props");
+        File.WriteAllText(props, """
+            <Project>
+              <ItemGroup>
+                <PackageVersion Include="Ternary.Gears.Core" Version="1.0.0" />
+                <PackageVersion Include="Ternary.Gears.Connectors.S3" Version="1.0.0" />
+                <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
+              </ItemGroup>
+            </Project>
+            """);
+        var csproj = Path.Combine(worker, $"{project.RootNamespace}.Worker.csproj");
+        File.WriteAllText(csproj, """
+            <Project>
+              <ItemGroup>
+                <PackageReference Include="Ternary.Gears.Core" />
+                <PackageReference Include="Ternary.Gears.Connectors.S3" />
+                <PackageReference Include="Microsoft.Extensions.Hosting" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        Assert.Contains("Added the packages of the connectors shipped with Gears.", workspace.UpdatePackages(project));
+        Assert.True(WorkerProject.AddShippedConnectors(root, project.RootNamespace));
+
+        var version = workspace.CoreVersion();
+        var versions = File.ReadAllText(props);
+        Assert.Contains($"<PackageVersion Include=\"Ternary.Gears.Connectors.S3\" Version=\"{version}\" />", versions);
+        Assert.Contains($"<PackageVersion Include=\"Ternary.Gears.Connectors.Smb\" Version=\"{version}\" />", versions);
+        Assert.Contains("""
+                <PackageReference Include="Ternary.Gears.Connectors.S3" />
+                <PackageReference Include="Ternary.Gears.Connectors.Smb" />
+                <PackageReference Include="Microsoft.Extensions.Hosting" />
+            """, File.ReadAllText(csproj));
+        Assert.Null(workspace.UpdatePackages(project));
+        Assert.False(WorkerProject.AddShippedConnectors(root, project.RootNamespace));
+    }
 }

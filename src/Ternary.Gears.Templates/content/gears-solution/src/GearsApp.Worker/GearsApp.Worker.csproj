@@ -12,8 +12,9 @@
 
   <ItemGroup>
     <PackageReference Include="Ternary.Gears.Core" />
-    <!-- The connectors shipped with Gears (S3). -->
+    <!-- The connectors shipped with Gears (S3, SMB). -->
     <PackageReference Include="Ternary.Gears.Connectors.S3" />
+    <PackageReference Include="Ternary.Gears.Connectors.Smb" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 

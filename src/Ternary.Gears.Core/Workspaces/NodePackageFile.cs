@@ -202,7 +202,7 @@ public static partial class NodePackageFile
     /// </summary>
     public static bool IsGearsConnectorPackage(string id)
         => id.StartsWith("Ternary.Gears.Connectors.", StringComparison.OrdinalIgnoreCase)
-            && !id.Equals(GeneratedWorker.ShippedConnectorPackage, StringComparison.OrdinalIgnoreCase);
+            && !GeneratedWorker.ShippedConnectorPackages.Contains(id, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Whether a package id or assembly name is Gears' own or the project's.</summary>
     private static bool Reserved(string name, string rootNamespace)

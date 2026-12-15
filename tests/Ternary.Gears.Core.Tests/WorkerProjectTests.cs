@@ -162,12 +162,13 @@ public class WorkerProjectTests
             var all = described.GetProperty("nodeTypes").EnumerateArray().ToList();
         // The standard nodes (the runtime's own) are in every Worker's catalog; the project's are the rest.
         Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Core");
-        // So are the shipped connectors' (S3), tagged with their connector, and described with it.
+        // So are the shipped connectors' (S3; SMB has no nodes), tagged with their connector, and described with it.
         var s3 = Assert.Single(all, t => t.GetProperty("key").GetString() == "S3CreateBucket");
         Assert.Equal("s3", s3.GetProperty("connector").GetString());
-        var connector = Assert.Single(described.GetProperty("connectors").EnumerateArray());
-        Assert.Equal("s3", connector.GetProperty("key").GetString());
-        Assert.Equal("s3", connector.GetProperty("credentials")[0].GetProperty("key").GetString());
+        var connectors = described.GetProperty("connectors").EnumerateArray().ToList();
+        Assert.Equal(["s3", "smb"], connectors.Select(c => c.GetProperty("key").GetString()));
+        Assert.Equal("s3", connectors[0].GetProperty("credentials")[0].GetProperty("key").GetString());
+        Assert.Equal("Smb", connectors[1].GetProperty("storages")[0].GetProperty("kind").GetString());
         var types = all.Where(t => t.GetProperty("assembly").GetString() is not ("Ternary.Gears.Core" or "Ternary.Gears.Connectors.S3")).ToList();
             Assert.Equal(["Greet", "SplitNames"], types.Select(t => t.GetProperty("key").GetString()));
             var greet = types[0];

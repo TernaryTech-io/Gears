@@ -39,6 +39,7 @@ public static class GearsServer
 
         // The connectors shipped with Gears, before anything reads the standard node types.
         Ternary.Gears.Connectors.ShippedConnectors.Add(typeof(Ternary.Gears.Connectors.S3.S3Connector).Assembly);
+        Ternary.Gears.Connectors.ShippedConnectors.Add(typeof(Ternary.Gears.Connectors.Smb.SmbConnector).Assembly);
         services.AddGearsCore(builder.Configuration);
         services.AddSingleton<Workspaces.ISecretProtector, DataProtectionSecretProtector>();
         // Workspace folders default to the data folder.

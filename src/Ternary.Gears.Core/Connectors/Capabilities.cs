@@ -126,7 +126,7 @@ public abstract class StorageCapability<TSettings> : IStorageCapability where TS
 public sealed class PathStorageSettings
 {
     /// <summary>The folder: a local path, or a UNC path (<c>\\server\share\folder</c>), as the machine using it reaches it.</summary>
-    [Required, Display(Name = "Folder", Description = @"A local folder, or a share (\\server\share\folder), as the server and the Worker reach it.")]
+    [Required, Display(Name = "Folder", Description = @"A local folder, or a share as the server and the Worker reach it: \\server\share\folder on Windows; on Linux, the folder it's mounted at.")]
     public string Root { get; set; } = "";
 
     /// <summary>Make the folder when it isn't there (a managed storage).</summary>
@@ -155,7 +155,28 @@ public sealed class PathStorageCapability : StorageCapability<PathStorageSetting
 
     /// <inheritdoc/>
     public override IStorageProvider Create(PathStorageSettings settings, IServiceProvider services)
-        => new PathStorageProvider(settings.Root, new PathStorageOptions { CreateRoot = settings.CreateRoot, FollowLinks = settings.FollowLinks });
+    {
+        if (ShareNotOpenedHere(settings.Root) is { } problem)
+            throw new FileStorageException(problem);
+        return new PathStorageProvider(settings.Root, new PathStorageOptions { CreateRoot = settings.CreateRoot, FollowLinks = settings.FollowLinks });
+    }
+
+    /// <summary>
+    /// What's wrong with <paramref name="root"/> when it names a share (<c>\\server\share</c>,
+    /// <c>//server/share</c>, <c>smb://server/share</c>) on a machine that doesn't open share paths:
+    /// any but Windows, where a share is mounted at a folder first. <c>null</c> when it's fine.
+    /// </summary>
+    internal static string? ShareNotOpenedHere(string? root, bool? windows = null)
+    {
+        if (windows ?? OperatingSystem.IsWindows())
+            return null;
+        var path = root?.Trim() ?? "";
+        if (!path.StartsWith(@"\\", StringComparison.Ordinal) && !path.StartsWith("//", StringComparison.Ordinal)
+            && !path.StartsWith("smb:", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return $"{(OperatingSystem.IsLinux() ? "Linux" : "This system")} doesn't open share paths like {path}: "
+            + "use the folder where the share is mounted (such as /mnt/share), or SMB storage, which signs in to the share itself.";
+    }
 
     /// <inheritdoc/>
     public override bool CanCreate => true;
@@ -163,6 +184,8 @@ public sealed class PathStorageCapability : StorageCapability<PathStorageSetting
     /// <inheritdoc/>
     public override Task<bool> CreateLocationAsync(PathStorageSettings settings, IServiceProvider services, CancellationToken token = default)
     {
+        if (ShareNotOpenedHere(settings.Root) is { } problem)
+            throw new GearsException(GearsError.Validation, problem);
         if (string.IsNullOrWhiteSpace(settings.Root) || !System.IO.Path.IsPathFullyQualified(settings.Root))
             throw new GearsException(GearsError.Validation, $"The folder {settings.Root} isn't a full path: give a drive or a share.");
         if (Directory.Exists(settings.Root))

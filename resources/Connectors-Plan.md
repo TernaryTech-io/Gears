@@ -366,7 +366,7 @@ FTP/FTPS (FluentFTP, MIT) waits until someone asks.
 
 | Connector | Library | Credential shapes | Location | Capabilities |
 |---|---|---|---|---|
-| **SMB** (Windows shares, NAS, Samba) | SMBLibrary (LGPL-3.0, used unmodified from NuGet) | `smb`: user, password, domain (empty for a guest) | server, port (445), share, folder; require encryption (SMB 3) | Folders, Rename, ServerMove, RangeReads |
+| **SMB** (Windows shares, NAS, Samba) | SMBLibrary (LGPL-3.0, used unmodified from NuGet) | `smb`: server, port (445), domain, user (empty for a guest), password | share, folder, make the folder | Folders, Rename, ServerMove, RangeReads |
 | **SFTP** (Linux servers, NAS) | SSH.NET (MIT) | `sftp-password`; `sftp-key`: user, private key (secret), passphrase | host, port (22), folder, **host key fingerprint** | Folders, Rename, ServerMove, RangeReads |
 | **WebDAV** (Nextcloud, ownCloud, Synology, Box) | none: `PROPFIND`, `MKCOL`, `MOVE`, `COPY` over `ConnectorHttp`, as the Drive connector does | `webdav-basic`; `webdav-bearer` | address, folder | Folders, Rename, ServerMove, ServerCopy, RangeReads (when the server honours `Range`) |
 
@@ -459,7 +459,7 @@ Google Drive isn't shipped.
 | C4 | Database capability | done, 2026-12-14; its installed form with C5 |
 | C5 | Installed connectors | done, 2026-12-15 |
 | C6 | Google Drive | done, 2026-12-15, against the fake Drive; a real account runs the contract with `GEARS_GOOGLE_DRIVE`. Not yet published to nuget.org |
-| C8 | File servers | planned, 2026-12-15 |
+| C8 | File servers | SMB done, 2026-12-15 (the Linux message, the connector, shipped, its exit); SFTP and WebDAV to do |
 
 ## Log
 
@@ -711,3 +711,43 @@ Google Drive isn't shipped.
 - 2026-12-15: **C8 planned**, after File Share failed from Linux on a mounted, password-protected
   share while it worked from Windows. The user decided: no credentials on File Share; SMB, SFTP and
   WebDAV ship like S3; SMBLibrary's LGPL is fine. FTP waits.
+- 2026-12-15: **C8: SMB done.**
+  - **Linux message:** Folder or share storage refuses a share path (`\\server\share`,
+    `//server/share`, `smb://…`) off Windows, saying to use the folder where the share is
+    mounted, or SMB storage (`PathStorageCapability.ShareNotOpenedHere`).
+  - **`Ternary.Gears.Connectors.Smb`:**
+    - **Connection:** a session through SMBLibrary 1.5.8.1, one request at a time on the thread
+      pool. A subclass reaches its connect-with-port, which it keeps `protected internal`. A dropped
+      session signs in again.
+    - **Storage:** follows `PathStorageProvider`'s rules:
+      - IDs are `/` paths, and names are those Windows and Linux both accept;
+      - a write goes to a hidden working file and is renamed into place on the same handle;
+      - the ETag is length and write time, and a write gives a SHA-256;
+      - case-only renames go through a working name;
+      - reads are seekable chunks.
+    - **Pickers and test:** a shares picker, a folders picker (the folder typed so far), and a
+      credential test that signs in and lists the shares.
+  - **Changes from the design above:**
+    - **The server and port are in the credential** (like S3's service address), so Test signs in
+      and the shares picker knows where to ask.
+    - **No "require encryption" option:** SMBLibrary negotiates SMB 3's encryption itself, and the
+      server enforces it.
+  - **Shipped:**
+    - **Packages:** `GeneratedWorker.ShippedConnectorPackages` is a list (S3, SMB), used by the
+      generated Worker, `NodePackageFile` and the package versions. `UpdatePackages` moves every
+      shipped package with the engine (S3's stayed behind before) and adds any that are missing.
+      `WorkerProject.AddShippedConnectors` puts SMB beside S3 in a repository Worker.
+    - **Templates:** the Api targets, Worker and package versions reference both.
+    - **Server:** it references the project and adds it to `ShippedConnectors`.
+    - **Packing:** `pack-local.ps1` packs it.
+  - **Licence:** `THIRD-PARTY-NOTICES.md` (SMBLibrary, LGPL-3.0-or-later) is copied beside the server.
+  - **Tests:**
+    - `Ternary.Gears.Connectors.Smb.Tests` runs the storage contract (at a folder, and two deep)
+      and the connector tests against `dockurr/samba:4.23.10`: 72 passed, 8 skipped (uploads in
+      parts).
+    - `SmbExitTests` passed in 33 s: the credential test, the share picker, the storage test, the
+      File Explorer's upload, folder, rename and move, and the Worker's scan.
+    - Core: 570 passed; the 1 failure is the known de-CH test.
+    - `MovingFilesExitTests` fails on Linux at its held-open file (Linux deletes an open file),
+      using Folder or share storage only: not from this change.
+  - **Still to do:** SFTP, then WebDAV.

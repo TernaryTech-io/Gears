@@ -60,6 +60,7 @@ public static partial class WorkerProject
             log?.Invoke($"  Brought the Worker in src/{rootNamespace}.Worker into the current layout; its own files stay.");
         AddToSolution(root, rootNamespace);
         AddPackages(root, ternaryDataVersion);
+        changed |= AddShippedConnectors(root, rootNamespace);
         changed |= Refresh(templatesPath, root, rootNamespace, provider);
         changed |= WriteDatabases(root, rootNamespace, sources);
 
@@ -297,7 +298,7 @@ public static partial class WorkerProject
         // The engine moved into Ternary.Gears.Core.
         ("Ternary.Gears.Runtime", "Ternary.Gears.Core"),
         // Integrations were renamed connectors (Connectors-Plan C1).
-        ("Ternary.Gears.Integrations.S3", GeneratedWorker.ShippedConnectorPackage)
+        ("Ternary.Gears.Integrations.S3", "Ternary.Gears.Connectors.S3")
     ];
 
     /// <summary>
@@ -410,27 +411,57 @@ public static partial class WorkerProject
         File.WriteAllText(solution, text);
     }
 
-    private static void AddPackages(string root, string ternaryDataVersion)
+    /// <summary>
+    /// Gives the package versions the ones the Worker and the app reference when they're missing:
+    /// the engine, each connector shipped with Gears (at <paramref name="ternaryDataVersion"/>),
+    /// and Hosting. Returns whether it changed.
+    /// </summary>
+    internal static bool AddPackages(string root, string ternaryDataVersion)
     {
         var file = Path.Combine(root, "Directory.Packages.props");
         if (!File.Exists(file))
-            return;
+            return false;
         var text = File.ReadAllText(file);
         var newline = text.Contains("\r\n") ? "\r\n" : "\n";
         List<string> lines = [];
         if (!text.Contains("\"Ternary.Gears.Core\"", StringComparison.Ordinal))
             lines.Add($"    <PackageVersion Include=\"Ternary.Gears.Core\" Version=\"{ternaryDataVersion}\" />");
-        if (!text.Contains($"\"{GeneratedWorker.ShippedConnectorPackage}\"", StringComparison.Ordinal))
-            lines.Add($"    <PackageVersion Include=\"{GeneratedWorker.ShippedConnectorPackage}\" Version=\"{ternaryDataVersion}\" />");
+        foreach (var shipped in GeneratedWorker.ShippedConnectorPackages)
+            if (!text.Contains($"\"{shipped}\"", StringComparison.Ordinal))
+                lines.Add($"    <PackageVersion Include=\"{shipped}\" Version=\"{ternaryDataVersion}\" />");
         if (!text.Contains("\"Microsoft.Extensions.Hosting\"", StringComparison.Ordinal))
             lines.Add($"    <PackageVersion Include=\"Microsoft.Extensions.Hosting\" Version=\"{ProjectWorkspace.FrameworkPackages["Microsoft.Extensions.Hosting"]}\" />");
         if (lines.Count == 0)
-            return;
+            return false;
         var end = LastItemGroupEnd().Match(text);
         if (!end.Success)
-            return;
+            return false;
         text = text.Insert(end.Index, string.Join(newline, lines) + newline);
         File.WriteAllText(file, text);
+        return true;
+    }
+
+    /// <summary>
+    /// A Worker from before a connector was shipped with Gears (SMB, Connectors-Plan C8) references
+    /// the ones there were: it references each now, beside them. Returns whether it changed.
+    /// </summary>
+    internal static bool AddShippedConnectors(string root, string rootNamespace)
+    {
+        var file = Path.Combine(Folder(root, rootNamespace), $"{rootNamespace}.Worker.csproj");
+        if (!File.Exists(file))
+            return false;
+        var text = File.ReadAllText(file);
+        var last = GeneratedWorker.ShippedConnectorPackages
+            .Select(p => Regex.Match(text, $@"^([ \t]*)<PackageReference\s+Include=""{Regex.Escape(p)}""[^>]*/>[ \t]*\r?\n", RegexOptions.Multiline))
+            .Where(m => m.Success).MaxBy(m => m.Index);
+        var missing = GeneratedWorker.ShippedConnectorPackages.Where(p => !text.Contains($"\"{p}\"", StringComparison.Ordinal)).ToList();
+        // A Worker that references none of them was made that way: it's left alone.
+        if (last is null || missing.Count == 0)
+            return false;
+        var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+        text = text.Insert(last.Index + last.Length, string.Concat(missing.Select(p => $"{last.Groups[1].Value}<PackageReference Include=\"{p}\" />{newline}")));
+        File.WriteAllText(file, text);
+        return true;
     }
 
     [GeneratedRegex(@"[ \t]*</ItemGroup>", RegexOptions.RightToLeft)]

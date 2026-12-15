@@ -38,6 +38,8 @@
     <PackageVersion Include="MailKit" Version="4.18.2" />
     <!-- The S3 connector (Ternary.Gears.Connectors.S3), and its tests on a RustFS container (MinIO no longer publishes images). -->
     <PackageVersion Include="AWSSDK.S3" Version="4.0.104.11" />
+    <!-- The SMB connector (Ternary.Gears.Connectors.Smb): a managed SMB 2/3 client. LGPL-3.0, used unmodified (Connectors-Plan decision 9). -->
+    <PackageVersion Include="SMBLibrary" Version="1.5.8.1" />
     <!-- A scan's Read properties node (Files/FileProperties.cs): EXIF, and PDF document information. Both Apache-2.0. -->
     <PackageVersion Include="MetadataExtractor" Version="2.9.3" />
     <PackageVersion Include="PdfPig" Version="0.1.16" />
