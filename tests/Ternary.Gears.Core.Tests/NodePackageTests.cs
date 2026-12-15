@@ -202,6 +202,33 @@ public class NodePackageTests
         }
     }
 
+    // A NuGet folder source finds {Id}.{Version}.nupkg only: the Worker and app restore kept packages
+    // from .gears/nodes, so they're kept under that name, and ones kept as {Id}.nupkg are renamed.
+    [Fact]
+    public void Kept_packages_are_named_with_their_version()
+    {
+        var root = Directory.CreateTempSubdirectory("gears-kept-").FullName;
+        try
+        {
+            var nodes = Directory.CreateDirectory(Path.Combine(root, ".gears", "nodes")).FullName;
+            File.WriteAllBytes(Path.Combine(nodes, "Acme.Nodes.nupkg"), Nupkg());
+            File.WriteAllBytes(Path.Combine(nodes, "Broken.nupkg"), Encoding.UTF8.GetBytes("hello"));
+
+            Assert.Equal(["Acme.Nodes.nupkg"], NodePackageFile.NameKept(root));
+            Assert.Equal(["Acme.Nodes.1.2.0.nupkg", "Broken.nupkg"], Directory.GetFiles(nodes).Select(Path.GetFileName).Order());
+            Assert.Empty(NodePackageFile.NameKept(root));
+
+            // A newer version replaces the older one's file.
+            var bytes = Nupkg(version: "1.3.0");
+            NodePackageFile.Keep(root, NodePackageFile.Read(bytes, "Shop"), bytes);
+            Assert.Equal(["Acme.Nodes.1.3.0.nupkg", "Broken.nupkg"], Directory.GetFiles(nodes).Select(Path.GetFileName).Order());
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     // Project-Build-Plan step 4a: the move (decision 9) of a project whose Worker Gears generated,
     // with a node project and its package, a package from elsewhere (decision 12), and a Code node.
     [Fact]

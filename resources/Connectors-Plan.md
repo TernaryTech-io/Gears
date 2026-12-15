@@ -784,3 +784,12 @@ Google Drive isn't shipped.
     - S3, SMB and Google Drive suites, the server's connector, credential and storage tests, and the
       Studio's typecheck and build all pass.
   - **Still to do:** WebDAV.
+- **2026-12-15, fix: a project with an installed connector didn't build.**
+  - **The fault:** kept packages were saved in `.gears/nodes` as `{Id}.nupkg`. The Worker and the app
+    restore them through the `gears-nodes` folder source, which only finds `{Id}.{Version}.nupkg`
+    (NU1101). This dates from C5.
+  - **The fix:**
+    - `NodePackageFile.Keep` writes the versioned name and removes the same id's other files.
+    - `NodePackageFile.NameKept` renames files kept the old way. `RefreshInfrastructure` runs it for
+      every checkout.
+  - **Tests:** a new Core test covers the naming. Core, export and installed-connector tests pass.

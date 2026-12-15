@@ -28,7 +28,7 @@ public sealed record NodePackage(string Id, string Version, string Framework, IR
 /// <summary>Reads and checks node packages, and takes their assemblies out for a Worker's build.</summary>
 public static partial class NodePackageFile
 {
-    /// <summary>Where the packages are kept, from the repository's root: one <c>{Id}.nupkg</c> per package.</summary>
+    /// <summary>Where the packages are kept, from the repository's root: one <c>{Id}.{Version}.nupkg</c> per package.</summary>
     public const string Folder = ".gears/nodes";
 
     /// <summary>The largest package the server keeps.</summary>
@@ -45,8 +45,57 @@ public static partial class NodePackageFile
     /// <summary>The engine's package: a node package must use it, and the Worker supplies it.</summary>
     public const string CorePackage = "Ternary.Gears.Core";
 
-    /// <summary>The file a package is kept in.</summary>
-    public static string FileName(string id) => $"{id}.nupkg";
+    /// <summary>
+    /// The file a package is kept in: <c>{Id}.{Version}.nupkg</c>, the name a NuGet folder source
+    /// looks for (the Worker and app restore kept packages from <c>.gears/nodes</c>).
+    /// </summary>
+    public static string FileName(string id, string version) => $"{id}.{version}.nupkg";
+
+    /// <summary>
+    /// Writes a package into <c>.gears/nodes</c> under <paramref name="root"/> as its <see cref="FileName"/>,
+    /// and removes the folder's other files of the same id (an older version, or one kept under another name).
+    /// </summary>
+    public static void Keep(string root, NodePackage package, byte[] bytes)
+    {
+        var folder = Path.Combine(root, Folder.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(folder);
+        var name = FileName(package.Id, package.Version);
+        foreach (var file in Directory.EnumerateFiles(folder, "*.nupkg").ToList())
+        {
+            if (!Path.GetFileName(file).Equals(name, StringComparison.OrdinalIgnoreCase)
+                && Identify(file) is { } other && other.Id.Equals(package.Id, StringComparison.OrdinalIgnoreCase))
+                File.Delete(file);
+        }
+        File.WriteAllBytes(Path.Combine(folder, name), bytes);
+    }
+
+    /// <summary>
+    /// Renames the packages in <c>.gears/nodes</c> under <paramref name="root"/> to their <see cref="FileName"/>
+    /// (Gears kept them as <c>{Id}.nupkg</c> before, which a NuGet folder source doesn't find).
+    /// Returns what it renamed, by the old file name.
+    /// </summary>
+    public static IReadOnlyList<string> NameKept(string root)
+    {
+        var folder = Path.Combine(root, Folder.Replace('/', Path.DirectorySeparatorChar));
+        if (!Directory.Exists(folder))
+            return [];
+        List<string> renamed = [];
+        foreach (var file in Directory.EnumerateFiles(folder, "*.nupkg").Order(StringComparer.OrdinalIgnoreCase).ToList())
+        {
+            if (Identify(file) is not { } package)
+                continue;
+            var name = FileName(package.Id, package.Version);
+            if (Path.GetFileName(file).Equals(name, StringComparison.OrdinalIgnoreCase))
+                continue;
+            var target = Path.Combine(folder, name);
+            if (File.Exists(target))
+                File.Delete(file);
+            else
+                File.Move(file, target);
+            renamed.Add(Path.GetFileName(file));
+        }
+        return renamed;
+    }
 
     /// <summary>Reads and checks a package.</summary>
     /// <param name="bytes">The <c>.nupkg</c>.</param>

@@ -49,9 +49,7 @@ public sealed class NodePackageSources(PackageFeeds feeds, ProjectWorkspace work
     /// <summary>Keeps a fetched package in a working copy (<paramref name="root"/>): its file, and its record.</summary>
     public static void Write(string root, FetchedPackage fetched)
     {
-        var folder = System.IO.Path.Combine(root, NodePackageFile.Folder.Replace('/', System.IO.Path.DirectorySeparatorChar));
-        Directory.CreateDirectory(folder);
-        File.WriteAllBytes(System.IO.Path.Combine(folder, NodePackageFile.FileName(fetched.Package.Id)), fetched.Bytes);
+        NodePackageFile.Keep(root, fetched.Package, fetched.Bytes);
         var file = System.IO.Path.Combine(root, Path.Replace('/', System.IO.Path.DirectorySeparatorChar));
         var record = Parse(File.Exists(file) ? File.ReadAllBytes(file) : null);
         record.Packages.RemoveAll(p => string.Equals(p.Id, fetched.Package.Id, StringComparison.OrdinalIgnoreCase));

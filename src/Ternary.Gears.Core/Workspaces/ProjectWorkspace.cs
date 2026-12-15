@@ -129,12 +129,16 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             File.WriteAllText(ignore, File.ReadAllText(ignore).TrimEnd('\r', '\n') + "\n# What build/build-script.ps1 publishes.\nartifacts/\n");
             ignored = true;
         }
-        var worker = false;
+        // Kept packages under the name a NuGet folder source finds (they were {Id}.nupkg before).
+        var renamed = NodePackageFile.NameKept(folder);
+        foreach (var file in renamed)
+            log?.Invoke($"  {NodePackageFile.Folder}/{file} is named with its version now, so the Worker and app restore it.");
+        var worker = renamed.Count > 0;
         if (repository)
-            worker = WorkerProject.Ensure(Options.TemplatesPath, folder, project.RootNamespace, project.Provider, TernaryDataVersion(), ReadDataSourcesIn(folder), log);
+            worker |= WorkerProject.Ensure(Options.TemplatesPath, folder, project.RootNamespace, project.Provider, TernaryDataVersion(), ReadDataSourcesIn(folder), log);
         else if (WorkerProject.IsCurrent(folder, project.RootNamespace))
         {
-            worker = WorkerProject.Refresh(Options.TemplatesPath, folder, project.RootNamespace, project.Provider);
+            worker |= WorkerProject.Refresh(Options.TemplatesPath, folder, project.RootNamespace, project.Provider);
             worker |= WorkerProject.WriteDatabases(folder, project.RootNamespace, ReadDataSourcesIn(folder));
         }
         return vaultData || worker || ignored || !owned.Select(f => Read(Local(f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);

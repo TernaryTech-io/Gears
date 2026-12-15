@@ -290,7 +290,7 @@ public class ProjectExportServerTests
             var workspace = app.Services.GetRequiredService<ProjectWorkspace>();
             var project = app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Find<GearsProject>(q => q.ToList()).Single(p => p.Id.ToString() == copy);
             var head = await workspace.HeadAsync(project);
-            Assert.NotNull(await workspace.ReadBytesAtAsync(project, head, ".gears/nodes/Acme.Nodes.nupkg"));
+            Assert.NotNull(await workspace.ReadBytesAtAsync(project, head, ".gears/nodes/Acme.Nodes.1.2.0.nupkg"));
             Assert.Contains("\"Local\"", System.Text.Encoding.UTF8.GetString((await workspace.ReadBytesAtAsync(project, head, ".gears/nodes/packages.json"))!));
 
             // One no feed has stops an import before anything's written.
