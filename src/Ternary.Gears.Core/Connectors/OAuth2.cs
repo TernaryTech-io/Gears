@@ -55,7 +55,12 @@ public abstract class OAuth2Credentials
 /// Whatever runs it (the Worker, the app, the server) gets its own token and keeps it until
 /// it expires; nothing is kept in the Vault but the client.
 /// </summary>
-public abstract class OAuth2ClientCredentialsBase : OAuth2Credentials;
+public abstract class OAuth2ClientCredentialsBase : OAuth2Credentials
+{
+    /// <summary>More of the token request's form, as <c>name=value&amp;…</c>: what a provider asks for besides the standard fields.</summary>
+    [Display(Name = "Extra token parameters", Description = "Added to the token request, as name=value&name=value (Auth0 needs audience=…; Box needs box_subject_type and box_subject_id).")]
+    public string TokenParameters { get; set; } = "";
+}
 
 /// <summary>
 /// OAuth 2 with the authorization code grant: a person signs in once, in the Studio (Connect),
@@ -186,13 +191,9 @@ public static class OAuth2
             query.Add(new("code_challenge", codeChallenge));
             query.Add(new("code_challenge_method", "S256"));
         }
-        foreach (var pair in (client.ExtraParameters ?? "").Split('&', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var at = pair.IndexOf('=');
-            var name = Uri.UnescapeDataString(at < 0 ? pair : pair[..at]);
-            if (name.Length > 0 && !query.Any(q => q.Key == name))
-                query.Add(new(name, at < 0 ? "" : Uri.UnescapeDataString(pair[(at + 1)..])));
-        }
+        foreach (var (name, value) in Pairs(client.ExtraParameters))
+            if (!query.Any(q => q.Key == name))
+                query.Add(new(name, value));
         var joined = string.Join("&", query.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value)}"));
         return address.AbsoluteUri + (string.IsNullOrEmpty(address.Query) ? "?" : "&") + joined;
     }
@@ -224,6 +225,18 @@ public static class OAuth2
         CancellationToken token = default)
         => RequestTokenAsync(http, client, [new("grant_type", "client_credentials")], null, time, token);
 
+    /// <summary>The names and values in <c>name=value&amp;name=value</c>, unescaped; pairs with no name are left out.</summary>
+    public static IEnumerable<KeyValuePair<string, string>> Pairs(string? text)
+    {
+        foreach (var pair in (text ?? "").Split('&', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var at = pair.IndexOf('=');
+            var name = Uri.UnescapeDataString(at < 0 ? pair : pair[..at]);
+            if (name.Length > 0)
+                yield return new(name, at < 0 ? "" : Uri.UnescapeDataString(pair[(at + 1)..]));
+        }
+    }
+
     /// <summary>Asks the provider's token address for a token, with the client's id and secret, and the scopes.</summary>
     private static async Task<OAuth2Token> RequestTokenAsync(HttpClient http, OAuth2Credentials client, List<KeyValuePair<string, string>> form,
         string? keptRefresh, TimeProvider? time, CancellationToken token)
@@ -232,6 +245,10 @@ public static class OAuth2
         var grant = form[0].Value;
         if (!string.IsNullOrWhiteSpace(client.Scopes) && grant != "authorization_code")
             form.Add(new("scope", Scopes(client.Scopes)));
+        if (grant == "client_credentials" && client is OAuth2ClientCredentialsBase { TokenParameters: { Length: > 0 } extra })
+            foreach (var (name, value) in Pairs(extra))
+                if (!form.Any(f => f.Key == name) && name is not ("client_id" or "client_secret"))
+                    form.Add(new(name, value));
         using var request = new HttpRequestMessage(HttpMethod.Post, address);
         if (client.SendClientIn == OAuth2ClientPlacement.Header && client.ClientSecret.Length > 0)
             request.Headers.Authorization = new AuthenticationHeaderValue("Basic",
@@ -360,7 +377,8 @@ public sealed class OAuth2Authentication : ICredentialAuthentication<OAuth2Crede
     public void Forget() => _tokens.Clear();
 
     private static string KeyOf(OAuth2Credentials c)
-        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', c.TokenUrl, c.ClientId, c.ClientSecret, c.Scopes, c.SendClientIn))));
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', c.TokenUrl, c.ClientId, c.ClientSecret, c.Scopes, c.SendClientIn,
+            (c as OAuth2ClientCredentialsBase)?.TokenParameters))));
 
     /// <inheritdoc/>
     public void Dispose()

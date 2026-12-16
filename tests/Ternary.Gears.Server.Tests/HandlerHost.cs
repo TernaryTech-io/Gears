@@ -40,7 +40,8 @@ public sealed class HandlerHost<THandler> : IAsyncDisposable where THandler : Ht
         using var body = new MemoryStream();
         await incoming.Body.CopyToAsync(body, context.RequestAborted);
         using var request = new HttpRequestMessage(new HttpMethod(incoming.Method), new Uri($"{Address}{incoming.Path}{incoming.QueryString}"));
-        if (incoming.Method is "POST" or "PUT" or "PATCH")
+        // Any request may have a body (Box's preflight check is an OPTIONS with one).
+        if (body.Length > 0 || incoming.Method is "POST" or "PUT" or "PATCH")
             request.Content = new ByteArrayContent(body.ToArray());
         foreach (var (name, values) in incoming.Headers)
             if (!request.Headers.TryAddWithoutValidation(name, (IEnumerable<string?>)values) && request.Content != null)

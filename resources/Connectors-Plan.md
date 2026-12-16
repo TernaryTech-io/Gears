@@ -477,29 +477,42 @@ serves both, and only the first picker step differs.
 
 ### C10: Box (`Ternary.Gears.Connectors.Box`)
 
-- **Location:** a folder (Box's root is folder `0`), with a make-the-folder option, and Delete for
-  good (otherwise deleting moves to Box's trash; for good also empties it from the trash).
+- **Location:** a folder (empty for All Files, Box's folder `0`), and Delete for good (otherwise
+  deleting moves to Box's trash; for good also empties it from the trash). No make-the-folder
+  option, as in C9.
 - **Credentials:**
   - `box-app` (Box's Client Credentials Grant): client ID and secret, plus a subject, either the
     enterprise (its service account) or a user, and that subject's ID.
-    - **C3 gap:** these go into the token request as `box_subject_type` and `box_subject_id`.
-      `OAuth2ClientCredentialsBase` can't add form fields today, so C10 adds **extra token
-      parameters** to it, as sign-in already has extra sign-in parameters.
-  - `box-sign-in` (authorization code). Box's refresh tokens work only once and are replaced on
-    each refresh. C3 already keeps the new one (`OAuth2.cs` keeps a returned `refresh_token`); C10
-    tests it against the fake.
+    - **C3 gap, closed:** these go into the token request as `box_subject_type` and
+      `box_subject_id`, through the new **extra token parameters** (`TokenParameters`) on
+      `OAuth2ClientCredentialsBase`. They're sent only with the client credentials grant, can't
+      replace the grant's own fields or the client's id and secret, and are part of the kept
+      token's key.
+  - `box-sign-in` (authorization code, no PKCE: Box's sign-in doesn't take it). Box's refresh
+    tokens work only once and are replaced on each refresh. C3 already keeps the new one; the fake
+    spends a used refresh token, and the tests show the rotation.
   - **Later:** Box's JWT app (a key in Box's config JSON, encrypted with a passphrase), when asked.
-  - An `As-User` field on both shapes lets an admin act as a managed user.
+  - An `As-User` field on both shapes lets an app or admin act as a managed user.
 - **Storage:**
-  - Folders, Rename, ServerMove, ServerCopy (folders too) and RangeReads.
-  - Box gives each file's SHA-1, which is checked on whole reads.
-  - Small files use the direct upload (`upload.box.com`). Large ones (Box needs 20 MB or more)
-    use an upload session: each part carries its SHA-1 digest, and the commit carries the whole
-    file's.
-  - Custom properties use the `global/properties` metadata instance. Enterprise metadata templates
-    come later.
-  - The change feed is `/events` with its stream position, kept to the folder.
-- **Nodes:** Share link, and Apply metadata template.
+  - Folders, Rename, ServerMove, ServerCopy (folders too), RangeReads and ProviderMetadata.
+  - Paths come from each item's `path_collection`, from the storage's folder down: no folder cache.
+    Box compares names ignoring case. As there's no lookup by name, a write asks Box's preflight
+    check (`OPTIONS files/content`) what holds the name, and Overwrite makes a new version of that
+    file (same id and name).
+  - Box gives each file's SHA-1, which is checked on whole reads. The ETag is the file version.
+  - Up to 20 MB, one multipart upload (`upload.box.com`), streamed at the given length; from 20 MB,
+    an upload session: each part carries its SHA-1 digest, and the commit carries the whole file's
+    (and is asked again while Box answers 202). A stream of unknown length over 4 MB is kept in a
+    temporary file first. A wrong length abandons the session.
+  - Custom properties use the `global/properties` metadata instance, and entries carry it.
+  - The change feed is `/events` (`changes`) with its stream position. Each named item is read as
+    it is now: Changed when it's in the folder, otherwise Removed. Box names only the folder when a
+    folder is moved, renamed, copied or restored, so the feed reads what's in that folder too. A
+    folder sent to the trash comes alone.
+- **Folder picker:** All Files' folders (for a service account, what's shared with it), or a search
+  by name, each with its path.
+- **Nodes:** Share link (company, anyone, or collaborators), and Set metadata (an enterprise
+  template's fields, numbers sent as such; or free-form properties).
 - **Exit:** as C9's, with `GEARS_BOX`.
 
 ### C11: Dropbox (`Ternary.Gears.Connectors.Dropbox`), lower priority
@@ -562,7 +575,7 @@ web. The plan for C12 and C13 is written from them. These questions are for thos
 | C7 | *Later* | record source (API Data Source), trigger source, declarative JSON connectors, Worker-proxied browsing for project storage | — |
 | C8 | **File servers** | the Linux message for `\\server\share` paths; shipped `Ternary.Gears.Connectors.Smb`, `.Sftp` and `.WebDav` (above): credentials, storage, shares and folders pickers; every shipped package in generated projects | Each passes the storage contract against its container. From a Linux server, the File Explorer browses an SMB share with a Vault credential, and a Worker scan reads it |
 | C9 | **OneDrive and SharePoint** | installed `Ternary.Gears.Connectors.Microsoft365` (above): app and sign-in credentials, one storage kind for a OneDrive or a SharePoint library, site, library and folder pickers, 3 nodes | The storage contract passes against the fake; installed into a project, the File Explorer browses a library and a OneDrive, and a Worker scan reads them |
-| C10 | **Box** | installed `Ternary.Gears.Connectors.Box`: extra token parameters on OAuth 2 client credentials, Box's app and sign-in credentials, storage, folder picker, 2 nodes | As C9's |
+| C10 | **Box** | installed `Ternary.Gears.Connectors.Box`: extra token parameters on OAuth 2 client credentials, Box's app and sign-in credentials, storage, folder picker, 2 nodes | As C9's (a folder shared with an app's service account) |
 | C11 | **Dropbox** | installed `Ternary.Gears.Connectors.Dropbox`: sign-in, storage (team space too), folder picker, Share link | As C9's |
 | C12 | **OnBase, REST** | planned from the user's notes | — |
 | C13 | **OnBase, bare metal** | planned from the user's notes: reading the OnBase database, ingesting through tagged index files | — |
@@ -636,7 +649,7 @@ Decided as recommended, the user, 2026-12-16:
 | C6 | Google Drive | done, 2026-12-15, against the fake Drive; a real account runs the contract with `GEARS_GOOGLE_DRIVE`. Not yet published to nuget.org |
 | C8 | File servers | Done, 2026-12-15: SMB, SFTP and WebDAV, each shipped, with its exit test |
 | C9 | OneDrive and SharePoint | done, 2026-12-16, against the fake Graph; a real tenant runs the contract with `GEARS_MICROSOFT_365`. Not yet published to nuget.org |
-| C10 | Box | planned, 2026-12-16 |
+| C10 | Box | done, 2026-12-16, against the fake Box; a real enterprise runs the contract with `GEARS_BOX`. Not yet published to nuget.org |
 | C11 | Dropbox | planned, 2026-12-16 (lower priority) |
 | C12 | OnBase, REST | waiting for the user's notes |
 | C13 | OnBase, bare metal | waiting for the user's notes |
@@ -1060,3 +1073,43 @@ Decided as recommended, the user, 2026-12-16:
       library storage and a OneDrive storage, the File Explorer's changes, and the Worker's scan. The
       fake host Drive's exit test had is now `HandlerHost`, shared by both.
   - **Not yet tried against a real tenant.**
+- **2026-12-16: C10 done**: `Ternary.Gears.Connectors.Box` (`src/`, with its tests in `tests/`),
+  installed like C9's, and packed by `build/pack-local.ps1`.
+  - **Core (C3):** `OAuth2ClientCredentialsBase.TokenParameters`, extra `name=value&…` fields for a
+    client credentials token request (Box's subject; Auth0's `audience`). They can't replace the
+    grant's fields or the client's id and secret, and they're part of the kept token's key.
+    `OAuth2.Pairs` reads them, and the sign-in's extra parameters too. One new Core test.
+  - **No Box SDK:** `BoxClient` over `ConnectorHttp`, with an upload client that tries once (so
+    content streams) and a plain client for Box's signed download address.
+  - **Credentials (decision 14):**
+    - `BoxAppCredentials` (`box-app`, Custom): client id and secret, the enterprise or a user and its
+      id, As-User, and Box's addresses. It becomes an `OAuth2ClientCredentials` with the subject as
+      token parameters. Box's refusals say what to check (the admin's authorization, the secret, the
+      subject's id);
+    - `BoxSignInCredentials` (`box-sign-in`): Box's addresses, no PKCE, and As-User;
+    - `BoxCredentialTest`: who it signs in as, and how many items All Files has at the top.
+  - **Storage (`Box`, `BoxStorageProvider`):** as designed above. Paths come from `path_collection`,
+    a write asks the preflight check what holds the name, whole reads are checked against the
+    SHA-1, and the change feed reads moved and renamed folders' contents.
+  - **Picker:** `box.folders`. **Nodes:** `box.share-link` and `box.set-metadata`.
+  - **Shared code:** still nothing moved to Core. Box's paths come with each item (no folder cache)
+    and its sessions differ from Graph's and Drive's (Box sets the part size and wants SHA-1
+    digests), so the loops have little in common. The stream helpers (`PrefixStream`,
+    `PartStream`) are copied in each connector. If Dropbox (C11) needs them too, they move to Core.
+  - **Tests:**
+    - `FakeBox` (in `Testing/`, compiled into the server tests): accounts see their own items and
+      folders shared with them, as a service account does. It covers As-User, rotating refresh
+      tokens, preflight checks, multipart and session uploads with digests and a commit that answers
+      202 once, metadata templates, the trash and the event stream.
+    - The storage contract on a folder shared with an app's service account, and on a person's All
+      Files through a sign-in. Its 127 tests in all: 85 pass and 42 are skipped (the real-Box class
+      without `GEARS_BOX`, and parts). Large writes go through sessions whether or not the length
+      is known; a wrong length abandons the session.
+    - 17 connector tests and 4 cases: the app's subject and kept token, As-User, refusals, the
+      sign-in's rotation, the folder and its paths, what a service account sees, the SHA-1 check,
+      the trash, case and new versions, properties, moves and copies, the change feed across pages
+      (with a renamed folder and one moved out), the picker and the nodes.
+    - `BoxExitTests`, as C9's. `HandlerHost` now forwards a body on any method, since Box's
+      preflight check is an `OPTIONS` with a body.
+    - Core: 595 tests, with only the known de-CH culture failure.
+  - **Not yet tried against a real Box enterprise.**

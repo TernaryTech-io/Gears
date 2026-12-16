@@ -6,6 +6,7 @@
     <Project Path="src/Ternary.Gears.Connectors.Sftp/Ternary.Gears.Connectors.Sftp.csproj" />
     <Project Path="src/Ternary.Gears.Connectors.Smb/Ternary.Gears.Connectors.Smb.csproj" />
     <Project Path="src/Ternary.Gears.Connectors.WebDav/Ternary.Gears.Connectors.WebDav.csproj" />
+    <Project Path="src/Ternary.Gears.Connectors.Box/Ternary.Gears.Connectors.Box.csproj" />
     <Project Path="src/Ternary.Gears.Connectors.GoogleDrive/Ternary.Gears.Connectors.GoogleDrive.csproj" />
     <Project Path="src/Ternary.Gears.Connectors.Microsoft365/Ternary.Gears.Connectors.Microsoft365.csproj" />
     <Project Path="src/Ternary.Gears.Server/Ternary.Gears.Server.csproj" />
@@ -16,6 +17,7 @@
     <Project Path="tests/Ternary.Gears.Connectors.Sftp.Tests/Ternary.Gears.Connectors.Sftp.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Connectors.Smb.Tests/Ternary.Gears.Connectors.Smb.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Connectors.WebDav.Tests/Ternary.Gears.Connectors.WebDav.Tests.csproj" />
+    <Project Path="tests/Ternary.Gears.Connectors.Box.Tests/Ternary.Gears.Connectors.Box.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Connectors.GoogleDrive.Tests/Ternary.Gears.Connectors.GoogleDrive.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Connectors.Microsoft365.Tests/Ternary.Gears.Connectors.Microsoft365.Tests.csproj" />
     <Project Path="tests/Ternary.Gears.Pipelines.Tests/Ternary.Gears.Pipelines.Tests.csproj" />
