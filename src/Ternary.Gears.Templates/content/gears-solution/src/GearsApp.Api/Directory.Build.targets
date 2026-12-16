@@ -3,7 +3,7 @@
   <!--
     Gears owns this file: it's written again when the project's files are refreshed (a build, a
     model save, starting the app). It gives the app its files' storages (GearsStorage.cs): the
-    Gears engine with its storage kinds, the connectors shipped with Gears (S3, SMB, SFTP), the node
+    Gears engine with its storage kinds, the connectors shipped with Gears (S3, SMB, SFTP, WebDAV), the node
     projects in nodes/ that are connectors, and the storage file the app reads.
   -->
   <PropertyGroup>
@@ -15,6 +15,7 @@
     <PackageReference Include="Ternary.Gears.Connectors.S3" />
     <PackageReference Include="Ternary.Gears.Connectors.Smb" />
     <PackageReference Include="Ternary.Gears.Connectors.Sftp" />
+    <PackageReference Include="Ternary.Gears.Connectors.WebDav" />
     <!--
       The engine compiles with Roslyn 5.12 (Ternary.Code, through Ternary.Data.Code), while Entity Framework's Design
       package asks for 5.0's Workspaces: this lifts them to one version, as Ternary.Data does.
@@ -34,6 +35,10 @@
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>GearsConnector</_Parameter1>
       <_Parameter2>Ternary.Gears.Connectors.Sftp</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>GearsConnector</_Parameter1>
+      <_Parameter2>Ternary.Gears.Connectors.WebDav</_Parameter2>
     </AssemblyAttribute>
     <!-- GEARS_CONNECTOR_REFERENCES -->
   </ItemGroup>

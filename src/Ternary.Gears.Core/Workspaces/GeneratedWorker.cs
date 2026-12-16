@@ -22,7 +22,8 @@ public static partial class GeneratedWorker
         => Path.Combine(folder, "src", $"{rootNamespace}.Worker", $"{rootNamespace}.Worker.csproj");
 
     /// <summary>The packages of the connectors shipped with Gears, which every Worker and app references (one connector a package).</summary>
-    public static readonly IReadOnlyList<string> ShippedConnectorPackages = ["Ternary.Gears.Connectors.S3", "Ternary.Gears.Connectors.Smb", "Ternary.Gears.Connectors.Sftp"];
+    public static readonly IReadOnlyList<string> ShippedConnectorPackages = ["Ternary.Gears.Connectors.S3", "Ternary.Gears.Connectors.Smb", "Ternary.Gears.Connectors.Sftp",
+        "Ternary.Gears.Connectors.WebDav"];
 
     /// <summary>The template files it's made of (the in-repository Worker's own), as template paths.</summary>
     private static readonly string[] TemplateFiles = ["src/GearsApp.Worker/GearsWorker.cs", "src/GearsApp.Worker/GearsWork.cs", "src/GearsApp.Worker/GearsVault.cs"];

@@ -12,10 +12,11 @@
 
   <ItemGroup>
     <PackageReference Include="Ternary.Gears.Core" />
-    <!-- The connectors shipped with Gears (S3, SMB, SFTP). -->
+    <!-- The connectors shipped with Gears (S3, SMB, SFTP, WebDAV). -->
     <PackageReference Include="Ternary.Gears.Connectors.S3" />
     <PackageReference Include="Ternary.Gears.Connectors.Smb" />
     <PackageReference Include="Ternary.Gears.Connectors.Sftp" />
+    <PackageReference Include="Ternary.Gears.Connectors.WebDav" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
 

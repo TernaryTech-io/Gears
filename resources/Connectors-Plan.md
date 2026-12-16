@@ -368,7 +368,7 @@ FTP/FTPS (FluentFTP, MIT) waits until someone asks.
 |---|---|---|---|---|
 | **SMB** (Windows shares, NAS, Samba) | SMBLibrary (LGPL-3.0, used unmodified from NuGet) | `smb`: server, port (445), domain, user (empty for a guest), password | share, folder, make the folder | Folders, Rename, ServerMove, RangeReads |
 | **SFTP** (Linux servers, NAS) | SSH.NET (MIT) | `sftp-password`; `sftp-key`: host, port (22), user, password or private key (secret) and passphrase, **host key fingerprint** | folder (in the home, or a full path), make the folder | Folders, Rename, ServerMove, RangeReads |
-| **WebDAV** (Nextcloud, ownCloud, Synology, Box) | none: `PROPFIND`, `MKCOL`, `MOVE`, `COPY` over `ConnectorHttp`, as the Drive connector does | `webdav-basic`; `webdav-bearer` | address, folder | Folders, Rename, ServerMove, ServerCopy, RangeReads (when the server honours `Range`) |
+| **WebDAV** (Nextcloud, ownCloud, Synology, Box) | none: `PROPFIND`, `MKCOL`, `MOVE`, `COPY` over `ConnectorHttp`, as the Drive connector does | `webdav-basic`; `webdav-bearer`: the address (the WebDAV folder the credential opens), and user name and password or token | folder (under the address), make the folder | Folders, Rename, ServerMove, ServerCopy, RangeReads (when the server honours `Range`) |
 
 - **Pickers:**
   - SMB has a **shares** picker: it lists the server's shares with the credential.
@@ -459,7 +459,7 @@ Google Drive isn't shipped.
 | C4 | Database capability | done, 2026-12-14; its installed form with C5 |
 | C5 | Installed connectors | done, 2026-12-15 |
 | C6 | Google Drive | done, 2026-12-15, against the fake Drive; a real account runs the contract with `GEARS_GOOGLE_DRIVE`. Not yet published to nuget.org |
-| C8 | File servers | SMB and SFTP done, 2026-12-15 (each shipped, with its exit test); WebDAV to do |
+| C8 | File servers | Done, 2026-12-15: SMB, SFTP and WebDAV, each shipped, with its exit test |
 
 ## Log
 
@@ -793,3 +793,26 @@ Google Drive isn't shipped.
     - `NodePackageFile.NameKept` renames files kept the old way. `RefreshInfrastructure` runs it for
       every checkout.
   - **Tests:** a new Core test covers the naming. Core, export and installed-connector tests pass.
+- **2026-12-15, C8: WebDAV, shipped like S3. C8 is done.**
+  - **What it is:** `Ternary.Gears.Connectors.WebDav`, with no library of its own: `PROPFIND`,
+    `MKCOL`, `PUT`, `GET`, `MOVE`, `COPY` and `DELETE` over `ConnectorHttp`.
+    - **Credentials:** `webdav-basic` (user name and password; an app password for Nextcloud) and
+      `webdav-bearer` (a token), one test for both through `IWebDavCredentials`.
+    - **The address is on the credential,** not the location (the plan had it there): the test needs
+      somewhere to sign in, as SMB's and SFTP's do. The location's Folder is under it.
+    - **Capabilities:** Folders, Rename, ServerMove, ServerCopy and RangeReads. A range read isn't
+      seekable, and a server that ignores `Range` is read past the start.
+    - **Writes:** a hidden working file, then `MOVE` into place with `Overwrite: F` (or `T` to replace).
+    - **Uploads stream:** they go through a client that doesn't retry, since `ConnectorHttp`'s retry
+      buffers the whole content.
+    - **Redirects:** a folder's address without its `/` gets a 301 (Apache, for every method). Such a
+      redirect is followed on the same server only, so the credential isn't sent elsewhere.
+  - **Tests:**
+    - The storage contract (75 passed, 10 skipped: multipart, and seeking in a range) against Apache
+      `mod_dav` (`httpd:2.4`, pinned), plus names that need escaping, a token sent as Bearer and a
+      redirect elsewhere refused (a fake server).
+    - `WebDavExitTests`: the Vault test, the picker, the storage test, the File Explorer's changes and
+      the Worker's scan.
+    - Core's shipping tests pass.
+  - **Later:** a self-signed certificate (common on a NAS) isn't accepted. Pinning one, as SFTP pins a
+    host key, would be the way.

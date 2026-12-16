@@ -41,6 +41,7 @@ public static class GearsServer
         Ternary.Gears.Connectors.ShippedConnectors.Add(typeof(Ternary.Gears.Connectors.S3.S3Connector).Assembly);
         Ternary.Gears.Connectors.ShippedConnectors.Add(typeof(Ternary.Gears.Connectors.Smb.SmbConnector).Assembly);
         Ternary.Gears.Connectors.ShippedConnectors.Add(typeof(Ternary.Gears.Connectors.Sftp.SftpConnector).Assembly);
+        Ternary.Gears.Connectors.ShippedConnectors.Add(typeof(Ternary.Gears.Connectors.WebDav.WebDavConnector).Assembly);
         services.AddGearsCore(builder.Configuration);
         services.AddSingleton<Workspaces.ISecretProtector, DataProtectionSecretProtector>();
         // Workspace folders default to the data folder.

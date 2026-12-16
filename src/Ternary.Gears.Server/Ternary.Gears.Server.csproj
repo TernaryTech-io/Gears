@@ -15,6 +15,7 @@
     <ProjectReference Include="..\Ternary.Gears.Connectors.S3\Ternary.Gears.Connectors.S3.csproj" />
     <ProjectReference Include="..\Ternary.Gears.Connectors.Smb\Ternary.Gears.Connectors.Smb.csproj" />
     <ProjectReference Include="..\Ternary.Gears.Connectors.Sftp\Ternary.Gears.Connectors.Sftp.csproj" />
+    <ProjectReference Include="..\Ternary.Gears.Connectors.WebDav\Ternary.Gears.Connectors.WebDav.csproj" />
   </ItemGroup>
 
   <ItemGroup>
