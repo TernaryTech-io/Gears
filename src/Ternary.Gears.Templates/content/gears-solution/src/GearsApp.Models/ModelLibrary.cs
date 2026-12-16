@@ -46,6 +46,11 @@ public static class ModelLibrary
     /// The settings for a Database Data Source (<c>TernaryData:DataSources:{CategoryName}</c>): an
     /// existing database, so nothing is migrated, created or dropped there.
     /// </summary>
+    /// <remarks>
+    /// An Azure Cosmos DB connection string names its database as Gears keeps it
+    /// (<c>AccountEndpoint=…;AccountKey=…;Database=crm</c>), which is the settings'
+    /// <c>DatabaseName</c> unless configuration gives one.
+    /// </remarks>
     /// <returns><see langword="null"/> when its connection string isn't configured.</returns>
     public static DatabaseSettings? DatabaseSettings(IConfiguration configuration, Type database)
     {
@@ -56,7 +61,25 @@ public static class ModelLibrary
         settings.Mode = DataSourceMode.ExistingDatabase;
         settings.Protection.NeverDeleteDatabase = true;
         settings.Migrations.Enabled = false;
+        if (string.IsNullOrWhiteSpace(settings.DatabaseName) && CosmosDatabase(settings.ConnectionString) is { } cosmos)
+            settings.DatabaseName = cosmos;
         return settings;
+    }
+
+    /// <summary>The database an Azure Cosmos DB connection string names (<c>Database=crm</c>), or <see langword="null"/>.</summary>
+    private static string? CosmosDatabase(string? connectionString)
+    {
+        if (connectionString is null || !connectionString.Contains("AccountEndpoint", StringComparison.OrdinalIgnoreCase))
+            return null;
+        try
+        {
+            var pairs = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
+            return pairs.TryGetValue("Database", out var value) && value?.ToString() is { Length: > 0 } found ? found.Trim() : null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     /// <summary><c>IOnlineShop</c> → <c>OnlineShop</c>.</summary>

@@ -83,8 +83,8 @@ internal static class AiEndpoints
             licenses.EnsureWritable();
             if (service.Status(user) is { Available: false } status)
                 throw new GearsException(GearsError.Forbidden, status.Reason!);
-            var provider = request.Provider ?? DataSourceProvider.SqlLite;
-            if (string.IsNullOrWhiteSpace(request.ConnectionString) && provider is not (DataSourceProvider.SqlLite or DataSourceProvider.LiteDb))
+            var provider = request.Provider ?? DataSourceProvider.Sqlite;
+            if (string.IsNullOrWhiteSpace(request.ConnectionString) && provider is not (DataSourceProvider.Sqlite or DataSourceProvider.LiteDb))
                 throw new GearsException(GearsError.Validation, "Enter the Development database's connection string.");
             var plan = request.Plan ?? throw new GearsException(GearsError.Validation, "Send the plan.");
             var project = projects.Create(user, string.IsNullOrWhiteSpace(request.Name) ? plan.Name : request.Name.Trim(),
@@ -151,7 +151,7 @@ internal static class AiEndpoints
             var commit = environments.Info(project, EnvironmentSlug.Development).AppliedCommit
                 ?? throw new GearsException(GearsError.Conflict, "Development isn't built yet: build, and the samples load with it.");
             var load = await samples.LoadAsync(project, EnvironmentSlug.Development, commit, force: true, token);
-            return Results.Ok(new { load.Loaded, load.Removed, Summary = AiSamples.Describe(load) });
+            return Results.Ok(new { load.Loaded, load.Replaced, load.Kept, Summary = AiSamples.Describe(load) });
         }).RequireAuthorization();
 
         // A turn of a chat in a project: Builders, while AI is theirs to use and the project can be saved.

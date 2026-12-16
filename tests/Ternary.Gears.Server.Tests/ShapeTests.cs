@@ -45,7 +45,7 @@ public class ShapeTests
         Assert.SkipUnless(Directory.Exists(PackageFeed), "No package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Archive", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Archive", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, Person());
         var project = app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Find<GearsProject>(q => q.ToList()).Single(p => p.Id.ToString() == id);
         var root = app.Services.GetRequiredService<ProjectWorkspace>().Root(project);

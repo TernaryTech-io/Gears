@@ -79,9 +79,9 @@ function remove(index: number) {
   emit('change', props.handlers.filter((_, i) => i !== index))
 }
 function add() {
-  // Its click, or its first event; one from a part of it names its first part.
+  // Its click, or its first event; one from a part of it names its first part (a hero's click: any slide).
   const event = props.type ? props.type.events.find(e => e.name === 'click') ?? props.type.events[0] : undefined
-  const source = event?.source ? builder.partsOf(props.component, event.source)[0]?.id ?? null : null
+  const source = event?.source && event.source !== 'slides' ? builder.partsOf(props.component, event.source)[0]?.id ?? null : null
   const handler: ComponentEventHandler = { id: newId(), event: event?.name ?? '', ...(source ? { source } : {}), action: 'showNotification', params: { title: 'Done' } }
   emit('change', [...props.handlers, handler])
   open.value = handler.id

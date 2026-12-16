@@ -56,13 +56,14 @@ export function createDesignHost(builder: Builder, projectId: string): PageHost 
       if (!component) return undefined
       const all = steps(component)
       switch (method) {
-        case 'setStep': case 'setTab': {
-          const id = String(params.step ?? params.tab ?? '')
+        case 'setStep': case 'setTab': case 'setSlide': {
+          const id = String(params.step ?? params.tab ?? params.slide ?? '')
           showStep(component, all.findIndex(s => s.id === id))
           break
         }
-        case 'next': showStep(component, step(component) + 1); break
-        case 'previous': showStep(component, step(component) - 1); break
+        // A hero goes round, as in the app.
+        case 'next': showStep(component, component.type === 'hero' ? (step(component) + 1) % Math.max(1, all.length) : step(component) + 1); break
+        case 'previous': showStep(component, component.type === 'hero' ? (step(component) - 1 + all.length) % Math.max(1, all.length) : step(component) - 1); break
         // Folding a collapsible container here sets how it starts.
         case 'toggleCollapse': case 'expand': case 'collapse':
           if (builder.canEdit.value) builder.setProp(component.id, 'collapsed', method === 'toggleCollapse' ? builder.shown(component, 'collapsed') !== true : method === 'collapse')
@@ -72,7 +73,7 @@ export function createDesignHost(builder: Builder, projectId: string): PageHost 
     },
     fire: nothing,
     readName: (name, from) => builder.previewName(name, from),
-    // The canvas reads no records: record() gives null, as page.record is.
+    // The canvas reads no records: record() gives null.
     names: from => (name: string) => builder.previewName(name, from),
     linkOf: () => ({ href: null, newTab: false }),
     follow: nothing,
@@ -82,8 +83,6 @@ export function createDesignHost(builder: Builder, projectId: string): PageHost 
     forms: reactive({}),
     openForm: async () => true,
     refreshModel: async () => true,
-    // The canvas loads no records.
-    pageRecord: () => null,
     files: {
       upload: () => Promise.reject(new Error('Files are uploaded in the app, not on the canvas.')),
       href: () => '',

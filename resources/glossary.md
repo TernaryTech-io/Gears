@@ -76,7 +76,7 @@ An external API that provides access to another set of data.
 
 ### Database Data Source
 
-An external database connection to another database.
+An external database connection to another database. Besides the providers a Project Database can use, it can connect to DuckDB, Snowflake and Azure Cosmos DB, which are only for Database Data Sources.
 
 ### Read-Only Data Source
 
@@ -84,7 +84,7 @@ A qualifier for external data sources indicating there should be no modification
 
 ### Embedded Model
 
-A model for part of a document database's documents (MongoDB, LiteDB), such as an order's address or its lines: saved inside the documents of the model that embeds it, not in a collection of its own, so it has no key and is read and written with that model's records. Gears reads one from each nested object it finds when it samples a collection.
+A model for part of a document database's documents (MongoDB, LiteDB, Azure Cosmos DB), such as an order's address or its lines: saved inside the documents of the model that embeds it, not in a collection of its own, so it has no key and is read and written with that model's records. Gears reads one from each nested object it finds when it samples a collection.
 
 # File Storage
 
@@ -99,7 +99,7 @@ Each project database provider has a file storage component, designed for smalle
 A storage outside the Project Database that the environment uses for files:
 - a **path**, meaning a local folder or a UNC share reachable from the server (and from the Worker, for pipelines);
 - an **S3-compatible** bucket;
-- a **file service** through its integration: SharePoint, OneDrive, Google Drive, Dropbox or Box.
+- a **file service** through its connector: SharePoint, OneDrive, Google Drive, Dropbox or Box.
 
 It's listed in `.gears/storage.json`. Each environment's location and credential are in its Vault. A connected storage is one of two kinds:
 - **Managed:** the app owns it. Gears creates the folder, bucket or library, and only Gears and the app write to it, so the catalog is always current.
@@ -267,11 +267,25 @@ Components that hold other components. Each lays them out on its own 12-column *
 
 ### Data item
 
-A named piece of data assigned to a page, a container or a panel: a model (of the Project Database or an External Data Source) with its filters and default sort, or a saved query. Only the components under where it's assigned can use it, and each of them (a table, chart, card, list view, form) reads its own page, sort or totals from it. A module is made from a container with its data items. Named like a component (`openTickets`), and unique along the scopes above it.
+A named piece of data on a page: what data the page works with, not how it's shown. It has one of three kinds:
+
+- **Model item**: a model's rows (of the Project Database or an External Data Source), with the has-one relations each row includes (`row.Client`).
+- **Record item**: one record of a model, found by its Record id (usually the page's address value, `{{ page.params.id }}`), read as `{{ order.record.Total }}` with `order.found`. A form edits a Record item.
+- **Query item**: a shared saved query's rows.
+
+An item has no filters, sort or transformer: each component reading it (a table, chart, card, list view) has its own, and reads its own page, sort or totals from it. It can refresh every so many seconds, and has load, error and (a Record item) notFound events. Named like a component (`openTickets`), unique on the page.
+
+### Child item
+
+A data item read through a Record item's relation, made when the relation is chosen as one of its related items: a has-one is a Record item (an order's Customer), a has-many a Model item (an order's Lines). It reads nothing while its parent has no record, and can have children of its own. A row added through a child Model item (an Editable table) belongs to the parent: it gets the parent's key.
+
+### Container filter
+
+A filter on a container, on a model: every component inside the container that reads a Model item of that model adds it to its own filters. How several components share one condition, such as a dashboard's date range. Its value can be fixed, a component's or an expression's.
 
 ### Page variable
 
-A named value kept while a page is open (text, number, yes/no, list or object), set by event handlers and read by expressions. A container can have its own, seen only inside it, as its data items are.
+A named value kept while a page is open (text, number, yes/no, list or object), set by event handlers and read by expressions.
 
 ### Expression
 
@@ -295,7 +309,7 @@ Builds modules out of components.
 
 ### Module
 
-A reusable collection of components, usually several, designed to be placed on many pages so the same thing isn't built over and over (for example, a customer summary: stat cards, a chart and a table). Changing a module changes it on every page it's on. It has its own data items and variables, and takes **inputs** from the page it's on (a customer's Id): variables the page sets on each **Module component** that places it. The names inside it are its own; the page reads them through the Module component (`customerSummary1.ordersTable`).
+A reusable collection of components, usually several, designed to be placed on many pages so the same thing isn't built over and over (for example, a customer summary: stat cards, a chart and a table). Changing a module changes it on every page it's on. It has its own data items and variables, and takes **inputs** from the page it's on (a customer's Id): variables the page sets on each **Module component** that places it. Its **data inputs** are Record or Model items the page gives it (a Record of Customer): the Module component maps each to one of the page's items, which the module reads as its own. The names inside it are its own; the page reads them through the Module component (`customerSummary1.ordersTable`).
 
 (Earlier, "module" meant one table, form or detail view; those are now components.)
 
@@ -336,7 +350,7 @@ A folder in the side list of pipelines or of workflows, for organizing and class
 
 A **node type** is what a step can do: built in, written by a developer in C#, brought by a connector, or described by a **node template**. A **node** is a node type placed on a pipeline's or workflow's canvas, with its settings. (The Migrator's runner and step.)
 
-A developer writes node types in a **node project** in the project's `nodes/` folder (from the `gears-node` template, with `gears nodes new` in a clone), and sends it with `gears push`. The **Worker** is the host that runs a project's pipelines: `src/{Project}.Worker` in its code, whose files Gears keeps current, referencing the node projects. A **node package** (`.nupkg`) is a node project packed to share; one kept in `.gears/nodes` is referenced as a package (Project-Build-Plan decisions 4, 5 and 12).
+A developer writes node types in a **node project** in the project's `nodes/` folder (from the `gears-connector` template, with `gears nodes new` in a clone; `gears connectors new` makes a [connector](#connector)), and sends it with `gears push`. The **Worker** is the host that runs a project's pipelines: `src/{Project}.Worker` in its code, whose files Gears keeps current, referencing the node projects. A **node package** (`.nupkg`) is a node project packed to share; one kept in `.gears/nodes` is referenced as a package (Project-Build-Plan decisions 4, 5 and 12).
 
 ### Source record
 
@@ -352,22 +366,27 @@ A pipeline node where items wait for a person to review, correct or approve them
 
 ### Credential
 
-A named, typed entry in an environment's **Vault** for signing in to another system (an API key, a password, an OAuth 2 connection). A **service** credential belongs to the environment and is preferred; a **personal** credential is a person's own connected account, for when a system requires one.
+A named, typed entry in an environment's **Vault** for signing in to another system (an API key, a password, an OAuth 2 connection). A **service** credential belongs to the environment and is preferred; a **personal** credential is a person's own connected account, for when a system requires one. An OAuth 2 sign-in credential is connected once with **Connect**: Gears keeps its token with it in the Vault, and only the server refreshes it.
 
 ### Node template
 
 A JSON description of a REST service (its sign-in, operations, paging and limits) that a generic node runs, so a connector to a well-known system needs no code.
 
-### Integration
+### Connector
 
-Everything Gears needs to work with one outside system, such as Dropbox or Microsoft 365, packaged as a **node project** that declares `[assembly: GearsIntegration]`. Its parts:
+Everything Gears needs to work with one outside system, such as Google Drive or Microsoft 365, packaged as a .NET project that declares `[assembly: GearsConnector]`. It can provide any mix of these parts:
 - **Authentication:** a credentials shape (the fields, kept in the Vault) and the functions that sign in, attach, refresh and test.
 - **Functions:** the client holding every call to the system. Everything else calls it.
-- **Capabilities:** generic interfaces Gears knows how to use, such as storage, which makes it a connected storage and a drive.
+- **Capabilities:** generic interfaces Gears knows how to use. **Storage** makes it a connected storage and a drive. A **database connection** (planned) resolves a Database Data Source's connection on one of Gears' providers.
 - **Nodes:** its node types, listed under its name in the palette.
 - **Options:** pick lists for settings, such as choosing a site or a folder.
 
-A generic layer underneath (`Ternary.Gears.Integrations`) gives every integration the same discovery, credential kinds, OAuth, and HTTP handling (retries, rate limits, paging). Gears ships some, such as S3. A project can add its own in `nodes/`, or a shared one as a node package. Planned 2026-11-23 (File-Storage-Plan decisions 5 and 9). It supersedes the Automation plan's connector package.
+A generic layer underneath (`Ternary.Gears.Connectors`) gives every connector the same discovery, credential kinds, OAuth, and HTTP handling (retries, rate limits, paging). A connector comes from one of three places:
+- **Shipped** with Gears, such as S3 (`Ternary.Gears.Connectors.S3`).
+- **Installed** from a NuGet feed (planned).
+- **The project's own,** in `nodes/` or as a node package.
+
+The `gears-connector` template starts one. Planned as "integrations" on 2026-11-23 (File-Storage-Plan decisions 5 and 9), and renamed connectors on 2026-12-14 (Connectors-Plan). It supersedes the Automation plan's connector package.
 
 ### Configuration export and import
 

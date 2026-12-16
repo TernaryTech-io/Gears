@@ -66,6 +66,7 @@ internal static class PageEndpoints
         {
             var environment = HostingEndpoints.Kind(kind);
             DataItem item;
+            DataItem? parent = null;
             GearsProject project;
             Func<IReadOnlyList<string>, Task>? mayRead = null;
             Func<Ternary.Data.Query.QueryModel, Task>? limit = null;
@@ -75,6 +76,7 @@ internal static class PageEndpoints
                 if (!environment.IsDevelopment)
                     throw new GearsException(GearsError.Validation, "An unsaved page's data is read from Development. Save the page to read it elsewhere.");
                 item = definition;
+                parent = request.ParentDefinition;
             }
             else
             {
@@ -91,14 +93,21 @@ internal static class PageEndpoints
                 {
                     if (!await UsesModuleAsync(access, environment, request.Module, pages, context, token))
                         throw new GearsException(GearsError.NotFound, $"There's no module named {request.Module} in {environment}.");
-                    item = await modules.DataItemAsync(project, environment, request.Module, request.Item, request.Component, token);
+                    (item, parent) = await modules.DataItemAsync(project, environment, request.Module, request.Item, request.Component, token);
+                    // A data input reads as the page's item the placing Module component gives it; given none, nothing.
+                    if (item.Input)
+                    {
+                        if (await GivenAsync(pages, project, environment, request.Module, item, request.Placement, await OpensAsync(access, environment, context, token), token) is not { } given)
+                            return Results.Ok(new PageDataResult([], [], 0));
+                        (item, parent) = given;
+                    }
                 }
                 else if (string.IsNullOrEmpty(request.Page) || string.IsNullOrEmpty(request.Item))
                     throw new GearsException(GearsError.Validation, "Name the page and its data item.");
                 else
-                    item = await pages.DataItemAsync(project, environment, request.Page, request.Item, request.Component, token);
+                    (item, parent) = await pages.DataItemAsync(project, environment, request.Page, request.Item, request.Component, token);
             }
-            return Results.Ok(await data.QueryAsync(project, environment, item, request, token, mayRead, limit, ReaderOf(context, project, environment, groups, request.TimeZone)));
+            return Results.Ok(await data.QueryAsync(project, environment, item, request, token, mayRead, limit, ReaderOf(context, project, environment, groups, request.TimeZone), parent));
         }).RequireAuthorization();
 
         // record('Model', key) (Related-Records-Plan step 5): records of a model by key, for a saved
@@ -335,6 +344,31 @@ internal static class PageEndpoints
     internal static Func<IReadOnlyList<string>, Task> MayRead(ProjectAccess access, EnvironmentSlug environment, HttpContext context)
         => names => context.RequestServices.GetRequiredService<ApiBuilder.ModelAccessService>()
             .EnsureAsync(access.Project, environment, names, ApiBuilder.ApiOperation.Read, access.Role, context.CurrentUser().Id, context.RequestAborted);
+
+    /// <summary>
+    /// The page's item a module's data input is given where it's placed: the Module component on the
+    /// page (one the reader may open) shows that module and gives the input one of the page's items.
+    /// Null when it gives the input none: the input reads nothing.
+    /// </summary>
+    private static async Task<(DataItem Item, DataItem? Parent)?> GivenAsync(PageService pages, GearsProject project, EnvironmentSlug environment, string module,
+        DataItem input, PageDataPlacement? placement, Func<string, bool> opens, CancellationToken token)
+    {
+        if (placement is null || string.IsNullOrEmpty(placement.Page) || string.IsNullOrEmpty(placement.Component))
+            throw new GearsException(GearsError.Validation, $"{input.Name} is a data input: say where {module} is placed, to read the item the page gives it.");
+        if (!opens(placement.Page))
+            throw new GearsException(GearsError.NotFound, $"There's no page named {placement.Page} in {environment}.");
+        var page = await pages.PageInAsync(project, environment, placement.Page, token);
+        var placed = PageRules.All(page).Select(c => c.Component).FirstOrDefault(c => c.Name == placement.Component && c.Type == ComponentCatalog.Module
+                && string.Equals(PageRules.Text(c.Props, "module"), module, StringComparison.OrdinalIgnoreCase))
+            ?? throw new GearsException(GearsError.NotFound, $"{placement.Page} has no Module component {placement.Component} showing {module}.");
+        var given = (placed.Props.GetValueOrDefault("dataInputs") as System.Text.Json.Nodes.JsonObject)?[input.Name]?.GetValue<string>();
+        if (string.IsNullOrEmpty(given))
+            return null;
+        var found = PageService.FindDataItem(page, given, null, environment);
+        if (found.Item.Kind != input.Kind || found.Item.Model != input.Model || (found.Item.Source ?? "") != (input.Source ?? ""))
+            throw new GearsException(GearsError.Validation, $"{module}'s data input {input.Name} is {PageRules.InputLabel(input)}: {given} is {PageRules.InputLabel(found.Item)}.");
+        return found;
+    }
 
     /// <summary>Whether the caller may use a module in an environment (<see cref="Views.AppBuilderRules.CanUseModule"/>).</summary>
     private static async Task<bool> UsesModuleAsync(ProjectAccess access, EnvironmentSlug environment, string module, PageService pages, HttpContext context,

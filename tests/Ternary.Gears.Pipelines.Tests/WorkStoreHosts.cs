@@ -6,7 +6,7 @@ using Npgsql;
 using Ternary.Data;
 using Ternary.Data.MsSql;
 using Ternary.Data.PgSql;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Pipelines;
 
 namespace Ternary.Gears.Pipelines.Tests;
@@ -40,11 +40,11 @@ public class TestWorkProfile : WorkProfileRecord, ITestWorkRecord;
 [DbTable("gears_work_worker")]
 public class TestWorkWorker : WorkWorkerRecord, ITestWorkRecord;
 
-public class TestWorkSqlLiteDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
-    : SqlLiteDataSource<TestWorkSqlLiteDb, ITestWorkRecord>(settings, options, logger);
+public class TestWorkSqliteDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
+    : SqliteDataSource<TestWorkSqliteDb, ITestWorkRecord>(settings, options, logger);
 
-public class TestWorkSqlLiteProvider(ILogger<TestWorkSqlLiteProvider> logger, SqlLiteDataSourceFactory factory)
-    : SqlLiteProvider<TestWorkSqlLiteDb, ITestWorkRecord>(logger, factory);
+public class TestWorkSqliteProvider(ILogger<TestWorkSqliteProvider> logger, SqliteDataSourceFactory factory)
+    : SqliteProvider<TestWorkSqliteDb, ITestWorkRecord>(logger, factory);
 
 public class TestWorkPgSqlDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
     : PgSqlDataSource<TestWorkPgSqlDb, ITestWorkRecord>(settings, options, logger);
@@ -91,7 +91,7 @@ public abstract class WorkStoreHost : IAsyncLifetime
         var services = new ServiceCollection().AddLogging();
         _ = Provider switch
         {
-            DataSourceProvider.SqlLite => services.UseSqlLiteDataSource(typeof(ITestWorkRecord), settings),
+            DataSourceProvider.Sqlite => services.UseSqliteDataSource(typeof(ITestWorkRecord), settings),
             DataSourceProvider.PgSql => services.UsePgSqlDataSource(typeof(ITestWorkRecord), settings),
             DataSourceProvider.MsSql => services.UseMsSqlDataSource(typeof(ITestWorkRecord), settings),
             _ => throw new NotSupportedException()
@@ -118,7 +118,7 @@ public sealed class SqliteWorkStoreHost : WorkStoreHost
 {
     private string? _file;
 
-    protected override DataSourceProvider Provider => DataSourceProvider.SqlLite;
+    protected override DataSourceProvider Provider => DataSourceProvider.Sqlite;
 
     protected override string? NewDatabase()
     {

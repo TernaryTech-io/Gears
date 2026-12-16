@@ -20,7 +20,7 @@ namespace Ternary.Gears.Server.Tests;
 public class QueryJoinsExitTests
 {
     [Fact]
-    public Task Sqlite() => ExitAsync("SqlLite", null);
+    public Task Sqlite() => ExitAsync("Sqlite", null);
 
     [Fact]
     public Task LiteDb() => ExitAsync("LiteDb", null);
@@ -118,7 +118,7 @@ public class QueryJoinsExitTests
             page = new
             {
                 name = "Orders",
-                data = new[] { new { id = "d-orders", name = "orders", source = (string?)null, model = (string?)null, query = queryId, filters = Array.Empty<object>(), sort = (object?)null } },
+                data = new[] { new { id = "d-orders", name = "orders", kind = "query", query = queryId } },
                 components = new object[]
                 {
                     new
@@ -192,7 +192,7 @@ public class QueryJoinsExitTests
                 break;
             default:
                 // SQLite keeps keys as bytes, PostgreSQL as hex text.
-                string Key(int n) => provider == "SqlLite" ? $"X'{Hex(n)}'" : $"'{Hex(n)}'";
+                string Key(int n) => provider == "Sqlite" ? $"X'{Hex(n)}'" : $"'{Hex(n)}'";
                 yield return $"""
                     INSERT INTO "Customer" ("Id", "Name", "Code", "Tier", "Version") VALUES ({Key(1)}, 'Ada', 'C1', 'Gold', '1'), ({Key(2)}, 'Bo', 'C2', NULL, '1');
                     INSERT INTO "Order" ("Id", "Number", "Total", "CustomerCode", "CustomerId", "Version") VALUES

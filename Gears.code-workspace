@@ -1,0 +1,13 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../Ternary.Data"
+		}
+	],
+	"settings": {
+		"powershell.cwd": "Gears"
+	}
+}

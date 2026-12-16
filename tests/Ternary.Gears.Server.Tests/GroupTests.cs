@@ -17,7 +17,7 @@ public class GroupTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Grouped", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Grouped", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await AddEnvironmentsAsync(owner, id, "Production");
         var ada = await MemberAsync(app, owner, id, "ada@example.com", "Editor");
         var bo = await MemberAsync(app, owner, id, "bo@example.com", "Viewer");

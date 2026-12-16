@@ -19,8 +19,12 @@ public sealed record CsvPreviewRequest(string Text, bool Truncated, CsvSettings 
 /// <summary>A database to test: a connection string, or the Vault secret holding the environment's.</summary>
 /// <param name="Provider">The database's provider.</param>
 /// <param name="ConnectionString">The connection string to try; <see langword="null"/> uses <paramref name="Secret"/>'s value.</param>
-/// <param name="Secret">The Vault secret with the environment's connection string.</param>
-public sealed record ConnectionTestRequest(DataSourceProvider Provider, string? ConnectionString, string? Secret);
+/// <param name="Secret">The Vault secret with the environment's connection string (or its connector's settings).</param>
+/// <param name="Connector">The database kind of the connector that resolves it; null for a connection string.</param>
+/// <param name="Settings">The connector's settings to try; null uses <paramref name="Secret"/>'s.</param>
+/// <param name="Credential">The credential the connector signs in with.</param>
+public sealed record ConnectionTestRequest(DataSourceProvider Provider, string? ConnectionString, string? Secret, string? Connector = null,
+    System.Text.Json.Nodes.JsonObject? Settings = null, string? Credential = null);
 
 /// <summary>Tables of a database to read into models, and what they must be named apart from.</summary>
 /// <param name="Provider">The database's provider.</param>
@@ -29,15 +33,35 @@ public sealed record ConnectionTestRequest(DataSourceProvider Provider, string? 
 /// <param name="Tables">The tables and views to read.</param>
 /// <param name="Taken">Model and dataset names already used (the draft's).</param>
 /// <param name="Existing">The data source's models already read, which foreign keys can point to.</param>
+/// <param name="Connector">The database kind of the connector that resolves it; null for a connection string.</param>
+/// <param name="Settings">The connector's settings to try; null uses <paramref name="Secret"/>'s.</param>
+/// <param name="Credential">The credential the connector signs in with.</param>
 public sealed record SchemaModelsRequest(DataSourceProvider Provider, string? ConnectionString, string? Secret, IReadOnlyList<Modeling.Import.SchemaTableName>? Tables,
-    IReadOnlyList<string>? Taken, IReadOnlyList<Modeling.Import.SchemaModel>? Existing);
+    IReadOnlyList<string>? Taken, IReadOnlyList<Modeling.Import.SchemaModel>? Existing, string? Connector = null,
+    System.Text.Json.Nodes.JsonObject? Settings = null, string? Credential = null);
 
 /// <summary>A database's models (perhaps a draft's), to compare with its live schema.</summary>
 /// <param name="Provider">The database's provider.</param>
 /// <param name="ConnectionString">The connection string; <see langword="null"/> uses <paramref name="Secret"/>'s value.</param>
 /// <param name="Secret">The Vault secret with the environment's connection string.</param>
 /// <param name="Models">The data source's models.</param>
-public sealed record SchemaCheckRequest(DataSourceProvider Provider, string? ConnectionString, string? Secret, IReadOnlyList<RecordModel>? Models);
+/// <param name="Connector">The database kind of the connector that resolves it; null for a connection string.</param>
+/// <param name="Settings">The connector's settings to try; null uses <paramref name="Secret"/>'s.</param>
+/// <param name="Credential">The credential the connector signs in with.</param>
+public sealed record SchemaCheckRequest(DataSourceProvider Provider, string? ConnectionString, string? Secret, IReadOnlyList<RecordModel>? Models,
+    string? Connector = null, System.Text.Json.Nodes.JsonObject? Settings = null, string? Credential = null);
+
+/// <summary>A connector-resolved database's settings in an environment's Vault.</summary>
+/// <param name="Connector">The database kind.</param>
+/// <param name="Settings">Its settings.</param>
+/// <param name="Description">The Vault secret's description.</param>
+public sealed record DatabaseLocationRequest(string Connector, System.Text.Json.Nodes.JsonObject? Settings, string? Description);
+
+/// <summary>What an environment's Vault holds for a Database Data Source: a connector's settings, or not (a connection string, or nothing).</summary>
+/// <param name="Secret">The Vault secret.</param>
+/// <param name="Connector">The database kind its settings are for; null when they aren't a connector's.</param>
+/// <param name="Settings">Its settings; empty when they aren't a connector's.</param>
+public sealed record DatabaseLocationView(string Secret, string? Connector, System.Text.Json.Nodes.JsonObject Settings);
 
 internal static class DataSourceEndpoints
 {
@@ -110,39 +134,76 @@ internal static class DataSourceEndpoints
         // A Database Data Source's connection, tried from Gears' server: the wizard's before it's
         // saved, or the environment's from its Vault (Builders, who can read the Vault anyway).
         project.MapPost("/environments/{kind}/data-sources/test-connection", async (string id, string kind, ConnectionTestRequest request,
-            ProjectService projects, ProjectVault vault, Querying.QueryRunner runner, HttpContext context, CancellationToken token) =>
+            ProjectService projects, ProjectVault vault, Connectors.DatabaseResolver resolver, Querying.QueryRunner runner, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
-            var connection = Connection(access, kind, vault, request.Provider, request.ConnectionString, request.Secret);
+            var connection = await ConnectionAsync(access, kind, vault, resolver, request.Provider, request.ConnectionString, request.Secret, request.Connector,
+                request.Settings, request.Credential, token);
             return Results.Ok(await runner.TestConnectionAsync(request.Provider, connection, token));
         });
 
         // A database's tables and views, then models for those picked (Builders; nothing is saved:
         // the models go to the Models draft). Read live from the environment's connection.
         project.MapPost("/environments/{kind}/data-sources/schema", async (string id, string kind, ConnectionTestRequest request,
-            ProjectService projects, ProjectVault vault, HttpContext context, CancellationToken token) =>
+            ProjectService projects, ProjectVault vault, Connectors.DatabaseResolver resolver, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
-            var connection = Connection(access, kind, vault, request.Provider, request.ConnectionString, request.Secret);
+            var connection = await ConnectionAsync(access, kind, vault, resolver, request.Provider, request.ConnectionString, request.Secret, request.Connector,
+                request.Settings, request.Credential, token);
             return Results.Ok(await Task.Run(() => Modeling.Import.DatabaseSchemaReader.Tables(request.Provider, connection), token));
         });
 
         project.MapPost("/environments/{kind}/data-sources/schema/models", async (string id, string kind, SchemaModelsRequest request,
-            ProjectService projects, ProjectVault vault, HttpContext context, CancellationToken token) =>
+            ProjectService projects, ProjectVault vault, Connectors.DatabaseResolver resolver, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
-            var connection = Connection(access, kind, vault, request.Provider, request.ConnectionString, request.Secret);
+            var connection = await ConnectionAsync(access, kind, vault, resolver, request.Provider, request.ConnectionString, request.Secret, request.Connector,
+                request.Settings, request.Credential, token);
             return Results.Ok(await Task.Run(() => Modeling.Import.DatabaseSchemaReader.Models(request.Provider, connection, request.Tables ?? [],
                 request.Taken, request.Existing), token));
         });
 
         // Check again: the models compared with the live schema, and updated (nothing is saved).
         project.MapPost("/environments/{kind}/data-sources/schema/check", async (string id, string kind, SchemaCheckRequest request,
-            ProjectService projects, ProjectVault vault, HttpContext context, CancellationToken token) =>
+            ProjectService projects, ProjectVault vault, Connectors.DatabaseResolver resolver, HttpContext context, CancellationToken token) =>
         {
             var access = Access(projects, context, id, ProjectRole.Builder);
-            var connection = Connection(access, kind, vault, request.Provider, request.ConnectionString, request.Secret);
+            var connection = await ConnectionAsync(access, kind, vault, resolver, request.Provider, request.ConnectionString, request.Secret, request.Connector,
+                request.Settings, request.Credential, token);
             return Results.Ok(await Task.Run(() => Modeling.Import.DatabaseSchemaReader.Check(request.Provider, connection, request.Models ?? []), token));
+        });
+
+        // A connector-resolved database's settings in the environment's Vault: read (none of them is a
+        // secret: the credential holds those) and saved (Builders).
+        project.MapGet("/environments/{kind}/data-sources/connection/{secret}", (string id, string kind, string secret, ProjectService projects,
+            ProjectVault vault, HttpContext context) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            string? value;
+            try
+            {
+                value = vault.Reveal(access.Project, Kind(kind), secret);
+            }
+            catch (GearsException e) when (e.Error == GearsError.NotFound)
+            {
+                value = null;
+            }
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(Connectors.DatabaseLocation.Read(value) is { } location
+                ? new DatabaseLocationView(secret, location.Kind, location.Settings)
+                : new DatabaseLocationView(secret, null, []));
+        });
+
+        project.MapPut("/environments/{kind}/data-sources/connection/{secret}", (string id, string kind, string secret, DatabaseLocationRequest request,
+            ProjectService projects, ProjectVault vault, Connectors.DatabaseResolver resolver, HttpContext context) =>
+        {
+            var access = Access(projects, context, id, ProjectRole.Builder);
+            if (!Connectors.DatabaseLocation.IsKind(request.Connector?.Trim()))
+                throw new GearsException(GearsError.Validation, "Name the connector's database kind.");
+            var settings = request.Settings ?? [];
+            vault.Set(access.Project, context.CurrentUser(), Kind(kind), secret, request.Description, Connectors.DatabaseLocation.Write(request.Connector.Trim(), settings));
+            resolver.Forget();
+            return Results.Ok(new DatabaseLocationView(secret, request.Connector.Trim(), settings));
         });
 
         var loads = project.MapGroup("/environments/{kind}/data-source-loads");
@@ -189,17 +250,39 @@ internal static class DataSourceEndpoints
     }
 
     /// <summary>A Database Data Source's connection string: the one given, or the environment's value of the Vault secret.</summary>
-    private static string Connection(ProjectAccess access, string kind, ProjectVault vault, DataSourceProvider provider, string? connection, string? secret)
+    /// <summary>
+    /// The connection to use: the one given, a connector's settings resolved, or the environment's
+    /// from its Vault (a connection string, or its connector's settings, resolved).
+    /// </summary>
+    private static async Task<string> ConnectionAsync(ProjectAccess access, string kind, ProjectVault vault, Connectors.DatabaseResolver resolver,
+        DataSourceProvider provider, string? connection, string? secret, string? connector, System.Text.Json.Nodes.JsonObject? settings, string? credential,
+        CancellationToken token)
     {
         if (!ExternalDataSources.DatabaseProviders.Contains(provider))
             throw new GearsException(GearsError.Validation, $"Gears connects to {ExternalDataSources.ProviderNames} databases, not {ExternalDataSources.ProviderName(provider)}.");
+        if (!string.IsNullOrWhiteSpace(connector))
+        {
+            if (settings is not null)
+                return (await resolver.ConnectAsync(access.Project, Kind(kind), provider, connector.Trim(), settings, credential, token: token)).ConnectionString;
+            if (string.IsNullOrWhiteSpace(secret))
+                throw new GearsException(GearsError.Validation, "Fill in the connection's settings.");
+            Exists(access, kind, vault, secret);
+            var database = new DatabaseConnection { Provider = provider, Secret = secret.Trim(), Connector = connector.Trim(), Credential = credential };
+            return (await resolver.ResolveAsync(access.Project, Kind(kind), "The data source", database, token: token)).ConnectionString;
+        }
         if (!string.IsNullOrWhiteSpace(connection))
             return connection;
         if (string.IsNullOrWhiteSpace(secret))
             throw new GearsException(GearsError.Validation, "Enter the connection string.");
-        return vault.Reveal(access.Project, Kind(kind), secret)
-            ?? throw new GearsException(GearsError.Validation, $"The Vault secret {secret} has no value in this environment yet.");
+        Exists(access, kind, vault, secret);
+        return (await resolver.ResolveAsync(access.Project, Kind(kind), "The data source", new DatabaseConnection { Provider = provider, Secret = secret.Trim() },
+            token: token)).ConnectionString;
     }
+
+    // A secret the environment's Vault doesn't have at all is not found (404), as the Vault's own
+    // endpoints say; one without a value yet is for the resolver to explain (400).
+    private static void Exists(ProjectAccess access, string kind, ProjectVault vault, string secret)
+        => _ = vault.Reveal(access.Project, Kind(kind), secret.Trim());
 
     /// <summary>The request body (a file), up to <see cref="DataSourceFiles.MaxBytes"/>.</summary>
     private static async Task<MemoryStream> Body(HttpContext context, CancellationToken token)

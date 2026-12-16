@@ -130,7 +130,7 @@ public class MailWorkflowTests
         var chat = new Chat();
         using var app = new GearsApp(Edition.Enterprise, services => services.AddHttpClient(HttpRequestNode.ClientName).ConfigurePrimaryHttpMessageHandler(() => chat));
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop Mail", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop Mail", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new { models = new[] { new { name = "Order", properties = new[] { new { name = "Number", type = "String", maxLength = 20 } } } } });
         var project = app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Find<GearsProject>(q => q.ToList()).Single(p => p.Id.ToString() == id);
         var stub = app.Services.GetRequiredService<ProjectService>().AppStub(project);

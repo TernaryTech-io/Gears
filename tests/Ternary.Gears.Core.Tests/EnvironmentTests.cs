@@ -16,7 +16,7 @@ public class EnvironmentTests
     {
         using var host = new GearsHost(Ternary.Gears.Licensing.Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Shop", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Shop", null, DataSourceProvider.Sqlite);
         var environments = host.Services.GetRequiredService<EnvironmentService>();
 
         var development = Assert.Single(environments.List(project));
@@ -46,7 +46,7 @@ public class EnvironmentTests
     {
         using var host = new GearsHost(Ternary.Gears.Licensing.Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Shop", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Shop", null, DataSourceProvider.Sqlite);
         var db = host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>();
 
         // As the Gears database had it: no named environments, and Testing's row from before.

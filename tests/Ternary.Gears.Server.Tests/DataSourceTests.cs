@@ -28,7 +28,7 @@ public class DataSourceTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await AddEnvironmentsAsync(owner, id, "Testing");
 
         // The wizard's preview: the Csv library with the data source's settings.
@@ -100,7 +100,7 @@ public class DataSourceTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await UploadAsync(owner, id, "development", "customers.csv", Csv + "Grace Hopper;;lots\n");
         var loads = $"/api/projects/{id}/environments/development/data-source-loads";
 
@@ -175,7 +175,7 @@ public class DataSourceTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Staff", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Staff", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         var workbook = Workbook();
 
         // The wizard's preview: each sheet's columns and first rows.

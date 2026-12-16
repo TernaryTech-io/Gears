@@ -88,11 +88,11 @@ const add = (key: typeof sections[number]['key']) => plan.value![key].push({ nam
 
 // The database: SQLite unless they choose another (which needs its connection string).
 const providers = ref<ProviderInfo[]>([])
-const provider = ref<Provider>('SqlLite')
+const provider = ref<Provider>('Sqlite')
 const connectionString = ref('')
 const build = ref(true)
-const providerNames: Record<Provider, string> = { PgSql: 'PostgreSQL', MsSql: 'SQL Server', MySql: 'MySQL', SqlLite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB' }
-const providerItems = computed(() => providers.value.map(p => ({ value: p.provider, label: providerNames[p.provider] + (p.provider === 'SqlLite' ? ' (a file Gears keeps)' : '') })))
+const providerNames: Record<Provider, string> = { PgSql: 'PostgreSQL', MsSql: 'SQL Server', MySql: 'MySQL', Sqlite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB' }
+const providerItems = computed(() => providers.value.map(p => ({ value: p.provider, label: providerNames[p.provider] + (p.provider === 'Sqlite' ? ' (a file Gears keeps)' : '') })))
 const connectionReady = ref(false)
 const ready = computed(() => !!plan.value && !!name.value.trim() && plan.value.models.some(m => m.name.trim()) && connectionReady.value)
 // The database is chosen before the first message, and kept: the plan is made for it.

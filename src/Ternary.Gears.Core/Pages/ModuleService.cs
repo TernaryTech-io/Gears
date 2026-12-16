@@ -46,8 +46,12 @@ public sealed class ModuleDocument
     [System.Text.Json.Serialization.JsonIgnore]
     public IEnumerable<PageVariable> Inputs => Variables.Where(v => v.Input);
 
+    /// <summary>Its data inputs (<see cref="DataItem.Input"/>): the page placing it gives each one of its items.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IEnumerable<DataItem> DataInputs => Data.Where(i => i.Input);
+
     /// <summary>It as a page (its components on the canvas, its data and variables), for the page rules and the data checks.</summary>
-    public PageDocument AsPage() => new() { Name = Name, Components = Components, Data = Data, Variables = Variables };
+    public PageDocument AsPage() => new() { Name = Name, Components = Components, Data = Data, Variables = Variables, IsModule = true };
 
     /// <summary>Brings a module saved in an older format to this one, in place, as a page is (<see cref="PageRules.Upgrade(PageDocument)"/>).</summary>
     public static void Upgrade(ModuleDocument module)
@@ -114,8 +118,8 @@ public static class ModuleRules
             Add("width", "Its width is 1 to 12 columns.");
         if (module.Height is < 1 or > 400)
             Add("height", "Its height is 1 to 400 rows.");
-        if (module.Inputs.Count() > MaxInputs)
-            Add("variables", $"A module has at most {MaxInputs} inputs.");
+        if (module.Inputs.Count() + module.DataInputs.Count() > MaxInputs)
+            Add("variables", $"A module has at most {MaxInputs} inputs, data inputs with them.");
         foreach (var (component, _) in PageRules.All(module.AsPage()).Where(c => c.Component.Type == ComponentCatalog.Module))
             Add(component.Name, "A module can't hold another module, yet.");
         // Its inputs are the page's to set.
@@ -160,7 +164,7 @@ public sealed class ModuleService(ProjectWorkspace workspace, BuildQueue queue, 
 
     /// <summary>A data item of a module as <paramref name="environment"/> has it (with <paramref name="component"/>, the one it reads).</summary>
     /// <exception cref="GearsException">There's no such module, component or data item there, or the component doesn't read it.</exception>
-    public async Task<DataItem> DataItemAsync(GearsProject project, EnvironmentSlug environment, string module, string item, string? component, CancellationToken token = default)
+    public async Task<(DataItem Item, DataItem? Parent)> DataItemAsync(GearsProject project, EnvironmentSlug environment, string module, string item, string? component, CancellationToken token = default)
     {
         var found = (await InAsync(project, environment, token)).FirstOrDefault(m => string.Equals(m.Name, module, StringComparison.OrdinalIgnoreCase))
             ?? throw new GearsException(GearsError.NotFound, $"There's no module named {module} in {environment}.");

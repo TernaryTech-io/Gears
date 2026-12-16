@@ -125,10 +125,12 @@ public static class QuerySchema
         DataSourceProvider.PgSql => QueryDialect.PostgreSql,
         DataSourceProvider.MsSql => QueryDialect.SqlServer,
         DataSourceProvider.MySql => QueryDialect.MySql,
-        DataSourceProvider.SqlLite => QueryDialect.Sqlite,
+        DataSourceProvider.Sqlite => QueryDialect.Sqlite,
         DataSourceProvider.MongoDb => QueryDialect.MongoDb,
         DataSourceProvider.LiteDb => QueryDialect.LiteDb,
         DataSourceProvider.DuckDb => QueryDialect.DuckDb,
+        DataSourceProvider.Snowflake => QueryDialect.Snowflake,
+        DataSourceProvider.Cosmos => QueryDialect.Cosmos,
         _ => throw new GearsException(GearsError.Validation, $"{provider} databases can't be queried.")
     };
 

@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using ModelLibrary = GearsApp.Models.ModelLibrary;
 using Ternary.Data;
 using Ternary.Data.GearsProvider;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Pipelines.Standard;
@@ -22,8 +22,8 @@ namespace GearsApp.Worker;
 /// <item><c>gears-work add &lt;pipeline&gt; [--node id] [--values json] [--source Type:Id]</c>: adds an item to the pipeline's queue.</item>
 /// <item><c>gears-work status &lt;run&gt;</c>: a run's status and its counts by node and field.</item>
 /// <item><c>gears-work drain</c>: runs every worker until there's nothing to do.</item>
-/// <item><c>gears-work test-credential &lt;shape&gt; &lt;name&gt;</c>: tests a Vault credential with its integration's test.</item>
-/// <item><c>gears-work options &lt;source&gt; [--settings json] [--filter text] [--cursor c]</c>: a page of an integration's options, for a picker.</item>
+/// <item><c>gears-work test-credential &lt;shape&gt; &lt;name&gt;</c>: tests a Vault credential with its connector's test.</item>
+/// <item><c>gears-work options &lt;source&gt; [--settings json] [--filter text] [--cursor c]</c>: a page of a connector's options, for a picker.</item>
 /// </list>
 /// </summary>
 /// <remarks>
@@ -73,7 +73,7 @@ public static class GearsWorker
             builder.Services.AddSingleton<IGearsFiles>(sp => sp.GetRequiredService<FileStoreFiles>());
             // Its storages (.gears/storage.json, built with the Worker), each where the vault says, for the Storage nodes.
             builder.Services.AddSingleton<IGearsStorages>(sp => DefinedStorages.FromBuild(sp, sp.GetRequiredService<FileStoreFiles>().OpenStore,
-                IntegrationRegistry.FromAssemblies([.. NodeAssemblies()])));
+                ConnectorRegistry.FromAssemblies([.. NodeAssemblies()])));
         }
         // The node packages' own services (IGearsNodeServices), then the developer's.
         foreach (var setup in NodeServices(types))
@@ -111,9 +111,9 @@ public static class GearsWorker
                 return Write(await StatusAsync(runtime.Store, args));
             case "drain":
                 return Write(await DrainAsync(runtime, workers));
-            // A project's own integrations, for the Studio: a credential's Test, a picker's options, a storage's Test and Create.
-            case string integration when IntegrationCommands.Handles(integration):
-                var result = await IntegrationCommands.RunAsync(integration, args, IntegrationRegistry.FromAssemblies([.. NodeAssemblies()]), host.Services);
+            // A project's own connectors, for the Studio: a credential's Test, a picker's options, a storage's Test and Create.
+            case string connector when ConnectorCommands.Handles(connector):
+                var result = await ConnectorCommands.RunAsync(connector, args, ConnectorRegistry.FromAssemblies([.. NodeAssemblies()]), host.Services);
                 return Write(result, result.ContainsKey("error") ? 1 : 0);
             default:
                 return Write(new JsonObject { ["error"] = $"There's no gears-work command {command}: use describe, start, add, status, drain, test-credential, options, test-storage or create-storage." }, 2);
@@ -203,10 +203,10 @@ public static class GearsWorker
                 ["assembly"] = t.Type.Assembly.GetName().Name,
                 ["outputsFrom"] = t.OutputsFrom,
                 ["kind"] = t.Kind.ToString(),
-                ["integration"] = t.Integration
+                ["connector"] = t.Connector
             })]),
-            // The integrations among the node projects and packages: their credentials, storages and options.
-            ["integrations"] = JsonSerializer.SerializeToNode(IntegrationCatalog.Describe(IntegrationRegistry.FromAssemblies([.. NodeAssemblies()])), Json),
+            // The connectors among the node projects and packages: their credentials, storages and options.
+            ["connectors"] = JsonSerializer.SerializeToNode(ConnectorCatalog.Describe(ConnectorRegistry.FromAssemblies([.. NodeAssemblies()])), Json),
             ["pipelines"] = new JsonArray([.. pipelines.Select(p => (JsonNode)new JsonObject
             {
                 ["name"] = p.Name,

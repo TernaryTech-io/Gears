@@ -41,7 +41,7 @@ public sealed class DatabaseSchemaTests : IDisposable
     [Fact]
     public void The_tables_and_views_are_listed()
     {
-        var tables = DatabaseSchemaReader.Tables(DataSourceProvider.SqlLite, _connection);
+        var tables = DatabaseSchemaReader.Tables(DataSourceProvider.Sqlite, _connection);
         Assert.Equal(["crm_countries", "crm_customers", "crm_customer_names", "crm_order_lines"], tables.Select(t => t.Name));
         var view = tables.Single(t => t.View);
         Assert.Equal(("crm_customer_names", 2, false), (view.Name, view.Columns, view.Keyed));
@@ -51,7 +51,7 @@ public sealed class DatabaseSchemaTests : IDisposable
     [Fact]
     public void Tables_become_models_with_their_columns_keys_and_foreign_keys()
     {
-        var result = DatabaseSchemaReader.Models(DataSourceProvider.SqlLite, _connection,
+        var result = DatabaseSchemaReader.Models(DataSourceProvider.Sqlite, _connection,
             [new(null, "crm_customers"), new(null, "crm_order_lines"), new(null, "crm_countries"), new(null, "crm_customer_names")], taken: ["Product"]);
         Assert.Equal(["CrmCustomer", "CrmOrderLine", "CrmCountry", "CrmCustomerName"], result.Models.Select(m => m.Name));
 
@@ -95,12 +95,12 @@ public sealed class DatabaseSchemaTests : IDisposable
     public void A_foreign_key_points_to_a_model_read_before_and_names_stay_apart()
     {
         // The lines alone: the customers' table hasn't been read, so there's no relation yet.
-        var alone = DatabaseSchemaReader.Models(DataSourceProvider.SqlLite, _connection, [new(null, "crm_order_lines")]);
+        var alone = DatabaseSchemaReader.Models(DataSourceProvider.Sqlite, _connection, [new(null, "crm_order_lines")]);
         Assert.Empty(alone.Models[0].Relations);
         Assert.Contains(alone.Warnings, w => w.Contains("hasn't been read"));
 
         // Read before, as the data source's Customer: the relation points to it. A name in use gets a number.
-        var later = DatabaseSchemaReader.Models(DataSourceProvider.SqlLite, _connection, [new(null, "crm_order_lines")],
+        var later = DatabaseSchemaReader.Models(DataSourceProvider.Sqlite, _connection, [new(null, "crm_order_lines")],
             taken: ["CrmOrderLine"], existing: [new(null, "crm_customers", "Customer")]);
         Assert.Equal("CrmOrderLine2", later.Models[0].Name);
         Assert.Equal("Customer", Assert.Single(later.Models[0].Relations).Target);
@@ -110,7 +110,7 @@ public sealed class DatabaseSchemaTests : IDisposable
     public void Check_again_follows_the_database_and_keeps_the_builders_names()
     {
         Execute("CREATE TABLE crm_regions (code TEXT NOT NULL PRIMARY KEY, label TEXT NOT NULL, legacy TEXT NULL)");
-        var models = DatabaseSchemaReader.Models(DataSourceProvider.SqlLite, _connection,
+        var models = DatabaseSchemaReader.Models(DataSourceProvider.Sqlite, _connection,
             [new(null, "crm_customers"), new(null, "crm_order_lines"), new(null, "crm_regions")]).Models.ToList();
         // The Builder's own: a name, a label, a form setting.
         var customer = models[0];
@@ -120,7 +120,7 @@ public sealed class DatabaseSchemaTests : IDisposable
         (fullName.Name, fullName.Label, fullName.Form) = ("Name", "Customer name", new PropertyForm { ReadOnly = true });
 
         // Unchanged: nothing to say.
-        var same = DatabaseSchemaReader.Check(DataSourceProvider.SqlLite, _connection, models);
+        var same = DatabaseSchemaReader.Check(DataSourceProvider.Sqlite, _connection, models);
         Assert.True(same.Changes.Count == 0, string.Join(" | ", same.Changes.Select(c => $"{c.Target}: {c.Description}")));
 
         // The other application changes its database.
@@ -129,7 +129,7 @@ public sealed class DatabaseSchemaTests : IDisposable
         Execute("CREATE TABLE crm_regions (code TEXT NOT NULL PRIMARY KEY, label VARCHAR(50) NULL)");
         Execute("DROP TABLE crm_order_lines");
 
-        var checkedAgain = DatabaseSchemaReader.Check(DataSourceProvider.SqlLite, _connection, models);
+        var checkedAgain = DatabaseSchemaReader.Check(DataSourceProvider.Sqlite, _connection, models);
         var changes = checkedAgain.Changes;
         Assert.Contains(changes, c => c is { Target: "Customer.Phone", Risk: ChangeRisk.Safe } && c.Description.StartsWith("New column phone"));
         Assert.Contains(changes, c => c.Target == "CrmRegion.Label" && c.Risk == ChangeRisk.Risky && c.Description.Contains("now optional") && c.Description.Contains("length none → 50"));
@@ -150,14 +150,14 @@ public sealed class DatabaseSchemaTests : IDisposable
         Assert.False(models[2].Properties[2].Missing);
 
         // Still gone: warnings, not changes. Accepting again changes nothing.
-        var again = DatabaseSchemaReader.Check(DataSourceProvider.SqlLite, _connection, after);
+        var again = DatabaseSchemaReader.Check(DataSourceProvider.Sqlite, _connection, after);
         Assert.True(again.Changes.Count == 0, string.Join(" | ", again.Changes.Select(c => $"{c.Target}: {c.Description}")));
         Assert.Contains(again.Warnings, w => w.StartsWith("CrmRegion.Legacy:") && w.Contains("still missing"));
         Assert.Contains(again.Warnings, w => w.StartsWith("CrmOrderLine:") && w.Contains("still missing"));
 
         // The column comes back: the mark goes.
         Execute("ALTER TABLE crm_regions ADD COLUMN legacy TEXT NULL");
-        var back = DatabaseSchemaReader.Check(DataSourceProvider.SqlLite, _connection, after);
+        var back = DatabaseSchemaReader.Check(DataSourceProvider.Sqlite, _connection, after);
         Assert.Contains(back.Changes, c => c is { Target: "CrmRegion.Legacy", Risk: ChangeRisk.Safe } && c.Description.Contains("is back"));
         Assert.False(back.Models[2].Properties[2].Missing);
     }
@@ -166,15 +166,15 @@ public sealed class DatabaseSchemaTests : IDisposable
     public async Task Reading_live_leaves_out_what_check_again_marked_missing()
     {
         Execute("INSERT INTO crm_customers (full_name, email) VALUES ('Ada Lovelace', 'ada@example.com')");
-        var models = DatabaseSchemaReader.Models(DataSourceProvider.SqlLite, _connection, [new(null, "crm_customers"), new(null, "crm_order_lines")]).Models.ToList();
+        var models = DatabaseSchemaReader.Models(DataSourceProvider.Sqlite, _connection, [new(null, "crm_customers"), new(null, "crm_order_lines")]).Models.ToList();
         var source = new DataSourceOptions("CRM", null, DataSourceKind.Database, null, null, null, Models: models,
-            Database: new DatabaseConnection { Provider = DataSourceProvider.SqlLite, Secret = "Crm.ConnectionString" });
+            Database: new DatabaseConnection { Provider = DataSourceProvider.Sqlite, Secret = "Crm.ConnectionString" });
 
         // The model reads its table and columns by their own names.
         var query = DatabaseReads.Translate(source, new QueryModel { Source = "CrmCustomer", Columns = ["FullName", "Email"] });
         Assert.Contains("\"crm_customers\"", query.Text);
         Assert.Contains("\"full_name\" AS \"FullName\"", query.Text);
-        var read = await new QueryRunner().RunAsync(DataSourceProvider.SqlLite, _connection, query);
+        var read = await new QueryRunner().RunAsync(DataSourceProvider.Sqlite, _connection, query);
         Assert.Equal("Ada Lovelace", Assert.Single(read.Rows)[0]);
 
         // A column marked missing isn't read; a model marked missing isn't either, and says why.
@@ -202,9 +202,9 @@ public sealed class DatabaseSchemaTests : IDisposable
     public void Nothing_is_made_or_changed()
     {
         var missing = Path.Combine(_folder, "missing.db");
-        Assert.Throws<GearsException>(() => DatabaseSchemaReader.Tables(DataSourceProvider.SqlLite, $"Data Source={missing}"));
+        Assert.Throws<GearsException>(() => DatabaseSchemaReader.Tables(DataSourceProvider.Sqlite, $"Data Source={missing}"));
         Assert.False(File.Exists(missing));
-        Assert.Throws<GearsException>(() => DatabaseSchemaReader.Models(DataSourceProvider.SqlLite, _connection, [new(null, "no_such_table")]));
+        Assert.Throws<GearsException>(() => DatabaseSchemaReader.Models(DataSourceProvider.Sqlite, _connection, [new(null, "no_such_table")]));
         // A provider Gears doesn't read is refused before anything is reached.
         Assert.Throws<GearsException>(() => DatabaseSchemaReader.Tables(DataSourceProvider.MariaDb, "Server=localhost;Database=crm"));
     }

@@ -6,7 +6,7 @@ using Amazon.S3;
 using Amazon.S3.Model;
 using Amazon.S3.Util;
 using DotNet.Testcontainers.Builders;
-using Ternary.Gears.Integrations.S3;
+using Ternary.Gears.Connectors.S3;
 using Ternary.Gears.Licensing;
 using static Ternary.Gears.Server.Tests.GearsApp;
 
@@ -32,8 +32,8 @@ public class StorageExitTests
     [Fact]
     public async Task Files_of_a_property_go_to_an_S3_storage_in_parts_and_read_back_by_both_routes()
     {
-        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Integrations.S3.*.nupkg").Any(),
-            "No Ternary.Gears.Integrations.S3 in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
+        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Connectors.S3.*.nupkg").Any(),
+            "No Ternary.Gears.Connectors.S3 in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         var s3 = await S3ServiceAsync();
         using var client = S3Clients.Create(s3);
         var bucket = "gears-store-" + Guid.NewGuid().ToString("N")[..12];
@@ -43,7 +43,7 @@ public class StorageExitTests
         {
             using var app = new GearsApp(Edition.Enterprise);
             var owner = await app.ActivateAsync();
-            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Cold Store", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Cold Store", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
             var development = $"/api/projects/{id}/environments/development";
 
             // The credential, a managed storage on a new bucket, and a read-only one on a bucket that's there.

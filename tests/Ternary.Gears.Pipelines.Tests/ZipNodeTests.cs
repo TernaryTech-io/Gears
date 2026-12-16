@@ -3,9 +3,9 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Ternary.Data;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Files;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Pipelines.Standard;
 
@@ -31,16 +31,16 @@ public sealed class ZipNodeTests : IDisposable
     {
         Directory.CreateDirectory(_root);
         var services = new ServiceCollection().AddLogging();
-        services.UseSqlLiteDataSource(typeof(ITestWorkRecord), new DatabaseSettings { Provider = DataSourceProvider.SqlLite, ConnectionString = $"Data Source={_database}" });
+        services.UseSqliteDataSource(typeof(ITestWorkRecord), new DatabaseSettings { Provider = DataSourceProvider.Sqlite, ConnectionString = $"Data Source={_database}" });
         services.AddSingleton<IGearsSecrets>(new Secrets(new Dictionary<string, string>
         {
             [StorageDefinitions.LocationSecret("Share")] = StorageDefinitions.WriteLocation(PathStorageCapability.StorageKind, new JsonObject { ["root"] = _root })
         }));
         _services = services.BuildServiceProvider();
-        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestWorkRecord), DataSourceProvider.SqlLite);
+        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestWorkRecord), DataSourceProvider.Sqlite);
         Assert.True(((IDataSourceBuilder)_services.GetRequiredService(config.FileStorageBuilder!)).UpdateTables().IsSuccess);
-        var files = new FileStoreFiles(_services, typeof(ITestWorkRecord), DataSourceProvider.SqlLite);
-        _storages = new DefinedStorages(_services, files.OpenStore, IntegrationRegistry.FromAssemblies([typeof(PipelineRuntime).Assembly]),
+        var files = new FileStoreFiles(_services, typeof(ITestWorkRecord), DataSourceProvider.Sqlite);
+        _storages = new DefinedStorages(_services, files.OpenStore, ConnectorRegistry.FromAssemblies([typeof(PipelineRuntime).Assembly]),
             () => """{ "storages": [ { "name": "Share", "kind": "Path" } ] }""");
     }
 

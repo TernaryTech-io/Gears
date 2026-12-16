@@ -21,33 +21,33 @@ public class WorkerProjectTests
         try
         {
             TemplateEngine.Instantiate(Path.Combine(Templates, "gears-solution"), root, "Demo",
-                new Dictionary<string, string> { ["provider"] = "SqlLite" }, path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
+                new Dictionary<string, string> { ["provider"] = "Sqlite" }, path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
             Assert.False(WorkerProject.Exists(root, "Demo"));
             Assert.DoesNotContain("Worker", File.ReadAllText(Path.Combine(root, "Demo.slnx")));
 
-            Assert.True(WorkerProject.Add(Templates, root, "Demo", DataSourceProvider.SqlLite, "1.2.3"));
+            Assert.True(WorkerProject.Add(Templates, root, "Demo", DataSourceProvider.Sqlite, "1.2.3"));
             Assert.True(WorkerProject.Exists(root, "Demo"));
             var worker = WorkerProject.Folder(root, "Demo");
             Assert.True(File.Exists(Path.Combine(worker, "Program.cs")));
             Assert.Contains("namespace Demo.Worker;", File.ReadAllText(Path.Combine(worker, "GearsWorker.cs")));
             var work = File.ReadAllText(Path.Combine(worker, "GearsWork.cs"));
-            Assert.Contains("UseSqlLiteDataSource(typeof(IGearsWorkRecord)", work);
-            Assert.Contains("DataSourceProvider.SqlLite", work);
-            Assert.Contains("SqlLiteDataSource<GearsWorkDb, IGearsWorkRecord>", File.ReadAllText(Path.Combine(worker, WorkerProject.DataFile)));
+            Assert.Contains("UseSqliteDataSource(typeof(IGearsWorkRecord)", work);
+            Assert.Contains("DataSourceProvider.Sqlite", work);
+            Assert.Contains("SqliteDataSource<GearsWorkDb, IGearsWorkRecord>", File.ReadAllText(Path.Combine(worker, WorkerProject.DataFile)));
             // The Worker reads the environment's vault: its record and data source, beside it.
-            Assert.Contains("UseSqlLiteDataSource(typeof(IGearsVaultRecord)", File.ReadAllText(Path.Combine(worker, "GearsVault.cs")));
-            Assert.Contains("SqlLiteDataSource<GearsVaultDb, IGearsVaultRecord>", File.ReadAllText(Path.Combine(worker, WorkerProject.VaultDataFile)));
-            Assert.Contains("Ternary.Gears.Integrations.S3", File.ReadAllText(Path.Combine(worker, "Demo.Worker.csproj")));
+            Assert.Contains("UseSqliteDataSource(typeof(IGearsVaultRecord)", File.ReadAllText(Path.Combine(worker, "GearsVault.cs")));
+            Assert.Contains("SqliteDataSource<GearsVaultDb, IGearsVaultRecord>", File.ReadAllText(Path.Combine(worker, WorkerProject.VaultDataFile)));
+            Assert.Contains("Ternary.Gears.Connectors.S3", File.ReadAllText(Path.Combine(worker, "Demo.Worker.csproj")));
             Assert.Contains("src/Demo.Worker/Demo.Worker.csproj", File.ReadAllText(Path.Combine(root, "Demo.slnx")));
 
             // Adding again changes nothing; a refresh brings back a Gears-owned file, and leaves Program.cs.
-            Assert.False(WorkerProject.Add(Templates, root, "Demo", DataSourceProvider.SqlLite, "1.2.3"));
+            Assert.False(WorkerProject.Add(Templates, root, "Demo", DataSourceProvider.Sqlite, "1.2.3"));
             File.WriteAllText(Path.Combine(worker, "GearsWorker.cs"), "// changed");
             File.WriteAllText(Path.Combine(worker, "Program.cs"), "// mine");
-            Assert.True(WorkerProject.Refresh(Templates, root, "Demo", DataSourceProvider.SqlLite));
+            Assert.True(WorkerProject.Refresh(Templates, root, "Demo", DataSourceProvider.Sqlite));
             Assert.Contains("class GearsWorker", File.ReadAllText(Path.Combine(worker, "GearsWorker.cs")));
             Assert.Equal("// mine", File.ReadAllText(Path.Combine(worker, "Program.cs")));
-            Assert.False(WorkerProject.Refresh(Templates, root, "Demo", DataSourceProvider.SqlLite));
+            Assert.False(WorkerProject.Refresh(Templates, root, "Demo", DataSourceProvider.Sqlite));
         }
         finally
         {
@@ -90,11 +90,11 @@ public class WorkerProjectTests
         {
             TemplateEngine.Instantiate(Path.Combine(Templates, "gears-solution"), root, "Demo", new Dictionary<string, string>
             {
-                ["provider"] = "SqlLite",
+                ["provider"] = "Sqlite",
                 ["ternaryDataVersion"] = version,
                 ["packageFeed"] = feed
             }, path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
-            WorkerProject.Add(Templates, root, "Demo", DataSourceProvider.SqlLite, version);
+            WorkerProject.Add(Templates, root, "Demo", DataSourceProvider.Sqlite, version);
             var worker = WorkerProject.Folder(root, "Demo");
             Directory.CreateDirectory(Path.Combine(worker, "Nodes"));
             File.WriteAllText(Path.Combine(worker, "Nodes", "DemoNodes.cs"), """
@@ -150,7 +150,7 @@ public class WorkerProjectTests
             {
                 var result = await RunAsync(root, "dotnet", [dll, "gears-work", .. args], new Dictionary<string, string>
                 {
-                    ["TernaryData__DataSources__Database__Provider"] = "SqlLite",
+                    ["TernaryData__DataSources__Database__Provider"] = "Sqlite",
                     ["TernaryData__DataSources__Database__ConnectionString"] = $"Data Source={database}"
                 });
                 var line = result.Output.Split('\n').Last(l => l.TrimStart().StartsWith('{'));
@@ -162,13 +162,16 @@ public class WorkerProjectTests
             var all = described.GetProperty("nodeTypes").EnumerateArray().ToList();
         // The standard nodes (the runtime's own) are in every Worker's catalog; the project's are the rest.
         Assert.Contains(all, t => t.GetProperty("key").GetString() == "DataSource" && t.GetProperty("assembly").GetString() == "Ternary.Gears.Core");
-        // So are the shipped integrations' (S3), tagged with their integration, and described with it.
+        // So are the shipped connectors' (S3; SMB, SFTP and WebDAV have no nodes), tagged with their connector, and described with it.
         var s3 = Assert.Single(all, t => t.GetProperty("key").GetString() == "S3CreateBucket");
-        Assert.Equal("s3", s3.GetProperty("integration").GetString());
-        var integration = Assert.Single(described.GetProperty("integrations").EnumerateArray());
-        Assert.Equal("s3", integration.GetProperty("key").GetString());
-        Assert.Equal("s3", integration.GetProperty("credentials")[0].GetProperty("key").GetString());
-        var types = all.Where(t => t.GetProperty("assembly").GetString() is not ("Ternary.Gears.Core" or "Ternary.Gears.Integrations.S3")).ToList();
+        Assert.Equal("s3", s3.GetProperty("connector").GetString());
+        var connectors = described.GetProperty("connectors").EnumerateArray().ToList();
+        Assert.Equal(["s3", "sftp", "smb", "webdav"], connectors.Select(c => c.GetProperty("key").GetString()));
+        Assert.Equal("s3", connectors[0].GetProperty("credentials")[0].GetProperty("key").GetString());
+        Assert.Equal("Smb", connectors[2].GetProperty("storages")[0].GetProperty("kind").GetString());
+        Assert.Equal("Sftp", connectors[1].GetProperty("storages")[0].GetProperty("kind").GetString());
+        Assert.Equal("WebDav", connectors[3].GetProperty("storages")[0].GetProperty("kind").GetString());
+        var types = all.Where(t => t.GetProperty("assembly").GetString() is not ("Ternary.Gears.Core" or "Ternary.Gears.Connectors.S3")).ToList();
             Assert.Equal(["Greet", "SplitNames"], types.Select(t => t.GetProperty("key").GetString()));
             var greet = types[0];
             Assert.Equal(("Greet", "Transform & Map", "Demo.Worker"), (greet.GetProperty("name").GetString(), greet.GetProperty("category").GetString(), greet.GetProperty("assembly").GetString()));
@@ -206,16 +209,19 @@ public class WorkerProjectTests
         var root = Directory.CreateTempSubdirectory("gears-script-").FullName;
         try
         {
-            var parameters = new Dictionary<string, string> { ["provider"] = "SqlLite", ["ternaryDataVersion"] = version, ["packageFeed"] = feed };
+            var parameters = new Dictionary<string, string> { ["provider"] = "Sqlite", ["ternaryDataVersion"] = version, ["packageFeed"] = feed };
             TemplateEngine.Instantiate(Path.Combine(Templates, "gears-solution"), root, "Demo", parameters,
                 path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
             Assert.True(File.Exists(Path.Combine(root, "build", "build-script.ps1")));
             // As Gears makes a project: the vault's data source for its provider.
-            Vault.VaultAppFiles.WriteData(Path.Combine(root, "src", "Demo.Api"), "Demo", DataSourceProvider.SqlLite);
+            Vault.VaultAppFiles.WriteData(Path.Combine(root, "src", "Demo.Api"), "Demo", DataSourceProvider.Sqlite);
 
             // A node project with a node type, and its tests beside it (their own versions, as the node project has).
             var nodes = Path.Combine(root, "nodes", "Demo.Nodes");
-            TemplateEngine.Instantiate(Path.Combine(Templates, "gears-node"), nodes, "Demo.Nodes", parameters);
+            var nodeParameters = new Dictionary<string, string>(parameters);
+            foreach (var (key, value) in ConnectorTemplateOptions.NodesOnly.Parameters("Demo.Nodes"))
+                nodeParameters[key] = value;
+            TemplateEngine.Instantiate(Path.Combine(Templates, ProjectWorkspace.ConnectorTemplate), nodes, "Demo.Nodes", nodeParameters);
             var tests = Directory.CreateDirectory(Path.Combine(root, "nodes", "Demo.Nodes.Tests")).FullName;
             foreach (var props in new[] { "Directory.Build.props", "Directory.Packages.props" })
                 File.Copy(Path.Combine(nodes, props), Path.Combine(tests, props));
@@ -245,7 +251,7 @@ public class WorkerProjectTests
                 }
                 """);
             Test(passes: false);
-            Assert.True(WorkerProject.Ensure(Templates, root, "Demo", DataSourceProvider.SqlLite, version, []));
+            Assert.True(WorkerProject.Ensure(Templates, root, "Demo", DataSourceProvider.Sqlite, version, []));
             Assert.Equal(["nodes/Demo.Nodes/Demo.Nodes.csproj"], WorkerProject.NodeProjects(root).Select(p => p.Path));
 
             // A failed node test fails the build, here and in the Studio's Build.

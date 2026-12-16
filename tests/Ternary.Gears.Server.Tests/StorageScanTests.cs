@@ -14,6 +14,47 @@ namespace Ternary.Gears.Server.Tests;
 public class StorageScanTests
 {
     [Fact]
+    public async Task A_storages_editor_says_how_it_is_scanned_and_makes_its_index_pipeline_when_asked()
+    {
+        using var app = new GearsApp(Edition.Enterprise);
+        var owner = await app.ActivateAsync();
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Indexed", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
+        await SaveModelAsync(owner, id, new { models = new[] { new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } } } });
+        var storages = $"/api/projects/{id}/storages";
+        async Task<List<string?>> Pipelines() => [.. (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/pipelines"))).GetProperty("pipelines")
+            .EnumerateArray().Select(p => p.GetProperty("name").GetString())];
+
+        // Connected, with none asked for: nothing scans it, and its view says so.
+        var none = await Ok<JsonElement>(await owner.PostAsJsonAsync($"{storages}?index=none", new { name = "Share", kind = "Path" }, Json));
+        Assert.Equal(JsonValueKind.Null, none.GetProperty("indexPipeline").ValueKind);
+        Assert.Empty(await Pipelines());
+
+        // Saved later with a daily one: it's made, and the view names it.
+        var daily = await Ok<JsonElement>(await owner.PutAsJsonAsync($"{storages}/Share?index=daily&at=23:30", new { kind = "Path" }, Json));
+        Assert.Equal("index-share", daily.GetProperty("indexPipeline").GetString());
+        var index = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/pipelines/index-share"))).GetProperty("pipeline");
+        Assert.Equal(["daily", "scan-now", "scan", "read", "record"], index.GetProperty("nodes").EnumerateArray().Select(n => n.GetProperty("id").GetString()));
+        Assert.Equal("23:30", index.GetProperty("nodes")[0].GetProperty("settings").GetProperty("at").GetString());
+
+        // Asked for again: the one there stays (the Builder changes it on the Pipelines page).
+        await Ok<JsonElement>(await owner.PutAsJsonAsync($"{storages}/Share?index=hourly", new { kind = "Path", description = "The share" }, Json));
+        Assert.Equal("daily", (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/pipelines/index-share"))).GetProperty("pipeline")
+            .GetProperty("nodes")[0].GetProperty("id").GetString());
+
+        // A managed one isn't scanned, whatever's asked; a schedule that isn't one is refused.
+        var managed = await Ok<JsonElement>(await owner.PostAsJsonAsync($"{storages}?index=hourly", new { name = "Archive", kind = "Path", managed = true }, Json));
+        Assert.Equal(JsonValueKind.Null, managed.GetProperty("indexPipeline").ValueKind);
+        Assert.Equal(["index-share"], await Pipelines());
+        await Problem(await owner.PostAsJsonAsync($"{storages}?index=weekly", new { name = "Other", kind = "Path" }, Json), 400, "validation");
+        await Problem(await owner.PostAsJsonAsync($"{storages}?index=daily&at=late", new { name = "Other", kind = "Path" }, Json), 400, "validation");
+
+        // The list names the pipeline that scans each storage.
+        var listed = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/environments/development/storages"))).GetProperty("storages").EnumerateArray()
+            .ToDictionary(s => s.GetProperty("storage").GetProperty("name").GetString()!, s => s.GetProperty("indexPipeline").ValueKind == JsonValueKind.Null ? null : s.GetProperty("indexPipeline").GetString());
+        Assert.Equal(new Dictionary<string, string?> { ["Share"] = "index-share", ["Archive"] = null }, listed);
+    }
+
+    [Fact]
     public async Task A_connected_storage_comes_with_its_index_pipeline_and_its_scans_show()
     {
         var share = Path.Combine(Path.GetTempPath(), $"gears-scans-{Guid.NewGuid():N}");
@@ -22,7 +63,7 @@ public class StorageScanTests
         {
             using var app = new GearsApp(Edition.Enterprise);
             var owner = await app.ActivateAsync();
-            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Scanned", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Scanned", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
             await SaveModelAsync(owner, id, new { models = new[] { new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } } } });
             var development = $"/api/projects/{id}/environments/development/storages";
 

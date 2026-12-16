@@ -18,10 +18,8 @@ const stale = computed(() => Object.keys(given.value).filter(k => !inputsOf(modu
 const text = (v: JsonValue | undefined) => (v === undefined || v === null ? '' : typeof v === 'string' ? v : JSON.stringify(v))
 
 function choose(name: string | number | null | undefined) {
-  const m = builder.moduleNamed(name)
-  builder.setProp(props.component.id, 'module', m?.name ?? undefined)
-  // Its size follows the module's when it's chosen.
-  if (m && props.component.layout) builder.change(() => { props.component.layout = { ...props.component.layout!, w: m.width, h: m.height } })
+  // Its size follows the module's when it's chosen, and its data inputs are given the page's items.
+  builder.setModule(props.component.id, builder.moduleNamed(name))
 }
 function set(name: string, value: string) {
   const next = { ...given.value }

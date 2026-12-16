@@ -52,6 +52,10 @@ public class FooterRulesTests
         withFrame.Frames.Add(Component("sidePanel", "details"));
         Assert.Contains("The footer holds components only, not side, modal or split panels.", Issues(withFrame));
 
+        // Its containers read no data, so they filter none (Page-Data-Plan A3, Q2).
+        var filtered = Component("container", "links", new() { ["filters"] = new JsonArray(new JsonObject { ["model"] = "Order", ["field"] = "Id", ["operator"] = "Equals", ["value"] = "1" }) });
+        Assert.Contains("The footer reads no data, so its containers have no filters.", Issues(Footer(filtered)));
+
         var clicked = Component("link", "help", new() { ["text"] = "Help" });
         clicked.Events.Add(new ComponentEventHandler { Id = "h1", Event = "click", Action = ComponentCatalog.ShowNotification, Params = new() { ["message"] = "Hi" } });
         Assert.Contains(Issues(Footer(clicked)), m => m.StartsWith("The footer holds components only, not event handlers.", StringComparison.Ordinal));

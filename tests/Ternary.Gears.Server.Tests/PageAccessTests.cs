@@ -21,7 +21,7 @@ public class PageAccessTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Ledgered", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Ledgered", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await AddEnvironmentsAsync(owner, id, "Production");
         await SaveModelAsync(owner, id, new { models = new[] { new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } } } });
         var editor = await MemberAsync(app, owner, id, "editor@example.com", "Editor");
@@ -34,7 +34,7 @@ public class PageAccessTests
         foreach (var name in new[] { "Note box", "Spare box" })
             await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/modules/{name}", new
             {
-                module = new { name, width = 12, height = 20, data = new[] { new { id = "m-notes", name = "notes", model = "Note", filters = Array.Empty<object>() } } }
+                module = new { name, width = 12, height = 20, data = new[] { new { id = "m-notes", name = "notes", model = "Note" } } }
             }, Json));
 
         // Two pages; Ledger reads the notes, and places Note box.
@@ -45,7 +45,7 @@ public class PageAccessTests
             page = new
             {
                 name = "Ledger",
-                data = new[] { new { id = "d-notes", name = "notes", model = "Note", filters = Array.Empty<object>() } },
+                data = new[] { new { id = "d-notes", name = "notes", model = "Note" } },
                 components = new object[]
                 {
                     new { id = "t", type = "table", name = "noteTable", layout = new { x = 0, y = 0, w = 12, h = 40 }, props = (object)new { data = new { item = "notes", pageSize = 25 } } },

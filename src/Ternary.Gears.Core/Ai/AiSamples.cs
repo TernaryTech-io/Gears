@@ -173,9 +173,10 @@ public static class AiSampleFiles
 
 /// <summary>What loading the samples did.</summary>
 /// <param name="Loaded">Records added, by model.</param>
-/// <param name="Removed">The samples loaded before, taken out.</param>
+/// <param name="Replaced">The samples loaded before, updated in place or taken out.</param>
+/// <param name="Kept">Samples loaded before that other records use, so they couldn't be taken out: left in, no longer samples, by model.</param>
 /// <param name="Skipped">Nothing to do: the samples are as they were last loaded.</param>
-public sealed record AiSampleLoad(IReadOnlyDictionary<string, int> Loaded, int Removed, bool Skipped);
+public sealed record AiSampleLoad(IReadOnlyDictionary<string, int> Loaded, int Replaced, IReadOnlyDictionary<string, int> Kept, bool Skipped);
 
 /// <summary>A model's samples: how many.</summary>
 public sealed record AiSampleModel(string Model, int Records);
@@ -197,14 +198,15 @@ public sealed class AiSamples(ProjectWorkspace workspace, ModelLibraries librari
     public async Task BuiltAsync(GearsProject project, string commit, BuildContext context)
     {
         var load = await LoadAsync(project, EnvironmentSlug.Development, commit, force: false, context.Token);
-        if (!load.Skipped && (load.Loaded.Count > 0 || load.Removed > 0))
+        if (!load.Skipped && (load.Loaded.Count > 0 || load.Replaced > 0 || load.Kept.Count > 0))
             context.Log($"Loaded the sample data: {Describe(load)}.");
     }
 
     /// <summary>What a load did, in words.</summary>
     public static string Describe(AiSampleLoad load)
-        => load.Loaded.Count == 0 ? $"took out {load.Removed} sample records"
-            : string.Join(", ", load.Loaded.Select(l => $"{l.Value} {l.Key}")) + (load.Removed > 0 ? $", in place of {load.Removed} loaded before" : "");
+        => (load.Loaded.Count == 0 ? $"took out {load.Replaced} sample records"
+                : string.Join(", ", load.Loaded.Select(l => $"{l.Value} {l.Key}")) + (load.Replaced > 0 ? $", in place of {load.Replaced} loaded before" : ""))
+            + (load.Kept.Count > 0 ? $"; kept {string.Join(", ", load.Kept.Select(k => $"{k.Value} {k.Key}"))} loaded before, which other records use: they're no longer samples" : "");
 
     private async Task<Dictionary<string, List<JsonObject>>> ReadAsync(GearsProject project, string commit, CancellationToken token)
     {
@@ -246,7 +248,7 @@ public sealed class AiSamples(ProjectWorkspace workspace, ModelLibraries librari
         var last = Loads(project, environment);
         List<GearsAiSample> tracked = [.. db.Find<GearsAiSample>(q => q.Where(s => s.ProjectId == project.Id && s.Environment == environment.Value).ToList())];
         if (!force && (last.FirstOrDefault()?.Hash == hash || (samples.Count == 0 && tracked.Count == 0)))
-            return new(new Dictionary<string, int>(), 0, true);
+            return new(new Dictionary<string, int>(), 0, new Dictionary<string, int>(), true);
 
         var spec = await workspace.ReadSpecAtAsync(project, commit, token);
         var document = ExternalDataSources.Split(Datasets.Split(ModelMapper.Read(spec, commit), await workspace.ReadDatasetsAtAsync(project, commit, token)),
@@ -270,27 +272,30 @@ public sealed class AiSamples(ProjectWorkspace workspace, ModelLibraries librari
         await using var provider = services.BuildServiceProvider();
         var models = new GearsModels(provider, compiled.Categories, []);
 
-        // The samples loaded before go first, the ones others point at last.
-        var order = Order(document, samples.Keys);
-        var removed = 0;
-        foreach (var group in tracked.GroupBy(t => t.Model).OrderByDescending(g => order.IndexOf(g.Key)))
-        {
-            if (models.Find(group.Key) is { } model)
-                foreach (var sample in group)
-                    if (Key.TryParse(sample.RecordId, out var id) && models.Delete(model, id))
-                        removed++;
-            foreach (var sample in group)
-                db.Delete(sample);
-        }
-
+        // The ones others point at first; the models loaded before too, so those left over go in the right order.
+        var order = Order(document, samples.Keys.Concat(tracked.Select(t => t.Model)).Distinct(StringComparer.OrdinalIgnoreCase));
+        var before = tracked.GroupBy(t => t.Model, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        List<GearsAiSample> stale = [];
         Dictionary<(string Model, string Ref), Key> keys = [];
         Dictionary<string, int> loaded = new(StringComparer.Ordinal);
+        var replaced = 0;
         foreach (var name in order)
         {
+            var old = before.GetValueOrDefault(name) ?? [];
+            if (!samples.TryGetValue(name, out var records))
+            {
+                stale.AddRange(old);
+                continue;
+            }
             var definition = document.Models.First(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
             var model = models.Get(definition.Name);
+            // A sample loaded before is updated in place, by its ref (or, without one, its place among those
+            // without), so records the builder made that point at it keep it: only those left over go.
+            var byRef = old.Where(o => o.Ref is not null).GroupBy(o => o.Ref!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+            var unnamed = new Queue<GearsAiSample>(old.Where(o => o.Ref is null || !ReferenceEquals(byRef[o.Ref], o)));
             List<(string? Ref, IRecord Record)> made = [];
-            foreach (var record in samples[name])
+            List<(string? Ref, IRecord Record)> again = [];
+            foreach (var record in records)
             {
                 var values = new JsonObject();
                 List<(string Key, Key Id)> links = [];
@@ -317,8 +322,36 @@ public sealed class AiSamples(ProjectWorkspace workspace, ModelLibraries librari
                 var instance = models.New(model, values);
                 foreach (var (key, id) in links)
                     model.Property(key)?.Info.SetValue(instance, id);
-                made.Add((record["ref"] is JsonValue r && r.TryGetValue<string>(out var reference) ? reference : null, (IRecord)instance));
+                var reference = record["ref"] is JsonValue r && r.TryGetValue<string>(out var named) ? named : null;
+
+                GearsAiSample? was = reference is not null ? (byRef.Remove(reference, out var found) ? found : null) : unnamed.TryDequeue(out var first) ? first : null;
+                if (was is not null && Key.TryParse(was.RecordId, out var wasId) && models.Fetch(model, wasId) is { } existing)
+                {
+                    // Its values become the sample's; its key, version and the records pointing at it stay.
+                    foreach (var property in model.Properties.Where(p => p.Name != nameof(IRecord.Id) && !GearsModels.IsRelation(p.Type)))
+                        property.Info.SetValue(existing, property.Info.GetValue(instance));
+                    if (was.Ref != reference)
+                    {
+                        was.Ref = reference;
+                        db.Update(was);
+                    }
+                    again.Add((reference, existing));
+                    continue;
+                }
+                // Taken out since it was loaded: it's loaded afresh.
+                if (was is not null)
+                    db.Delete(was);
+                made.Add((reference, (IRecord)instance));
             }
+            stale.AddRange(byRef.Values);
+            stale.AddRange(unnamed);
+
+            if (again.Count > 0)
+                models.Update(model, again.Select(a => a.Record));
+            replaced += again.Count;
+            foreach (var (reference, record) in again)
+                if (reference is not null)
+                    keys[(definition.Name, reference)] = record.Id;
             var inserted = models.Insert(model, made.Select(m => m.Record));
             for (var i = 0; i < inserted.Count; i++)
             {
@@ -326,12 +359,47 @@ public sealed class AiSamples(ProjectWorkspace workspace, ModelLibraries librari
                     keys[(definition.Name, reference)] = inserted[i].Id;
                 db.Insert(new GearsAiSample { ProjectId = project.Id, Environment = environment.Value, Model = definition.Name, Ref = made[i].Ref, RecordId = inserted[i].Id.ToString() });
             }
-            loaded[definition.Name] = inserted.Count;
+            loaded[definition.Name] = again.Count + inserted.Count;
         }
+
+        // The samples loaded before and left over go, those pointing at others first. One another record
+        // still uses (one the builder made) stays, as theirs: it's no longer a sample.
+        var pending = stale.OrderByDescending(s => order.FindIndex(o => string.Equals(o, s.Model, StringComparison.OrdinalIgnoreCase))).ToList();
+        Exception? refused = null;
+        for (var progress = true; progress && pending.Count > 0;)
+        {
+            progress = false;
+            foreach (var sample in pending.ToList())
+            {
+                try
+                {
+                    if (models.Find(sample.Model) is { } model && Key.TryParse(sample.RecordId, out var id) && models.Delete(model, id))
+                        replaced++;
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    refused = e;
+                    continue;
+                }
+                db.Delete(sample);
+                pending.Remove(sample);
+                progress = true;
+            }
+        }
+        Dictionary<string, int> kept = new(StringComparer.Ordinal);
+        foreach (var sample in pending)
+        {
+            db.Delete(sample);
+            kept[sample.Model] = kept.GetValueOrDefault(sample.Model) + 1;
+        }
+        if (pending.Count > 0)
+            loggers.CreateLogger<AiSamples>().LogInformation(refused, "Kept {Count} sample records in {Environment} of {Project} that couldn't be taken out: other records use them.",
+                pending.Count, environment.Value, project.Slug);
+
         foreach (var old in last)
             db.Delete(old);
         db.Insert(new GearsAiSampleLoad { ProjectId = project.Id, Environment = environment.Value, Hash = hash, At = DateTime.UtcNow, Records = loaded.Values.Sum(), Commit = commit });
-        return new(loaded, removed, false);
+        return new(loaded, replaced, kept, false);
     }
 
     /// <summary>A dataset value's record's key.</summary>

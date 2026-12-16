@@ -46,7 +46,7 @@ public class FileQueryLimitsTests
         Assert.NotNull(query.Joins[1].Where);
 
         // It translates: the join's condition in its ON.
-        QuerySource files = QuerySchema.Files(DataSourceProvider.SqlLite) with { Name = "Files" };
+        QuerySource files = QuerySchema.Files(DataSourceProvider.Sqlite) with { Name = "Files" };
         var lease = new QuerySource("Lease", "Lease", [new QueryField("Id", "Id", QueryFieldType.Key, Nullable: false)]);
         var text = QueryTranslator.Translate(query, [files, lease], QueryDialect.Sqlite).Text;
         Assert.True(text.Contains("AS \"Again\" ON \"Files\".\"Id\" = \"Again\".\"Id\" AND (", StringComparison.Ordinal), text);

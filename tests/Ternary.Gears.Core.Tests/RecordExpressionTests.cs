@@ -10,7 +10,7 @@ namespace Ternary.Gears.Core.Tests;
 /// </summary>
 public class RecordExpressionTests
 {
-    private static readonly ExpressionScope Scope = new(new Dictionary<string, PageComponent>(), [], [], [new PageParam { Name = "id" }], []);
+    private static readonly ExpressionScope Scope = new(new Dictionary<string, PageComponent>(), [], [], [new PageParam { Name = "id" }]);
 
     [Fact]
     public void The_pages_checker_knows_record_and_wants_its_model_written_as_text()

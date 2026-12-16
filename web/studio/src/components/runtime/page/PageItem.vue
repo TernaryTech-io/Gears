@@ -17,6 +17,7 @@ import PageListView from './PageListView.vue'
 import PageForm from './PageForm.vue'
 import PageModule from './PageModule.vue'
 import PageColumns from './PageColumns.vue'
+import PageHero from './PageHero.vue'
 import InputView from '../../pages/InputView.vue'
 import TableView from '../../pages/TableView.vue'
 import ChartView from '../../pages/charts/ChartView.vue'
@@ -74,7 +75,7 @@ watch(table, view => runtime.registerTable(props.component, view
       refresh: () => view.refresh(), setPage: n => view.setPage(n), selectRow: row => view.selectRow(row), clearSelection: () => view.clearSelection(),
       setSort: (field, descending) => view.setSort(field, descending), setFilter: value => view.setFilter(value), clearFilter: () => view.clearFilter(),
       setSearch: text => view.setSearch(text), clearFilters: () => view.clearFilters(), download: () => void view.download(),
-      save: () => view.save(), discard: () => view.discard(), addRow: () => view.addRow()
+      save: () => view.save(), discard: () => view.discard(), addRow: () => view.addRow(), hasEdits: () => view.hasEdits()
     }
   : null))
 onBeforeUnmount(() => runtime.registerTable(props.component, null))
@@ -197,4 +198,5 @@ const box = computed(() => (fixed.value ? { height: height.value } : props.stack
   <PageModule v-else-if="component.type === 'module'" :component="component" :height="height" />
   <PageListView v-else-if="component.type === 'listView' || component.type === 'gridView'" :component="component" :height="height" />
   <PageContainer v-else-if="['container', 'collapsibleContainer', 'steppedContainer', 'tabbedContainer'].includes(component.type)" :component="component" :height="height" />
+  <PageHero v-else-if="component.type === 'hero'" :component="component" :height="height" />
 </template>

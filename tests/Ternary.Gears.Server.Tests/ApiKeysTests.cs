@@ -35,7 +35,7 @@ public class ApiKeysTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await AddEnvironmentsAsync(owner, id, "Production");
         var builder = await MemberAsync(app, owner, id, "builder@example.com", "Builder");
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
@@ -72,7 +72,7 @@ public class ApiKeysTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await AddEnvironmentsAsync(owner, id, "Production");
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
         var (_, service) = await MakeAsync(owner, id, "development", "Service", "Order sync");
@@ -110,7 +110,7 @@ public class ApiKeysTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await AddEnvironmentsAsync(owner, id, "Production");
         var (_, service) = await MakeAsync(owner, id, "development", "Service", "Order sync");
         var anonymous = app.CreateClient();
@@ -144,7 +144,7 @@ public class ApiKeysTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Project Tracker", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Project Tracker", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         var browser = app.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
         // The address the Environments page shows, with or without its slash, goes to the Studio's app.

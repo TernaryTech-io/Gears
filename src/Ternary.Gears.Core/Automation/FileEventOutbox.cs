@@ -66,7 +66,7 @@ public sealed class FileEventOutbox(EnvironmentCatalogs catalogs, EnvironmentSer
                     }
                     finally
                     {
-                        if (project.Provider == DataSourceProvider.SqlLite)
+                        if (project.Provider == DataSourceProvider.Sqlite)
                             Data.SqlitePools.Release(environments.ConnectionString(project, info.Slug));
                     }
                 }

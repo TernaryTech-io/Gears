@@ -1,8 +1,10 @@
 // Connection strings as forms: each database's fields (host, port, database, …), the connection
-// string they make, and the fields read back from one. SQL Server, PostgreSQL, MySQL, SQLite and
-// LiteDB take `Key=Value;` pairs (a value with a `;` is quoted); MongoDB takes a URI. What a form
-// doesn't know stays in its Other options, so reading a string and building it again loses nothing.
-import type { Provider } from './api'
+// string they make, and the fields read back from one. SQL Server, PostgreSQL, MySQL, SQLite,
+// LiteDB, DuckDB, Snowflake and Azure Cosmos DB take `Key=Value;` pairs (a value with a `;` is
+// quoted); MongoDB takes a URI. What a form doesn't know stays in its Other options, so reading a
+// string and building it again loses nothing. The project database's are the first six; a Database
+// Data Source has them all.
+import type { DatabaseProvider, Provider } from './api'
 
 export type ConnectionValues = Record<string, string | boolean>
 
@@ -31,7 +33,7 @@ export interface ConnectionForm {
 
 /** The databases a project keeps in a file, which Gears can place itself. */
 export function isFileProvider(provider: Provider) {
-  return provider === 'SqlLite' || provider === 'LiteDb'
+  return provider === 'Sqlite' || provider === 'LiteDb'
 }
 
 /** What a masked password reads as in the connection strings Gears sends back. */
@@ -244,12 +246,67 @@ const mongo: ConnectionForm = {
   }
 }
 
-export const connectionForms: Record<Provider, ConnectionForm> = {
-  PgSql: postgres, MsSql: sqlServer, MySql: mySql, SqlLite: sqlite, LiteDb: liteDb, MongoDb: mongo
+// A Database Data Source's only.
+
+const duckDb: ConnectionForm = {
+  fields: [
+    { key: 'path', label: 'Database file', kind: 'text', required: true, placeholder: '/srv/data/crm.duckdb', span: 12,
+      description: 'A full path on Gears\' server. Gears opens it read-only, so it can\'t be read while another application writes it.' },
+    otherOptions('threads=4')
+  ],
+  build: v => joinPairs([['Data Source', text(v.path)]], v.options),
+  parse: s => {
+    const p = parsePairs(s)
+    return { path: take(p, 'Data Source', 'DataSource') ?? '', options: rest(p) }
+  }
+}
+
+const snowflake: ConnectionForm = {
+  fields: [
+    { key: 'account', label: 'Account', kind: 'text', required: true, placeholder: 'myorg-myaccount', span: 12,
+      description: 'The account identifier: the part of its address before .snowflakecomputing.com.' },
+    { key: 'user', label: 'User', kind: 'text', required: true, span: 6 },
+    { key: 'password', label: 'Password', kind: 'password', span: 6 },
+    { key: 'database', label: 'Database', kind: 'text', required: true, span: 6 },
+    { key: 'schema', label: 'Schema', kind: 'text', placeholder: 'PUBLIC', span: 6 },
+    { key: 'warehouse', label: 'Warehouse', kind: 'text', span: 6, description: 'The one that runs the queries. Empty for the user\'s default.' },
+    { key: 'role', label: 'Role', kind: 'text', span: 6, description: 'Empty for the user\'s default.' },
+    otherOptions('authenticator=snowflake_jwt;private_key_file=/srv/keys/gears.p8')
+  ],
+  build: v => joinPairs([['account', text(v.account)], ['user', text(v.user)], ['password', text(v.password)], ['db', text(v.database)],
+    ['schema', text(v.schema)], ['warehouse', text(v.warehouse)], ['role', text(v.role)]], v.options),
+  parse: s => {
+    const p = parsePairs(s)
+    return {
+      account: take(p, 'account') ?? '', user: take(p, 'user', 'username') ?? '', password: take(p, 'password') ?? '',
+      database: take(p, 'db', 'database') ?? '', schema: take(p, 'schema') ?? '', warehouse: take(p, 'warehouse') ?? '',
+      role: take(p, 'role') ?? '', options: rest(p)
+    }
+  }
+}
+
+const cosmos: ConnectionForm = {
+  fields: [
+    { key: 'endpoint', label: 'Account endpoint', kind: 'text', required: true, placeholder: 'https://crm.documents.azure.com:443/', span: 12,
+      description: 'The account\'s URI, in the Azure portal under Keys.' },
+    { key: 'key', label: 'Account key', kind: 'password', required: true, span: 12, description: 'Its primary or secondary key, or a read-only one.' },
+    { key: 'database', label: 'Database', kind: 'text', required: true, span: 12 },
+    otherOptions('')
+  ],
+  build: v => joinPairs([['AccountEndpoint', text(v.endpoint)], ['AccountKey', text(v.key)], ['Database', text(v.database)]], v.options),
+  parse: s => {
+    const p = parsePairs(s)
+    return { endpoint: take(p, 'AccountEndpoint') ?? '', key: take(p, 'AccountKey') ?? '', database: take(p, 'Database') ?? '', options: rest(p) }
+  }
+}
+
+export const connectionForms: Record<DatabaseProvider, ConnectionForm> = {
+  PgSql: postgres, MsSql: sqlServer, MySql: mySql, Sqlite: sqlite, LiteDb: liteDb, MongoDb: mongo,
+  DuckDb: duckDb, Snowflake: snowflake, Cosmos: cosmos
 }
 
 /** A database name in the provider's usual casing: "Online Shop" → online_shop, or OnlineShop for SQL Server. */
-export function databaseName(provider: Provider, name: string) {
+export function databaseName(provider: DatabaseProvider, name: string) {
   const words = name.trim().split(/[^A-Za-z0-9]+/).filter(Boolean)
   if (!words.length) return ''
   return provider === 'MsSql'
@@ -258,7 +315,7 @@ export function databaseName(provider: Provider, name: string) {
 }
 
 /** A new form's values: each field's initial value, and the suggested database. */
-export function initialValues(provider: Provider, database = ''): ConnectionValues {
+export function initialValues(provider: DatabaseProvider, database = ''): ConnectionValues {
   const values: ConnectionValues = {}
   for (const field of connectionForms[provider].fields)
     values[field.key] = field.initial ?? (field.kind === 'switch' ? false : '')
@@ -267,11 +324,12 @@ export function initialValues(provider: Provider, database = ''): ConnectionValu
 }
 
 /** Whether every field the form needs is filled. */
-export function valuesComplete(provider: Provider, values: ConnectionValues) {
+export function valuesComplete(provider: DatabaseProvider, values: ConnectionValues) {
   return connectionForms[provider].fields.every(f => !f.required || (f.shown?.(values) ?? true) === false || !!text(values[f.key]))
 }
 
 /** A connection string with its passwords hidden, for showing it. */
 export function maskConnection(connection: string) {
-  return connection.replace(/((?:password|pwd)\s*=\s*)[^;]*/gi, `$1${maskedPassword}`).replace(/:\/\/([^:/@]+):[^@]*@/, `://$1:${maskedPassword}@`)
+  // A value may be quoted, with a ; in it.
+  return connection.replace(/((?:password|pwd|accountkey)\s*=\s*)("(?:[^"]|"")*"|'(?:[^']|'')*'|[^;]*)/gi, `$1${maskedPassword}`).replace(/:\/\/([^:/@]+):[^@]*@/, `://$1:${maskedPassword}@`)
 }

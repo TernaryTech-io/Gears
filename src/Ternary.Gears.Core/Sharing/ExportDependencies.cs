@@ -45,7 +45,7 @@ public static class ExportDependencies
     /// A piece of <paramref name="whole"/>: only <paramref name="items"/> (a list file keeps only
     /// its chosen entries), with the needs of what's in it.
     /// </summary>
-    public static GearsExport Piece(GearsExport whole, IReadOnlyCollection<ItemRef> items, string name, Func<string, Integrations.StorageKindInfo?> storageKind,
+    public static GearsExport Piece(GearsExport whole, IReadOnlyCollection<ItemRef> items, string name, Func<string, Connectors.StorageKindInfo?> storageKind,
         NodeTypeRegistry nodeTypes)
     {
         bool Has(string kind, string itemName) => items.Any(i => i.Kind == kind && string.Equals(i.Name, itemName, StringComparison.OrdinalIgnoreCase));

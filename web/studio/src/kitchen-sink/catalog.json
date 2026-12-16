@@ -450,6 +450,24 @@
           "picker": null
         },
         {
+          "key": "header",
+          "label": "Show the header",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": true,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Whether the page\u0027s header (its title, or the breadcrumbs) shows at the top. Off, a Full width hero first on the page reaches up to the navigation.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
           "key": "footer",
           "label": "Show the footer",
           "section": "Appearance",
@@ -504,6 +522,7 @@
           "description": "The page\u0027s record (its data item marked so), by field; null for none."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -820,6 +839,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -1117,6 +1137,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -1409,6 +1430,7 @@
           "description": "Whether it\u0027s showing."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -1629,6 +1651,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -1842,6 +1865,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -2391,6 +2415,24 @@
           "unit": null,
           "optionIcons": false,
           "picker": null
+        },
+        {
+          "key": "filters",
+          "label": "Filters",
+          "section": "Content",
+          "kind": "ContainerFilters",
+          "default": [],
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Filters on a model, for every component inside that reads a Model item of it, on top of its own: a dashboard\u0027s date range, say. A value can be fixed, a component\u0027s or an expression\u0027s.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
         }
       ],
       "events": [
@@ -2431,6 +2473,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -2475,6 +2518,24 @@
           "maxLength": null,
           "bindable": false,
           "help": "Each input\u0027s value: fixed, or an expression ({{ ordersTable.selectedRow.CustomerId }}). Left empty, its default.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "dataInputs",
+          "label": "Data inputs",
+          "section": "Content",
+          "kind": "ModuleDataInputs",
+          "default": {},
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "The page\u0027s data item each of its data inputs reads: one of the same kind and model (a Record of Customer). One that\u0027s given none reads nothing.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false,
@@ -2584,6 +2645,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -2605,7 +2667,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -3449,6 +3511,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -3470,7 +3533,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -4416,6 +4479,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -4437,7 +4501,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -4446,7 +4510,7 @@
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "One of the page\u0027s data items, reading a model of the Project Database: the record\u0027s model. Saved through the environment\u0027s app.",
+          "help": "One of the page\u0027s Record items, of a model of the Project Database or a read-write database: the record it edits or shows. Saved through the environment\u0027s app.",
           "showWhen": null,
           "unit": null,
           "optionIcons": false,
@@ -4483,32 +4547,8 @@
           "max": null,
           "maxLength": null,
           "bindable": false,
-          "help": "Create a record, or edit or show the one whose Id is Record.",
+          "help": "Create a record, or edit or show its Record item\u0027s record.",
           "showWhen": null,
-          "unit": null,
-          "optionIcons": false,
-          "picker": null
-        },
-        {
-          "key": "recordId",
-          "label": "Record",
-          "section": "Content",
-          "kind": "Text",
-          "default": "",
-          "options": null,
-          "units": null,
-          "min": null,
-          "max": null,
-          "maxLength": 500,
-          "bindable": true,
-          "help": "The record\u0027s Id, usually an expression: {{ ticketsTable.selectedRow.Id }}, {{ page.params.ticket }}. It loads again when it changes.",
-          "showWhen": {
-            "key": "mode",
-            "values": [
-              "edit",
-              "view"
-            ]
-          },
           "unit": null,
           "optionIcons": false,
           "picker": null
@@ -5168,19 +5208,6 @@
           "parameters": []
         },
         {
-          "name": "load",
-          "label": "Load",
-          "description": "Loads a record by its Id, to edit.",
-          "parameters": [
-            {
-              "name": "id",
-              "label": "Id",
-              "kind": "Text",
-              "required": true
-            }
-          ]
-        },
-        {
           "name": "setMode",
           "label": "Set mode",
           "description": "Creates, edits or views.",
@@ -5253,6 +5280,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -5781,6 +5809,24 @@
           "picker": null
         },
         {
+          "key": "filters",
+          "label": "Filters",
+          "section": "Content",
+          "kind": "ContainerFilters",
+          "default": [],
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Filters on a model, for every component inside that reads a Model item of it, on top of its own: a dashboard\u0027s date range, say. A value can be fixed, a component\u0027s or an expression\u0027s.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
           "key": "collapsed",
           "label": "Collapsed",
           "section": "Interaction",
@@ -5872,6 +5918,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -6470,6 +6517,24 @@
           "unit": null,
           "optionIcons": false,
           "picker": null
+        },
+        {
+          "key": "filters",
+          "label": "Filters",
+          "section": "Content",
+          "kind": "ContainerFilters",
+          "default": [],
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Filters on a model, for every component inside that reads a Model item of it, on top of its own: a dashboard\u0027s date range, say. A value can be fixed, a component\u0027s or an expression\u0027s.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
         }
       ],
       "events": [
@@ -6540,6 +6605,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -7150,6 +7216,24 @@
           "unit": null,
           "optionIcons": false,
           "picker": null
+        },
+        {
+          "key": "filters",
+          "label": "Filters",
+          "section": "Content",
+          "kind": "ContainerFilters",
+          "default": [],
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Filters on a model, for every component inside that reads a Model item of it, on top of its own: a dashboard\u0027s date range, say. A value can be fixed, a component\u0027s or an expression\u0027s.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
         }
       ],
       "events": [
@@ -7214,7 +7298,701 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
+    },
+    {
+      "type": "hero",
+      "label": "Hero",
+      "icon": "carousel-horizontal",
+      "group": "Containers",
+      "description": "Slides shown one at a time, fading from one to the next, each a container of its own on a picture, a color or nothing; dots move between them. Always the whole width: the theme\u0027s page width, or the window\u0027s.",
+      "placement": "Content",
+      "namePrefix": "hero",
+      "width": 12,
+      "height": 50,
+      "properties": [
+        {
+          "key": "slides",
+          "label": "Slides",
+          "section": "Content",
+          "kind": "Slides",
+          "default": [
+            {
+              "id": "slide1",
+              "label": "Slide 1",
+              "background": "none"
+            },
+            {
+              "id": "slide2",
+              "label": "Slide 2",
+              "background": "none"
+            }
+          ],
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Each slide holds its own components, on its own background. Choose a slide\u0027s dot on the canvas to edit it.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "fullWidth",
+          "label": "Full width",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Out to the window\u0027s edges (beside the navigation), as the footer is; otherwise the theme\u0027s page width. On the page itself, not inside another component.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "indicators",
+          "label": "Indicators",
+          "section": "Appearance",
+          "kind": "Choice",
+          "default": "horizontal",
+          "options": [
+            {
+              "value": "horizontal",
+              "label": "Across the bottom",
+              "hint": null,
+              "icon": "dots"
+            },
+            {
+              "value": "vertical",
+              "label": "Down the side",
+              "hint": null,
+              "icon": "dots-vertical"
+            },
+            {
+              "value": "none",
+              "label": "None",
+              "hint": null,
+              "icon": "circle-off"
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Dots, one for each slide; clicking one shows it.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "showArrows",
+          "label": "Arrows",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Previous and next, at the sides.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "controls",
+          "label": "Dots and arrows",
+          "section": "Appearance",
+          "kind": "Choice",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "Auto",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "light",
+              "label": "Light",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "dark",
+              "label": "Dark",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Auto: white on a picture or a color, the text\u0027s color on a slide without a background.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "autoPlay",
+          "label": "Auto play",
+          "section": "Interaction",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Moves on to the next slide by itself, after the last back to the first. It waits while the pointer is on it.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "interval",
+          "label": "Every",
+          "section": "Interaction",
+          "kind": "Number",
+          "default": 5,
+          "options": null,
+          "units": null,
+          "min": 1,
+          "max": 600,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": {
+            "key": "autoPlay",
+            "values": [
+              "true"
+            ]
+          },
+          "unit": "s",
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "showBorder",
+          "label": "Show border",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "borderColor",
+          "label": "Border color",
+          "section": "Appearance",
+          "kind": "Color",
+          "default": "default",
+          "options": [
+            {
+              "value": "default",
+              "label": "Default",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "primary",
+              "label": "Accent",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "secondary",
+              "label": "Secondary",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "muted",
+              "label": "Muted",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "success",
+              "label": "Success",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "warning",
+              "label": "Warning",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "danger",
+              "label": "Danger",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "info",
+              "label": "Info",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": {
+            "key": "showBorder",
+            "values": [
+              "true"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "borderWidth",
+          "label": "Border thickness",
+          "section": "Appearance",
+          "kind": "Number",
+          "default": 1,
+          "options": null,
+          "units": null,
+          "min": 1,
+          "max": 8,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": {
+            "key": "showBorder",
+            "values": [
+              "true"
+            ]
+          },
+          "unit": "px",
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "hidden",
+          "label": "Hidden",
+          "section": "Appearance",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": true,
+          "help": null,
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "display",
+          "label": "Display",
+          "section": "Layout",
+          "kind": "Choice",
+          "default": "stack",
+          "options": [
+            {
+              "value": "grid",
+              "label": "Grid",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "stack",
+              "label": "Stack",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "A grid places components by column and row; a stack lines them up one after another.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "direction",
+          "label": "Direction",
+          "section": "Layout",
+          "kind": "Choice",
+          "default": "column",
+          "options": [
+            {
+              "value": "column",
+              "label": "Column",
+              "hint": "Top to bottom",
+              "icon": null
+            },
+            {
+              "value": "row",
+              "label": "Row",
+              "hint": "Left to right",
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": {
+            "key": "display",
+            "values": [
+              "stack"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "distribute",
+          "label": "Distribute",
+          "section": "Layout",
+          "kind": "Choice",
+          "default": "center",
+          "options": [
+            {
+              "value": "start",
+              "label": "Start",
+              "hint": null,
+              "icon": "arrow-bar-to-up"
+            },
+            {
+              "value": "center",
+              "label": "Center",
+              "hint": null,
+              "icon": "arrow-bar-both"
+            },
+            {
+              "value": "end",
+              "label": "End",
+              "hint": null,
+              "icon": "arrow-bar-to-down"
+            },
+            {
+              "value": "space-between",
+              "label": "Space between",
+              "hint": null,
+              "icon": "arrow-autofit-content"
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Along the direction: left to right in a row, top to bottom in a column.",
+          "showWhen": {
+            "key": "display",
+            "values": [
+              "stack"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "align",
+          "label": "Align",
+          "section": "Layout",
+          "kind": "Choice",
+          "default": "center",
+          "options": [
+            {
+              "value": "start",
+              "label": "Start",
+              "hint": null,
+              "icon": "arrow-bar-to-up"
+            },
+            {
+              "value": "center",
+              "label": "Center",
+              "hint": null,
+              "icon": "arrow-bar-both"
+            },
+            {
+              "value": "end",
+              "label": "End",
+              "hint": null,
+              "icon": "arrow-bar-to-down"
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Across the direction: top to bottom in a row, left to right in a column.",
+          "showWhen": {
+            "key": "display",
+            "values": [
+              "stack"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "gap",
+          "label": "Gap",
+          "section": "Layout",
+          "kind": "Size",
+          "default": "8px",
+          "options": [
+            {
+              "value": "0px",
+              "label": "None",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "8px",
+              "label": "Small",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "16px",
+              "label": "Medium",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "24px",
+              "label": "Large",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": [
+            "px",
+            "%"
+          ],
+          "min": 0,
+          "max": 200,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": {
+            "key": "display",
+            "values": [
+              "stack"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "wrap",
+          "label": "Allow wrap",
+          "section": "Layout",
+          "kind": "Boolean",
+          "default": false,
+          "options": null,
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "Components that don\u0027t fit go on to another line.",
+          "showWhen": {
+            "key": "display",
+            "values": [
+              "stack"
+            ]
+          },
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "padding",
+          "label": "Padding",
+          "section": "Spacing",
+          "kind": "Choice",
+          "default": "normal",
+          "options": [
+            {
+              "value": "normal",
+              "label": "Normal",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "none",
+              "label": "None",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": null,
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        },
+        {
+          "key": "margin",
+          "label": "Margin",
+          "section": "Spacing",
+          "kind": "Choice",
+          "default": "none",
+          "options": [
+            {
+              "value": "normal",
+              "label": "Normal",
+              "hint": null,
+              "icon": null
+            },
+            {
+              "value": "none",
+              "label": "None",
+              "hint": null,
+              "icon": null
+            }
+          ],
+          "units": null,
+          "min": null,
+          "max": null,
+          "maxLength": null,
+          "bindable": false,
+          "help": "The space around it in its place.",
+          "showWhen": null,
+          "unit": null,
+          "optionIcons": false,
+          "picker": null
+        }
+      ],
+      "events": [
+        {
+          "name": "click",
+          "label": "Click",
+          "description": "A slide is clicked (not a button, link or field on it). A handler can be for one slide, or any.",
+          "source": "slides"
+        },
+        {
+          "name": "slideChange",
+          "label": "Slide change",
+          "description": "Another slide is shown.",
+          "source": null
+        }
+      ],
+      "methods": [
+        {
+          "name": "next",
+          "label": "Next",
+          "description": "Shows the next slide (after the last, the first).",
+          "parameters": []
+        },
+        {
+          "name": "previous",
+          "label": "Previous",
+          "description": "Shows the slide before (before the first, the last).",
+          "parameters": []
+        },
+        {
+          "name": "setSlide",
+          "label": "Set slide",
+          "description": "Shows a slide, by its id.",
+          "parameters": [
+            {
+              "name": "slide",
+              "label": "Slide",
+              "kind": "Text",
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "show",
+          "label": "Show",
+          "description": "Shows the hero.",
+          "parameters": []
+        },
+        {
+          "name": "hide",
+          "label": "Hide",
+          "description": "Hides the hero.",
+          "parameters": []
+        }
+      ],
+      "slots": [
+        {
+          "name": "slide",
+          "label": "Slide",
+          "layout": "Grid",
+          "layoutProperty": "display",
+          "listProperty": "slides"
+        }
+      ],
+      "state": [
+        {
+          "name": "slide",
+          "type": "text",
+          "description": "The slide shown (its id)."
+        },
+        {
+          "name": "hidden",
+          "type": "boolean",
+          "description": "Whether it\u0027s hidden."
+        }
+      ],
+      "wholeWidth": true,
+      "sizing": "Fixed"
     },
     {
       "type": "fileInput",
@@ -7702,6 +8480,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -8026,6 +8805,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -8419,6 +9199,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -8770,6 +9551,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -9098,6 +9880,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -9462,6 +10245,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -9844,6 +10628,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -10226,6 +11011,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -10487,6 +11273,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -10867,6 +11654,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -11206,6 +11994,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -11555,6 +12344,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -11966,6 +12756,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -12352,6 +13143,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -12613,6 +13405,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -12993,6 +13786,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -13496,6 +14290,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -14017,6 +14812,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -14496,6 +15292,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -15073,6 +15870,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -15576,6 +16374,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -16084,6 +16883,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -16486,6 +17286,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -16984,6 +17785,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -17335,6 +18137,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -17599,6 +18402,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -17863,6 +18667,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -17884,7 +18689,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -18323,6 +19128,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -18344,7 +19150,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -18915,6 +19721,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -18936,7 +19743,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -19579,6 +20386,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Container"
     },
     {
@@ -19600,7 +20408,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -19974,6 +20782,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -19995,7 +20804,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -20356,6 +21165,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -20377,7 +21187,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -20743,6 +21553,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -20764,7 +21575,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -21076,6 +21887,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -21097,7 +21909,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -21452,6 +22264,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -21473,7 +22286,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -21785,6 +22598,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -21806,7 +22620,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -22118,6 +22932,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -22139,7 +22954,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -22451,6 +23266,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -22472,7 +23288,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -22821,6 +23637,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -22842,7 +23659,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -23154,6 +23971,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -23175,7 +23993,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -23487,6 +24305,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -23508,7 +24327,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -23802,6 +24621,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -23823,7 +24643,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -24117,6 +24937,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -24138,7 +24959,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -24450,6 +25271,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -24471,7 +25293,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -24676,6 +25498,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -24769,7 +25592,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -25118,6 +25941,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -25211,7 +26035,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -25266,7 +26090,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -25734,6 +26558,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -25809,7 +26634,7 @@
           "default": {
             "item": null,
             "pageSize": 25,
-            "filter": null,
+            "filters": [],
             "sort": null
           },
           "options": null,
@@ -26216,6 +27041,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -26516,6 +27342,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -26868,6 +27695,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -27225,6 +28053,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -27476,6 +28305,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -27623,6 +28453,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -27970,6 +28801,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -28264,6 +29096,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Fixed"
     },
     {
@@ -28496,6 +29329,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -28785,6 +29619,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -29050,6 +29885,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     },
     {
@@ -29424,6 +30260,7 @@
           "description": "Whether it\u0027s hidden."
         }
       ],
+      "wholeWidth": false,
       "sizing": "Hug"
     }
   ],
@@ -29548,19 +30385,19 @@
       {
         "name": "load",
         "label": "Load",
-        "description": "Every component reading it has its rows.",
+        "description": "Every component reading it has its rows (a Record item: its record).",
         "source": null
       },
       {
         "name": "error",
         "label": "Error",
-        "description": "A component reading it couldn\u0027t load its rows.",
+        "description": "A component reading it couldn\u0027t load its rows (a Record item: its record).",
         "source": null
       },
       {
         "name": "notFound",
         "label": "Not found",
-        "description": "It loads one record, and there\u0027s none with that id (or no id).",
+        "description": "A Record item: there\u0027s no record with that id (or no id, or no parent record).",
         "source": null
       }
     ],
@@ -29570,6 +30407,19 @@
         "label": "Refresh",
         "description": "Every component reading it loads again.",
         "parameters": []
+      },
+      {
+        "name": "setRecord",
+        "label": "Set record",
+        "description": "A Record item (not a child): reads the record with this id (by its Found by field) instead of its Record id\u0027s, until its Record id\u0027s value changes or another is set. An empty id reads none. Its children, and every component reading it, follow.",
+        "parameters": [
+          {
+            "name": "id",
+            "label": "Id",
+            "kind": "Text",
+            "required": true
+          }
+        ]
       }
     ],
     "slots": [],
@@ -29587,19 +30437,20 @@
       {
         "name": "total",
         "type": "number",
-        "description": "How many rows its filters give."
+        "description": "A Model or Query item: how many rows it has."
       },
       {
         "name": "record",
         "type": "object",
-        "description": "When it loads one record: the record, by field; null while it loads or when there\u0027s none."
+        "description": "A Record item: the record, by field; null while it loads or when there\u0027s none."
       },
       {
         "name": "found",
         "type": "boolean",
-        "description": "When it loads one record: whether there\u0027s one."
+        "description": "A Record item: whether there\u0027s one."
       }
     ],
+    "wholeWidth": false,
     "sizing": "Hug"
   },
   "variableTypes": [

@@ -4,9 +4,9 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Ternary.Data;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Files;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Pipelines.Standard;
 using UglyToad.PdfPig.Content;
@@ -37,16 +37,16 @@ public sealed class StorageNodeTests : IDisposable
     {
         Directory.CreateDirectory(_root);
         var services = new ServiceCollection().AddLogging();
-        services.UseSqlLiteDataSource(typeof(ITestWorkRecord), new DatabaseSettings { Provider = DataSourceProvider.SqlLite, ConnectionString = $"Data Source={_database}" });
+        services.UseSqliteDataSource(typeof(ITestWorkRecord), new DatabaseSettings { Provider = DataSourceProvider.Sqlite, ConnectionString = $"Data Source={_database}" });
         services.AddSingleton<IGearsSecrets>(new Secrets(new Dictionary<string, string>
         {
             [StorageDefinitions.LocationSecret("Share")] = StorageDefinitions.WriteLocation(PathStorageCapability.StorageKind, new JsonObject { ["root"] = _root })
         }));
         _services = services.BuildServiceProvider();
-        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestWorkRecord), DataSourceProvider.SqlLite);
+        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestWorkRecord), DataSourceProvider.Sqlite);
         Assert.True(((IDataSourceBuilder)_services.GetRequiredService(config.FileStorageBuilder!)).UpdateTables().IsSuccess);
-        var files = new FileStoreFiles(_services, typeof(ITestWorkRecord), DataSourceProvider.SqlLite);
-        _storages = new DefinedStorages(_services, files.OpenStore, IntegrationRegistry.FromAssemblies([typeof(PipelineRuntime).Assembly]), () => _storageFile);
+        var files = new FileStoreFiles(_services, typeof(ITestWorkRecord), DataSourceProvider.Sqlite);
+        _storages = new DefinedStorages(_services, files.OpenStore, ConnectorRegistry.FromAssemblies([typeof(PipelineRuntime).Assembly]), () => _storageFile);
     }
 
     public void Dispose()
@@ -339,6 +339,12 @@ public sealed class StorageNodeTests : IDisposable
         Assert.Equal((ScheduleEvery.Hours, 1), (schedule.Every, schedule.Interval));
         Assert.Equal(["scan"], index.Connections.Where(c => c.From is "hourly" or IndexPipelines.ManualNode).Select(c => c.To).Distinct());
         Assert.Equal("Share", index.Nodes.Single(n => n.Type == "ScanStorage").Settings["storage"]!.GetValue<string>());
+        // Daily, or only by hand: each checks clean too.
+        foreach (var other in new[] { IndexSchedule.Daily, IndexSchedule.Manual })
+            Assert.DoesNotContain(PipelineChecks.Check(IndexPipelines.For("Share", new IndexPipelineOptions(other, "06:15")), Types), i => i.Severity == IssueSeverity.Error);
+        var daily = (ScheduleSettings)NodeTypeRegistry.ReadSettings(Types.Find("ScheduleTrigger")!,
+            IndexPipelines.For("Share", new IndexPipelineOptions(IndexSchedule.Daily, "06:15")).Nodes.Single(n => n.Id == "daily").Settings);
+        Assert.Equal(ScheduleEvery.Day, daily.Every);
     }
 
     [Fact]

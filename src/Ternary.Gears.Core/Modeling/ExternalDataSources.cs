@@ -118,6 +118,8 @@ public static partial class ExternalDataSources
             {
                 var database = Copy(source.Database) ?? new DatabaseConnection();
                 database.Secret = database.Secret.Trim();
+                database.Connector = Blank(database.Connector);
+                database.Credential = database.Connector is null ? null : Blank(database.Credential);
                 return options with { FileName = null, Database = database, Models = models };
             }
             return source.Kind == DataSourceKind.Xlsx
@@ -252,7 +254,7 @@ public static partial class ExternalDataSources
         if (model.Embedded)
         {
             if (!documents)
-                issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: only a document database (MongoDB, LiteDB) saves models inside others."));
+                issues.Add(new ModelIssue($"{path}.name", $"{model.Name}: only a document database (MongoDB, LiteDB, Azure Cosmos DB) saves models inside others."));
             else if (!document.Models.Any(o => o.Source == model.Source && o.Relations.Any(r => r.Embeds && r.Target == model.Name)))
                 issues.Add(new ModelIssue($"{path}.name", $"{model.Name} is saved inside another model's documents, but no model embeds it."));
         }
@@ -304,7 +306,7 @@ public static partial class ExternalDataSources
             var old = before.FirstOrDefault(b => b.Name == (original ?? source.Name));
             if (old is null)
                 yield return new ModelChange(ChangeRisk.Safe, source.Name, source.Database is { } database
-                    ? $"New {(database.ReadOnly ? "read-only " : "")}{ProviderName(database.Provider)} database, connected with the Vault secret {database.Secret}{Read(source)}."
+                    ? $"New {(database.ReadOnly ? "read-only " : "")}{ProviderName(database.Provider)} database, connected {(database.Connector is { } kind ? $"by the {kind} connector, from" : "with")} the Vault secret {database.Secret}{Read(source)}."
                     : $"New {source.Kind} data source{Read(source)}.");
             else if (!Same([old with { Name = source.Name }], [source]))
                 yield return new ModelChange(ChangeRisk.Safe, source.Name, old.Name != source.Name ? $"Renamed from {old.Name}." : "Changed its settings or model.");
@@ -315,9 +317,14 @@ public static partial class ExternalDataSources
                 : "Removed. Its files stay in each environment's Project Database.");
     }
 
-    /// <summary>The providers a Database Data Source can use: the SQL ones, and the document databases (<see cref="IsDocumentDatabase"/>).</summary>
+    /// <summary>
+    /// The providers a Database Data Source can use: the SQL ones, and the document databases (<see cref="IsDocumentDatabase"/>).
+    /// DuckDB, Snowflake and Azure Cosmos DB are only for these: never the Gears database or a Project Database
+    /// (<see cref="Ternary.Gears.Data.GearsDatabaseExtensions.SupportedProviders"/>, <see cref="Projects.ProjectService.ProjectProviders"/>).
+    /// </summary>
     public static readonly IReadOnlyList<DataSourceProvider> DatabaseProviders =
-        [DataSourceProvider.MsSql, DataSourceProvider.PgSql, DataSourceProvider.MySql, DataSourceProvider.SqlLite, DataSourceProvider.MongoDb, DataSourceProvider.LiteDb];
+        [DataSourceProvider.MsSql, DataSourceProvider.PgSql, DataSourceProvider.MySql, DataSourceProvider.Sqlite, DataSourceProvider.DuckDb,
+         DataSourceProvider.Snowflake, DataSourceProvider.MongoDb, DataSourceProvider.LiteDb, DataSourceProvider.Cosmos];
 
     /// <summary>
     /// A document database's store type for an ObjectId held as text (Ternary.Data's
@@ -326,12 +333,16 @@ public static partial class ExternalDataSources
     public const string ObjectIdStoreType = "objectId";
 
     /// <summary>
-    /// Whether a database keeps documents (MongoDB, LiteDB): collections rather than tables, read
-    /// by sampling, whose documents can embed others and hold lists of values.
+    /// Whether a database keeps documents (MongoDB, LiteDB, Azure Cosmos DB): collections (Cosmos DB's
+    /// containers) rather than tables, read by sampling, whose documents can embed others and hold lists of values.
     /// </summary>
-    public static bool IsDocumentDatabase(DataSourceProvider? provider) => provider is DataSourceProvider.MongoDb or DataSourceProvider.LiteDb;
+    public static bool IsDocumentDatabase(DataSourceProvider? provider)
+        => provider is DataSourceProvider.MongoDb or DataSourceProvider.LiteDb or DataSourceProvider.Cosmos;
 
-    /// <summary>The providers as people know them, listed: "SQL Server, PostgreSQL, MySQL, SQLite, MongoDB and LiteDB".</summary>
+    /// <summary>The field a document database keys its documents by: <c>_id</c>, or Azure Cosmos DB's <c>id</c>.</summary>
+    public static string DocumentKey(DataSourceProvider? provider) => provider == DataSourceProvider.Cosmos ? "id" : "_id";
+
+    /// <summary>The providers as people know them, listed: "SQL Server, PostgreSQL, …, LiteDB and Azure Cosmos DB".</summary>
     public static string ProviderNames => string.Join(", ", DatabaseProviders.SkipLast(1).Select(ProviderName)) + " and " + ProviderName(DatabaseProviders[^1]);
 
     /// <summary>
@@ -347,9 +358,12 @@ public static partial class ExternalDataSources
         DataSourceProvider.MsSql => "SQL Server",
         DataSourceProvider.PgSql => "PostgreSQL",
         DataSourceProvider.MySql => "MySQL",
-        DataSourceProvider.SqlLite => "SQLite",
+        DataSourceProvider.Sqlite => "SQLite",
         DataSourceProvider.MongoDb => "MongoDB",
         DataSourceProvider.LiteDb => "LiteDB",
+        DataSourceProvider.DuckDb => "DuckDB",
+        DataSourceProvider.Snowflake => "Snowflake",
+        DataSourceProvider.Cosmos => "Azure Cosmos DB",
         _ => provider.ToString()
     };
 
@@ -364,10 +378,17 @@ public static partial class ExternalDataSources
             issues.Add(new ModelIssue($"{path}.database.provider", $"{name}: Gears connects to {ProviderNames} databases, not {ProviderName(database.Provider)}."));
         if (!Vault.ProjectVault.IsSecretName(database.Secret.Trim()))
             issues.Add(new ModelIssue($"{path}.database.secret", $"{name}: the Vault secret's name starts with a letter and has only letters, digits, dots, dashes, underscores and colons, in at most 100 characters."));
+        if (database.Connector is { } connector && !string.IsNullOrWhiteSpace(connector) && !Connectors.DatabaseLocation.IsKind(connector.Trim()))
+            issues.Add(new ModelIssue($"{path}.database.connector", $"{name}: a connector's database kind has only letters, digits, dots, dashes and underscores."));
+        if (!string.IsNullOrWhiteSpace(database.Credential) && !Vault.ProjectVault.IsSecretName(database.Credential.Trim()))
+            issues.Add(new ModelIssue($"{path}.database.credential", $"{name}: the credential's name starts with a letter and has only letters, digits, dots, dashes, underscores and colons, in at most 100 characters."));
     }
 
     private static DatabaseConnection? Copy(DatabaseConnection? database)
-        => database is null ? null : new DatabaseConnection { Provider = database.Provider, ReadOnly = database.ReadOnly, Secret = database.Secret };
+        => database is null ? null : new DatabaseConnection
+        {
+            Provider = database.Provider, ReadOnly = database.ReadOnly, Secret = database.Secret, Connector = database.Connector, Credential = database.Credential
+        };
 
     private static readonly char[] SheetNameCharacters = [':', '\\', '/', '?', '*', '[', ']'];
 

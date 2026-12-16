@@ -6,7 +6,7 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 
 const at = '2026-11-29T10:00:00Z'
 const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
-const project = { id: 'p1', name: 'Project Tracker', slug: 'project-tracker', description: null, rootNamespace: 'ProjectTracker', provider: 'SqlLite', role: 'Owner', created: at }
+const project = { id: 'p1', name: 'Project Tracker', slug: 'project-tracker', description: null, rootNamespace: 'ProjectTracker', provider: 'Sqlite', role: 'Owner', created: at }
 const environments = [
   { slug: 'development', name: 'Development', description: 'Where builders work', order: 0, configured: true, isDefault: true, connectionString: null, appliedCommit: 'abcdef1234', appliedAt: at, resultLimit: 2000 },
   { slug: 'production', name: 'Production', description: null, order: 1, configured: true, isDefault: false, connectionString: null, appliedCommit: '9876543210', appliedAt: at, resultLimit: 2000 }

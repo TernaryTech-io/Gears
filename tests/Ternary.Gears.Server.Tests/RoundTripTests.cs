@@ -23,7 +23,7 @@ public class RoundTripTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var admin = await app.ActivateAsync();
-        var project = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "SqlLite" }, Json));
+        var project = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "Sqlite" }, Json));
         var id = project.GetProperty("id").GetString()!;
         var token = (await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/tokens", new { name = "cli" }, Json))).GetProperty("token").GetString()!;
 

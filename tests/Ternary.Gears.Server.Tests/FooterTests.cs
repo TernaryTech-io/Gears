@@ -19,7 +19,7 @@ public class FooterTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Online Shop", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         var footerPath = $"/api/projects/{id}/footer";
         object Footer(params object[] components) => new { footer = new { name = "Footer", components } };
         object Link(string name, object target) => new { id = name, type = "link", name, props = new { text = name, target } };

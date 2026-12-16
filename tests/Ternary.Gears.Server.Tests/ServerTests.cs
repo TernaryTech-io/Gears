@@ -101,7 +101,7 @@ public class ServerTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var admin = await app.ActivateAsync();
-        var project = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Secret", provider = "SqlLite" }, Json));
+        var project = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Secret", provider = "Sqlite" }, Json));
         await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/users", new { email = "plain@example.com", name = "Plain", password = "correct horse battery" }, Json));
         var plain = await app.LoginAsync("plain@example.com", "correct horse battery");
         await plain.PostAsJsonAsync("/api/auth/password", new { currentPassword = "correct horse battery", newPassword = "plain user passphrase" }, Json);
@@ -159,7 +159,7 @@ public class ModelEndpointTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var admin = await app.ActivateAsync();
-        var project = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Shop", provider = "SqlLite" }, Json));
+        var project = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Shop", provider = "Sqlite" }, Json));
         var id = project.GetProperty("id").GetString();
 
         var model = await Ok<JsonElement>(await admin.GetAsync($"/api/projects/{id}/model"));
@@ -179,7 +179,7 @@ public class ModelEndpointTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var admin = await app.ActivateAsync();
-        var sqlite = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Lite", provider = "SqlLite" }, Json));
+        var sqlite = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Lite", provider = "Sqlite" }, Json));
         // A server database needs its connection string from the start.
         await Problem(await admin.PostAsJsonAsync("/api/projects", new { name = "Pg" }, Json), 400, "validation");
         var pg = await Ok<JsonElement>(await admin.PostAsJsonAsync("/api/projects", new { name = "Pg", connectionString = "Host=db;Database=pg;Username=app;Password=first" }, Json));

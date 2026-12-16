@@ -69,6 +69,11 @@ public enum PropertyKind
     /// stack) and its width on a desktop, a tablet and a phone.
     /// </summary>
     ColumnSpans,
+    /// <summary>
+    /// A hero's slides: a list of <see cref="HeroSlide"/>, each with its own slot and background (none,
+    /// a color or a picture, with an optional fade to transparent).
+    /// </summary>
+    Slides,
     /// <summary>An input's validation rules: a list of <see cref="ValidationRule"/>.</summary>
     Rules,
     /// <summary>A select's options: a list of <see cref="SelectOption"/>.</summary>
@@ -124,7 +129,14 @@ public enum PropertyKind
     /// <summary>A menu's items: <c>{ id, label, icon, disabled, danger, divider }</c> (<see cref="MenuItem"/>).</summary>
     MenuItems,
     /// <summary>Where a link goes: <c>{ to, page, values, url, newTab }</c> (<see cref="LinkTarget"/>).</summary>
-    Link
+    Link,
+    /// <summary>A Module component's data inputs: for each, by name, the page's data item it's given (of the input's kind and model).</summary>
+    ModuleDataInputs,
+    /// <summary>
+    /// A container's filters (<see cref="ContainerFilter"/>): each a model's, added to the filters of every
+    /// component inside it that reads a Model item of that model.
+    /// </summary>
+    ContainerFilters
 }
 
 /// <summary>Shows a property in the inspector only while another one has one of these values (the stack's settings while the layout is a stack).</summary>
@@ -232,6 +244,9 @@ public sealed record ComponentType(string Type, string Label, string Icon, strin
     /// <summary>The values others can read of it (<see cref="ComponentCatalog.StateOf"/>).</summary>
     public IReadOnlyList<StateDefinition> State => ComponentCatalog.StateOf(this);
 
+    /// <summary>Whether it's always as wide as where it is (12 columns): a hero.</summary>
+    public bool WholeWidth => Type == ComponentCatalog.Hero;
+
     /// <summary>How its height is decided (<see cref="ComponentCatalog.SizingOf"/>).</summary>
     public ComponentSizing Sizing => ComponentCatalog.SizingOf(Type);
 }
@@ -292,6 +307,16 @@ public static class ComponentCatalog
     /// <summary>Columns side by side (<see cref="PageColumn"/>), each a stack of components: how a page lays components beside each other.</summary>
     public const string ColumnsType = "columns";
 
+    /// <summary>
+    /// A hero: slides (<see cref="HeroSlide"/>) shown one at a time, fading from one to the next, each
+    /// a container on its own background; always 12 columns wide, and on the page itself it can reach
+    /// the window's edges.
+    /// </summary>
+    public const string Hero = "hero";
+
+    /// <summary>The most slides a hero has.</summary>
+    public const int MaxSlides = 12;
+
     /// <summary>The Field setting every input has: in a form, the model's property it edits.</summary>
     private static readonly PropertyDefinition FormFieldProperty = new("field", "Field", "Content", PropertyKind.FormField)
     {
@@ -304,6 +329,14 @@ public static class ComponentCatalog
 
     /// <summary>Whether a type repeats its template for each row (the List view and the Grid view).</summary>
     public static bool IsRepeating(string type) => type is ListView or GridView;
+
+    /// <summary>The kinds of data item a component's data properties take (page-data-plan.md): a form edits a Record item's record; the rest show rows.</summary>
+    public static IReadOnlyList<string> KindsFor(string type)
+        => type == Form ? [DataItemKinds.Record] : [DataItemKinds.Model, DataItemKinds.Query];
+
+    /// <summary>The state a data item of <paramref name="kind"/> gives expressions: <c>record</c> and <c>found</c> for a Record item, <c>total</c> for the others.</summary>
+    public static IReadOnlyList<string> ItemStateFor(string kind)
+        => kind == DataItemKinds.Record ? ["loading", "error", "record", "found"] : ["loading", "error", "total"];
 
     /// <summary>Whether a type is an input (it holds a value that's typed or chosen).</summary>
     public static bool IsInput(string type) => InputValues.ContainsKey(type);
@@ -381,7 +414,7 @@ public static class ComponentCatalog
 
     /// <summary>The types with no height of their own: their place's (<see cref="ComponentSizing.Fixed"/>). Charts are too.</summary>
     private static readonly HashSet<string> Placed =
-        ["image", "circularImage", "icon", "divider", "imageGrid", "pdfViewer", "iframe", "html", "textArea", "codeEditor", "richTextEditor", "listBox", "recordFiles"];
+        ["image", "circularImage", "icon", "divider", "imageGrid", "pdfViewer", "iframe", "html", "textArea", "codeEditor", "richTextEditor", "listBox", "recordFiles", Hero];
 
     /// <summary>How a type's height is decided: it holds others, it takes its place's, or it hugs its content.</summary>
     public static ComponentSizing SizingOf(string type) =>
@@ -441,12 +474,15 @@ public static class ComponentCatalog
             case "tabbedContainer":
                 state.Add(new("tab", "text", "The tab shown (its value)."));
                 break;
+            case Hero:
+                state.Add(new("slide", "text", "The slide shown (its id)."));
+                break;
             case "dataItem":
                 state.AddRange([new("loading", "boolean", "Whether a component reading it is loading."),
                     new("error", "text", "Why the last load failed; empty when it didn't."),
-                    new("total", "number", "How many rows its filters give."),
-                    new("record", "object", "When it loads one record: the record, by field; null while it loads or when there's none."),
-                    new("found", "boolean", "When it loads one record: whether there's one.")]);
+                    new("total", "number", "A Model or Query item: how many rows it has."),
+                    new("record", "object", "A Record item: the record, by field; null while it loads or when there's none."),
+                    new("found", "boolean", "A Record item: whether there's one.")]);
                 break;
             case PageType:
                 state.Add(new("params", "object", "The values in the page's address, by name."));
@@ -582,6 +618,14 @@ public static class ComponentCatalog
     /// layout (a grid, or a stack with its direction, distribution, alignment, gap and wrapping),
     /// and its padding and margin.
     /// </summary>
+    /// <summary>A container's filters, which the components inside it reading a Model item of the filter's model add to their own (Page-Data-Plan Q2).</summary>
+    private static PropertyDefinition ContainerFilters() => new("filters", "Filters", Content, PropertyKind.ContainerFilters)
+    {
+        Default = new JsonArray(),
+        Help = "Filters on a model, for every component inside that reads a Model item of it, on top of its own: a dashboard's date range, say. "
+            + "A value can be fixed, a component's or an expression's."
+    };
+
     private static IEnumerable<PropertyDefinition> ContainerProperties(string title, bool header, bool footer) =>
     [
         .. header
@@ -1081,7 +1125,7 @@ public static class ComponentCatalog
     public const string EditableTable = "editableTable";
 
     /// <summary>A data component's binding before one is chosen.</summary>
-    private static JsonObject NoData() => new() { ["item"] = null, ["pageSize"] = 25, ["filter"] = null, ["sort"] = null };
+    private static JsonObject NoData() => new() { ["item"] = null, ["pageSize"] = 25, ["filters"] = new JsonArray(), ["sort"] = null };
 
     /// <summary>
     /// What Table and Advanced table share: the data and columns, selection and sorting, the look
@@ -1233,6 +1277,11 @@ public static class ComponentCatalog
                     Options = NotificationPositions,
                     Help = "Where its notifications show: Show notification's, and its toasts'."
                 },
+                new("header", "Show the header", Appearance, PropertyKind.Boolean)
+                {
+                    Default = true,
+                    Help = "Whether the page's header (its title, or the breadcrumbs) shows at the top. Off, a Full width hero first on the page reaches up to the navigation."
+                },
                 new("footer", "Show the footer", Appearance, PropertyKind.Boolean)
                 {
                     Default = true,
@@ -1374,7 +1423,7 @@ public static class ComponentCatalog
             [new("column", "Column", SlotLayout.Stack, ListProperty: "columns")]),
 
         new("container", "Container", "box", "Containers", "A card around other components, laid out on its own grid or in a stack.", ComponentPlacement.Content, "container", 6, 30,
-            [.. ContainerProperties("Container", header: true, footer: true)],
+            [.. ContainerProperties("Container", header: true, footer: true), ContainerFilters()],
             [FooterButtonClick],
             [new("show", "Show", "Shows the container.", []), new("hide", "Hide", "Hides the container.", [])],
             [new("body", "Body", SlotLayout.Grid, LayoutProperty: "display")]),
@@ -1386,6 +1435,10 @@ public static class ComponentCatalog
                 new("inputs", "Inputs", Content, PropertyKind.ModuleInputs)
                 {
                     Default = new JsonObject(), Help = "Each input's value: fixed, or an expression ({{ ordersTable.selectedRow.CustomerId }}). Left empty, its default."
+                },
+                new("dataInputs", "Data inputs", Content, PropertyKind.ModuleDataInputs)
+                {
+                    Default = new JsonObject(), Help = "The page's data item each of its data inputs reads: one of the same kind and model (a Record of Customer). One that's given none reads nothing."
                 },
                 // Its place is a least height: a form that grows with its record makes it taller, not a scroll bar.
                 Height(),
@@ -1404,17 +1457,12 @@ public static class ComponentCatalog
                 new("data", "Data", Content, PropertyKind.Data)
                 {
                     Default = NoData(),
-                    Help = "One of the page's data items, reading a model of the Project Database: the record's model. Saved through the environment's app."
+                    Help = "One of the page's Record items, of a model of the Project Database or a read-write database: the record it edits or shows. Saved through the environment's app."
                 },
                 new("mode", "Mode", Content, PropertyKind.Choice)
                 {
                     Default = "create", Options = [new("create", "Create"), new("edit", "Edit"), new("view", "View")],
-                    Help = "Create a record, or edit or show the one whose Id is Record."
-                },
-                new("recordId", "Record", Content, PropertyKind.Text)
-                {
-                    Default = "", MaxLength = 500, Bindable = true, ShowWhen = new("mode", ["edit", "view"]),
-                    Help = "The record's Id, usually an expression: {{ ticketsTable.selectedRow.Id }}, {{ page.params.ticket }}. It loads again when it changes."
+                    Help = "Create a record, or edit or show its Record item's record."
                 },
                 .. ContainerProperties("Form", header: true, footer: false),
                 new("showFooter", "Footer", Content, PropertyKind.Boolean) { Default = true, Help = "Submit and Reset. Without it, buttons call submit() and reset()." },
@@ -1438,7 +1486,6 @@ public static class ComponentCatalog
                 new("submit", "Submit", "Checks the inputs and saves the record. It fails when it isn't saved.", []),
                 new("reset", "Reset", "Goes back to the record (or, creating, the start).", []),
                 new("clear", "Clear", "Empties every input.", []),
-                new("load", "Load", "Loads a record by its Id, to edit.", [new("id", "Id", PropertyKind.Text, true)]),
                 new("setMode", "Set mode", "Creates, edits or views.", [new("mode", "Mode", PropertyKind.Text, true)]),
                 new("validate", "Validate", "Checks every input and shows what's wrong.", []),
                 new("show", "Show", "Shows the form.", []),
@@ -1451,6 +1498,7 @@ public static class ComponentCatalog
             "A container whose header folds its body away and opens it again.", ComponentPlacement.Content, "collapsibleContainer", 6, 30,
             [
                 .. ContainerProperties("Collapsible container", header: false, footer: true),
+                ContainerFilters(),
                 new("collapsed", "Collapsed", Interaction, PropertyKind.Boolean) { Default = false, Bindable = true, Help = "Folded when the page opens." }
             ],
             [new("expand", "Expand", "The body is opened."), new("collapse", "Collapse", "The body is folded away."), FooterButtonClick],
@@ -1479,7 +1527,8 @@ public static class ComponentCatalog
                 new("showFooter", "Footer", Content, PropertyKind.Boolean) { Default = true, Help = "Previous and Next." },
                 new("previousLabel", "Previous label", Content, PropertyKind.Text) { Default = "Previous", MaxLength = 50, ShowWhen = new("showFooter", ["true"]) },
                 new("nextLabel", "Next label", Content, PropertyKind.Text) { Default = "Next", MaxLength = 50, ShowWhen = new("showFooter", ["true"]) },
-                .. ContainerProperties("", header: false, footer: false).Where(p => p.Key != "title")
+                .. ContainerProperties("", header: false, footer: false).Where(p => p.Key != "title"),
+                ContainerFilters()
             ],
             [new("stepChange", "Step change", "Another step is shown.")],
             [
@@ -1515,7 +1564,8 @@ public static class ComponentCatalog
                     Options = [new("both", "Icon and label"), new("label", "Label"), new("icon", "Icon")],
                     Help = "With the icon alone, the label is the tab's tooltip."
                 },
-                .. ContainerProperties("", header: false, footer: true).Where(p => p.Key != "title")
+                .. ContainerProperties("", header: false, footer: true).Where(p => p.Key != "title"),
+                ContainerFilters()
             ],
             [new("tabChange", "Tab change", "Another tab is shown."), FooterButtonClick],
             [
@@ -1524,6 +1574,62 @@ public static class ComponentCatalog
                 new("hide", "Hide", "Hides the container.", [])
             ],
             [new("tab", "Tab", SlotLayout.Grid, LayoutProperty: "display", ListProperty: "tabs")]),
+
+        new(Hero, "Hero", "carousel-horizontal", "Containers",
+            "Slides shown one at a time, fading from one to the next, each a container of its own on a picture, a color or nothing; dots move between them. "
+            + "Always the whole width: the theme's page width, or the window's.",
+            ComponentPlacement.Content, "hero", 12, 50,
+            [
+                new("slides", "Slides", Content, PropertyKind.Slides)
+                {
+                    Default = new JsonArray(
+                        new JsonObject { ["id"] = "slide1", ["label"] = "Slide 1", ["background"] = "none" },
+                        new JsonObject { ["id"] = "slide2", ["label"] = "Slide 2", ["background"] = "none" }),
+                    Help = "Each slide holds its own components, on its own background. Choose a slide's dot on the canvas to edit it."
+                },
+                new("fullWidth", "Full width", Appearance, PropertyKind.Boolean)
+                {
+                    Default = false,
+                    Help = "Out to the window's edges (beside the navigation), as the footer is; otherwise the theme's page width. On the page itself, not inside another component."
+                },
+                new("indicators", "Indicators", Appearance, PropertyKind.Choice)
+                {
+                    Default = "horizontal",
+                    Options = [new("horizontal", "Across the bottom", Icon: "dots"), new("vertical", "Down the side", Icon: "dots-vertical"), new("none", "None", Icon: "circle-off")],
+                    Help = "Dots, one for each slide; clicking one shows it."
+                },
+                new("showArrows", "Arrows", Appearance, PropertyKind.Boolean) { Default = false, Help = "Previous and next, at the sides." },
+                new("controls", "Dots and arrows", Appearance, PropertyKind.Choice)
+                {
+                    Default = "auto",
+                    Options = [new("auto", "Auto"), new("light", "Light"), new("dark", "Dark")],
+                    Help = "Auto: white on a picture or a color, the text's color on a slide without a background."
+                },
+                new("autoPlay", "Auto play", Interaction, PropertyKind.Boolean) { Default = false, Help = "Moves on to the next slide by itself, after the last back to the first. It waits while the pointer is on it." },
+                new("interval", "Every", Interaction, PropertyKind.Number) { Default = 5, Min = 1, Max = 600, Unit = "s", ShowWhen = new("autoPlay", ["true"]) },
+                .. ContainerProperties("", header: false, footer: false)
+                    .Where(p => p.Key is not ("title" or "height"))
+                    .Select(p => p.Key switch
+                    {
+                        "display" => p with { Default = "stack" },
+                        "distribute" or "align" => p with { Default = "center" },
+                        "showBorder" => p with { Default = false },
+                        "margin" => p with { Default = "none" },
+                        _ => p
+                    })
+            ],
+            [
+                new("click", "Click", "A slide is clicked (not a button, link or field on it). A handler can be for one slide, or any.", "slides"),
+                new("slideChange", "Slide change", "Another slide is shown.")
+            ],
+            [
+                new("next", "Next", "Shows the next slide (after the last, the first).", []),
+                new("previous", "Previous", "Shows the slide before (before the first, the last).", []),
+                new("setSlide", "Set slide", "Shows a slide, by its id.", [new("slide", "Slide", PropertyKind.Text, true)]),
+                new("show", "Show", "Shows the hero.", []),
+                new("hide", "Hide", "Hides the hero.", [])
+            ],
+            [new("slide", "Slide", SlotLayout.Grid, LayoutProperty: "display", ListProperty: "slides")]),
 
         new("fileInput", "File input", "file-upload", "Forms",
             "A file, picked or dropped, kept in the environment's File Storage. Its value is the file's id, name, size and type, as JSON; with Several files, a JSON list of them.",
@@ -2556,11 +2662,17 @@ public static class ComponentCatalog
     public static readonly ComponentType DataItemType = new("dataItem", "Data item", "database", "", "Data a page's components read.", ComponentPlacement.Page,
         "data", 0, 0, [],
         [
-            new("load", "Load", "Every component reading it has its rows."),
-            new("error", "Error", "A component reading it couldn't load its rows."),
-            new("notFound", "Not found", "It loads one record, and there's none with that id (or no id).")
+            new("load", "Load", "Every component reading it has its rows (a Record item: its record)."),
+            new("error", "Error", "A component reading it couldn't load its rows (a Record item: its record)."),
+            new("notFound", "Not found", "A Record item: there's no record with that id (or no id, or no parent record).")
         ],
-        [new("refresh", "Refresh", "Every component reading it loads again.", [])],
+        [
+            new("refresh", "Refresh", "Every component reading it loads again.", []),
+            new("setRecord", "Set record",
+                "A Record item (not a child): reads the record with this id (by its Found by field) instead of its Record id's, until its Record id's value changes "
+                + "or another is set. An empty id reads none. Its children, and every component reading it, follow.",
+                [new("id", "Id", PropertyKind.Text, true)])
+        ],
         []);
 
     /// <summary>The catalog as the Studio gets it.</summary>

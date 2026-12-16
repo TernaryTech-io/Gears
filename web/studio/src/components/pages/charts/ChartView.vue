@@ -26,7 +26,7 @@ export interface ChartState { selectedPoint: Record<string, unknown> | null; dat
 const emit = defineEmits<{ pointClick: []; load: []; error: []; state: [state: ChartState] }>()
 
 const scope = useDataScope(() => props.component)
-const binding = computed(() => bindingOf(props.prop('data'), scope, props.valueOf))
+const binding = computed(() => bindingOf(props.prop('data'), scope))
 const mapping = computed(() => mappingOf(props.prop('chart')))
 const custom = computed(() => props.component.type === 'customChart')
 const request = computed(() => requestOf(props.component.type, mapping.value))

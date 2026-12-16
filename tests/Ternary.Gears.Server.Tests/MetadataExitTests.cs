@@ -25,7 +25,7 @@ public class MetadataExitTests
     private const string Csv = "Number;Name\n1042;Bridge\n2001;Tunnel\n";
 
     [Fact]
-    public Task Sqlite() => ExitAsync("SqlLite", null);
+    public Task Sqlite() => ExitAsync("Sqlite", null);
 
     [Fact]
     public Task LiteDb() => ExitAsync("LiteDb", null);

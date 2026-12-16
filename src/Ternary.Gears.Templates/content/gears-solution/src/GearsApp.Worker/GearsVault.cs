@@ -2,7 +2,7 @@
 using ModelLibrary = GearsApp.Models.ModelLibrary;
 using Ternary.Data;
 using Ternary.Data.GearsProvider;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Vault;
 
@@ -28,7 +28,7 @@ public class GearsVaultSecret : RecordBase, IGearsVaultRecord
     public string? UpdatedBy { get; set; }
 }
 
-/// <summary>Registers the environment's vault for node types: its secrets (<see cref="IGearsSecrets"/>) and credentials (<see cref="IIntegrationCredentials"/>).</summary>
+/// <summary>Registers the environment's vault for node types: its secrets (<see cref="IGearsSecrets"/>) and credentials (<see cref="IConnectorCredentials"/>).</summary>
 public static class GearsVault
 {
     /// <summary>
@@ -45,7 +45,7 @@ public static class GearsVault
         services.AddSingleton<IGearsSecrets>(sp => new StoredSecrets(
             () => [.. sp.GetRequiredService<GearsVaultProvider>().Find<GearsVaultSecret>(q => q.ToList()).Select(s => new StoredSecret(s.Name, s.ProtectedValue))],
             configuration[StoredSecrets.KeySetting]));
-        services.AddSingleton<IIntegrationCredentials>(sp => new VaultCredentials(sp.GetRequiredService<IGearsSecrets>()));
+        services.AddSingleton<IConnectorCredentials>(sp => new VaultCredentials(sp.GetRequiredService<IGearsSecrets>()));
         return services;
     }
 }

@@ -152,7 +152,7 @@ function acceptCheck(updated: RecordModel[]) {
   for (const extra of updated.slice(at.length)) doc.value.models.push({ ...extra, source: source.value })
   select(sel.value.m)
 }
-/** Whether the selected source keeps documents (MongoDB, LiteDB): collections, whose documents embed models. */
+/** Whether the selected source keeps documents (MongoDB, LiteDB, Azure Cosmos DB): collections, whose documents embed models. */
 const documentSource = computed(() => isDocumentProvider(selectedSource.value?.database?.provider))
 /** Whether a relation is an embedded model's, saved inside the record's documents. */
 const embeds = (r: RelationModel) => r.kind === 'EmbedsOne' || r.kind === 'EmbedsMany'

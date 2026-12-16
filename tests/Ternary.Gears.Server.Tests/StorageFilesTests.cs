@@ -29,7 +29,7 @@ public class StorageFilesTests
         {
             using var app = new GearsApp(Edition.Enterprise);
             var owner = await app.ActivateAsync();
-            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Filed", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Filed", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
             await SaveModelAsync(owner, id, new { models = new[] { new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } } } });
             var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
             var development = $"/api/projects/{id}/environments/development";

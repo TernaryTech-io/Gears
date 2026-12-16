@@ -26,7 +26,7 @@ public class AiChatServerTests
             new Text("I added a Customer with a name."));
         using var app = new GearsApp(Edition.Enterprise, services => services.AddHttpClient(GearsAi.ClientName).ConfigurePrimaryHttpMessageHandler(() => provider));
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Field Desk", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Field Desk", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         var viewer = await MemberAsync(app, owner, id, "vic@example.com", "Viewer");
         var turn = new { place = "model-builder", history = Array.Empty<object>(), message = "A customer list, please.", context = "The Model Builder." };
 

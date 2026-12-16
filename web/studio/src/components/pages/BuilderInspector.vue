@@ -30,8 +30,11 @@ import LinkField from './LinkField.vue'
 import FieldsField from './FieldsField.vue'
 import FormFieldField from './FormFieldField.vue'
 import ModuleInputsField from './ModuleInputsField.vue'
+import ModuleDataInputsField from './ModuleDataInputsField.vue'
+import ContainerFiltersField from './ContainerFiltersField.vue'
+import SlidesField from './SlidesField.vue'
 import { api, errorText } from '../../api'
-import { fieldsFor, savesTo, usePageData, visibleItems } from './pageData'
+import { fieldsFor, savesTo, usePageData } from './pageData'
 
 const props = defineProps<{ pageNameProblem: (name: string) => string | null }>()
 const emit = defineEmits<{ renamePage: [name: string]; deletePage: []; error: [message: string] }>()
@@ -73,7 +76,7 @@ const formItem = computed(() => {
   if (c?.type !== 'form') return null
   const binding = c.props?.data
   const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
-  const item = name ? (visibleItems(builder.page.value).get(c.id) ?? []).find(i => i.name === name) : null
+  const item = name ? (builder.page.value.data ?? []).find(i => i.name === name) : null
   return item && savesTo(pageData?.schema.value ?? null, item) ? item : null
 })
 const formModelName = computed(() => formItem.value?.model ?? '')
@@ -130,10 +133,10 @@ function detach() {
 // ---- Tabs ----
 type InspectorTab = 'properties' | 'events' | 'data'
 /** A property choosing the component's data (a data item, a form's field): it's under Data. */
-const isDataProperty = (d: PropertyDefinition) => d.kind === 'Data' || d.kind === 'FormField'
+const isDataProperty = (d: PropertyDefinition) => d.kind === 'Data' || d.kind === 'FormField' || d.kind === 'ContainerFilters'
 const dataProperties = computed(() => (component.value ? type.value.properties.filter(p => isDataProperty(p) && applies(p)) : []))
 const hasEvents = computed(() => !footerMode.value && (type.value.events.length > 0 || type.value.methods.length > 0) && !(moduleMode.value && !component.value))
-const hasData = computed(() => !footerMode.value && (!component.value || builder.holdsData(component.value) || dataProperties.value.length > 0))
+const hasData = computed(() => !footerMode.value && (!component.value || dataProperties.value.length > 0))
 const tab = ref<InspectorTab>('properties')
 const tabs = computed(() => [
   { label: 'Properties', value: 'properties' },
@@ -172,6 +175,8 @@ function applyName() {
 // Its place on a grid, in columns and rows; in a stack, only its width and height.
 const onGrid = computed(() => location.value?.layout === 'Grid' && !!component.value?.layout)
 const inStack = computed(() => location.value?.layout === 'Stack' && !!component.value)
+/** A hero: always 12 columns wide, from the first. */
+const wholeWidth = computed(() => !!component.value && builder.types.get(component.value.type)?.wholeWidth === true)
 function setSize(key: 'w' | 'h', value: number | null | undefined) {
   const target = component.value
   if (!target || value == null) return
@@ -245,6 +250,8 @@ const where = computed(() => {
           <template v-for="definition in dataProperties" :key="`${builder.selected.value ?? PAGE}.${definition.key}`">
             <DataField v-if="definition.kind === 'Data'" :definition="definition" :component="component!"
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
+            <ContainerFiltersField v-else-if="definition.kind === 'ContainerFilters'" :definition="definition" :component="component!"
+              :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <FormFieldField v-else :definition="definition" :component="component!" :value="builder.prop(component, definition.key)" :disabled="disabled" />
           </template>
           <div v-if="component?.type === 'form'" class="vstack gap-1">
@@ -254,9 +261,9 @@ const where = computed(() => {
           </div>
         </div>
       </section>
-      <section v-if="!component || builder.holdsData(component)" class="inspector-section">
+      <section v-if="!component" class="inspector-section">
         <h4 class="inspector-section-title">Data items</h4>
-        <DataItemsSection :key="component?.id ?? 'page'" :disabled="disabled" :owner="component" />
+        <DataItemsSection :disabled="disabled" />
       </section>
       <section v-if="!component" class="inspector-section">
         <h4 class="inspector-section-title">Variables</h4>
@@ -331,6 +338,8 @@ const where = computed(() => {
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <MediaSourceField v-else-if="(definition.kind === 'Image' || definition.kind === 'Pdf') && component" :definition="definition" :component="component"
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
+            <SlidesField v-else-if="definition.kind === 'Slides' && component" :definition="definition" :component="component"
+              :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <ImagesField v-else-if="definition.kind === 'Images' && component" :definition="definition"
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <GalleryField v-else-if="definition.kind === 'Gallery' && component" :definition="definition" :component="component"
@@ -343,6 +352,8 @@ const where = computed(() => {
               :value="builder.prop(component, definition.key)" :disabled="disabled" @change="v => builder.setProp(component!.id, definition.key, v)" />
             <template v-else-if="definition.key === 'module' && component?.type === 'module'" />
             <ModuleInputsField v-else-if="definition.kind === 'ModuleInputs' && component" :definition="definition" :component="component"
+              :value="builder.prop(component, definition.key)" :disabled="disabled" />
+            <ModuleDataInputsField v-else-if="definition.kind === 'ModuleDataInputs' && component" :definition="definition" :component="component"
               :value="builder.prop(component, definition.key)" :disabled="disabled" />
             <FormFieldField v-else-if="definition.kind === 'FormField' && component" :definition="definition" :component="component"
               :value="builder.prop(component, definition.key)" :disabled="disabled" />
@@ -361,8 +372,8 @@ const where = computed(() => {
           </div>
           <template v-if="section === 'Spacing' && onGrid">
             <div class="place-grid">
-              <label for="place-column">Column<TInputNumber id="place-column" :model-value="component!.layout!.x + 1" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setPlace('x', v == null ? v : v - 1)" /></label>
-              <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout!.w" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setPlace('w', v)" /></label>
+              <label for="place-column">Column<TInputNumber id="place-column" :model-value="component!.layout!.x + 1" size="sm" :min="1" :max="12" :disabled="disabled || wholeWidth" @update:model-value="v => setPlace('x', v == null ? v : v - 1)" /></label>
+              <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout!.w" size="sm" :min="1" :max="12" :disabled="disabled || wholeWidth" @update:model-value="v => setPlace('w', v)" /></label>
               <label for="place-row">Row<TInputNumber id="place-row" :model-value="component!.layout!.y + 1" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('y', v == null ? v : v - 1)" /></label>
               <label for="place-height">Height<TInputNumber id="place-height" :model-value="component!.layout!.h" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('h', v)" /></label>
             </div>
@@ -374,17 +385,17 @@ const where = computed(() => {
       <section v-if="inStack" class="inspector-section">
         <h4 class="inspector-section-title">Size</h4>
         <div class="place-grid">
-          <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout?.w ?? 12" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setSize('w', v)" /></label>
+          <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout?.w ?? 12" size="sm" :min="1" :max="12" :disabled="disabled || wholeWidth" @update:model-value="v => setSize('w', v)" /></label>
           <label for="place-height">Height<TInputNumber id="place-height" :model-value="component!.layout?.h ?? builder.types.get(component!.type)?.height ?? 5" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setSize('h', v)" /></label>
         </div>
-        <div class="small text-secondary">In a stack: columns of 12 wide, rows high (rows of {{ builder.catalog.rowHeight }} px at comfortable density).</div>
+        <div class="small text-secondary">In a stack: columns of 12 wide, rows high (rows of {{ builder.catalog.rowHeight }} px at comfortable density).{{ wholeWidth ? ` A ${builder.types.get(component!.type)?.label.toLowerCase()} is always the whole width.` : '' }}</div>
       </section>
 
       <section v-if="onGrid && !sections.some(s => s.section === 'Spacing')" class="inspector-section">
         <h4 class="inspector-section-title">Spacing</h4>
         <div class="place-grid">
-          <label for="place-column">Column<TInputNumber id="place-column" :model-value="component!.layout!.x + 1" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setPlace('x', v == null ? v : v - 1)" /></label>
-          <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout!.w" size="sm" :min="1" :max="12" :disabled="disabled" @update:model-value="v => setPlace('w', v)" /></label>
+          <label for="place-column">Column<TInputNumber id="place-column" :model-value="component!.layout!.x + 1" size="sm" :min="1" :max="12" :disabled="disabled || wholeWidth" @update:model-value="v => setPlace('x', v == null ? v : v - 1)" /></label>
+          <label for="place-width">Width<TInputNumber id="place-width" :model-value="component!.layout!.w" size="sm" :min="1" :max="12" :disabled="disabled || wholeWidth" @update:model-value="v => setPlace('w', v)" /></label>
           <label for="place-row">Row<TInputNumber id="place-row" :model-value="component!.layout!.y + 1" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('y', v == null ? v : v - 1)" /></label>
           <label for="place-height">Height<TInputNumber id="place-height" :model-value="component!.layout!.h" size="sm" :min="1" :disabled="disabled" @update:model-value="v => setPlace('h', v)" /></label>
         </div>

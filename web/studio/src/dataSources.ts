@@ -5,7 +5,7 @@
 // environment's file is uploaded to Gears, which writes it into that environment's Project
 // Database, and each environment's connection string is in its Vault.
 import { toIdentifier, toTitleCase } from './casing'
-import type { CsvSettings, DatabaseProvider, DataSourceKind, DataSourceLoad, DataSourceModel, DataSourceSheet, ModelDocument, PropertyModel, RecordModel, RelationModel, XlsxSettings } from './api'
+import type { CsvSettings, DatabaseKind, DatabaseProvider, DataSourceKind, DataSourceLoad, DataSourceModel, DataSourceSheet, ModelDocument, PropertyModel, RecordModel, RelationModel, XlsxSettings } from './api'
 
 export const defaultCsvSettings = (): CsvSettings => ({
   rowsToSkip: 0, separator: '', trimData: false, headerMode: 'HeaderPresent', validateColumnCount: false,
@@ -18,11 +18,14 @@ export const defaultXlsxSettings = (): XlsxSettings => ({ headerRow: 1 })
 export const kindLabels: Record<DataSourceKind, string> = { Csv: 'CSV file', Xlsx: 'XLSX workbook', Database: 'Database' }
 
 /** The databases a Database Data Source can connect to, as people know them. */
-export const providerLabels: Record<DatabaseProvider, string> = { MsSql: 'SQL Server', PgSql: 'PostgreSQL', MySql: 'MySQL', SqlLite: 'SQLite', MongoDb: 'MongoDB', LiteDb: 'LiteDB' }
+export const providerLabels: Record<DatabaseProvider, string> = {
+  MsSql: 'SQL Server', PgSql: 'PostgreSQL', MySql: 'MySQL', Sqlite: 'SQLite', DuckDb: 'DuckDB', Snowflake: 'Snowflake',
+  MongoDb: 'MongoDB', LiteDb: 'LiteDB', Cosmos: 'Azure Cosmos DB'
+}
 
-/** Whether a database keeps documents (MongoDB, LiteDB): collections, read by sampling, whose documents embed others. */
+/** Whether a database keeps documents (MongoDB, LiteDB, Azure Cosmos DB): collections (containers), read by sampling, whose documents embed others. */
 export function isDocumentProvider(provider: DatabaseProvider | null | undefined) {
-  return provider === 'MongoDb' || provider === 'LiteDb'
+  return provider === 'MongoDb' || provider === 'LiteDb' || provider === 'Cosmos'
 }
 
 /** A relation's kind in words: "Has one", "Embeds a list of". */
@@ -56,9 +59,13 @@ export const connectionExamples: Record<DatabaseProvider, string> = {
   MsSql: 'Server=crm.example.com;Database=Crm;User Id=gears_reader;Password=…;TrustServerCertificate=true',
   PgSql: 'Host=crm.example.com;Port=5432;Database=crm;Username=gears_reader;Password=…',
   MySql: 'Server=crm.example.com;Port=3306;Database=crm;Uid=gears_reader;Pwd=…',
-  SqlLite: 'Data Source=C:\\data\\crm.db',
+  Sqlite: 'Data Source=C:\\data\\crm.db',
+  DuckDb: 'Data Source=C:\\data\\crm.duckdb',
+  Snowflake: 'account=myorg-crm;user=GEARS_READER;password=…;db=CRM;schema=PUBLIC;warehouse=REPORTING',
   MongoDb: 'mongodb://gears_reader:…@crm.example.com:27017/crm',
-  LiteDb: 'Filename=C:\\data\\crm.db'
+  LiteDb: 'Filename=C:\\data\\crm.db',
+  // The account's connection string, with the database added.
+  Cosmos: 'AccountEndpoint=https://crm.documents.azure.com:443/;AccountKey=…;Database=crm'
 }
 
 /** The Project Database's value in the Data Source selects (a select treats an empty value as no choice). */
@@ -186,4 +193,13 @@ export function staleReasons(load: DataSourceLoad, source: DataSourceModel | und
   const properties = (model?.properties ?? []).map(p => `${p.name}:${p.type}:${p.column}:${!!p.required}`).join('|')
   if (properties !== load.properties.map(p => `${p.name}:${p.type}:${p.column}:${p.required}`).join('|')) reasons.push('The model changed since.')
   return reasons
+}
+
+/** What a connector's database still needs before it can connect: its required settings (by label), and its credential. */
+export function databaseMissing(kind: DatabaseKind, settings: Record<string, unknown>, credential: string | null | undefined): string[] {
+  return [
+    ...kind.settings.filter(f => f.required && (settings[f.name] === undefined || settings[f.name] === null || String(settings[f.name]).trim() === ''))
+      .map(f => f.label),
+    ...(kind.credentials && !credential ? ['a credential'] : [])
+  ]
 }

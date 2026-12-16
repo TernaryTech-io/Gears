@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // A Form in the app (and on the Page Builder's canvas, its body the builder's surface): a card with
 // its title, its inputs (on its grid or in its stack), and Submit and Reset in its footer (with
-// what went wrong, if it didn't save). It opens in its mode: creating, at
-// its inputs' defaults; editing or viewing, the record its Record names, loaded again when that
-// changes. The runtime keeps its state and does the work (pageRuntime's forms).
-import { computed, onMounted, watch } from 'vue'
+// what went wrong, if it didn't save). It opens in its mode: creating, at its inputs' defaults;
+// editing or viewing, its Record item's record, shown again whenever the item reads it again. The
+// runtime keeps its state and does the work (pageRuntime's forms).
+import { computed, onMounted } from 'vue'
 import type { PageComponent } from '../../../api'
 import { containerLook, stackLook } from '../../pages/look'
 import { slotsOf } from '../../pages/slots'
@@ -25,10 +25,6 @@ const list = computed(() => props.component.slots?.[slot.value?.name ?? 'body'] 
 const state = computed(() => runtime.forms[props.component.id])
 
 onMounted(() => void runtime.openForm(props.component))
-// Editing or viewing: its record again when Record changes.
-watch(() => String(prop('recordId') ?? '').trim(), (now, before) => {
-  if (now !== before && state.value && state.value.mode !== 'create') void runtime.call(props.component.name, 'setMode', { mode: state.value.mode })
-})
 
 const submitLabel = computed(() => String(prop('submitLabel') ?? '') || 'Submit')
 const resetLabel = computed(() => String(prop('resetLabel') ?? ''))

@@ -77,6 +77,9 @@ public sealed class PackageFeeds(IDataSourceProvider<IGearsRecord, Key> db, ISec
         return List();
     }
 
+    /// <summary>A feed's password or token, unprotected, for a <c>nuget.config</c> Gears writes and deletes (installing a connector); null for none.</summary>
+    public string? Password(GearsPackageFeed feed) => feed.Password is null ? null : protector.Unprotect(feed.Password);
+
     private static bool IsSource(string? source)
         => !string.IsNullOrWhiteSpace(source)
             && (Uri.TryCreate(source.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) || Path.IsPathFullyQualified(source.Trim()));

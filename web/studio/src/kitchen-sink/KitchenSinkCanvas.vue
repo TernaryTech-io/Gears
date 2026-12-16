@@ -6,7 +6,7 @@ import type { ComponentCatalog, PageDocument } from '../api'
 import type { FullTheme } from '../appTheme'
 import { builderKey, createBuilder } from '../components/pages/builder'
 import { draggingKey, useDragging } from '../components/pages/dragging'
-import { createPageData, dataScopeKey, pageDataKey, visibleItems } from '../components/pages/pageData'
+import { createPageData, dataScopeKey, pageDataKey } from '../components/pages/pageData'
 import BuilderCanvas from '../components/pages/BuilderCanvas.vue'
 
 const props = defineProps<{ page: PageDocument; catalog: ComponentCatalog; theme: FullTheme; device?: 'desktop' | 'tablet' | 'phone' }>()
@@ -17,7 +17,7 @@ provide(builderKey, builder)
 provide(draggingKey, useDragging(builder))
 provide(pageDataKey, createPageData('kitchen-sink'))
 provide(dataScopeKey, {
-  visible: computed(() => visibleItems(builder.page.value)), pageItems: computed(() => builder.page.value.data ?? []), page: computed(() => null)
+  items: computed(() => builder.page.value.data ?? []), page: computed(() => null)
 })
 </script>
 

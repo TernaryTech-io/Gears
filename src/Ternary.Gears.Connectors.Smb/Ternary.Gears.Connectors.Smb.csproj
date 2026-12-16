@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The SMB connector, shipped with Gears: Windows shares, NAS boxes and Samba as connected storage,
+    signed in with a Vault credential and spoken to in-process (SMBLibrary), so it works the same on
+    Windows, Linux and in containers, with nothing mounted.
+  -->
+  <PropertyGroup>
+    <RootNamespace>Ternary.Gears.Connectors.Smb</RootNamespace>
+    <Description>The Gears SMB connector: Windows shares, NAS boxes and Samba as connected storage, signed in with a Vault credential.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SMBLibrary" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ternary.Gears.Core\Ternary.Gears.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ternary.Gears.Connectors.Smb.Tests" />
+  </ItemGroup>
+
+</Project>

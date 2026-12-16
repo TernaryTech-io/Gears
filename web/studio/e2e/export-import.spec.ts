@@ -30,12 +30,12 @@ test('A project is made from an export, then asks for what it needs', async ({ p
     if (path === '/api/license') return json(route, { state: 'Valid', readOnly: false, growthBlocked: false, edition: 'Team', organization: 'Example', limits: null, usage: { projects: 1, builderSeats: 1, editorSeats: 0, viewers: 0, seats: 1 }, offline: false })
     if (path === '/api/projects') return json(route, [{ id: 'p1', name: 'Tracker', slug: 'tracker', description: null, rootNamespace: 'Tracker', provider: 'PgSql', role: 'Owner', created: at }])
     if (path === '/api/projects/providers')
-      return json(route, ['PgSql', 'SqlLite'].map(provider => ({ provider, navigations: true, references: true, migrations: true, isDefault: provider === 'PgSql' })))
+      return json(route, ['PgSql', 'Sqlite'].map(provider => ({ provider, navigations: true, references: true, migrations: true, isDefault: provider === 'PgSql' })))
     if (path === '/api/imports/plan')
       return json(route, {
         name: 'Tracker', provider: 'PgSql', needs,
         items: [{ kind: 'model', name: 'Ticket', status: 'New' }, { kind: 'page', name: 'Tickets', status: 'New' }, { kind: 'workflow', name: 'notify', status: 'New' }],
-        warnings: ['It was designed on PgSql, and goes on SqlLite: its models are built again for SqlLite.']
+        warnings: ['It was designed on PgSql, and goes on Sqlite: its models are built again for Sqlite.']
       })
     if (path === '/api/imports') return json(route, { project: 'p9', run: { id: 'r1', title: 'Import Tracker', status: 'Running', commit: null, started: at, finished: null, log: null } }, 202)
     if (path === '/api/projects/p9/builds/r1')
@@ -67,14 +67,14 @@ test('A project is made from an export, then asks for what it needs', async ({ p
   await page.getByRole('button', { name: 'Review' }).click()
 
   // The review: what it holds, the provider's warning, and how many things it needs.
-  await expect(page.getByText('designed on PgSql, and goes on SqlLite')).toBeVisible()
+  await expect(page.getByText('designed on PgSql, and goes on Sqlite')).toBeVisible()
   await expect(page.getByText('Ticket', { exact: true })).toBeVisible()
   await expect(page.getByText('5 things to set in Development')).toBeVisible()
   await page.getByRole('button', { name: 'Make Tracker copy' }).click()
 
   // Made: what it needs, each to set.
   await expect(page.getByText('Tracker copy is made')).toBeVisible()
-  expect(calls.find(c => c.path === '/api/imports')?.body).toMatchObject({ name: 'Tracker copy', provider: 'SqlLite', connectionString: null, build: true })
+  expect(calls.find(c => c.path === '/api/imports')?.body).toMatchObject({ name: 'Tracker copy', provider: 'Sqlite', connectionString: null, build: true })
   await expect(page.getByText('Drive.Key')).toBeVisible()
   await expect(page.getByText('Storage Drive')).toBeVisible()
   await page.getByLabel('Hook.Token\'s value').fill('s3cret')

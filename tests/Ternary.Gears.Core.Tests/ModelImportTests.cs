@@ -77,7 +77,7 @@ public sealed class ModelImportTests
         Assert.Equal([0, 1, 2, 3, 4, 5], model.Properties.Select(p => p.Position ?? -1));
         Assert.Contains(result.Warnings, w => w.Contains("SourceId", StringComparison.Ordinal));
         // The models it makes are valid ones.
-        Assert.Empty(ModelMapper.Validate(new ModelDocument { Models = [.. result.Models] }, Ternary.Data.DataSourceProvider.SqlLite));
+        Assert.Empty(ModelMapper.Validate(new ModelDocument { Models = [.. result.Models] }, Ternary.Data.DataSourceProvider.Sqlite));
     }
 
     [Fact]
@@ -156,7 +156,7 @@ public sealed class ModelImportTests
         // Members keep the file's order (relations among the properties), and the models are valid ones.
         Assert.Equal(4, result.Models[0].Relations.Single(r => r.Name == "Customer").Position);
         Assert.Equal(TextCheck.Email, result.Models[1].Properties.Single(p => p.Name == "Email").Check);
-        Assert.Empty(ModelMapper.Validate(new ModelDocument { Models = [.. result.Models] }, Ternary.Data.DataSourceProvider.SqlLite));
+        Assert.Empty(ModelMapper.Validate(new ModelDocument { Models = [.. result.Models] }, Ternary.Data.DataSourceProvider.Sqlite));
     }
 
     [Fact]
@@ -204,7 +204,7 @@ public sealed class ModelImportTests
         var lines = ModelImport.FromJson("""[ { "number": "A1", "lines": [ { "orderId": 7, "item": "Mug" } ] } ]""", "orders.json");
         Assert.Equal("OrderId2", lines.Models.Single(m => m.Name == "Line").Properties[0].Name);
         Assert.Empty(ModelMapper.Validate(new ModelDocument { Models = [.. lines.Models] }, Ternary.Data.DataSourceProvider.PgSql));
-        Assert.Empty(ModelMapper.Validate(new ModelDocument { Models = [.. keyed.Models] }, Ternary.Data.DataSourceProvider.SqlLite));
+        Assert.Empty(ModelMapper.Validate(new ModelDocument { Models = [.. keyed.Models] }, Ternary.Data.DataSourceProvider.Sqlite));
         // Not records, or not JSON / YAML.
         Assert.NotNull(ModelImport.FromJson("[1, 2, 3]", "n.json").Error);
         Assert.StartsWith("That isn't JSON", ModelImport.FromJson("{ nope", "n.json").Error, StringComparison.Ordinal);

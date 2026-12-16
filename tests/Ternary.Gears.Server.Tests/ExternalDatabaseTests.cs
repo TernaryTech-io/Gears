@@ -25,7 +25,7 @@ public class ExternalDatabaseTests
             "No Ternary.Gears.Core in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Crm Mill", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Crm Mill", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new { models = new[] { new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } } } });
 
         // The other application's database, and its connection string in Development's Vault.
@@ -44,7 +44,7 @@ public class ExternalDatabaseTests
             new { description = "The CRM", value = connection }, Json));
         var parsed = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/environments/development/data-sources/schema/models", new
         {
-            provider = "SqlLite", secret = "CrmDatabase.ConnectionString", tables = new[] { new { name = "crm_accounts" } }, taken = new[] { "Note" }
+            provider = "Sqlite", secret = "CrmDatabase.ConnectionString", tables = new[] { new { name = "crm_accounts" } }, taken = new[] { "Note" }
         }, Json));
         var account = JsonNode.Parse(parsed.GetProperty("models")[0].GetRawText())!;
         Assert.Equal("CrmAccount", (string?)account["name"]);
@@ -65,7 +65,7 @@ public class ExternalDatabaseTests
         document["dataSources"] = new JsonArray(new JsonObject
         {
             ["name"] = "CRM Database", ["kind"] = "Database",
-            ["database"] = new JsonObject { ["provider"] = "SqlLite", ["readOnly"] = true, ["secret"] = "CrmDatabase.ConnectionString" }
+            ["database"] = new JsonObject { ["provider"] = "Sqlite", ["readOnly"] = true, ["secret"] = "CrmDatabase.ConnectionString" }
         });
         await SaveModelAsync(owner, id, JsonDocument.Parse(document.ToJsonString()).RootElement);
 
@@ -94,7 +94,7 @@ public class ExternalDatabaseTests
             }
         }, Json));
         await RunSucceedsAsync(owner, id, await Ok<JsonElement>(await owner.PostAsync($"/api/projects/{id}/nodes/refresh", null)));
-        Assert.Contains("services.UseSqlLiteDataSource(typeof(ICRMDatabase), crmDatabase);",
+        Assert.Contains("services.UseSqliteDataSource(typeof(ICRMDatabase), crmDatabase);",
             await File.ReadAllTextAsync(Path.Combine(app.DataPath, "repos", "crm-mill", "src", "CrmMill.Worker", "GearsWorkDatabases.cs")));
         var catalog = await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/nodes"));
         Assert.Contains(catalog.GetProperty("nodeTypes").EnumerateArray(), t => t.GetProperty("key").GetString() == "ExternalDatabase");

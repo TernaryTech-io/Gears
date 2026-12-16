@@ -36,7 +36,7 @@ public class ExportDependenciesTests
         export.Files[".gears/storage.json"] = JsonNode.Parse("""{ "storages": [ { "name": "Drive", "kind": "Path", "rules": [ { "path": "/in", "fileType": "Contract" } ] }, { "name": "Other", "kind": "Path" } ] }""");
         export.Files[".gears/pages/Projects.json"] = JsonNode.Parse("""
             { "name": "Projects",
-              "data": [ { "id": "d1", "name": "open", "query": "q1" }, { "id": "d2", "name": "ledger", "source": "Books", "model": "Ledger" } ],
+              "data": [ { "id": "d1", "name": "open", "kind": "query", "query": "q1" }, { "id": "d2", "name": "ledger", "source": "Books", "model": "Ledger" } ],
               "components": [
                 { "id": "m", "type": "module", "props": { "module": "Project form" } },
                 { "id": "i", "type": "image", "props": { "src": { "from": "page", "name": "plan.png" } } },

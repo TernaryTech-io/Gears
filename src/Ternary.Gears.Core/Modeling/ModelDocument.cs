@@ -82,7 +82,8 @@ public sealed class DataSourceModel
 
 /// <summary>
 /// A Database Data Source's connection: the database, whether the project only reads it, and the
-/// Vault secret holding each environment's connection string (never in git). See Gears-Plan.md,
+/// Vault secret holding each environment's connection (never in git): a connection string, or a
+/// connector's settings that resolve one (Connectors C4). See Gears-Plan.md,
 /// "Database Data Sources".
 /// </summary>
 public sealed class DatabaseConnection
@@ -94,8 +95,18 @@ public sealed class DatabaseConnection
     /// <summary>A Read-Only Data Source: no creates, updates or deletes, anywhere.</summary>
     public bool ReadOnly { get; set; } = true;
 
-    /// <summary>The Vault secret with the connection string: one name, each environment's own value.</summary>
+    /// <summary>
+    /// The Vault secret with each environment's connection: one name, each environment's own value.
+    /// Without <see cref="Connector"/>, the connection string; with it, the connector's settings
+    /// as JSON (<see cref="Connectors.DatabaseLocation"/>).
+    /// </summary>
     public string Secret { get; set; } = string.Empty;
+
+    /// <summary>The database kind of the connector that resolves the connection (<c>AzureSqlEntra</c>); null for a connection string.</summary>
+    public string? Connector { get; set; }
+
+    /// <summary>The Vault name of the credential the connector signs in with, the same in every environment; null when its kind needs none.</summary>
+    public string? Credential { get; set; }
 }
 
 /// <summary>A workbook's sheet when its data source was made: its name and columns, in order.</summary>

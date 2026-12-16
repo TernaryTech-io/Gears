@@ -60,6 +60,7 @@ public static partial class WorkerProject
             log?.Invoke($"  Brought the Worker in src/{rootNamespace}.Worker into the current layout; its own files stay.");
         AddToSolution(root, rootNamespace);
         AddPackages(root, ternaryDataVersion);
+        changed |= AddShippedConnectors(root, rootNamespace);
         changed |= Refresh(templatesPath, root, rootNamespace, provider);
         changed |= WriteDatabases(root, rootNamespace, sources);
 
@@ -288,14 +289,24 @@ public static partial class WorkerProject
         if (!File.Exists(program))
             changed |= WriteText(program, TemplateEngine.Render(template, $"{TemplateFolder}Program.cs", rootNamespace, parameters));
         var data = WriteData(root, rootNamespace, provider);
-        return MoveOffRuntime(root, rootNamespace) | data || changed;
+        return MoveOffOldPackages(root, rootNamespace) | data || changed;
     }
 
+    /// <summary>The packages Gears' own were once called, and what they're called now.</summary>
+    private static readonly (string Old, string New)[] RenamedPackages =
+    [
+        // The engine moved into Ternary.Gears.Core.
+        ("Ternary.Gears.Runtime", "Ternary.Gears.Core"),
+        // Integrations were renamed connectors (Connectors-Plan C1).
+        ("Ternary.Gears.Integrations.S3", "Ternary.Gears.Connectors.S3")
+    ];
+
     /// <summary>
-    /// A Worker from before the engine moved into Ternary.Gears.Core references its old package
-    /// (Ternary.Gears.Runtime): it references Core's now, in its project and the package versions.
+    /// A Worker from before one of Gears' packages was renamed (<see cref="RenamedPackages"/>)
+    /// references it by its old name: it references the new one now, in its project and the
+    /// package versions.
     /// </summary>
-    internal static bool MoveOffRuntime(string root, string rootNamespace)
+    internal static bool MoveOffOldPackages(string root, string rootNamespace)
     {
         var changed = false;
         foreach (var file in new[] { Path.Combine(Folder(root, rootNamespace), $"{rootNamespace}.Worker.csproj"), Path.Combine(root, "Directory.Packages.props") })
@@ -303,13 +314,23 @@ public static partial class WorkerProject
             if (!File.Exists(file))
                 continue;
             var text = File.ReadAllText(file);
-            var moved = text.Replace("\"Ternary.Gears.Runtime\"", "\"Ternary.Gears.Core\"", StringComparison.Ordinal);
+            var moved = RenamedPackages.Aggregate(text, Moved);
             if (moved == text)
                 continue;
             File.WriteAllText(file, moved);
             changed = true;
         }
         return changed;
+    }
+
+    // The old name becomes the new one; a line with the old one goes when the new one's there too.
+    private static string Moved(string text, (string Old, string New) package)
+    {
+        if (!text.Contains($"\"{package.Old}\"", StringComparison.Ordinal))
+            return text;
+        return text.Contains($"\"{package.New}\"", StringComparison.Ordinal)
+            ? Regex.Replace(text, $@"[ \t]*<Package(Reference|Version)\s+Include=""{Regex.Escape(package.Old)}""[^>]*/>[ \t]*\r?\n?", "")
+            : text.Replace($"\"{package.Old}\"", $"\"{package.New}\"", StringComparison.Ordinal);
     }
 
     /// <summary>The Worker's registration of the Database Data Sources (<see cref="Modeling.DatabaseCode.WorkerRegistration"/>).</summary>
@@ -390,27 +411,57 @@ public static partial class WorkerProject
         File.WriteAllText(solution, text);
     }
 
-    private static void AddPackages(string root, string ternaryDataVersion)
+    /// <summary>
+    /// Gives the package versions the ones the Worker and the app reference when they're missing:
+    /// the engine, each connector shipped with Gears (at <paramref name="ternaryDataVersion"/>),
+    /// and Hosting. Returns whether it changed.
+    /// </summary>
+    internal static bool AddPackages(string root, string ternaryDataVersion)
     {
         var file = Path.Combine(root, "Directory.Packages.props");
         if (!File.Exists(file))
-            return;
+            return false;
         var text = File.ReadAllText(file);
         var newline = text.Contains("\r\n") ? "\r\n" : "\n";
         List<string> lines = [];
         if (!text.Contains("\"Ternary.Gears.Core\"", StringComparison.Ordinal))
             lines.Add($"    <PackageVersion Include=\"Ternary.Gears.Core\" Version=\"{ternaryDataVersion}\" />");
-        if (!text.Contains($"\"{GeneratedWorker.ShippedIntegrationPackage}\"", StringComparison.Ordinal))
-            lines.Add($"    <PackageVersion Include=\"{GeneratedWorker.ShippedIntegrationPackage}\" Version=\"{ternaryDataVersion}\" />");
+        foreach (var shipped in GeneratedWorker.ShippedConnectorPackages)
+            if (!text.Contains($"\"{shipped}\"", StringComparison.Ordinal))
+                lines.Add($"    <PackageVersion Include=\"{shipped}\" Version=\"{ternaryDataVersion}\" />");
         if (!text.Contains("\"Microsoft.Extensions.Hosting\"", StringComparison.Ordinal))
             lines.Add($"    <PackageVersion Include=\"Microsoft.Extensions.Hosting\" Version=\"{ProjectWorkspace.FrameworkPackages["Microsoft.Extensions.Hosting"]}\" />");
         if (lines.Count == 0)
-            return;
+            return false;
         var end = LastItemGroupEnd().Match(text);
         if (!end.Success)
-            return;
+            return false;
         text = text.Insert(end.Index, string.Join(newline, lines) + newline);
         File.WriteAllText(file, text);
+        return true;
+    }
+
+    /// <summary>
+    /// A Worker from before a connector was shipped with Gears (SMB and SFTP, Connectors-Plan C8) references
+    /// the ones there were: it references each now, beside them. Returns whether it changed.
+    /// </summary>
+    internal static bool AddShippedConnectors(string root, string rootNamespace)
+    {
+        var file = Path.Combine(Folder(root, rootNamespace), $"{rootNamespace}.Worker.csproj");
+        if (!File.Exists(file))
+            return false;
+        var text = File.ReadAllText(file);
+        var last = GeneratedWorker.ShippedConnectorPackages
+            .Select(p => Regex.Match(text, $@"^([ \t]*)<PackageReference\s+Include=""{Regex.Escape(p)}""[^>]*/>[ \t]*\r?\n", RegexOptions.Multiline))
+            .Where(m => m.Success).MaxBy(m => m.Index);
+        var missing = GeneratedWorker.ShippedConnectorPackages.Where(p => !text.Contains($"\"{p}\"", StringComparison.Ordinal)).ToList();
+        // A Worker that references none of them was made that way: it's left alone.
+        if (last is null || missing.Count == 0)
+            return false;
+        var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+        text = text.Insert(last.Index + last.Length, string.Concat(missing.Select(p => $"{last.Groups[1].Value}<PackageReference Include=\"{p}\" />{newline}")));
+        File.WriteAllText(file, text);
+        return true;
     }
 
     [GeneratedRegex(@"[ \t]*</ItemGroup>", RegexOptions.RightToLeft)]

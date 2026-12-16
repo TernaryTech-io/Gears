@@ -1,12 +1,16 @@
 <script setup lang="ts">
 // The Outline: the page, the components on its canvas (and what's in them), and its frames, as a
 // tree. It's how hidden side and modal panels are found: selecting one opens it on the canvas.
-// The page's data items are listed first, with how many components read each; a container's or
-// panel's are listed in it.
+// The page's data items are listed first, child items under their parent, with how many
+// components read each.
+import { computed } from 'vue'
+import { kindOf } from '../../api'
 import { useBuilder } from './builder'
+import { itemTree, kindIcons, kindLabels } from './pageData'
 import OutlineNode from './OutlineNode.vue'
 
 const builder = useBuilder()
+const items = computed(() => itemTree(builder.page.value.data ?? []))
 /** Who reads a data item, for its tooltip. */
 function readers(id: string) {
   const users = [...new Set(builder.usersOf(id).map(u => u.component.name))]
@@ -22,8 +26,9 @@ function readers(id: string) {
     </div>
 
     <h4 class="outline-heading">Data</h4>
-    <div v-for="item in builder.page.value.data ?? []" :key="item.id" class="outline-item" :title="readers(item.id)" @click="builder.select(null)">
-      <TIcon :name="item.query ? 'list-search' : 'database'" class="text-secondary" />
+    <div v-for="{ item, depth } in items" :key="item.id" class="outline-item" :style="depth ? { paddingLeft: `${0.5 + depth * 0.9}rem` } : undefined"
+      :title="`${kindLabels[kindOf(item)]} item. ${readers(item.id)}`" @click="builder.select(null)">
+      <TIcon :name="kindIcons[kindOf(item)]" class="text-secondary" />
       <span class="text-truncate font-monospace">{{ item.name }}</span>
       <span class="ms-auto small text-secondary">{{ builder.usersOf(item.id).length }}</span>
     </div>

@@ -148,7 +148,7 @@ public class DataSourceTests
     public void A_workbook_has_a_model_per_sheet_kept_in_the_options_file()
     {
         var document = Staff();
-        Assert.Empty(ModelMapper.Validate(document, DataSourceProvider.SqlLite));
+        Assert.Empty(ModelMapper.Validate(document, DataSourceProvider.Sqlite));
 
         var option = Assert.Single(ExternalDataSources.Options(document));
         Assert.Null(option.Model);
@@ -168,7 +168,7 @@ public class DataSourceTests
         document.Models[1].Sheet = "employees";
         document.Models.Add(new() { Name = "Nowhere", Source = "Staff Book", Properties = [new() { Name = "A", Type = PropertyType.String, Column = 0 }] });
         document.Models.Add(new() { Name = "Odd", Source = "Staff Book", Sheet = "Q1/Q2", Properties = [new() { Name = "A", Type = PropertyType.String, Column = 0 }] });
-        var issues = ModelMapper.Validate(document, DataSourceProvider.SqlLite);
+        var issues = ModelMapper.Validate(document, DataSourceProvider.Sqlite);
         Assert.Contains(issues, i => i.Path == "models[1].sheet" && i.Message == "Team: another model reads the sheet employees.");
         Assert.Contains(issues, i => i.Path == "models[2].sheet" && i.Message == "Nowhere: choose the sheet it reads.");
         Assert.Contains(issues, i => i.Path == "models[3].sheet" && i.Message.Contains("isn't a sheet name Excel allows"));
@@ -238,7 +238,7 @@ public class DataSourceTests
     public void A_database_is_kept_with_its_provider_access_and_vault_secret()
     {
         var document = Crm();
-        Assert.Empty(ModelMapper.Validate(document, DataSourceProvider.SqlLite));
+        Assert.Empty(ModelMapper.Validate(document, DataSourceProvider.Sqlite));
 
         var options = ExternalDataSources.Options(document);
         var crm = options.Single(o => o.Kind == DataSourceKind.Database);
@@ -271,12 +271,12 @@ public class DataSourceTests
         var crm = document.DataSources[1];
         crm.Database!.Provider = DataSourceProvider.MariaDb;
         crm.Database.Secret = "1 bad name";
-        var issues = ModelMapper.Validate(document, DataSourceProvider.SqlLite);
+        var issues = ModelMapper.Validate(document, DataSourceProvider.Sqlite);
         Assert.Contains(issues, i => i.Path == "dataSources[1].database.provider" && i.Message.Contains("not MariaDb"));
         Assert.Contains(issues, i => i.Path == "dataSources[1].database.secret");
 
         crm.Database = null;
-        Assert.Contains(ModelMapper.Validate(document, DataSourceProvider.SqlLite), i => i.Path == "dataSources[1].database");
+        Assert.Contains(ModelMapper.Validate(document, DataSourceProvider.Sqlite), i => i.Path == "dataSources[1].database");
 
         // Its models follow the schema: a column read once, a key numbered from 0, a relation through a property.
         document = Crm();
@@ -284,7 +284,7 @@ public class DataSourceTests
         account.Properties[2].StoredName = "full_name";
         account.Properties[1].Key = 2;
         account.Relations[0].ForeignKey = "Missing";
-        issues = ModelMapper.Validate(document, DataSourceProvider.SqlLite);
+        issues = ModelMapper.Validate(document, DataSourceProvider.Sqlite);
         Assert.Contains(issues, i => i.Message.Contains("more than one property reads the column full_name"));
         Assert.Contains(issues, i => i.Message.Contains("numbered from 0"));
         Assert.Contains(issues, i => i.Path == "models[2].relations[0].name");
@@ -292,13 +292,38 @@ public class DataSourceTests
         // Converters turn values written to it: none on a read-only connection.
         document = Crm();
         document.Models.Single(m => m.Name == "Account").Properties[1].Conversions = [new() { Converter = "Trim" }];
-        Assert.Contains(ModelMapper.Validate(document, DataSourceProvider.SqlLite), i => i.Path == "models[2].properties[1].conversions");
+        Assert.Contains(ModelMapper.Validate(document, DataSourceProvider.Sqlite), i => i.Path == "models[2].properties[1].conversions");
         document.DataSources[1].Database!.ReadOnly = false;
-        Assert.DoesNotContain(ModelMapper.Validate(document, DataSourceProvider.SqlLite), i => i.Path == "models[2].properties[1].conversions");
+        Assert.DoesNotContain(ModelMapper.Validate(document, DataSourceProvider.Sqlite), i => i.Path == "models[2].properties[1].conversions");
 
         Assert.Equal("SalesDatabase.ConnectionString", ExternalDataSources.DefaultSecret("Sales Database"));
         Assert.Equal(ExternalDataSources.InterfaceName("CRM Database")[1..] + ".ConnectionString", ExternalDataSources.DefaultSecret("CRM Database"));
         Assert.True(Vault.ProjectVault.IsSecretName(ExternalDataSources.DefaultSecret("crm_database")));
+    }
+
+    [Fact]
+    public void A_connector_database_is_kept_with_its_kind_and_credential()
+    {
+        var document = Crm();
+        var crm = document.DataSources[1].Database!;
+        crm.Connector = " azure-sql-entra ";
+        crm.Credential = " CrmPrincipal ";
+        Assert.Empty(ModelMapper.Validate(document, DataSourceProvider.Sqlite));
+
+        var options = ExternalDataSources.Options(document).Single(o => o.Kind == DataSourceKind.Database);
+        Assert.Equal(("azure-sql-entra", "CrmPrincipal"), (options.Database!.Connector, options.Database.Credential));
+        var added = ExternalDataSources.CompareOptions(ExternalDataSources.Options(Shop()), document).Single();
+        Assert.Contains("by the azure-sql-entra connector, from the Vault secret CrmDatabase.ConnectionString", added.Description);
+
+        // A credential without a connector means nothing, so it isn't kept.
+        crm.Connector = " ";
+        Assert.Null(ExternalDataSources.Options(document).Single(o => o.Kind == DataSourceKind.Database).Database!.Credential);
+
+        crm.Connector = "not a kind";
+        crm.Credential = "1 bad";
+        var issues = ModelMapper.Validate(document, DataSourceProvider.Sqlite);
+        Assert.Contains(issues, i => i.Path == "dataSources[1].database.connector");
+        Assert.Contains(issues, i => i.Path == "dataSources[1].database.credential");
     }
 
     [Fact]
@@ -318,13 +343,13 @@ public class DataSourceTests
                 command.CommandText = "CREATE TABLE crm_accounts (id INTEGER PRIMARY KEY)";
                 command.ExecuteNonQuery();
             }
-            var test = await runner.TestConnectionAsync(DataSourceProvider.SqlLite, connection);
+            var test = await runner.TestConnectionAsync(DataSourceProvider.Sqlite, connection);
             Assert.NotNull(test.ServerVersion);
 
             // A missing file fails, rather than being made.
             var missing = Path.Combine(folder, $"{Guid.NewGuid():N}.db");
-            var error = await Assert.ThrowsAsync<GearsException>(() => runner.TestConnectionAsync(DataSourceProvider.SqlLite, $"Data Source={missing}"));
-            Assert.StartsWith("SqlLite:", error.Message);
+            var error = await Assert.ThrowsAsync<GearsException>(() => runner.TestConnectionAsync(DataSourceProvider.Sqlite, $"Data Source={missing}"));
+            Assert.StartsWith("SQLite:", error.Message);
             Assert.False(File.Exists(missing));
 
             await Assert.ThrowsAsync<GearsException>(() => runner.TestConnectionAsync(DataSourceProvider.PgSql, "not a connection string"));

@@ -6,7 +6,7 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 
 const at = '2026-11-29T10:00:00Z'
 const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
-const project = { id: 'p1', name: 'Project Tracker', slug: 'project-tracker', description: null, rootNamespace: 'ProjectTracker', provider: 'SqlLite', role: 'Owner', created: at }
+const project = { id: 'p1', name: 'Project Tracker', slug: 'project-tracker', description: null, rootNamespace: 'ProjectTracker', provider: 'Sqlite', role: 'Owner', created: at }
 
 async function serve(page: Page) {
   await page.route(url => url.pathname.startsWith('/api/'), async route => {

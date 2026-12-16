@@ -22,7 +22,7 @@ public class FileStorageTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Office", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Office", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         var files = $"/api/projects/{id}/environments/development/files";
 
         // Before the database exists, reading its file store creates nothing.

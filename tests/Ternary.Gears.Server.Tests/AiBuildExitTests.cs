@@ -53,28 +53,28 @@ public class AiBuildExitTests
           "components": [ { "type": "table", "name": "reportsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "reports", "pageSize": 25 } } } ] } }
         """;
     private const string Reports = """
-        { "page": { "name": "Reports", "props": { "title": "Reports" }, "data": [ { "name": "reports", "model": "ExpenseReport", "sort": { "field": "Title" } } ],
+        { "page": { "name": "Reports", "props": { "title": "Reports" }, "data": [ { "name": "reports", "model": "ExpenseReport" } ],
           "components": [ { "type": "container", "name": "reportsBox", "layout": { "x": 0, "y": 0, "w": 12, "h": 50 }, "props": { "title": "Every report" },
             "slots": { "body": [ { "type": "advancedTable", "name": "reportsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 },
-              "props": { "data": { "item": "reports", "pageSize": 25 }, "columns": [ { "field": "Title" }, { "field": "SubmitterName", "label": "Submitter" },
+              "props": { "data": { "item": "reports", "pageSize": 25, "sort": { "field": "Title" } }, "columns": [ { "field": "Title" }, { "field": "SubmitterName", "label": "Submitter" },
                 { "field": "Total", "format": "currency" }, { "field": "StatusId", "label": "Status", "format": "tag" } ] } } ] } } ] } }
         """;
     private const string ReportPage = """
-        { "page": { "name": "Report", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ page.record.Title }}" },
-          "data": [ { "name": "report", "model": "ExpenseReport", "one": true, "recordId": "{{ page.params.id }}", "pageRecord": true } ],
+        { "page": { "name": "Report", "params": [ { "name": "id", "type": "text" } ], "props": { "title": "{{ report.record.Title }}" },
+          "data": [ { "name": "report", "model": "ExpenseReport", "kind": "record", "recordId": "{{ page.params.id }}" } ],
           "components": [ { "type": "module", "name": "reportDetails", "layout": { "x": 0, "y": 0, "w": 12, "h": 60 },
-            "props": { "module": "ExpenseReport details", "inputs": { "recordId": "{{ page.record.Id }}" } } } ] } }
+            "props": { "module": "ExpenseReport details", "dataInputs": { "record": "report" } } } ] } }
         """;
     // The dashboard: what's waiting, by the status's value (not its key, which each environment's database gives its own).
     private const string Dashboard = """
         { "page": { "name": "Dashboard", "props": { "title": "Dashboard" },
-          "data": [ { "name": "submitted", "model": "ExpenseReport", "filters": [ { "field": "StatusId", "operator": "Equals", "value": "Submitted" } ] },
+          "data": [ { "name": "submitted", "model": "ExpenseReport" },
                     { "name": "reports", "model": "ExpenseReport" } ],
           "components": [
             { "type": "columns", "name": "kpis", "layout": { "x": 0, "y": 0, "w": 12, "h": 1 }, "props": { "columns": [ { "id": "col1", "span": 6, "tablet": 12 }, { "id": "col2", "span": 6, "tablet": 12 } ] },
               "slots": {
                 "col1": [ { "type": "statCard", "name": "waitingCard", "layout": { "x": 0, "y": 0, "w": 12, "h": 10 },
-                  "props": { "label": "Waiting for review", "data": { "item": "submitted" }, "total": { "aggregate": "Count" }, "icon": "hourglass", "color": "warning" } } ],
+                  "props": { "label": "Waiting for review", "data": { "item": "submitted", "filters": [ { "field": "StatusId", "operator": "Equals", "value": "Submitted" } ] }, "total": { "aggregate": "Count" }, "icon": "hourglass", "color": "warning" } } ],
                 "col2": [ { "type": "container", "name": "byStatusBox", "layout": { "x": 0, "y": 0, "w": 12, "h": 47 }, "props": { "title": "Reports by status" },
                   "slots": { "body": [ { "type": "pieChart", "name": "byStatus", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 },
                     "props": { "data": { "item": "reports" }, "chart": { "x": { "field": "StatusId" }, "series": [ { "aggregate": "Count", "label": "Reports" } ] }, "donut": true } } ] } } ]
@@ -102,18 +102,18 @@ public class AiBuildExitTests
         await Ok<JsonElement>(await owner.PutAsJsonAsync("/api/ai/settings", new { enabled = true, protocol = "Messages", apiKey = "sk-ant-test", model = "claude-opus-5-5", access = "Builders" }, Json));
 
         // ---- Planned: the database first; a question as a card, and the turn waits; then, answered, the plan ----
-        var asked = Events(await (await owner.PostAsJsonAsync("/api/ai/plan", new { message = "An expense tracker.", provider = "SqlLite" }, Json)).Content.ReadAsStringAsync());
+        var asked = Events(await (await owner.PostAsJsonAsync("/api/ai/plan", new { message = "An expense tracker.", provider = "Sqlite" }, Json)).Content.ReadAsStringAsync());
         Assert.Contains("Who approves a report?", OfType(asked, "questions").Single().GetProperty("text").GetString());
         Assert.Empty(OfType(asked, "plan"));
         Assert.Contains("database is SQLite", provider.Requests[0].Body["system"]!.ToJsonString());
         var answered = Events(await (await owner.PostAsJsonAsync("/api/ai/plan", new
         {
-            history = new[] { new { role = "user", text = "An expense tracker." } }, message = "My answers:\n- Who approves a report? The submitter's manager", provider = "SqlLite"
+            history = new[] { new { role = "user", text = "An expense tracker." } }, message = "My answers:\n- Who approves a report? The submitter's manager", provider = "Sqlite"
         }, Json)).Content.ReadAsStringAsync());
         var plan = JsonDocument.Parse(OfType(answered, "plan").Single().GetProperty("text").GetString()!).RootElement;
 
         // ---- Made step by step: the models; then the sample data fails, and the build waits ----
-        var made = Events(await (await owner.PostAsJsonAsync("/api/ai/scaffold", new { name = "Expense Desk", provider = "SqlLite", plan, build = true }, Json)).Content.ReadAsStringAsync());
+        var made = Events(await (await owner.PostAsJsonAsync("/api/ai/scaffold", new { name = "Expense Desk", provider = "Sqlite", plan, build = true }, Json)).Content.ReadAsStringAsync());
         var id = OfType(made, "project").Single().GetProperty("text").GetString()!;
         var builds = $"/api/projects/{id}/ai/builds";
         var latest = await Ok<JsonElement>(await owner.GetAsync($"{builds}/latest"));
@@ -165,9 +165,12 @@ public class AiBuildExitTests
         Assert.Equal(2, failed.Count);
         Assert.All(failed, t => Assert.StartsWith("The provider had a problem.", t.GetProperty("error").GetString()));
 
-        // ---- The dashboard reads by the status's value: the two reports waiting ----
+        // ---- The dashboard's card filters by the status's value: the two reports waiting ----
+        // (The page sends the card's filter; the server turns the value into the environment's record.)
         var data = $"/api/projects/{id}/environments/development/page-data";
-        var waiting = await Ok<JsonElement>(await owner.PostAsJsonAsync(data, new { page = "Dashboard", item = "submitted", skip = 0, take = 25 }, Json));
+        var submitted = new { kind = "group", logic = "And", children = new[] { new { kind = "condition", field = "StatusId", @operator = "Equals", value = "Submitted" } } };
+        var waiting = await Ok<JsonElement>(await owner.PostAsJsonAsync(data,
+            new { page = "Dashboard", item = "submitted", component = "waitingCard", filter = submitted, skip = 0, take = 25 }, Json));
         Assert.Equal(2, waiting.GetProperty("rows").GetArrayLength());
         var page = await owner.GetStringAsync($"/api/projects/{id}/pages/Dashboard");
         Assert.Contains("\"Submitted\"", page);
@@ -178,7 +181,7 @@ public class AiBuildExitTests
         await RunSucceedsAsync(owner, id, await Ok<JsonElement>(await owner.PostAsync($"/api/projects/{id}/environments/testing/promotion/preview", null)));
         await RunSucceedsAsync(owner, id, await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/environments/testing/promotion", new { commit = head, confirmed = true }, Json)));
         var inTesting = await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/environments/testing/page-data",
-            new { page = "Dashboard", item = "submitted", skip = 0, take = 25 }, Json));
+            new { page = "Dashboard", item = "submitted", component = "waitingCard", filter = submitted, skip = 0, take = 25 }, Json));
         Assert.Equal(0, inTesting.GetProperty("rows").GetArrayLength());
     }
 }

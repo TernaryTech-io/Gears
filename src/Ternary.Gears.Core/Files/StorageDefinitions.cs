@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Views;
 
 namespace Ternary.Gears.Files;
@@ -19,7 +19,7 @@ public sealed class StorageDefinition
     /// <summary>What it's for.</summary>
     public string? Description { get; set; }
 
-    /// <summary>Its storage kind (<c>Path</c>, <c>S3</c>, or an integration's).</summary>
+    /// <summary>Its storage kind (<c>Path</c>, <c>S3</c>, or a connector's).</summary>
     public string Kind { get; set; } = "";
 
     /// <summary>Whether the app manages it (only Gears and the app write it; Gears can make it), or it's connected (managed elsewhere).</summary>
@@ -114,7 +114,7 @@ public static partial class StorageDefinitions
         if (!IsName(storage.Name))
             yield return $"A storage's name has 1 to {MaxName} letters, digits, dashes and underscores, starting with a letter.";
         if (kind is null)
-            yield return storage.Kind.Length == 0 ? "Pick the storage's kind." : $"Gears has no storage kind {storage.Kind}: is its integration added and built?";
+            yield return storage.Kind.Length == 0 ? "Pick the storage's kind." : $"Gears has no storage kind {storage.Kind}: is its connector added and built?";
         else if (kind.Credentials is not null && string.IsNullOrWhiteSpace(storage.Credential))
             yield return $"{kind.Name} storages sign in: pick a credential.";
         else if (storage.Credential is { Length: > 0 } credential && !CredentialName().IsMatch(credential))

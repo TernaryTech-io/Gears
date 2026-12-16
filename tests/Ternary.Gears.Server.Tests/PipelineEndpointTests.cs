@@ -38,7 +38,7 @@ public class PipelineEndpointTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Mill", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Mill", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await Problem(await owner.PostAsJsonAsync($"/api/projects/{id}/pipelines", Greetings(), Json), 409, "conflict");
         await SaveModelAsync(owner, id, new { models = new[] { new { name = "Person", relations = Array.Empty<object>(), properties = new object[] { new { name = "Name", type = "String", nullable = false, required = true, maxLength = 100 } } } } });
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");

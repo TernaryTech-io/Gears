@@ -109,13 +109,13 @@ public class NodePackageTests
         try
         {
             TemplateEngine.Instantiate(Path.Combine(Templates, "gears-solution"), source, "Shop",
-                new Dictionary<string, string> { ["provider"] = "SqlLite", ["ternaryDataVersion"] = "1.0.0-dev.7" },
+                new Dictionary<string, string> { ["provider"] = "Sqlite", ["ternaryDataVersion"] = "1.0.0-dev.7" },
                 path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
             Directory.CreateDirectory(Path.Combine(source, ".gears", "nodes"));
             File.WriteAllBytes(Path.Combine(source, ".gears", "nodes", "Acme.Nodes.nupkg"), Nupkg());
             File.WriteAllBytes(Path.Combine(source, ".gears", "nodes", "Broken.nupkg"), Encoding.UTF8.GetBytes("hello"));
 
-            var written = GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.SqlLite, [], "9.9.9");
+            var written = GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.Sqlite, [], "9.9.9");
             Assert.Equal(["Acme.Nodes"], written.Packages.Select(p => p.Id));
             Assert.Equal(["Broken.nupkg: That isn't a NuGet package (.nupkg)."], written.Problems);
 
@@ -139,16 +139,16 @@ public class NodePackageTests
 
             // Written again with nothing changed, it touches nothing; a removed package's assemblies go.
             var stamp = File.GetLastWriteTimeUtc(GeneratedWorker.ProjectFile(target, "Shop"));
-            GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.SqlLite, [], "9.9.9");
+            GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.Sqlite, [], "9.9.9");
             Assert.Equal(stamp, File.GetLastWriteTimeUtc(GeneratedWorker.ProjectFile(target, "Shop")));
             File.Delete(Path.Combine(source, ".gears", "nodes", "Acme.Nodes.nupkg"));
-            Assert.Empty(GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.SqlLite, [], "9.9.9").Packages);
+            Assert.Empty(GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.Sqlite, [], "9.9.9").Packages);
             Assert.False(Directory.Exists(Path.Combine(worker, "nodes", "Acme.Nodes")));
             Assert.DoesNotContain("Node packages", File.ReadAllText(GeneratedWorker.ProjectFile(target, "Shop")));
 
             // A Worker still in the repository: its own code is compiled in, without its Gears-owned files.
-            WorkerProject.Add(Templates, source, "Shop", DataSourceProvider.SqlLite, "1.0.0-dev.7");
-            GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.SqlLite, [], "9.9.9");
+            WorkerProject.Add(Templates, source, "Shop", DataSourceProvider.Sqlite, "1.0.0-dev.7");
+            GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.Sqlite, [], "9.9.9");
             project = File.ReadAllText(GeneratedWorker.ProjectFile(target, "Shop"));
             Assert.Contains("The repository's Worker", project);
             Assert.Contains("Shop.Worker/Program.cs", project);
@@ -168,7 +168,7 @@ public class NodePackageTests
         try
         {
             TemplateEngine.Instantiate(Path.Combine(Templates, "gears-solution"), source, "Shop",
-                new Dictionary<string, string> { ["provider"] = "SqlLite", ["ternaryDataVersion"] = "1.0.0-dev.7" },
+                new Dictionary<string, string> { ["provider"] = "Sqlite", ["ternaryDataVersion"] = "1.0.0-dev.7" },
                 path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
             var pipelines = Directory.CreateDirectory(Path.Combine(source, ".gears", "pipelines")).FullName;
             void Save(params string[] nodes) => File.WriteAllText(Path.Combine(pipelines, "orders.json"), new Pipelines.PipelineDefinition
@@ -180,7 +180,7 @@ public class NodePackageTests
             File.WriteAllText(Path.Combine(pipelines, "broken.json"), "{ not json");
             Save("stamp", "check");
 
-            GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.SqlLite, [], "9.9.9");
+            GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.Sqlite, [], "9.9.9");
             var folder = Path.Combine(Path.GetDirectoryName(GeneratedWorker.ProjectFile(target, "Shop"))!, "CodeNodes");
             Assert.Equal([Pipelines.Standard.CodeNodes.FileName("orders", "check"), Pipelines.Standard.CodeNodes.FileName("orders", "stamp")],
                 Directory.GetFiles(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal));
@@ -192,13 +192,40 @@ public class NodePackageTests
             Assert.Contains("CodeBodies.FromAssemblies", File.ReadAllText(Path.Combine(target, "src", "Shop.Worker", "GearsWorker.cs")));
 
             Save("stamp");
-            GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.SqlLite, [], "9.9.9");
+            GeneratedWorker.Write(Templates, source, target, "Shop", DataSourceProvider.Sqlite, [], "9.9.9");
             Assert.Equal([Pipelines.Standard.CodeNodes.FileName("orders", "stamp")], Directory.GetFiles(folder).Select(Path.GetFileName));
         }
         finally
         {
             Directory.Delete(source, recursive: true);
             Directory.Delete(target, recursive: true);
+        }
+    }
+
+    // A NuGet folder source finds {Id}.{Version}.nupkg only: the Worker and app restore kept packages
+    // from .gears/nodes, so they're kept under that name, and ones kept as {Id}.nupkg are renamed.
+    [Fact]
+    public void Kept_packages_are_named_with_their_version()
+    {
+        var root = Directory.CreateTempSubdirectory("gears-kept-").FullName;
+        try
+        {
+            var nodes = Directory.CreateDirectory(Path.Combine(root, ".gears", "nodes")).FullName;
+            File.WriteAllBytes(Path.Combine(nodes, "Acme.Nodes.nupkg"), Nupkg());
+            File.WriteAllBytes(Path.Combine(nodes, "Broken.nupkg"), Encoding.UTF8.GetBytes("hello"));
+
+            Assert.Equal(["Acme.Nodes.nupkg"], NodePackageFile.NameKept(root));
+            Assert.Equal(["Acme.Nodes.1.2.0.nupkg", "Broken.nupkg"], Directory.GetFiles(nodes).Select(Path.GetFileName).Order());
+            Assert.Empty(NodePackageFile.NameKept(root));
+
+            // A newer version replaces the older one's file.
+            var bytes = Nupkg(version: "1.3.0");
+            NodePackageFile.Keep(root, NodePackageFile.Read(bytes, "Shop"), bytes);
+            Assert.Equal(["Acme.Nodes.1.3.0.nupkg", "Broken.nupkg"], Directory.GetFiles(nodes).Select(Path.GetFileName).Order());
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
         }
     }
 
@@ -211,7 +238,7 @@ public class NodePackageTests
         try
         {
             TemplateEngine.Instantiate(Path.Combine(Templates, "gears-solution"), root, "Shop",
-                new Dictionary<string, string> { ["provider"] = "SqlLite", ["ternaryDataVersion"] = "1.0.0-dev.7" },
+                new Dictionary<string, string> { ["provider"] = "Sqlite", ["ternaryDataVersion"] = "1.0.0-dev.7" },
                 path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
             var nodes = Directory.CreateDirectory(Path.Combine(root, ".gears", "nodes")).FullName;
             File.WriteAllBytes(Path.Combine(nodes, "Acme.Nodes.nupkg"), Nupkg());
@@ -227,7 +254,7 @@ public class NodePackageTests
             }.ToJson());
 
             List<string> log = [];
-            Assert.True(WorkerProject.Ensure(Templates, root, "Shop", DataSourceProvider.SqlLite, "1.0.0-dev.7", [], log.Add));
+            Assert.True(WorkerProject.Ensure(Templates, root, "Shop", DataSourceProvider.Sqlite, "1.0.0-dev.7", [], log.Add));
             Assert.True(WorkerProject.IsCurrent(root, "Shop"));
             Assert.Contains(log, l => l.Contains("Added the Worker to the repository"));
             Assert.Contains(log, l => l.Contains("Acme.Nodes: its node project in nodes/ is referenced now"));
@@ -253,7 +280,7 @@ public class NodePackageTests
             Assert.Contains("<Project Path=\"nodes/Acme.Nodes/Acme.Nodes.csproj\" />", solution);
 
             // Again, nothing changes.
-            Assert.False(WorkerProject.Ensure(Templates, root, "Shop", DataSourceProvider.SqlLite, "1.0.0-dev.7", []));
+            Assert.False(WorkerProject.Ensure(Templates, root, "Shop", DataSourceProvider.Sqlite, "1.0.0-dev.7", []));
         }
         finally
         {
@@ -270,9 +297,9 @@ public class NodePackageTests
         try
         {
             TemplateEngine.Instantiate(Path.Combine(Templates, "gears-solution"), root, "Shop",
-                new Dictionary<string, string> { ["provider"] = "SqlLite", ["ternaryDataVersion"] = "1.0.0-dev.7" },
+                new Dictionary<string, string> { ["provider"] = "Sqlite", ["ternaryDataVersion"] = "1.0.0-dev.7" },
                 path => !path.StartsWith(WorkerProject.TemplateFolder, StringComparison.Ordinal));
-            WorkerProject.Add(Templates, root, "Shop", DataSourceProvider.SqlLite, "1.0.0-dev.7");
+            WorkerProject.Add(Templates, root, "Shop", DataSourceProvider.Sqlite, "1.0.0-dev.7");
             var worker = WorkerProject.Folder(root, "Shop");
             File.WriteAllText(Path.Combine(worker, WorkerProject.TargetsFile), "<Project />");
             File.WriteAllText(Path.Combine(worker, "GearsWork.cs"), "// an older one");
@@ -282,7 +309,7 @@ public class NodePackageTests
             Assert.False(WorkerProject.IsCurrent(root, "Shop"));
 
             List<string> log = [];
-            Assert.True(WorkerProject.Ensure(Templates, root, "Shop", DataSourceProvider.SqlLite, "1.0.0-dev.7", [], log.Add));
+            Assert.True(WorkerProject.Ensure(Templates, root, "Shop", DataSourceProvider.Sqlite, "1.0.0-dev.7", [], log.Add));
             Assert.True(WorkerProject.IsCurrent(root, "Shop"));
             Assert.Contains(log, l => l.Contains("into the current layout"));
             Assert.Contains("AddPipelineStore", File.ReadAllText(Path.Combine(worker, "GearsWork.cs")));

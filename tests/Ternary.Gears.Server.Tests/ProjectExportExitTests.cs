@@ -64,7 +64,7 @@ public class ProjectExportExitTests
             var owner = await app.ActivateAsync();
 
             // ---- The project to export ----
-            var source = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Field Office", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var source = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Field Office", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
             await SaveFileCategoriesAsync(owner, source, "Agreements");
             await SaveModelAsync(owner, source, new
             {
@@ -92,7 +92,7 @@ public class ProjectExportExitTests
                 page = new
                 {
                     name = "Engagements",
-                    data = new[] { new { id = "d-all", name = "all", query, filters = Array.Empty<object>() } },
+                    data = new[] { new { id = "d-all", name = "all", kind = "query", query } },
                     components = new object[]
                     {
                         new { id = "t", type = "table", name = "engagements", layout = new { x = 0, y = 0, w = 12, h = 30 }, props = new { data = new { item = "all", pageSize = 25 } } },
@@ -140,10 +140,10 @@ public class ProjectExportExitTests
             Assert.Equal("All engagements", export.GetProperty("savedQueries")[0].GetProperty("name").GetString());
 
             // ---- A new project from it, built ----
-            var plan = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/imports/plan", new { export, provider = "SqlLite" }, Json));
+            var plan = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/imports/plan", new { export, provider = "Sqlite" }, Json));
             Assert.Empty(plan.GetProperty("warnings").EnumerateArray());
             Assert.All(plan.GetProperty("items").EnumerateArray(), i => Assert.Equal("New", i.GetProperty("status").GetString()));
-            var created = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/imports", new { export, name = "Field Office Copy", provider = "SqlLite", build = true }, Json));
+            var created = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/imports", new { export, name = "Field Office Copy", provider = "Sqlite", build = true }, Json));
             var copy = created.GetProperty("project").GetString()!;
             await RunSucceedsAsync(owner, copy, created);
             var env = $"/api/projects/{copy}/environments/development";

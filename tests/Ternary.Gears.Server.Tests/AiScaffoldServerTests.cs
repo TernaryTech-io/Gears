@@ -48,7 +48,7 @@ public class AiScaffoldServerTests
             new Text("Added a customer and two jobs."),
             // the page,
             new Tool("save_page", """
-                { "page": { "name": "Jobs", "data": [ { "name": "jobs", "model": "Job", "filters": [] } ],
+                { "page": { "name": "Jobs", "data": [ { "name": "jobs", "model": "Job" } ],
                   "components": [ { "type": "table", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "jobs", "pageSize": 25 } } } ] } }
                 """),
             new Text("Made the Jobs page."),
@@ -69,7 +69,7 @@ public class AiScaffoldServerTests
         Assert.Empty((await Ok<JsonElement>(await owner.GetAsync("/api/projects"))).EnumerateArray());
 
         // Approved: the project's made, built by the AI step by step, each step its own change, then built.
-        var made = Events(await (await owner.PostAsJsonAsync("/api/ai/scaffold", new { name = "Field Desk", provider = "SqlLite", plan, build = true }, Json)).Content.ReadAsStringAsync());
+        var made = Events(await (await owner.PostAsJsonAsync("/api/ai/scaffold", new { name = "Field Desk", provider = "Sqlite", plan, build = true }, Json)).Content.ReadAsStringAsync());
         Assert.Equal(["project", "staged"], made.Take(2).Select(e => e.GetProperty("type").GetString()));
         var id = TextOf(made, "project")!;
         Assert.Equal(["AI: Add the model Customer, add the model Job", "AI: Add the sample data for Customer, add the sample data for Job", "AI: Add the page Jobs", "AI: Change the menu"],

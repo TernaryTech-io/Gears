@@ -21,9 +21,11 @@ public static partial class PageRules
     /// The file format's version. 2: a component that holds others has a Height (Fit content or
     /// Fixed) instead of "Expand content to fit" (<see cref="Upgrade"/>). 3: the page, its split
     /// panels and a module are stacks (components one under another, Columns side by side) rather
-    /// than grids (<see cref="Restack"/>).
+    /// than grids (<see cref="Restack"/>). 4: data items are the page's only, each a Model, Record or
+    /// Query item (page-data-plan.md); components filter, sort and transform them. Older pages' data
+    /// items aren't brought over: they need setting up again.
     /// </summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>The most columns a Columns component has.</summary>
     public const int MaxColumnSpans = 12;
@@ -158,8 +160,8 @@ public static partial class PageRules
     /// <summary>The most data items a page has.</summary>
     public const int MaxDataItems = 50;
 
-    /// <summary>The most filters a data item has.</summary>
-    public const int MaxItemFilters = 10;
+    /// <summary>The most filters a component has on its data.</summary>
+    public const int MaxFilters = 10;
 
     /// <summary>How deep containers nest.</summary>
     public const int MaxDepth = 8;
@@ -210,28 +212,6 @@ public static partial class PageRules
     }
 
     /// <summary>
-    /// Each component with the data items it can read, nearest first: those of the containers and
-    /// panels it's in (and its own), then the page's. <c>Outer</c> is what its container can read.
-    /// </summary>
-    public static IEnumerable<(PageComponent Component, IReadOnlyList<DataItem> Visible, IReadOnlyList<DataItem> Outer)> Scopes(PageDocument page)
-    {
-        static IEnumerable<(PageComponent, IReadOnlyList<DataItem>, IReadOnlyList<DataItem>)> Walk(IEnumerable<PageComponent> components, IReadOnlyList<DataItem> outer)
-        {
-            foreach (var component in components)
-            {
-                IReadOnlyList<DataItem> visible = component.Data.Count > 0
-                    ? [.. component.Data, .. outer.Where(o => component.Data.All(i => i.Name != o.Name))]
-                    : outer;
-                yield return (component, visible, outer);
-                foreach (var children in component.Slots.Values)
-                    foreach (var inner in Walk(children, visible))
-                        yield return inner;
-            }
-        }
-        return Walk(page.Components, page.Data).Concat(Walk(page.Frames, page.Data));
-    }
-
-    /// <summary>
     /// A page's Module components against the modules there are: each names one, sets only its
     /// inputs, and sets those it requires.
     /// </summary>
@@ -256,15 +236,38 @@ public static partial class PageRules
                 issues.Add(new(page.Name, $"{component.Name}.inputs", $"{module.Name} has no input {unknown}."));
             foreach (var input in module.Inputs.Where(i => i.Required && (given[i.Name] is null || AsString(given[i.Name]) is "")))
                 issues.Add(new(page.Name, $"{component.Name}.inputs", $"{module.Name} needs its input {input.Name}."));
+            // Its data inputs: each given one of the page's items, of the input's kind and model (and data source).
+            var mapped = component.Props.GetValueOrDefault("dataInputs") as JsonObject ?? [];
+            foreach (var (inputName, value) in mapped)
+            {
+                var path = $"{component.Name}.dataInputs";
+                if (module.DataInputs.FirstOrDefault(i => i.Name == inputName) is not { } input)
+                {
+                    issues.Add(new(page.Name, path, $"{module.Name} has no data input {inputName}."));
+                    continue;
+                }
+                if (AsString(value) is not { Length: > 0 } itemName)
+                    continue;
+                if (page.Data.FirstOrDefault(i => i.Name == itemName) is not { } item)
+                    issues.Add(new(page.Name, path, $"Its data input {inputName} reads {itemName}, but the page has no data item {itemName}."));
+                else if (item.Kind != input.Kind || item.Model != input.Model || (item.Source ?? "") != (input.Source ?? ""))
+                    issues.Add(new(page.Name, path, $"Its data input {inputName} is {InputLabel(input)}: {itemName} is {InputLabel(item)}."));
+            }
         }
         return issues;
     }
 
-    /// <summary>Whether a page (or a module as one) has a script: a Run script handler, or a data item's transformer.</summary>
+    /// <summary>Whether a page (or a module as one) has a script: a Run script handler, or a component's transformer.</summary>
     public static bool HasScripts(PageDocument page)
-        => Flatten(page.Events).Concat(All(page).SelectMany(c => Flatten(c.Component.Events))).Concat(Items(page).SelectMany(i => Flatten(i.Item.Events)))
+        => Flatten(page.Events).Concat(All(page).SelectMany(c => Flatten(c.Component.Events))).Concat(page.Data.SelectMany(i => Flatten(i.Events)))
             .Any(h => h.Action == ComponentCatalog.RunScript)
-           || Items(page).Any(i => !string.IsNullOrWhiteSpace(i.Item.Transform));
+           || Bindings(page).Any(b => !string.IsNullOrWhiteSpace(b.Binding.Transform));
+
+    /// <summary>Every component's data bindings: the component, its data property, and the binding.</summary>
+    public static IEnumerable<(PageComponent Component, string Property, DataBinding Binding)> Bindings(PageDocument page)
+        => All(page).SelectMany(c => ComponentCatalog.Find(c.Component.Type)?.Properties.Where(p => p.Kind == PropertyKind.Data)
+            .Select(p => (c.Component, p.Key, Binding: PageDataService.BindingOf(c.Component.Props.GetValueOrDefault(p.Key))))
+            .Where(b => b.Binding is not null).Select(b => (b.Component, b.Key, b.Binding!)) ?? []);
 
     /// <summary>The components inside a Form (at any depth), with the Form.</summary>
     public static Dictionary<PageComponent, PageComponent> FormsOf(PageDocument page)
@@ -305,10 +308,6 @@ public static partial class PageRules
         Walk(page.Frames, null);
         return rows;
     }
-
-    /// <summary>Every data item on a page with its owner: the container or panel it's on, or <see langword="null"/> for the page.</summary>
-    public static IEnumerable<(DataItem Item, PageComponent? Owner)> Items(PageDocument page)
-        => page.Data.Select(i => (i, (PageComponent?)null)).Concat(All(page).SelectMany(c => c.Component.Data.Select(i => (i, (PageComponent?)c.Component))));
 
     /// <summary>A page as its file's text.</summary>
     public static string Serialize(PageDocument page) => JsonSerializer.Serialize(page, Json) + "\n";
@@ -371,11 +370,10 @@ public static partial class PageRules
         // The page's own properties and events.
         var pageType = ComponentCatalog.Find(ComponentCatalog.PageType)!;
         CheckProps(pageType, page.Props, "page", Add);
-        var allItems = Items(page).ToList();
         // The List view each component's row comes from (its template's components, at any depth).
         var rows = RowsOf(page);
-        ExpressionScope ScopeOf(IReadOnlyList<DataItem> visible, PageComponent? row = null) => new(byName, visible, page.Variables, page.Params, allItems, row);
-        CheckEvents(pageType, null, page.Events, "page", ScopeOf(page.Data), Add);
+        ExpressionScope ScopeOf(PageComponent? row = null) => new(byName, page.Data, page.Variables, page.Params, row);
+        CheckEvents(pageType, null, page.Events, "page", ScopeOf(), Add);
 
         // The canvas, then the frames.
         CheckSlot(page.Components, SlotLayout.Stack, "the page", 1, byName, Add);
@@ -411,7 +409,7 @@ public static partial class PageRules
                     : "Name it with a letter or _, then letters, digits or _ (at most 64), such as selectedTicket.");
             else if (byName.ContainsKey(variable.Name))
                 Add(label, $"There's already a component named {variable.Name}. A variable needs a name of its own.");
-            else if (Items(page).Any(i => string.Equals(i.Item.Name, variable.Name, StringComparison.OrdinalIgnoreCase)))
+            else if (page.Data.Any(i => string.Equals(i.Name, variable.Name, StringComparison.OrdinalIgnoreCase)))
                 Add(label, $"There's already a data item named {variable.Name}. A variable needs a name of its own.");
             else if (!variableNames.Add(variable.Name))
                 Add(label, $"There's already a variable named {variable.Name}.");
@@ -442,49 +440,30 @@ public static partial class PageRules
                 Add(label, $"Its default {problem}");
         }
 
-        // The data items, on the page and on containers and panels (read only inside them): names and
-        // ids shared with the components', unique along a chain of scopes, what they read, their filters.
-        if (Items(page).Count() > MaxDataItems)
-            Add("data", $"A page has at most {MaxDataItems} data items, its containers' and panels' included.");
-        var scopes = Scopes(page).ToList();
-        CheckItems(page.Data, null, []);
-        if (page.Data.Count(i => i.PageRecord) > 1)
-            Add("data", "One data item can be the page's record: " + string.Join(", ", page.Data.Where(i => i.PageRecord).Select(i => i.Name)) + " all are.");
-        foreach (var (component, _, outer) in scopes.Where(s => s.Component.Data.Count > 0))
-        {
-            if (ComponentCatalog.Find(component.Type) is { } holder && holder.Slots.Count == 0)
-                Add($"{component.Name}.data", $"A {holder.Label.ToLowerInvariant()} doesn't hold data items. Put them on the page, or on a container or panel.");
-            else
-                CheckItems(component.Data, component, outer);
-        }
+        // The data items, the page's only (format 4): names and ids shared with the components', what
+        // each kind reads, and a child's parent.
+        if (page.Data.Count > MaxDataItems)
+            Add("data", $"A page has at most {MaxDataItems} data items.");
+        CheckItems();
 
-        // Event handlers: a component's, and a data item's, call methods of components or of the data
-        // items they can read.
-        foreach (var (component, visible, _) in scopes)
+        // Event handlers: a component's, and a data item's, call methods of components or of the page's data items.
+        foreach (var (component, _) in All(page))
             if (ComponentCatalog.Find(component.Type) is { } handlerType)
                 CheckEvents(handlerType, component, component.Events, component.Name,
-                    ScopeOf(visible, rows.GetValueOrDefault(component) ?? (ComponentCatalog.IsRepeating(component.Type) ? component : null)), Add);
-        foreach (var (item, owner) in Items(page))
-            CheckEvents(ComponentCatalog.DataItemType, null, item.Events, $"{(owner is null ? "" : owner.Name + ".")}data.{item.Name}",
-                ScopeOf(owner is null ? page.Data : scopes.First(s => s.Component == owner).Visible), Add);
+                    ScopeOf(rows.GetValueOrDefault(component) ?? (ComponentCatalog.IsRepeating(component.Type) ? component : null)), Add);
+        foreach (var item in page.Data)
+            CheckEvents(ComponentCatalog.DataItemType, null, item.Events, $"data.{item.Name}", ScopeOf(), Add);
 
-        // A filter's expression (Page-Records-Plan step 3): it reads, and what it names is there.
-        foreach (var (item, owner) in Items(page))
-            for (var f = 0; f < item.Filters.Count; f++)
-                if (item.Filters[f].Expression is { Length: > 0 } expression && PageExpressions.Has(expression)
-                    && PageExpressions.Check(expression, ScopeOf(owner is null ? page.Data : scopes.First(s => s.Component == owner).Visible), true) is { } filterProblem)
-                    Add($"{(owner is null ? "" : owner.Name + ".")}data.{item.Name}.filters[{f}]", $"Its filter's expression: {filterProblem}");
-
-        // A one-record item's Record id: it reads, and what it names is there.
-        foreach (var (item, owner) in Items(page))
-            if (item.One && PageExpressions.Has(item.RecordId) && PageExpressions.Check(item.RecordId!, ScopeOf(owner is null ? page.Data : scopes.First(s => s.Component == owner).Visible), true) is { } recordProblem)
-                Add($"{(owner is null ? "" : owner.Name + ".")}data.{item.Name}.recordId", $"Its Record id: {recordProblem}");
+        // A Record item's Record id: it reads, and what it names is there.
+        foreach (var item in page.Data.Where(i => i.IsRecord && !i.IsChild && PageExpressions.Has(i.RecordId)))
+            if (PageExpressions.Check(item.RecordId!, ScopeOf(), true) is { } recordProblem)
+                Add($"data.{item.Name}.recordId", $"Its Record id: {recordProblem}");
 
         // Expressions in bindable properties: they read, and what they name is there.
-        CheckBound(pageType, page.Props, "page", ScopeOf(page.Data), Add);
-        foreach (var (component, visible, _) in scopes)
+        CheckBound(pageType, page.Props, "page", ScopeOf(), Add);
+        foreach (var (component, _) in All(page))
             if (ComponentCatalog.Find(component.Type) is { } boundType)
-                CheckBound(boundType, component.Props, component.Name, ScopeOf(visible, rows.GetValueOrDefault(component)), Add);
+                CheckBound(boundType, component.Props, component.Name, ScopeOf(rows.GetValueOrDefault(component)), Add);
 
         // A form's inputs: each edits a field of its model once; an input outside a form has no field.
         var forms = FormsOf(page);
@@ -511,23 +490,53 @@ public static partial class PageRules
             else if (ComponentCatalog.IsInput(inner.Type))
                 Add(inner.Name, $"{list.Name}'s template shows its rows: inputs aren't allowed in it. A row is changed through a form (a button can open one).");
 
-        // Each component's data is a data item it can read: the page's, or its containers' and panels'.
-        foreach (var (component, visible, _) in scopes)
-            if (ComponentCatalog.Find(component.Type) is { } type)
-                foreach (var data in type.Properties.Where(p => p.Kind == PropertyKind.Data))
-                    if (component.Props.GetValueOrDefault(data.Key) is JsonObject binding && AsString(binding["item"]) is { Length: > 0 } name
-                        && visible.All(i => i.Name != name))
-                        Add($"{component.Name}.{data.Key}", Items(page).FirstOrDefault(i => i.Item.Name == name) is { Owner: { } owner }
-                            ? $"{name} isn't available here: it's in {owner.Name}'s data, which only the components inside {owner.Name} can read."
-                            : $"There's no data item {name} on the page.");
+        // Each component's data is one of the page's data items, of a kind it takes; its filters'
+        // components are on the page, and their expressions read where the component is.
+        foreach (var (component, property, binding) in Bindings(page))
+        {
+            var path = $"{component.Name}.{property}";
+            if (binding.IsBound)
+            {
+                if (page.Data.FirstOrDefault(i => i.Name == binding.Item) is not { } read)
+                    Add(path, $"There's no data item {binding.Item} on the page.");
+                else if (!ComponentCatalog.KindsFor(component.Type).Contains(read.Kind))
+                    Add(path, component.Type == ComponentCatalog.Form
+                        ? $"A form edits one record: choose a Record item, not {read.Name} (a {KindLabel(read.Kind)} item)."
+                        : $"{read.Name} is a Record item, one record: a {ComponentCatalog.Find(component.Type)?.Label.ToLowerInvariant()} shows rows, from a Model or Query item.");
+            }
+            for (var f = 0; f < binding.Filters.Count; f++)
+            {
+                var filter = binding.Filters[f];
+                if (filter.Component is { Length: > 0 } from && (!byName.TryGetValue(from, out var found) || found == component) && page.Variables.All(v => !v.Input || v.Name != from))
+                    Add(path, $"Its filter takes {from}'s value, but there's no other component named {from} on the page.");
+                if (filter.Expression is { Length: > 0 } expression && PageExpressions.Has(expression)
+                    && PageExpressions.Check(expression, ScopeOf(rows.GetValueOrDefault(component)), true) is { } filterProblem)
+                    Add($"{path}.filters[{f}]", $"Its filter's expression: {filterProblem}");
+            }
+        }
+        // A container's filters: their components are on the page, and their expressions read where the container is.
+        foreach (var (container, _) in All(page).Where(c => ComponentCatalog.Containers.Contains(c.Component.Type)))
+        {
+            var filters = ContainerFilter.Of(container.Props.GetValueOrDefault("filters"));
+            for (var f = 0; f < filters.Count; f++)
+            {
+                var filter = filters[f].Filter;
+                if (filter.Component is { Length: > 0 } from && !byName.ContainsKey(from) && page.Variables.All(v => !v.Input || v.Name != from))
+                    Add($"{container.Name}.filters[{f}]", $"It takes {from}'s value, but there's no component named {from} on the page.");
+                if (filter.Expression is { Length: > 0 } expression && PageExpressions.Has(expression)
+                    && PageExpressions.Check(expression, ScopeOf(rows.GetValueOrDefault(container)), true) is { } problem)
+                    Add($"{container.Name}.filters[{f}]", $"Its expression: {problem}");
+            }
+        }
         return issues;
 
-        void CheckItems(List<DataItem> items, PageComponent? owner, IReadOnlyList<DataItem> outer)
+        void CheckItems()
         {
             var itemNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var item in items)
+            var byId = page.Data.Where(i => !string.IsNullOrEmpty(i.Id)).GroupBy(i => i.Id).ToDictionary(g => g.Key, g => g.First());
+            foreach (var item in page.Data)
             {
-                var label = $"{(owner is null ? "" : owner.Name + ".")}data.{(string.IsNullOrEmpty(item.Name) ? item.Id : item.Name)}";
+                var label = $"data.{(string.IsNullOrEmpty(item.Name) ? item.Id : item.Name)}";
                 if (!IsValidComponentName(item.Name))
                     Add(label, ReservedNames.Contains(item.Name)
                         ? $"{item.Name} is kept for Gears. Choose another name."
@@ -535,52 +544,114 @@ public static partial class PageRules
                 else if (byName.ContainsKey(item.Name))
                     Add(label, $"There's already a component named {item.Name}. A data item needs a name of its own.");
                 else if (!itemNames.Add(item.Name))
-                    Add(label, $"There's already a data item named {item.Name}{(owner is null ? "" : $" in {owner.Name}")}.");
-                else if (outer.Any(o => string.Equals(o.Name, item.Name, StringComparison.OrdinalIgnoreCase)))
-                    Add(label, $"There's already a data item named {item.Name} outside {owner!.Name}. One inside can't take the name of one it can read.");
+                    Add(label, $"There's already a data item named {item.Name}.");
                 if (!ComponentId().IsMatch(item.Id))
                     Add(label, "Its id must be 1 to 40 letters, digits, - or _.");
                 else if (!ids.Add(item.Id))
                     Add(label, $"Its id {item.Id} is used twice.");
-                foreach (var (key, text) in new[] { ("source", item.Source), ("model", item.Model), ("query", item.Query) })
+                foreach (var (key, text) in new[] { ("source", item.Source), ("model", item.Model), ("query", item.Query), ("relation", item.Relation), ("recordField", item.RecordField) })
                     if (text is { Length: > 200 })
                         Add(label, $"Its {key} must be a name, at most 200 characters.");
-                if (!string.IsNullOrEmpty(item.Model) && !string.IsNullOrEmpty(item.Query))
-                    Add(label, "It reads a model or a saved query, not both.");
-                if (!string.IsNullOrEmpty(item.Query) && (item.Filters.Count > 0 || item.Sort is not null))
-                    Add(label, "A saved query's filter and sort are its own: it takes none of the data item's.");
-                // One record (Page-Records-Plan step 2): of a model, by an id; the page's record is the page's own, and one.
-                if (item.One)
+                foreach (var key in item.Unknown?.Keys ?? Enumerable.Empty<string>())
+                    Add(label, key switch
+                    {
+                        "filters" or "filter" or "sort" or "transform" =>
+                            $"A data item has no {key}: it reads its model whole, and each component that reads it filters, sorts or transforms its own rows.",
+                        "one" or "pageRecord" => $"A data item has no {key}: one record is a Record item (kind record), read in expressions as {item.Name}.record.",
+                        _ => $"A data item has no setting {key}."
+                    });
+                if (!DataItemKinds.All.Contains(item.Kind))
                 {
-                    if (!string.IsNullOrEmpty(item.Query))
-                        Add(label, "One record comes from a model, not a saved query.");
-                    if (string.IsNullOrWhiteSpace(item.RecordId))
-                        Add(label, "Say which record it loads: its Record id, such as {{ page.params.id }}.");
-                    else if (item.RecordId.Length > PageExpressions.MaxLength)
+                    Add(label, $"Its kind must be {string.Join(", ", DataItemKinds.All)}.");
+                    continue;
+                }
+                if (item.RefreshSeconds != 0 && item.RefreshSeconds is < MinRefreshSeconds or > MaxRefreshSeconds)
+                    Add(label, $"It refreshes every {MinRefreshSeconds} to {MaxRefreshSeconds:N0} seconds, or never (0).");
+
+                // A module's data input: a record or a model's rows the page gives it, as it reads them.
+                if (item.Input)
+                {
+                    if (!page.IsModule)
+                        Add(label, "Only a module's data items are inputs: a page's items are its own.");
+                    else if (item.IsQuery)
+                        Add(label, "A data input is a Record or Model item: a record, or a model's rows, that the page gives the module.");
+                    else if (string.IsNullOrEmpty(item.Model))
+                        Add(label, "Say which model the page gives it: a Record of Customer, or Customer rows.");
+                    if (item.IsChild || !string.IsNullOrEmpty(item.Relation))
+                        Add(label, "A data input isn't a child item: the page gives it.");
+                    if (!string.IsNullOrEmpty(item.RecordId) || !string.IsNullOrEmpty(item.RecordField))
+                        Add(label, "A data input has no Record id or Found by: it's the page item's record.");
+                    if (item.Include is { Count: > 0 } || item.RefreshSeconds != 0 || item.Events.Count > 0)
+                        Add(label, "A data input reads as the page's item: what it includes, how often it refreshes and its events are that item's.");
+                    continue;
+                }
+
+                // What each kind reads.
+                if (item.IsQuery)
+                {
+                    if (!string.IsNullOrEmpty(item.Model) || item.IsChild || !string.IsNullOrEmpty(item.Relation))
+                        Add(label, "A Query item reads a saved query: it has no model, and isn't a child item.");
+                    if (item.Include is { Count: > 0 })
+                        Add(label, "A Query item includes no relations: its query's joins add the related fields.");
+                }
+                else if (!string.IsNullOrEmpty(item.Query))
+                    Add(label, $"A {KindLabel(item.Kind)} item reads a model, not a saved query.");
+                if (item.Kind != DataItemKinds.Model && item.Include is { Count: > 0 })
+                    Add(label, item.IsRecord
+                        ? "A Record item doesn't include relations: its related records are child items."
+                        : "Only a Model item includes relations.");
+                // A Record item's Record id is optional: without one, it reads none until a handler sets its record (setRecord).
+                if (item.IsRecord && !item.IsChild)
+                {
+                    if (item.RecordId is { } recordId && recordId.Length > PageExpressions.MaxLength)
                         Add(label, $"Its Record id can be at most {PageExpressions.MaxLength} characters.");
-                    if (item.RecordField is { Length: > 100 })
-                        Add(label, "Its record field must be a field's name.");
                 }
-                else if (!string.IsNullOrEmpty(item.RecordId) || item.PageRecord)
-                    Add(label, "Only an item that loads one record has a Record id, or is the page's record.");
-                if (item.PageRecord && owner is not null)
-                    Add(label, "The page's record is one of the page's own data items, not a container's.");
-                if (item.Filters.Count > MaxItemFilters)
-                    Add(label, $"A data item has at most {MaxItemFilters} filters.");
-                foreach (var filter in item.Filters)
+                else if (!string.IsNullOrEmpty(item.RecordId) || !string.IsNullOrEmpty(item.RecordField))
+                    Add(label, item.IsChild
+                        ? "A child item's record comes from its parent's: it has no Record id or Found by."
+                        : "Only a Record item has a Record id and Found by.");
+
+                // A child item: its parent is a Record item of the page, through a relation, without going round.
+                if (item.IsChild)
                 {
-                    if (FilterProblem(filter) is { } problem)
-                        Add(label, $"Its filter {problem}");
-                    else if (filter.Component is { Length: > 0 } from && !byName.ContainsKey(from) && page.Variables.All(v => !v.Input || v.Name != from))
-                        Add(label, $"Its filter takes {from}'s value, but there's no component named {from} on the page.");
+                    if (item.IsQuery)
+                        continue;
+                    if (string.IsNullOrEmpty(item.Relation))
+                        Add(label, "Say which of its parent's relations it reads.");
+                    if (!byId.TryGetValue(item.Parent!, out var parent) || parent == item)
+                        Add(label, $"Its parent {item.Parent} isn't one of the page's other data items.");
+                    else if (!parent.IsRecord)
+                        Add(label, $"Its parent {parent.Name} is a {KindLabel(parent.Kind)} item: a child item's parent is a Record item, one record.");
+                    else
+                    {
+                        HashSet<string> seen = [item.Id];
+                        for (var up = parent; up is not null; up = up.IsChild && byId.TryGetValue(up.Parent!, out var next) ? next : null)
+                            if (!seen.Add(up.Id))
+                            {
+                                Add(label, "Its parents go round in a circle: one of them is its own parent's child.");
+                                break;
+                            }
+                    }
                 }
-                if (item.Sort is { } sort && sort.Field is not { Length: > 0 and <= 200 })
-                    Add(label, "Its sort needs a field.");
-                if (item.Transform is { Length: > ComponentCatalog.MaxScript })
-                    Add(label, $"Its transformer can be at most {ComponentCatalog.MaxScript:N0} characters.");
+                else if (!string.IsNullOrEmpty(item.Relation))
+                    Add(label, "Only a child item reads a relation: say its parent too.");
             }
         }
     }
+
+    /// <summary>What a data input (or the item given it) reads, as the Page Builder says it: a Record of Customer, Customer rows.</summary>
+    public static string InputLabel(DataItem item)
+        => (item.IsRecord ? $"a Record of {item.Model}" : item.IsQuery ? "a saved query's rows" : $"{item.Model} rows")
+           + (string.IsNullOrEmpty(item.Source) ? "" : $" from {item.Source}");
+
+    /// <summary>A kind as the Page Builder names it (Model, Record, Query).</summary>
+    private static string KindLabel(string kind) => kind.Length == 0 ? kind : char.ToUpperInvariant(kind[0]) + kind[1..];
+
+    /// <summary>The shortest refresh interval a data item has, in seconds.</summary>
+    public const int MinRefreshSeconds = 5;
+
+    /// <summary>The longest refresh interval a data item has, in seconds: a day.</summary>
+    public const int MaxRefreshSeconds = 86_400;
 
     /// <summary>The most variables a page has.</summary>
     public const int MaxVariables = 50;
@@ -653,7 +724,7 @@ public static partial class PageRules
         List<PageIssue> issues = [];
         var handlers = Flatten(page.Events).Select(h => ("page", h))
             .Concat(All(page).SelectMany(c => Flatten(c.Component.Events).Select(h => (c.Component.Name, h))))
-            .Concat(Items(page).SelectMany(i => Flatten(i.Item.Events).Select(h => ($"data.{i.Item.Name}", h))));
+            .Concat(page.Data.SelectMany(i => Flatten(i.Events).Select(h => ($"data.{i.Name}", h))));
         // A link component going to a page is checked as Go to is.
         var links = All(page).Where(c => c.Component.Type == "link" && c.Component.Props.GetValueOrDefault("target") is JsonObject t && AsString(t["to"]) == "page")
             .Select(c => (c.Component.Name, new ComponentEventHandler
@@ -698,7 +769,7 @@ public static partial class PageRules
             if (expression.Length > PageExpressions.MaxLength)
                 return $"expression can be at most {PageExpressions.MaxLength} characters.";
             if (!PageExpressions.Has(expression))
-                return "expression needs {{ }}: {{ page.record.Id }}, say.";
+                return "expression needs {{ }}: {{ job.record.Id }}, say.";
         }
         if (filter.WhenEmpty is not null && string.IsNullOrEmpty(filter.Component) && string.IsNullOrEmpty(filter.Expression))
             return "says what happens when its value is empty, but takes a fixed value.";
@@ -741,6 +812,9 @@ public static partial class PageRules
                 // In a stack, order is the list's; only the width (in columns of 12) and height count.
                 add(child.Name, $"In {where}'s stack a component is 1 to {ComponentCatalog.Columns} columns wide and 0 to {MaxRows:N0} rows high.");
             }
+            // A hero is always the whole width.
+            if (type.WholeWidth && child.Layout is { } whole && (whole.W != ComponentCatalog.Columns || whole.X != 0))
+                add(child.Name, $"A {type.Label.ToLowerInvariant()} is the whole width: {ComponentCatalog.Columns} columns, from the first.");
             if (depth > MaxDepth)
             {
                 add(child.Name, $"Containers nest at most {MaxDepth} deep.");
@@ -753,12 +827,6 @@ public static partial class PageRules
     private static void CheckComponent(PageComponent component, ComponentType type, int depth, Dictionary<string, PageComponent> byName, Action<string, string> add)
     {
         CheckProps(type, component.Props, component.Name, add);
-        // A filter whose value is another component's names one on the page.
-        foreach (var data in type.Properties.Where(p => p.Kind == PropertyKind.Data))
-            if (component.Props.GetValueOrDefault(data.Key) is JsonObject { } binding && binding["filter"] is JsonObject filter
-                && AsString(filter["component"]) is { Length: > 0 } source
-                && (!byName.TryGetValue(source, out var found) || found == component))
-                add($"{component.Name}.{data.Key}", $"Its filter takes {source}'s value, but there's no other component named {source} on the page.");
         foreach (var (slot, children) in component.Slots)
         {
             if (ComponentCatalog.SlotLayoutOf(type, component.Props, slot) is not { } layout)
@@ -766,7 +834,7 @@ public static partial class PageRules
                 add(component.Name, type.Slots.Count == 0
                     ? $"A {type.Label.ToLowerInvariant()} doesn't hold components."
                     : type.Slots.Any(s => s.ListProperty is not null)
-                        ? $"{component.Name} has no {type.Slots.First(s => s.ListProperty is not null).ListProperty switch { "tabs" => "tab", "columns" => "column", _ => "step" }} {slot}."
+                        ? $"{component.Name} has no {type.Slots.First(s => s.ListProperty is not null).ListProperty switch { "tabs" => "tab", "columns" => "column", "slides" => "slide", _ => "step" }} {slot}."
                         : $"A {type.Label.ToLowerInvariant()} has no {slot}.");
                 continue;
             }
@@ -879,6 +947,8 @@ public static partial class PageRules
                 return CheckButtons(value);
             case PropertyKind.Steps:
                 return CheckSteps(value);
+            case PropertyKind.Slides:
+                return CheckSlides(value);
             case PropertyKind.ColumnSpans:
                 return CheckColumnSpans(value);
             case PropertyKind.ButtonItems:
@@ -907,6 +977,13 @@ public static partial class PageRules
                         || AsString(g.Value) is { Length: <= 1000 }))
                     ? null
                     : $"it must be at most {ModuleRules.MaxInputs} inputs' values, each text (at most 1,000 characters), a number, or yes or no.";
+            case PropertyKind.ContainerFilters:
+                return CheckContainerFilters(value);
+            case PropertyKind.ModuleDataInputs:
+                return value is JsonObject mapped && mapped.Count <= ModuleRules.MaxInputs
+                    && mapped.All(g => IsValidComponentName(g.Key) && (g.Value is null || AsString(g.Value) is { } item && (item.Length == 0 || IsValidComponentName(item))))
+                    ? null
+                    : $"it must be at most {ModuleRules.MaxInputs} data inputs, each given a data item's name.";
             case PropertyKind.FormField:
                 return AsString(value) is { } formField && (formField.Length == 0 || FieldName().IsMatch(formField)) ? null : "it must be a field's name.";
             case PropertyKind.Fields:
@@ -950,35 +1027,73 @@ public static partial class PageRules
     /// <summary>The most columns a data component lists.</summary>
     public const int MaxColumns = 200;
 
+    /// <summary>A container's filters: each a model's, with a field, a comparison and a value (as a component's filter).</summary>
+    private static string? CheckContainerFilters(JsonNode value)
+    {
+        if (value is not JsonArray filters || filters.Count > MaxFilters)
+            return $"it must be a list of at most {MaxFilters} filters.";
+        foreach (var node in filters)
+        {
+            if (node is not JsonObject filter || AsString(filter["model"]) is not { Length: > 0 and <= 200 })
+                return "each filter names the model it's on: its components reading a Model item of that model take it.";
+            if (filter["source"] is { } source && AsString(source) is not { Length: <= 200 })
+                return "a filter's source is an External Data Source's name, or none for the Project Database.";
+            if (!Enum.TryParse<Ternary.Data.Query.FilterOperator>(AsString(filter["operator"]), out _))
+                return "each filter needs a field and a comparison Gears knows.";
+            string[] keys = ["model", "source", "field", "operator", "value", "values", "component", "expression", "whenEmpty"];
+            if (filter.Select(p => p.Key).FirstOrDefault(k => !keys.Contains(k)) is { } unknown)
+                return $"a filter has no setting {unknown}.";
+        }
+        var read = ContainerFilter.Of(value);
+        if (read.Count != filters.Count)
+            return "a filter's settings must be a model, a field, a comparison, and a value, values, component or expression (text).";
+        foreach (var filter in read)
+            if (FilterProblem(filter.Filter) is { } problem)
+                return $"a filter {problem}";
+        return null;
+    }
+
     private static string? CheckData(JsonNode value)
     {
         if (value is not JsonObject data)
             return "it must name one of the page's data items.";
         if (data.ContainsKey("source") || data.ContainsKey("model") || data.ContainsKey("query"))
-            return "it chooses one of the page's data items now, not a model or saved query of its own. Choose one in Content › Data.";
-        string[] keys = ["item", "pageSize", "filter", "sort"];
+            return "it chooses one of the page's data items, not a model or saved query of its own. Choose one in Content › Data.";
+        string[] keys = ["item", "pageSize", "filters", "sort", "transform"];
         if (data.Select(p => p.Key).FirstOrDefault(k => !keys.Contains(k)) is { } unknown)
-            return $"it has no setting {unknown}.";
+            return unknown == "filter" ? "its filters are a list now (filters), each a field, a comparison and a value." : $"it has no setting {unknown}.";
         if (data["item"] is { } item && !(AsString(item) is { } itemName && (itemName.Length == 0 || IsValidComponentName(itemName))))
             return "its data item must be a data item's name.";
         if (data["pageSize"] is { } size && !(size is JsonValue v && v.TryGetValue<int>(out var rows) && ComponentCatalog.PageSizes.Contains(rows)))
             return $"rows per page must be one of {string.Join(", ", ComponentCatalog.PageSizes.Where(s => s > 0))}, or 0 for no pages.";
-        if (data["filter"] is { } filterNode)
+        if (data["filters"] is { } filtersNode)
         {
-            if (filterNode is not JsonObject filter || AsString(filter["field"]) is not { Length: > 0 and <= 200 })
-                return "its filter needs a field.";
-            if (!Enum.TryParse<Ternary.Data.Query.FilterOperator>(AsString(filter["operator"]), out _))
-                return "its filter's comparison isn't one Gears knows.";
-            if (filter["value"] is { } fixedValue && AsString(fixedValue) is not { Length: <= 1000 })
-                return "its filter's value must be text, at most 1,000 characters.";
-            if (filter["values"] is { } values && !(values is JsonArray list && list.Count <= 100 && list.All(i => AsString(i) is { Length: <= 1000 })))
-                return "its filter's values must be a list of at most 100 texts.";
-            if (filter["component"] is { } component && !(AsString(component) is { } name && (name.Length == 0 || IsValidComponentName(name))))
-                return "its filter's component must be a component's name.";
+            if (filtersNode is not JsonArray filters || filters.Count > MaxFilters)
+                return $"its filters must be a list of at most {MaxFilters}.";
+            foreach (var filterNode in filters)
+            {
+                if (filterNode is not JsonObject || !Enum.TryParse<Ternary.Data.Query.FilterOperator>(AsString(filterNode["operator"]), out _))
+                    return "each of its filters needs a field and a comparison Gears knows.";
+                DataFilter? filter;
+                try
+                {
+                    filter = filterNode.Deserialize<DataFilter>(PageDataService.Json);
+                }
+                catch (JsonException)
+                {
+                    filter = null;
+                }
+                if (filter is null)
+                    return "a filter's settings must be a field, a comparison, and a value, values, component or expression (text).";
+                if (FilterProblem(filter) is { } problem)
+                    return $"a filter {problem}";
+            }
         }
         if (data["sort"] is { } sortNode && (sortNode is not JsonObject sort || AsString(sort["field"]) is not { Length: > 0 and <= 200 }
             || sort["descending"] is { } descending && !(descending is JsonValue d && d.TryGetValue<bool>(out _))))
             return "its sort needs a field, and whether it's descending.";
+        if (data["transform"] is { } transform && AsString(transform) is not { Length: <= ComponentCatalog.MaxScript })
+            return $"its transformer must be text, at most {ComponentCatalog.MaxScript:N0} characters.";
         return null;
     }
 
@@ -1458,6 +1573,60 @@ public static partial class PageRules
         return null;
     }
 
+    /// <summary>A hero's slides: at least one, each with its own id and a label, and a background that fits.</summary>
+    private static string? CheckSlides(JsonNode value)
+    {
+        if (value is not JsonArray array || array.Count == 0)
+            return "it must be a list of at least one slide.";
+        if (array.Count > ComponentCatalog.MaxSlides)
+            return $"a hero has at most {ComponentCatalog.MaxSlides} slides.";
+        string[] keys = ["id", "label", "background", "color", "image", "fit", "fade", "fadeColor"];
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        foreach (var item in array)
+        {
+            if (item is not JsonObject node)
+                return "each slide must be an object with an id and a label.";
+            if (node.Select(p => p.Key).FirstOrDefault(k => !keys.Contains(k)) is { } unknown)
+                return $"a slide has no setting {unknown}.";
+            HeroSlide? slide;
+            try
+            {
+                slide = node.Deserialize<HeroSlide>(Json);
+            }
+            catch (JsonException)
+            {
+                slide = null;
+            }
+            if (slide is null || !ComponentId().IsMatch(slide.Id))
+                return "each slide's id must be 1 to 40 letters, digits, - or _.";
+            if (!ids.Add(slide.Id))
+                return $"the id {slide.Id} is used twice.";
+            if (string.IsNullOrWhiteSpace(slide.Label) || slide.Label.Length > 100)
+                return "each slide needs a label of at most 100 characters.";
+            if (slide.Background is not ("none" or "color" or "image"))
+                return $"{slide.Label}'s background is none, color or image.";
+            if (slide.Color is { } color && !IsColor(color))
+                return $"{slide.Label}'s color is one of the theme's ({string.Join(", ", ComponentCatalog.Colors.Select(o => o.Value))}) or #rrggbb.";
+            if (slide.FadeColor is { } fadeColor && !IsColor(fadeColor))
+                return $"{slide.Label}'s fade color is one of the theme's or #rrggbb.";
+            if (slide.Fit is not (null or "cover" or "contain"))
+                return $"{slide.Label}'s picture fits as cover or contain.";
+            if (slide.Fade is not (null or "none" or "bottom" or "top" or "left" or "right"))
+                return $"{slide.Label}'s fade is none, bottom, top, left or right.";
+            if (node["image"] is { } image)
+            {
+                // Its URL is fixed: a slide's settings aren't worked out as expressions.
+                if (image is JsonObject source && PageExpressions.Has(source["url"]))
+                    return $"{slide.Label}'s picture URL is a fixed address, without {{{{ }}}}.";
+                if (CheckSource(image) is { } problem)
+                    return $"{slide.Label}'s picture: {problem}";
+            }
+        }
+        return null;
+    }
+
+    private static bool IsColor(string color) => ComponentCatalog.Colors.Any(o => o.Value == color) || HexColor().IsMatch(color);
+
     private static string? CheckSteps(JsonNode value)
     {
         if (value is not JsonArray array || array.Count == 0)
@@ -1534,8 +1703,9 @@ public static partial class PageRules
             {
                 var parts = component?.Props.GetValueOrDefault(list) as JsonArray
                     ?? ComponentCatalog.Find(component?.Type ?? "")?.Property(list)?.Default as JsonArray ?? [];
-                var part = list switch { "footerButtons" => "footer button", "buttons" => "button", _ => "menu item" };
-                if (!parts.Any(b => AsString(b?["id"]) == handler.Source && b?["divider"]?.GetValue<bool>() != true))
+                var part = list switch { "footerButtons" => "footer button", "buttons" => "button", "slides" => "slide", _ => "menu item" };
+                // A hero's click can be any slide's (no source).
+                if (!(list == "slides" && handler.Source is null) && !parts.Any(b => AsString(b?["id"]) == handler.Source && b?["divider"]?.GetValue<bool>() != true))
                     add(where, $"{handler.Event} needs a {part} to listen to; there's none with the id {handler.Source}.");
             }
             else if (handler.Source is not null)
@@ -1597,12 +1767,22 @@ public static partial class PageRules
                 add(where, $"{targetName} has no method {handler.Method}.");
                 return;
             }
+            if (method.Name == SetRecord && items.FirstOrDefault(i => i.Name == targetName) is { } set && !(set.IsRecord && !set.IsChild))
+            {
+                add(where, set.IsChild
+                    ? $"{targetName} is a child item: its record is its parent's to choose. Set the parent's record."
+                    : $"{targetName} is a {KindLabel(set.Kind)} item: only a Record item has a record to set.");
+                return;
+            }
             foreach (var parameter in method.Parameters.Where(p => p.Required && handler.Params.GetValueOrDefault(p.Name) is null))
                 add(where, $"{targetName}.{method.Name} needs {parameter.Label.ToLowerInvariant()}.");
             foreach (var name in handler.Params.Keys.Where(k => method.Parameters.All(p => p.Name != k)))
                 add(where, $"{targetName}.{method.Name} takes no {name}.");
         }
     }
+
+    /// <summary>A Record item's method choosing the record it reads.</summary>
+    public const string SetRecord = "setRecord";
 
     /// <summary>An action's target and values (Control component's are its method's).</summary>
     private static void CheckAction(ActionDefinition action, ComponentEventHandler handler, string where, IReadOnlyList<DataItem> items,
@@ -1866,7 +2046,8 @@ public static partial class PageRules
 
     private static string? AsString(JsonNode? value) => value is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
 
-    private static string? Text(Dictionary<string, JsonNode?> props, string key) => AsString(props.GetValueOrDefault(key));
+    /// <summary>A property's value as text; <see langword="null"/> when it isn't text.</summary>
+    public static string? Text(Dictionary<string, JsonNode?> props, string key) => AsString(props.GetValueOrDefault(key));
 
     #endregion
 
@@ -1875,9 +2056,10 @@ public static partial class PageRules
     {
         foreach (var property in info.Properties)
         {
+            // Setting ShouldSerialize replaces the ignore-when-null check, so null is skipped here too.
             if (property.PropertyType != typeof(string) && typeof(IEnumerable).IsAssignableFrom(property.PropertyType)
                 && !typeof(JsonNode).IsAssignableFrom(property.PropertyType))
-                property.ShouldSerialize = (_, value) => value is not ICollection { Count: 0 };
+                property.ShouldSerialize = (_, value) => value is not (null or ICollection { Count: 0 });
         }
     }
 

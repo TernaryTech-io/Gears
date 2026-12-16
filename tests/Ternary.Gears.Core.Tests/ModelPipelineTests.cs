@@ -22,7 +22,7 @@ public class ModelPipelineTests
         Assert.SkipUnless(Directory.Exists(GearsHost.PackageFeed), "Run build/pack-local.ps1 first.");
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.Sqlite);
         var models = host.Services.GetRequiredService<ModelService>();
         var queue = host.Services.GetRequiredService<BuildQueue>();
         var workspace = host.Services.GetRequiredService<ProjectWorkspace>();
@@ -79,7 +79,7 @@ public class ModelPipelineTests
         Assert.SkipUnless(Directory.Exists(GearsHost.PackageFeed), "Run build/pack-local.ps1 first.");
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Online Shop", null, DataSourceProvider.Sqlite);
         var models = host.Services.GetRequiredService<ModelService>();
         var queue = host.Services.GetRequiredService<BuildQueue>();
         var workspace = host.Services.GetRequiredService<ProjectWorkspace>();

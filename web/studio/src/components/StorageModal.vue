@@ -1,13 +1,15 @@
 <script setup lang="ts">
 // A storage's definition in .gears/storage.json, saved to Development as a commit (no build):
-// its kind (Gears' folders, or an integration's), its name, managed or connected, read-only, its
+// its kind (Gears' folders, or a connector's), its name, managed or connected, read-only, its
 // upload limit, and the credential it signs in with. The name and kind can't change once it's
 // added: its files are recorded under its name. Where it is in each environment is its location,
 // set apart (StorageLocationModal). A connected storage is scanned by its Index pipeline, with
 // these filters: only some folders, name patterns to take or leave, and hidden and temporary files.
+// When no pipeline scans it yet, saving can make its Index pipeline, scanning hourly, daily or
+// only on Scan now.
 import { computed, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
-import { api, errorText, type StorageKind, type StorageView, type VaultSecret } from '../api'
+import { api, errorText, shapeKeys, type IndexSchedule, type StorageKind, type StorageView, type VaultSecret } from '../api'
 import CredentialModal from './CredentialModal.vue'
 import { environmentName, session } from '../session'
 
@@ -26,6 +28,15 @@ const secrets = ref<VaultSecret[]>([])
 const rules = ref<{ path: string; fileType: string }[]>([])
 const fileTypes = ref<string[]>([])
 const fileTypeItems = computed(() => [{ label: 'Pick a file type', value: '' }, ...fileTypes.value.map(t => ({ label: t, value: t }))])
+/** Its Index pipeline, made on saving when nothing scans it yet. */
+const index = ref<{ create: boolean; schedule: Exclude<IndexSchedule, 'none'>; at: string }>({ create: true, schedule: 'hourly', at: '02:00' })
+const scheduleItems = [
+  { label: 'Every hour', value: 'hourly' },
+  { label: 'Each day', value: 'daily' },
+  { label: 'Only on Scan now', value: 'manual', description: 'From the Storages page or the File Explorer' }
+]
+/** The pipeline that scans it already (Development's), if any. */
+const indexPipeline = computed(() => props.storage?.indexPipeline ?? null)
 const saving = ref(false)
 const error = ref('')
 const editing = computed(() => !!props.storage)
@@ -46,6 +57,7 @@ watch(open, value => {
     folders: listOf(filters.folders), include: listOf(filters.include), exclude: listOf(filters.exclude),
     skipHidden: filters.skipHidden !== false, skipTemporary: filters.skipTemporary !== false
   }
+  index.value = { create: true, schedule: 'hourly', at: '02:00' }
   rules.value = Array.isArray(s?.rules)
     ? (s!.rules as { path?: unknown; fileType?: unknown }[]).map(r => ({ path: String(r.path ?? ''), fileType: String(r.fileType ?? '') }))
     : []
@@ -65,12 +77,12 @@ function moveRule(index: number, by: number) {
 const kind = computed(() => props.kinds.find(k => k.kind.toLowerCase() === form.value.kind.toLowerCase()) ?? null)
 const kindItems = computed(() => [
   { label: 'Pick a kind', value: '' },
-  ...props.kinds.map(k => ({ label: k.name, value: k.kind, description: k.integration ? `From the ${k.integration} integration` : 'Gears\' own', icon: k.integration ? 'plug-connected' : 'folder' }))
+  ...props.kinds.map(k => ({ label: k.name, value: k.kind, description: k.connector ? `From the ${k.connector} connector` : 'Gears\' own', icon: k.connector ? 'plug-connected' : 'folder' }))
 ])
 // The credentials of the kind's shape in this environment's vault (the name is the same in every environment).
 const credentialItems = computed(() => {
-  const shape = kind.value?.credentials?.toLowerCase()
-  const listed = secrets.value.filter(s => s.shape?.toLowerCase() === shape).map(s => ({ label: s.name, value: s.name, description: s.description ?? undefined }))
+  const shapes = shapeKeys(kind.value?.credentials)
+  const listed = secrets.value.filter(s => shapes.some(k => k.toLowerCase() === s.shape?.toLowerCase())).map(s => ({ label: s.name, value: s.name, description: s.description ?? undefined }))
   if (form.value.credential && !listed.some(i => i.value === form.value.credential))
     listed.unshift({ label: form.value.credential, value: form.value.credential, description: `Not in ${environmentName(session.environment)}'s vault` })
   return [{ label: listed.length ? 'Pick a credential' : 'None of this kind yet', value: '' }, ...listed]
@@ -98,8 +110,16 @@ async function save() {
       // An empty list clears them.
       rules: rules.value.filter(r => r.path.trim() || r.fileType).map(r => ({ path: r.path.trim(), fileType: r.fileType }))
     }
-    const view = editing.value ? await api.saveStorage(props.projectId, storage) : await api.addStorage(props.projectId, storage)
-    toast.add({ title: `${view.storage.name} is ${editing.value ? 'saved' : 'added'}.`, description: 'Committed to Development: no build needed.', color: 'success', icon: 'check' })
+    // Its Index pipeline, when it's connected and nothing scans it yet.
+    const indexing = form.value.managed || indexPipeline.value ? undefined
+      : { schedule: index.value.create ? index.value.schedule : 'none' as const, at: index.value.at || null }
+    const view = editing.value ? await api.saveStorage(props.projectId, storage, indexing) : await api.addStorage(props.projectId, storage, indexing)
+    const made = !indexPipeline.value && view.indexPipeline
+    toast.add({
+      title: `${view.storage.name} is ${editing.value ? 'saved' : 'added'}.`,
+      description: `Committed to Development: no build needed.${made ? ` ${view.indexPipeline} scans it: Scan now on the Storages page, with the Worker running, brings in what's there.` : ''}`,
+      color: 'success', icon: 'check'
+    })
     emit('saved', view, !editing.value)
     open.value = false
   } catch (e) {
@@ -121,7 +141,7 @@ async function credentialSaved(name: string) {
   <TModal v-model:open="open" :title="editing ? `Edit ${storage?.storage.name}` : 'Add a storage'">
     <div class="vstack gap-3">
       <TAlert v-if="error" color="error" :title="error" class="mb-0" />
-      <TFormField label="Kind" description="What it is: a folder or share, a bucket, or an integration's storage.">
+      <TFormField label="Kind" description="What it is: a folder or share, a bucket, or a connector's storage.">
         <TSelect v-model="form.kind" :items="kindItems" :disabled="editing" aria-label="Kind" />
       </TFormField>
       <p v-if="kind?.description" class="small text-secondary mb-0">{{ kind.description }}</p>
@@ -148,9 +168,22 @@ async function credentialSaved(name: string) {
       <template v-if="!form.managed">
         <div class="hr-text my-1">Scans</div>
         <p class="small text-secondary mb-0">
-          Its Index pipeline{{ editing ? '' : ', added with it,' }} finds what's new, changed and gone every hour. It takes in what these filters leave;
-          a file it already has is marked Missing when it's gone, whatever they say.
+          A scan finds what's new, changed and gone, so the File Explorer shows what was there already, not only what the app wrote. It takes in what these
+          filters leave; a file it already has is marked Missing when it's gone, whatever they say.
         </p>
+        <p v-if="indexPipeline" class="small mb-0"><TIcon name="refresh" class="text-secondary" /> Scanned by <strong>{{ indexPipeline }}</strong>: change when it runs on the Pipelines page.</p>
+        <template v-else>
+          <TSwitch v-model="index.create" label="Create its Index pipeline"
+            :description="index.create ? 'A pipeline in the System group that scans it, with Scan now on the Storages page and in the File Explorer.' : 'Nothing scans it: the File Explorer shows only what the app writes. A pipeline can be made later, here or from the Index a storage template.'" />
+          <div v-if="index.create" class="d-flex gap-2 align-items-end">
+            <TFormField label="Scan" class="flex-fill">
+              <TSelect v-model="index.schedule" :items="scheduleItems" aria-label="How often it scans" />
+            </TFormField>
+            <TFormField v-if="index.schedule === 'daily'" label="At">
+              <TInput v-model="index.at" placeholder="02:00" aria-label="Time of day" style="width: 7rem" />
+            </TFormField>
+          </div>
+        </template>
         <TFormField label="Only these folders" description="One a line, from the storage's root (/Projects). Every folder when it's empty.">
           <TTextarea v-model="scan.folders" :rows="2" placeholder="/Projects" />
         </TFormField>

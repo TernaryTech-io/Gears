@@ -45,7 +45,7 @@ public class DatabaseConversionsTests
             ]
         };
         return new DataSourceOptions("Shop", null, DataSourceKind.Database, null, null, null, Models: [order],
-            Database: new DatabaseConnection { Provider = DataSourceProvider.SqlLite, ReadOnly = readOnly, Secret = "Shop.ConnectionString" });
+            Database: new DatabaseConnection { Provider = DataSourceProvider.Sqlite, ReadOnly = readOnly, Secret = "Shop.ConnectionString" });
     }
 
     private static ConvertersFile Converters() => new()

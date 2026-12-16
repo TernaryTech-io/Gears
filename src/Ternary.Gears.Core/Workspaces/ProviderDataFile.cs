@@ -32,7 +32,7 @@ public static class ProviderDataFile
     {
         var (providerNamespace, dataSource, dataProvider, liteDb) = provider switch
         {
-            DataSourceProvider.SqlLite => ("Ternary.Data.SqlLite", "SqlLiteDataSource", "SqlLiteProvider", false),
+            DataSourceProvider.Sqlite => ("Ternary.Data.Sqlite", "SqliteDataSource", "SqliteProvider", false),
             DataSourceProvider.MsSql => ("Ternary.Data.MsSql", "MsSqlDataSource", "MsSqlDataSourceProvider", false),
             DataSourceProvider.PgSql => ("Ternary.Data.PgSql", "PgSqlDataSource", "PgSqlDataProvider", false),
             DataSourceProvider.MySql => ("Ternary.Data.MySql", "MySqlDataSource", "MySqlDataSourceProvider", false),

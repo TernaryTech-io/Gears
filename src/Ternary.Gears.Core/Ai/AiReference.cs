@@ -115,7 +115,7 @@ public static class AiReference
         var name = provider switch
         {
             Ternary.Data.DataSourceProvider.PgSql => "PostgreSQL", Ternary.Data.DataSourceProvider.MsSql => "SQL Server", Ternary.Data.DataSourceProvider.MySql => "MySQL",
-            Ternary.Data.DataSourceProvider.SqlLite => "SQLite", Ternary.Data.DataSourceProvider.LiteDb => "LiteDB", Ternary.Data.DataSourceProvider.MongoDb => "MongoDB",
+            Ternary.Data.DataSourceProvider.Sqlite => "SQLite", Ternary.Data.DataSourceProvider.LiteDb => "LiteDB", Ternary.Data.DataSourceProvider.MongoDb => "MongoDB",
             _ => provider.ToString()
         };
         var limits = !provider.SupportsReferences()
@@ -149,6 +149,11 @@ public static class AiReference
         - A "container" is a card: { "title": "Jobs by month" }, its components in its "body" slot. Each chart and list goes in one.
         - Inside a slot, a component's layout is on the slot's own 12 columns: { "x": 0, "y": 0, "w": 12, "h": 40 } (charts and tables 40 rows, cards 10).
         - A "tabbedContainer" has tabs ({ "value": "details", "label": "Details", "icon": "list-details" }), each tab a slot named by its value.
+        - A "hero" is a banner of slides at the top of a landing page, always the whole width (w 12, x 0): "slides" are
+          { "id": "welcome", "label": "Welcome", "background": "image", "image": { "from": "url", "url": "https://..." }, "fade": "bottom" }
+          (background none, color with "color", or image; fade none, bottom, top, left or right, with "fadeColor"), each a slot named by its id,
+          a stack by default (text and buttons, centered). "fullWidth": true reaches the window's edges; "autoPlay" with "interval" (seconds) moves on by itself.
+          Its click event can be one slide's ("source": the slide's id) or any slide's (no source): { "event": "click", "source": "welcome", "action": "goTo", ... }.
 
         A dashboard (the app's first page):
         - Row 1: 3 or 4 cards, span 3 (tablet 6): statCard (a Count or Sum of a data item) and trendCard (a total with how it went, by month).
@@ -161,12 +166,13 @@ public static class AiReference
         (a relation "format": "relation", a dataset "format": "tag", money "format": "currency", dates "format": "date"),
         a rowClick that goes to the record's page with its Id, and a "New" button (in the container's header actions, or a row above) that goes to the record page with no id, or opens the form module in a modal panel.
 
-        A record page: params [{ "name": "id", "type": "text" }], a one-record data item that's the page's record, the title "{{ page.record.Title }}".
+        A record page: params [{ "name": "id", "type": "text" }], a Record item for the record (customer), the title "{{ customer.record.Name }}".
         - A row of action buttons (Edit, and each step of its status, running a workflow).
-        - A tabbedContainer: Details holds the module "<Model> details" (input recordId "{{ page.record.Id }}"); then a tab for each kind of related record,
-          an advancedTable of a data item filtered on the key that points here ({ "field": "CustomerId", "operator": "Equals", "expression": "{{ page.record.Id }}" }).
-        - A modalPanel frame holding the module "<Model> form" (recordId the record's Id), shown by Edit: { "event": "click", "action": "controlComponent", "target": "editPanel", "method": "show" }.
-        Gears makes "<Model> form" (create, or edit the record its recordId names) and "<Model> details" (the same, to read) for every model: use them, don't rebuild their fields.
+        - A tabbedContainer: Details holds the module "<Model> details" ("dataInputs": { "record": "customer" }, the page's Record item); then a tab for each kind of related record,
+          an advancedTable on a child Model item of the Record item ({ "name": "customerJobs", "kind": "model", "model": "Job", "parent": "customer", "relation": "Job.Customer" }):
+          it reads only this customer's jobs, with no filter of its own.
+        - A modalPanel frame holding the module "<Model> form" ("dataInputs": { "record": "customer" }), shown by Edit: { "event": "click", "action": "controlComponent", "target": "editPanel", "method": "show" }.
+        Gears makes "<Model> form" (edit the record its data input record is given, or create one when that has none) and "<Model> details" (the same, to read) for every model: use them, don't rebuild their fields.
 
         Charts: lineChart or areaChart for a value over time; barChart to compare a few things (horizontal for names); pieChart (donut) for the parts of a whole (6 or fewer);
         stackedBarChart to split a comparison by a dataset ("splitBy"). Each: "chart": { "x": { "field": ... }, "series": [ { "field": "Price", "aggregate": "Sum", "label": "Value" } ], "limit": 12 }.
@@ -185,24 +191,22 @@ public static class AiReference
           "name": "Dashboard",
           "props": { "title": "Dashboard", "icon": "layout-dashboard" },
           "data": [
-            { "name": "openJobs", "model": "Job", "filters": [ { "field": "StatusId", "operator": "NotEquals", "value": "done" } ] },
-            { "name": "jobs", "model": "Job" },
-            { "name": "dueSoon", "model": "Job", "filters": [ { "field": "Due", "operator": "LessThanOrEqual", "expression": "{{ addDays(today, 7) }}" },
-              { "field": "StatusId", "operator": "NotEquals", "value": "done" } ], "sort": { "field": "Due" } }
+            { "name": "jobs", "model": "Job" }
           ],
           "components": [
             { "type": "columns", "name": "kpis", "layout": { "x": 0, "y": 0, "w": 12, "h": 1 },
               "props": { "columns": [ { "id": "col1", "span": 3, "tablet": 6 }, { "id": "col2", "span": 3, "tablet": 6 }, { "id": "col3", "span": 3, "tablet": 6 }, { "id": "col4", "span": 3, "tablet": 6 } ] },
               "slots": {
                 "col1": [ { "type": "statCard", "name": "openJobsCard", "layout": { "x": 0, "y": 0, "w": 12, "h": 10 },
-                  "props": { "label": "Open jobs", "data": { "item": "openJobs" }, "total": { "aggregate": "Count" }, "detail": "Not done yet", "icon": "tool", "color": "primary" } } ],
+                  "props": { "label": "Open jobs", "data": { "item": "jobs", "filters": [ { "field": "StatusId", "operator": "NotEquals", "value": "done" } ] }, "total": { "aggregate": "Count" }, "detail": "Not done yet", "icon": "tool", "color": "primary" } } ],
                 "col2": [ { "type": "statCard", "name": "openValueCard", "layout": { "x": 0, "y": 0, "w": 12, "h": 10 },
-                  "props": { "label": "Open work", "data": { "item": "openJobs" }, "total": { "aggregate": "Sum", "field": "Price" }, "format": "currency", "detail": "Priced, not done", "icon": "coin", "color": "info" } } ],
+                  "props": { "label": "Open work", "data": { "item": "jobs", "filters": [ { "field": "StatusId", "operator": "NotEquals", "value": "done" } ] }, "total": { "aggregate": "Sum", "field": "Price" }, "format": "currency", "detail": "Priced, not done", "icon": "coin", "color": "info" } } ],
                 "col3": [ { "type": "trendCard", "name": "jobsTrend", "layout": { "x": 0, "y": 0, "w": 12, "h": 10 },
                   "props": { "label": "Jobs", "data": { "item": "jobs" }, "total": { "aggregate": "Count", "trend": { "field": "Due", "bucket": "Month", "periods": 6 } },
                     "detail": "Last six months", "icon": "calendar", "color": "success", "trendLabel": "by month" } } ],
                 "col4": [ { "type": "statCard", "name": "dueSoonCard", "layout": { "x": 0, "y": 0, "w": 12, "h": 10 },
-                  "props": { "label": "Due this week", "data": { "item": "dueSoon" }, "total": { "aggregate": "Count" }, "detail": "Open, due in 7 days", "icon": "alarm", "color": "warning" } } ]
+                  "props": { "label": "Due this week", "data": { "item": "jobs",
+                    "filters": [ { "field": "Due", "operator": "LessThanOrEqual", "expression": "{{ addDays(today, 7) }}" }, { "field": "StatusId", "operator": "NotEquals", "value": "done" } ] }, "total": { "aggregate": "Count" }, "detail": "Open, due in 7 days", "icon": "alarm", "color": "warning" } } ]
               } },
             { "type": "columns", "name": "trends", "layout": { "x": 0, "y": 1, "w": 12, "h": 1 },
               "props": { "columns": [ { "id": "col1", "span": 8, "tablet": 12 }, { "id": "col2", "span": 4, "tablet": 12 } ] },
@@ -225,7 +229,8 @@ public static class AiReference
                       "limit": 8, "order": "value", "descending": true }, "orientation": "horizontal", "valueFormat": "currency" } } ] } } ],
                 "col2": [ { "type": "container", "name": "dueSoonBox", "layout": { "x": 0, "y": 0, "w": 12, "h": 47 }, "props": { "title": "Due this week" },
                   "slots": { "body": [ { "type": "table", "name": "dueSoonTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 },
-                    "props": { "data": { "item": "dueSoon", "pageSize": 10 }, "emptyText": "Nothing due this week", "columns": [
+                    "props": { "data": { "item": "jobs", "pageSize": 10, "sort": { "field": "Due" },
+                      "filters": [ { "field": "Due", "operator": "LessThanOrEqual", "expression": "{{ addDays(today, 7) }}" }, { "field": "StatusId", "operator": "NotEquals", "value": "done" } ] }, "emptyText": "Nothing due this week", "columns": [
                       { "field": "Title" }, { "field": "CustomerId", "label": "Customer", "format": "relation" }, { "field": "Due", "format": "date" },
                       { "field": "StatusId", "label": "Status", "format": "tag" } ] },
                     "events": [ { "event": "rowClick", "action": "goTo", "params": { "page": "Job", "values": { "id": "{{ dueSoonTable.selectedRow.Id }}" } } } ] } ] } } ]
@@ -238,12 +243,11 @@ public static class AiReference
     public const string RecordPageExample = """
         {
           "name": "Customer",
-          "props": { "title": "{{ page.record.Name }}", "icon": "building-store" },
+          "props": { "title": "{{ customer.record.Name }}", "icon": "building-store" },
           "params": [ { "name": "id", "type": "text" } ],
           "data": [
-            { "name": "customer", "model": "Customer", "one": true, "recordId": "{{ page.params.id }}", "pageRecord": true },
-            { "name": "customerJobs", "model": "Job", "filters": [ { "field": "CustomerId", "operator": "Equals", "expression": "{{ page.record.Id }}" } ],
-              "sort": { "field": "Due", "descending": true } }
+            { "id": "customer", "name": "customer", "kind": "record", "model": "Customer", "recordId": "{{ page.params.id }}" },
+            { "name": "customerJobs", "kind": "model", "model": "Job", "parent": "customer", "relation": "Job.Customer" }
           ],
           "components": [
             { "type": "columns", "name": "actions", "layout": { "x": 0, "y": 0, "w": 12, "h": 1 },
@@ -256,9 +260,9 @@ public static class AiReference
               "props": { "tabs": [ { "value": "details", "label": "Details", "icon": "list-details" }, { "value": "jobs", "label": "Jobs", "icon": "tool" } ] },
               "slots": {
                 "details": [ { "type": "module", "name": "customerDetails", "layout": { "x": 0, "y": 0, "w": 12, "h": 60 },
-                  "props": { "module": "Customer details", "inputs": { "recordId": "{{ page.record.Id }}" } } } ],
+                  "props": { "module": "Customer details", "dataInputs": { "record": "customer" } } } ],
                 "jobs": [ { "type": "advancedTable", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 48 },
-                  "props": { "data": { "item": "customerJobs", "pageSize": 25 }, "columns": [
+                  "props": { "data": { "item": "customerJobs", "pageSize": 25, "sort": { "field": "Due", "descending": true } }, "columns": [
                     { "field": "Title" }, { "field": "Due", "format": "date" }, { "field": "Price", "format": "currency" }, { "field": "StatusId", "label": "Status", "format": "tag" } ] },
                   "events": [ { "event": "rowClick", "action": "goTo", "params": { "page": "Job", "values": { "id": "{{ jobsTable.selectedRow.Id }}" } } } ] } ]
               } }
@@ -266,7 +270,7 @@ public static class AiReference
           "frames": [
             { "type": "modalPanel", "name": "editPanel", "props": { "title": "Edit customer", "size": "large" },
               "slots": { "body": [ { "type": "module", "name": "customerForm", "layout": { "x": 0, "y": 0, "w": 12, "h": 60 },
-                "props": { "module": "Customer form", "inputs": { "recordId": "{{ page.record.Id }}" } } } ] } }
+                "props": { "module": "Customer form", "dataInputs": { "record": "customer" } } } ] } }
           ]
         }
         """;
@@ -352,11 +356,11 @@ public static class AiReference
         {
           "name": "Jobs",
           "props": { "title": "Jobs" },
-          "data": [ { "name": "jobs", "model": "Job", "sort": { "field": "Due" }, "filters": [] } ],
+          "data": [ { "name": "jobs", "model": "Job" } ],
           "components": [
             {
               "type": "table", "name": "jobsTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 },
-              "props": { "data": { "item": "jobs", "pageSize": 25 } },
+              "props": { "data": { "item": "jobs", "pageSize": 25, "sort": { "field": "Due" } } },
               "events": [ { "event": "rowClick", "action": "goTo", "params": { "page": "Job", "values": { "id": "{{ jobsTable.selectedRow.Id }}" } } } ]
             }
           ]
@@ -368,17 +372,29 @@ public static class AiReference
         - name: its name (letters, digits, spaces), also its address.
         - props: { "title": "..." } (the title can hold {{ }} expressions).
         - params: values its address gives it ([{ "name": "id", "type": "text" }]), read as {{ page.params.id }}.
-        - data: data items, the rows its components read. Each: a name, and a model (of the Project Database) or a shared saved query ("query": its id).
+        - data: data items, what its components read. A data item names what it reads; it has no filters or sort. Each: a name, a kind, and
+          - "kind": "model" (the default): a model's rows (of the Project Database). "include": ["Customer"] (its has-one relations, at most 10):
+            each row also carries the related record ({{ jobsTable.selectedRow.Customer.Name }}).
+          - "kind": "record": one record, "recordId": "{{ page.params.id }}"; read anywhere on the page as {{ job.record.Title }} (and job.found).
+            Without a recordId it reads none until a handler sets it: { "event": "rowClick", "action": "controlComponent", "target": "job", "method": "setRecord",
+            "params": { "id": "{{ jobsTable.selectedRow.Id }}" } } (then show a sidePanel with a form on it). Everything reading it follows; "id": "" empties it,
+            for a form that makes a new one, which the item then takes.
+          - "kind": "query": a shared saved query ("query": its id).
+          - A child item reads through a Record item's relation: "parent" (the Record item's id: give it one, "id": "job") and "relation", the parent model's.
+            A has-one is a Record item ({ "name": "jobCustomer", "kind": "record", "model": "Customer", "parent": "job", "relation": "Customer" }); a has-many
+            a Model item, named for the other side (Note's Job: { "name": "jobNotes", "kind": "model", "model": "Note", "parent": "job", "relation": "Note.Job" }).
+            It reads only the parent record's (nothing while there's none), and a row added through it (an editableTable) belongs to the parent.
+          - "refreshSeconds": read again every so many seconds (5 to 86400; at least 30 unless it must be live). Its children are read with it.
+        - components: a data component reads a data item, and filters and sorts its own rows:
+          { "data": { "item": "jobs", "pageSize": 25, "sort": { "field": "Due", "descending": true }, "filters": [ ... ] } }.
           filters: [{ "field": "Due", "operator": "LessThan", "expression": "{{ today }}" }] (and "whenEmpty": Skip, None or Empty), or a fixed "value" ("values" for In and NotIn).
-          A relation is filtered on its key field: CustomerId by a Customer's Id ({{ page.params.id }}); a dataset's, StatusId, by the dataset's
+          A relation is filtered on its key field: CustomerId by a Customer's Id ({{ customer.record.Id }}); a dataset's, StatusId, by the dataset's
           values as they're written in it: { "field": "StatusId", "operator": "In", "values": ["open", "scheduled"] }. Gears finds their records.
-          Operators: {{{string.Join(", ", Enum.GetNames<FilterOperator>())}}}. sort: { "field": "Due", "descending": true }.
-          One record: "one": true, "recordId": "{{ page.params.id }}"; with "pageRecord": true it's read anywhere on the page as {{ page.record.Name }}.
-          Include: "include": ["Customer", "Jobs"] (a model's relations, at most 10): each row also carries the related record ({{ page.record.Customer.Name }})
-          or list, at most 100 ({{ count(page.record.Jobs) }}; JobsMore says there are more). A page action's rows then pass them whole to a workflow.
+          Operators: {{{string.Join(", ", Enum.GetNames<FilterOperator>())}}}.
+          A container's "filters" are shared: each names a "model", and every component inside reading a Model item of that model adds it to its own
+          ({ "filters": [ { "model": "Job", "field": "Due", "operator": "GreaterThanOrEqual", "component": "fromDate" } ] } on a dashboard's container).
         - components: what's on it, each with a type (describe components), a name (camelCase, unique on the page: jobsTable), a layout, props and events.
           The layout is on a grid of {{{ComponentCatalog.Columns}}} columns, in rows of {{{ComponentCatalog.RowHeight}}}px: { "x": 0, "y": 0, "w": 12, "h": 40 }. Place them so they don't overlap.
-          A data component reads a data item through its props: { "data": { "item": "jobs", "pageSize": 25 } }.
           Containers hold others in slots: { "slots": { "content": [ ... ] } }.
         - events: what happens, on the page or a component (describe actions).
         Ids are given to what has none. Look a component up (describe "component table") for its props, events and what others read of it.
@@ -388,8 +404,8 @@ public static class AiReference
         Example, a list of jobs that opens a job:
         {{{JobsExample}}}
         And the Job page it goes to: params [{ "name": "id", "type": "text" }], a data item
-        { "name": "job", "model": "Job", "one": true, "recordId": "{{ page.params.id }}", "pageRecord": true },
-        a form that reads it ({ "data": { "item": "job" } }), and the title "{{ page.record.Title }}".
+        { "name": "job", "kind": "record", "model": "Job", "recordId": "{{ page.params.id }}" },
+        a form that reads it ({ "data": { "item": "job" } }), and the title "{{ job.record.Title }}".
         """;
 
     private static string Components
@@ -475,8 +491,8 @@ public static class AiReference
             var text = new StringBuilder("""
                 Values in {{ }} are expressions, worked out in the page: names and members (jobsTable.selectedRow.Title), text in quotes, numbers, lists,
                 + - * / %, comparisons, && || ! ?? and ? :. What they read:
-                - page.params.<name>, and page.record.<field> (the page's record).
-                - A component by its name, and what it gives (describe a component); a data item by its name (loading, total; a one-record item's record and found).
+                - page.params.<name>.
+                - A component by its name, and what it gives (describe a component); a data item by its name (loading, total; a Record item's record and found).
                 - A variable by its name. user.id, user.name, user.email, user.groups. today and now.
                 The functions:
 
@@ -491,7 +507,10 @@ public static class AiReference
         A module is components to place on pages, like a page without an address. save_module takes
         { "name", "description", "width", "height", "components", "data", "variables" }. Its inputs are variables with "input": true
         ({ "name": "customerId", "type": "text", "input": true }), which a page that places it gives values; inside, they're read by name.
-        A page places it with a component { "type": "module", "props": { "module": "CustomerCard", "inputs": { "customerId": "{{ page.params.id }}" } } },
+        Its data inputs are data items with "input": true, a Record or Model item the page gives it, with no recordId, include, refresh or events
+        ({ "id": "record", "name": "record", "kind": "record", "model": "Customer", "input": true }): inside, a form reads it and child items follow it.
+        A page places it with a component { "type": "module", "props": { "module": "CustomerCard", "inputs": { "customerId": "{{ page.params.id }}" },
+        "dataInputs": { "record": "customer" } } } (each data input given one of the page's items of its kind and model; one given none reads nothing),
         and reads its components as {{ customerCard1.ordersTable.selectedRow }}.
         """;
 

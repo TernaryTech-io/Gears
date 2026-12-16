@@ -101,7 +101,7 @@ public class AiPlansTests
     [Fact]
     public void Each_database_is_told_with_what_it_cant_store()
     {
-        Assert.Contains("It stores everything", AiReference.Database(DataSourceProvider.SqlLite));
+        Assert.Contains("It stores everything", AiReference.Database(DataSourceProvider.Sqlite));
         Assert.StartsWith("The project's database is PostgreSQL.", AiReference.Database(DataSourceProvider.PgSql));
         Assert.Contains("not many-to-many", AiReference.Database(DataSourceProvider.LiteDb));
         Assert.Contains("can't store relations between records", AiReference.Database(DataSourceProvider.MongoDb));

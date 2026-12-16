@@ -144,7 +144,7 @@ public class PackageFeedsTests
             NodePackageSources.Write(root, new FetchedPackage(bytes, NodePackageFile.Read(bytes, "Shop"), "Ours"));
             NodePackageSources.Write(root, new FetchedPackage(bytes, NodePackageFile.Read(bytes, "Shop"), "nuget.org"));
 
-            Assert.True(File.Exists(Path.Combine(root, ".gears", "nodes", "Acme.Nodes.nupkg")));
+            Assert.True(File.Exists(Path.Combine(root, ".gears", "nodes", "Acme.Nodes.1.2.0.nupkg")));
             var record = NodePackageSources.Parse(File.ReadAllBytes(Path.Combine(root, ".gears", "nodes", "packages.json")));
             Assert.Equal([new NodePackageSource("Acme.Nodes", "1.2.0", "nuget.org")], record.Packages);
         }

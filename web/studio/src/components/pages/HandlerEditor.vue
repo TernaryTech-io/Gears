@@ -5,7 +5,7 @@
 // emitted as the whole handler.
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, type ComponentEventHandler, type ComponentType, type DataItem, type JsonValue, type MethodParameter, type PageActionInfo, type PageComponent, type PropertyDefinition } from '../../api'
+import { api, kindOf, type ComponentEventHandler, type ComponentType, type DataItem, type JsonValue, type MethodParameter, type PageActionInfo, type PageComponent, type PropertyDefinition } from '../../api'
 import { useBuilder } from './builder'
 import MediaSourceField from './media/MediaSourceField.vue'
 import ExpressionInput from './ExpressionInput.vue'
@@ -43,11 +43,17 @@ const events = computed(() => props.type?.events ?? [])
 const eventItems = computed(() => events.value.map(e => ({ label: `${e.name} · ${e.label}`, value: e.name })))
 const event = computed(() => events.value.find(e => e.name === h.value.event))
 // An event from part of the component (a footer button, a button of a group, a menu item) names the part.
-const partItems = computed(() => (event.value?.source ? builder.partsOf(props.component, event.value.source) : []).map(p => ({ label: p.label, value: p.id })))
+// A hero's click can be any slide's (no source).
+const ANY = '\u0000any'
+const anyPart = computed(() => event.value?.source === 'slides')
+const partItems = computed(() => [
+  ...(anyPart.value ? [{ label: 'Any slide', value: ANY }] : []),
+  ...(event.value?.source ? builder.partsOf(props.component, event.value.source) : []).map(p => ({ label: p.label, value: p.id }))
+])
 function chooseEvent(name: string | number | null | undefined) {
   const next = events.value.find(e => e.name === name)
   if (!next) return
-  set({ event: next.name, source: next.source ? (builder.partsOf(props.component, next.source)[0]?.id ?? null) : null })
+  set({ event: next.name, source: next.source && next.source !== 'slides' ? (builder.partsOf(props.component, next.source)[0]?.id ?? null) : null })
 }
 
 // ---- The action ----
@@ -75,9 +81,16 @@ const targetItems = computed(() => {
   }
 })
 const targetComponent = computed(() => components.value.find(c => c.name === h.value.target) ?? null)
+/** A data item's methods: setRecord is a Record item's (not a child's, whose record is its parent's). */
+function itemType(name: string | number | null | undefined): ComponentType | null {
+  const item = props.items.find(i => i.name === name)
+  if (!item) return null
+  const own = kindOf(item) === 'record' && !item.parent
+  return { ...builder.catalog.dataItem, methods: builder.catalog.dataItem.methods.filter(m => m.name !== 'setRecord' || own) }
+}
 const targetType = computed<ComponentType | null>(() => targetComponent.value
   ? builder.types.get(targetComponent.value.type) ?? null
-  : props.items.some(i => i.name === h.value.target) ? builder.catalog.dataItem : null)
+  : itemType(h.value.target))
 const method = computed(() => targetType.value?.methods.find(m => m.name === h.value.method))
 const methodItems = computed(() => (targetType.value?.methods ?? []).map(m => ({ label: `${m.name}() · ${m.label}`, value: m.name })))
 function chooseTarget(name: string | number | null | undefined) {
@@ -85,7 +98,7 @@ function chooseTarget(name: string | number | null | undefined) {
   if (action.value?.target !== 'component') return set({ target: String(name), ...(action.value?.name === 'setVariable' ? { params: {} } : {}) })
   const type = components.value.some(c => c.name === name)
     ? builder.types.get(components.value.find(c => c.name === name)!.type)
-    : builder.catalog.dataItem
+    : itemType(name)
   const keep = type?.methods.some(m => m.name === h.value.method)
   set({ target: String(name), method: keep ? h.value.method : (type?.methods[0]?.name ?? null), params: keep ? params.value : {} })
 }
@@ -235,8 +248,8 @@ const isConfirm = computed(() => h.value.action === 'confirm')
         <TSelect :model-value="h.event" :items="eventItems" size="sm" :disabled="disabled" @update:model-value="chooseEvent" />
       </TFormField>
       <TFormField v-if="event?.source" :label="builder.partNoun(event.source)" class="mb-0">
-        <TSelect :model-value="h.source ?? null" :items="partItems" size="sm" :disabled="disabled" :placeholder="partItems.length ? undefined : `No ${builder.partNoun(event.source).toLowerCase()}s yet`"
-          @update:model-value="v => set({ source: v == null ? null : String(v) })" />
+        <TSelect :model-value="h.source ?? (anyPart ? ANY : null)" :items="partItems" size="sm" :disabled="disabled" :placeholder="partItems.length ? undefined : `No ${builder.partNoun(event.source).toLowerCase()}s yet`"
+          :aria-label="builder.partNoun(event.source)" @update:model-value="v => set({ source: v == null || v === ANY ? null : String(v) })" />
       </TFormField>
     </template>
 

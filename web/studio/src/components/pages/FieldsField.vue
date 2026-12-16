@@ -4,7 +4,7 @@
 import { computed } from 'vue'
 import type { JsonValue, PageComponent, PropertyDefinition } from '../../api'
 import { useBuilder } from './builder'
-import { fieldsFor, labelOf, usePageData, visibleItems } from './pageData'
+import { fieldsFor, labelOf, usePageData } from './pageData'
 import { fieldsOf } from './rows'
 
 const props = defineProps<{ definition: PropertyDefinition; value: JsonValue | undefined; component: PageComponent; disabled?: boolean }>()
@@ -16,7 +16,7 @@ const chosen = computed(() => fieldsOf(props.value))
 const fields = computed(() => {
   const binding = props.component.props?.data
   const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
-  const item = name ? (visibleItems(builder.page.value).get(props.component.id) ?? []).find(i => i.name === name) : null
+  const item = name ? (builder.page.value.data ?? []).find(i => i.name === name) : null
   return item ? fieldsFor(data?.schema.value ?? null, item) : []
 })
 const items = computed(() => [

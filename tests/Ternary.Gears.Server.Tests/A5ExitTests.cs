@@ -65,7 +65,7 @@ public class A5ExitTests(ITestOutputHelper output)
         void Say(string what) => output.WriteLine($"{clock.Elapsed:mm\\:ss} {what}");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Statements", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Statements", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         var fixer = await MemberAsync(app, owner, id, "fixer@example.com", "Builder");
         var reviewer = await MemberAsync(app, owner, id, "reviewer@example.com", "Builder");
 

@@ -295,7 +295,7 @@ public sealed class EnvironmentService(
     private List<GearsRelease> ReleaseRecords(GearsProject project, EnvironmentSlug slug)
         => [.. db.Find<GearsRelease>(q => q.ToList()).Where(r => r.ProjectId == project.Id && r.Environment == slug.Value)];
 
-    /// <summary>Removes a deleted project's environments, and their vault keys.</summary>
+    /// <summary>Removes a deleted project's environments, their vault keys, and its OAuth 2 sign-ins.</summary>
     public void DeleteAll(GearsProject project)
     {
         var records = db.Find<GearsEnvironment>(q => q.ToList()).Where(e => e.ProjectId == project.Id).ToList();
@@ -313,6 +313,9 @@ public sealed class EnvironmentService(
         var vaultKeys = db.Find<Vault.GearsVaultKey>(q => q.ToList()).Where(k => k.ProjectId == project.Id).ToList();
         if (vaultKeys.Count > 0)
             db.Delete<Vault.GearsVaultKey>(vaultKeys);
+        var signIns = db.Find<Connectors.GearsOAuthConnection>(q => q.ToList()).Where(c => c.ProjectId == project.Id).ToList();
+        if (signIns.Count > 0)
+            db.Delete<Connectors.GearsOAuthConnection>(signIns);
     }
 
     private GearsEnvironment Get(GearsProject project, EnvironmentSlug slug)
@@ -365,13 +368,13 @@ public sealed class EnvironmentService(
 
     private string? DefaultConnectionString(GearsProject project, EnvironmentSlug slug)
     {
-        if (project.Provider is not (DataSourceProvider.SqlLite or DataSourceProvider.LiteDb))
+        if (project.Provider is not (DataSourceProvider.Sqlite or DataSourceProvider.LiteDb))
             return null;
         // The folder must exist: EF's Migrate() won't create it.
         var folder = Directory.CreateDirectory(Path.Combine(options.Value.EnvironmentsPath, project.Slug)).FullName.Replace('\\', '/');
         return project.Provider switch
         {
-            DataSourceProvider.SqlLite => $"Data Source={folder}/{slug}.db;Foreign Keys=True",
+            DataSourceProvider.Sqlite => $"Data Source={folder}/{slug}.db;Foreign Keys=True",
             DataSourceProvider.LiteDb => $"Filename={folder}/{slug}.litedb",
             _ => null
         };

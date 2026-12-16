@@ -19,6 +19,12 @@ public sealed class GearsServerOptions
 
     /// <summary>Where the server keeps its files (Data Protection keys; the default SQLite database and dev key live here too).</summary>
     public string DataPath { get; set; } = "data";
+
+    /// <summary>
+    /// The address people reach Gears at (<c>https://gears.example.com</c>), when a proxy hides it:
+    /// OAuth 2 sign-in sends people back to it. Unset, the address of each request is used.
+    /// </summary>
+    public string? PublicUrl { get; set; }
 }
 
 /// <summary>Builds the Gears server.</summary>
@@ -31,8 +37,11 @@ public static class GearsServer
         var options = builder.Configuration.GetSection(GearsServerOptions.Section).Get<GearsServerOptions>() ?? new GearsServerOptions();
         services.Configure<GearsServerOptions>(builder.Configuration.GetSection(GearsServerOptions.Section));
 
-        // The integrations shipped with Gears, before anything reads the standard node types.
-        Ternary.Gears.Integrations.ShippedIntegrations.Add(typeof(Ternary.Gears.Integrations.S3.S3Integration).Assembly);
+        // The connectors shipped with Gears, before anything reads the standard node types.
+        Ternary.Gears.Connectors.ShippedConnectors.Add(typeof(Ternary.Gears.Connectors.S3.S3Connector).Assembly);
+        Ternary.Gears.Connectors.ShippedConnectors.Add(typeof(Ternary.Gears.Connectors.Smb.SmbConnector).Assembly);
+        Ternary.Gears.Connectors.ShippedConnectors.Add(typeof(Ternary.Gears.Connectors.Sftp.SftpConnector).Assembly);
+        Ternary.Gears.Connectors.ShippedConnectors.Add(typeof(Ternary.Gears.Connectors.WebDav.WebDavConnector).Assembly);
         services.AddGearsCore(builder.Configuration);
         services.AddSingleton<Workspaces.ISecretProtector, DataProtectionSecretProtector>();
         // Workspace folders default to the data folder.
@@ -49,6 +58,8 @@ public static class GearsServer
                 workspaces.HostsPath = Path.Combine(options.DataPath, "hosts");
             if (section[nameof(Workspaces.WorkspaceOptions.WorkersPath)] is null)
                 workspaces.WorkersPath = Path.Combine(options.DataPath, "workers");
+            if (section[nameof(Workspaces.WorkspaceOptions.ConnectorsPath)] is null)
+                workspaces.ConnectorsPath = Path.Combine(options.DataPath, "connectors");
         });
         services.AddGearsAuth();
         services.AddSingleton<TernarySignIn>();
@@ -58,6 +69,7 @@ public static class GearsServer
         services.AddHostedService<ScheduleService>();
         services.AddHostedService<FileEventService>();
         services.AddHostedService<StorageCleanupService>();
+        services.AddHostedService<OAuth2RefreshService>();
         services.AddHttpForwarder();
         services.AddProblemDetails();
         services.Configure<JsonOptions>(json =>
@@ -84,7 +96,20 @@ public static class GearsServer
         app.UseExceptionHandler(error => error.Run(ErrorHandling.WriteProblemAsync));
         app.UseStatusCodePages();
         app.UseDefaultFiles();
-        app.UseStaticFiles();
+        // The Studio as an installable app: its manifest, and its service worker, which is never cached
+        // (a browser checks it for updates; a stale one would stay in charge).
+        var types = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
+        types.Mappings[".webmanifest"] = "application/manifest+json";
+        var files = new StaticFileOptions
+        {
+            ContentTypeProvider = types,
+            OnPrepareResponse = file =>
+            {
+                if (file.File.Name is "sw.js" or "manifest.webmanifest" or "index.html" or "offline.html")
+                    file.Context.Response.Headers.CacheControl = "no-cache";
+            }
+        };
+        app.UseStaticFiles(files);
         app.UseAuthentication();
         app.UseMiddleware<SetupGate>();
         app.UseAuthorization();
@@ -114,7 +139,9 @@ public static class GearsServer
         api.MapFileEndpoints();
         api.MapFileShareEndpoints();
         api.MapVaultEndpoints();
-        api.MapIntegrationEndpoints();
+        api.MapConnectorEndpoints();
+        api.MapInstalledConnectorEndpoints();
+        api.MapOAuth2Callback();
         api.MapStorageEndpoints();
         api.MapMailEndpoints();
         api.MapSharingEndpoints();
@@ -130,7 +157,7 @@ public static class GearsServer
         app.MapWebHookEndpoints();
 
         // Everything else is the Studio (a single-page app).
-        app.MapFallbackToFile("index.html");
+        app.MapFallbackToFile("index.html", files);
 
         app.Lifetime.ApplicationStarted.Register(() =>
         {

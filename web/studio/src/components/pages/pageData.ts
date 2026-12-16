@@ -1,15 +1,16 @@
 // Data components (tables, charts, cards, image grids), as the builder and the app share them
-// (PageDataService.cs on the server). The page has data items (a model of a data source, with its
-// filters and sort, or a shared saved query); a component's binding names one, with rows per page
-// and a filter and sort of its own. Pages of rows come from an environment's data: in the app, the
-// saved page's item by name; on the builder's canvas, the unsaved item itself. The schema (what can
-// be bound) is loaded once per Page Builder and provided to the inspector and the canvas; the data
-// items (the scope) are provided by the builder and by the app's page.
+// (PageDataService.cs on the server). The page has data items: a Model item (a model's rows), a
+// Record item (one record) or a Query item (a shared saved query's rows); a child item follows a
+// relation of its parent Record item. A component's binding names an item, with rows per page and
+// its own filters, sort and transformer. Pages of rows come from an environment's data: in the app,
+// the saved page's item by name; on the builder's canvas, the unsaved item itself. The schema (what
+// can be bound) is loaded once per Page Builder and provided to the inspector and the canvas; the
+// data items are provided by the builder and by the app's page.
 import { computed, inject, ref, type ComputedRef, type InjectionKey, type Ref } from 'vue'
 import {
-  api, type DataBinding, type DataColumn, type DataFilter, type DataItem, type DataSort, type EnvironmentSlug, type FieldType, type FilterGroup,
-  type FilterOperator, type JsonValue, type PageComponent, type PageDataField, type PageDataRequest, type PageDataResult, type PageDataSchema,
-  type PageDocument, type QuerySort
+  api, kindOf, type DataBinding, type DataColumn, type DataFilter, type DataItem, type DataItemKind, type EnvironmentSlug, type FieldType,
+  type ContainerFilter, type FilterCondition, type FilterGroup, type FilterOperator, type JsonValue, type PageComponent, type PageDataField, type PageDataRequest,
+  type PageDataResult, type PageDataSchema, type QuerySort
 } from '../../api'
 import { transforms, type Transformer } from './transforms'
 
@@ -17,139 +18,152 @@ import { transforms, type Transformer } from './transforms'
 export const pageSizes = [10, 25, 50, 100, 250, 0]
 /** The most rows one request returns (QueryRunner.MaxRows). */
 export const maxRequestRows = 1000
-/** A filter's expression's value is sent as $expr{n}, n its place in the item's filters (PageDataService.ExpressionValue). */
+/** The most filters a component has (PageRules.MaxFilters). */
+export const maxFilters = 10
+/** A filter's expression's value, asked of `valueOf` as $expr:{component}:{expression}: worked out where the component is. */
 export const EXPR_VALUE = '$expr'
-export const expressionValue = (index: number) => `${EXPR_VALUE}${index}`
-/** The value a one-record item's Record id is sent as (PageDataService.RecordValue). */
+export const expressionKey = (component: string | null, expression: string) => `${EXPR_VALUE}:${component ?? ''}:${expression}`
+/** The value a Record item's Record id is sent as (PageDataService.RecordValue). */
 export const RECORD_VALUE = '$record'
+/** The value a child item's parent's record is sent as (PageDataService.ParentValue). */
+export const PARENT_VALUE = '$parent'
 
-// ---- The data items a component can see ----
-
-/**
- * The data items each component can read, by its id, nearest first: those of the containers and
- * panels it's in (and its own), then the page's. An inner item's name hides an outer one's.
- */
-export function visibleItems(page: PageDocument): Map<string, DataItem[]> {
-  const found = new Map<string, DataItem[]>()
-  const walk = (list: PageComponent[], outer: DataItem[]) => {
-    for (const c of list) {
-      const own = c.data ?? []
-      const visible = own.length ? [...own, ...outer.filter(o => !own.some(i => i.name === o.name))] : outer
-      found.set(c.id, visible)
-      for (const children of Object.values(c.slots ?? {})) walk(children, visible)
-    }
-  }
-  walk(page.components ?? [], page.data ?? [])
-  walk(page.frames ?? [], page.data ?? [])
-  return found
-}
+// ---- The data items a component can read ----
 
 /**
- * What the builder or the app's page provides: the items each component can read, the page's own,
- * and the saved page's name (null on the builder's canvas, which sends the items themselves). The
- * app's page also counts each item's refreshes (`version`: its readers load again when it changes)
- * and is told when a component starts and finishes reading items (`reading`), for their state and events.
+ * What the builder or the app's page provides: the page's data items, and the saved page's name
+ * (null on the builder's canvas, which sends the items themselves). The app's page also counts each
+ * item's refreshes (`version`: its readers load again when it changes), is told when a component
+ * starts and finishes reading items (`reading`), for their state and events, and works out what an
+ * item's reads send (`itemValues`: a child's parent's record).
  */
 export interface DataRoot {
-  visible: ComputedRef<Map<string, DataItem[]>>; pageItems: ComputedRef<DataItem[]>; page: ComputedRef<string | null>
+  items: ComputedRef<DataItem[]>; page: ComputedRef<string | null>
   /** In a module placed on a page: the module's name (its items are read by it). */
   module?: ComputedRef<string | null>
-  /** Runs a data item's transformer on what was read (the app's sandbox, or the builder's). */
+  /** In a module placed on a page: where (its data inputs read as the page items the placing component gives them). */
+  placement?: ComputedRef<{ page: string; component: string } | null>
+  /** Runs a component's transformer on what it read (the app's sandbox, or the builder's). */
   transform?: Transformer
   version?: (id: string) => number
   reading?: (items: DataItem[], reader: string) => (error?: string) => void
+  itemValues?: (item: DataItem) => Record<string, JsonValue>
 }
 const finished = () => undefined
 export const dataScopeKey: InjectionKey<DataRoot> = Symbol('data-scope')
-const noRoot: DataRoot = { visible: computed(() => new Map()), pageItems: computed(() => []), page: computed(() => null) }
+const noRoot: DataRoot = { items: computed(() => []), page: computed(() => null) }
 
-/** The data items a component can read, the saved page's name, and the component's name (the server finds its item by it). */
+/** A container's filter, with the container's name (its expression is worked out there). */
+export interface SharedFilter { owner: string; filter: ContainerFilter }
+/** The filters of the containers a component is in, outermost first. */
+export const containerFiltersKey: InjectionKey<ComputedRef<SharedFilter[]>> = Symbol('container-filters')
+const noFilters = computed<SharedFilter[]>(() => [])
+/** A container's filters property, as a list (each naming its model and field). */
+export function containerFiltersOf(value: JsonValue | undefined): ContainerFilter[] {
+  return Array.isArray(value)
+    ? value.flatMap(f => (f && typeof f === 'object' && !Array.isArray(f) && typeof f.model === 'string' && f.model && typeof f.field === 'string' && f.field
+      ? [f as unknown as ContainerFilter] : []))
+    : []
+}
+
+/** The page's data items, the saved page's name, and the component's name (the server checks it reads the item). */
 export interface DataScope {
   items: ComputedRef<DataItem[]>; page: ComputedRef<string | null>; component: ComputedRef<string | null>
   module?: ComputedRef<string | null>
+  placement?: ComputedRef<{ page: string; component: string } | null>
   transform?: Transformer
   /** How many times an item has been refreshed. */
   version: (id: string) => number
   /** Says a component started reading its bindings' items; call what it returns when it's done (with the error, if it failed). */
   reading: (bindings: BoundData[], reader: string) => (error?: string) => void
+  /** What an item's reads send, worked out by the page. */
+  itemValues: (item: DataItem) => Record<string, JsonValue>
+  /** The filters of the containers it's in. */
+  shared: ComputedRef<SharedFilter[]>
 }
 export function useDataScope(component?: () => PageComponent | null | undefined): DataScope {
   const root = inject(dataScopeKey, noRoot)
+  const shared = inject(containerFiltersKey, noFilters)
   return {
-    items: computed(() => {
-      const c = component?.()
-      return c ? root.visible.value.get(c.id) ?? root.pageItems.value : root.pageItems.value
-    }),
+    shared,
+    items: root.items,
     page: root.page,
     module: root.module,
+    placement: root.placement,
     transform: root.transform,
     component: computed(() => component?.()?.name ?? null),
     version: id => root.version?.(id) ?? 0,
     reading: (bindings, reader) => {
       const items = bindings.map(b => b.dataItem).filter((i): i is DataItem => !!i)
       return items.length && root.reading ? root.reading(items, reader) : finished
-    }
+    },
+    itemValues: item => root.itemValues?.(item) ?? {}
   }
 }
 const noScope: DataScope = {
-  items: computed(() => []), page: computed(() => null), component: computed(() => null), version: () => 0, reading: () => finished
+  items: computed(() => []), page: computed(() => null), component: computed(() => null), version: () => 0, reading: () => finished, itemValues: () => ({}),
+  shared: noFilters
+}
+
+/** A filter as it's saved, or null when it names no field. */
+function filterIn(value: JsonValue | undefined): DataFilter | null {
+  const f = value && typeof value === 'object' && !Array.isArray(value) ? value as unknown as DataFilter : null
+  return f && typeof f.field === 'string' && f.field ? f : null
 }
 
 /** A component's binding read from its data property, with every setting filled in. */
 export function ownBindingOf(value: JsonValue | undefined): DataBinding {
   const v = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, JsonValue> : {}
-  const filter = v.filter && typeof v.filter === 'object' && !Array.isArray(v.filter) ? v.filter as unknown as DataFilter : null
   const sort = v.sort && typeof v.sort === 'object' && !Array.isArray(v.sort) ? v.sort as unknown as { field: string; descending?: boolean } : null
   return {
     item: typeof v.item === 'string' && v.item ? v.item : null,
     pageSize: typeof v.pageSize === 'number' && pageSizes.includes(v.pageSize) ? v.pageSize : 25,
-    filter: filter?.field ? filter : null,
-    sort: sort?.field ? { field: sort.field, descending: sort.descending === true } : null
+    filters: Array.isArray(v.filters) ? v.filters.map(filterIn).filter((f): f is DataFilter => !!f) : [],
+    sort: sort?.field ? { field: sort.field, descending: sort.descending === true } : null,
+    transform: typeof v.transform === 'string' && v.transform.trim() ? v.transform : null
   }
 }
 
 /**
- * A component's binding with its data item: what the item reads (`source`, `model`, `query`), its
- * sort, how the server finds it (`read`), and the values its filters take from other components.
+ * A component's binding with its data item: what the item reads (`source`, `model`, `query`), how
+ * the server finds it (`read`), and what the page works out for its reads (`values`).
  */
 export interface BoundData extends DataBinding {
   dataItem: DataItem | null
+  kind: DataItemKind | null
+  /** A child item's parent. */
+  parent: DataItem | null
+  /** The component reading it, by name. */
+  component: string | null
   source: string | null; model: string | null; query: string | null
-  itemSort: DataSort | null
-  read: { page: string; item: string; component: string | null; module?: string | null } | { definition: DataItem } | null
+  read: { page: string; item: string; component: string | null; module?: string | null; placement?: { page: string; component: string } | null } | { definition: DataItem; parentDefinition?: DataItem | null } | null
   values: Record<string, JsonValue>
   /** How many times its item has been refreshed: its readers load again (keeping their page) when it changes. */
   version: number
-  /** What runs its item's transformer (left out of bindingKey: its script is in dataItem). */
+  /** What runs its transformer. */
   transformer?: Transformer
+  /** The filters of the containers it's in that are on its Model item's model: added to its own. */
+  shared: SharedFilter[]
 }
 
-/**
- * A component's binding and the data item it names, from `scope`. `valueOf` reads a component's
- * value by name (for the item's filters that take one); without it, they're left out.
- */
-export function bindingOf(value: JsonValue | undefined, scope: DataScope = noScope, valueOf?: (name: string) => JsonValue | undefined): BoundData {
+/** A component's binding and the data item it names, from `scope`. */
+export function bindingOf(value: JsonValue | undefined, scope: DataScope = noScope): BoundData {
   const own = ownBindingOf(value)
   const item = own.item ? scope.items.value.find(i => i.name === own.item) ?? null : null
+  const parent = item?.parent ? scope.items.value.find(i => i.id === item.parent) ?? null : null
   const page = scope.page.value
-  const values: Record<string, JsonValue> = {}
-  if (item && valueOf)
-    for (const f of item.filters ?? []) if (f.component) {
-      const v = valueOf(f.component)
-      if (v !== undefined) values[f.component] = v
-    }
-  // Filters' expressions, worked out by the page where the item is (the runtime answers $expr:{id}:{n}), sent as $expr{n}.
-  if (item && valueOf)
-    (item.filters ?? []).forEach((f, i) => { if (f.expression) values[expressionValue(i)] = valueOf(`${EXPR_VALUE}:${item.id}:${i}`) ?? null })
-  // One record: its Record id, worked out by the page (the runtime answers $record:{id}).
-  if (item?.one && valueOf) values[RECORD_VALUE] = valueOf(`${RECORD_VALUE}:${item.id}`) ?? null
+  const component = scope.component.value
   return {
-    ...own, dataItem: item,
-    source: item?.source ?? null, model: item && !item.query ? item.model : null, query: item?.query || null,
-    itemSort: item && !item.query && item.sort?.field ? item.sort : null,
-    read: !item ? null : page ? { page, item: item.name, component: scope.component.value, module: scope.module?.value ?? null } : { definition: item },
-    values,
+    ...own, dataItem: item, kind: item ? kindOf(item) : null, parent, component,
+    source: item?.source ?? null, model: item && kindOf(item) !== 'query' ? item.model : null, query: item && kindOf(item) === 'query' ? item.query || null : null,
+    read: !item ? null : page
+      ? { page, item: item.name, component, module: scope.module?.value ?? null, ...(item.input ? { placement: scope.placement?.value ?? null } : {}) }
+      : { definition: item, parentDefinition: parent },
+    values: item ? scope.itemValues(item) : {},
     version: item ? scope.version(item.id) : 0,
+    shared: item && kindOf(item) === 'model' && item.model
+      ? scope.shared.value.filter(s => s.filter.model === item.model && (s.filter.source ?? null) === (item.source ?? null))
+      : [],
     ...(scope.transform ? { transformer: scope.transform } : {})
   }
 }
@@ -157,24 +171,53 @@ export function bindingOf(value: JsonValue | undefined, scope: DataScope = noSco
 /** Whether it reads something: its data item names a model or a query. */
 export const isBound = (binding: BoundData) => !!(binding.model || binding.query)
 
-/** What the server needs to find a binding's data item, and its filters' values. */
-export function readOf(binding: BoundData): Pick<PageDataRequest, 'page' | 'item' | 'component' | 'definition' | 'values' | 'module'> {
+/** What the server needs to find a binding's data item, and what the page worked out for it. */
+export function readOf(binding: BoundData): Pick<PageDataRequest, 'page' | 'item' | 'component' | 'definition' | 'parentDefinition' | 'values' | 'module' | 'placement'> {
   const read = binding.read
   if (!read) return {}
   return 'definition' in read
-    ? { definition: read.definition, values: binding.values }
-    : { page: read.page, item: read.item, component: read.component, values: binding.values, ...(read.module ? { module: read.module } : {}) }
+    ? { definition: read.definition, ...(read.parentDefinition ? { parentDefinition: read.parentDefinition } : {}), values: binding.values }
+    : { page: read.page, item: read.item, component: read.component, values: binding.values, ...(read.module ? { module: read.module } : {}), ...(read.placement ? { placement: read.placement } : {}) }
 }
 
-/** What a reload follows: the binding without its filters' values (which follow `filterKey`, waiting while they're typed). */
-export const bindingKey = (binding: BoundData) => JSON.stringify({ ...binding, values: undefined, version: undefined })
-/** A filter and the values of the data item's filters, as one key to wait on. */
+/** What a reload follows: the binding without what the page works out (which follows `filterKey`, waiting while it's typed). */
+export const bindingKey = (binding: BoundData) => JSON.stringify({ ...binding, values: undefined, version: undefined, parent: undefined })
+/** A filter and what the page works out for the item, as one key to wait on. */
 export const filterKey = (filter: FilterGroup | null, binding: BoundData) => JSON.stringify([filter, binding.values])
 
-/** A name for a new data item, from what it reads: Ticket → tickets, then tickets2. */
-export function itemNameFor(model: string | null, taken: Set<string>): string {
+/** What a module's data input takes, or a page item is, for giving one to the other: a Record of Customer, Customer rows. */
+export const inputLabel = (item: DataItem) =>
+  (kindOf(item) === 'record' ? `a Record of ${item.model ?? '?'}` : kindOf(item) === 'query' ? 'a saved query\'s rows' : `${item.model ?? '?'} rows`)
+  + (item.source ? ` from ${item.source}` : '')
+
+/** How the Page Builder names and shows each kind of data item. */
+export const kindLabels: Record<DataItemKind, string> = { model: 'Model', record: 'Record', query: 'Query' }
+export const kindIcons: Record<DataItemKind, string> = { model: 'database', record: 'file-text', query: 'list-search' }
+
+/** Data items in order, each child under its parent, with how deep it is (a child whose parent is gone shows at the top). */
+export function itemTree(items: DataItem[]): { item: DataItem; depth: number }[] {
+  const ids = new Set(items.map(i => i.id))
+  const out: { item: DataItem; depth: number }[] = []
+  const seen = new Set<string>()
+  const walk = (item: DataItem, depth: number) => {
+    if (seen.has(item.id)) return
+    seen.add(item.id)
+    out.push({ item, depth })
+    for (const child of items) if (child.parent === item.id) walk(child, depth + 1)
+  }
+  for (const item of items) if (!item.parent || !ids.has(item.parent)) walk(item, 0)
+  // Children in a circle (which the rules refuse) still show.
+  for (const item of items) walk(item, 0)
+  return out
+}
+
+/** The kinds of data item a component takes: a form a Record item, the others a Model or Query item. */
+export const kindsFor = (type: string): DataItemKind[] => (type === 'form' ? ['record'] : ['model', 'query'])
+
+/** A name for a new data item, from what it reads: Ticket → tickets, then tickets2; a Record item's → ticket. */
+export function itemNameFor(model: string | null, taken: Set<string>, kind?: DataItemKind | null): string {
   const base = model ? model[0]!.toLowerCase() + model.slice(1).replace(/[^A-Za-z0-9_]/g, '') : 'data'
-  const plural = /s$/.test(base) || base === 'data' ? base : /y$/.test(base) && !/[aeiou]y$/.test(base) ? `${base.slice(0, -1)}ies` : `${base}s`
+  const plural = kind === 'record' || /s$/.test(base) || base === 'data' ? base : /y$/.test(base) && !/[aeiou]y$/.test(base) ? `${base.slice(0, -1)}ies` : `${base}s`
   for (let n = 1; ; n++) {
     const name = n === 1 && plural !== 'data' ? plural : `${plural}${n}`
     if (!taken.has(name.toLowerCase())) return name
@@ -234,47 +277,62 @@ function asText(value: JsonValue | undefined): string | null {
   return null
 }
 
+/** A condition no row meets: the field empty and not (as the server's for a Record item with no id). */
+const nothing = (field: string): FilterGroup => ({
+  kind: 'group', logic: 'And',
+  children: [{ kind: 'condition', field, operator: 'IsEmpty' }, { kind: 'condition', field, operator: 'IsNotEmpty' }]
+})
+
 /**
- * The binding's filter as the server takes it; null for none. With a component's value, the
- * filter is left out while the value is empty. `valueOf` reads a component's value by name.
+ * One filter as conditions: its fixed value (or values), or the value it takes from a component or
+ * an expression. While that's empty, its When empty says: skip it (null), match no row, or match
+ * rows whose field is empty.
  */
-export function filterOf(binding: BoundData, valueOf: (name: string) => JsonValue | undefined): FilterGroup | null {
-  const filter = binding.filter
-  if (!filter || binding.query) return null
+function conditionOf(filter: DataFilter, given: JsonValue | undefined, taking: boolean): FilterCondition | FilterGroup | null {
   const condition = { kind: 'condition' as const, field: filter.field, operator: filter.operator }
-  if (noValue(filter.operator)) return { kind: 'group', logic: 'And', children: [condition] }
-  if (filter.component) {
-    const value = valueOf(filter.component)
-    if (Array.isArray(value)) {
-      const values = value.map(asText).filter((v): v is string => v !== null)
-      if (!values.length) return null
-      if (twoValues(filter.operator)) return values.length === 2 ? { kind: 'group', logic: 'And', children: [{ ...condition, values }] } : null
-      if (listValues(filter.operator)) return { kind: 'group', logic: 'And', children: [{ ...condition, values }] }
-      return { kind: 'group', logic: 'And', children: [{ ...condition, value: values[0] }] }
-    }
-    const text = asText(value)
-    if (text === null) return null
-    return { kind: 'group', logic: 'And', children: [listValues(filter.operator) ? { ...condition, values: [text] } : { ...condition, value: text }] }
+  if (noValue(filter.operator)) return condition
+  if (taking) {
+    const list = Array.isArray(given) ? given.map(asText).filter((v): v is string => v !== null) : null
+    const one = list ? list[0] ?? null : asText(given)
+    const empty = list ? !list.length || (twoValues(filter.operator) && list.length !== 2) : one === null
+    if (empty)
+      return filter.whenEmpty === 'None' ? nothing(filter.field) : filter.whenEmpty === 'Empty' ? { kind: 'condition', field: filter.field, operator: 'IsEmpty' } : null
+    if (twoValues(filter.operator) || listValues(filter.operator)) return { ...condition, values: list ?? [one!] }
+    return { ...condition, value: one! }
   }
   if (twoValues(filter.operator) || listValues(filter.operator)) {
     const values = (filter.values ?? []).filter(v => v !== '')
-    return values.length ? { kind: 'group', logic: 'And', children: [{ ...condition, values }] } : null
+    return values.length ? { ...condition, values } : null
   }
-  return { kind: 'group', logic: 'And', children: [{ ...condition, value: filter.value ?? '' }] }
+  return { ...condition, value: filter.value ?? '' }
 }
 
-/** The order: a heading the user sorted by, else the component's sort, else its data item's (a query's own when none). */
+/**
+ * The binding's filters as the server takes them, all of which hold; null for none. `valueOf`
+ * reads a component's value by name, and an expression's where the component is (expressionKey).
+ */
+export function filterOf(binding: Pick<BoundData, 'filters' | 'component'> & { shared?: SharedFilter[] }, valueOf?: (name: string) => JsonValue | undefined): FilterGroup | null {
+  // Its containers' filters (an expression worked out where its container is), then its own.
+  const all = [...(binding.shared ?? []).map(s => ({ f: s.filter as DataFilter, at: s.owner })), ...binding.filters.map(f => ({ f, at: binding.component }))]
+  const children = all.flatMap(({ f, at }) => {
+    const taking = !!(f.component || f.expression)
+    const given = !valueOf ? undefined : f.component ? valueOf(f.component) : f.expression ? valueOf(expressionKey(at, f.expression)) : undefined
+    const c = conditionOf(f, given, taking)
+    return c ? [c] : []
+  })
+  return children.length ? { kind: 'group', logic: 'And', children } : null
+}
+
+/** The order: a heading the user sorted by, else the component's sort (none: the model's natural order, or a query's own). */
 export function sortOf(binding: BoundData, chosen: { field: string; descending: boolean } | null): QuerySort[] {
   if (chosen) return [chosen]
-  if (binding.query) return []
-  const sort = binding.sort ?? binding.itemSort
-  return sort ? [sort] : []
+  return binding.sort ? [binding.sort] : []
 }
 
-/** What a binding reads for `request`, through its data item's transformer when it has one. */
+/** What a binding reads for `request`, through its transformer when it has one. */
 export async function readRows(projectId: string, environment: EnvironmentSlug, binding: BoundData, request: PageDataRequest): Promise<PageDataResult> {
   const result = await api.pageData(projectId, environment, request)
-  return binding.dataItem && binding.transformer && transforms(binding.dataItem) ? binding.transformer(binding.dataItem, result) : result
+  return binding.transformer && transforms(binding.transform) ? binding.transformer({ name: binding.component ?? 'data', script: binding.transform! }, result) : result
 }
 
 /** A page of rows for a binding; `related` names the relation keys' records in those columns. */

@@ -23,7 +23,7 @@ public class DatabaseDataSourceTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Crm Link", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Crm Link", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         var note = new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } };
         await SaveModelAsync(owner, id, new { models = new[] { note } });
         var editor = await MemberAsync(app, owner, id, "editor@example.com", "Editor");
@@ -44,28 +44,28 @@ public class DatabaseDataSourceTests
         var test = $"/api/projects/{id}/environments/development/data-sources/test-connection";
 
         // The wizard's test, of the string typed: Builders only.
-        var tested = await Ok<JsonElement>(await owner.PostAsJsonAsync(test, new { provider = "SqlLite", connectionString = connection }, Json));
+        var tested = await Ok<JsonElement>(await owner.PostAsJsonAsync(test, new { provider = "Sqlite", connectionString = connection }, Json));
         Assert.False(string.IsNullOrEmpty(tested.GetProperty("serverVersion").GetString()));
-        await Problem(await editor.PostAsJsonAsync(test, new { provider = "SqlLite", connectionString = connection }, Json), 403, "forbidden");
+        await Problem(await editor.PostAsJsonAsync(test, new { provider = "Sqlite", connectionString = connection }, Json), 403, "forbidden");
         // A missing file fails rather than being made; a MongoDB string must name its database (refused before connecting).
         var missing = Path.Combine(app.DataPath, "missing.db");
-        await Problem(await owner.PostAsJsonAsync(test, new { provider = "SqlLite", connectionString = $"Data Source={missing}" }, Json), 400, "validation");
+        await Problem(await owner.PostAsJsonAsync(test, new { provider = "Sqlite", connectionString = $"Data Source={missing}" }, Json), 400, "validation");
         Assert.False(File.Exists(missing));
         await Problem(await owner.PostAsJsonAsync(test, new { provider = "MongoDb", connectionString = "mongodb://localhost:1" }, Json), 400, "validation");
         // From the Vault: before the secret has a value, then after.
-        await Problem(await owner.PostAsJsonAsync(test, new { provider = "SqlLite", secret = "CrmDatabase.ConnectionString" }, Json), 404, "not_found");
+        await Problem(await owner.PostAsJsonAsync(test, new { provider = "Sqlite", secret = "CrmDatabase.ConnectionString" }, Json), 404, "not_found");
         var vault = $"/api/projects/{id}/environments/development/vault";
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"{vault}/CrmDatabase.ConnectionString", new { description = "The CRM", value = connection }, Json));
-        await Ok<JsonElement>(await owner.PostAsJsonAsync(test, new { provider = "SqlLite", secret = "CrmDatabase.ConnectionString" }, Json));
+        await Ok<JsonElement>(await owner.PostAsJsonAsync(test, new { provider = "Sqlite", secret = "CrmDatabase.ConnectionString" }, Json));
 
         // Its tables, read live with the Vault's connection string; then models for two of them (Builders).
         var schema = $"/api/projects/{id}/environments/development/data-sources/schema";
-        var listed = await Ok<JsonElement>(await owner.PostAsJsonAsync(schema, new { provider = "SqlLite", secret = "CrmDatabase.ConnectionString" }, Json));
+        var listed = await Ok<JsonElement>(await owner.PostAsJsonAsync(schema, new { provider = "Sqlite", secret = "CrmDatabase.ConnectionString" }, Json));
         Assert.Equal(["crm_accounts", "crm_contacts", "crm_regions"], listed.EnumerateArray().Select(t => t.GetProperty("name").GetString()));
-        await Problem(await editor.PostAsJsonAsync(schema, new { provider = "SqlLite", secret = "CrmDatabase.ConnectionString" }, Json), 403, "forbidden");
+        await Problem(await editor.PostAsJsonAsync(schema, new { provider = "Sqlite", secret = "CrmDatabase.ConnectionString" }, Json), 403, "forbidden");
         var parsed = await Ok<JsonElement>(await owner.PostAsJsonAsync($"{schema}/models", new
         {
-            provider = "SqlLite", secret = "CrmDatabase.ConnectionString", tables = new[] { new { name = "crm_accounts" }, new { name = "crm_contacts" }, new { name = "crm_regions" } },
+            provider = "Sqlite", secret = "CrmDatabase.ConnectionString", tables = new[] { new { name = "crm_accounts" }, new { name = "crm_contacts" }, new { name = "crm_regions" } },
             taken = new[] { "Note" }
         }, Json));
         var tableModels = parsed.GetProperty("models").EnumerateArray().Select(m => System.Text.Json.Nodes.JsonNode.Parse(m.GetRawText())!).ToList();
@@ -75,7 +75,7 @@ public class DatabaseDataSourceTests
             model["source"] = "CRM Database";
 
         // Saved with the models: the provider, the access and the secret's name.
-        var source = new { name = "CRM Database", kind = "Database", database = new { provider = "SqlLite", readOnly = true, secret = "CrmDatabase.ConnectionString" } };
+        var source = new { name = "CRM Database", kind = "Database", database = new { provider = "Sqlite", readOnly = true, secret = "CrmDatabase.ConnectionString" } };
         var baseCommit = (await Ok<JsonElement>(await owner.GetAsync($"/api/projects/{id}/model"))).GetProperty("document").GetProperty("baseCommit").GetString();
         List<System.Text.Json.Nodes.JsonNode> models = [JsonSerializer.SerializeToNode(note, Json)!, .. tableModels];
         var saved = await owner.PutAsJsonAsync($"/api/projects/{id}/model", new { document = new { baseCommit, models, dataSources = new[] { source } }, confirmed = true }, Json);
@@ -87,7 +87,7 @@ public class DatabaseDataSourceTests
         var read = document.GetProperty("dataSources").EnumerateArray().Single();
         Assert.Equal("Database", read.GetProperty("kind").GetString());
         var database = read.GetProperty("database");
-        Assert.Equal(("SqlLite", true, "CrmDatabase.ConnectionString"),
+        Assert.Equal(("Sqlite", true, "CrmDatabase.ConnectionString"),
             (database.GetProperty("provider").GetString(), database.GetProperty("readOnly").GetBoolean(), database.GetProperty("secret").GetString()));
         // Its models, read back with their tables' and columns' names and the foreign key.
         var contact = document.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmContact");
@@ -104,7 +104,7 @@ public class DatabaseDataSourceTests
         Assert.Contains("ForeignKey = \"AccountId\"", contactCode);
         Assert.Contains("[DatabaseDataSource(\"CRM Database\")]", await File.ReadAllTextAsync(Path.Combine(generated, "ICRMDatabase.g.cs")));
         Assert.Contains("[ReadOnlyAccess]", await File.ReadAllTextAsync(Path.Combine(generated, "CRMDatabaseDb.g.cs")));
-        Assert.Contains("services.UseSqlLiteDataSource(typeof(ICRMDatabase), crmDatabase);",
+        Assert.Contains("services.UseSqliteDataSource(typeof(ICRMDatabase), crmDatabase);",
             await File.ReadAllTextAsync(Path.Combine(repository, "src", "CrmLink.Api", "GearsDatabases.cs")));
 
         // The options file in git names the secret; the connection string is only in the Vault.
@@ -125,11 +125,11 @@ public class DatabaseDataSourceTests
             command.ExecuteNonQuery();
         }
         var sourceModels = document.GetProperty("models").EnumerateArray().Where(m => m.TryGetProperty("source", out var s) && s.GetString() == "CRM Database").ToList();
-        var check = await Ok<JsonElement>(await owner.PostAsJsonAsync($"{schema}/check", new { provider = "SqlLite", secret = "CrmDatabase.ConnectionString", models = sourceModels }, Json));
+        var check = await Ok<JsonElement>(await owner.PostAsJsonAsync($"{schema}/check", new { provider = "Sqlite", secret = "CrmDatabase.ConnectionString", models = sourceModels }, Json));
         var change = check.GetProperty("changes").EnumerateArray().Single();
         Assert.Equal(("Safe", "CrmContact.Phone"), (change.GetProperty("risk").GetString(), change.GetProperty("target").GetString()));
         Assert.Contains(check.GetProperty("models")[1].GetProperty("properties").EnumerateArray(), p => p.GetProperty("storedName").GetString() == "phone");
-        await Problem(await editor.PostAsJsonAsync($"{schema}/check", new { provider = "SqlLite", secret = "CrmDatabase.ConnectionString", models = sourceModels }, Json), 403, "forbidden");
+        await Problem(await editor.PostAsJsonAsync($"{schema}/check", new { provider = "Sqlite", secret = "CrmDatabase.ConnectionString", models = sourceModels }, Json), 403, "forbidden");
 
         // Step 5: read live. The CRM has rows of its own.
         using (var fill = new SqliteConnection(connection))
@@ -175,8 +175,8 @@ public class DatabaseDataSourceTests
         var pageData = $"/api/projects/{id}/environments/development/page-data";
         var rows = await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
         {
-            definition = new { id = "i1", name = "contacts", source = "CRM Database", model = "CrmContact", sort = new { field = "Email", descending = false } },
-            related = new[] { "AccountId" }, skip = 0, take = 25
+            definition = new { id = "i1", name = "contacts", source = "CRM Database", model = "CrmContact" },
+            sort = new[] { new { field = "Email", descending = false } }, related = new[] { "AccountId" }, skip = 0, take = 25
         }, Json));
         Assert.Equal(["ann@acme.test", "bob@birch.test", "cy@solo.test"], Column(rows, "Email"));
         Assert.Equal(3, rows.GetProperty("total").GetInt64());
@@ -187,9 +187,9 @@ public class DatabaseDataSourceTests
         var accountField = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmContact")
             .GetProperty("fields").EnumerateArray().Single(f => f.GetProperty("name").GetString() == "AccountId");
         Assert.Equal(("CrmAccount", "FullName"), (accountField.GetProperty("relation").GetProperty("target").GetString(), accountField.GetProperty("relation").GetProperty("display").GetString()));
-        // Its foreign key's relation can be included (Related-Records-Plan step 1): each contact's account, whole, by its key.
+        // Its foreign key's relation is a has-one a Model item can include: each contact's account, whole, by its key.
         var include = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmContact")
-            .GetProperty("includes").EnumerateArray().Single();
+            .GetProperty("related").EnumerateArray().Single();
         Assert.Equal(("CrmAccount", "AccountId", false), (include.GetProperty("target").GetString(), include.GetProperty("key").GetString(), include.GetProperty("many").GetBoolean()));
         var withAccounts = await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
         {
@@ -199,19 +199,19 @@ public class DatabaseDataSourceTests
         var included = withAccounts.GetProperty("included").GetProperty(include.GetProperty("name").GetString()!).GetProperty("values");
         Assert.Equal(["1", "2"], included.EnumerateObject().Select(p => p.Name).Order());
         Assert.Equal("Birch Co", included.GetProperty("2").GetProperty("FullName").GetString());
-        // From the account: its contacts, the other side of that foreign key, named for them (step 2).
-        var accountIncludes = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmAccount")
-            .GetProperty("includes").EnumerateArray().Select(i => $"{i.GetProperty("name").GetString()}:{i.GetProperty("target").GetString()}:{i.GetProperty("many").GetBoolean()}");
-        Assert.Equal(["CrmContacts:CrmContact:True"], accountIncludes);
-        var withContacts = await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
+        // From the account: its contacts, the other side of that foreign key, named by the table and key that point here
+        // (as the Project Database's are). A child item of an account's Record item reads them, by the account's key (sent as $parent).
+        var accountRelated = crmSource.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("name").GetString() == "CrmAccount")
+            .GetProperty("related").EnumerateArray().Select(i => $"{i.GetProperty("name").GetString()}:{i.GetProperty("target").GetString()}:{i.GetProperty("many").GetBoolean()}");
+        Assert.Equal(["CrmContact.Account:CrmContact:True"], accountRelated);
+        async Task<List<string?>> ContactsOfAsync(string account) => Column(await Ok<JsonElement>(await owner.PostAsJsonAsync(pageData, new
         {
-            definition = new { id = "i2", name = "accounts", source = "CRM Database", model = "CrmAccount", include = new[] { "CrmContacts" } },
-            skip = 0, take = 25
-        }, Json));
-        var contactsOf = withContacts.GetProperty("included").GetProperty("CrmContacts").GetProperty("values");
-        Assert.Equal(["ann@acme.test"], contactsOf.GetProperty("1").GetProperty("records").EnumerateArray().Select(r => r.GetProperty("Email").GetString()));
-        Assert.False(contactsOf.GetProperty("1").GetProperty("more").GetBoolean());
-        Assert.Equal(["bob@birch.test"], contactsOf.GetProperty("2").GetProperty("records").EnumerateArray().Select(r => r.GetProperty("Email").GetString()));
+            definition = new { id = "i3", name = "contacts", source = "CRM Database", model = "CrmContact", parent = "i2", relation = "CrmContact.Account" },
+            parentDefinition = new { id = "i2", name = "account", kind = "record", source = "CRM Database", model = "CrmAccount", recordId = "{{ page.params.id }}" },
+            values = new Dictionary<string, object> { ["$parent"] = account }, skip = 0, take = 25
+        }, Json)), "Email");
+        Assert.Equal(["ann@acme.test"], await ContactsOfAsync("1"));
+        Assert.Equal(["bob@birch.test"], await ContactsOfAsync("2"));
 
         // Step 6: the app's API answers it through its generated code, on the Vault's connection
         // string. Its own pages read it (keys only once it's included); a read-only connection isn't written.
@@ -258,7 +258,7 @@ public class DatabaseDataSourceTests
             page = new
             {
                 name = "Contacts",
-                data = new[] { new { id = "d-contacts", name = "contacts", source = "CRM Database", model = "CrmContact", filters = Array.Empty<object>() } },
+                data = new[] { new { id = "d-contacts", name = "contacts", source = "CRM Database", model = "CrmContact" } },
                 components = new object[]
                 {
                     new { id = "t", type = "editableTable", name = "contactTable", layout = new { x = 0, y = 0, w = 12, h = 40 }, props = new { data = new { item = "contacts", pageSize = 25 }, columns } }
@@ -355,7 +355,7 @@ public class DatabaseDataSourceTests
             region.GetProperty("include").GetBoolean(), region.GetProperty("create").GetBoolean()));
 
         // A secret's name is checked on save.
-        var bad = new { source.name, source.kind, database = new { provider = "SqlLite", readOnly = false, secret = "1 bad" } };
+        var bad = new { source.name, source.kind, database = new { provider = "Sqlite", readOnly = false, secret = "1 bad" } };
         baseCommit = document.GetProperty("baseCommit").GetString();
         await Problem(await owner.PutAsJsonAsync($"/api/projects/{id}/model", new { document = new { baseCommit, models = new[] { note }, dataSources = new[] { bad } }, confirmed = true }, Json), 400, "invalid_model");
 

@@ -26,7 +26,7 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
 
     private WorkspaceOptions Options => options.Value;
 
-    /// <summary>The folder with Gears' templates (gears-solution, gears-node).</summary>
+    /// <summary>The folder with Gears' templates (gears-solution, gears-connector).</summary>
     public string TemplatesPath => Options.TemplatesPath;
 
     /// <summary>The repository folder of <paramref name="project"/>.</summary>
@@ -129,12 +129,16 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             File.WriteAllText(ignore, File.ReadAllText(ignore).TrimEnd('\r', '\n') + "\n# What build/build-script.ps1 publishes.\nartifacts/\n");
             ignored = true;
         }
-        var worker = false;
+        // Kept packages under the name a NuGet folder source finds (they were {Id}.nupkg before).
+        var renamed = NodePackageFile.NameKept(folder);
+        foreach (var file in renamed)
+            log?.Invoke($"  {NodePackageFile.Folder}/{file} is named with its version now, so the Worker and app restore it.");
+        var worker = renamed.Count > 0;
         if (repository)
-            worker = WorkerProject.Ensure(Options.TemplatesPath, folder, project.RootNamespace, project.Provider, TernaryDataVersion(), ReadDataSourcesIn(folder), log);
+            worker |= WorkerProject.Ensure(Options.TemplatesPath, folder, project.RootNamespace, project.Provider, TernaryDataVersion(), ReadDataSourcesIn(folder), log);
         else if (WorkerProject.IsCurrent(folder, project.RootNamespace))
         {
-            worker = WorkerProject.Refresh(Options.TemplatesPath, folder, project.RootNamespace, project.Provider);
+            worker |= WorkerProject.Refresh(Options.TemplatesPath, folder, project.RootNamespace, project.Provider);
             worker |= WorkerProject.WriteDatabases(folder, project.RootNamespace, ReadDataSourcesIn(folder));
         }
         return vaultData || worker || ignored || !owned.Select(f => Read(Local(f))).SequenceEqual(before) || addAttributes && File.Exists(attributes);
@@ -164,10 +168,11 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
     {
         folder ??= Root(project);
         List<string> changed = [];
-        // A Worker in the code from before the engine moved into Ternary.Gears.Core: its project
-        // and the package versions both name Core, or the build fails (NU1010).
-        if (WorkerProject.MoveOffRuntime(folder, project.RootNamespace))
-            changed.Add("Moved the Worker off Ternary.Gears.Runtime onto Ternary.Gears.Core.");
+        // A Worker in the code from before one of Gears' packages was renamed (the engine into
+        // Ternary.Gears.Core, the S3 integration into Ternary.Gears.Connectors.S3): its project
+        // and the package versions both name the new one, or the build fails (NU1010).
+        if (WorkerProject.MoveOffOldPackages(folder, project.RootNamespace))
+            changed.Add("Moved the Worker onto the renamed Gears packages.");
         var config = Path.Combine(folder, "nuget.config");
         if (File.Exists(config))
         {
@@ -188,6 +193,10 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             // Workers from before the engine moved into Ternary.Gears.Core named its old package.
             var updated = TernaryDataPackage().Replace(text.Replace("\"Ternary.Gears.Runtime\"", "\"Ternary.Gears.Core\"", StringComparison.Ordinal),
                 m => $"{m.Groups[1].Value}{version}{m.Groups[2].Value}");
+            // The connectors shipped with Gears move with the engine too.
+            foreach (var shipped in GeneratedWorker.ShippedConnectorPackages)
+                updated = new System.Text.RegularExpressions.Regex($"(<PackageVersion\\s+Include=\"{System.Text.RegularExpressions.Regex.Escape(shipped)}\"\\s+Version=\")[^\"]*(\")")
+                    .Replace(updated, m => $"{m.Groups[1].Value}{version}{m.Groups[2].Value}");
             if (updated != text)
                 changed.Add($"Updated Ternary.Data to {version}.");
             // The framework packages a project pins move up with Ternary.Data, never down: Ternary.Data
@@ -204,6 +213,9 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
             }
             if (updated != text)
                 File.WriteAllText(file, updated);
+            // A connector shipped since the project was made (SMB) is referenced by the app's targets, which are written again.
+            if (WorkerProject.AddPackages(folder, version))
+                changed.Add("Added the packages of the connectors shipped with Gears.");
             // Node projects keep their own versions, but the engine moves with the project's.
             foreach (var node in WorkerProject.NodeProjects(folder))
             {
@@ -653,30 +665,30 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         => DotnetAsync(folder, ["run", "--project", GeneratedWorker.ProjectFile(folder, project.RootNamespace), "--no-build", "--", "gears-work", "describe"],
             null, null, token);
 
+    /// <summary>The template a connector or node project is made from.</summary>
+    public const string ConnectorTemplate = "gears-connector";
+
     /// <summary>
-    /// The files of a new node project named <paramref name="name"/> (the <c>gears-node</c>
-    /// template), at the engine version and package feed of the project's Worker. An integration
-    /// (<paramref name="integration"/>) also has the template's <c>Integration/</c> folder: its
-    /// descriptor, a credentials shape with its authentication and test, its functions and a node.
+    /// The files of a new connector named <paramref name="name"/> (the <c>gears-connector</c>
+    /// template, with <paramref name="options"/>), at the engine version and package feed of the
+    /// project's Worker. With <see cref="ConnectorTemplateOptions.NodesOnly"/> it's a plain node project.
     /// </summary>
-    public IReadOnlyList<(string Path, string Text)> NodeProjectFiles(GearsProject project, string name, bool integration = false)
-        => NodeProjectFiles(project, name, integration, Options.TemplatesPath);
-
-    /// <summary>The <c>gears-node</c> template's folder that only an integration has.</summary>
-    public const string IntegrationFolder = "Integration/";
-
-    private IReadOnlyList<(string Path, string Text)> NodeProjectFiles(GearsProject project, string name, bool integration, string templates)
+    /// <exception cref="GearsException">The options don't go together (<see cref="ConnectorTemplateOptions.Problems"/>).</exception>
+    public IReadOnlyList<(string Path, string Text)> ConnectorFiles(GearsProject project, string name, ConnectorTemplateOptions options)
     {
-        var folder = Path.Combine(Path.GetTempPath(), "gears-node", Guid.NewGuid().ToString("N"));
+        if (options.Problems().FirstOrDefault() is { } problem)
+            throw new GearsException(GearsError.Validation, problem);
+        var folder = Path.Combine(Path.GetTempPath(), ConnectorTemplate, Guid.NewGuid().ToString("N"));
         try
         {
             var version = Exists(project) && File.Exists(Path.Combine(Root(project), "Directory.Packages.props"))
                 && CorePackageVersion().Match(File.ReadAllText(Path.Combine(Root(project), "Directory.Packages.props"))) is { Success: true } match
                 ? match.Groups[1].Value
                 : TernaryDataVersion();
-            var written = TemplateEngine.Instantiate(Path.Combine(templates, "gears-node"), folder, name,
-                new Dictionary<string, string> { ["ternaryDataVersion"] = version, ["packageFeed"] = Feed() },
-                path => integration || !path.StartsWith(IntegrationFolder, StringComparison.Ordinal));
+            var parameters = options.Parameters(name);
+            parameters["ternaryDataVersion"] = version;
+            parameters["packageFeed"] = Feed();
+            var written = TemplateEngine.Instantiate(Path.Combine(Options.TemplatesPath, ConnectorTemplate), folder, name, parameters);
             return [.. written.Order(StringComparer.Ordinal).Select(path => (path.Replace('\\', '/'), File.ReadAllText(Path.Combine(folder, path))))];
         }
         finally
@@ -959,6 +971,21 @@ public sealed partial class ProjectWorkspace(IOptions<WorkspaceOptions> options)
         }
         return ProcessRunner.RunAsync(Options.Dotnet, args, folder, environment, Options.CommandTimeout, log, token);
     }
+
+    /// <summary>
+    /// Publishes the project in <paramref name="folder"/> (an installed connector's host, Connectors
+    /// C5) into <paramref name="output"/> for <paramref name="runtime"/>, framework-dependent, with
+    /// the limits a build has.
+    /// </summary>
+    public Task<ProcessResult> PublishAsync(string folder, string output, string runtime, Action<string>? log, CancellationToken token = default)
+        => DotnetAsync(folder, ["publish", "-c", "Release", "-o", output, "-r", runtime, "--self-contained", "false", "-nologo",
+            "-p:GenerateDocumentationFile=false"], null, log, token);
+
+    /// <summary>The Ternary.Gears.Core version generated Workers use (the Ternary.Data version).</summary>
+    public string CoreVersion() => TernaryDataVersion();
+
+    /// <summary>The feed generated projects take <c>Ternary.*</c> packages from, as their <c>nuget.config</c> has it.</summary>
+    public string PackageFeed() => Feed();
 
     /// <summary>The feed for generated <c>nuget.config</c> files: a folder as an absolute path with forward slashes.</summary>
     private string Feed()

@@ -27,7 +27,7 @@ const emit = defineEmits<{ imageClick: []; load: []; error: []; state: [state: G
 const text = (key: string) => String(props.prop(key) ?? '')
 const fromData = computed(() => text('itemsFrom') === 'data')
 const scope = useDataScope(() => props.component)
-const binding = computed(() => bindingOf(props.prop('data'), scope, props.valueOf))
+const binding = computed(() => bindingOf(props.prop('data'), scope))
 const gallery = computed<GalleryFields>(() => {
   const v = props.prop('gallery')
   const o = v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, JsonValue> : {}

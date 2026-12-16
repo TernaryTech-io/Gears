@@ -19,7 +19,7 @@ public class AiSamplesTests
 {
     private static AiDraft Draft()
     {
-        var draft = new AiDraft(new GearsProject { Name = "Field Desk", Provider = DataSourceProvider.SqlLite }, new ModelDocument(), new(StringComparer.Ordinal));
+        var draft = new AiDraft(new GearsProject { Name = "Field Desk", Provider = DataSourceProvider.Sqlite }, new ModelDocument(), new(StringComparer.Ordinal));
         new[]
         {
             AiTools.SaveModel(draft, new AiModel { Name = "Customer", Properties = [new() { Name = "Name", Type = PropertyType.String, Required = true, MaxLength = 20 }, new() { Name = "Vip", Type = PropertyType.Bool }] }),
@@ -82,7 +82,7 @@ public class AiSamplesTests
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
         var draft = Draft();
-        var turn = new AiDraft(host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.SqlLite), draft.Model, new(StringComparer.Ordinal));
+        var turn = new AiDraft(host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.Sqlite), draft.Model, new(StringComparer.Ordinal));
         AiTools.SaveSamples(turn, "Customer", Json("""[ { "ref": "acme", "Name": "Acme", "Vip": true } ]"""));
         AiTools.SaveSamples(turn, "Job", Json("""[ { "Title": "Fix the boiler", "Customer": "acme" } ]"""));
         var checker = host.Services.GetRequiredService<AiChecker>();

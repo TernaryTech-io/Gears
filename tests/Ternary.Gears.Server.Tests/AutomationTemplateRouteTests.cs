@@ -18,12 +18,12 @@ public class AutomationTemplateRouteTests
     {
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Templates", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Templates", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new { models = new[] { new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } } } });
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
         var templates = $"/api/projects/{id}/automation-templates";
 
-        Assert.Equal(["backup", "orphans", "tiering"], (await Ok<JsonElement>(await owner.GetAsync($"{templates}?kind=pipeline"))).EnumerateArray()
+        Assert.Equal(["backup", "index", "orphans", "tiering"], (await Ok<JsonElement>(await owner.GetAsync($"{templates}?kind=pipeline"))).EnumerateArray()
             .Select(t => t.GetProperty("id").GetString()).Order());
         var intake = Assert.Single((await Ok<JsonElement>(await owner.GetAsync($"{templates}?kind=workflow"))).EnumerateArray());
         Assert.Contains(intake.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "pattern" && p.GetProperty("required").GetBoolean());

@@ -27,7 +27,7 @@ public class ConverterLoadTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Shop", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await Ok<JsonElement>(await owner.PutAsync($"/api/projects/{id}/environments/development/data-source-files/{Uri.EscapeDataString("Customer List")}?fileName=customers.csv",
             new ByteArrayContent(Encoding.UTF8.GetBytes(Csv))));
         var source = new { name = "Customer List", kind = "Csv", csv = new { separator = ";" }, fileName = "customers.csv" };

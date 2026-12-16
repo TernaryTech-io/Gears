@@ -34,7 +34,7 @@ public class FileExplorerExitTests
         {
             using var app = new GearsApp(Edition.Enterprise);
             var owner = await app.ActivateAsync();
-            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Drives", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Drives", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
             await AddEnvironmentsAsync(owner, id, "Testing");
             await SaveFileCategoriesAsync(owner, id, "HR");
             await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/storages", new { name = "Share", kind = "Path" }, Json));

@@ -5,7 +5,7 @@ using Ternary.Data.MongoDb;
 using Ternary.Data.MsSql;
 using Ternary.Data.MySql;
 using Ternary.Data.PgSql;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Records;
 
 namespace Ternary.Gears.Data;
@@ -41,7 +41,7 @@ public static class GearsDatabaseExtensions
     public static IReadOnlyList<DataSourceProvider> SupportedProviders { get; } =
     [
         DataSourceProvider.PgSql, DataSourceProvider.MsSql, DataSourceProvider.MySql,
-        DataSourceProvider.MongoDb, DataSourceProvider.LiteDb, DataSourceProvider.SqlLite
+        DataSourceProvider.MongoDb, DataSourceProvider.LiteDb, DataSourceProvider.Sqlite
     ];
 
     /// <summary>
@@ -60,7 +60,7 @@ public static class GearsDatabaseExtensions
             DataSourceProvider.MySql => services.UseMySqlDataSource(interfaceType, settings),
             DataSourceProvider.MongoDb => services.UseMongoDbDataSource(interfaceType, settings),
             DataSourceProvider.LiteDb => services.UseLiteDbDataSource(interfaceType, settings),
-            DataSourceProvider.SqlLite => services.UseSqlLiteDataSource(interfaceType, settings),
+            DataSourceProvider.Sqlite => services.UseSqliteDataSource(interfaceType, settings),
             _ => throw new NotSupportedException($"The Gears database can't use {settings.Provider}. Use one of: {string.Join(", ", SupportedProviders)}.")
         };
 

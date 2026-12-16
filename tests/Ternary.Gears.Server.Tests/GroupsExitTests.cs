@@ -26,7 +26,7 @@ public class GroupsExitTests
         Assert.SkipUnless(Directory.Exists(Path.Combine(GearsRoot, "artifacts", "packages")), "Run build/pack-local.ps1 first.");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Books", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Books", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await AddEnvironmentsAsync(owner, id, "Testing");
         await SaveModelAsync(owner, id, new
         {
@@ -56,7 +56,7 @@ public class GroupsExitTests
             page = new
             {
                 name,
-                data = new[] { new { id = "d-entries", name = "entries", model = "Entry", filters = Array.Empty<object>() } },
+                data = new[] { new { id = "d-entries", name = "entries", model = "Entry" } },
                 components = new object[]
                 {
                     new { id = "t", type = "table", name = "entryTable", layout = new { x = 0, y = 0, w = 12, h = 40 }, props = new { data = new { item = "entries", pageSize = 25 } } }

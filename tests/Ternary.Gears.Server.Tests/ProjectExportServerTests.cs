@@ -63,7 +63,7 @@ public class ProjectExportServerTests
     /// </summary>
     private static async Task<(string Id, string Query)> SourceAsync(HttpClient owner)
     {
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Tracker", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Tracker", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new { models = new[] { new { name = "Ticket", properties = new[] { new { name = "Title", type = "String", maxLength = 100 } } } } });
 
         var query = (await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/queries", new
@@ -72,7 +72,7 @@ public class ProjectExportServerTests
         }, Json))).GetProperty("id").GetString()!;
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{id}/pages/Tickets", new
         {
-            page = new { name = "Tickets", data = new[] { new { id = "d-open", name = "open", query, filters = Array.Empty<object>() } } }
+            page = new { name = "Tickets", data = new[] { new { id = "d-open", name = "open", kind = "query", query } } }
         }, Json));
         await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/storages", new { name = "Archive", kind = "Path", managed = true }, Json));
         await Ok<JsonElement>(await owner.PostAsJsonAsync($"/api/projects/{id}/workflows", new
@@ -110,7 +110,7 @@ public class ProjectExportServerTests
         var export = await app.Services.GetRequiredService<ProjectExport>().ExportAsync(project);
 
         // The design: the model as the Model Builder edits it, not the generated code.
-        Assert.Equal(("Tracker", "SqlLite"), (export.Name, export.Provider));
+        Assert.Equal(("Tracker", "Sqlite"), (export.Name, export.Provider));
         Assert.Contains(export.Model!.Models, m => m.Name == "Ticket");
         Assert.Null(export.Model.Interface);
         Assert.DoesNotContain(".gears/model.json", export.Files.Keys);
@@ -146,7 +146,7 @@ public class ProjectExportServerTests
         Assert.All(plan.Items, i => Assert.True(i.Status == ImportItemStatus.Same, $"{i.Kind} {i.Name} is {i.Status}"));
         var fresh = await imports.PlanAsync(read, null, "PgSql");
         Assert.All(fresh.Items, i => Assert.Equal(ImportItemStatus.New, i.Status));
-        Assert.Contains(fresh.Warnings, w => w.Contains("designed on SqlLite, and goes on PgSql"));
+        Assert.Contains(fresh.Warnings, w => w.Contains("designed on Sqlite, and goes on PgSql"));
     }
 
     [Fact]
@@ -162,7 +162,7 @@ public class ProjectExportServerTests
         var export = JsonDocument.Parse(await download.Content.ReadAsStringAsync()).RootElement;
 
         // A project with its own Tickets page and theme, and a model of its own.
-        var target = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Desk", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var target = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Desk", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, target, new { models = new[] { new { name = "Agent", properties = new[] { new { name = "Name", type = "String", maxLength = 100 } } } } });
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{target}/pages/Tickets", new { page = new { name = "Tickets", props = new { title = "Ours" } } }, Json));
         await Ok<JsonElement>(await owner.PutAsJsonAsync($"/api/projects/{target}/pages/Agents", new { page = new { name = "Agents" } }, Json));
@@ -222,9 +222,9 @@ public class ProjectExportServerTests
             $"{i.GetProperty("kind").GetString()} {i.GetProperty("name").GetString()} is {i.GetProperty("status").GetString()}"));
 
         // A new project from it, by an administrator, saved for Development.
-        var fresh = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/imports/plan", new { export, provider = "SqlLite" }, Json));
+        var fresh = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/imports/plan", new { export, provider = "Sqlite" }, Json));
         Assert.All(fresh.GetProperty("items").EnumerateArray(), i => Assert.Equal("New", i.GetProperty("status").GetString()));
-        var created = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/imports", new { export, name = "Tracker copy", provider = "SqlLite" }, Json));
+        var created = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/imports", new { export, name = "Tracker copy", provider = "Sqlite" }, Json));
         var copy = created.GetProperty("project").GetString()!;
         await RunSucceedsAsync(owner, copy, created);
         var copied = db.Find<GearsProject>(q => q.ToList()).Single(p => p.Id.ToString() == copy);
@@ -284,13 +284,13 @@ public class ProjectExportServerTests
             var needed = export.GetProperty("needs").GetProperty("nodePackages")[0];
             Assert.Equal(("Acme.Nodes", "1.2.0", "Local"), (needed.GetProperty("id").GetString(), needed.GetProperty("version").GetString(), needed.GetProperty("feed").GetString()));
             Assert.False(export.GetProperty("files").TryGetProperty(".gears/nodes/packages.json", out _));
-            var created = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/imports", new { export, name = "With nodes", provider = "SqlLite" }, Json));
+            var created = await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/imports", new { export, name = "With nodes", provider = "Sqlite" }, Json));
             var copy = created.GetProperty("project").GetString()!;
             await RunSucceedsAsync(owner, copy, created);
             var workspace = app.Services.GetRequiredService<ProjectWorkspace>();
             var project = app.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>().Find<GearsProject>(q => q.ToList()).Single(p => p.Id.ToString() == copy);
             var head = await workspace.HeadAsync(project);
-            Assert.NotNull(await workspace.ReadBytesAtAsync(project, head, ".gears/nodes/Acme.Nodes.nupkg"));
+            Assert.NotNull(await workspace.ReadBytesAtAsync(project, head, ".gears/nodes/Acme.Nodes.1.2.0.nupkg"));
             Assert.Contains("\"Local\"", System.Text.Encoding.UTF8.GetString((await workspace.ReadBytesAtAsync(project, head, ".gears/nodes/packages.json"))!));
 
             // One no feed has stops an import before anything's written.

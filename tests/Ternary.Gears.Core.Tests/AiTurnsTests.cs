@@ -38,7 +38,7 @@ public class AiTurnsTests
         Assert.SkipUnless(Directory.Exists(GearsHost.PackageFeed), "Run build/pack-local.ps1 first.");
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.Sqlite);
         var token = TestContext.Current.CancellationToken;
         // The Job first: refused, its Customer isn't there. Then the Customer, the Job again, and the reply.
         var provider = new FakeAiProvider(
@@ -98,7 +98,7 @@ public class AiTurnsTests
     {
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.Sqlite);
         var (turns, _) = Turns(host, new FakeAiProvider(new Tool("save_model", Customer),
             // The SDK tries again (twice), so it fails three times.
             new Failure(HttpStatusCode.InternalServerError, "overloaded"), new Failure(HttpStatusCode.InternalServerError, "overloaded"), new Failure(HttpStatusCode.InternalServerError, "overloaded")));
@@ -130,7 +130,7 @@ public class AiTurnsTests
         Assert.SkipUnless(Directory.Exists(GearsHost.PackageFeed), "Run build/pack-local.ps1 first.");
         using var host = new GearsHost(Edition.Enterprise);
         var admin = await host.ActivateAsync();
-        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.SqlLite);
+        var project = host.Projects.Create(admin, "Field Desk", null, DataSourceProvider.Sqlite);
         var token = TestContext.Current.CancellationToken;
         // The model is the Model Builder's, saved before.
         var setup = await host.Services.GetRequiredService<AiDrafts>().OpenAsync(project, token);
@@ -139,7 +139,7 @@ public class AiTurnsTests
 
         var (turns, _) = Turns(host, new FakeAiProvider(
             new Tool("save_page", """
-                { "page": { "name": "Customers", "data": [ { "name": "customers", "model": "Customer", "filters": [] } ],
+                { "page": { "name": "Customers", "data": [ { "name": "customers", "model": "Customer" } ],
                   "components": [ { "type": "table", "name": "customersTable", "layout": { "x": 0, "y": 0, "w": 12, "h": 40 }, "props": { "data": { "item": "customers", "pageSize": 25 } } } ] } }
                 """),
             new Tool("save_menu", """{ "menu": { "menu": [ { "name": "Customers" } ] } }"""),

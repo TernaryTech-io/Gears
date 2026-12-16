@@ -7,6 +7,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Ternary.Data;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Records;
 using Ternary.Gears.Workspaces;
@@ -87,12 +88,15 @@ public sealed class AppHostManager : IDisposable
     private readonly Files.ProjectFiles _files;
     private readonly WorkspaceOptions _options;
     private readonly ILogger<AppHostManager> _logger;
+    // For the database resolver, which itself runs Worker commands here: asked for when it's needed, not made with this.
+    private readonly IServiceProvider? _services;
 
     /// <summary>Creates the manager; it restarts wanted apps when their environment is updated.</summary>
     public AppHostManager(ProjectWorkspace workspace, EnvironmentService environments, BuildQueue queue,
         IDataSourceProvider<IGearsRecord, Key> db, Vault.ProjectVault vault, ProjectWorkers workers, NodeCatalogs catalogs, IOptions<WorkspaceOptions> options,
-        ILogger<AppHostManager> logger, Files.ProjectFiles files, Files.FileGrantService grants)
+        ILogger<AppHostManager> logger, Files.ProjectFiles files, Files.FileGrantService grants, IServiceProvider? services = null)
     {
+        _services = services;
         _files = files;
         _grants = grants;
         _workers = workers;
@@ -444,8 +448,11 @@ public sealed class AppHostManager : IDisposable
         var port = FreePort();
         var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
         context.Log($"Starting the {Name(project, kind)} {What(part, id)} on {Short(commit)}.");
-        // Each Database Data Source's connection string, from the environment's Vault (GearsDatabases.cs).
-        var databases = DatabaseConnections(project, kind, await _workspace.ReadDataSourcesAtAsync(project, commit, context.Token), context.Log);
+        // Each Database Data Source's connection string, from the environment's Vault or its connector (GearsDatabases.cs).
+        // A project's own connector resolves in the Worker being started, or (for the app) the running one.
+        WorkerCommand? resolveIn = part == HostedPart.Worker ? (args, token) => RunWorkerCommandAsync(project, kind, dll, args, new Dictionary<string, string>(), token) : null;
+        var databases = await DatabaseConnectionsAsync(project, kind, await _workspace.ReadDataSourcesAtAsync(project, commit, context.Token), context.Log,
+            resolveIn, context.Token);
         var start = StartInfo(project, kind, dll, folder, port, key, connection, databases);
         if (part == HostedPart.Worker)
         {
@@ -515,19 +522,41 @@ public sealed class AppHostManager : IDisposable
     }
 
     /// <summary>
-    /// The Database Data Sources' connection strings for the app, by the name its configuration
-    /// gives them (<c>CrmDatabase</c>): the environment's Vault value of each one's secret. One
-    /// without a value is logged and left out, so the app starts without it.
+    /// The Database Data Sources' connection strings for the app or a Worker, by the name its
+    /// configuration gives them (<c>CrmDatabase</c>): the environment's Vault value of each one's
+    /// secret, or the connection its connector resolves (Connectors C4). One that can't be
+    /// connected is logged and left out, so the app starts without it.
     /// </summary>
-    private Dictionary<string, string> DatabaseConnections(GearsProject project, EnvironmentSlug kind, IReadOnlyList<Modeling.DataSourceOptions> sources, Action<string> log)
+    /// <remarks>
+    /// A resolved connection that expires (an IAM or Entra token) is what the process opens new
+    /// connections with until it's started again: the server resolves its own again as they expire.
+    /// </remarks>
+    private async Task<Dictionary<string, string>> DatabaseConnectionsAsync(GearsProject project, EnvironmentSlug kind, IReadOnlyList<Modeling.DataSourceOptions> sources,
+        Action<string> log, WorkerCommand? worker, CancellationToken token)
     {
         Dictionary<string, string> result = new(StringComparer.Ordinal);
+        var resolver = _services?.GetService(typeof(DatabaseResolver)) as DatabaseResolver;
         foreach (var source in Modeling.DatabaseCode.Databases(sources))
         {
-            if (_vault.Reveal(project, kind, source.Database!.Secret) is { Length: > 0 } value)
-                result[Modeling.DatabaseCode.ConfigurationName(source)] = value;
-            else
-                log($"  {source.Name} has no connection string in {Name(project, kind)} (the Vault secret {source.Database.Secret} has no value), so the app can't reach it.");
+            if (resolver is null)
+            {
+                if (source.Database!.Connector is null && _vault.Reveal(project, kind, source.Database.Secret) is { Length: > 0 } plain)
+                    result[Modeling.DatabaseCode.ConfigurationName(source)] = plain;
+                else
+                    log($"  {source.Name} can't be connected in {Name(project, kind)}, so the app can't reach it.");
+                continue;
+            }
+            try
+            {
+                var resolved = await resolver.ResolveAsync(project, kind, source.Name, source.Database!, worker, token);
+                result[Modeling.DatabaseCode.ConfigurationName(source)] = resolved.ConnectionString;
+                if (resolved.ExpiresAt is { } expires)
+                    log($"  {source.Name}'s connection expires at {expires:u}: new connections fail after that until it's started again.");
+            }
+            catch (GearsException e)
+            {
+                log($"  {source.Name} can't be connected in {Name(project, kind)}, so the app can't reach it: {e.Message}");
+            }
         }
         return result;
     }
@@ -666,9 +695,18 @@ public sealed class AppHostManager : IDisposable
                 .Select(i => Find(project, kind, i.Part, i.Id)).FirstOrDefault(h => h is { Status: AppStatus.Running, Copy: not null, Commit: not null })
             is not { Copy: { } dll, Commit: { } commit })
             throw new GearsException(GearsError.Conflict, $"The {Name(project, kind)} Worker isn't running. Start it on the Environment page first.");
+        // Its databases, but none a project's own connector resolves: that would run another command here.
+        var databases = args.FirstOrDefault() == ConnectorCommands.ResolveDatabase ? new Dictionary<string, string>()
+            : await DatabaseConnectionsAsync(project, kind, await _workspace.ReadDataSourcesAtAsync(project, commit, token), _ => { }, DatabaseResolver.NoWorker, token);
+        return await RunWorkerCommandAsync(project, kind, dll, args, databases, token);
+    }
+
+    /// <summary>Runs one of a Worker's commands (<c>gears-work …</c>) with a built copy of it, and returns its JSON.</summary>
+    private async Task<JsonElement> RunWorkerCommandAsync(GearsProject project, EnvironmentSlug kind, string dll, IReadOnlyList<string> args,
+        IReadOnlyDictionary<string, string> databases, CancellationToken token)
+    {
         var connection = _environments.ConnectionString(project, kind)
             ?? throw new GearsException(GearsError.Validation, $"The {Name(project, kind)} database isn't configured.");
-        var databases = DatabaseConnections(project, kind, await _workspace.ReadDataSourcesAtAsync(project, commit, token), _ => { });
         var start = StartInfo(project, kind, dll, Path.GetDirectoryName(dll)!, 0, string.Empty, connection, databases);
         foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("ASPNETCORE_", StringComparison.Ordinal) || k == "Gears__HostKey").ToList())
             start.Environment.Remove(name);

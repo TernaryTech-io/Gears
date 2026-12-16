@@ -66,7 +66,7 @@ public static partial class PageDesign
         {
             if (Tables.Contains(component.Type) && component.Props.GetValueOrDefault("columns") is not JsonArray { Count: > 0 } && keys.Count > 0
                 && component.Props.GetValueOrDefault("data")?["item"]?.GetValue<string>() is { } read
-                && page.Data.Concat(all.SelectMany(x => x.Component.Data)).FirstOrDefault(d => d.Name == read)?.Model is { } shown
+                && page.Data.FirstOrDefault(d => d.Name == read)?.Model is { } shown
                 && document.Models.FirstOrDefault(m => m.Name == shown && m.Source is null) is { } shownModel
                 && ModelMapper.ForeignKeysOf(document, shownModel).Select(k => k.Name).ToList() is { Count: > 0 } shownKeys)
                 warnings.Add($"{component.Name} shows every field, ids included: choose its columns, labelled, with \"format\": \"relation\" (or \"tag\") for {string.Join(", ", shownKeys)}.");
@@ -83,7 +83,7 @@ public static partial class PageDesign
         }
 
         // A record's page without its model's modules.
-        if (page.Data.FirstOrDefault(d => d.PageRecord && !string.IsNullOrEmpty(d.Model)) is { } record)
+        if (page.Data.FirstOrDefault(d => d.IsRecord && !d.IsChild && !string.IsNullOrEmpty(d.Model)) is { } record)
         {
             var modules = all.Where(x => x.Component.Type == ComponentCatalog.Module).Select(x => Text(x.Component, "module")).OfType<string>().ToList();
             var own = new[] { ModelForms.NameOf(record.Model!, ModelForms.Details), ModelForms.NameOf(record.Model!, ModelForms.Form) };
@@ -91,18 +91,19 @@ public static partial class PageDesign
                 warnings.Add($"{page.Name} is {record.Model}'s page but doesn't place \"{own[0]}\" (or \"{own[1]}\"): show the record with it, in the first tab, rather than with fields of its own.");
         }
 
-        // Dataset filters with values the dataset hasn't.
-        foreach (var item in page.Data.Concat(all.SelectMany(x => x.Component.Data)))
+        // Components' dataset filters with values the dataset hasn't.
+        foreach (var (component, _, binding) in PageRules.Bindings(page))
         {
-            if (item.Model is null || document.Models.FirstOrDefault(m => m.Name == item.Model && m.Source is null) is not { } model)
+            if (page.Data.FirstOrDefault(d => d.Name == binding.Item)?.Model is not { } read
+                || document.Models.FirstOrDefault(m => m.Name == read && m.Source is null) is not { } model)
                 continue;
             var datasetKeys = ModelMapper.ForeignKeysOf(document, model).Where(k => document.Datasets.Any(d => d.Name == k.Target)).ToDictionary(k => k.Name, k => k.Target);
-            foreach (var filter in item.Filters.Where(f => datasetKeys.ContainsKey(f.Field) && string.IsNullOrEmpty(f.Component) && string.IsNullOrEmpty(f.Expression)))
+            foreach (var filter in binding.Filters.Where(f => datasetKeys.ContainsKey(f.Field) && string.IsNullOrEmpty(f.Component) && string.IsNullOrEmpty(f.Expression)))
             {
                 var dataset = document.Datasets.First(d => d.Name == datasetKeys[filter.Field]);
                 var known = dataset.Values.SelectMany(v => new[] { v.Value, v.Display }).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var value in new[] { filter.Value }.Concat(filter.Values ?? []).OfType<string>().Where(v => v.Length > 0 && !known.Contains(v.Trim()) && !Hex().IsMatch(v)))
-                    warnings.Add($"{item.Name} filters {filter.Field} on \"{value}\", which isn't one of {dataset.Name}'s values ({string.Join(", ", dataset.Values.Select(v => v.Value))}): it matches nothing.");
+                    warnings.Add($"{component.Name} filters {filter.Field} on \"{value}\", which isn't one of {dataset.Name}'s values ({string.Join(", ", dataset.Values.Select(v => v.Value))}): it matches nothing.");
             }
         }
 
@@ -133,7 +134,7 @@ public static partial class PageDesign
     [GeneratedRegex(@"^\s*(#{1,6}\s+[^\n]{1,80}|\*\*[^*\n]{1,80}\*\*)\s*$")]
     private static partial Regex HeadingLike();
 
-    /// <summary>A key read in an expression: {{ page.record.StatusId }}, {{ item.CustomerId }}.</summary>
+    /// <summary>A key read in an expression: {{ job.record.StatusId }}, {{ item.CustomerId }}.</summary>
     [GeneratedRegex(@"\{\{[^}]*?\.([A-Z][A-Za-z0-9]*Id)\b[^}]*\}\}")]
     private static partial Regex KeyRead();
 

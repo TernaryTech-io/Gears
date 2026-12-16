@@ -136,7 +136,7 @@ public enum SettingPicks
     Code,
     /// <summary>A credential in the environment's Vault, by name, of the shapes in <see cref="PicksAttribute.Kinds"/> (shape keys; any when unset).</summary>
     Credential,
-    /// <summary>One of the values an integration's options source gives (<see cref="PicksAttribute.Source"/>): a bucket, a site, a folder.</summary>
+    /// <summary>One of the values a connector's options source gives (<see cref="PicksAttribute.Source"/>): a bucket, a site, a folder.</summary>
     Option,
     /// <summary>One of the project's storages (<c>.gears/storage.json</c>), by name.</summary>
     Storage,
@@ -160,7 +160,7 @@ public sealed class PicksAttribute(SettingPicks picks) : Attribute
     /// <summary>For <see cref="SettingPicks.DataSource"/>: the kinds it takes, comma separated (<c>Csv,Xlsx</c>); any when unset. For <see cref="SettingPicks.Credential"/>: the credential shapes' keys.</summary>
     public string? Kinds { get; set; }
 
-    /// <summary>For <see cref="SettingPicks.Option"/>: the key of the options source (<see cref="Integrations.IIntegrationOptions.Key"/>).</summary>
+    /// <summary>For <see cref="SettingPicks.Option"/>: the key of the options source (<see cref="Connectors.IConnectorOptions.Key"/>).</summary>
     public string? Source { get; set; }
 }
 
@@ -321,8 +321,8 @@ public sealed record NodeTypeDescriptor(
     /// <summary>It runs only in the Worker (<see cref="NodeTypeAttribute.WorkerOnly"/>).</summary>
     public bool WorkerOnly { get; init; }
 
-    /// <summary>The key of the integration it's part of (<see cref="Integrations.GearsIntegrationAttribute"/> on its assembly); null for none.</summary>
-    public string? Integration { get; init; }
+    /// <summary>The key of the connector it's part of (<see cref="Connectors.GearsConnectorAttribute"/> on its assembly); null for none.</summary>
+    public string? Connector { get; init; }
 
     /// <summary>For a trigger: an example of the item it sends (<see cref="NodeTypeAttribute.Sends"/>); null when it doesn't say.</summary>
     public JsonObject? Sends { get; init; }
@@ -390,7 +390,7 @@ public sealed class NodeTypeRegistry
             attribute.ChangesShape, outputs, type, settingsType, FieldsOf(settingsType), gather, outputsFrom, attribute.Kind)
         {
             WorkerOnly = attribute.WorkerOnly,
-            Integration = type.Assembly.GetCustomAttribute<Integrations.GearsIntegrationAttribute>()?.Key,
+            Connector = type.Assembly.GetCustomAttribute<Connectors.GearsConnectorAttribute>()?.Key,
             Sends = attribute.Sends is { } sends
                 ? JsonNode.Parse(sends) as JsonObject ?? throw new ArgumentException($"{type.Name}'s Sends must be a JSON object.", nameof(type))
                 : null
@@ -407,7 +407,7 @@ public sealed class NodeTypeRegistry
         return typeof(NoSettings);
     }
 
-    /// <summary>The fields of a settings class, for a form: a node type's, or a storage's location (<see cref="Integrations.IStorageCapability"/>).</summary>
+    /// <summary>The fields of a settings class, for a form: a node type's, or a storage's location (<see cref="Connectors.IStorageCapability"/>).</summary>
     internal static List<NodeSettingField> FieldsOf(Type settingsType)
     {
         // The settings class's initial values: what an unset setting is.

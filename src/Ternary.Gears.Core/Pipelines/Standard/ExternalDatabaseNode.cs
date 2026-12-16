@@ -58,7 +58,7 @@ public sealed class ExternalDatabaseNode(GearsDefinitions definitions, GearsMode
             }
             catch (InvalidOperationException)
             {
-                return Task.FromResult(Failure($"{source.Name} isn't connected in this environment: its Vault secret {source.Database?.Secret} has no connection string."));
+                return Task.FromResult(Failure($"{source.Name} isn't connected in this environment: its Vault secret {source.Database?.Secret} has no connection string{(source.Database?.Connector is { } kind ? $" or {kind} settings, or its connector couldn't resolve one" : "")}."));
             }
             var filter = Settings.Filters.FirstOrDefault(f => string.Equals(f.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
             try

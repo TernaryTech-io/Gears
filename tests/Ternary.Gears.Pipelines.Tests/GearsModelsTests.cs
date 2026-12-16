@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Ternary.Data;
-using Ternary.Data.SqlLite;
+using Ternary.Data.Sqlite;
 using Ternary.Gears.Converters;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Pipelines;
@@ -16,11 +16,11 @@ namespace Ternary.Gears.Pipelines.Tests;
 
 public interface ITestShop : IRecord;
 
-public class TestShopSqlLiteDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
-    : SqlLiteDataSource<TestShopSqlLiteDb, ITestShop>(settings, options, logger);
+public class TestShopSqliteDb(DatabaseSettings settings, DbContextOptions options, ILogger logger)
+    : SqliteDataSource<TestShopSqliteDb, ITestShop>(settings, options, logger);
 
-public class TestShopSqlLiteProvider(ILogger<TestShopSqlLiteProvider> logger, SqlLiteDataSourceFactory factory)
-    : SqlLiteProvider<TestShopSqlLiteDb, ITestShop>(logger, factory);
+public class TestShopSqliteProvider(ILogger<TestShopSqliteProvider> logger, SqliteDataSourceFactory factory)
+    : SqliteProvider<TestShopSqliteDb, ITestShop>(logger, factory);
 
 public class TestCustomer : RecordBase, ITestShop
 {
@@ -97,11 +97,11 @@ public sealed class GearsModelsTests : IAsyncLifetime
 
     public ValueTask InitializeAsync()
     {
-        var settings = new DatabaseSettings { Provider = DataSourceProvider.SqlLite, ConnectionString = $"Data Source={_file}" };
+        var settings = new DatabaseSettings { Provider = DataSourceProvider.Sqlite, ConnectionString = $"Data Source={_file}" };
         var services = new ServiceCollection().AddLogging();
-        services.UseSqlLiteDataSource(typeof(ITestShop), settings);
+        services.UseSqliteDataSource(typeof(ITestShop), settings);
         _services = services.BuildServiceProvider();
-        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestShop), DataSourceProvider.SqlLite);
+        var config = ITernaryData.GetDynamicConfiguraton(typeof(ITestShop), DataSourceProvider.Sqlite);
         var built = ((IDataSourceBuilder)_services.GetRequiredService(config.BuilderType!)).UpdateTables();
         Assert.True(built.IsSuccess, built.Message);
         return ValueTask.CompletedTask;

@@ -25,7 +25,7 @@ COPY Directory.Build.props Directory.Packages.props nuget.config ./
 COPY src/ src/
 RUN dotnet publish src/Ternary.Gears.Server/Ternary.Gears.Server.csproj -c Release -o /app --nologo
 
-# Generated projects use Ternary.Gears.Core and Ternary.Gears.Integrations.S3 at the Ternary.Data
+# Generated projects use Ternary.Gears.Core and Ternary.Gears.Connectors.S3 at the Ternary.Data
 # version (their Directory.Packages.props), so both are packed at the version this Gears builds
 # with (TernaryDataVersion in Directory.Packages.props, stamped into the server too), and the
 # Ternary.Data packages at that version are taken from nuget.org.
@@ -33,14 +33,14 @@ RUN set -eu; \
     version=$(dotnet msbuild src/Ternary.Gears.Core -getProperty:TernaryDataVersion -nologo | tr -d '[:space:]'); \
     test -n "$version"; \
     echo "Ternary.Data $version"; \
-    for project in Ternary.Gears.Core Ternary.Gears.Integrations.S3; do \
+    for project in Ternary.Gears.Core Ternary.Gears.Connectors.S3; do \
         dotnet pack src/$project -c Release -o /feed -p:Version=$version --nologo -v quiet; \
     done; \
     mkdir -p /tmp/download; \
     { echo '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework>'; \
       echo '<ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup>'; \
       for id in Ternary.Data.Conversion Ternary.Data.Core Ternary.Data.Query Ternary.Data.Api \
-                Ternary.Data.SqlLite Ternary.Data.MsSql Ternary.Data.PgSql Ternary.Data.MySql \
+                Ternary.Data.Sqlite Ternary.Data.MsSql Ternary.Data.PgSql Ternary.Data.MySql \
                 Ternary.Data.MongoDb Ternary.Data.LiteDb Ternary.Data.Csv Ternary.Data.Spreadsheet \
                 Ternary.Data.Code Ternary.Data.DuckDb Ternary.Code.Core; do \
           echo "<PackageDownload Include=\"$id\" Version=\"[$version]\" />"; \

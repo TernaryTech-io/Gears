@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Amazon.S3.Model;
-using Ternary.Gears.Integrations.S3;
+using Ternary.Gears.Connectors.S3;
 using Ternary.Gears.Licensing;
 using static Ternary.Gears.Server.Tests.GearsApp;
 
@@ -32,8 +32,8 @@ public class MovingFilesExitTests
     [Fact]
     public async Task Files_move_between_drives_and_the_templates_run()
     {
-        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Integrations.S3.*.nupkg").Any(),
-            "No Ternary.Gears.Integrations.S3 in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
+        Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Connectors.S3.*.nupkg").Any(),
+            "No Ternary.Gears.Connectors.S3 in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
         var s3 = await StorageExitTests.S3ServiceAsync();
         using var client = S3Clients.Create(s3);
         var bucket = "gears-moves-" + Guid.NewGuid().ToString("N")[..12];
@@ -43,7 +43,7 @@ public class MovingFilesExitTests
         {
             using var app = new GearsApp(Edition.Enterprise);
             var owner = await app.ActivateAsync();
-            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Moves", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+            var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Moves", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
             var env = $"/api/projects/{id}/environments/development";
             var files = $"{env}/files";
             var explorer = $"{env}/explorer";

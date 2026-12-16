@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Data;
 using Ternary.Gears.Pipelines.Standard;
@@ -172,6 +173,16 @@ public sealed class CoreNodeTests
             "crm-token" => "s3cret",
             "chat-hook" => "https://hooks.example.com/T1/s3cret-path",
             "empty" => null,
+            "crm-key" => CredentialJson.Write(new ApiKeyCredentials { Key = "k3y", Name = "X-Api-Key" }),
+            "crm-signin" => CredentialJson.Write(new OAuth2CodeCredentials
+            {
+                ClientId = "gears", AuthorizeUrl = "https://auth.example.com/authorize", TokenUrl = "https://auth.example.com/token",
+                Token = new OAuth2Token("signed-in", "Bearer", DateTimeOffset.UtcNow.AddHours(1), "refresh", null, DateTimeOffset.UtcNow)
+            }),
+            "crm-unconnected" => CredentialJson.Write(new OAuth2CodeCredentials
+            {
+                ClientId = "gears", AuthorizeUrl = "https://auth.example.com/authorize", TokenUrl = "https://auth.example.com/token"
+            }),
             _ => throw new GearsException(GearsError.NotFound, $"The vault has no secret named {name}.")
         };
     }
@@ -234,6 +245,35 @@ public sealed class CoreNodeTests
             settings["secret"] = secret;
         }
         var ran = await RunAsync(Node("HttpRequest", settings), ["Failure"], Http(calls), new JsonObject());
+        Assert.Contains(reason, ran.At("node").Message);
+        Assert.Empty(calls.Seen);
+    }
+
+    [Theory]
+    [InlineData("crm-key", "X-Api-Key", "k3y")]
+    [InlineData("crm-signin", "Authorization", "Bearer signed-in")]
+    public async Task An_http_request_signs_in_with_a_vault_credential(string credential, string header, string value)
+    {
+        var calls = new Calls();
+        var node = Node("HttpRequest", new JsonObject { ["url"] = "https://crm.example.com/me", ["auth"] = "credential", ["credential"] = credential });
+
+        await RunAsync(node, ["Success"], Http(calls), new JsonObject());
+
+        var (request, _) = Assert.Single(calls.Seen);
+        Assert.Equal(value, string.Join(",", request.Headers.GetValues(header)));
+    }
+
+    [Theory]
+    [InlineData("crm-token", "isn't a credential of one of Gears' own shapes")]
+    [InlineData("crm-unconnected", "crm-unconnected isn't connected")]
+    [InlineData("missing", "no secret named missing")]
+    public async Task A_credential_that_cant_sign_in_fails_and_sends_nothing(string credential, string reason)
+    {
+        var calls = new Calls();
+        var node = Node("HttpRequest", new JsonObject { ["url"] = "https://crm.example.com/me", ["auth"] = "credential", ["credential"] = credential });
+
+        var ran = await RunAsync(node, ["Failure"], Http(calls), new JsonObject());
+
         Assert.Contains(reason, ran.At("node").Message);
         Assert.Empty(calls.Seen);
     }

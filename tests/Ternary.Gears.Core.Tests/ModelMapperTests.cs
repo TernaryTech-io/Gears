@@ -309,7 +309,7 @@ public class ModelMapperTests
         // JSON goes in the database's JSON column where there is one.
         var specs = code.Properties.Single(p => p.Name == "Specs");
         Assert.Contains(specs.Attributes.Single(a => a.Type.Name.StartsWith("DbColumn", StringComparison.Ordinal)).Arguments, a => a.Value == "jsonb");
-        var sqlite = ModelMapper.Merge(Empty(), Kinds(), DataSourceProvider.SqlLite).Classes.Single(c => c.Name == "Product");
+        var sqlite = ModelMapper.Merge(Empty(), Kinds(), DataSourceProvider.Sqlite).Classes.Single(c => c.Name == "Product");
         Assert.DoesNotContain(sqlite.Properties.Single(p => p.Name == "Specs").Attributes, a => a.Type.Name.StartsWith("DbColumn", StringComparison.Ordinal));
     }
 

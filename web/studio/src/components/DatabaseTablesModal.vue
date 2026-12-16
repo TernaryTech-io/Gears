@@ -3,7 +3,7 @@
 // (its Vault secret): pick some, and Gears reads them into models (keys, foreign keys as
 // relations, indexes, Title Case labels) and adds them to the Models draft, for review in Models
 // before saving. Tables already read show their model. Nothing is written to the database.
-// A document database's (MongoDB, LiteDB) are its collections, read by sampling their documents:
+// A document database's (MongoDB, LiteDB, Azure Cosmos DB) are its collections, read by sampling their documents:
 // their nested objects become embedded models, added with them.
 import { computed, ref, watch } from 'vue'
 import { api, errorText, type DataSourceModel, type ModelDocument, type SchemaTable } from '../api'
@@ -44,7 +44,7 @@ watch(open, async isOpen => {
   error.value = ''
   loading.value = true
   try {
-    tables.value = await api.schemaTables(props.projectId, session.environment, props.source.database.provider, props.source.database.secret)
+    tables.value = await api.schemaTables(props.projectId, session.environment, props.source.database)
   } catch (e) {
     tables.value = []
     error.value = errorText(e, 'The database\'s tables couldn\'t be read.')
@@ -83,7 +83,7 @@ async function add() {
     const taken = [...(document?.models ?? []).map(m => m.name), ...(document?.datasets ?? []).map(d => d.name)]
     const existing = (document?.models ?? []).filter(m => m.source === source.name && m.storedName)
       .map(m => ({ schema: m.schema ?? null, table: m.storedName!, model: m.name }))
-    const result = await api.schemaModels(props.projectId, session.environment, source.database.provider, source.database.secret, picked, taken, existing)
+    const result = await api.schemaModels(props.projectId, session.environment, source.database, picked, taken, existing)
     await changeDraft(props.projectId, draft => {
       for (const model of result.models) draft.models.push({ ...model, source: source.name, originalName: null })
     })

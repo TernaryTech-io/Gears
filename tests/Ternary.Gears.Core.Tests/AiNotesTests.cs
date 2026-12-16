@@ -21,8 +21,8 @@ public class AiNotesTests
         using var host = new GearsHost(Edition.Enterprise);
         var pat = await host.ActivateAsync();
         var sam = new GearsUser { Id = Key.NewKey(), Name = "Sam", Email = "sam@example.com" };
-        var desk = host.Projects.Create(pat, "Field Desk", null, DataSourceProvider.SqlLite);
-        var shop = host.Projects.Create(pat, "Shop", null, DataSourceProvider.SqlLite);
+        var desk = host.Projects.Create(pat, "Field Desk", null, DataSourceProvider.Sqlite);
+        var shop = host.Projects.Create(pat, "Shop", null, DataSourceProvider.Sqlite);
         var notes = host.Services.GetRequiredService<AiNotes>();
 
         notes.Add(pat, null, "Pat likes short page titles.");
@@ -59,7 +59,7 @@ public class AiNotesTests
     {
         using var host = new GearsHost(Edition.Enterprise);
         var pat = await host.ActivateAsync();
-        var desk = host.Projects.Create(pat, "Field Desk", null, DataSourceProvider.SqlLite);
+        var desk = host.Projects.Create(pat, "Field Desk", null, DataSourceProvider.Sqlite);
         var notes = host.Services.GetRequiredService<AiNotes>();
         notes.Add(pat, null, "Pat likes short page titles.");
         var provider = new FakeAiProvider(

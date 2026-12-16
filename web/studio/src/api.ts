@@ -5,7 +5,7 @@ import type { ThemeBase, ThemeContainer, ThemeDensity, ThemeFont, ThemeNav, Them
 export type SeatKind = 'None' | 'Editor' | 'Builder'
 export type ProjectRole = 'Viewer' | 'Editor' | 'Builder' | 'Developer' | 'Owner'
 export const projectRoles: ProjectRole[] = ['Viewer', 'Editor', 'Builder', 'Developer', 'Owner']
-export type Provider = 'PgSql' | 'MsSql' | 'MySql' | 'MongoDb' | 'LiteDb' | 'SqlLite'
+export type Provider = 'PgSql' | 'MsSql' | 'MySql' | 'MongoDb' | 'LiteDb' | 'Sqlite'
 
 export interface User {
   id: string
@@ -266,7 +266,7 @@ export interface RecordModel {
   view?: boolean
   /** A database's table Check again didn't find: kept for what uses it, not read. */
   missing?: boolean
-  /** A document database's (MongoDB, LiteDB): part of another model's documents, saved inside them, with no collection or key of its own. */
+  /** A document database's (MongoDB, LiteDB, Azure Cosmos DB): part of another model's documents, saved inside them, with no collection or key of its own. */
   embedded?: boolean
   /** A shape (Automation): a structure only, such as a pipeline's target. It has a class but no table, migrations, routes or forms. */
   shape?: boolean
@@ -306,15 +306,30 @@ export interface ModelDocument {
   dataSources: DataSourceModel[]
 }
 export type DataSourceKind = 'Csv' | 'Xlsx' | 'Database'
-/** The providers a Database Data Source can use: SQL databases, and the document databases MongoDB and LiteDB. */
-export type DatabaseProvider = 'MsSql' | 'PgSql' | 'MySql' | 'SqlLite' | 'MongoDb' | 'LiteDb'
+/**
+ * The providers a Database Data Source can use: SQL databases (DuckDB and Snowflake among them), and the document databases
+ * MongoDB, LiteDB and Azure Cosmos DB. DuckDB, Snowflake and Cosmos DB are only for these, never a project's own database (`Provider`).
+ */
+export type DatabaseProvider = 'MsSql' | 'PgSql' | 'MySql' | 'Sqlite' | 'DuckDb' | 'Snowflake' | 'MongoDb' | 'LiteDb' | 'Cosmos'
 /** A Database Data Source's connection: each environment's connection string is in its Vault, under `secret`. */
 export interface DatabaseConnection {
   provider: DatabaseProvider
   /** A Read-Only Data Source: no creates, updates or deletes, anywhere. */
   readOnly: boolean
-  /** The Vault secret with the connection string: one name, each environment's own value. */
+  /** The Vault secret with the connection string, or with the connector's settings: one name, each environment's own value. */
   secret: string
+  /** A connector's database kind that resolves the connection from the settings in `secret`; null for a connection string. */
+  connector?: string | null
+  /** The Vault credential the connector signs in with, the same name in every environment. */
+  credential?: string | null
+}
+/** A connector's database settings in an environment's Vault (empty while they're not set). */
+export interface DatabaseLocation { secret: string; connector: string | null; settings: Record<string, unknown> }
+/** How a database connects through a connector: its kind, its settings (null for the environment's, in the Vault) and credential. */
+export interface DatabaseVia { connector: string | null; settings: Record<string, unknown> | null; credential: string | null }
+/** The connector fields of a request about a saved data source: its kind and credential, with the environment's settings. */
+function via(database: DatabaseConnection): DatabaseVia {
+  return { connector: database.connector ?? null, settings: null, credential: database.credential ?? null }
 }
 /** A table or view of a database, for picking which become models. */
 export interface SchemaTable { schema: string | null; name: string; view: boolean; columns: number; keyed: boolean; comment: string | null }
@@ -429,12 +444,17 @@ export interface CredentialField {
 }
 /** A credential shape: what a credential of it holds, and whether it has a Test. */
 export interface CredentialShape {
-  key: string; name: string; kind: 'ApiKey' | 'Basic' | 'Bearer' | 'Custom'; description: string | null
-  fields: CredentialField[]; integration: string | null; testable: boolean
+  key: string; name: string; kind: 'ApiKey' | 'Basic' | 'Bearer' | 'Custom' | 'OAuth2ClientCredentials' | 'OAuth2AuthorizationCode'; description: string | null
+  fields: CredentialField[]; connector: string | null; testable: boolean
 }
 /** A kind of storage an environment can connect. */
+/** The shape keys a kind's or a setting's `credentials` names: one, or several separated by commas (Google Drive takes a service account or a sign-in). */
+export function shapeKeys(credentials: string | null | undefined): string[] {
+  return (credentials ?? '').split(',').map(k => k.trim()).filter(Boolean)
+}
+
 export interface StorageKind {
-  kind: string; name: string; description: string | null; credentials: string | null; settings: NodeSettingField[]; integration: string | null
+  kind: string; name: string; description: string | null; credentials: string | null; settings: NodeSettingField[]; connector: string | null
   /** Whether Gears can make its locations (a managed storage's folder or bucket). */
   creatable?: boolean
 }
@@ -453,7 +473,12 @@ export interface StorageDefinition {
   rules?: unknown[] | null
 }
 /** A storage in an environment: its kind as the environment knows it (null when it doesn't), and whether its location is set there. */
-export interface StorageView { storage: StorageDefinition; kind: StorageKind | null; locationSet: boolean }
+/** A storage in an environment; `indexPipeline` is the pipeline in Development that scans it (null when none does). */
+export interface StorageView { storage: StorageDefinition; kind: StorageKind | null; locationSet: boolean; indexPipeline?: string | null }
+/** The Index pipeline a connected storage gets when it's saved and nothing scans it yet: how often it scans, or none. */
+export type IndexSchedule = 'hourly' | 'daily' | 'manual' | 'none'
+const indexQuery = (index?: { schedule: IndexSchedule; at?: string | null }) =>
+  index ? `?index=${index.schedule}${index.schedule === 'daily' && index.at ? `&at=${encodeURIComponent(index.at)}` : ''}` : ''
 export interface StorageList { commit: string | null; storages: StorageView[]; kinds: StorageKind[] }
 /** A file linked to a record: by a File property (its name), or without one (a name of its own, or none). */
 export interface LinkedFile { file: StoredFile; property: string | null; linkedAt: string | null; linkedBy: string | null }
@@ -468,17 +493,49 @@ export interface StorageScanView {
 }
 /** Where a storage is in an environment: its kind's settings (the defaults while it isn't set). */
 export interface StorageLocation { storage: string; kind: string; settings: Record<string, unknown>; set: boolean }
-/** An integration: an outside system's credentials, storages, options and nodes. `shipped` ones come with Gears. */
-export interface IntegrationInfo {
+/** A connector's database kind: a connection to one of Gears' providers, which the connector resolves from its settings and credential. */
+export interface DatabaseKind {
+  kind: string; name: string; description: string | null; provider: DatabaseProvider; credentials: string | null; settings: NodeSettingField[]
+  connector: string | null
+}
+/** A connector: an outside system's credentials, storages, databases, options and nodes. `shipped` ones come with Gears. */
+export interface ConnectorInfo {
   key: string; name: string; description: string | null; icon: string | null; docsUrl: string | null; version: string | null; assembly: string
   credentials: CredentialShape[]; storages: StorageKind[]; options: string[]; nodeTypes: string[]; shipped: boolean
+  databases?: DatabaseKind[] | null
+  /** Installed for the install (Administration › Connectors) and used by this environment: the server runs it. */
+  installed?: boolean
 }
-/** What an environment can use: Gears' own shapes and storages, and its integrations. */
-export interface EnvironmentIntegrations { shapes: CredentialShape[]; storages: StorageKind[]; integrations: IntegrationInfo[] }
+/** A connector package an administrator installed for the install (Connectors C5). */
+export interface InstalledConnector {
+  id: string; version: string; feed: string; authors: string | null; description: string | null; sha256: string
+  assembly: string; key: string; name: string; installed: string; installedBy: string
+}
+/** An installed version: the package, what it provides (null when it couldn't be loaded, with the problem), and the projects using it (Administrators only). */
+export interface InstalledConnectorView { package: InstalledConnector; connector: ConnectorInfo | null; problem: string | null; projects: string[] }
+/** What an environment can use: Gears' own shapes and storages, and its connectors. */
+export interface EnvironmentConnectors { shapes: CredentialShape[]; storages: StorageKind[]; connectors: ConnectorInfo[] }
 /** A credential as the Studio edits it: its fields, never its secrets' values (`secretsSet` says which have one). */
-export interface CredentialView { name: string; description: string | null; shape: string; values: Record<string, unknown>; secretsSet: string[] }
+export interface CredentialView {
+  name: string; description: string | null; shape: string; values: Record<string, unknown>; secretsSet: string[]
+  /** For an OAuth 2 sign-in credential: whether it's connected, and until when. */
+  signIn?: OAuth2Status | null
+  /** For an OAuth 2 sign-in credential: the address to register with the provider. */
+  redirectUri?: string | null
+}
+/** Where an OAuth 2 sign-in credential stands: the server keeps its token fresh while it `canRefresh`. */
+export interface OAuth2Status {
+  connected: boolean; expiresAt: string | null; canRefresh: boolean; connectedAt: string | null; connectedBy: string | null
+  refreshedAt: string | null; error: string | null
+}
+/** What the sign-in window posts back to the Studio when it ends. */
+export interface OAuth2Message { type: 'gears-oauth'; succeeded: boolean; message: string; name: string | null }
 /** Whether a credential signed in. */
-export interface CredentialTestResult { succeeded: boolean; message: string }
+export interface CredentialTestResult {
+  succeeded: boolean; message: string
+  /** What the test learned for fields left empty (an SFTP server's host key): put in the form, kept on Save. */
+  fill?: Record<string, string> | null
+}
 /** A page of values an options source gives a picker. */
 export interface OptionsPage { items: { value: string; label: string; description: string | null }[]; cursor: string | null }
 
@@ -506,7 +563,7 @@ export interface MailServerInfo { settings: MailServerSettings | null; updatedAt
 // The component types (ComponentCatalog on the server) and pages as saved in .gears/pages/.
 export type ComponentPlacement = 'Content' | 'Frame' | 'Page'
 export type SlotLayout = 'Grid' | 'Stack'
-export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons' | 'Steps' | 'ColumnSpans' | 'Rules' | 'Options' | 'TreeOptions' | 'Tags' | 'Date' | 'Dates' | 'Time' | 'DateTime' | 'Html' | 'Css' | 'Fields' | 'FormField' | 'ModuleInputs'
+export type PropertyKind = 'Text' | 'Markdown' | 'Number' | 'Boolean' | 'Choice' | 'Size' | 'Color' | 'Icon' | 'Buttons' | 'Steps' | 'ColumnSpans' | 'Slides' | 'Rules' | 'Options' | 'TreeOptions' | 'Tags' | 'Date' | 'Dates' | 'Time' | 'DateTime' | 'Html' | 'Css' | 'Fields' | 'FormField' | 'ModuleInputs' | 'ModuleDataInputs' | 'ContainerFilters'
   | 'Data' | 'Columns' | 'Chart' | 'Json' | 'Image' | 'Pdf' | 'Total' | 'Images' | 'Gallery' | 'ButtonItems' | 'MenuItems' | 'Link'
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 /** A choice; with an icon (a Tabler icon), the inspector shows the icon with the label as its tooltip. */
@@ -540,6 +597,8 @@ export interface ComponentType {
   properties: PropertyDefinition[]; events: EventDefinition[]; methods: MethodDefinition[]; slots: SlotDefinition[]
   /** The values others can read of it (expressions: ticketsTable.selectedRow). */
   state: StateDefinition[]
+  /** Always as wide as where it is (12 columns): a hero. */
+  wholeWidth?: boolean
 }
 /** A value others can read of a component; its type is text, number, boolean, date, list or object. */
 export interface StateDefinition { name: string; type: string; description: string }
@@ -589,8 +648,6 @@ export interface ComponentEventHandler {
 export interface PageComponent {
   id: string; type: string; name: string; layout?: GridLayout | null
   props?: Record<string, JsonValue>; slots?: Record<string, PageComponent[]>; events?: ComponentEventHandler[]
-  /** A container's or panel's data items, read only by the components inside it. */
-  data?: DataItem[]
 }
 export interface PageDocument {
   version?: number; name: string; props?: Record<string, JsonValue>
@@ -604,6 +661,15 @@ export interface PageDocument {
 }
 export interface FooterButton { id: string; label: string; variant: 'solid' | 'outline' | 'ghost'; color: string }
 export interface ContainerStep { id: string; label: string }
+/**
+ * A hero's slide: its components are in the hero's slot named by its id, over its background (none,
+ * a color, or a picture fitted to it), with an optional fade from a color at one edge to transparent.
+ */
+export interface HeroSlide {
+  id: string; label: string; background: 'none' | 'color' | 'image'
+  color?: string | null; image?: MediaSource | null; fit?: 'cover' | 'contain' | null
+  fade?: 'none' | 'bottom' | 'top' | 'left' | 'right' | null; fadeColor?: string | null
+}
 /** An option: its value and label; an icon (a segment control's); in a checkbox tree, the value of the option it sits under. */
 export interface SelectOption { value: string; label: string; icon?: string | null; parent?: string | null }
 /** A rule an input's value must meet (see pages/validation.ts). */
@@ -743,7 +809,12 @@ export interface CanvasGroup { id: string; label?: string | null; x: number; y: 
 /** A template a pipeline or workflow starts from (File-Storage-Plan S8 step 6), and the values it asks for. */
 export interface AutomationTemplateView {
   id: string; kind: 'pipeline' | 'workflow'; title: string; description: string
-  parameters: { name: string; label: string; description: string | null; type: 'Text' | 'Number' | 'Storage' | 'FileType' | 'Model' | 'Email' | 'Time' | 'Boolean'; required: boolean; default: string | null }[]
+  parameters: {
+    name: string; label: string; description: string | null
+    type: 'Text' | 'Number' | 'Storage' | 'FileType' | 'Model' | 'Email' | 'Time' | 'Boolean' | 'Choice'; required: boolean; default: string | null
+    /** A Choice's values. */
+    choices?: { value: string; label: string }[] | null
+  }[]
 }
 export interface PipelineIssue { severity: 'Error' | 'Warning'; path: string; message: string; code?: 'node-type' | 'output' | null }
 export interface PipelineSummary { name: string; description: string | null; nodes: number; connections: number; workers: string[] }
@@ -758,7 +829,7 @@ export interface NodeSettingField {
   of?: string | null
   /** For a data source: the kinds it takes (`Csv,Xlsx`); any when unset. For a credential: the shapes' keys. */
   kinds?: string | null
-  /** For an option: the integration's options source (`s3.buckets`). */
+  /** For an option: the connector's options source (`s3.buckets`). */
   source?: string | null
   /** Its value when it isn't set: the settings class's initial value. */
   default?: unknown
@@ -881,8 +952,8 @@ export interface NodeTypeInfo {
   package?: string | null
   /** It runs only in the Worker (the Code node): not in workflows, nor with Execute step. */
   workerOnly?: boolean
-  /** The key of the integration it's part of. */
-  integration?: string | null
+  /** The key of the connector it's part of. */
+  connector?: string | null
 }
 export type NodeKind = 'Ai' | 'App' | 'Transform' | 'Flow' | 'Core' | 'HumanReview' | 'Trigger'
 /** A node package at the commit: its node types, and whether a Worker has been built with it to list them. */
@@ -1134,40 +1205,65 @@ export interface Runtime {
   files?: { title: string; icon: string; api: string } | null
 }
 
-// Data components (see PageDataService.cs): what a table is bound to, and its rows.
-/** A table's one filter: a fixed value (or values), or another component's value (skipped while it's empty). */
+// Data components (see PageDataService.cs): the page's data items, what a component reads of one, and its rows.
+/**
+ * One of a component's filters: a field compared with a fixed value (or values), another
+ * component's value, or an expression's, worked out where the component is.
+ */
 export interface DataFilter {
   field: string; operator: FilterOperator; value?: string | null; values?: string[] | null; component?: string | null
-  /** A data item's filter: an expression whose value is the filter's ({{ page.record.Id }}), worked out by the page (Page-Records-Plan step 3). */
+  /** An expression whose value is the filter's ({{ project.record.Id }}). */
   expression?: string | null
   /** When a component's or an expression's value is empty: skip the condition (the default), match no row, or match rows whose field is empty. */
   whenEmpty?: FilterWhenEmpty | null
 }
 export type FilterWhenEmpty = 'Skip' | 'None' | 'Empty'
-export interface DataSort { field: string; descending: boolean }
 /**
- * A data item: named data on a page, which its components choose. `source` null for the Project
- * Database; a `model` (with its filters, all of which must hold, and a sort) or a saved `query` (its id).
+ * A container's filter: a model's (of the Project Database, or an External Data Source's), which every
+ * component inside the container reading a Model item of that model adds to its own.
+ */
+export interface ContainerFilter extends DataFilter { model: string; source?: string | null }
+export interface DataSort { field: string; descending: boolean }
+/** What a data item is: a model's rows, one record, or a shared saved query's rows. */
+export type DataItemKind = 'model' | 'record' | 'query'
+/**
+ * A data item (page format 4): named data on a page, which its components read, each filtering and
+ * sorting its own rows. `source` null for the Project Database. A child item (`parent`) follows a
+ * relation of its parent Record item: a has-one is a Record item, a has-many a Model item.
  */
 export interface DataItem {
-  id: string; name: string; source: string | null; model: string | null; query: string | null; filters?: DataFilter[]; sort?: DataSort | null
-  /** What happens on its events (the catalog's dataItem type: load, error). */
-  events?: ComponentEventHandler[]
-  /** A transformer: JavaScript (in the sandbox) given `rows`, returning the rows its components get. */
-  transform?: string | null
-  /** It loads one record (Page-Records-Plan step 2): the one whose `recordField` (Id when none) is `recordId`'s value. */
-  one?: boolean
-  /** For one record: which, an expression such as {{ page.params.id }}. */
+  id: string; name: string
+  /** model when none. */
+  kind?: DataItemKind
+  source: string | null; model: string | null
+  /** A Query item's saved query, by id. */
+  query: string | null
+  /** A Record item that isn't a child: which record, an expression such as {{ page.params.id }}. */
   recordId?: string | null
-  /** For one record: the field it's found by; none for Id. */
+  /** A Record item that isn't a child: the field it's found by; none for Id. */
   recordField?: string | null
-  /** A page's one-record item that's the page's record: {{ page.record.Field }} anywhere on the page. */
-  pageRecord?: boolean
-  /** With a model: the relations whose records each row carries (Related-Records-Plan): row.Client, row.Tasks (and row.TasksMore). */
+  /** A child item: its parent Record item, by id, and the relation of the parent's model it follows. */
+  parent?: string | null
+  relation?: string | null
+  /** A Model item: the has-one relations whose records each row carries (row.Client). */
   include?: string[] | null
+  /** How often it's read again, in seconds (5 to 86,400); none for never. Its children are read with it. */
+  refreshSeconds?: number | null
+  /** What happens on its events (the catalog's dataItem type: load, error, a record's notFound). */
+  events?: ComponentEventHandler[]
+  /**
+   * A module's data input: a Record or Model item the page gives it, mapped in its Module component's
+   * dataInputs to one of the page's items, which it reads as. Unmapped, it reads nothing.
+   */
+  input?: boolean
 }
-/** A component's data: the data item it reads, rows per page (0: none), and a filter and sort of its own. */
-export interface DataBinding { item: string | null; pageSize: number; filter: DataFilter | null; sort: DataSort | null }
+/** A data item's kind (model when it has none). */
+export const kindOf = (item: Pick<DataItem, 'kind'>): DataItemKind => item.kind ?? 'model'
+/**
+ * A component's data: the data item it reads, rows per page (0: none), and its own filters (all of
+ * which hold), sort, and transformer (JavaScript, in the sandbox, given `rows`, returning the rows it shows).
+ */
+export interface DataBinding { item: string | null; pageSize: number; filters: DataFilter[]; sort: DataSort | null; transform?: string | null }
 export type ColumnFormat = 'auto' | 'text' | 'number' | 'currency' | 'percent' | 'date' | 'dateTime' | 'time' | 'boolean' | 'tag' | 'link' | 'email' | 'relation'
 /**
  * A table's column: a field, its heading, whether it's hidden, and how it looks: its format (auto
@@ -1209,10 +1305,14 @@ export interface PageDataField { name: string; type: FieldType; nullable: boolea
   multiple?: boolean
   /** Its Form tab: how an input for it starts. */
   form?: PropertyForm | null }
-/** A relation a data item can include: a has-one's record by `key` (ClientId), or a has-many's list (`many`) by the row's key. */
-export interface PageDataInclude { name: string; target: string; key: string; many: boolean }
-/** `includes`: the relations a data item reading it can include; none for a file's model. */
-export interface PageDataModel { name: string; fields: PageDataField[]; includes?: PageDataInclude[] | null }
+/**
+ * A relation of a model that a child item can follow, and a Model item include (a has-one): the
+ * model's field it starts from (`key`) and the target's it matches (`targetKey`). A has-many
+ * (`many`) is the other side of a key the target holds (Task.Project from a Project).
+ */
+export interface PageDataRelated { name: string; target: string; many: boolean; key: string; targetKey: string }
+/** `related`: its relations; none for a file's model. */
+export interface PageDataModel { name: string; fields: PageDataField[]; related?: PageDataRelated[] | null }
 /** A data source: the Project Database (`name` null) or an External Data Source. */
 /** `writable`: a database on a read-write connection, whose records forms and Editable tables save through the app. */
 export interface PageDataSource { name: string | null; label: string; kind: 'Database' | 'Csv' | 'Xlsx'; models: PageDataModel[]; writable?: boolean }
@@ -1233,7 +1333,8 @@ export interface PageFile { name: string; size: number; contentType: string; upd
 /** `fields`: a joined query's fields (the joined ones named by their join, Customer.Name); null for one that doesn't join. */
 export interface PageDataQuery { id: string; name: string; source: string | null; model: string; columns: string[]; summarizes: boolean; fields?: PageDataField[] | null }
 /** The records a relation's key can point to, by name (an Editable table's editor); `more` when there were more than given. */
-export interface PageDataChoices { choices: { key: string; name: string | null }[]; more: boolean }
+/** A relation key's choices: each record's key and name; a dataset's, its data value too. */
+export interface PageDataChoices { choices: { key: string; name: string | null; value?: string | null }[]; more: boolean }
 export interface PageDataSchema { sources: PageDataSource[]; queries: PageDataQuery[] }
 /**
  * A page of a data item's rows: the saved page's item by name (`page`, `item`), or on the builder's
@@ -1241,8 +1342,12 @@ export interface PageDataSchema { sources: PageDataSource[]; queries: PageDataQu
  */
 export interface PageDataRequest {
   page?: string | null; item?: string | null; component?: string | null; definition?: DataItem | null; values?: Record<string, JsonValue>
+  /** On the canvas, a child item's parent's unsaved item. */
+  parentDefinition?: DataItem | null
   /** A module's data item: by the module's name (and `item`, `component`) rather than a page's. */
   module?: string | null
+  /** A module's data input: the page and Module component that place the module, whose mapping it reads by. */
+  placement?: { page: string; component: string } | null
   filter: FilterGroup | null; sort: QuerySort[]; skip: number; take: number
   /** A chart's groups and totals: the rows come back one per group, the groups' columns then the totals'. */
   groupBy?: QueryGroup[]; aggregates?: QueryAggregate[]
@@ -1254,44 +1359,36 @@ export interface PageDataResult {
   columns: { name: string; type: FieldType | null; included?: boolean }[]; rows: unknown[][]; total: number | null
   /** For each key column asked for: its keys and the names of the records they point to. */
   related?: Record<string, Record<string, string | null>> | null
-  /**
-   * For each relation the data item includes: the field its records are found by (`key`), and
-   * by that field's value a has-one's record, or a has-many's records and whether there are more.
-   */
+  /** For each has-one a Model item includes: the field its records are found by (`key`), and by that field's value, the record. */
   included?: Record<string, PageDataIncluded> | null
+  /** A child item's: what keeps a record under its parent's. */
+  child?: PageDataChild | null
 }
-export interface PageDataIncluded {
-  key: string; many: boolean
-  values: Record<string, Record<string, unknown> | { records: Record<string, unknown>[]; more: boolean }>
-}
+export interface PageDataIncluded { key: string; values: Record<string, Record<string, unknown>> }
+/**
+ * What a child item's records are kept to its parent's by. A has-many's (`many`): a new record's
+ * `targetKey` is `value`, the parent's `key`. A has-one's: the parent's `key` holds the record's
+ * `targetKey`. `value` null without a parent record: nothing can be added then.
+ */
+export interface PageDataChild { relation: string; many: boolean; key: string; targetKey: string; value: string | null }
 
 /**
- * A page of rows with each included relation as a column of its own (Related-Records-Plan step 3):
- * a has-one's record (null when its key has none), or a has-many's list ([] when it has none) and
- * `{Relation}More`, whether there are more. Rows are then read as any column is: row.Client.Name.
+ * A page of rows with each included has-one as a column of its own: the related record, or null
+ * when its key has none. Rows are then read as any column is: row.Client.Name.
  */
 export function withIncluded(result: PageDataResult): PageDataResult {
   const included = Object.entries(result.included ?? {})
   if (!included.length) return result
   const columns = [...result.columns]
-  const added: { at: number; included: PageDataIncluded; more: boolean }[] = []
+  const added: { at: number; included: PageDataIncluded }[] = []
   for (const [name, relation] of included) {
     const at = result.columns.findIndex(c => c.name === relation.key)
     if (at < 0 || columns.some(c => c.name === name)) continue
     columns.push({ name, type: null, included: true })
-    added.push({ at, included: relation, more: false })
-    if (relation.many && !columns.some(c => c.name === `${name}More`)) {
-      columns.push({ name: `${name}More`, type: null, included: true })
-      added.push({ at, included: relation, more: true })
-    }
+    added.push({ at, included: relation })
   }
   const keyText = (v: unknown) => (v === null || v === undefined ? '' : String(v))
-  const rows = result.rows.map(row => [...row, ...added.map(a => {
-    const found = a.included.values[keyText(row[a.at])] as Record<string, unknown> | { records: Record<string, unknown>[]; more: boolean } | undefined
-    if (!a.included.many) return found ?? null
-    const list = found as { records: Record<string, unknown>[]; more: boolean } | undefined
-    return a.more ? !!list?.more : list?.records ?? []
-  })])
+  const rows = result.rows.map(row => [...row, ...added.map(a => a.included.values[keyText(row[a.at])] ?? null)])
   return { ...result, columns, rows }
 }
 /** A record as the app's API returns it: camelCase properties, plus id. */
@@ -1617,6 +1714,17 @@ export const api = {
   packageFeeds: () => request<PackageFeed[]>('GET', '/package-feeds'),
   /** Keeps the feeds, in order, in place of those there were (Administrators). */
   savePackageFeeds: (feeds: PackageFeedInput[]) => request<PackageFeed[]>('PUT', '/package-feeds', { feeds }),
+  /** The connectors installed for the install, each version with what it provides (Connectors C5). */
+  installedConnectors: () => request<InstalledConnectorView[]>('GET', '/installed-connectors'),
+  /** Installs a connector package from a feed (Administrators): the newest stable when no version is given. */
+  installConnector: (id: string, version: string | null, feed: string | null) =>
+    request<InstalledConnectorView>('POST', '/installed-connectors', { id, version, feed }),
+  /** Removes an installed version no project uses (Administrators). */
+  removeInstalledConnector: (id: string, version: string) =>
+    request<void>('DELETE', `/installed-connectors/${encodeURIComponent(id)}/${encodeURIComponent(version)}`),
+  /** Adds an installed connector to a project, as one commit (Builders): the newest installed when no version is given. */
+  addInstalledConnector: (projectId: string, id: string, version: string | null) =>
+    request<{ id: string; version: string; feed: string; commit: string }>('POST', `/projects/${projectId}/installed-connectors`, { id, version }),
   /** Adds a node package from a feed: the newest stable when no version is given, from the first feed that has it when none is named. */
   addNodePackage: (id: string, packageId: string, version: string | null, feed: string | null) =>
     request<NodePackageAdded>('POST', `/projects/${id}/node-packages`, { id: packageId, version, feed }),
@@ -1787,9 +1895,9 @@ export const api = {
     request<{ name: string; value: string | null }>('GET', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/value`),
   deleteSecret: (id: string, kind: EnvironmentSlug, name: string) =>
     request<void>('DELETE', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}`),
-  /** What an environment can use: credential shapes, storage kinds and integrations. */
-  integrations: (id: string, kind: EnvironmentSlug) =>
-    request<EnvironmentIntegrations>('GET', `/projects/${id}/environments/${kind}/integrations`),
+  /** What an environment can use: credential shapes, storage kinds and connectors. */
+  connectors: (id: string, kind: EnvironmentSlug) =>
+    request<EnvironmentConnectors>('GET', `/projects/${id}/environments/${kind}/connectors`),
   /** A credential's fields, without its secrets. Builders and up. */
   credential: (id: string, kind: EnvironmentSlug, name: string) =>
     request<CredentialView>('GET', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential`),
@@ -1799,9 +1907,18 @@ export const api = {
   /** Tests a credential against its outside system. Builders and up. */
   testCredential: (id: string, kind: EnvironmentSlug, name: string) =>
     request<CredentialTestResult>('POST', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential/test`),
-  /** A page of an integration's options for a picker (the form's settings so far, what's typed). */
-  integrationOptions: (id: string, kind: EnvironmentSlug, source: string, settings: Record<string, unknown>, filter?: string, cursor?: string) =>
-    request<OptionsPage>('POST', `/projects/${id}/environments/${kind}/integrations/options/${encodeURIComponent(source)}`, { settings, filter: filter ?? null, cursor: cursor ?? null }),
+  /** Starts an OAuth 2 sign-in: the provider's address to open, and where it sends people back. Builders and up. */
+  connectCredential: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<{ url: string; redirectUri: string }>('POST', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential/connect`),
+  /** Forgets an OAuth 2 sign-in's token. Builders and up. */
+  disconnectCredential: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<CredentialView>('POST', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential/disconnect`),
+  /** Refreshes an OAuth 2 sign-in's token now. Builders and up. */
+  refreshCredential: (id: string, kind: EnvironmentSlug, name: string) =>
+    request<OAuth2Status>('POST', `/projects/${id}/environments/${kind}/vault/${encodeURIComponent(name)}/credential/refresh`),
+  /** A page of a connector's options for a picker (the form's settings so far, what's typed). */
+  connectorOptions: (id: string, kind: EnvironmentSlug, source: string, settings: Record<string, unknown>, filter?: string, cursor?: string) =>
+    request<OptionsPage>('POST', `/projects/${id}/environments/${kind}/connectors/options/${encodeURIComponent(source)}`, { settings, filter: filter ?? null, cursor: cursor ?? null }),
   /** An environment's storages (`.gears/storage.json` at its commit), with the kinds it knows. */
   /** Gears' templates for a kind, and one built into a definition (unsaved) from its values. */
   automationTemplates: (id: string, kind: 'pipeline' | 'workflow') => request<AutomationTemplateView[]>('GET', `/projects/${id}/automation-templates?kind=${kind}`),
@@ -1830,12 +1947,12 @@ export const api = {
   /** Scan now: starts the storage's Index pipeline in the environment's Worker. Builders and up. */
   scanStorage: (id: string, kind: EnvironmentSlug, name: string) =>
     request<{ pipeline: string; runId: string }>('POST', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/scan`),
-  /** Adds a storage to Development. Builders and up. */
-  addStorage: (id: string, storage: StorageDefinition) =>
-    request<StorageView>('POST', `/projects/${id}/storages`, storage),
-  /** Saves a storage on Development (its name and kind stay). Builders and up. */
-  saveStorage: (id: string, storage: StorageDefinition) =>
-    request<StorageView>('PUT', `/projects/${id}/storages/${encodeURIComponent(storage.name)}`, storage),
+  /** Adds a storage to Development, with the Index pipeline a connected one gets (hourly when it isn't said). Builders and up. */
+  addStorage: (id: string, storage: StorageDefinition, index?: { schedule: IndexSchedule; at?: string | null }) =>
+    request<StorageView>('POST', `/projects/${id}/storages${indexQuery(index)}`, storage),
+  /** Saves a storage on Development (its name and kind stay), adding the Index pipeline asked for when nothing scans it. Builders and up. */
+  saveStorage: (id: string, storage: StorageDefinition, index?: { schedule: IndexSchedule; at?: string | null }) =>
+    request<StorageView>('PUT', `/projects/${id}/storages/${encodeURIComponent(storage.name)}${indexQuery(index)}`, storage),
   deleteStorage: (id: string, name: string) =>
     request<void>('DELETE', `/projects/${id}/storages/${encodeURIComponent(name)}`),
   /** Where a storage is in an environment. Builders and up. */
@@ -1894,20 +2011,37 @@ export const api = {
     request<ModuleSet>('PUT', `/projects/${id}/modules/${encodeURIComponent(originalName ?? module.name)}`, { module, originalName: originalName ?? null }),
   deleteModule: (id: string, name: string) =>
     request<ModuleSet>('DELETE', `/projects/${id}/modules/${encodeURIComponent(name)}`),
-  /** Tries a Database Data Source's connection from Gears' server: `connectionString`, or the environment's value of `secret`. Builders. */
-  testConnection: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, connectionString: string | null, secret: string | null = null) =>
-    request<ConnectionTest>('POST', `/projects/${id}/environments/${kind}/data-sources/test-connection`, { provider, connectionString, secret }),
-  /** A database's tables and views, read live with the environment's connection string (Builders). */
-  schemaTables: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string) =>
-    request<SchemaTable[]>('POST', `/projects/${id}/environments/${kind}/data-sources/schema`, { provider, connectionString: null, secret }),
+  /**
+   * Tries a Database Data Source's connection from Gears' server: `connectionString`, or the environment's value of `secret`; or
+   * through a connector's database kind (`through`), with its settings (or the environment's, in `secret`). Builders.
+   */
+  testConnection: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, connectionString: string | null, secret: string | null = null,
+    through: DatabaseVia | null = null) =>
+    request<ConnectionTest>('POST', `/projects/${id}/environments/${kind}/data-sources/test-connection`, { provider, connectionString, secret, ...through }),
+  /** A saved Database Data Source's connection test, as the environment has it. */
+  testDatabase: (id: string, kind: EnvironmentSlug, database: DatabaseConnection) =>
+    request<ConnectionTest>('POST', `/projects/${id}/environments/${kind}/data-sources/test-connection`,
+      { provider: database.provider, connectionString: null, secret: database.secret, ...via(database) }),
+  /** A database's tables and views, read live with the environment's connection (Builders). */
+  schemaTables: (id: string, kind: EnvironmentSlug, database: DatabaseConnection) =>
+    request<SchemaTable[]>('POST', `/projects/${id}/environments/${kind}/data-sources/schema`,
+      { provider: database.provider, connectionString: null, secret: database.secret, ...via(database) }),
   /** Models for a database's tables and views, named apart from `taken`; nothing is saved (Builders). */
-  schemaModels: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string,
+  schemaModels: (id: string, kind: EnvironmentSlug, database: DatabaseConnection,
     tables: { schema: string | null; name: string }[], taken: string[], existing: SchemaModel[]) =>
     request<ModelParseResult>('POST', `/projects/${id}/environments/${kind}/data-sources/schema/models`,
-      { provider, connectionString: null, secret, tables, taken, existing }),
+      { provider: database.provider, connectionString: null, secret: database.secret, ...via(database), tables, taken, existing }),
   /** Check again: a database's models (the draft's) compared with its live schema; nothing is saved (Builders). */
-  schemaCheck: (id: string, kind: EnvironmentSlug, provider: DatabaseProvider, secret: string, models: RecordModel[]) =>
-    request<SchemaCheckResult>('POST', `/projects/${id}/environments/${kind}/data-sources/schema/check`, { provider, connectionString: null, secret, models }),
+  schemaCheck: (id: string, kind: EnvironmentSlug, database: DatabaseConnection, models: RecordModel[]) =>
+    request<SchemaCheckResult>('POST', `/projects/${id}/environments/${kind}/data-sources/schema/check`,
+      { provider: database.provider, connectionString: null, secret: database.secret, ...via(database), models }),
+  /** A connector database's settings in an environment's Vault secret (Builders). */
+  databaseLocation: (id: string, kind: EnvironmentSlug, secret: string) =>
+    request<DatabaseLocation>('GET', `/projects/${id}/environments/${kind}/data-sources/connection/${encodeURIComponent(secret)}`),
+  /** Keeps a connector database's settings in an environment's Vault secret (Builders). */
+  saveDatabaseLocation: (id: string, kind: EnvironmentSlug, secret: string, connector: string, settings: Record<string, unknown>, description: string | null) =>
+    request<DatabaseLocation>('PUT', `/projects/${id}/environments/${kind}/data-sources/connection/${encodeURIComponent(secret)}`,
+      { connector, settings, description }),
   dataSourceFiles: (id: string, kind: EnvironmentSlug) =>
     request<DataSourceFile[]>('GET', `/projects/${id}/environments/${kind}/data-source-files`),
   /** Uploads a data source's file straight into an environment's file store; the file it replaces is deleted (kept until it's purged). `run` is always null now. */

@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ternary.Gears.Automation;
 using Ternary.Gears.Files;
-using Ternary.Gears.Integrations;
+using Ternary.Gears.Connectors;
 using Ternary.Gears.Licensing;
 using Ternary.Gears.Modeling;
 using Ternary.Gears.Pipelines;
@@ -19,7 +19,7 @@ namespace Ternary.Gears.Sharing;
 /// <see cref="GearsExport"/>. Nothing of an environment's goes: no secrets' values, no locations,
 /// no records or files, no hand-written code; what's needed of them is named in its needs.
 /// </summary>
-public sealed class ProjectExport(ProjectWorkspace workspace, ModelService models, SavedQueryService queries, ProjectIntegrations integrations,
+public sealed class ProjectExport(ProjectWorkspace workspace, ModelService models, SavedQueryService queries, ProjectConnectors connectors,
     Hosting.NodeCatalogs catalogs)
 {
     /// <summary>The files the model document holds already (read through <see cref="ModelService"/>), which don't go as files.</summary>
@@ -80,7 +80,7 @@ public sealed class ProjectExport(ProjectWorkspace workspace, ModelService model
         export.Model = model;
         export.SavedQueries = [.. queries.ForPages(project).Select(q => new ExportedQuery(q.Id.ToString(), q.Name, q.Definition))];
 
-        var kinds = integrations.StorageKinds(project, EnvironmentSlug.Development);
+        var kinds = connectors.StorageKinds(project, EnvironmentSlug.Development);
         Need(export, kind => kinds.FirstOrDefault(k => string.Equals(k.Kind, kind, StringComparison.OrdinalIgnoreCase)), NodeHost.Standard);
         return export;
     }
@@ -107,7 +107,7 @@ public sealed class ProjectExport(ProjectWorkspace workspace, ModelService model
             throw new GearsException(GearsError.Validation, "Choose what to export.");
         var whole = await ExportAsync(project, token);
         var chosen = Present(whole, items);
-        var kinds = integrations.StorageKinds(project, EnvironmentSlug.Development);
+        var kinds = connectors.StorageKinds(project, EnvironmentSlug.Development);
         var piece = ExportDependencies.Piece(whole, chosen, string.IsNullOrWhiteSpace(name) ? $"{project.Name}: {chosen.First().Name}" : name.Trim(),
             kind => kinds.FirstOrDefault(k => string.Equals(k.Kind, kind, StringComparison.OrdinalIgnoreCase)), NodeHost.Standard);
         if (piece.Needs.NodePackages.Count > 0)
@@ -215,7 +215,11 @@ public sealed class ProjectExport(ProjectWorkspace workspace, ModelService model
 
         foreach (var source in export.Model?.DataSources ?? [])
             if (source.Database is { } database)
+            {
                 Secret(database.Secret, $"Data source {source.Name}");
+                if (database.Credential is { Length: > 0 } credential)
+                    Credential(credential, null, $"Data source {source.Name}");
+            }
 
         if (export.Files.GetValueOrDefault(AppBuilderRules.NavigationPath) is { } navigationJson
             && navigationJson.Deserialize<AppNavigation>(GearsExport.Json) is { } navigation)

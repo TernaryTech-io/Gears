@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Spectre.Console;
 
 namespace Ternary.Gears.Cli;
@@ -337,18 +338,88 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
     // ---- Node projects ----
 
     /// <summary>
-    /// <c>gears nodes new</c>: writes a node project from the server's template into the clone's
-    /// <c>nodes/{name}</c> (Project-Build-Plan step 4a). It's sent with the clone's other commits
-    /// (<c>gears push</c>); the server then references it from the Worker.
+    /// <c>gears nodes new</c>: writes a node project (node types only) from the server's template
+    /// into the clone's <c>nodes/{name}</c> (Project-Build-Plan step 4a). It's sent with the clone's
+    /// other commits (<c>gears push</c>); the server then references it from the Worker.
     /// </summary>
     /// <param name="directory">A folder in the clone.</param>
     /// <param name="name">The node project's name.</param>
-    /// <param name="integration">Make it an integration: its descriptor, a credentials shape, its functions and a node.</param>
     /// <param name="cancel">A token to cancel the command.</param>
-    public async Task<int> NodesNewAsync(string directory, string name, bool integration = false, CancellationToken cancel = default)
+    public async Task<int> NodesNewAsync(string directory, string name, CancellationToken cancel = default)
+    {
+        await WriteTemplateAsync(directory, name, (client, project) => client.NodeTemplateAsync(project, name, cancel), cancel);
+        console.MarkupLine($"[green]Created[/] the node project nodes/{Markup.Escape(name)}.");
+        console.MarkupLine("Write node types in its [bold]Nodes/[/], commit, then run [bold]gears push[/]: the server builds the Worker with it, and [bold]gears pull[/] brings back its reference.");
+        console.MarkupLine("For an outside system's credentials, calls and storage, start a connector instead: [bold]gears connectors new[/].");
+        return 0;
+    }
+
+    /// <summary>
+    /// <c>gears connectors new</c>: writes a connector from the server's <c>gears-connector</c>
+    /// template into the clone's <c>nodes/{name}</c>, with the parts <paramref name="options"/> ask for.
+    /// </summary>
+    /// <param name="directory">A folder in the clone.</param>
+    /// <param name="name">The connector's name, like a namespace.</param>
+    /// <param name="options">Its parts.</param>
+    /// <param name="cancel">A token to cancel the command.</param>
+    public async Task<int> ConnectorsNewAsync(string directory, string name, ConnectorOptions options, CancellationToken cancel = default)
+    {
+        var files = await WriteTemplateAsync(directory, name, (client, project) => client.ConnectorTemplateAsync(project, name, options, cancel), cancel);
+        console.MarkupLine($"[green]Created[/] the connector nodes/{Markup.Escape(name)}:");
+        var table = new Table().AddColumns("Part", "Where");
+        void Part(string folder, string what)
+        {
+            if (files.Any(f => f.Path.StartsWith(folder, StringComparison.Ordinal)))
+                table.AddRow(what, Markup.Escape(folder));
+        }
+        Part("Connector.cs", "Its name and key");
+        Part("Authentication/", "Its credentials shape, sign-in and Test");
+        Part("Functions/", "Its calls to the service");
+        Part("Storage/", "A storage kind (a drive in the File Explorer)");
+        Part("Options/", "A pick list for settings");
+        Part("Nodes/", "Node types");
+        Part($"{name}.Tests/", "Its tests (gears build runs them)");
+        console.Write(table);
+        console.MarkupLine("Its README says what each part does. Commit it, then run [bold]gears push[/]: the server builds the Worker and the app with it.");
+        return 0;
+    }
+
+    /// <summary><c>gears connectors list</c>: the connectors an environment can use, and what each brings.</summary>
+    /// <param name="directory">A folder in the clone.</param>
+    /// <param name="environment">The environment.</param>
+    /// <param name="cancel">A token to cancel the command.</param>
+    public async Task<int> ConnectorsListAsync(string directory, string environment, CancellationToken cancel = default)
+    {
+        var (_, client, project) = await OpenAsync(directory, cancel);
+        using (client)
+        {
+            var known = await client.ConnectorsAsync(project, environment, cancel);
+            var connectors = known.GetProperty("connectors").EnumerateArray().ToList();
+            if (connectors.Count == 0)
+            {
+                console.MarkupLine($"{Markup.Escape(environment)} has no connectors: start one with [bold]gears connectors new[/].");
+                return 0;
+            }
+            var table = new Table().AddColumns("Key", "Name", "Version", "From", "Credentials", "Storages", "Options", "Node types");
+            static string List(JsonElement connector, string property, string? key = null)
+                => string.Join(", ", connector.GetProperty(property).EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString() : e.GetProperty(key!).GetString()));
+            foreach (var c in connectors)
+                table.AddRow(Markup.Escape(c.GetProperty("key").GetString() ?? ""), Markup.Escape(c.GetProperty("name").GetString() ?? ""),
+                    Markup.Escape(c.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : ""),
+                    c.TryGetProperty("shipped", out var shipped) && shipped.GetBoolean() ? "Gears"
+                        : c.TryGetProperty("installed", out var installed) && installed.ValueKind == JsonValueKind.True ? "installed" : "the project",
+                    Markup.Escape(List(c, "credentials", "key")), Markup.Escape(List(c, "storages", "kind")),
+                    Markup.Escape(List(c, "options")), Markup.Escape(List(c, "nodeTypes")));
+            console.Write(table);
+            return 0;
+        }
+    }
+
+    // Writes a template's files into the clone's nodes/{name}, which must be empty or not there.
+    private async Task<List<SourceFile>> WriteTemplateAsync(string directory, string name, Func<GearsClient, string, Task<NodeTemplate>> fetch, CancellationToken cancel)
     {
         var repo = await LocalRepository.FindAsync(directory, cancel)
-            ?? throw new CliException("Run this inside a clone (gears clone): a node project lives in the project's nodes/ folder.");
+            ?? throw new CliException("Run this inside a clone (gears clone): a node project or connector lives in the project's nodes/ folder.");
         var (server, project) = (await repo.ServerAsync(cancel), await repo.ProjectAsync(cancel));
         if (server is null || project is null)
             throw new CliException("This clone doesn't say which Gears project it's from. Clone it again with gears clone.");
@@ -356,7 +427,7 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
         if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
             throw new CliException($"nodes/{name} exists and isn't empty.");
         using var client = Client(server);
-        var template = await client.NodeTemplateAsync(project, name, integration, cancel);
+        var template = await fetch(client, project);
         foreach (var file in template.Files)
         {
             var path = Path.GetFullPath(Path.Combine(folder, file.Path));
@@ -366,11 +437,7 @@ public sealed class GearsCli(IAnsiConsole console, Func<Uri, string, GearsClient
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await File.WriteAllTextAsync(path, file.Content, cancel);
         }
-        console.MarkupLine($"[green]Created[/] the {(integration ? "integration" : "node project")} nodes/{Markup.Escape(name)}.");
-        if (integration)
-            console.MarkupLine("Its [bold]Integration/[/] folder has the integration's parts: the credentials shape and sign-in ([bold]Authentication/[/]), the service's calls ([bold]Functions/[/]) and a node ([bold]Nodes/[/]).");
-        console.MarkupLine("Write node types in its [bold]Nodes/[/], commit, then run [bold]gears push[/]: the server builds the Worker with it, and [bold]gears pull[/] brings back its reference.");
-        return 0;
+        return template.Files;
     }
 
     // ---- Helpers ----

@@ -6,8 +6,8 @@ using static Ternary.Gears.Server.Tests.GearsApp;
 namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
-/// Integrations and credentials through the API, on SQLite (File-Storage-Plan S2 step 3a). It
-/// covers the credential shapes and integrations an environment knows (the shipped S3 among them),
+/// Connectors and credentials through the API, on SQLite (File-Storage-Plan S2 step 3a). It
+/// covers the credential shapes and connectors an environment knows (the shipped S3 among them),
 /// and a credential saved as one Vault secret of its shape's JSON. It's read back without its
 /// secrets, and saved again keeping a blank secret. Wrong shapes and fields are refused, and Test
 /// runs on the server for a shipped shape. Real builds; needs the local package feed.
@@ -21,16 +21,16 @@ public class CredentialTests
         Assert.SkipUnless(Directory.Exists(PackageFeed), "Run build/pack-local.ps1 first (or set GEARS_PACKAGE_FEED).");
         using var app = new GearsApp(Edition.Enterprise);
         var owner = await app.ActivateAsync();
-        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Keyed", provider = "SqlLite" }, Json))).GetProperty("id").GetString()!;
+        var id = (await Ok<JsonElement>(await owner.PostAsJsonAsync("/api/projects", new { name = "Keyed", provider = "Sqlite" }, Json))).GetProperty("id").GetString()!;
         await SaveModelAsync(owner, id, new { models = new[] { new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } } } });
         var editor = await MemberAsync(app, owner, id, "editor@example.com", "Editor");
         var environment = $"/api/projects/{id}/environments/development";
 
         // What the environment knows: Gears' own shapes and storages, and the shipped S3.
-        var known = await Ok<JsonElement>(await editor.GetAsync($"{environment}/integrations"));
-        Assert.Equal(["apiKey", "basic", "bearer"], known.GetProperty("shapes").EnumerateArray().Select(s => s.GetProperty("key").GetString()).Order());
+        var known = await Ok<JsonElement>(await editor.GetAsync($"{environment}/connectors"));
+        Assert.Equal(["apiKey", "basic", "bearer", "oauth2Client", "oauth2Code"], known.GetProperty("shapes").EnumerateArray().Select(s => s.GetProperty("key").GetString()).Order());
         Assert.Contains(known.GetProperty("storages").EnumerateArray(), s => s.GetProperty("kind").GetString() == "Path");
-        var s3 = Assert.Single(known.GetProperty("integrations").EnumerateArray(), i => i.GetProperty("key").GetString() == "s3");
+        var s3 = Assert.Single(known.GetProperty("connectors").EnumerateArray(), i => i.GetProperty("key").GetString() == "s3");
         Assert.True(s3.GetProperty("shipped").GetBoolean());
         var shape = s3.GetProperty("credentials")[0];
         Assert.True(shape.GetProperty("testable").GetBoolean());

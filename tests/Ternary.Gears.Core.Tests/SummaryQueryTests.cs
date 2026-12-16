@@ -85,8 +85,8 @@ public sealed class SummaryQueryTests : IDisposable
                     ("$r", o.Region), ("$t", o.Total.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)), ("$i", o.Items), ("$p", o.Placed.ToString("yyyy-MM-dd HH:mm:ss")));
         }
         var connectionString = $"Data Source={file}";
-        AssertSummary(await _runner.RunAsync(DataSourceProvider.SqlLite, connectionString, QueryTranslator.Translate(ByRegionAndMonth(), Source("Id"), QueryDialect.Sqlite)));
-        var counts = await _runner.RunAsync(DataSourceProvider.SqlLite, connectionString, QueryTranslator.Translate(CountAll, Source("Id"), QueryDialect.Sqlite));
+        AssertSummary(await _runner.RunAsync(DataSourceProvider.Sqlite, connectionString, QueryTranslator.Translate(ByRegionAndMonth(), Source("Id"), QueryDialect.Sqlite)));
+        var counts = await _runner.RunAsync(DataSourceProvider.Sqlite, connectionString, QueryTranslator.Translate(CountAll, Source("Id"), QueryDialect.Sqlite));
         Assert.Equal([5L, 4L], Assert.Single(counts.Rows));
     }
 

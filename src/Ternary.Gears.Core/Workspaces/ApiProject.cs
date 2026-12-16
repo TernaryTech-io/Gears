@@ -6,9 +6,10 @@ namespace Ternary.Gears.Workspaces;
 /// <summary>
 /// The app's API project's storage files (File-Storage-Plan S3 step 3b): <c>GearsStorage.cs</c>
 /// (from the template; the app's <see cref="IFileCatalog"/>) and <c>Directory.Build.targets</c>,
-/// written here with a reference to each node project that's an integration (it has
-/// <c>[assembly: GearsIntegration]</c>) and its assembly named in the app's metadata, so the app
-/// finds its storage kinds. Gears owns both.
+/// written here with a reference to each node project that's a connector (it has
+/// <c>[assembly: GearsConnector]</c>) and each package kept in <c>.gears/nodes</c> that's one,
+/// and their assemblies named in the app's metadata, so the app finds their storage kinds. Gears
+/// owns both.
 /// </summary>
 public static partial class ApiProject
 {
@@ -24,11 +25,11 @@ public static partial class ApiProject
     /// <summary>The API project's folder.</summary>
     public static string Folder(string root, string rootNamespace) => Path.Combine(root, "src", $"{rootNamespace}.Api");
 
-    /// <summary>The node projects in <c>nodes/</c> that are integrations, with their assembly names.</summary>
-    public static IReadOnlyList<(WorkerProject.NodeProject Project, string Assembly)> Integrations(string root)
+    /// <summary>The node projects in <c>nodes/</c> that are connectors, with their assembly names.</summary>
+    public static IReadOnlyList<(WorkerProject.NodeProject Project, string Assembly)> Connectors(string root)
         => [.. WorkerProject.NodeProjects(root)
             .Select(p => (Project: p, File: Path.Combine(root, p.Path.Replace('/', Path.DirectorySeparatorChar))))
-            .Where(p => IsIntegration(Path.GetDirectoryName(p.File)!))
+            .Where(p => IsConnector(Path.GetDirectoryName(p.File)!))
             .Select(p => (p.Project, AssemblyNameElement().Match(File.ReadAllText(p.File)) is { Success: true } name
                 ? name.Groups[1].Value.Trim() : Path.GetFileNameWithoutExtension(p.File)))];
 
@@ -41,13 +42,20 @@ public static partial class ApiProject
         var text = TemplateEngine.Render(Path.Combine(templatesPath, "gears-solution"), TargetsTemplate, rootNamespace,
             new Dictionary<string, string> { ["provider"] = provider.ToString() });
         var newline = text.Contains("\r\n") ? "\r\n" : "\n";
-        var items = string.Concat(Integrations(root).Select(i =>
+        var items = string.Concat(Connectors(root).Select(i =>
             $"    <ProjectReference Include=\"$(MSBuildThisFileDirectory)..\\..\\{Escape(i.Project.Path.Replace('/', '\\'))}\" />{newline}"
             + $"    <AssemblyAttribute Include=\"System.Reflection.AssemblyMetadataAttribute\">{newline}"
-            + $"      <_Parameter1>GearsIntegration</_Parameter1>{newline}"
+            + $"      <_Parameter1>GearsConnector</_Parameter1>{newline}"
             + $"      <_Parameter2>{Escape(i.Assembly)}</_Parameter2>{newline}"
+            + $"    </AssemblyAttribute>{newline}"))
+            // The packages kept in .gears/nodes that are connectors (an installed connector added to the project, say).
+            + string.Concat(WorkerProject.KeptPackages(root, rootNamespace).Packages.Where(p => p.Connector is not null).Select(p =>
+            $"    <PackageReference Include=\"{Escape(p.Id)}\" VersionOverride=\"{Escape(p.Version)}\" />{newline}"
+            + $"    <AssemblyAttribute Include=\"System.Reflection.AssemblyMetadataAttribute\">{newline}"
+            + $"      <_Parameter1>GearsConnector</_Parameter1>{newline}"
+            + $"      <_Parameter2>{Escape(p.Connector!)}</_Parameter2>{newline}"
             + $"    </AssemblyAttribute>{newline}"));
-        text = text.Replace($"    <!-- GEARS_INTEGRATION_REFERENCES -->{newline}", items, StringComparison.Ordinal);
+        text = text.Replace($"    <!-- GEARS_CONNECTOR_REFERENCES -->{newline}", items, StringComparison.Ordinal);
         var path = Path.Combine(folder, TargetsFile);
         if (File.Exists(path) && File.ReadAllText(path) == text)
             return false;
@@ -55,17 +63,17 @@ public static partial class ApiProject
         return true;
     }
 
-    private static bool IsIntegration(string folder)
+    private static bool IsConnector(string folder)
         => Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
                 && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
-            .Any(f => IntegrationAttribute().IsMatch(File.ReadAllText(f)));
+            .Any(f => ConnectorAttribute().IsMatch(File.ReadAllText(f)));
 
     private static string Escape(string value)
         => System.Security.SecurityElement.Escape(value.Replace("%", "%25").Replace("$", "%24").Replace("@", "%40").Replace(";", "%3B").Replace("'", "%27"))!;
 
-    [GeneratedRegex(@"\[\s*assembly\s*:\s*(Ternary\.Gears\.Integrations\.)?GearsIntegration(Attribute)?\s*\(")]
-    private static partial Regex IntegrationAttribute();
+    [GeneratedRegex(@"\[\s*assembly\s*:\s*(Ternary\.Gears\.Connectors\.)?GearsConnector(Attribute)?\s*\(")]
+    private static partial Regex ConnectorAttribute();
 
     [GeneratedRegex(@"<AssemblyName>([^<]+)</AssemblyName>")]
     private static partial Regex AssemblyNameElement();

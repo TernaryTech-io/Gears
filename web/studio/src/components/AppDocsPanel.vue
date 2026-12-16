@@ -96,12 +96,12 @@ return rows
           <p>An app's pages are built in the <strong>Page Builder</strong> from components, each with a name of its own (<code>ordersTable</code>). A page has:</p>
           <ul>
             <li><strong>Components:</strong> what's shown: inputs, tables, charts, containers. Their properties are set in the inspector; most can be <em>bound</em>, set by a placeholder instead of a fixed value.</li>
-            <li><strong>Data items:</strong> named data the components read: a model of the Project Database or an External Data Source (with filters and a sort), or a saved query.</li>
+            <li><strong>Data items:</strong> named data the components read: a model's rows, one record, or a saved query's rows. Each component filters and sorts what it reads its own way.</li>
             <li><strong>Variables:</strong> values the page keeps while it's open, set by event handlers and scripts.</li>
             <li><strong>Params:</strong> values the page's address carries (<code>?order=42</code>), read as <code>page.params</code>.</li>
             <li><strong>Event handlers:</strong> what happens when something does: a button's click, a table's row selected, a form saved.</li>
           </ul>
-          <p><strong>Modules</strong> are pieces of a page made once and placed on many. A module's <em>inputs</em> are variables the page sets on each Module component.</p>
+          <p><strong>Modules</strong> are pieces of a page made once and placed on many. A module's <em>inputs</em> are variables the page sets on each Module component; its <em>data inputs</em> are data items the page gives it (a Record of Customer, say), mapped to one of the page's own.</p>
           <p>Values flow one way: components show values (their own, a data item's, a variable's) through placeholders, and change them only through event handlers and scripts.</p>
         </section>
 
@@ -143,7 +143,7 @@ return rows
           <p>A placeholder (and a script's <code>gears.get</code>) reads these by name. The Page Builder suggests them as you type.</p>
           <TTable :rows="[
             { name: 'componentName.state', what: 'A component\'s values: a table\'s selectedRow, an input\'s value, a form\'s values. Each component\'s are under Components.' },
-            { name: 'dataItemName.state', what: 'A data item\'s: loading, error, total (under Data items).' },
+            { name: 'dataItemName.state', what: 'A data item\'s: a Record item\'s record and found; loading and error; a Model or Query item\'s total (under Data items).' },
             { name: 'variableName', what: 'A page variable, or a module\'s input.' },
             { name: 'item, index', what: 'Inside a List or Grid view\'s card: its row (item.Name) and its place (from 0).' },
             ...Object.entries(GLOBALS).flatMap(([g, def]) => def.members.length
@@ -213,7 +213,7 @@ return rows
         <!-- ---- Transformers ---- -->
         <section id="transformers">
           <h2>Transformers</h2>
-          <p>A data item's <strong>transformer</strong> reshapes the rows its components get: adds a worked-out field, filters, renames. It's a script given <code>rows</code> (what was read, each an object by field: a page of rows, a chart's groups, a card's totals), and it returns rows.</p>
+          <p>A component's <strong>transformer</strong> (in its Data) reshapes the rows it gets: adds a worked-out field, filters, renames. It's a script given <code>rows</code> (what was read, each an object by field: a page of rows, a chart's groups, a card's totals), and it returns rows.</p>
           <TCodeBlock language="text" :code="transformExample" title="An example" class="mb-3" />
           <ul>
             <li>It runs while data loads, so it may only <strong>read</strong> values and log:</li>
@@ -231,7 +231,20 @@ return rows
         <!-- ---- Data items ---- -->
         <section id="data-items">
           <h2>Data items</h2>
-          <p>{{ catalog?.dataItem.description ?? 'Data a page\'s components read.' }} A data item's filters can take a fixed value, or another component's value (skipped while it's empty). Its values are read by its name, here <code>orders</code>.</p>
+          <p>{{ catalog?.dataItem.description ?? 'Data a page\'s components read.' }} It says what data the page works with, not how it's shown. There are three kinds:</p>
+          <ul>
+            <li><strong>Model:</strong> a model's rows, of the Project Database or an External Data Source. It can <em>include</em> has-one relations, so each row carries its related record (<code>row.Client.Name</code>).</li>
+            <li><strong>Record:</strong> one record, found by its <em>Record id</em>, usually the page's address value (<code v-pre>{{ page.params.id }}</code>; adding one adds the address value). Read it as <code v-pre>{{ order.record.Total }}</code>, and <code>order.found</code> says whether there's one. A form takes a Record item.</li>
+            <li><strong>Query:</strong> a shared saved query's rows, filtered and sorted as the query is.</li>
+          </ul>
+          <h3>Related items</h3>
+          <p>A Record item's relations become <strong>child items</strong>, read through its record: a has-one is a Record item (the order's Customer), a has-many a Model item (the order's Lines). A child reads nothing while its parent has no record, and a child can have children of its own. A row added through a child Model item, in an Editable table, belongs to the parent: it gets the parent's key.</p>
+          <h3>Filters, sort and transformers</h3>
+          <p>A data item has none of its own. Each component reading it has its own filters, sort and transformer, in its Data: a filter's value can be fixed, another component's, or a placeholder's (<code v-pre>{{ addDays(today, -30) }}</code>), and When empty says what happens while it's empty.</p>
+          <p>A <strong>container's filters</strong> are shared: each is on a model, and every component inside the container that reads a Model item of that model adds it to its own. A dashboard's date range is one filter on its container.</p>
+          <h3>Refreshing</h3>
+          <p>An item is read again when it's refreshed (the Refresh data action, or its <code>refresh()</code> method), and on its own every so many seconds when <strong>Refresh every</strong> is set (5 or more; under 30 costs the database). Refreshing an item refreshes its children. It waits while the browser tab is hidden, or while a form or Editable table on it has unsaved changes.</p>
+          <p>Its values are read by its name, here <code>orders</code>.</p>
           <template v-if="catalog">
             <h3>Its values</h3>
             <TTable :rows="catalog.dataItem.state" :columns="[{ key: 'name', label: 'Name', width: '25%' }, { key: 'type', label: 'Type', width: '15%' }, { key: 'description', label: 'What it is' }]" row-key="name" class="mb-3">

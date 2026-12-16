@@ -14,7 +14,7 @@ public class ProviderTests
 {
     public static TheoryData<DataSourceProvider> Providers =>
     [
-        DataSourceProvider.SqlLite, DataSourceProvider.LiteDb, DataSourceProvider.PgSql, DataSourceProvider.MongoDb,
+        DataSourceProvider.Sqlite, DataSourceProvider.LiteDb, DataSourceProvider.PgSql, DataSourceProvider.MongoDb,
         DataSourceProvider.MsSql, DataSourceProvider.MySql
     ];
 
@@ -60,7 +60,7 @@ public class ProviderTests
     private static DatabaseSettings? Settings(DataSourceProvider provider)
     {
         var database = $"gears_test_{Guid.NewGuid():N}"[..24];
-        if (provider == DataSourceProvider.SqlLite)
+        if (provider == DataSourceProvider.Sqlite)
         {
             var folder = Path.Combine(Path.GetTempPath(), "ternary-gears-tests");
             Directory.CreateDirectory(folder);

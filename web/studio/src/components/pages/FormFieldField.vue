@@ -7,7 +7,7 @@ import { computed } from 'vue'
 import type { JsonValue, PageComponent, PropertyDefinition } from '../../api'
 import { useBuilder } from './builder'
 import { fitsField, inputFor, startingProps } from './formFields'
-import { fieldsFor, labelOf, savesTo, usePageData, visibleItems } from './pageData'
+import { fieldsFor, labelOf, savesTo, usePageData } from './pageData'
 
 const props = defineProps<{ definition: PropertyDefinition; value: JsonValue | undefined; component: PageComponent; disabled?: boolean }>()
 const builder = useBuilder()
@@ -23,7 +23,7 @@ const fields = computed(() => {
   const f = form.value
   const binding = f?.props?.data
   const name = binding && typeof binding === 'object' && !Array.isArray(binding) && typeof binding.item === 'string' ? binding.item : null
-  const item = f && name ? (visibleItems(builder.page.value).get(f.id) ?? []).find(i => i.name === name) : null
+  const item = f && name ? (builder.page.value.data ?? []).find(i => i.name === name) : null
   return item && savesTo(data?.schema.value ?? null, item)
     ? fieldsFor(data?.schema.value ?? null, item).filter(x => x.name !== 'Id' && !x.generated && (x.type !== 'Key' || x.relation))
     : []

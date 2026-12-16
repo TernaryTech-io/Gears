@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Ternary Technology",
+  "classifications": [ "Gears", "Connector", "Nodes" ],
+  "identity": "Ternary.Gears.Connector",
+  "name": "Gears connector: credentials, calls, storage and nodes for an outside system",
+  "shortName": "gears-connector",
+  "sourceName": "MyConnector",
+  "preferNameDirectory": false,
+  "tags": { "language": "C#", "type": "project" },
+  "symbols": {
+    "ternaryDataVersion": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "The version of Ternary.Gears.Core, which the server's Worker runs.",
+      "defaultValue": "1.0.0",
+      "replaces": "GEARS_TERNARY_DATA_VERSION"
+    },
+    "packageFeed": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "A NuGet feed with the Ternary packages (a folder or URL).",
+      "defaultValue": "https://api.nuget.org/v3/index.json",
+      "replaces": "GEARS_PACKAGE_FEED"
+    },
+    "connectorKey": {
+      "type": "parameter",
+      "datatype": "text",
+      "description": "The connector's key: its name in lower case, with dashes (Acme.Dropbox is acme-dropbox).",
+      "defaultValue": "my-connector",
+      "replaces": "my-connector"
+    },
+    "auth": {
+      "type": "parameter",
+      "datatype": "choice",
+      "description": "How it signs in to the service; none for a project of nodes only.",
+      "defaultValue": "custom",
+      "choices": [
+        { "choice": "none", "description": "No outside service: node types only." },
+        { "choice": "apikey", "description": "An API key in a header." },
+        { "choice": "basic", "description": "A user name and password." },
+        { "choice": "bearer", "description": "A fixed bearer token." },
+        { "choice": "custom", "description": "Fields of its own, signed in by its own code." },
+        { "choice": "oauth2-client", "description": "OAuth 2, client credentials: the client signs in as itself." },
+        { "choice": "oauth2-code", "description": "OAuth 2, authorization code: someone signs in once with Connect; the Gears server keeps the token fresh." }
+      ]
+    },
+    "storage": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Add a storage kind: a connected storage, and a drive in the File Explorer.",
+      "defaultValue": "false"
+    },
+    "database": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Add a database kind: a Database Data Source whose connection the service resolves.",
+      "defaultValue": "false"
+    },
+    "options": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Add a pick list for settings (always with a storage).",
+      "defaultValue": "false"
+    },
+    "nodes": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Add an example node type.",
+      "defaultValue": "true"
+    },
+    "tests": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "Add a test project (gears build runs it).",
+      "defaultValue": "true"
+    },
+    "service": { "type": "computed", "value": "(auth != \"none\")" },
+    "useStorage": { "type": "computed", "value": "(service && storage)" },
+    "useOptions": { "type": "computed", "value": "(service && (options || storage))" },
+    "useDatabase": { "type": "computed", "value": "(service && database)" },
+    "connector": { "type": "computed", "value": "(service || useStorage || useOptions || useDatabase)" }
+  },
+  "sources": [
+    {
+      "modifiers": [
+        { "condition": "(!connector)", "exclude": [ "Connector.cs" ] },
+        { "condition": "(!service)", "exclude": [ "Authentication/**", "Functions/**", "Nodes/GetResourceNode.cs" ] },
+        { "condition": "(service)", "exclude": [ "Nodes/GreetingNode.cs" ] },
+        { "condition": "(!useStorage)", "exclude": [ "Storage/**" ] },
+        { "condition": "(!useOptions)", "exclude": [ "Options/**" ] },
+        { "condition": "(!useDatabase)", "exclude": [ "Database/**" ] },
+        { "condition": "(!nodes)", "exclude": [ "Nodes/**" ] },
+        { "condition": "(!tests)", "exclude": [ "MyConnector.Tests/**" ] }
+      ]
+    }
+  ]
+}
