@@ -1,6 +1,9 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,10 +31,17 @@ internal sealed record DavListing(DavItem Item, IReadOnlyList<DavItem> Children)
 /// server's answers said in the storage's words (<see cref="FileStorageException"/>).
 /// </summary>
 /// <remarks>
+/// <para>
 /// A server may send a folder's address without its <c>/</c> on to the one with it (Apache does,
 /// for every method): such a redirect is followed on the same server only, so the credential isn't
 /// sent anywhere else. Uploads go through a client that doesn't retry, so their content is
 /// streamed and never held in memory.
+/// </para>
+/// <para>
+/// A certificate the system trusts is taken. One it doesn't (a NAS's own, self-signed) is taken
+/// only when its SHA-256 fingerprint is the one the credential pins; for the credential's test
+/// with none pinned it's taken too, and said (<see cref="UntrustedCertificate"/>), so saving can pin it.
+/// </para>
 /// </remarks>
 internal sealed class WebDavClient : IDisposable
 {
@@ -51,17 +61,29 @@ internal sealed class WebDavClient : IDisposable
 
     private readonly HttpClient _http;
     private readonly HttpClient _upload;
+    private readonly SocketsHttpHandler? _network;
     private readonly string _signIn;
+    private readonly string? _pinned;
+    private (string Fingerprint, SslPolicyErrors Errors)? _refused;
 
     /// <summary>A client for a credential.</summary>
     /// <param name="credentials">The credential: the address, and how it signs in.</param>
     /// <param name="logger">Where requests are logged.</param>
     /// <param name="inner">What sends the requests (a test's fake); null for the network.</param>
-    /// <exception cref="FileStorageException">The credential's address isn't an http(s) address.</exception>
-    public WebDavClient(IWebDavCredentials credentials, ILogger? logger = null, HttpMessageHandler? inner = null)
+    /// <param name="learn">Take a certificate the system doesn't trust when the credential pins none (its test), saying it in <see cref="UntrustedCertificate"/>.</param>
+    /// <exception cref="FileStorageException">The credential's address isn't an http(s) address, or its certificate fingerprint isn't one.</exception>
+    public WebDavClient(IWebDavCredentials credentials, ILogger? logger = null, HttpMessageHandler? inner = null, bool learn = false)
     {
         Address = WebDavConnector.AddressOf(credentials.Address);
         Host = Address.Authority;
+        _pinned = WebDavConnector.CertificateFingerprint(credentials.Certificate);
+        if (inner is null && Address.Scheme == Uri.UriSchemeHttps)
+        {
+            // Its own connections, so the certificate is checked against this credential's pin.
+            _network = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5), AllowAutoRedirect = false };
+            _network.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, errors) => Check(certificate, errors, learn);
+            inner = _network;
+        }
         _signIn = credentials is WebDavBearerCredentials ? "token" : "user name and password";
         ValueTask Authenticate(HttpRequestMessage request, CancellationToken token)
         {
@@ -80,8 +102,33 @@ internal sealed class WebDavClient : IDisposable
     }
 
     /// <summary>A client for a credential, with a run's or the Studio's services: their HTTP handler (a test's) and logging.</summary>
-    public static WebDavClient For(IWebDavCredentials credentials, IServiceProvider? services)
-        => new(credentials, services?.GetService<ILoggerFactory>()?.CreateLogger("Ternary.Gears.Connectors.WebDav"), services?.GetService<HttpMessageHandler>());
+    public static WebDavClient For(IWebDavCredentials credentials, IServiceProvider? services, bool learn = false)
+        => new(credentials, services?.GetService<ILoggerFactory>()?.CreateLogger("Ternary.Gears.Connectors.WebDav"), services?.GetService<HttpMessageHandler>(), learn);
+
+    /// <summary>
+    /// The fingerprint of a certificate the system doesn't trust, taken for the credential's test
+    /// because it pins none; null when the certificate was trusted (or pinned).
+    /// </summary>
+    public string? UntrustedCertificate { get; private set; }
+
+    /// <summary>Whether to take the server's certificate: one the system trusts, the pinned one, or (for the test, with none pinned) any.</summary>
+    private bool Check(X509Certificate? certificate, SslPolicyErrors errors, bool learn)
+    {
+        if (errors == SslPolicyErrors.None)
+            return true;
+        if (certificate is null)
+            return false;
+        var seen = WebDavConnector.CertificateFingerprint(certificate.GetCertHashString(HashAlgorithmName.SHA256))!;
+        if (seen == _pinned)
+            return true;
+        if (learn && _pinned is null)
+        {
+            UntrustedCertificate = seen;
+            return true;
+        }
+        _refused = (seen, errors);
+        return false;
+    }
 
     /// <summary>The credential's address, ending in <c>/</c>.</summary>
     public Uri Address { get; }
@@ -264,9 +311,18 @@ internal sealed class WebDavClient : IDisposable
     /// <summary>Sends, saying a network failure in the storage's words.</summary>
     private async Task<HttpResponseMessage> Guard(Func<Task<HttpResponseMessage>> send, Uri address)
     {
+        _refused = null;
         try
         {
             return await send();
+        }
+        catch (HttpRequestException e) when (_refused is { } refused)
+        {
+            throw new FileStorageException(_pinned is not null
+                ? $"{Host}'s certificate is {refused.Fingerprint}, not the {_pinned} the credential has: it may not be the same server. "
+                    + "If its certificate changed on purpose, clear Certificate, test the credential again, and save it."
+                : $"{Host}'s certificate isn't trusted ({Why(refused.Errors)}). If it's the server's own (a NAS's, say), test the credential: "
+                    + "it shows the certificate's fingerprint, and saving pins it.", e);
         }
         catch (HttpRequestException e)
         {
@@ -277,6 +333,14 @@ internal sealed class WebDavClient : IDisposable
             throw new FileStorageException($"{Host} didn't answer in time ({Name(address)}).", e);
         }
     }
+
+    /// <summary>Why the system doesn't trust a certificate, for people.</summary>
+    private string Why(SslPolicyErrors errors) => string.Join(" and ", new[]
+    {
+        errors.HasFlag(SslPolicyErrors.RemoteCertificateChainErrors) ? "no authority this machine trusts signed it" : null,
+        errors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch) ? $"it isn't for {Host}" : null,
+        errors.HasFlag(SslPolicyErrors.RemoteCertificateNotAvailable) ? "the server gave none" : null
+    }.OfType<string>());
 
     /// <summary>What a refused request is said as.</summary>
     private FileStorageException Failed(HttpResponseMessage response, string doing, Uri address)
@@ -332,6 +396,7 @@ internal sealed class WebDavClient : IDisposable
     {
         _http.Dispose();
         _upload.Dispose();
+        _network?.Dispose();
     }
 
     /// <summary>A stream read through without disposing it.</summary>

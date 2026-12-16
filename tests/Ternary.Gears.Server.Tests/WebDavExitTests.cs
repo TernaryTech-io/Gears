@@ -1,6 +1,8 @@
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using DotNet.Testcontainers.Builders;
 using Ternary.Gears.Connectors.WebDav;
 using Ternary.Gears.Licensing;
@@ -10,9 +12,10 @@ namespace Ternary.Gears.Server.Tests;
 
 /// <summary>
 /// The exit of Connectors-Plan C8's WebDAV step, end to end on SQLite against Apache's
-/// <c>mod_dav</c> (the httpd image):
+/// <c>mod_dav</c> (the httpd image) over HTTPS, with a self-signed certificate (a NAS's kind):
 /// <list type="bullet">
-/// <item>a WebDAV password in the Vault passes its test;</item>
+/// <item>a WebDAV password in the Vault, saved with no certificate: its test signs in and gives the
+/// certificate's fingerprint, which saving again pins;</item>
 /// <item>a WebDAV storage on a folder passes its test, and the folder picker lists it;</item>
 /// <item>the File Explorer, on the server, uploads, makes a folder, renames and moves there;</item>
 /// <item>the Worker builds with the shipped connector and its Index pipeline scans what was on
@@ -37,6 +40,13 @@ public class WebDavExitTests
             AuthUserFile /usr/local/apache2/user.passwd
             Require valid-user
         </Directory>
+        LoadModule ssl_module modules/mod_ssl.so
+        Listen 443
+        <VirtualHost *:443>
+            SSLEngine on
+            SSLCertificateFile /usr/local/apache2/conf/cert.pem
+            SSLCertificateKeyFile /usr/local/apache2/conf/key.pem
+        </VirtualHost>
         """;
 
     private static WebDavBasicCredentials? _server;
@@ -44,7 +54,7 @@ public class WebDavExitTests
     private static readonly SemaphoreSlim Starting = new(1, 1);
 
     [Fact]
-    public async Task A_webdav_folder_is_browsed_and_scanned_with_a_vault_password()
+    public async Task A_webdav_folder_is_browsed_and_scanned_with_a_vault_password_and_a_pinned_certificate()
     {
         Assert.SkipUnless(Directory.Exists(PackageFeed) && Directory.EnumerateFiles(PackageFeed, "Ternary.Gears.Connectors.WebDav.*.nupkg").Any(),
             "No Ternary.Gears.Connectors.WebDav in the package feed: run build/pack-local.ps1 (or set GEARS_PACKAGE_FEED).");
@@ -65,11 +75,17 @@ public class WebDavExitTests
             await SaveModelAsync(owner, id, new { models = new[] { new { name = "Note", properties = new[] { new { name = "Text", type = "String", maxLength = 100 } } } } });
             var env = $"/api/projects/{id}/environments/development";
 
-            // ---- The password, which its test signs in with ----
-            await Ok<JsonElement>(await owner.PutAsJsonAsync($"{env}/vault/Files/credential",
-                new { shape = "webdav-basic", fields = new { address = server.Address, user = server.User, password = server.Password } }, Json));
-            var tested = await Ok<JsonElement>(await owner.PostAsync($"{env}/vault/Files/credential/test", null));
-            Assert.True(tested.GetProperty("succeeded").GetBoolean(), tested.GetProperty("message").GetString());
+            // ---- The password, saved with no certificate: its test gives the server's, and saving again pins it ----
+            object Fields(string certificate) => new { address = server.Address, user = server.User, password = server.Password, certificate };
+            await Ok<JsonElement>(await owner.PutAsJsonAsync($"{env}/vault/Files/credential", new { shape = "webdav-basic", fields = Fields("") }, Json));
+            var learned = await Ok<JsonElement>(await owner.PostAsync($"{env}/vault/Files/credential/test", null));
+            Assert.True(learned.GetProperty("succeeded").GetBoolean(), learned.GetProperty("message").GetString());
+            var certificate = learned.GetProperty("fill").GetProperty("certificate").GetString()!;
+            Assert.Equal(server.Certificate, certificate);
+            await Ok<JsonElement>(await owner.PutAsJsonAsync($"{env}/vault/Files/credential", new { shape = "webdav-basic", fields = Fields(certificate) }, Json));
+            var pinned = await Ok<JsonElement>(await owner.PostAsync($"{env}/vault/Files/credential/test", null));
+            Assert.True(pinned.GetProperty("succeeded").GetBoolean(), pinned.GetProperty("message").GetString());
+            Assert.False(pinned.TryGetProperty("fill", out var none) && none.ValueKind == JsonValueKind.Object);
 
             // ---- A storage on the folder, which the picker lists ----
             var picked = await Ok<JsonElement>(await owner.PostAsJsonAsync($"{env}/connectors/options/webdav.folders",
@@ -154,17 +170,26 @@ public class WebDavExitTests
     {
         try
         {
+            using var key = RSA.Create(2048);
+            using var certificate = new CertificateRequest("CN=nas.local", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+                .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(7));
             var container = new ContainerBuilder()
                 .WithImage("httpd:2.4@sha256:9cf7522cf82993ba13c53f0a81ff3b4fff5ae2a7e50daaa95421fbf13f8ec82f")
                 .WithResourceMapping(Encoding.ASCII.GetBytes(Config.Replace("\r\n", "\n") + "\n"), "/usr/local/apache2/conf/dav.conf")
+                .WithResourceMapping(Encoding.ASCII.GetBytes(certificate.ExportCertificatePem() + "\n"), "/usr/local/apache2/conf/cert.pem")
+                .WithResourceMapping(Encoding.ASCII.GetBytes(key.ExportPkcs8PrivateKeyPem() + "\n"), "/usr/local/apache2/conf/key.pem")
                 .WithEntrypoint("sh", "-c")
                 .WithCommand("echo 'Include conf/dav.conf' >> conf/httpd.conf && mkdir -p var dav && chown www-data var dav "
                     + "&& htpasswd -cb user.passwd gears gears-test-secret && exec httpd-foreground")
-                .WithPortBinding(80, assignRandomHostPort: true)
-                .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(80))
+                .WithPortBinding(443, assignRandomHostPort: true)
+                .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(443))
                 .Build();
             await container.StartAsync();
-            var credentials = new WebDavBasicCredentials { Address = $"http://{container.Hostname}:{container.GetMappedPublicPort(80)}/dav/", User = "gears", Password = "gears-test-secret" };
+            var credentials = new WebDavBasicCredentials
+            {
+                Address = $"https://{container.Hostname}:{container.GetMappedPublicPort(443)}/dav/", User = "gears", Password = "gears-test-secret",
+                Certificate = string.Join(':', certificate.GetCertHashString(HashAlgorithmName.SHA256).Chunk(2).Select(p => new string(p)))
+            };
             for (var tries = 0; ; tries++)
             {
                 var test = await new WebDavCredentialTest().TestAsync(credentials, null!, CancellationToken.None);

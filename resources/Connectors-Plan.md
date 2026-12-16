@@ -815,4 +815,21 @@ Google Drive isn't shipped.
       the Worker's scan.
     - Core's shipping tests pass.
   - **Later:** a self-signed certificate (common on a NAS) isn't accepted. Pinning one, as SFTP pins a
-    host key, would be the way.
+    host key, would be the way. (Done the same day: see the next entry.)
+- **2026-12-15, WebDAV: a self-signed certificate is pinned.**
+  - **The field:** both WebDAV credentials have an optional **Certificate**: the server certificate's
+    SHA-256 fingerprint, as browsers and `openssl x509 -fingerprint -sha256` show it (`8A:AB:…`). It's
+    read with or without colons or a `SHA256:` in front.
+  - **When it's used:** a certificate the system trusts is always taken. A pin is only used to take
+    one it doesn't trust (self-signed, or for another name), so a server whose real certificate
+    renews never breaks.
+  - **The test:** with nothing pinned and a certificate the system doesn't trust, it signs in anyway,
+    shows the fingerprint and fills it in (`Fill["certificate"]`). Saving pins it, as SFTP's host key.
+  - **A storage or picker:** with no pin it refuses, saying why the certificate isn't trusted and to
+    test the credential. With another certificate than the pinned one, it says so.
+  - **Tests:**
+    - The test server also serves HTTPS with a self-signed certificate made for the run. The storage
+      contract runs over it, pinned. A test covers learning, pinning, a wrong pin and a refused storage.
+    - WebDAV tests: 113 passed, 15 skipped.
+    - `WebDavExitTests` runs over HTTPS now: the Vault test fills the fingerprint, saving pins it, and
+      the Worker's scan goes through the pin.

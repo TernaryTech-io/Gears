@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json.Nodes;
 using DotNet.Testcontainers.Builders;
@@ -13,8 +15,8 @@ namespace Ternary.Gears.Connectors.WebDav.Tests;
 
 /// <summary>
 /// The WebDAV server the tests use: Apache's <c>mod_dav</c> (the httpd image) started once for the
-/// run and removed after it, serving <c>/dav/</c> to a user signing in with a password. Without
-/// Docker, the tests are skipped.
+/// run and removed after it, serving <c>/dav/</c> to a user signing in with a password, over HTTP
+/// and over HTTPS with a self-signed certificate made for the run. Without Docker, the tests are skipped.
 /// </summary>
 public static class TestWebDav
 {
@@ -36,13 +38,26 @@ public static class TestWebDav
             AuthUserFile /usr/local/apache2/user.passwd
             Require valid-user
         </Directory>
+        LoadModule ssl_module modules/mod_ssl.so
+        Listen 443
+        <VirtualHost *:443>
+            SSLEngine on
+            SSLCertificateFile /usr/local/apache2/conf/cert.pem
+            SSLCertificateKeyFile /usr/local/apache2/conf/key.pem
+        </VirtualHost>
         """;
 
-    private static readonly Lazy<Task<WebDavBasicCredentials?>> Started = new(StartAsync);
+    /// <summary>The server's sign-ins, over HTTP and HTTPS, and the HTTPS certificate's fingerprint (as browsers show it).</summary>
+    public sealed record Server(WebDavBasicCredentials Plain, WebDavBasicCredentials Secure, string Fingerprint);
+
+    private static readonly Lazy<Task<Server?>> Started = new(StartAsync);
     private static string? _whyNot;
 
-    /// <summary>The server's sign-in: <c>/dav/</c>, by password.</summary>
-    public static async Task<WebDavBasicCredentials> ServerAsync()
+    /// <summary>The server's sign-in over HTTP: <c>/dav/</c>, by password.</summary>
+    public static async Task<WebDavBasicCredentials> ServerAsync() => (await BothAsync()).Plain;
+
+    /// <summary>The server, over HTTP and HTTPS.</summary>
+    public static async Task<Server> BothAsync()
     {
         var server = await Started.Value;
         Assert.SkipWhen(server is null, $"No WebDAV server: {_whyNot}");
@@ -53,29 +68,41 @@ public static class TestWebDav
     public static string NewFolder() => "test-" + Guid.NewGuid().ToString("N")[..16];
 
     /// <summary>A copy of the sign-in with other values.</summary>
-    public static WebDavBasicCredentials With(WebDavBasicCredentials c, string? address = null, string? password = null)
-        => new() { Address = address ?? c.Address, User = c.User, Password = password ?? c.Password };
+    public static WebDavBasicCredentials With(WebDavBasicCredentials c, string? address = null, string? password = null, string? certificate = null)
+        => new() { Address = address ?? c.Address, User = c.User, Password = password ?? c.Password, Certificate = certificate ?? c.Certificate };
 
-    private static async Task<WebDavBasicCredentials?> StartAsync()
+    private static async Task<Server?> StartAsync()
     {
         try
         {
+            // A NAS's kind of certificate: self-signed, and for a name the tests don't use.
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest("CN=nas.local", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(7));
+            var fingerprint = string.Join(':', certificate.GetCertHashString(HashAlgorithmName.SHA256).Chunk(2).Select(p => new string(p)));
             var container = new ContainerBuilder()
                 .WithImage(Image)
                 .WithResourceMapping(Encoding.ASCII.GetBytes(Config.Replace("\r\n", "\n") + "\n"), "/usr/local/apache2/conf/dav.conf")
+                .WithResourceMapping(Encoding.ASCII.GetBytes(certificate.ExportCertificatePem() + "\n"), "/usr/local/apache2/conf/cert.pem")
+                .WithResourceMapping(Encoding.ASCII.GetBytes(key.ExportPkcs8PrivateKeyPem() + "\n"), "/usr/local/apache2/conf/key.pem")
                 .WithEntrypoint("sh", "-c")
                 .WithCommand("echo 'Include conf/dav.conf' >> conf/httpd.conf && mkdir -p var dav && chown www-data var dav "
                     + $"&& htpasswd -cb user.passwd {User} {Password} && exec httpd-foreground")
                 .WithPortBinding(80, assignRandomHostPort: true)
+                .WithPortBinding(443, assignRandomHostPort: true)
                 .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(80))
                 .Build();
             await container.StartAsync();
             var credentials = new WebDavBasicCredentials { Address = $"http://{container.Hostname}:{container.GetMappedPublicPort(80)}/dav/", User = User, Password = Password };
+            var secure = new WebDavBasicCredentials
+            {
+                Address = $"https://{container.Hostname}:{container.GetMappedPublicPort(443)}/dav/", User = User, Password = Password, Certificate = fingerprint
+            };
             for (var tries = 0; ; tries++)
             {
                 var test = await new WebDavCredentialTest().TestAsync(credentials, null!, CancellationToken.None);
                 if (test.Succeeded)
-                    return credentials;
+                    return new Server(credentials, secure, fingerprint);
                 if (tries >= 40)
                     throw new InvalidOperationException(test.Message);
                 await Task.Delay(500);
@@ -100,8 +127,11 @@ public class WebDavStorageContractTests : StorageProviderTestsBase
     protected virtual string Folder => _folder;
 
     /// <inheritdoc/>
-    protected override IStorageProvider Storage => _storage ??= new WebDavStorageProvider(TestWebDav.ServerAsync().GetAwaiter().GetResult(),
-        new WebDavLocation { Folder = Folder, CreateFolder = true });
+    /// <summary>The sign-in.</summary>
+    protected virtual WebDavBasicCredentials Credentials => TestWebDav.ServerAsync().GetAwaiter().GetResult();
+
+    /// <inheritdoc/>
+    protected override IStorageProvider Storage => _storage ??= new WebDavStorageProvider(Credentials, new WebDavLocation { Folder = Folder, CreateFolder = true });
 
     /// <inheritdoc/>
     protected override string UnknownId => "/nothing-here.bin";
@@ -165,6 +195,13 @@ public class WebDavStorageContractTests : StorageProviderTestsBase
     }
 }
 
+/// <summary>The storage contract over HTTPS, to a server whose self-signed certificate the credential pins.</summary>
+public class WebDavPinnedStorageContractTests : WebDavStorageContractTests
+{
+    /// <inheritdoc/>
+    protected override WebDavBasicCredentials Credentials => TestWebDav.BothAsync().GetAwaiter().GetResult().Secure;
+}
+
 /// <summary>The storage contract three folders deep.</summary>
 public class WebDavDeepStorageContractTests : WebDavStorageContractTests
 {
@@ -194,6 +231,8 @@ public class WebDavConnectorTests
         Assert.Equal("webdav-basic,webdav-bearer", Registry.StorageKind("WebDav")!.Credentials);
         Assert.True(Registry.Shape("webdav-basic")!.Fields.Single(f => f.Name == "password").Secret);
         Assert.True(Registry.Shape("webdav-bearer")!.Fields.Single(f => f.Name == "token").Secret);
+        Assert.False(Registry.Shape("webdav-basic")!.Fields.Single(f => f.Name == "certificate").Required);
+        Assert.False(Registry.Shape("webdav-bearer")!.Fields.Single(f => f.Name == "certificate").Required);
         Assert.True(Registry.HasTest("webdav-basic"));
         Assert.True(Registry.HasTest("webdav-bearer"));
     }
@@ -210,6 +249,52 @@ public class WebDavConnectorTests
     [InlineData("https://ann:secret@cloud.example.com/dav/", "the folder's alone")]
     public void AnAddress_IsAnHttpOne(string address, string message)
         => Assert.Contains(message, Assert.Throws<FileStorageException>(() => WebDavConnector.AddressOf(address)).Message);
+
+    [Theory]
+    [InlineData("8A:AB:9D:63:8A:C5:0A:87:14:79:50:B0:09:41:28:4F:DB:17:D0:89:9A:E4:CF:B3:A1:DA:4D:63:50:4C:05:16")]
+    [InlineData("8aab9d638ac50a87147950b00941284fdb17d0899ae4cfb3a1da4d63504c0516")]
+    [InlineData(" sha256 Fingerprint=8A:AB:9D:63:8A:C5:0A:87:14:79:50:B0:09:41:28:4F:DB:17:D0:89:9A:E4:CF:B3:A1:DA:4D:63:50:4C:05:16 ")]
+    [InlineData("SHA256:8a ab 9d 63 8a c5 0a 87 14 79 50 b0 09 41 28 4f db 17 d0 89 9a e4 cf b3 a1 da 4d 63 50 4c 05 16")]
+    public void AFingerprint_IsReadAsBrowsersShowIt(string text)
+        => Assert.Equal("8A:AB:9D:63:8A:C5:0A:87:14:79:50:B0:09:41:28:4F:DB:17:D0:89:9A:E4:CF:B3:A1:DA:4D:63:50:4C:05:16", WebDavConnector.CertificateFingerprint(text));
+
+    [Fact]
+    public void AFingerprint_IsEmptyOrSha256()
+    {
+        Assert.Null(WebDavConnector.CertificateFingerprint("  "));
+        Assert.Contains("isn't a certificate's SHA-256 fingerprint", Assert.Throws<FileStorageException>(() => WebDavConnector.CertificateFingerprint("AB:CD")).Message);
+    }
+
+    [Fact]
+    public async Task AnUntrustedCertificate_IsTakenOnlyWhenPinned_AndTheTestFillsItIn()
+    {
+        var server = await TestWebDav.BothAsync();
+        var test = new WebDavCredentialTest();
+        var unpinned = TestWebDav.With(server.Secure, certificate: "");
+        var other = TestWebDav.With(server.Secure, certificate: new string('0', 64));
+
+        var learned = await test.TestAsync(unpinned, null!, Token);
+        var pinned = await test.TestAsync(server.Secure, null!, Token);
+        var wrong = await test.TestAsync(other, null!, Token);
+        var plain = await test.TestAsync(server.Plain, null!, Token);
+
+        Assert.True(learned.Succeeded, learned.Message);
+        Assert.Equal(server.Fingerprint, learned.Fill!["certificate"]);
+        Assert.Contains($"its fingerprint is {server.Fingerprint}", learned.Message);
+        Assert.True(pinned.Succeeded, pinned.Message);
+        Assert.Null(pinned.Fill);
+        Assert.False(wrong.Succeeded);
+        Assert.Contains($"certificate is {server.Fingerprint}, not the 00:00:", wrong.Message);
+        Assert.Null(plain.Fill);
+
+        // A storage takes no certificate the machine doesn't trust unless it's pinned.
+        using var refused = new WebDavStorageProvider(unpinned, new WebDavLocation());
+        var why = (await Assert.ThrowsAsync<FileStorageException>(() => refused.ListAsync(null, null, 10, Token))).Message;
+        Assert.Contains("certificate isn't trusted (no authority this machine trusts signed it and it isn't for", why);
+        Assert.Contains("test the credential", why);
+        using var taken = new WebDavStorageProvider(server.Secure, new WebDavLocation());
+        await taken.ListAsync(null, null, 10, Token);
+    }
 
     [Fact]
     public void AFolderWithDots_IsRefused() => Assert.Throws<FileStorageException>(() => WebDavLocation.Segments("Documents/../secret"));
