@@ -1,10 +1,5 @@
 using System.Net.Http.Json;
 using System.Text.Json;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Ternary.Gears.Cli;
 using Ternary.Gears.Connectors.GoogleDrive.Testing;
@@ -34,57 +29,6 @@ namespace Ternary.Gears.Server.Tests;
 [Trait("Category", "Integration")]
 public class GoogleDriveExitTests
 {
-    /// <summary>The fake Drive on a port of its own: requests are passed to it as they come.</summary>
-    private sealed class DriveHost : IAsyncDisposable
-    {
-        private readonly WebApplication _app;
-        private readonly HttpMessageInvoker _invoker;
-
-        public FakeGoogleDrive Drive { get; } = new();
-        public string Address { get; private set; } = "";
-
-        public DriveHost()
-        {
-            _invoker = new HttpMessageInvoker(Drive, disposeHandler: false);
-            var builder = WebApplication.CreateSlimBuilder();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            _app = builder.Build();
-            _app.Run(ForwardAsync);
-        }
-
-        private async Task ForwardAsync(HttpContext context)
-        {
-            var incoming = context.Request;
-            using var body = new MemoryStream();
-            await incoming.Body.CopyToAsync(body, context.RequestAborted);
-            using var request = new HttpRequestMessage(new HttpMethod(incoming.Method), new Uri($"{Address}{incoming.Path}{incoming.QueryString}"));
-            if (incoming.Method is "POST" or "PUT" or "PATCH")
-                request.Content = new ByteArrayContent(body.ToArray());
-            foreach (var (name, values) in incoming.Headers)
-                if (!request.Headers.TryAddWithoutValidation(name, (IEnumerable<string?>)values) && request.Content != null)
-                    request.Content.Headers.TryAddWithoutValidation(name, (IEnumerable<string?>)values);
-            using var response = await _invoker.SendAsync(request, context.RequestAborted);
-            context.Response.StatusCode = (int)response.StatusCode;
-            foreach (var (name, values) in response.Headers.Concat(response.Content.Headers))
-                if (!name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
-                    context.Response.Headers[name] = values.ToArray();
-            await response.Content.CopyToAsync(context.Response.Body, context.RequestAborted);
-        }
-
-        public async Task StartAsync()
-        {
-            await _app.StartAsync();
-            Address = _app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First().TrimEnd('/');
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            await _app.DisposeAsync();
-            _invoker.Dispose();
-            Drive.Dispose();
-        }
-    }
-
     [Fact]
     public async Task The_Google_Drive_connector_is_installed_and_its_storage_works_on_the_server_and_in_the_Worker()
     {
@@ -94,9 +38,9 @@ public class GoogleDriveExitTests
         var work = Path.Combine(Path.GetTempPath(), "ternary-gears-drive", Guid.NewGuid().ToString("N"));
         var feed = Path.Combine(work, "feed");
         Directory.CreateDirectory(feed);
-        await using var host = new DriveHost();
+        await using var host = new HandlerHost<FakeGoogleDrive>(new FakeGoogleDrive());
         await host.StartAsync();
-        var drive = host.Drive;
+        var drive = host.Handler;
         var team = drive.AddSharedDrive("Team");
         var gears = drive.AddFolder(team, "Gears");
         drive.AddFile(gears, "contract.pdf", "%PDF a contract"u8.ToArray(), "application/pdf");

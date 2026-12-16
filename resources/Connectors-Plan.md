@@ -434,7 +434,8 @@ serves both, and only the first picker step differs.
 - **Location:**
   - **Where:** OneDrive (a user's: the signed-in person, or a user picked by email for app-only) or
     SharePoint (a site, then one of its document libraries);
-  - **Folder:** a folder in that drive (empty for all of it), with a make-the-folder option;
+  - **Folder:** a folder in that drive (empty for all of it), picked by id, so there's no
+    make-the-folder option;
   - **Delete for good:** otherwise deleting goes to the recycle bin (`permanentDelete` when it's on).
 - **Pickers:**
   - Sites: search when the permission allows it. A site's address can be pasted instead
@@ -460,10 +461,12 @@ serves both, and only the first picker step differs.
   - Name conflicts use `@microsoft.graph.conflictBehavior`: `fail`, or `replace` with Overwrite.
   - Small files go in one `PUT …/content`, larger ones through an upload session in chunks that are
     multiples of 320 KiB.
-  - The hash Graph gives (QuickXorHash on business drives) is checked on whole reads when it's
-    there.
-  - SharePoint columns (the item's `listItem/fields`) are the custom properties. That's what makes
-    it useful for document management.
+  - The hash Graph gives is the entry's hash. A SHA-256 (some personal drives) is checked on whole
+    reads. A QuickXorHash (business drives) isn't yet: it's checked once it has been tried against a
+    real tenant.
+  - A write's properties set SharePoint columns (the item's `listItem/fields`), which must be
+    columns of the library. That's what makes it useful for document management. Listing doesn't
+    read columns back; entries carry the web link and the drive id.
   - The web link is the item's `webUrl`.
   - The change feed is the drive's `delta`. Business drives give delta only from the root, so it's
     kept to the folder, as Drive's is.
@@ -632,7 +635,7 @@ Decided as recommended, the user, 2026-12-16:
 | C5 | Installed connectors | done, 2026-12-15 |
 | C6 | Google Drive | done, 2026-12-15, against the fake Drive; a real account runs the contract with `GEARS_GOOGLE_DRIVE`. Not yet published to nuget.org |
 | C8 | File servers | Done, 2026-12-15: SMB, SFTP and WebDAV, each shipped, with its exit test |
-| C9 | OneDrive and SharePoint | planned, 2026-12-16; next |
+| C9 | OneDrive and SharePoint | done, 2026-12-16, against the fake Graph; a real tenant runs the contract with `GEARS_MICROSOFT_365`. Not yet published to nuget.org |
 | C10 | Box | planned, 2026-12-16 |
 | C11 | Dropbox | planned, 2026-12-16 (lower priority) |
 | C12 | OnBase, REST | waiting for the user's notes |
@@ -1017,3 +1020,43 @@ Decided as recommended, the user, 2026-12-16:
     recommended.
   - OnBase waits for the user's notes.
   - The WebDAV row no longer lists Box, which ended WebDAV in 2019.
+- **2026-12-16: C9 done**: `Ternary.Gears.Connectors.Microsoft365` (`src/`, with its tests in
+  `tests/`). Like Google Drive, it isn't referenced by the server or shipped: `build/pack-local.ps1`
+  packs it, and an admin installs it.
+  - **No Microsoft SDK:** a REST client over `ConnectorHttp` (`GraphClient`). Addresses Graph hands
+    out already signed (downloads, upload sessions, copy monitors) go through a second client without
+    the credential. Next pages and delta links come back from outside as cursors, so they're used only
+    when they're on the credential's API address.
+  - **Credentials (decision 13):**
+    - `MicrosoftAppCredentials` (`microsoft-app`, Custom): tenant, client id and secret, scope,
+      sign-in and API addresses. It's Custom rather than a built-in client credentials shape so the
+      tenant is a field of its own. Its token comes from C3's `OAuth2Authentication`, and Entra ID's
+      usual refusals (`AADSTS7000215` and others) say what to check. The tenants `common`,
+      `organizations` and `consumers` are refused for an app;
+    - `MicrosoftSignInCredentials` (`microsoft-sign-in`, OAuth 2 sign-in): Microsoft's addresses for
+      `organizations`, and the scopes, as defaults. Its help says what to put for one tenant, or
+      `common` for personal accounts (decision 15);
+    - `MicrosoftCredentialTest`: an app's tenant and how many sites it finds (or, with
+      `Sites.Selected`, that it can't search and the site is pasted); a sign-in's person and OneDrive.
+  - **Storage (`Microsoft365`, `GraphStorageProvider`):** as designed above: SharePoint (a site by id
+    or pasted address, its Documents or a picked library) or OneDrive (the person's, or a user's for an
+    app), a folder, and Delete for good. Uploads up to 4 MB go in one request, larger ones in 10 MB
+    parts of a session. A stream of unknown length over 4 MB is kept in a temporary file first, since
+    a session needs the length up front. Names are compared ignoring case, as SharePoint does.
+  - **Pickers:** sites (search, or a pasted address), libraries (a site's, or a user's drives), and
+    folders (the top's, or a search), each with its path.
+  - **Nodes:** Export as PDF (Graph's conversion), Share link, and Set columns (numbers and true/false
+    are sent as such).
+  - **Shared code:** nothing moved to Core yet. The folder-path cache and the upload loop look like
+    Drive's but differ in the details; Box (C10) will show what's really shared.
+  - **Tests:**
+    - `FakeMicrosoftGraph` (in `Testing/`, compiled into the server tests as Drive's fake is).
+    - The storage contract on a SharePoint library through an app, and on a personal OneDrive through
+      a sign-in (106 run with the real-tenant class, 42 skipped: that class without
+      `GEARS_MICROSOFT_365`, parts, and seeking in a range).
+    - 22 connector tests: sign-in and refusals, locations, the recycle bin, case, columns, the change
+      feed across pages, pickers and nodes.
+    - `Microsoft365ExitTests`: installed from a feed, the app's test, the site and folder pickers, a
+      library storage and a OneDrive storage, the File Explorer's changes, and the Worker's scan. The
+      fake host Drive's exit test had is now `HandlerHost`, shared by both.
+  - **Not yet tried against a real tenant.**
