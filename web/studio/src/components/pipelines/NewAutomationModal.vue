@@ -18,6 +18,8 @@ const name = ref('')
 const error = ref('')
 const busy = ref(false)
 const storages = ref<string[]>([])
+/** The connected storages (not managed): what an Index pipeline scans. */
+const connected = ref<string[]>([])
 const models = ref<{ name: string; fileType: boolean }[]>([])
 
 watch(open, async now => {
@@ -32,6 +34,7 @@ watch(open, async now => {
     ])
     templates.value = list
     storages.value = ['App files', ...(defined?.storages ?? []).map(s => s.storage.name)]
+    connected.value = (defined?.storages ?? []).filter(s => !s.storage.managed).map(s => s.storage.name)
     models.value = (model?.document.models ?? []).filter(m => m.name && !m.shape && !m.embedded).map(m => ({ name: m.name, fileType: !!m.fileType }))
   } catch (e) {
     error.value = errorText(e, 'The templates couldn\'t be read.')
@@ -50,8 +53,12 @@ function blank() {
 }
 const missing = computed(() => chosen.value?.parameters.find(p => p.required && !String(values.value[p.name] ?? '').trim()) ?? null)
 const itemsFor = (type: string) => type === 'Storage'
-  ? storages.value.map(s => ({ label: s, value: s }))
+  // Only a connected storage is scanned: the Index template offers those.
+  ? (chosen.value?.id === 'index' ? connected.value : storages.value).map(s => ({ label: s, value: s }))
   : (type === 'FileType' ? models.value.filter(m => m.fileType) : models.value).map(m => ({ label: m.name, value: m.name }))
+
+// The Index template's time of day is for a daily scan only.
+const shown = (p: AutomationTemplateView['parameters'][number]) => !(chosen.value?.id === 'index' && p.name === 'at' && values.value.schedule !== 'daily')
 
 async function create() {
   if (!chosen.value || missing.value || !name.value.trim()) return
@@ -90,9 +97,10 @@ async function create() {
       <TFormField label="Name" required>
         <TInput v-model="name" aria-label="Name" />
       </TFormField>
-      <TFormField v-for="p in chosen.parameters" :key="p.name" :label="p.label" :description="p.description ?? undefined" :required="p.required">
+      <TFormField v-for="p in chosen.parameters.filter(shown)" :key="p.name" :label="p.label" :description="p.description ?? undefined" :required="p.required">
         <TSelect v-if="p.type === 'Storage' || p.type === 'FileType' || p.type === 'Model'" v-model="values[p.name]" :items="itemsFor(p.type)" :aria-label="p.label"
           :placeholder="p.required ? 'Choose…' : 'Any'" />
+        <TSelect v-else-if="p.type === 'Choice'" v-model="values[p.name]" :items="(p.choices ?? []).map(c => ({ label: c.label, value: c.value }))" :aria-label="p.label" />
         <TSwitch v-else-if="p.type === 'Boolean'" :model-value="values[p.name] === 'true'" :aria-label="p.label" class="mb-0"
           @update:model-value="v => values[p.name] = v ? 'true' : 'false'" />
         <TInput v-else v-model="values[p.name]" :type="p.type === 'Number' ? 'number' : p.type === 'Email' ? 'email' : 'text'"

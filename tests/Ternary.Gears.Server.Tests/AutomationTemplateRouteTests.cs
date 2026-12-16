@@ -23,7 +23,7 @@ public class AutomationTemplateRouteTests
         var viewer = await MemberAsync(app, owner, id, "viewer@example.com", "Viewer");
         var templates = $"/api/projects/{id}/automation-templates";
 
-        Assert.Equal(["backup", "orphans", "tiering"], (await Ok<JsonElement>(await owner.GetAsync($"{templates}?kind=pipeline"))).EnumerateArray()
+        Assert.Equal(["backup", "index", "orphans", "tiering"], (await Ok<JsonElement>(await owner.GetAsync($"{templates}?kind=pipeline"))).EnumerateArray()
             .Select(t => t.GetProperty("id").GetString()).Order());
         var intake = Assert.Single((await Ok<JsonElement>(await owner.GetAsync($"{templates}?kind=workflow"))).EnumerateArray());
         Assert.Contains(intake.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "pattern" && p.GetProperty("required").GetBoolean());

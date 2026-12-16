@@ -63,15 +63,16 @@ internal static class StorageEndpoints
 
         var definitions = api.MapGroup("/projects/{id}/storages");
 
-        definitions.MapPost("", async (string id, StorageDefinition storage, ProjectService projects, ProjectStorages storages, HttpContext context,
-            CancellationToken token) =>
-            Results.Ok(await storages.SaveAsync(Project(projects, context, id, ProjectRole.Builder), context.CurrentUser(), storage, adding: true, token)));
-
-        definitions.MapPut("/{name}", async (string id, string name, StorageDefinition storage, ProjectService projects, ProjectStorages storages,
+        // ?index=hourly|daily|manual|none (&at=02:00): the Index pipeline a connected storage gets when nothing scans it yet.
+        definitions.MapPost("", async (string id, StorageDefinition storage, string? index, string? at, ProjectService projects, ProjectStorages storages,
             HttpContext context, CancellationToken token) =>
+            Results.Ok(await storages.SaveAsync(Project(projects, context, id, ProjectRole.Builder), context.CurrentUser(), storage, adding: true, token, index, at)));
+
+        definitions.MapPut("/{name}", async (string id, string name, StorageDefinition storage, string? index, string? at, ProjectService projects,
+            ProjectStorages storages, HttpContext context, CancellationToken token) =>
         {
             storage.Name = name;
-            return Results.Ok(await storages.SaveAsync(Project(projects, context, id, ProjectRole.Builder), context.CurrentUser(), storage, adding: false, token));
+            return Results.Ok(await storages.SaveAsync(Project(projects, context, id, ProjectRole.Builder), context.CurrentUser(), storage, adding: false, token, index, at));
         });
 
         definitions.MapDelete("/{name}", async (string id, string name, ProjectService projects, ProjectStorages storages, HttpContext context,

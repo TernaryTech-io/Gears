@@ -339,6 +339,12 @@ public sealed class StorageNodeTests : IDisposable
         Assert.Equal((ScheduleEvery.Hours, 1), (schedule.Every, schedule.Interval));
         Assert.Equal(["scan"], index.Connections.Where(c => c.From is "hourly" or IndexPipelines.ManualNode).Select(c => c.To).Distinct());
         Assert.Equal("Share", index.Nodes.Single(n => n.Type == "ScanStorage").Settings["storage"]!.GetValue<string>());
+        // Daily, or only by hand: each checks clean too.
+        foreach (var other in new[] { IndexSchedule.Daily, IndexSchedule.Manual })
+            Assert.DoesNotContain(PipelineChecks.Check(IndexPipelines.For("Share", new IndexPipelineOptions(other, "06:15")), Types), i => i.Severity == IssueSeverity.Error);
+        var daily = (ScheduleSettings)NodeTypeRegistry.ReadSettings(Types.Find("ScheduleTrigger")!,
+            IndexPipelines.For("Share", new IndexPipelineOptions(IndexSchedule.Daily, "06:15")).Nodes.Single(n => n.Id == "daily").Settings);
+        Assert.Equal(ScheduleEvery.Day, daily.Every);
     }
 
     [Fact]

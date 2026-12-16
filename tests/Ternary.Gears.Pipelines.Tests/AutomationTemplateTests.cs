@@ -12,6 +12,7 @@ public sealed class AutomationTemplateTests
 {
     private static readonly Dictionary<string, Dictionary<string, string?>> Values = new()
     {
+        ["index"] = new() { ["storage"] = "Share" },
         ["tiering"] = new() { ["to"] = "Archive", ["fileType"] = "Invoice" },
         ["backup"] = new() { ["to"] = "Backup", ["email"] = "ops@example.com" },
         ["intake"] = new() { ["storage"] = "Share", ["folder"] = "/Inbox", ["fileType"] = "Drawing", ["pattern"] = "PRJ-{Number}_*.pdf", ["model"] = "Project", ["email"] = "ops@example.com" },
@@ -21,7 +22,7 @@ public sealed class AutomationTemplateTests
     [Fact]
     public void Each_template_builds_a_definition_that_checks_clean()
     {
-        Assert.Equal(["backup", "intake", "orphans", "tiering"], AutomationTemplates.All.Select(t => t.Id).Order());
+        Assert.Equal(["backup", "index", "intake", "orphans", "tiering"], AutomationTemplates.All.Select(t => t.Id).Order());
         foreach (var template in AutomationTemplates.All)
         {
             var definition = AutomationTemplates.Create(template, $"my-{template.Id}", Values[template.Id]);
@@ -58,6 +59,33 @@ public sealed class AutomationTemplateTests
         var orphans = AutomationTemplates.Create(AutomationTemplates.Find("orphans")!, "orphans", Values["orphans"]);
         Assert.True(orphans.Nodes.Single(n => n.Type == "DeleteFile").Settings["purge"]!.GetValue<bool>());
         Assert.Equal("Orphaned", orphans.Nodes.Single(n => n.Type == "ListFiles").Settings["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Index_a_storage_scans_hourly_daily_or_only_by_hand()
+    {
+        var template = AutomationTemplates.Find("index")!;
+        Assert.Equal(["hourly", "daily", "manual"], template.Parameters.Single(p => p.Name == "schedule").Choices!.Select(c => c.Value));
+
+        var hourly = AutomationTemplates.Create(template, "scan-share", Values["index"]);
+        Assert.Equal("scan-share", hourly.Name);
+        Assert.Equal("Share", hourly.Nodes.Single(n => n.Type == "ScanStorage").Settings["storage"]!.GetValue<string>());
+        Assert.Equal("hours", hourly.Nodes.Single(n => n.Type == "ScheduleTrigger").Settings["every"]!.GetValue<string>());
+        // Scan now starts it at its Manual trigger, whatever its schedule.
+        Assert.Contains(hourly.Nodes, n => n.Id == Files.IndexPipelines.ManualNode && n.Type == "ManualTrigger");
+
+        var daily = AutomationTemplates.Create(template, "nightly", new Dictionary<string, string?> { ["storage"] = "Share", ["schedule"] = "Daily", ["at"] = "23:30" });
+        var trigger = daily.Nodes.Single(n => n.Type == "ScheduleTrigger").Settings;
+        Assert.Equal(("day", "23:30"), (trigger["every"]!.GetValue<string>(), trigger["at"]!.GetValue<string>()));
+        Assert.Contains("Each day at 23:30", daily.Description);
+
+        var manual = AutomationTemplates.Create(template, "by-hand", new Dictionary<string, string?> { ["storage"] = "Share", ["schedule"] = "manual" });
+        Assert.DoesNotContain(manual.Nodes, n => n.Type == "ScheduleTrigger");
+        Assert.DoesNotContain(PipelineChecks.Check(manual, NodeHost.Standard), i => i.Severity == IssueSeverity.Error);
+
+        Assert.Contains("isn't scanned", Assert.Throws<GearsException>(() => AutomationTemplates.Create(template, "x", new Dictionary<string, string?> { ["storage"] = "App files" })).Message);
+        Assert.Equal("Scan is one of Every hour, Each day, Only on Scan now.",
+            Assert.Throws<GearsException>(() => AutomationTemplates.Create(template, "x", new Dictionary<string, string?> { ["storage"] = "Share", ["schedule"] = "weekly" })).Message);
     }
 
     [Fact]

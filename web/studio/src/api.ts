@@ -473,7 +473,12 @@ export interface StorageDefinition {
   rules?: unknown[] | null
 }
 /** A storage in an environment: its kind as the environment knows it (null when it doesn't), and whether its location is set there. */
-export interface StorageView { storage: StorageDefinition; kind: StorageKind | null; locationSet: boolean }
+/** A storage in an environment; `indexPipeline` is the pipeline in Development that scans it (null when none does). */
+export interface StorageView { storage: StorageDefinition; kind: StorageKind | null; locationSet: boolean; indexPipeline?: string | null }
+/** The Index pipeline a connected storage gets when it's saved and nothing scans it yet: how often it scans, or none. */
+export type IndexSchedule = 'hourly' | 'daily' | 'manual' | 'none'
+const indexQuery = (index?: { schedule: IndexSchedule; at?: string | null }) =>
+  index ? `?index=${index.schedule}${index.schedule === 'daily' && index.at ? `&at=${encodeURIComponent(index.at)}` : ''}` : ''
 export interface StorageList { commit: string | null; storages: StorageView[]; kinds: StorageKind[] }
 /** A file linked to a record: by a File property (its name), or without one (a name of its own, or none). */
 export interface LinkedFile { file: StoredFile; property: string | null; linkedAt: string | null; linkedBy: string | null }
@@ -804,7 +809,12 @@ export interface CanvasGroup { id: string; label?: string | null; x: number; y: 
 /** A template a pipeline or workflow starts from (File-Storage-Plan S8 step 6), and the values it asks for. */
 export interface AutomationTemplateView {
   id: string; kind: 'pipeline' | 'workflow'; title: string; description: string
-  parameters: { name: string; label: string; description: string | null; type: 'Text' | 'Number' | 'Storage' | 'FileType' | 'Model' | 'Email' | 'Time' | 'Boolean'; required: boolean; default: string | null }[]
+  parameters: {
+    name: string; label: string; description: string | null
+    type: 'Text' | 'Number' | 'Storage' | 'FileType' | 'Model' | 'Email' | 'Time' | 'Boolean' | 'Choice'; required: boolean; default: string | null
+    /** A Choice's values. */
+    choices?: { value: string; label: string }[] | null
+  }[]
 }
 export interface PipelineIssue { severity: 'Error' | 'Warning'; path: string; message: string; code?: 'node-type' | 'output' | null }
 export interface PipelineSummary { name: string; description: string | null; nodes: number; connections: number; workers: string[] }
@@ -1937,12 +1947,12 @@ export const api = {
   /** Scan now: starts the storage's Index pipeline in the environment's Worker. Builders and up. */
   scanStorage: (id: string, kind: EnvironmentSlug, name: string) =>
     request<{ pipeline: string; runId: string }>('POST', `/projects/${id}/environments/${kind}/storages/${encodeURIComponent(name)}/scan`),
-  /** Adds a storage to Development. Builders and up. */
-  addStorage: (id: string, storage: StorageDefinition) =>
-    request<StorageView>('POST', `/projects/${id}/storages`, storage),
-  /** Saves a storage on Development (its name and kind stay). Builders and up. */
-  saveStorage: (id: string, storage: StorageDefinition) =>
-    request<StorageView>('PUT', `/projects/${id}/storages/${encodeURIComponent(storage.name)}`, storage),
+  /** Adds a storage to Development, with the Index pipeline a connected one gets (hourly when it isn't said). Builders and up. */
+  addStorage: (id: string, storage: StorageDefinition, index?: { schedule: IndexSchedule; at?: string | null }) =>
+    request<StorageView>('POST', `/projects/${id}/storages${indexQuery(index)}`, storage),
+  /** Saves a storage on Development (its name and kind stay), adding the Index pipeline asked for when nothing scans it. Builders and up. */
+  saveStorage: (id: string, storage: StorageDefinition, index?: { schedule: IndexSchedule; at?: string | null }) =>
+    request<StorageView>('PUT', `/projects/${id}/storages/${encodeURIComponent(storage.name)}${indexQuery(index)}`, storage),
   deleteStorage: (id: string, name: string) =>
     request<void>('DELETE', `/projects/${id}/storages/${encodeURIComponent(name)}`),
   /** Where a storage is in an environment. Builders and up. */

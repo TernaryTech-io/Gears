@@ -1,15 +1,27 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Ternary.Gears.Files;
 using Ternary.Gears.Pipelines;
 using Ternary.Gears.Pipelines.Standard;
 
 namespace Ternary.Gears.Automation;
 
 /// <summary>What a template's parameter holds, for the form that asks for it.</summary>
-public enum TemplateParameterType { Text, Number, Storage, FileType, Model, Email, Time, Boolean }
+public enum TemplateParameterType { Text, Number, Storage, FileType, Model, Email, Time, Boolean, Choice }
+
+/// <summary>One of a <see cref="TemplateParameterType.Choice"/> parameter's values, and what the form calls it.</summary>
+public sealed record TemplateChoice(string Value, string Label);
 
 /// <summary>A value a template asks for: its name, what the form calls it, and its kind, default and whether it's needed.</summary>
-public sealed record TemplateParameter(string Name, string Label, string? Description, TemplateParameterType Type, bool Required = false, string? Default = null);
+/// <param name="Name">Its name, as the template reads it.</param>
+/// <param name="Label">What the form calls it.</param>
+/// <param name="Description">What the form says of it.</param>
+/// <param name="Type">What it holds.</param>
+/// <param name="Required">Whether it's needed.</param>
+/// <param name="Default">Its value when none's given.</param>
+/// <param name="Choices">A <see cref="TemplateParameterType.Choice"/>'s values.</param>
+public sealed record TemplateParameter(string Name, string Label, string? Description, TemplateParameterType Type, bool Required = false, string? Default = null,
+    IReadOnlyList<TemplateChoice>? Choices = null);
 
 /// <summary>
 /// A template a pipeline or workflow starts from (File-Storage-Plan S8 step 6): Gears' own, with
@@ -37,8 +49,8 @@ public sealed class TemplateValues(IReadOnlyDictionary<string, string?> values)
 }
 
 /// <summary>
-/// Gears' automation templates (File-Storage-Plan S8 step 6): Hot to cold tiering, Backup and
-/// replicate, Intake and classify, Orphan clean-up. New pipeline and New workflow offer them;
+/// Gears' automation templates (File-Storage-Plan S8 step 6): Index a storage, Hot to cold
+/// tiering, Backup and replicate, Intake and classify, Orphan clean-up. New pipeline and New workflow offer them;
 /// templates a project makes come later.
 /// </summary>
 public static class AutomationTemplates
@@ -48,6 +60,15 @@ public static class AutomationTemplates
     /// <summary>Every template.</summary>
     public static IReadOnlyList<AutomationTemplate> All { get; } =
     [
+        new("index", "pipeline", "Index a storage",
+            "Scans a connected storage for what's new, changed and gone, reads its files' properties, and keeps them in the catalog, so the File Explorer shows "
+                + "what was there already. Scan now on the Storages page starts it too.",
+            [
+                new("storage", "Storage", "The connected storage to scan.", TemplateParameterType.Storage, true),
+                new("schedule", "Scan", null, TemplateParameterType.Choice, true, "hourly",
+                [new("hourly", "Every hour"), new("daily", "Each day"), new("manual", "Only on Scan now")]),
+                new("at", "Each day at", "For a daily scan.", TemplateParameterType.Time, false, "02:00")
+            ]) { Build = Index },
         new("tiering", "pipeline", "Hot to cold tiering",
             "Moves files untouched for a number of days from one storage to another, keeping their folders. Links and details stay with them.",
             [
@@ -101,6 +122,9 @@ public static class AutomationTemplates
                 throw new GearsException(GearsError.Validation, $"{template.Title} needs {parameter.Label}.");
             if (parameter.Type == TemplateParameterType.Number && given is not null && !int.TryParse(given, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
                 throw new GearsException(GearsError.Validation, $"{parameter.Label} is a whole number.");
+            if (parameter is { Type: TemplateParameterType.Choice, Choices: { } choices } && given is not null
+                && !choices.Any(c => string.Equals(c.Value, given.Trim(), StringComparison.OrdinalIgnoreCase)))
+                throw new GearsException(GearsError.Validation, $"{parameter.Label} is one of {string.Join(", ", choices.Select(c => c.Label))}.");
         }
         // Defaults stand in for what isn't given.
         var filled = template.Parameters.ToDictionary(p => p.Name, p => read.Text(p.Name) ?? p.Default, StringComparer.OrdinalIgnoreCase);
@@ -115,6 +139,14 @@ public static class AutomationTemplates
     private static NodeConnection Link(string from, string to, string output = NodeOutputs.Success) => new() { From = from, Output = output, To = to };
 
     private static JsonObject Daily(string? at) => new() { ["every"] = "day", ["at"] = at ?? "02:00" };
+
+    private static PipelineDefinition Index(TemplateValues v)
+    {
+        var storage = v.Text("storage")!;
+        if (string.Equals(storage, StorageDefinitions.AppFiles, StringComparison.OrdinalIgnoreCase))
+            throw new GearsException(GearsError.Validation, $"{StorageDefinitions.AppFiles} is the app's own: what's in it is recorded as it's written, so it isn't scanned. Pick a connected storage.");
+        return IndexPipelines.For(storage, IndexPipelineOptions.Parse(v.Text("schedule"), v.Text("at")) ?? new IndexPipelineOptions(IndexSchedule.Manual));
+    }
 
     private static PipelineDefinition Tiering(TemplateValues v)
     {
