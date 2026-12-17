@@ -517,22 +517,38 @@ serves both, and only the first picker step differs.
 
 ### C11: Dropbox (`Ternary.Gears.Connectors.Dropbox`), lower priority
 
-- **Location:** a folder path, with a make-the-folder option, and Delete for good
-  (`permanently_delete`, Business only; otherwise Dropbox keeps a deleted file for its recovery
-  window).
-  - For a team: the team space (the `Dropbox-API-Path-Root` header) or a member's folder
-    (`Dropbox-API-Select-User`).
+- **Location:** a space and a folder in it (picked, or a path; empty for all of the space), and
+  Delete for good (`permanently_delete`, Dropbox for teams only; otherwise Dropbox keeps a deleted
+  file for its recovery window). No make-the-folder option, as in C9 and C10.
+  - **Space:** the person's own Dropbox, or their team's space (the `Dropbox-API-Path-Root` header,
+    with the root namespace from `users/get_current_account`), where team folders are.
+  - **Later:** a member's folder through a team app (`Dropbox-API-Select-User`), when asked: it
+    needs a team-scoped app and an admin's sign-in.
 - **Credentials:** `dropbox-sign-in` only, since Dropbox has no app-only access to files. It uses
-  PKCE and `token_access_type=offline` as an extra sign-in parameter.
+  PKCE, the connector's scopes, and `token_access_type=offline` as an extra sign-in parameter, so
+  there's a refresh token. Dropbox's refresh tokens last (none comes back on a refresh), so C3
+  keeps the one it has.
 - **Storage:**
-  - Folders, Rename, ServerMove, ServerCopy and RangeReads.
-  - IDs are Dropbox's `id:…`. Paths are case-insensitive, and `path_display` is used for names.
-  - `content_hash` (SHA-256 over 4 MB blocks) is checked on whole reads.
-  - Uploads up to 150 MB go in one request, larger ones through an upload session.
-  - The change feed is `list_folder` (recursive), then its cursor with `list_folder/continue`.
-    Deleted entries come as Removed.
-- **Nodes:** Share link.
-- **Exit:** as C9's, with `GEARS_DROPBOX`.
+  - Folders, Rename, ServerMove, ServerCopy and RangeReads. No ProviderMetadata: Dropbox's
+    property templates aren't free-form, so a write's properties aren't kept (as SMB's aren't).
+  - IDs are Dropbox's `id:…`. Paths are case-insensitive. Paths come from `path_display`, with
+    the name from `name`, since only the last part of `path_display` is sure to have its case.
+    Overwrite keeps the file's id and name.
+  - `content_hash` (SHA-256 over 4 MB blocks) is checked on whole reads. The ETag is `rev`.
+  - Up to 4 MB, one `upload` request with its content hash. Larger writes use an upload session
+    in 8 MB parts, each with its content hash, whether or not the length is known (a session
+    doesn't need it up front, so nothing is spooled); the file's hash is checked after `finish`.
+    A wrong length isn't finished, and Dropbox lets the session expire.
+  - The change feed is a recursive `list_folder` cursor on the folder (`get_latest_cursor` to
+    start, then `list_folder/continue`). Files and folders come as Changed. A deleted entry has
+    only a path, so a deleted file's id comes from its last revision (`list_revisions`): Removed,
+    or Changed when it was moved within the storage. **A deleted folder has no revisions, so it
+    doesn't come;** what was in it leaves the catalog at the next scan. An expired cursor
+    (`reset`) says to scan again.
+- **Folder picker:** the space's top folders, or a search by name, each with its path.
+- **Nodes:** Share link (anyone, the team, or no one new; view or edit), which gives the link
+  there is when there's one already.
+- **Exit:** as C9's, with `GEARS_DROPBOX`; the sign-in connects through Connect against the fake.
 
 ### C12 and C13: Hyland OnBase (waiting for the user's notes)
 
@@ -650,7 +666,7 @@ Decided as recommended, the user, 2026-12-16:
 | C8 | File servers | Done, 2026-12-15: SMB, SFTP and WebDAV, each shipped, with its exit test |
 | C9 | OneDrive and SharePoint | done, 2026-12-16, against the fake Graph; a real tenant runs the contract with `GEARS_MICROSOFT_365`. Not yet published to nuget.org |
 | C10 | Box | done, 2026-12-16, against the fake Box; a real enterprise runs the contract with `GEARS_BOX`. Not yet published to nuget.org |
-| C11 | Dropbox | planned, 2026-12-16 (lower priority) |
+| C11 | Dropbox | done, 2026-12-16, against the fake Dropbox; a real account runs the contract with `GEARS_DROPBOX`. Not yet published to nuget.org |
 | C12 | OnBase, REST | waiting for the user's notes |
 | C13 | OnBase, bare metal | waiting for the user's notes |
 
@@ -1113,3 +1129,37 @@ Decided as recommended, the user, 2026-12-16:
       preflight check is an `OPTIONS` with a body.
     - Core: 595 tests, with only the known de-CH culture failure.
   - **Not yet tried against a real Box enterprise.**
+- **2026-12-16: C11 done**: `Ternary.Gears.Connectors.Dropbox` (`src/`, with its tests in
+  `tests/`), installed like C9's and C10's, and packed by `build/pack-local.ps1`. No Core changes.
+  - **No Dropbox SDK:** `DropboxClient` over `ConnectorHttp`. JSON calls go to the API address;
+    uploads and downloads go to the content address, with their arguments in `Dropbox-API-Arg`
+    (non-ASCII escaped). Uploads use a client that tries once. `DropboxContentHash` works out
+    Dropbox's hash as content goes by.
+  - **Credentials:** `DropboxSignInCredentials` (`dropbox-sign-in`): Dropbox's addresses, scopes,
+    PKCE and `token_access_type=offline` as defaults. `DropboxCredentialTest` says who's signed
+    in, whether there's a team space, and what's at the top.
+  - **Storage (`Dropbox`, `DropboxStorageProvider`):** as designed above. A deleted folder isn't
+    reported by the change feed (Dropbox gives no id for it).
+  - **Picker:** `dropbox.folders` (either space). **Node:** `dropbox.share-link`.
+  - **Shared code:** the stream helpers aren't copied again; Dropbox uses Ternary.Data's
+    `StorageStreams.Range` for a range a server answers whole. What's left that the cloud
+    connectors share is small (the hash-checking stream's shape), so nothing moves to Core.
+  - **Tests:**
+    - `FakeDropbox` (in `Testing/`, compiled into the server tests): accounts with their own space
+      and a team's, metadata by path or `id:` (with a path after it), list and change cursors that
+      expire on request, revisions that keep a moved or deleted file's id, uploads and sessions
+      that check each content hash and their offsets, deleting (for good only on a team), search,
+      shared links, and the sign-in: an authorize address with PKCE, the code exchange, and
+      refreshes.
+    - The storage contract on a folder of a person's own space, and on all of a team space. Its
+      123 tests in all: 81 pass and 42 are skipped (the real-account class without
+      `GEARS_DROPBOX`, and parts). Large writes of 4 MB + 1, 16 MB and 16 MB + 17, with the
+      length known or not; a wrong length is never finished.
+    - 13 connector tests: the sign-in and its lasting refresh token, the folder by id or path,
+      the team space, the content hash check, deleting (recoverable, refused for good on a
+      personal account, for good on a team), case and overwrite, moves and copies, listing pages,
+      the change feed across pages (a rename, a folder rename, a file moved out, a deletion, and
+      an expired cursor), the picker in either space, and the node.
+    - `DropboxExitTests`, as C10's, but the sign-in connects through Connect (PKCE, the callback,
+      a refresh token) against the fake.
+  - **Not yet tried against a real Dropbox.**
