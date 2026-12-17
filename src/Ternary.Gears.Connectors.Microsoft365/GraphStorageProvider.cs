@@ -40,6 +40,7 @@ public sealed class GraphStorageProvider : IStorageProvider, IDisposable
     private readonly GraphClient _client;
     private readonly GraphLocation _location;
     private readonly bool _app;
+    private readonly bool _personal;
     private readonly ConcurrentDictionary<string, (string Name, string? Parent)> _folders = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _ready = new(1, 1);
     private string? _driveId;
@@ -49,11 +50,13 @@ public sealed class GraphStorageProvider : IStorageProvider, IDisposable
     /// <param name="client">The client, signed in; the storage disposes it.</param>
     /// <param name="location">The drive and folder.</param>
     /// <param name="app">Whether the credential is an app (which has no OneDrive of its own), for messages.</param>
-    public GraphStorageProvider(GraphClient client, GraphLocation location, bool app = false)
+    /// <param name="personal">Whether the credential is a personal account's sign-in (which has no SharePoint), for messages.</param>
+    public GraphStorageProvider(GraphClient client, GraphLocation location, bool app = false, bool personal = false)
     {
         _client = client;
         _location = location;
         _app = app;
+        _personal = personal;
     }
 
     /// <inheritdoc/>
@@ -335,10 +338,10 @@ public sealed class GraphStorageProvider : IStorageProvider, IDisposable
         }
     }
 
-    /// <summary>The drive's id: the location's, else the site's Documents, else the user's OneDrive.</summary>
+    /// <summary>The drive's id: the location's library, else the site's Documents; or the user's OneDrive (a library left from SharePoint is ignored).</summary>
     private async Task<string> FindDriveAsync(CancellationToken token)
     {
-        if (!string.IsNullOrWhiteSpace(_location.Drive))
+        if (_location.Where == MicrosoftDriveSource.SharePoint && !string.IsNullOrWhiteSpace(_location.Drive))
         {
             var id = _location.Drive.Trim();
             return (await _client.DriveAsync(id, token))?.Id
@@ -346,6 +349,8 @@ public sealed class GraphStorageProvider : IStorageProvider, IDisposable
         }
         if (_location.Where == MicrosoftDriveSource.SharePoint)
         {
+            if (_personal)
+                throw new FileStorageException(PickerForm.PersonalHasNoSharePoint);
             if (string.IsNullOrWhiteSpace(_location.Site))
                 throw new FileStorageException("Name the SharePoint site: pick it, or paste its address.");
             var site = await _client.SiteAsync(_location.Site, token)

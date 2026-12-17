@@ -22,16 +22,17 @@ public sealed class GraphLocation
 
     /// <summary>The SharePoint site: its id, or its address.</summary>
     [Display(Name = "Site", Description = "For SharePoint: pick the site, or paste its address (https://contoso.sharepoint.com/sites/team). An app with Sites.Selected can't search, so paste it."),
-     Picks(SettingPicks.Option, Source = Microsoft365Connector.Sites)]
+     Picks(SettingPicks.Option, Source = Microsoft365Connector.Sites), ShownWhen(nameof(Where), MicrosoftDriveSource.SharePoint)]
     public string Site { get; set; } = "";
 
     /// <summary>Whose OneDrive: a user's email or id; empty for the signed-in person's.</summary>
-    [Display(Name = "User", Description = "For OneDrive: whose it is, by email. Empty for the signed-in person's own; an app has none, so it needs one.")]
+    [Display(Name = "User", Description = "For OneDrive: whose it is, by email. Empty for the signed-in person's own; an app has none, so it needs one."),
+     ShownWhen(nameof(Where), MicrosoftDriveSource.OneDrive)]
     public string User { get; set; } = "";
 
-    /// <summary>The drive's id: one of the site's libraries, or one of the user's drives.</summary>
-    [Display(Name = "Library", Description = "The site's document library; empty for its Documents. For OneDrive, empty for the OneDrive itself."),
-     Picks(SettingPicks.Option, Source = Microsoft365Connector.Drives)]
+    /// <summary>The drive's id: one of the site's libraries. A OneDrive is the user's own drive, so it's ignored there.</summary>
+    [Display(Name = "Library", Description = "The site's document library; empty for its Documents."),
+     Picks(SettingPicks.Option, Source = Microsoft365Connector.Drives), ShownWhen(nameof(Where), MicrosoftDriveSource.SharePoint)]
     public string Drive { get; set; } = "";
 
     /// <summary>The folder's id the storage keeps to; empty for the whole drive.</summary>
@@ -58,5 +59,5 @@ public sealed class GraphStorageCapability : StorageCapability<GraphLocation, IM
 
     /// <inheritdoc/>
     public override IStorageProvider Create(GraphLocation settings, IMicrosoftCredentials credentials, IServiceProvider services)
-        => new GraphStorageProvider(GraphClient.For(credentials, services), settings, credentials is MicrosoftAppCredentials);
+        => new GraphStorageProvider(GraphClient.For(credentials, services), settings, credentials is MicrosoftAppCredentials, credentials is MicrosoftPersonalCredentials);
 }

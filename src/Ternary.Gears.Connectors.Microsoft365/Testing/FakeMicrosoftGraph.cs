@@ -111,6 +111,9 @@ public sealed class FakeMicrosoftGraph : HttpMessageHandler
     /// <summary>The signed-in person's email.</summary>
     public const string Person = "gears-test@contoso.test";
 
+    /// <summary>The signed-in person's user principal name, as <c>me</c> answers it: <see cref="Person"/>, or a guest's (<c>name#EXT#@tenant</c>).</summary>
+    public string Me { get; set; } = Person;
+
     private const string Version = "/v1.0/";
     private readonly object _lock = new();
     private readonly Dictionary<string, FakeGraphItem> _items = new(StringComparer.Ordinal);
@@ -327,7 +330,7 @@ public sealed class FakeMicrosoftGraph : HttpMessageHandler
                 throw new FakeGraphError(HttpStatusCode.BadRequest, "BadRequest", "/me request is only valid with delegated authentication flow.");
             return decoded switch
             {
-                "me" => Json(new JsonObject { ["id"] = "fake-user", ["displayName"] = "Gears Test", ["userPrincipalName"] = Person, ["mail"] = Person }),
+                "me" => Json(new JsonObject { ["id"] = "fake-user", ["displayName"] = "Gears Test", ["userPrincipalName"] = Me, ["mail"] = Person }),
                 "me/drive" => Json(DriveJson(_drives[MyDrive])),
                 "me/drives" => Page(_drives.Values.Where(d => d.User == Person).Select(DriveJson), query, $"{api}me/drives"),
                 _ => throw NotFound(decoded)

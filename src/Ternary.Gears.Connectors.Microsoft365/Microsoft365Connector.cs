@@ -25,8 +25,8 @@ public static class Microsoft365Connector
     /// <summary>The folder picker's key.</summary>
     public const string Folders = "microsoft-365.folders";
 
-    /// <summary>What a node's credential picker takes: either Microsoft shape.</summary>
-    public const string CredentialKinds = MicrosoftAppCredentials.Shape + "," + MicrosoftSignInCredentials.Shape;
+    /// <summary>What a node's credential picker takes: any Microsoft shape.</summary>
+    public const string CredentialKinds = MicrosoftAppCredentials.Shape + "," + MicrosoftSignInCredentials.Shape + "," + MicrosoftPersonalCredentials.Shape;
 
     /// <summary>Microsoft Graph's address.</summary>
     public const string ApiUrl = "https://graph.microsoft.com/v1.0/";
@@ -39,4 +39,10 @@ public static class Microsoft365Connector
 
     /// <summary>What a sign-in asks for: a refresh token, who's signed in, and the files and sites they can reach.</summary>
     public const string SignInScopes = "offline_access User.Read Files.ReadWrite.All Sites.ReadWrite.All";
+
+    /// <summary>What a personal account's sign-in asks for: a refresh token, who's signed in, and their files (a personal account has no SharePoint).</summary>
+    public const string PersonalScopes = "offline_access User.Read Files.ReadWrite.All";
+
+    /// <summary>The tenant personal Microsoft accounts sign in through (Outlook.com, Hotmail, Live).</summary>
+    public const string PersonalTenant = "consumers";
 }

@@ -85,6 +85,38 @@ public abstract class EngineTests
     }
 
     [Fact]
+    public async Task A_run_started_by_hand_begins_at_the_one_manual_trigger_when_there_are_several_entries()
+    {
+        // An index pipeline's shape: a schedule and a Manual trigger (Scan now), both into the scan.
+        var pipeline = new PipelineDefinition
+        {
+            Name = $"p{Guid.NewGuid():N}",
+            Nodes = [new() { Id = "hourly", Type = "ScheduleTrigger" }, new() { Id = "scan-now", Type = "ManualTrigger" }, new() { Id = "upper", Type = "ChangeCase" }],
+            Connections = [new() { From = "hourly", To = "upper" }, new() { From = "scan-now", To = "upper" }]
+        };
+        // The triggers are Gears' own node types, so this registry has them too.
+        var types = NodeTypeRegistry.FromAssemblies(typeof(ChangeCase).Assembly, typeof(Ternary.Gears.Pipelines.Standard.ManualTriggerNode).Assembly);
+        var services = new ServiceCollection().AddSingleton(new Seen()).BuildServiceProvider();
+        var runtime = new PipelineRuntime(Store(), types, [pipeline], services);
+
+        var run = await runtime.StartAsync(pipeline.Name, [Seed("a")]);
+
+        var queued = Assert.Single(await runtime.Store.GetNodeCountsAsync(run.Id));
+        Assert.Equal("scan-now", queued.NodeId);
+
+        // Two schedules and no Manual trigger: it can't tell, and says how to start one by hand.
+        var scheduled = new PipelineDefinition
+        {
+            Name = $"p{Guid.NewGuid():N}",
+            Nodes = [new() { Id = "hourly", Type = "ScheduleTrigger" }, new() { Id = "daily", Type = "ScheduleTrigger" }, new() { Id = "upper", Type = "ChangeCase" }],
+            Connections = [new() { From = "hourly", To = "upper" }, new() { From = "daily", To = "upper" }]
+        };
+        var other = new PipelineRuntime(Store(), types, [scheduled], services);
+        var refused = await Assert.ThrowsAsync<ArgumentException>(() => other.StartAsync(scheduled.Name, [Seed("b")]));
+        Assert.EndsWith("or add a Manual trigger to start it by hand.", refused.Message);
+    }
+
+    [Fact]
     public async Task A_batch_node_takes_each_batch_and_records_where_items_were_written()
     {
         var pipeline = Chain(("import", "BulkImport"));

@@ -5,10 +5,10 @@ using System.Runtime.CompilerServices;
 namespace Ternary.Gears.Connectors.Microsoft365;
 
 /// <summary>
-/// A Microsoft credential: an Entra ID app signing in as itself, or a person's sign-in. The
-/// storage, pickers and nodes take either.
+/// A Microsoft credential: an Entra ID app signing in as itself, a person's work or school
+/// sign-in, or a personal account's sign-in. The storage, pickers and nodes take any of them.
 /// </summary>
-[CredentialShapes(typeof(MicrosoftAppCredentials), typeof(MicrosoftSignInCredentials))]
+[CredentialShapes(typeof(MicrosoftAppCredentials), typeof(MicrosoftSignInCredentials), typeof(MicrosoftPersonalCredentials))]
 public interface IMicrosoftCredentials
 {
     /// <summary>Microsoft Graph's address: Microsoft's, unless a national cloud, a proxy or a test double stands in for it.</summary>
@@ -97,10 +97,39 @@ public sealed class MicrosoftSignInCredentials : OAuth2SignInCredentials, IMicro
 
     /// <summary>Why the addresses have <c>organizations</c> in them, and what else goes there.</summary>
     public const string TenantHelp = "The addresses' organizations lets anyone with a work or school account sign in. Put a tenant id there to keep to one tenant, "
-        + "or common to let personal Microsoft accounts sign in too (for a personal OneDrive, leave Sites.ReadWrite.All out of the scopes).";
+        + "or common to let personal Microsoft accounts sign in too (for a personal OneDrive, leave Sites.ReadWrite.All out of the scopes). "
+        + "For only a personal OneDrive, the OneDrive personal sign-in has its addresses filled in.";
 
     /// <inheritdoc/>
     [Required, Display(Name = "API address", Description = "Leave it as it is, unless the tenant is in a national cloud or a proxy stands in for Microsoft Graph.")]
+    public string ApiUrl { get; set; } = Microsoft365Connector.ApiUrl;
+}
+
+/// <summary>
+/// A personal Microsoft account's sign-in (Outlook.com, Hotmail, Live), for their own OneDrive:
+/// a Microsoft sign-in whose addresses go through <c>consumers</c>, so the account signs in as
+/// itself (through a tenant's address, it would be that tenant's guest, whose OneDrive is the
+/// tenant's), and whose scopes leave SharePoint out (a personal account has none).
+/// </summary>
+[CredentialShape(Shape, "OneDrive personal sign-in", Kind = CredentialKind.OAuth2AuthorizationCode,
+    Description = "Someone signs in to their personal Microsoft account (Outlook.com, Hotmail, Live) once, with Connect, for their own OneDrive. "
+        + "Needs an app registration in Entra ID (a Web platform) whose supported account types include personal Microsoft accounts, "
+        + "with Gears' callback as its redirect URI, and a client secret. Its storages are OneDrives, with User left empty.")]
+public sealed class MicrosoftPersonalCredentials : OAuth2SignInCredentials, IMicrosoftCredentials
+{
+    /// <summary>The shape's key.</summary>
+    public const string Shape = "microsoft-personal";
+
+    /// <summary>Microsoft's addresses for personal accounts and the scopes a OneDrive needs, as the form's defaults: people fill in only the client.</summary>
+    public MicrosoftPersonalCredentials()
+    {
+        AuthorizeUrl = $"{Microsoft365Connector.LoginUrl}{Microsoft365Connector.PersonalTenant}/oauth2/v2.0/authorize";
+        TokenUrl = $"{Microsoft365Connector.LoginUrl}{Microsoft365Connector.PersonalTenant}/oauth2/v2.0/token";
+        Scopes = Microsoft365Connector.PersonalScopes;
+    }
+
+    /// <inheritdoc/>
+    [Required, Display(Name = "API address", Description = "Leave it as it is, unless a proxy stands in for Microsoft Graph.")]
     public string ApiUrl { get; set; } = Microsoft365Connector.ApiUrl;
 }
 
@@ -135,6 +164,7 @@ public sealed class MicrosoftAuthentication : ICredentialAuthentication<IMicroso
         {
             MicrosoftAppCredentials app => await TokenAsync(app, token),
             MicrosoftSignInCredentials signIn => _oauth.SignedIn(signIn),
+            MicrosoftPersonalCredentials personal => _oauth.SignedIn(personal),
             _ => throw new ArgumentException($"{credentials.GetType().Name} isn't a Microsoft credential.", nameof(credentials))
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access.AccessToken);
@@ -182,7 +212,8 @@ public sealed class MicrosoftAuthentication : ICredentialAuthentication<IMicroso
 /// The Studio's Test button for Microsoft credentials: signs in, and says who it is (a sign-in)
 /// or which tenant (an app), and how much it reaches. It changes nothing.
 /// </summary>
-public sealed class MicrosoftCredentialTest : ICredentialTest<MicrosoftAppCredentials>, ICredentialTest<MicrosoftSignInCredentials>
+public sealed class MicrosoftCredentialTest : ICredentialTest<MicrosoftAppCredentials>, ICredentialTest<MicrosoftSignInCredentials>,
+    ICredentialTest<MicrosoftPersonalCredentials>
 {
     /// <inheritdoc/>
     public Task<CredentialTestResult> TestAsync(MicrosoftAppCredentials credentials, IServiceProvider services, CancellationToken token)
@@ -197,10 +228,23 @@ public sealed class MicrosoftCredentialTest : ICredentialTest<MicrosoftAppCreden
 
     /// <inheritdoc/>
     public Task<CredentialTestResult> TestAsync(MicrosoftSignInCredentials credentials, IServiceProvider services, CancellationToken token)
+        => SignedInAsync(credentials, services, token);
+
+    /// <inheritdoc/>
+    public Task<CredentialTestResult> TestAsync(MicrosoftPersonalCredentials credentials, IServiceProvider services, CancellationToken token)
+        => SignedInAsync(credentials, services, token);
+
+    /// <summary>A sign-in's test: who's signed in, and their OneDrive.</summary>
+    private static Task<CredentialTestResult> SignedInAsync(IMicrosoftCredentials credentials, IServiceProvider services, CancellationToken token)
         => GuardAsync(async () =>
         {
             using var client = GraphClient.For(credentials, services);
             var me = await client.MeAsync(token);
+            // A personal account signed in through a tenant's address is that tenant's guest
+            // (name#EXT#@tenant): its OneDrive would be the tenant's, not their own.
+            if (me.UserPrincipalName?.Contains("#EXT#", StringComparison.OrdinalIgnoreCase) == true)
+                return CredentialTestResult.Failure($"Signed in as a guest of a tenant ({me.UserPrincipalName}), not as the account itself. "
+                    + "For a personal OneDrive, put consumers (or common) in the addresses in place of the tenant id, and sign in again.");
             var drive = await client.MyDriveAsync(token);
             var who = me.UserPrincipalName ?? me.Mail ?? me.DisplayName ?? "the person";
             return CredentialTestResult.Success(drive is null

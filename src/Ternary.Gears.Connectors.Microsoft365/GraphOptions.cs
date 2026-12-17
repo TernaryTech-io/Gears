@@ -20,6 +20,9 @@ internal static class PickerForm
     public static bool OneDrive(OptionsRequest request)
         => string.Equals(Text(request, "where"), nameof(MicrosoftDriveSource.OneDrive), StringComparison.OrdinalIgnoreCase) || Text(request, "where") == "1";
 
+    /// <summary>What a personal account's storage or picker says when it's set to SharePoint.</summary>
+    public const string PersonalHasNoSharePoint = "A OneDrive personal sign-in has no SharePoint: set Where to OneDrive.";
+
     /// <summary>Whose drives the form is about: the site's (<c>sites/{id}</c>), or the user's (<c>me</c>, <c>users/…</c>).</summary>
     /// <exception cref="GearsException">A SharePoint form names no site, or one that isn't there; an app's OneDrive form names no user.</exception>
     public static async Task<string> OwnerAsync(GraphClient client, OptionsRequest request, IMicrosoftCredentials credentials, CancellationToken token)
@@ -31,15 +34,17 @@ internal static class PickerForm
                 throw new GearsException(GearsError.Validation, "An app has no OneDrive of its own: give the user whose OneDrive it is first.");
             return GraphClient.UserPath(user);
         }
+        if (credentials is MicrosoftPersonalCredentials)
+            throw new GearsException(GearsError.Validation, PersonalHasNoSharePoint);
         var site = Text(request, "site") ?? throw new GearsException(GearsError.Validation, "Pick the SharePoint site first.");
         var found = await client.SiteAsync(site, token) ?? throw new GearsException(GearsError.Validation, $"SharePoint has no site {site}, or the credential can't see it.");
         return $"sites/{found.Id}";
     }
 
-    /// <summary>The drive the form names, else its owner's own (a site's Documents, a user's OneDrive).</summary>
+    /// <summary>The library the form names, else its owner's own (a site's Documents, a user's OneDrive: a library left from SharePoint is ignored).</summary>
     public static async Task<string> DriveAsync(GraphClient client, OptionsRequest request, IMicrosoftCredentials credentials, CancellationToken token)
     {
-        if (Text(request, "drive") is { } drive)
+        if (!OneDrive(request) && Text(request, "drive") is { } drive)
             return drive;
         var owner = await OwnerAsync(client, request, credentials, token);
         return (await client.DefaultDriveAsync(owner, token))?.Id
@@ -56,7 +61,11 @@ public sealed class SiteOptions : IConnectorOptions
     /// <inheritdoc/>
     public async Task<OptionsPage> ListAsync(OptionsRequest request, IServiceProvider services, CancellationToken token)
     {
-        using var client = GraphClient.For(PickerForm.Credentials(request, services), services);
+        // A OneDrive needs no site, and a personal account has no SharePoint to search.
+        var credentials = PickerForm.Credentials(request, services);
+        if (PickerForm.OneDrive(request) || credentials is MicrosoftPersonalCredentials)
+            return new OptionsPage([], null);
+        using var client = GraphClient.For(credentials, services);
         var filter = request.Filter?.Trim();
         if (filter is { Length: > 0 } && filter.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {

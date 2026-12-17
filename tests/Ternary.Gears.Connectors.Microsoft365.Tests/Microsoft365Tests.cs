@@ -18,6 +18,7 @@ public sealed class GraphFixture : IDisposable
     public ServiceProvider Services { get; }
     public MicrosoftAppCredentials App { get; }
     public MicrosoftSignInCredentials Person { get; }
+    public MicrosoftPersonalCredentials Personal { get; }
 
     public GraphFixture(bool dryRun = false)
     {
@@ -31,8 +32,14 @@ public sealed class GraphFixture : IDisposable
             ClientId = "client", ApiUrl = FakeMicrosoftGraph.ApiUrl,
             Token = new OAuth2Token("person-token", "Bearer", DateTimeOffset.UtcNow.AddHours(1), "refresh", null, DateTimeOffset.UtcNow)
         };
+        Personal = new MicrosoftPersonalCredentials
+        {
+            ClientId = "client", ApiUrl = FakeMicrosoftGraph.ApiUrl,
+            Token = new OAuth2Token("person-token", "Bearer", DateTimeOffset.UtcNow.AddHours(1), "refresh", null, DateTimeOffset.UtcNow)
+        };
         Secrets.SetCredential("app", App);
         Secrets.SetCredential("person", Person);
+        Secrets.SetCredential("personal", Personal);
         Services = ConnectorTestKit.Services(Secrets, s =>
         {
             s.AddSingleton<HttpMessageHandler>(Graph);
@@ -75,14 +82,19 @@ public class Microsoft365Tests
         var connector = Registry.Find(Microsoft365Connector.Key)!;
 
         Assert.Equal("OneDrive and SharePoint", connector.Name);
-        Assert.Equal(["microsoft-app", "microsoft-sign-in"], connector.Credentials.Order(StringComparer.Ordinal));
+        Assert.Equal(["microsoft-app", "microsoft-personal", "microsoft-sign-in"], connector.Credentials.Order(StringComparer.Ordinal));
         Assert.Equal([Microsoft365Connector.StorageKind], connector.Storages);
         Assert.Equal([Microsoft365Connector.Drives, Microsoft365Connector.Folders, Microsoft365Connector.Sites], connector.Options.Order(StringComparer.Ordinal));
         Assert.Equal(["microsoft-365.export-pdf", "microsoft-365.set-columns", "microsoft-365.share-link"], connector.NodeTypes.Order(StringComparer.Ordinal));
         var kind = Registry.StorageKind(Microsoft365Connector.StorageKind)!;
-        Assert.Equal("microsoft-app,microsoft-sign-in", kind.Credentials);
+        Assert.Equal("microsoft-app,microsoft-sign-in,microsoft-personal", kind.Credentials);
         Assert.Equal(Microsoft365Connector.Sites, kind.Settings.Single(f => f.Name == "site").Source);
         Assert.Equal(Microsoft365Connector.Folders, kind.Settings.Single(f => f.Name == "folder").Source);
+        // Site is SharePoint's, User OneDrive's: the form shows each for its own.
+        Assert.Equal(["sharePoint"], kind.Settings.Single(f => f.Name == "site").When!.Values);
+        Assert.Equal(["oneDrive"], kind.Settings.Single(f => f.Name == "user").When!.Values);
+        Assert.Equal(["sharePoint"], kind.Settings.Single(f => f.Name == "drive").When!.Values);
+        Assert.Equal(["sharePoint", "oneDrive"], kind.Settings.Single(f => f.Name == "where").Options);
         Assert.True(Registry.Shape("microsoft-app")!.Fields.Single(f => f.Name == "clientSecret").Secret);
         var signIn = Registry.Shape("microsoft-sign-in")!;
         Assert.Equal(CredentialKind.OAuth2AuthorizationCode, signIn.Kind);
@@ -90,6 +102,13 @@ public class Microsoft365Tests
         Assert.Contains("offline_access", signIn.Fields.Single(f => f.Name == "scopes").Default!.GetValue<string>());
         Assert.True(Registry.HasTest("microsoft-app"));
         Assert.True(Registry.HasTest("microsoft-sign-in"));
+        // A personal account's sign-in: consumers in its addresses, and no SharePoint in its scopes.
+        var personal = Registry.Shape("microsoft-personal")!;
+        Assert.Equal(CredentialKind.OAuth2AuthorizationCode, personal.Kind);
+        Assert.Equal("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize", personal.Fields.Single(f => f.Name == "authorizeUrl").Default!.GetValue<string>());
+        Assert.Equal("https://login.microsoftonline.com/consumers/oauth2/v2.0/token", personal.Fields.Single(f => f.Name == "tokenUrl").Default!.GetValue<string>());
+        Assert.Equal("offline_access User.Read Files.ReadWrite.All", personal.Fields.Single(f => f.Name == "scopes").Default!.GetValue<string>());
+        Assert.True(Registry.HasTest("microsoft-personal"));
         Assert.Equal(Microsoft365Connector.CredentialKinds,
             NodeTypeRegistry.FromAssemblies(typeof(GraphStorageCapability).Assembly).Find("microsoft-365.share-link")!.Settings.Single(f => f.Name == "credential").Kinds);
     }
@@ -103,7 +122,8 @@ public class Microsoft365Tests
         Assert.IsType<MicrosoftAppCredentials>(credentials.Get<IMicrosoftCredentials>("app"));
         var person = Assert.IsType<MicrosoftSignInCredentials>(credentials.Get<IMicrosoftCredentials>("person"));
         Assert.Equal("person-token", person.Token!.AccessToken);
-        Assert.Equal("microsoft-app,microsoft-sign-in", CredentialJson.ShapesOf(typeof(IMicrosoftCredentials)));
+        Assert.IsType<MicrosoftPersonalCredentials>(credentials.Get<IMicrosoftCredentials>("personal"));
+        Assert.Equal("microsoft-app,microsoft-sign-in,microsoft-personal", CredentialJson.ShapesOf(typeof(IMicrosoftCredentials)));
     }
     #endregion
 
@@ -180,6 +200,13 @@ public class Microsoft365Tests
         Assert.False(bad.Succeeded);
         Assert.StartsWith("Nobody isn't connected", bad.Message);
         Assert.DoesNotContain(fixture.Graph.Requests, r => r.EndsWith("/token", StringComparison.Ordinal));
+
+        // A personal account signed in through a tenant's address is its guest: the test says so, and how to sign in as the account.
+        fixture.Graph.Me = "gears-test_outlook.com#EXT#@contoso.onmicrosoft.com";
+        var guest = await Registry.TestAsync("microsoft-sign-in", "person", fixture.Services, Token);
+        Assert.False(guest.Succeeded);
+        Assert.StartsWith("Signed in as a guest of a tenant (gears-test_outlook.com#EXT#@contoso.onmicrosoft.com)", guest.Message);
+        Assert.Contains("consumers", guest.Message);
     }
     #endregion
 
@@ -241,7 +268,13 @@ public class Microsoft365Tests
 
         Assert.Equal("a.txt", await Names(new JsonObject { ["site"] = site, ["drive"] = records }));
         Assert.Equal("sam.txt", await Names(new JsonObject { ["where"] = "OneDrive", ["user"] = "sam@contoso.test" }));
+        // A library left from choosing SharePoint first is ignored for a OneDrive.
+        Assert.Equal("sam.txt", await Names(new JsonObject { ["where"] = "OneDrive", ["user"] = "sam@contoso.test", ["site"] = site, ["drive"] = records }));
         Assert.Equal("mine.txt", await Names(new JsonObject { ["where"] = "OneDrive" }, "person"));
+        // A personal account's sign-in reaches its own OneDrive; it has no SharePoint, and says so.
+        Assert.Equal("mine.txt", await Names(new JsonObject { ["where"] = "OneDrive" }, "personal"));
+        Assert.Equal(PickerForm.PersonalHasNoSharePoint, await Refusal(new JsonObject { ["site"] = site }, "personal"));
+        Assert.True((await Registry.TestAsync("microsoft-personal", "personal", fixture.Services, Token)).Succeeded);
         Assert.Equal("Name the SharePoint site: pick it, or paste its address.", await Refusal([]));
         Assert.Equal("An app has no OneDrive of its own: give the user whose OneDrive it is, by email.", await Refusal(new JsonObject { ["where"] = "OneDrive" }));
         Assert.StartsWith("SharePoint has no site https://", await Refusal(new JsonObject { ["site"] = $"https://{FakeMicrosoftGraph.SharePointHost}/sites/elsewhere" }));
@@ -382,6 +415,11 @@ public class Microsoft365Tests
         var top = await fixture.Options(Microsoft365Connector.Folders, new JsonObject { ["credential"] = "app", ["site"] = team });
         var found = await fixture.Options(Microsoft365Connector.Folders, new JsonObject { ["credential"] = "app", ["site"] = team }, "gears");
         var noSite = await Assert.ThrowsAsync<GearsException>(() => fixture.Options(Microsoft365Connector.Drives, new JsonObject { ["credential"] = "app" }));
+        // A OneDrive needs no site: its Site picker offers none, and asks Graph nothing (a personal account has no SharePoint).
+        var asked = graph.Requests.Count;
+        var oneDriveSites = await fixture.Options(Microsoft365Connector.Sites, new JsonObject { ["credential"] = "app", ["where"] = "oneDrive" });
+        var personalSites = await fixture.Options(Microsoft365Connector.Sites, new JsonObject { ["credential"] = "personal" });
+        var personalLibraries = await Assert.ThrowsAsync<GearsException>(() => fixture.Options(Microsoft365Connector.Drives, new JsonObject { ["credential"] = "personal" }));
 
         Assert.Equal(["Finance", "Team"], sites.Items.Select(i => i.Label));
         Assert.Equal(["Finance"], filtered.Items.Select(i => i.Label));
@@ -392,6 +430,10 @@ public class Microsoft365Tests
         Assert.Equal([(projects, "Projects", "/Projects")], top.Items.Select(i => (i.Value, i.Label, i.Description)));
         Assert.Equal([(gears, "Gears", "/Projects/Gears")], found.Items.Select(i => (i.Value, i.Label, i.Description)));
         Assert.Equal("Pick the SharePoint site first.", noSite.Message);
+        Assert.Empty(oneDriveSites.Items);
+        Assert.Empty(personalSites.Items);
+        Assert.Equal(PickerForm.PersonalHasNoSharePoint, personalLibraries.Message);
+        Assert.Equal(asked, graph.Requests.Count);
     }
     #endregion
 

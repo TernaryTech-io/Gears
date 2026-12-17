@@ -718,6 +718,11 @@ public sealed class GraphClient : IDisposable
         var status = (int)response.StatusCode;
         throw new GraphException(response.StatusCode, code, response.StatusCode switch
         {
+            // A tenant with no SharePoint: a personal account that signed in through a tenant's
+            // address is that tenant's guest, and a guest's OneDrive is the tenant's (it has none).
+            _ when message?.Contains("SPO license", StringComparison.OrdinalIgnoreCase) == true =>
+                $"The signed-in account's tenant has no SharePoint or OneDrive ({message}). For a personal OneDrive, the credential's addresses need consumers "
+                + "(or common) in place of a tenant id, and the app registration has to allow personal Microsoft accounts; then sign in again.",
             HttpStatusCode.Unauthorized => $"Microsoft refused the credential ({status}): {message ?? "sign in again."}",
             HttpStatusCode.Forbidden => $"Microsoft Graph refused it ({code ?? status.ToString()}): {message ?? "the credential may not do this."}"
                 + " An app needs the Graph permission for it, and with Sites.Selected, access to the site.",

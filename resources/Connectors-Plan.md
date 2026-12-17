@@ -448,7 +448,11 @@ serves both, and only the first picker step differs.
     want only some sites, and `Files.ReadWrite.All` / `Sites.ReadWrite.All` otherwise.
   - `microsoft-sign-in` (authorization code): tenant (`organizations`, `common` for personal
     accounts too, or a tenant ID), and the scopes `Files.ReadWrite.All Sites.ReadWrite.All
-    offline_access`. Personal OneDrive works only this way.
+    offline_access`.
+  - `microsoft-personal` ("OneDrive personal sign-in", added 2026-12-17): the same sign-in with
+    `consumers` in its addresses and no `Sites.ReadWrite.All`. Through a tenant's address, a
+    personal account signs in as that tenant's guest, and Graph answers "Tenant does not have a
+    SPO license".
   - Both extend C3's built-in kinds with Microsoft's addresses as defaults. The tenant goes into
     those addresses.
   - **Later:** a certificate instead of a secret (a signed client assertion, a Custom shape like
@@ -1163,3 +1167,25 @@ Decided as recommended, the user, 2026-12-16:
     - `DropboxExitTests`, as C10's, but the sign-in connects through Connect (PKCE, the callback,
       a refresh token) against the fake.
   - **Not yet tried against a real Dropbox.**
+- **2026-12-17: fixes from trying a personal OneDrive**
+  - **Pickers:** a connector's own exception in an options source comes back as a Platform error
+    with its message (`ConnectorRegistry.OptionsAsync`, so on the server and in the Worker), not
+    "Something went wrong on the server".
+  - **Studio's location form:** it honors `[ShownWhen]` as the pipeline inspector does, and shows
+    choices with a capital (OneDrive, not oneDrive). Microsoft's Site and Library show for SharePoint
+    only, and User for OneDrive only.
+  - **Microsoft 365:**
+    - the Site picker asks Graph nothing for a OneDrive, and a library left over from choosing
+      SharePoint is ignored there;
+    - Graph's "SPO license" answer says how to sign in as the account itself;
+    - the sign-in's test spots a guest (`#EXT#`);
+    - a new `microsoft-personal` shape, "OneDrive personal sign-in". With it, SharePoint is
+      refused, with what to set.
+  - **Runs started with no node** (the editor's Run): with several entry nodes, a run starts at
+    the one Manual trigger, as an index pipeline's schedule and Scan now have. Before, it was
+    refused.
+  - **Tests:**
+    - Microsoft 365: 128, with 42 skipped;
+    - Pipelines: 325, with 33 skipped;
+    - Core: 595, with only the known de-CH failure;
+    - `Microsoft365ExitTests` passes.

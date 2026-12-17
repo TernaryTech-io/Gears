@@ -6,7 +6,7 @@
 // folder or bucket.
 import { computed, ref, watch } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
-import { api, errorText, type CredentialTestResult, type StorageView } from '../api'
+import { api, errorText, type CredentialTestResult, type NodeSettingField, type StorageView } from '../api'
 import OptionPicker from './pipelines/OptionPicker.vue'
 import { environmentName, session } from '../session'
 
@@ -46,11 +46,24 @@ watch(open, async value => {
   }
 }, { immediate: true })
 
-const missing = computed(() => fields.value
+/**
+ * Whether a setting shows: always, or while the setting it depends on shows and has one of its
+ * values (any set value when it names none). A OneDrive's form has no Site; a SharePoint one no User.
+ */
+function shows(f: NodeSettingField, depth = 0): boolean {
+  if (!f.when) return true
+  const other = fields.value.find(x => x.name.toLowerCase() === f.when!.setting.toLowerCase())
+  if (other && depth < 5 && !shows(other, depth + 1)) return false
+  const value = String(values.value[other?.name ?? f.when.setting] ?? other?.default ?? '')
+  return f.when.values.length ? f.when.values.some(v => v.toLowerCase() === value.toLowerCase()) : !!value && value.toLowerCase() !== 'none'
+}
+const shown = computed(() => fields.value.filter(f => shows(f)))
+const missing = computed(() => shown.value
   .filter(f => f.required && (values.value[f.name] === undefined || values.value[f.name] === null || String(values.value[f.name]).trim() === ''))
   .map(f => f.label))
+// Choices come camelCase (oneDrive, sharePoint): shown with a capital, as their names are written.
 function choiceItems(options: string[] | null | undefined) {
-  return (options ?? []).map(o => ({ label: o, value: o }))
+  return (options ?? []).map(o => ({ label: o.charAt(0).toUpperCase() + o.slice(1), value: o }))
 }
 
 async function save(quiet = false) {
@@ -104,7 +117,7 @@ async function run(what: 'test' | 'create') {
           {{ kind.name }}. Kept in {{ environmentName(session.environment) }}'s vault as <code>Storage.{{ name }}</code>; each environment has its own.
           <template v-if="storage?.storage.credential"> It signs in with <code>{{ storage.storage.credential }}</code>.</template>
         </p>
-        <template v-for="f in fields" :key="f.name">
+        <template v-for="f in shown" :key="f.name">
           <TSwitch v-if="f.type === 'boolean'" :model-value="!!values[f.name]" :label="f.label" :description="f.description ?? undefined"
             @update:model-value="v => values[f.name] = v" />
           <TFormField v-else :label="f.label" :required="f.required" :description="f.description ?? undefined">

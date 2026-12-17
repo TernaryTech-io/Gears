@@ -174,12 +174,21 @@ public sealed class PipelineRuntime
     public PipelineWorker Worker(WorkerSettings settings, string? owner = null)
         => new(this, settings, owner ?? $"{Environment.MachineName}:{Environment.ProcessId}:{settings.Name}:{Guid.NewGuid():N}");
 
+    /// <summary>
+    /// Where an item that names no node starts: the pipeline's one entry node; or, with several
+    /// (a schedule and a Manual trigger, as an index pipeline has), its one Manual trigger, as
+    /// starting it by hand is what that trigger is for.
+    /// </summary>
     private static string OnlyEntry(PipelineDefinition pipeline)
     {
         var entries = pipeline.EntryNodes().ToList();
-        return entries.Count == 1
-            ? entries[0].Id
-            : throw new ArgumentException($"The pipeline {pipeline.Name} has {entries.Count} entry nodes; say which node each first item starts at.");
+        if (entries.Count == 1)
+            return entries[0].Id;
+        var manual = entries.Where(n => string.Equals(n.Type, "ManualTrigger", StringComparison.OrdinalIgnoreCase)).ToList();
+        return manual.Count == 1
+            ? manual[0].Id
+            : throw new ArgumentException($"The pipeline {pipeline.Name} has {entries.Count} entry nodes; say which node each first item starts at"
+                + (manual.Count == 0 ? ", or add a Manual trigger to start it by hand." : "."));
     }
 }
 
