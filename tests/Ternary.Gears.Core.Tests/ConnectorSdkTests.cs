@@ -327,6 +327,13 @@ namespace Ternary.Gears.Core.Tests
             Assert.Equal("https://sample.test/folders", request.Uri!.ToString());
             Assert.Equal("acme:x", request.Headers["X-Sample"]);
             await Assert.ThrowsAsync<GearsException>(() => Registry.OptionsAsync("nope", new OptionsRequest(new JsonObject()), services, Token));
+
+            // The service refusing comes back as a Platform error with its message, for the picker to show (not a server error).
+            http.Answer(HttpStatusCode.BadRequest);
+            var refused = await Assert.ThrowsAsync<GearsException>(() => Registry.OptionsAsync("sample-service.folders",
+                new OptionsRequest(new JsonObject { ["credential"] = "acme" }), services, Token));
+            Assert.Equal(GearsError.Platform, refused.Error);
+            Assert.Contains("400", refused.Message);
         }
 
         private static readonly ConnectorHttpOptions Quick = new() { BaseAddress = new Uri("https://api.test/"), RetryDelay = TimeSpan.FromMilliseconds(1) };

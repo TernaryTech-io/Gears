@@ -248,10 +248,22 @@ public sealed class ConnectorRegistry
     }
 
     /// <summary>One page of an options source's values.</summary>
-    /// <exception cref="GearsException">There's no source with the key.</exception>
-    public Task<OptionsPage> OptionsAsync(string source, OptionsRequest request, IServiceProvider services, CancellationToken token = default)
-        => (_options.GetValueOrDefault(source) ?? throw new GearsException(GearsError.NotFound, $"Gears has no options source {source}."))
-            .ListAsync(request, services, token);
+    /// <exception cref="GearsException">
+    /// There's no source with the key, or the source failed: what the service it asks refused
+    /// (a connector's own exception) comes back as a <see cref="GearsError.Platform"/> error with its message, for the picker to show.
+    /// </exception>
+    public async Task<OptionsPage> OptionsAsync(string source, OptionsRequest request, IServiceProvider services, CancellationToken token = default)
+    {
+        var options = _options.GetValueOrDefault(source) ?? throw new GearsException(GearsError.NotFound, $"Gears has no options source {source}.");
+        try
+        {
+            return await options.ListAsync(request, services, token);
+        }
+        catch (Exception e) when (e is not (GearsException or OperationCanceledException or InvalidOperationException or ArgumentException))
+        {
+            throw new GearsException(GearsError.Platform, e.Message, e);
+        }
+    }
 
     /// <summary>Settings' JSON read into their class, with the <see cref="RequiredAttribute"/> ones checked.</summary>
     /// <exception cref="GearsException">The JSON doesn't fit, or a required one is empty.</exception>

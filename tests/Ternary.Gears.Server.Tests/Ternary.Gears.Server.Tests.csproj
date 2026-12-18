@@ -28,6 +28,12 @@
     <Compile Include="..\Ternary.Gears.Core.Tests\FakeAiProvider.cs" Link="FakeAiProvider.cs" />
     <!-- Google Drive's fake, compiled in: the connector itself is only ever an installed package here. -->
     <Compile Include="..\..\src\Ternary.Gears.Connectors.GoogleDrive\Testing\FakeGoogleDrive.cs" Link="FakeGoogleDrive.cs" />
+    <!-- OneDrive and SharePoint's fake, likewise. -->
+    <Compile Include="..\..\src\Ternary.Gears.Connectors.Microsoft365\Testing\FakeMicrosoftGraph.cs" Link="FakeMicrosoftGraph.cs" />
+    <!-- Box's fake, likewise. -->
+    <Compile Include="..\..\src\Ternary.Gears.Connectors.Box\Testing\FakeBox.cs" Link="FakeBox.cs" />
+    <!-- Dropbox's fake, likewise. -->
+    <Compile Include="..\..\src\Ternary.Gears.Connectors.Dropbox\Testing\FakeDropbox.cs" Link="FakeDropbox.cs" />
   </ItemGroup>
 
   <ItemGroup>

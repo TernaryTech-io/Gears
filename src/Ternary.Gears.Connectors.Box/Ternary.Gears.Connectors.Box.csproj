@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Box connector: a Box folder as connected storage (with Box's event stream as its change
+    feed), an app (Client Credentials Grant) or a person's sign-in as its credential, a folder
+    picker, and nodes. It isn't shipped with Gears: it's published as a package, and an admin
+    installs it (Administration > Connectors). It talks to Box's REST API through ConnectorHttp,
+    with no Box SDK.
+  -->
+  <PropertyGroup>
+    <RootNamespace>Ternary.Gears.Connectors.Box</RootNamespace>
+    <Description>The Gears Box connector: a Box folder as connected storage, with app (Client Credentials Grant) and sign-in credentials, a folder picker and nodes. Install it in Gears from Administration › Connectors.</Description>
+    <PackageTags>gears;gears-connector;box</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ternary.Gears.Core\Ternary.Gears.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ternary.Gears.Connectors.Box.Tests" />
+  </ItemGroup>
+
+</Project>

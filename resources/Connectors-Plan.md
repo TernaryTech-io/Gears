@@ -368,7 +368,7 @@ FTP/FTPS (FluentFTP, MIT) waits until someone asks.
 |---|---|---|---|---|
 | **SMB** (Windows shares, NAS, Samba) | SMBLibrary (LGPL-3.0, used unmodified from NuGet) | `smb`: server, port (445), domain, user (empty for a guest), password | share, folder, make the folder | Folders, Rename, ServerMove, RangeReads |
 | **SFTP** (Linux servers, NAS) | SSH.NET (MIT) | `sftp-password`; `sftp-key`: host, port (22), user, password or private key (secret) and passphrase, **host key fingerprint** | folder (in the home, or a full path), make the folder | Folders, Rename, ServerMove, RangeReads |
-| **WebDAV** (Nextcloud, ownCloud, Synology, Box) | none: `PROPFIND`, `MKCOL`, `MOVE`, `COPY` over `ConnectorHttp`, as the Drive connector does | `webdav-basic`; `webdav-bearer`: the address (the WebDAV folder the credential opens), and user name and password or token | folder (under the address), make the folder | Folders, Rename, ServerMove, ServerCopy, RangeReads (when the server honours `Range`) |
+| **WebDAV** (Nextcloud, ownCloud, Synology; Box dropped WebDAV in 2019, so it gets C10) | none: `PROPFIND`, `MKCOL`, `MOVE`, `COPY` over `ConnectorHttp`, as the Drive connector does | `webdav-basic`; `webdav-bearer`: the address (the WebDAV folder the credential opens), and user name and password or token | folder (under the address), make the folder | Folders, Rename, ServerMove, ServerCopy, RangeReads (when the server honours `Range`) |
 
 - **Pickers:**
   - SMB has a **shares** picker: it lists the server's shares with the credential.
@@ -399,6 +399,189 @@ FTP/FTPS (FluentFTP, MIT) waits until someone asks.
   - The images are chosen when each connector is built.
   - Like S3's MinIO tests, they're skipped when Docker isn't there.
 
+## Cloud drives and OnBase (C9–C13, planned 2026-12-16)
+
+**Installed, like Google Drive.** None of these is referenced by the server or shipped in
+generated projects. Each is its own package under `src/Ternary.Gears.Connectors.*`, which
+`build/pack-local.ps1` packs into the local feed. It gets published to NuGet, and an admin installs
+it from a feed (C5).
+
+**What they share with Google Drive.**
+- **REST over `ConnectorHttp`, no vendor SDK**, so a package brings only itself and a test's
+  handler stands in for the vendor. Each has a fake for the storage contract and an environment
+  variable (`GEARS_MICROSOFT_365`, `GEARS_BOX`, `GEARS_DROPBOX`) that runs the contract against a
+  real account.
+- **IDs are the vendor's own IDs**, and they stay the same when a file moves. Paths are worked
+  out through the folders, up to the storage's folder, as Drive's are. Anything outside that folder
+  isn't found.
+- **Large writes are chunked upload sessions.** A wrong length or a cancelled write abandons the
+  session, so nothing is kept.
+- **Change feeds** (`ChangesAsync`) are kept to the storage's folder. Scans still walk the storage
+  until the File Storage follow-up uses change feeds.
+- **Throttling:** each vendor answers 429 (Microsoft also 503) with `Retry-After`.
+  `ConnectorHttp` already waits and retries on those, except on the upload client, which doesn't
+  retry. An upload session's chunk has to be retried by the provider itself.
+- **Shared code, maybe:** once C9 is done, compare it with Drive. Pieces both use (the folder-path
+  cache, the upload-session loop) move to Core before C10, and only if they really are shared.
+  The storage contract in Ternary.Data stays as it is.
+
+### C9: OneDrive and SharePoint, one connector (`Ternary.Gears.Connectors.Microsoft365`)
+
+**One connector, one storage kind.** In Microsoft Graph, a user's OneDrive and a SharePoint
+document library are both a *drive*: `/drives/{drive-id}/items/{item-id}`. The same storage code
+serves both, and only the first picker step differs.
+
+- **Location:**
+  - **Where:** OneDrive (a user's: the signed-in person, or a user picked by email for app-only) or
+    SharePoint (a site, then one of its document libraries);
+  - **Folder:** a folder in that drive (empty for all of it), picked by id, so there's no
+    make-the-folder option;
+  - **Delete for good:** otherwise deleting goes to the recycle bin (`permanentDelete` when it's on).
+- **Pickers:**
+  - Sites: search when the permission allows it. A site's address can be pasted instead
+    (`/sites/{host}:/{path}`), which is the only way with `Sites.Selected`.
+  - Document libraries (drives) of a site, and folders, as Drive's.
+- **Credentials (Microsoft Entra ID app):**
+  - `microsoft-app` (client credentials): tenant, client ID and secret. The token URL is
+    `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token` with the scope
+    `https://graph.microsoft.com/.default`. The help points to `Sites.Selected` for admins who
+    want only some sites, and `Files.ReadWrite.All` / `Sites.ReadWrite.All` otherwise.
+  - `microsoft-sign-in` (authorization code): tenant (`organizations`, `common` for personal
+    accounts too, or a tenant ID), and the scopes `Files.ReadWrite.All Sites.ReadWrite.All
+    offline_access`.
+  - `microsoft-personal` ("OneDrive personal sign-in", added 2026-12-17): the same sign-in with
+    `consumers` in its addresses and no `Sites.ReadWrite.All`. Through a tenant's address, a
+    personal account signs in as that tenant's guest, and Graph answers "Tenant does not have a
+    SPO license".
+  - Both extend C3's built-in kinds with Microsoft's addresses as defaults. The tenant goes into
+    those addresses.
+  - **Later:** a certificate instead of a secret (a signed client assertion, a Custom shape like
+    Google's service account), when a tenant that forbids secrets asks.
+  - `MicrosoftCredentialTest`: who it signs in as, and the drives it reaches.
+- **Storage (`MicrosoftDriveStorageProvider`):**
+  - Folders, Rename, ServerMove, ServerCopy and RangeReads.
+  - A copy is asynchronous in Graph: it returns 202 and a monitor address that the provider polls
+    until it finishes.
+  - Name conflicts use `@microsoft.graph.conflictBehavior`: `fail`, or `replace` with Overwrite.
+  - Small files go in one `PUT …/content`, larger ones through an upload session in chunks that are
+    multiples of 320 KiB.
+  - The hash Graph gives is the entry's hash. A SHA-256 (some personal drives) is checked on whole
+    reads. A QuickXorHash (business drives) isn't yet: it's checked once it has been tried against a
+    real tenant.
+  - A write's properties set SharePoint columns (the item's `listItem/fields`), which must be
+    columns of the library. That's what makes it useful for document management. Listing doesn't
+    read columns back; entries carry the web link and the drive id.
+  - The web link is the item's `webUrl`.
+  - The change feed is the drive's `delta`. Business drives give delta only from the root, so it's
+    kept to the folder, as Drive's is.
+- **Nodes (3–4):** Export as PDF (`…/content?format=pdf`), Share link, and Set SharePoint columns.
+- **Exit:** the storage contract passes against the fake. Installed from the local feed into a
+  project, the File Explorer browses a SharePoint library and a OneDrive, and a Worker scan reads
+  them. `GEARS_MICROSOFT_365` runs the contract against a real tenant.
+
+### C10: Box (`Ternary.Gears.Connectors.Box`)
+
+- **Location:** a folder (empty for All Files, Box's folder `0`), and Delete for good (otherwise
+  deleting moves to Box's trash; for good also empties it from the trash). No make-the-folder
+  option, as in C9.
+- **Credentials:**
+  - `box-app` (Box's Client Credentials Grant): client ID and secret, plus a subject, either the
+    enterprise (its service account) or a user, and that subject's ID.
+    - **C3 gap, closed:** these go into the token request as `box_subject_type` and
+      `box_subject_id`, through the new **extra token parameters** (`TokenParameters`) on
+      `OAuth2ClientCredentialsBase`. They're sent only with the client credentials grant, can't
+      replace the grant's own fields or the client's id and secret, and are part of the kept
+      token's key.
+  - `box-sign-in` (authorization code, no PKCE: Box's sign-in doesn't take it). Box's refresh
+    tokens work only once and are replaced on each refresh. C3 already keeps the new one; the fake
+    spends a used refresh token, and the tests show the rotation.
+  - **Later:** Box's JWT app (a key in Box's config JSON, encrypted with a passphrase), when asked.
+  - An `As-User` field on both shapes lets an app or admin act as a managed user.
+- **Storage:**
+  - Folders, Rename, ServerMove, ServerCopy (folders too), RangeReads and ProviderMetadata.
+  - Paths come from each item's `path_collection`, from the storage's folder down: no folder cache.
+    Box compares names ignoring case. As there's no lookup by name, a write asks Box's preflight
+    check (`OPTIONS files/content`) what holds the name, and Overwrite makes a new version of that
+    file (same id and name).
+  - Box gives each file's SHA-1, which is checked on whole reads. The ETag is the file version.
+  - Up to 20 MB, one multipart upload (`upload.box.com`), streamed at the given length; from 20 MB,
+    an upload session: each part carries its SHA-1 digest, and the commit carries the whole file's
+    (and is asked again while Box answers 202). A stream of unknown length over 4 MB is kept in a
+    temporary file first. A wrong length abandons the session.
+  - Custom properties use the `global/properties` metadata instance, and entries carry it.
+  - The change feed is `/events` (`changes`) with its stream position. Each named item is read as
+    it is now: Changed when it's in the folder, otherwise Removed. Box names only the folder when a
+    folder is moved, renamed, copied or restored, so the feed reads what's in that folder too. A
+    folder sent to the trash comes alone.
+- **Folder picker:** All Files' folders (for a service account, what's shared with it), or a search
+  by name, each with its path.
+- **Nodes:** Share link (company, anyone, or collaborators), and Set metadata (an enterprise
+  template's fields, numbers sent as such; or free-form properties).
+- **Exit:** as C9's, with `GEARS_BOX`.
+
+### C11: Dropbox (`Ternary.Gears.Connectors.Dropbox`), lower priority
+
+- **Location:** a space and a folder in it (picked, or a path; empty for all of the space), and
+  Delete for good (`permanently_delete`, Dropbox for teams only; otherwise Dropbox keeps a deleted
+  file for its recovery window). No make-the-folder option, as in C9 and C10.
+  - **Space:** the person's own Dropbox, or their team's space (the `Dropbox-API-Path-Root` header,
+    with the root namespace from `users/get_current_account`), where team folders are.
+  - **Later:** a member's folder through a team app (`Dropbox-API-Select-User`), when asked: it
+    needs a team-scoped app and an admin's sign-in.
+- **Credentials:** `dropbox-sign-in` only, since Dropbox has no app-only access to files. It uses
+  PKCE, the connector's scopes, and `token_access_type=offline` as an extra sign-in parameter, so
+  there's a refresh token. Dropbox's refresh tokens last (none comes back on a refresh), so C3
+  keeps the one it has.
+- **Storage:**
+  - Folders, Rename, ServerMove, ServerCopy and RangeReads. No ProviderMetadata: Dropbox's
+    property templates aren't free-form, so a write's properties aren't kept (as SMB's aren't).
+  - IDs are Dropbox's `id:…`. Paths are case-insensitive. Paths come from `path_display`, with
+    the name from `name`, since only the last part of `path_display` is sure to have its case.
+    Overwrite keeps the file's id and name.
+  - `content_hash` (SHA-256 over 4 MB blocks) is checked on whole reads. The ETag is `rev`.
+  - Up to 4 MB, one `upload` request with its content hash. Larger writes use an upload session
+    in 8 MB parts, each with its content hash, whether or not the length is known (a session
+    doesn't need it up front, so nothing is spooled); the file's hash is checked after `finish`.
+    A wrong length isn't finished, and Dropbox lets the session expire.
+  - The change feed is a recursive `list_folder` cursor on the folder (`get_latest_cursor` to
+    start, then `list_folder/continue`). Files and folders come as Changed. A deleted entry has
+    only a path, so a deleted file's id comes from its last revision (`list_revisions`): Removed,
+    or Changed when it was moved within the storage. **A deleted folder has no revisions, so it
+    doesn't come;** what was in it leaves the catalog at the next scan. An expired cursor
+    (`reset`) says to scan again.
+- **Folder picker:** the space's top folders, or a search by name, each with its path.
+- **Nodes:** Share link (anyone, the team, or no one new; view or edit), which gives the link
+  there is when there's one already.
+- **Exit:** as C9's, with `GEARS_DROPBOX`; the sign-in connects through Connect against the fake.
+
+### C12 and C13: Hyland OnBase (waiting for the user's notes)
+
+**Two ways in**, both from the user's experience with OnBase and their earlier code:
+- **C12, the REST API:** through the OnBase REST API, to find documents, get them, archive new
+  ones and change keywords.
+- **C13, bare metal:**
+  - Gears **reads the OnBase database** with a Database connection (C4) on SQL Server or Oracle.
+  - It **ingests by writing tagged index files** with the documents into a folder that OnBase's
+    import process sweeps. That folder can be any Gears storage, such as an SMB share (C8).
+  - Gears never writes the OnBase database itself.
+
+**Before work starts**, the user writes notes on both ways, covering what's hard to find on the
+web. The plan for C12 and C13 is written from them. These questions are for those notes:
+- **REST:** which API, and which versions to support? How does it sign in (Hyland's identity
+  provider, OAuth, a service account)? Which licences does each way need?
+- **Index files:** the tag format, how documents are referenced, keyword types, multi-value and
+  keyword-type-group keywords, dates, and how errors come back from the import process.
+- **The database:** which tables to read for document types, keywords and documents, how
+  versions differ, and where a document's files are kept on disk.
+- **Shape:** one package with both ways, or two packages sharing a common one (decision 5's
+  Google example)?
+- **Capabilities:** documents in OnBase sit in document types with keywords, not folders. So
+  storage may not fit, at least at first. The likely first shape is nodes (Archive, Find, Get,
+  Update keywords), plus option sources for document types and keyword types. Then a record
+  source (C7) for queries.
+- **Testing:** what can stand in for OnBase in tests (a fake REST server; a database built from a
+  script), and whether there's an OnBase system to run against.
+
 ## Phases
 
 | # | Phase | What it delivers | Exit |
@@ -411,10 +594,17 @@ FTP/FTPS (FluentFTP, MIT) waits until someone asks.
 | C6 | **Google Drive** | `Ternary.Gears.Connectors.GoogleDrive`, **published to NuGet and installed through C5**, not referenced by the server: service-account and OAuth credentials, Drive storage with the changes feed, shared-drive and folder pickers, 3–4 nodes | The File Storage plan's scan, move and explorer tests pass against a Drive test account |
 | C7 | *Later* | record source (API Data Source), trigger source, declarative JSON connectors, Worker-proxied browsing for project storage | — |
 | C8 | **File servers** | the Linux message for `\\server\share` paths; shipped `Ternary.Gears.Connectors.Smb`, `.Sftp` and `.WebDav` (above): credentials, storage, shares and folders pickers; every shipped package in generated projects | Each passes the storage contract against its container. From a Linux server, the File Explorer browses an SMB share with a Vault credential, and a Worker scan reads it |
+| C9 | **OneDrive and SharePoint** | installed `Ternary.Gears.Connectors.Microsoft365` (above): app and sign-in credentials, one storage kind for a OneDrive or a SharePoint library, site, library and folder pickers, 3 nodes | The storage contract passes against the fake; installed into a project, the File Explorer browses a library and a OneDrive, and a Worker scan reads them |
+| C10 | **Box** | installed `Ternary.Gears.Connectors.Box`: extra token parameters on OAuth 2 client credentials, Box's app and sign-in credentials, storage, folder picker, 2 nodes | As C9's (a folder shared with an app's service account) |
+| C11 | **Dropbox** | installed `Ternary.Gears.Connectors.Dropbox`: sign-in, storage (team space too), folder picker, Share link | As C9's |
+| C12 | **OnBase, REST** | planned from the user's notes | — |
+| C13 | **OnBase, bare metal** | planned from the user's notes: reading the OnBase database, ingesting through tagged index files | — |
 
 **Order:** C1 and C2 first, so new work starts in the new shape. C3 and C4 are independent of
 each other. C6 needs C3 and C5.
 C8 needs only C1; within it the order is SMB, SFTP, then WebDAV.
+C9, C10 and C11 need C3 and C5 (as C6 did), and come in that order.
+C12 and C13 wait for the user's notes, and are independent of C9–C11. C13 needs C4.
 
 S3 proves the shipped path, and Google Drive proves the installable path. That's the reason
 Google Drive isn't shipped.
@@ -449,6 +639,24 @@ Google Drive isn't shipped.
 8. **SMB, SFTP and WebDAV: shipped or installed?** Shipped, like S3.
 9. **SMBLibrary's LGPL-3.0:** fine, used unmodified from NuGet, with its notice shipped.
 
+### C9–C13 decisions
+
+The user, 2026-12-16:
+10. **Shipped or installed?** Installed, like Google Drive.
+11. **OneDrive and SharePoint: one connector or two?** One, if it can offer both. Graph makes
+    them the same kind of drive, so it's one connector with one storage kind whose location picks
+    either.
+12. **OnBase:** two ways in, REST and bare metal (database reads plus tagged index files). Work
+    starts after the user's notes on both.
+
+Decided as recommended, the user, 2026-12-16:
+13. **Microsoft's first credentials:** *an app's secret and a sign-in, both in C9.* A
+    certificate comes when a tenant asks for it.
+14. **Box's first credentials:** *the Client Credentials Grant and a sign-in.* JWT
+    comes when asked.
+15. **Personal OneDrive accounts:** *yes, by signing in with the `common` tenant.*
+    It costs only the tenant field's help text.
+
 ## Tracker
 
 | # | Phase | State |
@@ -460,6 +668,11 @@ Google Drive isn't shipped.
 | C5 | Installed connectors | done, 2026-12-15 |
 | C6 | Google Drive | done, 2026-12-15, against the fake Drive; a real account runs the contract with `GEARS_GOOGLE_DRIVE`. Not yet published to nuget.org |
 | C8 | File servers | Done, 2026-12-15: SMB, SFTP and WebDAV, each shipped, with its exit test |
+| C9 | OneDrive and SharePoint | done, 2026-12-16, against the fake Graph; a real tenant runs the contract with `GEARS_MICROSOFT_365`. A personal OneDrive works for real (2026-12-18, the OneDrive personal sign-in); SharePoint not yet tried for real. Not yet published to nuget.org |
+| C10 | Box | done, 2026-12-16, against the fake Box; a real enterprise runs the contract with `GEARS_BOX`. Not yet published to nuget.org |
+| C11 | Dropbox | done, 2026-12-16, against the fake Dropbox; a real account runs the contract with `GEARS_DROPBOX`. Not yet published to nuget.org |
+| C12 | OnBase, REST | waiting for the user's notes |
+| C13 | OnBase, bare metal | waiting for the user's notes |
 
 ## Log
 
@@ -833,3 +1046,149 @@ Google Drive isn't shipped.
     - WebDAV tests: 113 passed, 15 skipped.
     - `WebDavExitTests` runs over HTTPS now: the Vault test fills the fingerprint, saving pins it, and
       the Worker's scan goes through the pin.
+- **2026-12-16: C9–C13 planned** from the user's brief: OneDrive and SharePoint as one connector,
+  Box, Dropbox (lower priority), and Hyland OnBase two ways (REST, and bare metal: database reads
+  plus tagged index files).
+  - All are installed, like Google Drive (decisions 10–12). Decisions 13–15 were decided as
+    recommended.
+  - OnBase waits for the user's notes.
+  - The WebDAV row no longer lists Box, which ended WebDAV in 2019.
+- **2026-12-16: C9 done**: `Ternary.Gears.Connectors.Microsoft365` (`src/`, with its tests in
+  `tests/`). Like Google Drive, it isn't referenced by the server or shipped: `build/pack-local.ps1`
+  packs it, and an admin installs it.
+  - **No Microsoft SDK:** a REST client over `ConnectorHttp` (`GraphClient`). Addresses Graph hands
+    out already signed (downloads, upload sessions, copy monitors) go through a second client without
+    the credential. Next pages and delta links come back from outside as cursors, so they're used only
+    when they're on the credential's API address.
+  - **Credentials (decision 13):**
+    - `MicrosoftAppCredentials` (`microsoft-app`, Custom): tenant, client id and secret, scope,
+      sign-in and API addresses. It's Custom rather than a built-in client credentials shape so the
+      tenant is a field of its own. Its token comes from C3's `OAuth2Authentication`, and Entra ID's
+      usual refusals (`AADSTS7000215` and others) say what to check. The tenants `common`,
+      `organizations` and `consumers` are refused for an app;
+    - `MicrosoftSignInCredentials` (`microsoft-sign-in`, OAuth 2 sign-in): Microsoft's addresses for
+      `organizations`, and the scopes, as defaults. Its help says what to put for one tenant, or
+      `common` for personal accounts (decision 15);
+    - `MicrosoftCredentialTest`: an app's tenant and how many sites it finds (or, with
+      `Sites.Selected`, that it can't search and the site is pasted); a sign-in's person and OneDrive.
+  - **Storage (`Microsoft365`, `GraphStorageProvider`):** as designed above: SharePoint (a site by id
+    or pasted address, its Documents or a picked library) or OneDrive (the person's, or a user's for an
+    app), a folder, and Delete for good. Uploads up to 4 MB go in one request, larger ones in 10 MB
+    parts of a session. A stream of unknown length over 4 MB is kept in a temporary file first, since
+    a session needs the length up front. Names are compared ignoring case, as SharePoint does.
+  - **Pickers:** sites (search, or a pasted address), libraries (a site's, or a user's drives), and
+    folders (the top's, or a search), each with its path.
+  - **Nodes:** Export as PDF (Graph's conversion), Share link, and Set columns (numbers and true/false
+    are sent as such).
+  - **Shared code:** nothing moved to Core yet. The folder-path cache and the upload loop look like
+    Drive's but differ in the details; Box (C10) will show what's really shared.
+  - **Tests:**
+    - `FakeMicrosoftGraph` (in `Testing/`, compiled into the server tests as Drive's fake is).
+    - The storage contract on a SharePoint library through an app, and on a personal OneDrive through
+      a sign-in (106 run with the real-tenant class, 42 skipped: that class without
+      `GEARS_MICROSOFT_365`, parts, and seeking in a range).
+    - 22 connector tests: sign-in and refusals, locations, the recycle bin, case, columns, the change
+      feed across pages, pickers and nodes.
+    - `Microsoft365ExitTests`: installed from a feed, the app's test, the site and folder pickers, a
+      library storage and a OneDrive storage, the File Explorer's changes, and the Worker's scan. The
+      fake host Drive's exit test had is now `HandlerHost`, shared by both.
+  - **Not yet tried against a real tenant.**
+- **2026-12-16: C10 done**: `Ternary.Gears.Connectors.Box` (`src/`, with its tests in `tests/`),
+  installed like C9's, and packed by `build/pack-local.ps1`.
+  - **Core (C3):** `OAuth2ClientCredentialsBase.TokenParameters`, extra `name=value&…` fields for a
+    client credentials token request (Box's subject; Auth0's `audience`). They can't replace the
+    grant's fields or the client's id and secret, and they're part of the kept token's key.
+    `OAuth2.Pairs` reads them, and the sign-in's extra parameters too. One new Core test.
+  - **No Box SDK:** `BoxClient` over `ConnectorHttp`, with an upload client that tries once (so
+    content streams) and a plain client for Box's signed download address.
+  - **Credentials (decision 14):**
+    - `BoxAppCredentials` (`box-app`, Custom): client id and secret, the enterprise or a user and its
+      id, As-User, and Box's addresses. It becomes an `OAuth2ClientCredentials` with the subject as
+      token parameters. Box's refusals say what to check (the admin's authorization, the secret, the
+      subject's id);
+    - `BoxSignInCredentials` (`box-sign-in`): Box's addresses, no PKCE, and As-User;
+    - `BoxCredentialTest`: who it signs in as, and how many items All Files has at the top.
+  - **Storage (`Box`, `BoxStorageProvider`):** as designed above. Paths come from `path_collection`,
+    a write asks the preflight check what holds the name, whole reads are checked against the
+    SHA-1, and the change feed reads moved and renamed folders' contents.
+  - **Picker:** `box.folders`. **Nodes:** `box.share-link` and `box.set-metadata`.
+  - **Shared code:** still nothing moved to Core. Box's paths come with each item (no folder cache)
+    and its sessions differ from Graph's and Drive's (Box sets the part size and wants SHA-1
+    digests), so the loops have little in common. The stream helpers (`PrefixStream`,
+    `PartStream`) are copied in each connector. If Dropbox (C11) needs them too, they move to Core.
+  - **Tests:**
+    - `FakeBox` (in `Testing/`, compiled into the server tests): accounts see their own items and
+      folders shared with them, as a service account does. It covers As-User, rotating refresh
+      tokens, preflight checks, multipart and session uploads with digests and a commit that answers
+      202 once, metadata templates, the trash and the event stream.
+    - The storage contract on a folder shared with an app's service account, and on a person's All
+      Files through a sign-in. Its 127 tests in all: 85 pass and 42 are skipped (the real-Box class
+      without `GEARS_BOX`, and parts). Large writes go through sessions whether or not the length
+      is known; a wrong length abandons the session.
+    - 17 connector tests and 4 cases: the app's subject and kept token, As-User, refusals, the
+      sign-in's rotation, the folder and its paths, what a service account sees, the SHA-1 check,
+      the trash, case and new versions, properties, moves and copies, the change feed across pages
+      (with a renamed folder and one moved out), the picker and the nodes.
+    - `BoxExitTests`, as C9's. `HandlerHost` now forwards a body on any method, since Box's
+      preflight check is an `OPTIONS` with a body.
+    - Core: 595 tests, with only the known de-CH culture failure.
+  - **Not yet tried against a real Box enterprise.**
+- **2026-12-16: C11 done**: `Ternary.Gears.Connectors.Dropbox` (`src/`, with its tests in
+  `tests/`), installed like C9's and C10's, and packed by `build/pack-local.ps1`. No Core changes.
+  - **No Dropbox SDK:** `DropboxClient` over `ConnectorHttp`. JSON calls go to the API address;
+    uploads and downloads go to the content address, with their arguments in `Dropbox-API-Arg`
+    (non-ASCII escaped). Uploads use a client that tries once. `DropboxContentHash` works out
+    Dropbox's hash as content goes by.
+  - **Credentials:** `DropboxSignInCredentials` (`dropbox-sign-in`): Dropbox's addresses, scopes,
+    PKCE and `token_access_type=offline` as defaults. `DropboxCredentialTest` says who's signed
+    in, whether there's a team space, and what's at the top.
+  - **Storage (`Dropbox`, `DropboxStorageProvider`):** as designed above. A deleted folder isn't
+    reported by the change feed (Dropbox gives no id for it).
+  - **Picker:** `dropbox.folders` (either space). **Node:** `dropbox.share-link`.
+  - **Shared code:** the stream helpers aren't copied again; Dropbox uses Ternary.Data's
+    `StorageStreams.Range` for a range a server answers whole. What's left that the cloud
+    connectors share is small (the hash-checking stream's shape), so nothing moves to Core.
+  - **Tests:**
+    - `FakeDropbox` (in `Testing/`, compiled into the server tests): accounts with their own space
+      and a team's, metadata by path or `id:` (with a path after it), list and change cursors that
+      expire on request, revisions that keep a moved or deleted file's id, uploads and sessions
+      that check each content hash and their offsets, deleting (for good only on a team), search,
+      shared links, and the sign-in: an authorize address with PKCE, the code exchange, and
+      refreshes.
+    - The storage contract on a folder of a person's own space, and on all of a team space. Its
+      123 tests in all: 81 pass and 42 are skipped (the real-account class without
+      `GEARS_DROPBOX`, and parts). Large writes of 4 MB + 1, 16 MB and 16 MB + 17, with the
+      length known or not; a wrong length is never finished.
+    - 13 connector tests: the sign-in and its lasting refresh token, the folder by id or path,
+      the team space, the content hash check, deleting (recoverable, refused for good on a
+      personal account, for good on a team), case and overwrite, moves and copies, listing pages,
+      the change feed across pages (a rename, a folder rename, a file moved out, a deletion, and
+      an expired cursor), the picker in either space, and the node.
+    - `DropboxExitTests`, as C10's, but the sign-in connects through Connect (PKCE, the callback,
+      a refresh token) against the fake.
+  - **Not yet tried against a real Dropbox.**
+- **2026-12-17: fixes from trying a personal OneDrive**
+  - **Pickers:** a connector's own exception in an options source comes back as a Platform error
+    with its message (`ConnectorRegistry.OptionsAsync`, so on the server and in the Worker), not
+    "Something went wrong on the server".
+  - **Studio's location form:** it honors `[ShownWhen]` as the pipeline inspector does, and shows
+    choices with a capital (OneDrive, not oneDrive). Microsoft's Site and Library show for SharePoint
+    only, and User for OneDrive only.
+  - **Microsoft 365:**
+    - the Site picker asks Graph nothing for a OneDrive, and a library left over from choosing
+      SharePoint is ignored there;
+    - Graph's "SPO license" answer says how to sign in as the account itself;
+    - the sign-in's test spots a guest (`#EXT#`);
+    - a new `microsoft-personal` shape, "OneDrive personal sign-in". With it, SharePoint is
+      refused, with what to set.
+  - **Runs started with no node** (the editor's Run): with several entry nodes, a run starts at
+    the one Manual trigger, as an index pipeline's schedule and Scan now have. Before, it was
+    refused.
+  - **Tests:**
+    - Microsoft 365: 128, with 42 skipped;
+    - Pipelines: 325, with 33 skipped;
+    - Core: 595, with only the known de-CH failure;
+    - `Microsoft365ExitTests` passes.
+- **2026-12-18:** the user signed in to a real personal OneDrive with the OneDrive personal
+  sign-in, and set up its storage and an index pipeline. They report that everything works.
+  SharePoint and a work or school OneDrive are still untried against a real tenant.

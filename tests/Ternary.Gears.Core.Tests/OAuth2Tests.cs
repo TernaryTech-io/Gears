@@ -170,6 +170,27 @@ public class OAuth2Tests
     }
 
     [Fact]
+    public async Task A_client_credentials_request_takes_extra_token_parameters_and_keeps_a_token_for_each()
+    {
+        var provider = new FakeHttpHandler().Answer(HttpStatusCode.OK, TokenJson("enterprise")).Answer(HttpStatusCode.OK, TokenJson("user"));
+        using var authentication = new OAuth2Authentication(provider);
+        var enterprise = Client();
+        enterprise.TokenParameters = "box_subject_type=enterprise&box_subject_id=123&client_id=ignored";
+        var user = Client();
+        user.TokenParameters = "box_subject_type=user&box_subject_id=456";
+
+        var first = await authentication.ClientTokenAsync(enterprise, Token);
+        var second = await authentication.ClientTokenAsync(user, Token);
+        var again = await authentication.ClientTokenAsync(enterprise, Token);
+
+        Assert.Equal(("enterprise", "user", "enterprise"), (first.AccessToken, second.AccessToken, again.AccessToken));
+        Assert.Equal(2, provider.Requests.Count);
+        var form = Form(provider.Requests[0].Body!);
+        Assert.Equal(("enterprise", "123", "client-1"), (form["box_subject_type"], form["box_subject_id"], form["client_id"]));
+        Assert.Equal("Extra token parameters", ConnectorRegistry.BuiltIn.Shape("oauth2Client")!.Fields.Single(f => f.Name == "tokenParameters").Label);
+    }
+
+    [Fact]
     public async Task A_sign_in_uses_its_kept_token_and_says_when_it_isnt_connected_or_has_expired()
     {
         var clock = new Clock(Noon);
