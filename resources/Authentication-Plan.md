@@ -138,7 +138,7 @@ Needed before back-channel logout can work.
 - An `ITicketStore` keeps the authentication ticket in `gears_sessions`, and the cookie carries
   only its id. Idle and absolute limits are checked against the stored session.
 - **Account › Sessions:** your signed-in sessions, with "sign out" for each and "sign out
-  everywhere".
+  other sessions". Changing your password ends your other sessions.
 - **Users page:** an admin ends a user's sessions. Disabling a user ends them too.
 - Expired sessions are cleaned up by the server's existing background work.
 
@@ -368,7 +368,7 @@ renamed login still finds the same user.
 | # | Phase | State |
 |---|---|---|
 | AU1 | Break-glass and sign-in basics | done, 2026-12-18 (see the log). Not yet tried behind a real proxy |
-| AU2 | Sessions on the server | planned |
+| AU2 | Sessions on the server | done, 2026-12-18 (see the log). A real restart not tried by hand |
 | AU3 | OpenID Connect | planned |
 | AU4 | Group and role mapping | planned |
 | AU5 | Logout | planned |
@@ -441,3 +441,39 @@ renamed login still finds the same user.
   - **Not done:** trying it behind a real TLS proxy in Docker, which was one of the exit checks.
     The forwarded-headers path isn't covered by a test, because the test server has no client
     address.
+- 2026-12-18: **AU2 done.**
+  - **Ticket store:** `GearsTicketStore` (`ITicketStore`) keeps each ticket in `gears_sessions`
+    (`GearsSession`), protected with Data Protection. The cookie carries only the session id.
+    - The stored ticket names its session (`gears:session` claim), so a request knows which
+      session it belongs to (`HttpContext.CurrentSessionId`).
+    - A session ends after `IdleTimeout` without a request, and at its absolute expiry. "Last
+      seen" is written at most once a minute, and a write that conflicts is ignored (renewals
+      try twice).
+    - A ticket that can't be read (the Data Protection keys changed) counts as ended.
+  - **A new session at every sign-in:** `FreshSessionOnSignIn`. Left alone, ASP.NET writes a
+    sign-in from a browser that has a session into that session, under its old id. That's session
+    fixation, and a different user would take over the old row. So on the sign-in endpoints the
+    session cookie is hidden from the request, and the old session is ended once the sign-in
+    succeeds.
+  - **`SessionService`** (Core): list, end one, end all (optionally keeping one), and prune.
+    - Disabling a user, an admin's password reset and `reset-admin` end all of the user's
+      sessions.
+    - Changing your own password ends your other sessions.
+    - `SignInCleanupService` (renamed from `SignInLogCleanupService`) prunes ended sessions and
+      old events hourly.
+  - **API:**
+    - your own sessions: `GET /api/auth/sessions`, `DELETE /api/auth/sessions/{id}` (ending
+      the current one signs the browser out), `POST /api/auth/sessions/end-others`;
+    - admins: `GET` and `DELETE /api/users/{id}/sessions`.
+    - Ending sessions is logged as `SessionsEnded`.
+  - **Studio:**
+    - Account has a Sessions panel: the browser, sign-in time, last active, the address, "End",
+      and "Sign out other sessions".
+    - Users has "Sign out everywhere".
+  - **Tests:** `SessionTests` cover ending from another browser, deleting the row on the server, a
+    new session at every sign-in, ending the current session and the others, admins and
+    disabling, password changes and resets, and the idle timeout and pruning. Plus
+    `Sessions_EndOnlyTheirUsers_AndDisablingOrAResetEndsThemAll` in Core.
+  - **Restarts:** sessions survive a restart by design: the row is in the database and the keys
+    are on disk. The test harness can't restart onto the same database, so that's covered only by
+    deleting the row on the server, which signs the browser out.

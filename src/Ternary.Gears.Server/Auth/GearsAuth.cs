@@ -43,6 +43,10 @@ public static class GearsAuth
     {
         services.Configure<SignInOptions>(configuration.GetSection(SignInOptions.Section));
         services.AddSingleton<SignInThrottle>();
+        // Sessions on the server (AU2): the cookie carries only a session id.
+        services.AddSingleton<GearsTicketStore>();
+        services.AddOptions<CookieAuthenticationOptions>(Cookie)
+            .PostConfigure<GearsTicketStore>((options, store) => options.SessionStore = store);
         services.AddRateLimiter(limiter =>
         {
             limiter.AddPolicy(SignInRateLimit, context =>
@@ -148,6 +152,10 @@ public static class GearsAuth
         services.GetRequiredService<UserService>().SignedIn(user, now.UtcDateTime);
         services.GetRequiredService<SignInLog>().Record(user, null, method, SignInOutcome.Success, context.ClientIp(), context.UserAgent());
     }
+
+    /// <summary>The id of the session this request belongs to, or <see langword="null"/> (a token, or nobody signed in).</summary>
+    public static Key? CurrentSessionId(this HttpContext context)
+        => context.User.FindFirstValue(GearsTicketStore.SessionClaim) is { } value && Key.TryParse(value, out var id) ? id : null;
 
     /// <summary>The client's address, as Gears sees it (through trusted proxies).</summary>
     public static string? ClientIp(this HttpContext context) => context.Connection.RemoteIpAddress?.ToString();

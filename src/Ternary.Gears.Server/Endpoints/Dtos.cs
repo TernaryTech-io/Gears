@@ -51,6 +51,16 @@ public sealed record DeviceDto(string DeviceCode, string UserCode, string Verifi
 
 public sealed record PollDto(DeviceTokenStatus Status, UserDto? User);
 
+/// <summary>A signed-in session; <paramref name="Current"/> is the one asking.</summary>
+public sealed record SessionDto(string Id, DateTime Created, DateTime LastSeen, DateTime AbsoluteExpiry, string Method, string? Ip, string? UserAgent, bool Current)
+{
+    public static SessionDto From(GearsSession session, Ternary.Data.Key? current)
+        => new(session.Id.ToString(), Utc(session.Created), Utc(session.LastSeen), Utc(session.AbsoluteExpiry), session.Method,
+            session.Ip, session.UserAgent, session.Id == current);
+
+    private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
+}
+
 // What the API accepts.
 
 public sealed record StartActivationRequest(string SetupCode, string InstanceName, string? Email, string? Name, string? Password);

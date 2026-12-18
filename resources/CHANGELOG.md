@@ -10,6 +10,12 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-18
+- **Sessions on the server (Authentication plan, AU2).**
+  - The cookie carries only a session id, and the ticket is kept in the database.
+  - Every sign-in starts a new session.
+  - **Account › Sessions:** ends one session, or all the others.
+  - **Users › Sign out everywhere.**
+  - Disabling a user, a password reset, or changing your password ends sessions.
 - **Sign-in (Authentication plan, AU1).** Gears signs people in itself, and the Ternary platform
   only licenses.
   - **Fixed:** a new user's temporary password left them on the sign-in page with "Change your

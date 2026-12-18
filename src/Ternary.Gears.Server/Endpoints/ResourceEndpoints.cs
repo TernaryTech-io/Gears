@@ -43,6 +43,24 @@ internal static class ResourceEndpoints
             return Results.Ok(UserDto.From(user, service));
         });
 
+        users.MapGet("/{id}/sessions", (string id, SessionService sessions, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            var current = context.CurrentSessionId();
+            return Results.Ok(sessions.List(ParseKey(id, "user")).Select(s => SessionDto.From(s, current)));
+        });
+
+        // Signs a user out everywhere (their access tokens stay; they're on the user's Account page).
+        users.MapDelete("/{id}/sessions", (string id, SessionService sessions, UserService service, SignInLog log, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            var user = service.Get(ParseKey(id, "user"));
+            var ended = sessions.EndAll(user.Id);
+            if (ended > 0)
+                log.Record(user, null, "admin", SignInOutcome.SessionsEnded, context.ClientIp(), context.UserAgent());
+            return Results.Ok(new { ended });
+        });
+
         // The sign-in log, newest first: everyone's, or one user's.
         users.MapGet("/sign-ins", (string? user, int? limit, SignInLog log, HttpContext context) =>
         {

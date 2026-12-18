@@ -51,6 +51,9 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   - `Gears:TrustedProxies` (`Gears__TrustedProxies__0`, …) to the proxy's address or network
     (`172.16.0.0/12` covers Docker's default networks). Without it, everyone seems to come from
     the proxy's address, so they share the sign-in rate limit, and the log shows the proxy.
+- **Sessions** are kept in the Gears database: the cookie holds only an id. Account › Sessions
+  lists yours and ends them, and Users › Sign out everywhere ends someone else's. Disabling a
+  user, resetting a password (`reset-admin` too) or changing your own ends sessions.
 - **Limits,** under `Gears:SignIn`:
   - `IdleTimeout` (8 hours) and `AbsoluteTimeout` (7 days);
   - `MaxFailures` (10) failed sign-ins in a row, for one email from one address, locks that

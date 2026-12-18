@@ -22,7 +22,11 @@ export interface User {
   lastSignIn: string | null
 }
 
-export type SignInOutcome = 'Success' | 'WrongPassword' | 'UnknownEmail' | 'Disabled' | 'NoPassword' | 'LockedOut' | 'SignedOut' | 'PasswordReset'
+export type SignInOutcome = 'Success' | 'WrongPassword' | 'UnknownEmail' | 'Disabled' | 'NoPassword' | 'LockedOut' | 'SignedOut' | 'PasswordReset' | 'SessionsEnded'
+/** A signed-in browser session; `current` is this one. */
+export interface Session {
+  id: string; created: string; lastSeen: string; absoluteExpiry: string; method: string; ip: string | null; userAgent: string | null; current: boolean
+}
 /** An entry of the sign-in log. */
 export interface SignInEvent {
   at: string; userId: string | null; email: string; method: string; outcome: SignInOutcome; ip: string | null; userAgent: string | null
@@ -1638,6 +1642,11 @@ export const api = {
   directory: () => request<DirectoryUser[]>('GET', '/users/directory'),
   createUser: (body: { email: string; name: string; password: string | null; isAdmin: boolean }) => request<User>('POST', '/users', body),
   updateUser: (id: string, body: { name?: string; isAdmin?: boolean; disabled?: boolean; breakGlass?: boolean }) => request<User>('PATCH', `/users/${id}`, body),
+  sessions: () => request<Session[]>('GET', '/auth/sessions'),
+  endSession: (id: string) => request<void>('DELETE', `/auth/sessions/${id}`),
+  endOtherSessions: () => request<{ ended: number }>('POST', '/auth/sessions/end-others'),
+  userSessions: (userId: string) => request<Session[]>('GET', `/users/${userId}/sessions`),
+  endUserSessions: (userId: string) => request<{ ended: number }>('DELETE', `/users/${userId}/sessions`),
   signIns: (userId?: string) => request<SignInEvent[]>('GET', `/users/sign-ins${userId ? `?user=${encodeURIComponent(userId)}` : ''}`),
   resetPassword: (id: string) => request<{ temporaryPassword: string }>('POST', `/users/${id}/reset-password`),
 

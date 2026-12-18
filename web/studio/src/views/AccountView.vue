@@ -1,11 +1,12 @@
 <script setup lang="ts">
-// The signed-in user's own account: profile, password and access tokens. More to come
-// (linked sign-ins, sessions, preferences).
+// The signed-in user's own account: profile, password, sessions and access tokens. More to come
+// (linked sign-ins, preferences).
 import { ref } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText } from '../api'
 import StudioPage from '../components/StudioPage.vue'
 import TokensPanel from '../components/TokensPanel.vue'
+import SessionsPanel from '../components/SessionsPanel.vue'
 import { initials } from '../format'
 import { session } from '../session'
 import AiNotesCard from '../components/ai/AiNotesCard.vue'
@@ -31,7 +32,7 @@ async function saveName() {
 </script>
 
 <template>
-  <StudioPage title="Account" description="Your profile, password and access tokens.">
+  <StudioPage title="Account" description="Your profile, password, sessions and access tokens.">
     <div class="row row-cards">
       <div class="col-lg-8">
         <TCard v-if="session.user" class="h-100">
@@ -82,6 +83,8 @@ async function saveName() {
     </div>
 
     <AiNotesCard v-if="aiStatus?.available" />
+
+    <SessionsPanel />
 
     <TokensPanel />
   </StudioPage>

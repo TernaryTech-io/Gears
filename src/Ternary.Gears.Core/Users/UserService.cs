@@ -12,7 +12,8 @@ namespace Ternary.Gears.Users;
 /// at least one enabled admin, and at least one enabled break-glass admin
 /// (<see cref="GearsUser.BreakGlass"/>).
 /// </summary>
-public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, LicenseService licenses, IPasswordHasher<GearsUser> hasher)
+/// <remarks>Disabling a user or resetting their password ends their sessions (<see cref="SessionService"/>).</remarks>
+public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, LicenseService licenses, IPasswordHasher<GearsUser> hasher, SessionService sessions)
 {
     /// <summary>The shortest password accepted.</summary>
     public const int MinimumPasswordLength = 12;
@@ -129,7 +130,9 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
         user.MustChangePassword = true;
         user.Disabled = false;
         user.BreakGlass = true;
-        return (db.Update(user), temporary);
+        var saved = db.Update(user);
+        sessions.EndAll(user.Id);
+        return (saved, temporary);
     }
 
     /// <summary>
@@ -231,7 +234,7 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
         db.Update(user);
     }
 
-    /// <summary>Sets a random temporary password that must be changed at next sign-in.</summary>
+    /// <summary>Sets a random temporary password that must be changed at next sign-in, and ends the user's sessions.</summary>
     /// <returns>The temporary password, to give to the user.</returns>
     public string ResetPassword(Key userId)
     {
@@ -241,6 +244,7 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
         user.PasswordHash = hasher.HashPassword(user, temporary);
         user.MustChangePassword = true;
         db.Update(user);
+        sessions.EndAll(user.Id);
         return temporary;
     }
 
@@ -284,7 +288,10 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
             throw new GearsException(GearsError.Conflict, "Gears needs at least one enabled admin.");
         if ((!user.BreakGlass || user.Disabled) && !All().Any(u => u.Id != user.Id && u.BreakGlass && u.IsAdmin && !u.Disabled))
             throw new GearsException(GearsError.Conflict, "Gears needs at least one enabled break-glass admin, who can always sign in with a password.");
-        return db.Update(user);
+        var saved = db.Update(user);
+        if (disabled == true)
+            sessions.EndAll(user.Id);
+        return saved;
     }
 
     /// <summary>Changes a user's own display name.</summary>

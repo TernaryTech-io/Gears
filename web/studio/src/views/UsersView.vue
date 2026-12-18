@@ -25,10 +25,11 @@ const columns: TableColumn<User>[] = [
 ]
 const outcomeLabel: Record<SignInOutcome, string> = {
   Success: 'Signed in', WrongPassword: 'Wrong password', UnknownEmail: 'Unknown email', Disabled: 'Disabled user',
-  NoPassword: 'No password', LockedOut: 'Locked out', SignedOut: 'Signed out', PasswordReset: 'Password reset'
+  NoPassword: 'No password', LockedOut: 'Locked out', SignedOut: 'Signed out', PasswordReset: 'Password reset',
+  SessionsEnded: 'Sessions ended'
 }
 const outcomeColor = (outcome: SignInOutcome) =>
-  outcome === 'Success' ? 'success' : outcome === 'SignedOut' || outcome === 'PasswordReset' ? 'neutral' : outcome === 'LockedOut' ? 'error' : 'warning'
+  outcome === 'Success' ? 'success' : outcome === 'SignedOut' || outcome === 'PasswordReset' || outcome === 'SessionsEnded' ? 'neutral' : outcome === 'LockedOut' ? 'error' : 'warning'
 const signInColumns: TableColumn<SignInEvent>[] = [
   { key: 'at', label: 'When' },
   { key: 'email', label: 'Email' },
@@ -99,6 +100,13 @@ function actions(user: User): DropdownItem[][] {
       })
     }
   ], [
+    {
+      label: 'Sign out everywhere', icon: 'logout',
+      onSelect: () => run(async () => {
+        const { ended } = await api.endUserSessions(user.id)
+        notice.value = ended ? `Signed ${user.email} out of ${ended} session${ended === 1 ? '' : 's'}.` : `${user.email} wasn't signed in.`
+      })
+    },
     {
       label: user.disabled ? 'Enable' : 'Disable', icon: user.disabled ? 'user-check' : 'user-x',
       color: user.disabled ? undefined : 'error',

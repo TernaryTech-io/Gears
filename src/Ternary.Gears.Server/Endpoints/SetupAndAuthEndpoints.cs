@@ -53,7 +53,7 @@ internal static class SetupAndAuthEndpoints
         return api;
     }
 
-    /// <summary><c>/api/auth</c>: password sign-in, sign-out, the current user, password changes.</summary>
+    /// <summary><c>/api/auth</c>: password sign-in, sign-out, the current user, password changes, and your sessions.</summary>
     public static RouteGroupBuilder MapAuthEndpoints(this RouteGroupBuilder api)
     {
         var auth = api.MapGroup("/auth");
@@ -103,11 +103,42 @@ internal static class SetupAndAuthEndpoints
         auth.MapPatch("/me", (UpdateMeRequest request, UserService users, HttpContext context) =>
             Results.Ok(Me(context, users.Rename(context.CurrentUser().Id, request.Name)))).RequireAuthorization();
 
-        auth.MapPost("/password", (ChangePasswordRequest request, UserService users, HttpContext context) =>
+        // A new password ends your other sessions: whoever knew the old one is signed out.
+        auth.MapPost("/password", (ChangePasswordRequest request, UserService users, SessionService sessions, SignInLog log, HttpContext context) =>
         {
             var user = context.CurrentUser();
             users.ChangePassword(user.Id, request.CurrentPassword, request.NewPassword);
+            if (sessions.EndAll(user.Id, keep: context.CurrentSessionId()) > 0)
+                log.Record(user, null, "password-change", SignInOutcome.SessionsEnded, context.ClientIp(), context.UserAgent());
             return Results.NoContent();
+        }).RequireAuthorization();
+
+        auth.MapGet("/sessions", (SessionService sessions, HttpContext context) =>
+        {
+            var current = context.CurrentSessionId();
+            return Results.Ok(sessions.List(context.CurrentUser().Id).Select(s => SessionDto.From(s, current)));
+        }).RequireAuthorization();
+
+        // Ending the current session signs this browser out too.
+        auth.MapDelete("/sessions/{id}", async (string id, SessionService sessions, SignInLog log, HttpContext context) =>
+        {
+            var user = context.CurrentUser();
+            if (!Ternary.Data.Key.TryParse(id, out var key))
+                throw new GearsException(GearsError.NotFound, "No such session.");
+            sessions.End(user.Id, key);
+            log.Record(user, null, "user", SignInOutcome.SessionsEnded, context.ClientIp(), context.UserAgent());
+            if (key == context.CurrentSessionId())
+                await context.SignOutAsync(GearsAuth.Cookie);
+            return Results.NoContent();
+        }).RequireAuthorization();
+
+        auth.MapPost("/sessions/end-others", (SessionService sessions, SignInLog log, HttpContext context) =>
+        {
+            var user = context.CurrentUser();
+            var ended = sessions.EndAll(user.Id, keep: context.CurrentSessionId());
+            if (ended > 0)
+                log.Record(user, null, "user", SignInOutcome.SessionsEnded, context.ClientIp(), context.UserAgent());
+            return Results.Ok(new { ended });
         }).RequireAuthorization();
         return api;
     }

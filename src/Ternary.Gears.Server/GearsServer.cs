@@ -85,7 +85,7 @@ public static class GearsServer
             }
         });
         services.AddHostedService<CheckInService>();
-        services.AddHostedService<SignInLogCleanupService>();
+        services.AddHostedService<SignInCleanupService>();
         services.AddHostedService<AppResumeService>();
         services.AddHostedService<ViewCleanupService>();
         services.AddHostedService<ScheduleService>();
@@ -121,7 +121,7 @@ public static class GearsServer
             var (admin, temporary) = services.GetRequiredService<Users.UserService>().ResetFromServer(email);
             services.GetRequiredService<Users.SignInLog>().Record(admin, null, "server", Records.SignInOutcome.PasswordReset);
             output.WriteLine($"Temporary password for {admin.Email}: {temporary}");
-            output.WriteLine("They must change it when they sign in. Sessions already signed in stay signed in.");
+            output.WriteLine("They must change it when they sign in. Their sessions have been ended.");
             return 0;
         }
         catch (GearsException ex)
@@ -173,6 +173,7 @@ public static class GearsServer
             }
         };
         app.UseStaticFiles(files);
+        app.UseMiddleware<FreshSessionOnSignIn>();
         app.UseAuthentication();
         app.UseRateLimiter();
         app.UseMiddleware<SetupGate>();
@@ -279,8 +280,12 @@ internal sealed class PasswordChangeGate(RequestDelegate next)
     }
 }
 
-/// <summary>Deletes sign-in events older than <see cref="Users.SignInLog.Retention"/>, once a day.</summary>
-internal sealed class SignInLogCleanupService(Users.SignInLog log, ILogger<SignInLogCleanupService> logger) : BackgroundService
+/// <summary>
+/// Hourly: deletes ended sessions (past their absolute expiry, or idle too long) and sign-in
+/// events older than <see cref="Users.SignInLog.Retention"/>.
+/// </summary>
+internal sealed class SignInCleanupService(Users.SignInLog log, Users.SessionService sessions,
+    Microsoft.Extensions.Options.IOptionsMonitor<SignInOptions> options, ILogger<SignInCleanupService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -291,13 +296,14 @@ internal sealed class SignInLogCleanupService(Users.SignInLog log, ILogger<SignI
             {
                 try
                 {
+                    sessions.Prune(options.CurrentValue.IdleTimeout);
                     log.Prune();
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    logger.LogWarning(ex, "Old sign-in events couldn't be deleted.");
+                    logger.LogWarning(ex, "Ended sessions or old sign-in events couldn't be deleted.");
                 }
-                await Task.Delay(TimeSpan.FromDays(1), stoppingToken);
+                await Task.Delay(TimeSpan.FromHours(1), stoppingToken);
             }
         }
         catch (OperationCanceledException)

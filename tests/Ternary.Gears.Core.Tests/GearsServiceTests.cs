@@ -243,6 +243,37 @@ public class GearsServiceTests
     }
 
     [Fact]
+    public async Task Sessions_EndOnlyTheirUsers_AndDisablingOrAResetEndsThemAll()
+    {
+        using var host = new GearsHost(Edition.Enterprise);
+        var admin = await host.ActivateAsync();
+        var user = host.Users.Create("user@example.com", "User", "correct horse battery");
+        var db = host.Services.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>();
+        var sessions = host.Services.GetRequiredService<Users.SessionService>();
+        GearsSession Open(GearsUser who, DateTime lastSeen) => db.Insert(new GearsSession
+        {
+            UserId = who.Id, Method = "password", Created = lastSeen, LastSeen = lastSeen, AbsoluteExpiry = DateTime.UtcNow.AddDays(7)
+        });
+        var mine = Open(admin, DateTime.UtcNow);
+        var theirs = Open(user, DateTime.UtcNow);
+        Open(user, DateTime.UtcNow);
+
+        Assert.Equal(GearsError.NotFound, Assert.Throws<GearsException>(() => sessions.End(admin.Id, theirs.Id)).Error);
+        Assert.Equal(1, sessions.EndAll(user.Id, keep: theirs.Id));
+        Assert.Equal(theirs.Id, Assert.Single(sessions.List(user.Id)).Id);
+        host.Users.Update(user.Id, null, null, disabled: true);
+        Assert.Empty(sessions.List(user.Id));
+
+        host.Users.ResetPassword(admin.Id);
+        Assert.Empty(sessions.List(admin.Id));
+        Assert.Null(sessions.Find(mine.Id));
+
+        Open(admin, DateTime.UtcNow.AddHours(-9));
+        Open(admin, DateTime.UtcNow);
+        Assert.Equal(1, sessions.Prune(TimeSpan.FromHours(8)));
+    }
+
+    [Fact]
     public async Task SignInLog_KeepsRecentEvents_AndPrunesOldOnes()
     {
         using var host = new GearsHost();

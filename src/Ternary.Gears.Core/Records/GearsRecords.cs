@@ -103,6 +103,39 @@ public class GearsUser : RecordBase, IGearsRecord
     public DateTime? LastSignIn { get; set; }
 }
 
+/// <summary>
+/// A signed-in Studio session (Authentication plan, AU2). The cookie carries only its id; the
+/// authentication ticket is kept here, so a session can be ended from the server.
+/// </summary>
+[DbTable("gears_sessions")]
+public class GearsSession : RecordBase, IGearsRecord
+{
+    /// <summary>The user.</summary>
+    [DbIndex]
+    public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>How they signed in: <c>password</c>, <c>setup</c> or <c>recovery</c>.</summary>
+    public string Method { get; set; } = string.Empty;
+
+    /// <summary>When they signed in, in UTC.</summary>
+    public DateTime Created { get; set; }
+
+    /// <summary>When the session was last used, in UTC (updated at most once a minute).</summary>
+    public DateTime LastSeen { get; set; }
+
+    /// <summary>When it ends however active, in UTC.</summary>
+    public DateTime AbsoluteExpiry { get; set; }
+
+    /// <summary>The client's address when last seen.</summary>
+    public string? Ip { get; set; }
+
+    /// <summary>The browser's user agent, shortened.</summary>
+    public string? UserAgent { get; set; }
+
+    /// <summary>The authentication ticket, serialized and protected with Data Protection.</summary>
+    public string Ticket { get; set; } = string.Empty;
+}
+
 /// <summary>What happened in a <see cref="SignInEvent"/>.</summary>
 public enum SignInOutcome
 {
@@ -121,7 +154,9 @@ public enum SignInOutcome
     /// <summary>Signed out.</summary>
     SignedOut,
     /// <summary>The password was set from the server (<c>reset-admin</c>) or by the recovery link.</summary>
-    PasswordReset
+    PasswordReset,
+    /// <summary>Sessions were ended: by the user, an admin, a password change, or disabling the user.</summary>
+    SessionsEnded
 }
 
 /// <summary>A sign-in, a failed one, or a sign-out, kept for <c>SignInLog.Retention</c>.</summary>
