@@ -90,6 +90,8 @@ public class ServerTests
         var user = await app.LoginAsync("new@example.com", "temporary password");
         await Problem(await user.GetAsync("/api/projects"), 403, "password_change_required");
         Assert.True((await Ok<JsonElement>(await user.GetAsync("/api/auth/me"))).GetProperty("mustChangePassword").GetBoolean());
+        // Signing in again (as anyone) works with the temporary password's cookie still there.
+        await Ok<JsonElement>(await user.PostAsJsonAsync("/api/auth/login", new { email = "new@example.com", password = "temporary password" }, Json));
 
         var change = await user.PostAsJsonAsync("/api/auth/password", new { currentPassword = "temporary password", newPassword = "my own passphrase" }, Json);
         Assert.Equal(204, (int)change.StatusCode);

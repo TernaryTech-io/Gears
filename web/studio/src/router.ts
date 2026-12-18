@@ -54,7 +54,9 @@ router.beforeEach(async to => {
   if (!session.user) await loadSession()
   if (to.meta.public) return session.user ? { name: 'projects' } : true
   if (!session.user) return { name: 'login', query: { next: to.fullPath } }
-  if (session.user.mustChangePassword && to.name !== 'change-password') return { name: 'change-password' }
+  // A temporary password allows nothing else, the license included: loading it here would be
+  // refused, and the refusal's redirect would restart this navigation, endlessly.
+  if (session.user.mustChangePassword) return to.name === 'change-password' ? true : { name: 'change-password' }
   if (to.meta.admin && !session.user.isAdmin) return { name: 'projects' }
   if (!session.license) await loadLicense()
   return true

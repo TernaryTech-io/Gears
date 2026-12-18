@@ -227,22 +227,33 @@ From the [Gears plan](archive/Gears-Plan.md) (API Builder).
 
 ## 7. Sign-in, security and the platform
 
-From the [Gears plan](archive/Gears-Plan.md) (Phase 9) and the
+From the [Authentication plan](Authentication-Plan.md) (2026-12-18), the
+[Gears plan](archive/Gears-Plan.md) (Phase 9) and the
 [Ternary platform plan](archive/Ternary-Platform-Plan.md).
 
-- **Planned: app sign-in for people who aren't project members** (issue #6). Today only Studio
-  users with a project role can open an app. It waits for SSO.
-- **Planned: SSO (Phase 9).**
-  - OpenID Connect, then SAML, for Gears users.
-  - An identity provider's group claim maps to a User Group per environment (File Storage
-    decision 7). Groups made in the Studio keep working beside them.
-- **Planned: link a Ternary account by email,** once the platform guarantees verified emails.
-- **Waiting: the Ternary platform.** It's a separate product: site, portal, identity, the
-  licensing API, and billing with row-level security tenancy. Gears codes against its frozen
-  contract and `DevLicensingClient` until it exists, then swaps the stub for it. Its open
-  decisions:
-  - identity: build (OpenIddict) or buy (Auth0, Entra External ID, Clerk, Keycloak, Supabase
-    Auth);
+**Changed 2026-12-18:** Gears signs people in itself, and the Ternary platform only licenses.
+"Sign in with Ternary" goes, and so does the earlier "link a Ternary account by email".
+
+- **Planned: a break-glass admin** (AU1). Setup through a Ternary account makes the first admin
+  with no password. (The temporary-password sign-in bug was fixed on 2026-12-18.)
+- **Planned: authentication, AU1–AU8** ([Authentication plan](Authentication-Plan.md)):
+  - break-glass admin, sign-in basics and sessions on the server;
+  - OpenID Connect, then SAML 2.0;
+  - group and role mapping with JIT provisioning;
+  - logout;
+  - Google, GitHub and Entra;
+  - CLI sign-in with SSO.
+  - An identity provider's group claim maps to a project role or a User Group per
+    environment (File Storage decision 7). Groups made in the Studio keep working beside them.
+- **Idea: SCIM provisioning and TOTP for password accounts** (AU9, AU10).
+- **Planned: app sign-in for people who aren't project members** (issue #6, AU11). Today only
+  Studio users with a project role can open an app. It waits for SSO.
+- **Waiting: the Ternary platform.** It's a separate product: site, portal, the licensing API,
+  and billing with row-level security tenancy. It no longer provides identity for Gears. Gears
+  codes against its frozen contract and `DevLicensingClient` until it exists, then swaps the
+  stub for it. Its open decisions:
+  - identity for the portal itself: build (OpenIddict) or buy (Auth0, Entra External ID, Clerk,
+    Keycloak, Supabase Auth);
   - billing: Stripe, or a merchant of record (Paddle, Lemon Squeezy);
   - hosting: Supabase, or Postgres on a VPS;
   - viewer caps and seat pricing.
@@ -251,7 +262,7 @@ From the [Gears plan](archive/Gears-Plan.md) (Phase 9) and the
   - rotating keys;
   - an imported certificate instead of a generated key;
   - a record of who revealed what, and when.
-- **Planned: device sign-in for `gears login`.** Today it's a pasted token only.
+- **Planned: browser sign-in for `gears login`** (AU8). Today it's a pasted token only.
 
 ## 8. Projects and environments
 

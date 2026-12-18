@@ -183,10 +183,13 @@ internal sealed class SetupGate(RequestDelegate next, SetupService setup)
     }
 }
 
-/// <summary>A user with a temporary password can only change it (or sign out, or see who they are).</summary>
+/// <summary>
+/// A user with a temporary password can only change it, sign out, see who they are, or sign in
+/// again (as themselves or someone else: a sign-in must never be refused for the cookie it replaces).
+/// </summary>
 internal sealed class PasswordChangeGate(RequestDelegate next)
 {
-    private static readonly string[] Allowed = ["/api/auth/me", "/api/auth/password", "/api/auth/logout", "/api/setup"];
+    private static readonly string[] Allowed = ["/api/auth/me", "/api/auth/password", "/api/auth/logout", "/api/auth/login", "/api/auth/ternary", "/api/setup"];
 
     public async Task InvokeAsync(HttpContext context)
     {

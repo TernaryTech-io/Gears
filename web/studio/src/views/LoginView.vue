@@ -16,9 +16,14 @@ const busy = ref(false)
 const device = ref<Device | null>(null)
 
 async function signedIn() {
+  // With a temporary password only the password change answers; the license loads after it.
+  if (session.user?.mustChangePassword) {
+    await router.push({ name: 'change-password' })
+    return
+  }
   await loadLicense()
   const next = typeof route.query.next === 'string' && route.query.next.startsWith('/') ? route.query.next : '/projects'
-  router.push(session.user?.mustChangePassword ? { name: 'change-password' } : next)
+  await router.push(next)
 }
 
 async function login() {

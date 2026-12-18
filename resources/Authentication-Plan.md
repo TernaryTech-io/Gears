@@ -1,0 +1,386 @@
+# Authentication: a plan (2026-12-18)
+
+Gears signs people in itself. **The Ternary platform only licenses**: it activates an instance
+and checks the license in, but no longer signs anyone in to Gears. This replaces the earlier
+idea that identity would come from the platform ([Ternary platform plan](archive/Ternary-Platform-Plan.md)),
+and fills in Phase 9 (SSO) of the [Gears plan](archive/Gears-Plan.md).
+
+The user's brief, 2026-12-18:
+1. Get basic sign-in working. Every instance has a break-glass admin account, whose password is
+   set in the setup wizard.
+2. SSO is the preferred way in: OpenID Connect first, SAML 2.0 second, as paid features.
+3. Users have an immutable identifier, never just an email. Provision users (and groups) where
+   possible.
+4. Always verify a token's signature, issuer, audience, expiry, and nonce and state. HTTPS
+   everywhere.
+5. Map identity-provider group claims to Gears roles through a maintained mapping table, with
+   just-in-time (JIT) provisioning.
+6. Idle and absolute session timeouts, and front- and back-channel logout, so sessions at the
+   identity provider don't linger.
+7. MFA stays with the identity provider (open to suggestions).
+8. Test first against FusionAuth (SAML) and Pocket ID (OIDC), then Google, GitHub and
+   Microsoft Entra ID.
+
+## What there is today
+
+| Part | Where | State |
+|---|---|---|
+| Schemes | `Server/Auth/GearsAuth.cs`: a policy scheme picks the access-token handler for `Bearer gears_…`, otherwise the cookie | done |
+| Cookie | `gears.session`: HttpOnly, `SameSite=Strict`, `SecurePolicy.SameAsRequest`, 12 hours sliding | **no absolute timeout; Strict and SameAsRequest both break SSO (below)** |
+| Current user | `GearsAuth.CurrentUser` reloads the user on each request | done: disabling a user or removing admin takes effect at once |
+| Password sign-in | `POST /api/auth/login`, `UserService.VerifyPassword` (Identity's `IPasswordHasher`, constant time for unknown emails), 12-character minimum, `PasswordChangeGate` for temporary passwords | done; **no rate limit or lockout** |
+| Setup | `SetupService`: a one-time setup code from the server's log, then activation by a Ternary account (device flow) or an offline license file | **Ternary activation creates the first admin with no password** (`SetupService.cs:78`) |
+| Ternary sign-in | `Server/Auth/TernarySignIn.cs`, "Sign in with Ternary" on `LoginView.vue` | to be removed |
+| External logins | `UserLogin { UserId, Provider, Subject }`, unique on (Provider, Subject); `UserService.Link`, `FindByExternalLogin` | done, used only for `ternary` |
+| Access tokens | `AccessTokenService`: `gears_…` personal tokens for the CLI, optional expiry | done; `gears login` takes a pasted token |
+| Apps | Gears' proxy forwards `X-Gears-User`, `X-Gears-Role` and `X-Gears-Groups`; `GearsHost.cs` makes them the request's user | done, so **SSO at the Gears level covers the apps too** |
+| User Groups | `GearsGroup` and `GearsGroupMember`, per project and environment (File Storage S6a) | done; made in the Studio only |
+| Editions | Community (free), Small Business, Department, Enterprise; `EditionLimits` gates projects, seats and viewers | **no feature gates yet** |
+| Proxies | no forwarded-headers handling, no public-URL setting | **missing** |
+| Data Protection | keys in `{DataPath}/keys`, so cookies survive restarts | done |
+| Schema changes | `GearsDatabase.EnsureCreated` adds a newer Gears' missing columns | done, so new record properties need no migration code |
+
+**Why basic sign-in wasn't working** (found and fixed 2026-12-18, before AU1):
+- **What happened:** a new user signed in with their temporary password. The sign-in worked,
+  but the Studio then loaded the license. `PasswordChangeGate` refused that request. Its redirect
+  restarted the router's navigation, which loaded the license again, and so on. The Studio stayed
+  on the sign-in page.
+- **The second error:** the next click (Sign in, or Sign in with Ternary) sent the new cookie.
+  The gate refused the sign-in endpoints themselves: "Change your temporary password first."
+- **The fix:**
+  - the gate lets `/api/auth/login` and `/api/auth/ternary` through;
+  - the router and the sign-in page go straight to Change password, without loading the license;
+  - `TemporaryPasswords_MustBeChangedFirst` now signs in again with the cookie present.
+
+**A separate problem, for AU1:** the default setup (and the only one in Dev mode) activates
+through a Ternary account. The first admin it creates has only a Ternary login and no password.
+Once the platform stops signing people in, that admin is locked out.
+
+**Two settings today would break SSO:**
+- **No forwarded headers.** Behind a reverse proxy that ends TLS, Gears sees `http://`. The cookie
+  isn't marked Secure (`SameAsRequest`), and the OIDC handler would build an `http://` redirect
+  URI, which identity providers refuse.
+- **`SameSite=Strict`.** After the identity provider redirects back (a cross-site navigation),
+  browsers don't send a Strict cookie on the redirects that follow. The user looks signed out
+  until they reload.
+
+## Shape of the design
+
+- **Identity providers are set up per instance,** by an admin on a new **Settings › Sign-in**
+  page. A mapping can target a project role or an environment's User Group, so one provider
+  serves every project.
+- **The Studio's cookie stays Gears' own session.** An identity provider's tokens only prove who
+  someone is at sign-in. Gears doesn't keep or forward their access tokens. It keeps only what
+  logout needs (the session id `sid`, and the ID token, protected, for `id_token_hint`).
+- **A user's identity at a provider is (provider, issuer, subject)**, never an email. Email is a
+  profile field that the provider updates at each sign-in.
+- **Sessions are kept on the server** (`ITicketStore`), so a session can be ended from outside:
+  by back-channel logout, an admin, or "sign out everywhere".
+- **Password sign-in never goes away.** Break-glass accounts can always use it. The admin decides
+  whether anyone else can.
+
+### New and changed records
+
+| Record | Table | Holds |
+|---|---|---|
+| `IdentityProvider` (new) | `gears_identity_providers` | Name, slug (for `/api/auth/sso/{slug}/…`), kind (`Oidc`, `GitHub`, `Saml`), enabled, the kind's settings as JSON (the secret through the existing `ISecretProtector`), JIT mode, allowed email domains or tenants, link-by-verified-email, sign-out-at-provider, required `amr` values |
+| `UserLogin` (changed) | `gears_user_logins` | Gains `Issuer`. `Provider` becomes the `IdentityProvider`'s id (not its slug, which can change) |
+| `GearsUser` (changed) | `gears_users` | Gains `BreakGlass`, `CreatedBy` (null for local, or the provider's id for a JIT user) and `LastSignIn` |
+| `GearsSession` (new) | `gears_sessions` | User, method, provider, the provider's `sid` and subject, the protected ID token, created, last seen, absolute expiry, IP, user agent, revoked |
+| `SignInEvent` (new) | `gears_sign_in_events` | Time, user (if known), email tried, method, provider, success or the failure reason, IP, user agent |
+| `GroupMapping` (new) | `gears_group_mappings` | Provider, the group's value in the claim (an id where the provider has one), and a target: instance admin, a project role, or a User Group |
+| `ProjectMember`, `GearsGroupMember` (changed) | | Gain `Source`: null when made by hand, or the provider's id when a mapping made it |
+
+## Phases
+
+### AU1: Break-glass and sign-in basics
+
+Makes password sign-in work on every instance, and gets the server ready for SSO.
+
+- **Setup always makes a password.** The Ternary path's Activate step only activates the
+  license. A last step, for both paths, asks for the first admin's email, name and password.
+  That admin is marked `BreakGlass`. The offline path already asks for these.
+- **Remove "Sign in with Ternary"**: `TernarySignIn`, `/api/auth/ternary/*`, the button and
+  `DeviceSignIn` on `LoginView.vue`. The device flow stays for activation only. The CLI's
+  `gears login` is unaffected, since it uses access tokens.
+- **Existing instances:** when an enabled admin has no password, the server logs a one-time link,
+  as for setup, to `/recover?code=…`, where the admin sets one.
+- **Recovery:** a server-side reset for a lost break-glass password. `gears-server reset-admin
+  <email>` (run on the server, so whoever can run it already controls the instance) sets a
+  temporary password that must be changed.
+- **Rate limits:** ASP.NET Core's rate limiter on `/api/auth/login` (per IP and per email), and a
+  short lockout after repeated failures. A locked-out attempt is told only "try again later".
+- **Behind a proxy:** a `Gears:PublicUrl` setting and `UseForwardedHeaders` with configured
+  known proxies. When the public URL is HTTPS, the cookie is `SecurePolicy.Always`, and HSTS is on.
+- **The cookie becomes `SameSite=Lax`.** Lax still keeps the cookie off cross-site POSTs, and
+  the API takes JSON only, so this doesn't open a cross-site request forgery (CSRF) hole.
+- **Absolute timeout:** the cookie records when the user signed in, and `OnValidatePrincipal`
+  rejects it after the absolute limit. Both limits become instance settings: 8 hours idle and
+  7 days absolute to start.
+- **Sign-in audit:** every attempt is a `SignInEvent`. The Users page gets a Sign-ins tab.
+- **Break-glass rules:**
+  - at least one enabled break-glass admin always exists (beside today's "at least one enabled
+    admin");
+  - a break-glass account can't be linked to an identity provider, or changed by a mapping.
+
+**Exit:**
+- A fresh Dev-mode setup ends with an admin who signs in with a password.
+- An instance set up the old way logs the recovery link, and the admin sets a password with it.
+- Behind a TLS-terminating proxy in Docker, the cookie is Secure and sign-in works.
+- The tenth wrong password in a row is refused for a while, even if the right one follows.
+
+### AU2: Sessions on the server
+
+Needed before back-channel logout can work.
+
+- An `ITicketStore` keeps the authentication ticket in `gears_sessions`, and the cookie carries
+  only its id. Idle and absolute limits are checked against the stored session.
+- **Account › Sessions:** your signed-in sessions, with "sign out" for each and "sign out
+  everywhere".
+- **Users page:** an admin ends a user's sessions. Disabling a user ends them too.
+- Expired sessions are cleaned up by the server's existing background work.
+
+**Exit:** a session ended from the Users page is signed out on its next request. Sessions survive a
+restart.
+
+### AU3: OpenID Connect
+
+- **Providers:** the Settings › Sign-in page adds, tests and turns off providers. An OIDC
+  provider is set up from its issuer (discovery), a client id and secret, scopes, and the claim
+  names for email, name and groups. The page shows the redirect URI to register:
+  `{PublicUrl}/api/auth/sso/{slug}/callback`.
+- **Dynamic schemes:** each enabled provider is an authentication scheme, added and removed at
+  runtime through `IAuthenticationSchemeProvider`. Its options come from the record through
+  `IConfigureNamedOptions`, and the options cache is cleared when the record changes.
+- **The flow:** authorization code with PKCE, a confidential client, `response_mode=form_post`.
+  ASP.NET's `OpenIdConnectHandler` checks the ID token's signature against the provider's keys
+  (which it refreshes), and its issuer, audience, `azp`, expiry, nonce and state. On top of that:
+  - `RequireHttpsMetadata` is always on, except in Development;
+  - only asymmetric algorithms are accepted (RS256, PS256, ES256), never `none`;
+  - the clock skew is 2 minutes;
+  - the handler's correlation and nonce cookies are `SameSite=None; Secure`.
+- **Matching the user:** by (provider, issuer, `sub`). With Entra (AU7), by `tid` and `oid`.
+- **Signing in someone with no link:**
+  - **Link by verified email** (a per-provider setting, off by default): only when the token's
+    `email_verified` is true and the email's domain is in the provider's allowed domains.
+  - **JIT** (a per-provider setting): creates the user from the claims, within the license's
+    viewer cap. With no free room, the sign-in is refused with a message that names the license.
+  - Otherwise the sign-in is refused: "No Gears user is linked to this account. Ask an admin."
+- **Linking while signed in:** Account › Sign-in methods lists the user's links and links another
+  provider. This is the safe way to link an existing password user.
+- **Allowed domains and tenants:** required before JIT can be turned on for a provider where
+  anyone can have an account (Google, GitHub, multi-tenant Entra).
+- **Email is still unique.** If an identity provider's email belongs to another Gears user, the
+  sign-in is refused, and the event says why. A provider must send an email (AU7 covers GitHub).
+- **Requiring MFA:** an optional per-provider list of `amr` values (or an `acr_values` request).
+  A token without one is refused.
+- **Sign-in page:** one button per enabled provider. The password form sits behind "Sign in with
+  a password" when password sign-in is limited to break-glass accounts (an instance setting).
+- **Editions:** an `EditionFeatures.For(edition)` beside `EditionLimits`, checked in Gears, so
+  the license's contract doesn't change. Which editions get which feature is decision 1.
+- **Tests:**
+  - a fake identity provider in the test host: a discovery document, keys, and an authorize and
+    token endpoint that issues tokens a test can corrupt;
+  - one test each for: a bad signature, another issuer, another audience, an expired token, a
+    nonce mismatch, a replayed state, `alg: none`, an HS256 token signed with the public key,
+    and a missing `email_verified` when linking by email.
+
+**Exit:** with Pocket ID, a user signs in and is created by JIT, an existing user links from the
+Account page, and every failure test is refused with a `SignInEvent` that names the reason.
+
+### AU4: Group and role mapping
+
+- **Settings › Sign-in › a provider › Mappings:** rows mapping a group value to:
+  - instance admin;
+  - a role on a project;
+  - a User Group in a project's environment.
+- **Group ids, not names,** where the provider has ids (Entra's object ids, for example). Pocket
+  ID and FusionAuth send names, so matching is exact and case-sensitive.
+- **Sync at each sign-in:**
+  - the mappings that match are applied;
+  - memberships whose `Source` is this provider and that no longer match are removed;
+  - memberships made by hand are never touched.
+- **Seats:** a mapping that would give a builder or editor seat with none left is skipped and
+  logged. The user still signs in, with what fits.
+- **Admin by mapping** is allowed. Today's "at least one enabled admin" check, and AU1's
+  break-glass rule, still apply.
+- **No match:** with JIT on, whether someone who matches no mapping gets in is a per-provider
+  setting. *Recommended default:* refused.
+- **Users page:** shows each membership's source.
+
+**Exit:** with Pocket ID groups:
+- a user mapped to a project's Builder role and a User Group signs in, and has both;
+- removed from the group at Pocket ID, they lose both at their next sign-in;
+- a role given by hand stays.
+
+### AU5: Logout
+
+- **Signing out of Gears** ends the Gears session. With the provider's "sign out at provider"
+  setting, it then goes to the provider's `end_session_endpoint` with `id_token_hint` and
+  `post_logout_redirect_uri`. *Recommended default:* off for Google and GitHub, on for an
+  organization's own identity provider.
+- **Back-channel logout** (OpenID Connect Back-Channel Logout 1.0): `POST
+  /api/auth/sso/{slug}/backchannel`.
+  - The logout token is checked like an ID token: signature, issuer, audience, `iat`, the
+    `events` claim, and no `nonce`.
+  - Its `jti` goes in a replay cache.
+  - The sessions with its `sid`, or its `sub` when there's no `sid`, are ended.
+- **Front-channel logout:** `GET /api/auth/sso/{slug}/frontchannel?iss=…&sid=…` ends the matching
+  session. It's best effort, because the identity provider loads it in an iframe, and browsers
+  that block third-party cookies often won't send the cookie. Back-channel is the one to rely on.
+- Which of these Pocket ID, FusionAuth, Google, GitHub and Entra support is checked at the start of
+  the phase. Each provider's page says which logouts it offers.
+
+**Exit:** signing out at Pocket ID ends the Gears session through back-channel logout. Signing
+out of Gears with "sign out at provider" on ends the Pocket ID session.
+
+### AU6: SAML 2.0
+
+- **A SAML library,** chosen at the start of the phase after a licence check (ITfoxtec.Identity.Saml2
+  or Sustainsys.Saml2). Its notice goes in `THIRD-PARTY-NOTICES.md`.
+- **Setup:**
+  - the identity provider is set up from its metadata URL or XML;
+  - Gears publishes service-provider metadata at `/api/auth/sso/{slug}/metadata`;
+  - the assertion consumer service URL is `/api/auth/sso/{slug}/acs`.
+- **Checks:**
+  - the response or assertion must be signed, and unsigned assertions are refused;
+  - signature wrapping is guarded against by the library and by a test;
+  - audience restriction, recipient and destination are checked;
+  - `NotBefore` and `NotOnOrAfter` are checked;
+  - `InResponseTo` must match a request Gears sent (IdP-initiated sign-in is off by default);
+  - assertion ids go in a replay cache;
+  - encrypted assertions are accepted when the provider sends them.
+- **Identity:** a persistent `NameID` (or a configured attribute), never the email format.
+  FusionAuth is set to send the user's id.
+- **Attributes:** the attribute names for email, name and groups are set per provider. Mapping
+  and JIT reuse AU3 and AU4.
+- **Single Logout:** SP-initiated is supported, IdP-initiated is best effort, and both are
+  off by default.
+- **Cookies:** the request-tracking cookie is `SameSite=None; Secure`, since the assertion comes
+  back as a cross-site POST.
+
+**Exit:** with FusionAuth, a user signs in by SAML, is created by JIT, and gets mapped groups.
+Unsigned, expired, replayed and wrong-audience assertions are refused.
+
+### AU7: More providers (the second round)
+
+- **Google:** OIDC, but its tokens carry no groups.
+  - The `hd` claim (Workspace domain) feeds the allowed domains.
+  - Groups would need the Cloud Identity API. *Recommended:* none at first; mappings on Google
+    are by domain only.
+- **GitHub:** not OpenID Connect. A `GitHub` kind uses OAuth 2 sign-in.
+  - The identity is the numeric user id from `/user`, never the login, which users can change.
+  - The email is the primary verified one from `/user/emails`.
+  - Organizations and teams come from the API, as mapping values (`org`, `org/team`).
+  - GitHub Enterprise Server gets a base-URL setting.
+- **Microsoft Entra ID:** OIDC.
+  - The identity is `tid` and `oid`.
+  - A multi-tenant provider (`organizations` or `common`) has an issuer with `{tenantid}` in it,
+    so its issuer check fills the tenant in and then checks it against the allowed tenants.
+  - Past 200 groups, Entra leaves out the groups claim and sends a pointer to Graph instead.
+    Gears reads the groups from Graph then, or the provider is set to send only groups assigned
+    to the application.
+
+**Exit:** each provider signs a user in and maps their groups (Google by domain). GitHub's
+renamed login still finds the same user.
+
+### AU8: The CLI with SSO
+
+- **`gears login` opens the browser** at `/cli/authorize` with a loopback redirect and PKCE.
+  The user signs in by any method, and Gears issues a personal access token for the CLI. For a
+  machine with no browser, there's a device code. Pasting a token still works.
+- **Tokens for SSO users** get a maximum lifetime (an instance setting, 90 days to start), so
+  someone removed at the identity provider loses CLI access in time, even before SCIM (AU9).
+
+**Exit:** a Pocket ID user runs `gears login`, signs in in the browser, and the CLI works.
+
+### AU9: SCIM provisioning (later)
+
+- A SCIM 2.0 server at `/scim/v2` (`Users` and `Groups`), with a bearer token per provider.
+  It's the only reliable way to remove a user who was deleted at the identity provider.
+  - Creating and updating users works like JIT.
+  - Deactivating a user disables them and ends their sessions and tokens.
+  - Groups go through AU4's mappings.
+- Which providers can send SCIM is checked first: Entra can; for Pocket ID and FusionAuth it's
+  to be checked.
+
+### AU10: A second factor for passwords (later)
+
+- **TOTP for password accounts,** since break-glass accounts don't go through an identity
+  provider: enrol from Account, with recovery codes. An instance setting can require it for
+  break-glass accounts.
+- Passkeys could come after TOTP.
+- SSO users' MFA stays with the identity provider, as the brief says. AU3's `amr` check lets an
+  admin require it.
+
+### AU11: App sign-in for people who aren't project members (issue #6)
+
+- Today only users with a project role can open an app. With SSO, a provider's mapping can give
+  people a Viewer role and User Groups without anyone adding them by hand.
+- Left to decide here: whether an environment can let in any signed-in user of a provider,
+  without a mapping (a "public to the organization" app).
+
+**Order:**
+- AU1 first, since it's what's broken.
+- AU2 before AU5.
+- AU3 before AU4, AU6, AU7 and AU8. AU4 and AU5 are independent of each other.
+- AU6 (SAML) after AU4, so it reuses the mappings.
+- AU9 to AU11 are later.
+
+## Decisions to make
+
+1. **Which editions get what?** The brief says SSO is paid, and Community is the free edition.
+   *Recommended:*
+   - OIDC (with Google, GitHub and Entra) in every paid edition;
+   - SAML and SCIM in Department and Enterprise;
+   - password sign-in and break-glass accounts in every edition, Community included.
+2. ~~Is "basic sign-in doesn't work" the passwordless admin?~~ No. It was the temporary-password
+   loop, fixed 2026-12-18 (see "What there is today").
+3. **Remove "Sign in with Ternary" completely?** *Recommended: yes.* The platform only
+   licenses, and the roadmap's "link a Ternary account by email" goes with it.
+4. **Where do providers live?** *Recommended: per instance,* with mappings that reach
+   projects and environments. Per-environment providers would be more flexible, but would make
+   the Studio's own sign-in ambiguous.
+5. **Password sign-in once SSO is on:** *Recommended:* an instance setting, "only break-glass
+   accounts", off by default.
+6. **Group sync:** *Recommended:* the identity provider decides only the memberships it made
+   (`Source`), and memberships made by hand stay.
+7. **JIT users who match no mapping:** *Recommended: refused by default,* with a per-provider
+   setting to let them in with no projects.
+8. **Starting timeouts:** *Recommended:* 8 hours idle and 7 days absolute, as instance
+   settings; 90 days for SSO users' tokens.
+9. **TOTP for break-glass accounts (AU10):** optional or required? *Recommended:* optional when
+   built, with a setting to require it.
+
+## Testing
+
+- **Automated:** the fake identity provider (AU3) and a fake SAML identity provider (AU6) in
+  `Ternary.Gears.Server.Tests`, with the failure tests listed in each phase.
+- **First round, by hand:** Pocket ID (OIDC) and FusionAuth (SAML), against the Docker image
+  behind a TLS proxy. Real secrets go through environment variables, as the connectors'
+  real-account tests do (for example `GEARS_SSO_POCKETID`).
+- **Second round:** Google, GitHub and Microsoft Entra ID (AU7).
+
+## Tracker
+
+| # | Phase | State |
+|---|---|---|
+| AU1 | Break-glass and sign-in basics | planned |
+| AU2 | Sessions on the server | planned |
+| AU3 | OpenID Connect | planned |
+| AU4 | Group and role mapping | planned |
+| AU5 | Logout | planned |
+| AU6 | SAML 2.0 | planned |
+| AU7 | More providers | planned |
+| AU8 | The CLI with SSO | planned |
+| AU9 | SCIM provisioning | later |
+| AU10 | A second factor for passwords | later |
+| AU11 | App sign-in for non-members | later |
+
+## Log
+
+- 2026-12-18: Plan written from the user's brief and the current code, on the
+  `feature/authentication` branch. Decisions 1–9 are open.
+- 2026-12-18: The user's report (a new user's temporary password gives "Change your temporary
+  password first" on the sign-in page, with no Change password screen) traced to
+  `PasswordChangeGate` and the router's license load, and fixed. Decision 2 answered by it.
