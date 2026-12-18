@@ -9,8 +9,9 @@ namespace Ternary.Gears.Server.Auth;
 /// that already has a session writes the new ticket into that session under its old id: someone
 /// who planted their own session cookie in the browser would then hold the new sign-in (session
 /// fixation), and a different user would inherit the old session's row. So on the sign-in
-/// endpoints the session cookie is hidden from the request, and once the sign-in succeeds the
-/// old session is ended.
+/// endpoints, and identity providers' callbacks, the session cookie is hidden from the request,
+/// and once someone is signed in (<see cref="GearsAuth.SignedInItem"/>) the old session is ended.
+/// A callback that only links a provider signs nobody in, so the session stays.
 /// </summary>
 internal sealed class FreshSessionOnSignIn(RequestDelegate next, IOptionsMonitor<CookieAuthenticationOptions> cookies, GearsTicketStore store)
 {
@@ -21,9 +22,7 @@ internal sealed class FreshSessionOnSignIn(RequestDelegate next, IOptionsMonitor
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (!HttpMethods.IsPost(context.Request.Method)
-            || !SignInPaths.Any(p => context.Request.Path.Equals(p, StringComparison.OrdinalIgnoreCase))
-            || !context.Request.Cookies.TryGetValue(GearsAuth.CookieName, out var cookie))
+        if (!IsSignIn(context.Request) || !context.Request.Cookies.TryGetValue(GearsAuth.CookieName, out var cookie))
         {
             await next(context);
             return;
@@ -34,7 +33,17 @@ internal sealed class FreshSessionOnSignIn(RequestDelegate next, IOptionsMonitor
             .Where(c => c.Key != GearsAuth.CookieName)
             .Select(c => $"{c.Key}={Uri.EscapeDataString(c.Value)}"));
         await next(context);
-        if (oldSession is not null && context.Response.StatusCode is >= 200 and < 300)
+        if (oldSession is not null && context.Items.ContainsKey(GearsAuth.SignedInItem))
             await store.RemoveAsync(oldSession, context, CancellationToken.None);
+    }
+
+    /// <summary>A sign-in endpoint (POST), or an identity provider's callback (<c>/api/auth/sso/{slug}/callback</c>, by POST or GET).</summary>
+    private static bool IsSignIn(HttpRequest request)
+    {
+        if (HttpMethods.IsPost(request.Method) && SignInPaths.Any(p => request.Path.Equals(p, StringComparison.OrdinalIgnoreCase)))
+            return true;
+        var segments = (request.Path.Value ?? string.Empty).ToLowerInvariant().Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return (HttpMethods.IsPost(request.Method) || HttpMethods.IsGet(request.Method))
+            && segments is ["api", "auth", "sso", _, "callback"];
     }
 }

@@ -51,12 +51,14 @@ public sealed record DeviceDto(string DeviceCode, string UserCode, string Verifi
 
 public sealed record PollDto(DeviceTokenStatus Status, UserDto? User);
 
-/// <summary>A signed-in session; <paramref name="Current"/> is the one asking.</summary>
-public sealed record SessionDto(string Id, DateTime Created, DateTime LastSeen, DateTime AbsoluteExpiry, string Method, string? Ip, string? UserAgent, bool Current)
+/// <summary>A signed-in session; <paramref name="Current"/> is the one asking; <paramref name="Provider"/> the identity provider's name, for a sign-in through one.</summary>
+public sealed record SessionDto(string Id, DateTime Created, DateTime LastSeen, DateTime AbsoluteExpiry, string Method, string? Ip, string? UserAgent, bool Current,
+    string? Provider = null)
 {
-    public static SessionDto From(GearsSession session, Ternary.Data.Key? current)
+    public static SessionDto From(GearsSession session, Ternary.Data.Key? current, IReadOnlyDictionary<string, string>? providerNames = null)
         => new(session.Id.ToString(), Utc(session.Created), Utc(session.LastSeen), Utc(session.AbsoluteExpiry), session.Method,
-            session.Ip, session.UserAgent, session.Id == current);
+            session.Ip, session.UserAgent, session.Id == current,
+            session.Provider is { } provider ? providerNames?.GetValueOrDefault(provider) ?? provider : null);
 
     private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 }

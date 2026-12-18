@@ -47,7 +47,8 @@ internal static class ResourceEndpoints
         {
             context.RequireAdmin();
             var current = context.CurrentSessionId();
-            return Results.Ok(sessions.List(ParseKey(id, "user")).Select(s => SessionDto.From(s, current)));
+            var names = context.RequestServices.GetRequiredService<IdentityProviderService>().List().ToDictionary(p => p.Id.ToString(), p => p.Name);
+            return Results.Ok(sessions.List(ParseKey(id, "user")).Select(s => SessionDto.From(s, current, names)));
         });
 
         // Signs a user out everywhere (their access tokens stay; they're on the user's Account page).
@@ -66,9 +67,11 @@ internal static class ResourceEndpoints
         {
             context.RequireAdmin();
             var events = log.Recent(user is null ? null : ParseKey(user, "user"), limit ?? 200);
+            var names = context.RequestServices.GetRequiredService<IdentityProviderService>().List().ToDictionary(p => p.Id.ToString(), p => p.Name);
             return Results.Ok(events.Select(e => new
             {
-                at = DateTime.SpecifyKind(e.At, DateTimeKind.Utc), userId = e.UserId.Length == 0 ? null : e.UserId, e.Email, e.Method, e.Outcome, e.Ip, e.UserAgent
+                at = DateTime.SpecifyKind(e.At, DateTimeKind.Utc), userId = e.UserId.Length == 0 ? null : e.UserId, e.Email, e.Method, e.Outcome, e.Ip, e.UserAgent,
+                provider = e.Provider is { } p ? names.GetValueOrDefault(p, p) : null, e.Detail
             }));
         });
 

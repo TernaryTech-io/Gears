@@ -20,4 +20,11 @@ public sealed class SignInOptions
 
     /// <summary>Requests a minute to the sign-in, setup and recovery endpoints, from one address.</summary>
     public int RequestsPerMinute { get; set; } = 30;
+
+    /// <summary>
+    /// Accept identity providers at <c>http://</c> addresses. Only for trying a provider on one
+    /// machine and for tests: a token fetched over HTTP can be changed on the way. Always on in
+    /// the Development environment.
+    /// </summary>
+    public bool AllowHttpIdentityProviders { get; set; }
 }

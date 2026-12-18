@@ -10,6 +10,20 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-18
+- **Sign-in with OpenID Connect (Authentication plan, AU3).** In every edition.
+  - **Administration › Sign-in** adds identity providers: the issuer (checked against its
+    discovery document), a client id and secret, and the redirect URI to register.
+  - **Each provider can:**
+    - create users at their first sign-in;
+    - link an existing user by a verified email in its allowed domains;
+    - require a second factor (`amr`).
+  - **Account › Sign-in methods** links and unlinks providers.
+  - **The sign-in page** has a button for each provider. Passwords can be kept for break-glass
+    admins only.
+  - **Matching:** by the provider's subject id and issuer, never by email.
+  - **Every check** on a token is enforced, and a refusal is logged with its reason.
+  - **Fixed along the way:** ASP.NET would accept an unsigned ID token from the token endpoint,
+    and Gears now refuses one.
 - **Fixed: the Docker image's package feed.** Projects built in the image couldn't restore the
   built-in connectors or Ternary.Data.Cosmos, Snowflake and DuckDb ("NU1101 … source(s): gears").
   - The image and `build/pack-local.ps1` now pack and download from one list,

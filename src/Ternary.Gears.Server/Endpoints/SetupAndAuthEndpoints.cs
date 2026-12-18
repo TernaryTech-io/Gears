@@ -69,6 +69,13 @@ internal static class SetupAndAuthEndpoints
                 throw new GearsException(GearsError.Busy, "Too many failed sign-ins. Try again in a few minutes.");
             }
             var (user, outcome) = users.CheckPassword(email, request.Password ?? string.Empty);
+            // The right password, but this instance signs everyone but break-glass admins in through an identity provider.
+            if (outcome == SignInOutcome.PasswordNotAllowed)
+            {
+                log.Record(user, email, "password", outcome, ip, context.UserAgent());
+                throttle.Succeeded(email, ip);
+                throw new GearsException(GearsError.Forbidden, "Sign in with your identity provider: passwords here are only for break-glass admins.");
+            }
             if (outcome != SignInOutcome.Success)
             {
                 log.Record(user, email, "password", outcome, ip, context.UserAgent());
@@ -116,7 +123,8 @@ internal static class SetupAndAuthEndpoints
         auth.MapGet("/sessions", (SessionService sessions, HttpContext context) =>
         {
             var current = context.CurrentSessionId();
-            return Results.Ok(sessions.List(context.CurrentUser().Id).Select(s => SessionDto.From(s, current)));
+            var names = context.RequestServices.GetRequiredService<IdentityProviderService>().List().ToDictionary(p => p.Id.ToString(), p => p.Name);
+            return Results.Ok(sessions.List(context.CurrentUser().Id).Select(s => SessionDto.From(s, current, names)));
         }).RequireAuthorization();
 
         // Ending the current session signs this browser out too.

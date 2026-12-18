@@ -21,6 +21,8 @@
   <ItemGroup>
     <!-- Forwards /apps/{project}/{environment}/… to the environment's app (IHttpForwarder only). -->
     <PackageReference Include="Yarp.ReverseProxy" />
+    <!-- Sign-in with OpenID Connect identity providers, one scheme each, added at runtime (Auth/IdentityProviderSchemes.cs). -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
   </ItemGroup>
 
   <ItemGroup>

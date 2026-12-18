@@ -50,6 +50,9 @@ public sealed class GearsTicketStore(
         {
             UserId = userId,
             Method = principal.FindFirstValue(GearsAuth.MethodClaim) ?? string.Empty,
+            Provider = principal.FindFirstValue(IdentityProviderEvents.ProviderClaim),
+            ProviderSubject = principal.FindFirstValue(IdentityProviderEvents.ProviderSubjectClaim),
+            ProviderSessionId = principal.FindFirstValue(IdentityProviderEvents.ProviderSessionClaim),
             Created = now,
             LastSeen = now,
             AbsoluteExpiry = signedIn + options.CurrentValue.AbsoluteTimeout,

@@ -344,7 +344,8 @@ renamed login still finds the same user.
    projects and environments. Per-environment providers would be more flexible, but would make
    the Studio's own sign-in ambiguous.
 5. **Password sign-in once SSO is on:** *Recommended:* an instance setting, "only break-glass
-   accounts", off by default.
+   accounts", off by default. *Built that way in AU3 (2026-12-18), so it's easy to change if the
+   user decides otherwise.*
 6. **Group sync:** *Recommended:* the identity provider decides only the memberships it made
    (`Source`), and memberships made by hand stay.
 7. **JIT users who match no mapping:** *Recommended: refused by default,* with a per-provider
@@ -369,7 +370,7 @@ renamed login still finds the same user.
 |---|---|---|
 | AU1 | Break-glass and sign-in basics | done, 2026-12-18 (see the log). Not yet tried behind a real proxy |
 | AU2 | Sessions on the server | done, 2026-12-18 (see the log). A real restart not tried by hand |
-| AU3 | OpenID Connect | planned |
+| AU3 | OpenID Connect | built, 2026-12-18 (see the log). The exit check with Pocket ID by hand is still to do |
 | AU4 | Group and role mapping | planned |
 | AU5 | Logout | planned |
 | AU6 | SAML 2.0 | planned |
@@ -477,3 +478,84 @@ renamed login still finds the same user.
   - **Restarts:** sessions survive a restart by design: the row is in the database and the keys
     are on disk. The test harness can't restart onto the same database, so that's covered only by
     deleting the row on the server, which signs the browser out.
+- 2026-12-18: **AU3 built.** Not yet tried with Pocket ID by hand (the exit check).
+  - **Records:**
+    - `IdentityProvider` (`gears_identity_providers`). The OIDC settings are columns, not the
+      JSON the plan had: there's one kind so far, and `EnsureCreated` adds columns for SAML later.
+    - `UserLogin.Issuer`. `UserLogin.Provider` is now the provider's id.
+    - `GearsUser.CreatedBy` (just-in-time users).
+    - `GearsSession.Provider`, `ProviderSubject` and `ProviderSessionId` (`sid`), for AU5.
+    - `SignInEvent.Provider` and `Detail`.
+    - `GearsInstance.PasswordsForBreakGlassOnly`.
+    - New `SignInOutcome` values, added at the end of the enum.
+  - **Core:**
+    - `IdentityProviderService` checks the settings, protects the secret, and raises `Changed`.
+      It rejects an `http://` issuer outside Development, and linking by email without allowed
+      domains. JIT at Google or multi-tenant Entra needs allowed domains too.
+    - `ExternalSignIn` matches by (provider, issuer, subject). Then, in order:
+      - linking by verified email;
+      - just-in-time creation, within the viewer cap (`UserService.CreateFromProvider`);
+      - otherwise refused.
+    - At each sign-in the provider's email and name update the profile. An email that another
+      user has refuses the sign-in.
+    - `EditionFeatures.For(edition)`: OIDC in every edition, SAML in Department and
+      Enterprise.
+  - **Server:**
+    - `IdentityProviderSchemes` adds and removes one `OpenIdConnectHandler` scheme per enabled
+      provider, named `idp-{id}`, at runtime.
+    - `ConfigureIdentityProvider` sets the options:
+      - the code flow with PKCE, as a confidential client;
+      - `form_post`, falling back to the query when discovery doesn't list it;
+      - `RequireHttpsMetadata` except in Development (or `AllowHttpIdentityProviders`);
+      - RS, PS and ES algorithms only, a clock skew of 2 minutes, and no tokens kept.
+    - `IdentityProviderEvents`:
+      - the redirect URI from `PublicUrl`, and `acr_values`;
+      - a replay check on `state` (`SsoStateCache`);
+      - `TicketReceived` runs `ExternalSignIn` and signs in with `GearsAuth.SignInAsync`, or
+        links;
+      - every refusal and failed check is logged with its reason (`Signature:`, `Issuer:`,
+        `Audience:`, `Lifetime:`, `Nonce:`, `State:`).
+    - **Found while testing:** in the code flow, ASP.NET's handler accepts an *unsigned* ID token
+      (`alg: none`) from the token endpoint. It turns `RequireSignedTokens` off there, because
+      OpenID Connect lets TLS stand in for the signature. The brief says always verify the
+      signature, so `TokenValidated` refuses a token without one. A wrong signature was always
+      refused.
+    - **Linking:** `POST /api/auth/sso/{slug}/link` returns a start address with a token,
+      protected and good for 5 minutes. The start refuses it unless the browser is signed in as
+      the same user, so another site can't link its account to someone else.
+    - **Callbacks:** `FreshSessionOnSignIn` hides the cookie on the callbacks too. It now ends the
+      old session when the request signed someone in (`GearsAuth.SignedInItem`), so a link
+      callback keeps the session.
+    - **API:**
+      - for anyone: `GET /api/auth/providers`, and `GET /api/auth/sso/{slug}/start?next=`;
+      - for you: `GET /api/auth/logins` and `DELETE /api/auth/logins/{providerId}`;
+      - for admins: `GET`, `POST`, `PUT` and `DELETE /api/identity-providers`, and
+        `POST /api/identity-providers/discover`;
+      - `GET` and `PUT /api/sign-in-settings`.
+    - A password sign-in by a user who isn't break-glass is refused (403) while passwords are for
+      break-glass admins only.
+  - **Studio:**
+    - The sign-in page has a button per provider, and the reason when one was refused. The
+      password form waits behind "Sign in with a password" when passwords are for break-glass
+      admins only.
+    - Account › Sign-in methods links and unlinks providers.
+    - Administration › Sign-in: the providers, with a discovery check and the redirect URI to
+      copy, and the password setting.
+    - The Users page's sign-in log shows the provider and the reason; sessions show the
+      provider.
+  - **Tests:**
+    - `SsoTests` run against `FakeIdentityProvider`, a real OIDC provider on a loopback port that
+      checks the client secret and PKCE:
+      - JIT, and the profile updating;
+      - not linked, and an email that's taken;
+      - every failed check: another key, `alg: none`, HS256 keyed with the public key, the
+        issuer, audience, expiry, nonce, and a replayed state;
+      - linking and unlinking, linking by email, a required `amr`;
+      - the settings and passwords for break-glass admins only.
+    - `ExternalSignInTests` in Core.
+  - **Decided along the way:**
+    - The allowed domains apply only to creating users and linking by email. A user linked by
+      hand gets in from any domain.
+    - With allowed domains, JIT needs `email_verified`. Without them (an organization's own
+      provider), it doesn't.
+    - Removing a provider removes its links. Turning it off keeps them.

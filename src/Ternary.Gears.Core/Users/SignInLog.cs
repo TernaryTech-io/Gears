@@ -11,15 +11,19 @@ public sealed class SignInLog(IDataSourceProvider<IGearsRecord, Key> db, TimePro
 
     private const int MaxEmail = 256;
     private const int MaxUserAgent = 256;
+    private const int MaxDetail = 500;
 
     /// <summary>Records an event.</summary>
     /// <param name="user">The user, when one matched.</param>
     /// <param name="email">The email given; the user's when <see langword="null"/>.</param>
-    /// <param name="method">How: <c>password</c>, <c>setup</c>, <c>recovery</c> or <c>server</c>.</param>
+    /// <param name="method">How: <c>password</c>, <c>setup</c>, <c>recovery</c>, <c>server</c> or <c>sso</c>.</param>
     /// <param name="outcome">What happened.</param>
     /// <param name="ip">The client's address.</param>
     /// <param name="userAgent">The browser's user agent.</param>
-    public void Record(GearsUser? user, string? email, string method, SignInOutcome outcome, string? ip = null, string? userAgent = null)
+    /// <param name="provider">The <see cref="IdentityProvider"/>'s id, for a sign-in through one.</param>
+    /// <param name="detail">More about a failure.</param>
+    public void Record(GearsUser? user, string? email, string method, SignInOutcome outcome, string? ip = null, string? userAgent = null,
+        string? provider = null, string? detail = null)
     {
         var given = (email ?? user?.Email ?? string.Empty).Trim().ToLowerInvariant();
         db.Insert(new SignInEvent
@@ -29,6 +33,8 @@ public sealed class SignInLog(IDataSourceProvider<IGearsRecord, Key> db, TimePro
             Email = given.Length > MaxEmail ? given[..MaxEmail] : given,
             Method = method,
             Outcome = outcome,
+            Provider = provider,
+            Detail = detail is { Length: > MaxDetail } ? detail[..MaxDetail] : detail,
             Ip = ip,
             UserAgent = userAgent is { Length: > MaxUserAgent } ? userAgent[..MaxUserAgent] : userAgent
         });

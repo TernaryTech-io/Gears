@@ -234,9 +234,9 @@ From the [Authentication plan](Authentication-Plan.md) (2026-12-18), the
 **Changed 2026-12-18:** Gears signs people in itself, and the Ternary platform only licenses.
 "Sign in with Ternary" goes, and so does the earlier "link a Ternary account by email".
 
-- **Planned: authentication, AU3–AU8** ([Authentication plan](Authentication-Plan.md); AU1 and
-  AU2 were built on 2026-12-18):
-  - OpenID Connect, then SAML 2.0;
+- **Planned: authentication, AU4–AU8** ([Authentication plan](Authentication-Plan.md); AU1–AU3
+  were built on 2026-12-18; AU3's check with Pocket ID by hand is still to do):
+  - SAML 2.0;
   - group and role mapping with JIT provisioning;
   - logout;
   - Google, GitHub and Entra;

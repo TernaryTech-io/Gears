@@ -136,6 +136,8 @@ public static class GearsServer
     {
         app.Services.GetRequiredService<GearsDatabaseBuilder>().EnsureCreated();
         var server = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<GearsServerOptions>>().Value;
+        // Each enabled identity provider becomes a sign-in scheme (AU3), and follows its changes.
+        app.Services.GetRequiredService<IdentityProviderSchemes>().Sync();
         if (app.Services.GetRequiredService<Users.UserService>().EnsureBreakGlass() is > 0 and var marked)
             app.Logger.LogWarning("{Count} admin(s) with a password became break-glass admins, who always sign in with a password. Change it on the Users page.", marked);
 
@@ -183,6 +185,7 @@ public static class GearsServer
         var api = app.MapGroup("/api");
         api.MapSetupEndpoints();
         api.MapAuthEndpoints();
+        api.MapSsoEndpoints();
         api.MapUserEndpoints();
         api.MapTokenEndpoints();
         api.MapProjectEndpoints();

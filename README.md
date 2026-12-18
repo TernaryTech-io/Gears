@@ -45,6 +45,20 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     dotnet run --project src/Ternary.Gears.Server -- reset-admin you@example.com
     docker compose exec gears gears-entrypoint dotnet Ternary.Gears.Server.dll reset-admin you@example.com
     ```
+- **Identity providers** (OpenID Connect, every edition): add them in Settings › Sign-in.
+  - Each one needs:
+    - its issuer (**Check** reads its discovery document);
+    - a client id and secret from the provider;
+    - the redirect URI the page shows, registered at the provider:
+      `{PublicUrl}/api/auth/sso/{slug}/callback`.
+  - Gears knows someone by the provider's subject id, never by email.
+  - People link a provider from Account › Sign-in methods. A provider can also:
+    - create users at their first sign-in (just in time);
+    - link an existing user by a verified email, in the allowed domains.
+  - Settings › Sign-in can keep passwords for break-glass admins only.
+  - Every refused sign-in, with its reason, is in the Users page's sign-in log.
+  - A provider must be HTTPS. To try one at an `http://` address on your own machine, set
+    `Gears:SignIn:AllowHttpIdentityProviders` (it's always allowed in Development).
 - **Behind a reverse proxy,** set:
   - `Gears:PublicUrl` (`Gears__PublicUrl`) to the address people use. When it's HTTPS, Gears
     treats every request as HTTPS, always marks the cookie Secure, and sends HSTS.

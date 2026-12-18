@@ -42,6 +42,12 @@ public class GearsInstance : RecordBase, IGearsRecord
 
     /// <summary>The last check-in error, cleared on success.</summary>
     public string? LastCheckInError { get; set; }
+
+    /// <summary>
+    /// Only break-glass admins sign in with a password; everyone else uses an identity provider
+    /// (Authentication plan, AU3). Off by default.
+    /// </summary>
+    public bool PasswordsForBreakGlassOnly { get; set; }
 }
 
 /// <summary>
@@ -55,13 +61,22 @@ public class UserLogin : RecordBase, IGearsRecord
     /// <summary>The user.</summary>
     public Key UserId { get; set; } = Key.NewKey();
 
-    /// <summary>The identity provider (an SSO scheme), or <see cref="GearsUser.TernaryProvider"/> from earlier versions.</summary>
+    /// <summary>
+    /// The <see cref="IdentityProvider"/>'s id (not its slug, which can change), or
+    /// <see cref="GearsUser.TernaryProvider"/> from earlier versions.
+    /// </summary>
     [DbIndex(GroupId = 1, Unique = true)]
     public string Provider { get; set; } = string.Empty;
 
-    /// <summary>The user's id at that provider.</summary>
+    /// <summary>The user's id at that provider (OpenID Connect's <c>sub</c>), which never changes, unlike an email.</summary>
     [DbIndex(GroupId = 1, Unique = true)]
     public string Subject { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The issuer that vouched for <see cref="Subject"/>. A subject is unique only within its
+    /// issuer, so a provider whose issuer is changed doesn't match its old links.
+    /// </summary>
+    public string Issuer { get; set; } = string.Empty;
 }
 
 /// <summary>A person who can sign in to this instance.</summary>
@@ -101,6 +116,12 @@ public class GearsUser : RecordBase, IGearsRecord
 
     /// <summary>When the user last signed in, or <see langword="null"/> if never.</summary>
     public DateTime? LastSignIn { get; set; }
+
+    /// <summary>
+    /// The <see cref="IdentityProvider"/> whose sign-in created the user (just-in-time), or
+    /// <see langword="null"/> for a user made by hand or at setup.
+    /// </summary>
+    public string? CreatedBy { get; set; }
 }
 
 /// <summary>
@@ -114,8 +135,17 @@ public class GearsSession : RecordBase, IGearsRecord
     [DbIndex]
     public Key UserId { get; set; } = Key.NewKey();
 
-    /// <summary>How they signed in: <c>password</c>, <c>setup</c> or <c>recovery</c>.</summary>
+    /// <summary>How they signed in: <c>password</c>, <c>setup</c>, <c>recovery</c> or <c>sso</c>.</summary>
     public string Method { get; set; } = string.Empty;
+
+    /// <summary>The <see cref="IdentityProvider"/>'s id, for a sign-in through one.</summary>
+    public string? Provider { get; set; }
+
+    /// <summary>The user's subject at the identity provider, for its logout (AU5).</summary>
+    public string? ProviderSubject { get; set; }
+
+    /// <summary>The identity provider's session id (<c>sid</c>), when it sent one, for its logout (AU5).</summary>
+    public string? ProviderSessionId { get; set; }
 
     /// <summary>When they signed in, in UTC.</summary>
     public DateTime Created { get; set; }
@@ -134,6 +164,83 @@ public class GearsSession : RecordBase, IGearsRecord
 
     /// <summary>The authentication ticket, serialized and protected with Data Protection.</summary>
     public string Ticket { get; set; } = string.Empty;
+}
+
+/// <summary>The kinds of identity provider.</summary>
+public enum IdentityProviderKind
+{
+    /// <summary>OpenID Connect (AU3).</summary>
+    Oidc
+}
+
+/// <summary>
+/// An identity provider people sign in to the Studio with (Authentication plan, AU3). Set up per
+/// instance in Settings › Sign-in. Each enabled one is an authentication scheme, with its callback
+/// at <c>/api/auth/sso/{Slug}/callback</c>.
+/// </summary>
+[DbTable("gears_identity_providers")]
+public class IdentityProvider : RecordBase, IGearsRecord
+{
+    /// <summary>The name on the sign-in button.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>The provider's part of its addresses: lower-case letters, digits and hyphens.</summary>
+    [DbIndex(Unique = true)]
+    public string Slug { get; set; } = string.Empty;
+
+    /// <summary>What it speaks.</summary>
+    public IdentityProviderKind Kind { get; set; }
+
+    /// <summary>Whether people can sign in with it.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>The issuer, whose <c>/.well-known/openid-configuration</c> describes the provider.</summary>
+    public string Issuer { get; set; } = string.Empty;
+
+    /// <summary>The client id Gears is registered under.</summary>
+    public string ClientId { get; set; } = string.Empty;
+
+    /// <summary>The client secret, protected (see <c>ISecretProtector</c>).</summary>
+    public string? ClientSecret { get; set; }
+
+    /// <summary>The scopes asked for, separated by spaces.</summary>
+    public string Scopes { get; set; } = "openid profile email";
+
+    /// <summary>The claim holding the email.</summary>
+    public string EmailClaim { get; set; } = "email";
+
+    /// <summary>The claim holding the display name.</summary>
+    public string NameClaim { get; set; } = "name";
+
+    /// <summary>The claim holding the user's groups (for AU4's mappings).</summary>
+    public string GroupsClaim { get; set; } = "groups";
+
+    /// <summary>Creates a Gears user at first sign-in (just-in-time), within the license's viewer cap.</summary>
+    public bool JustInTime { get; set; }
+
+    /// <summary>
+    /// Links an existing Gears user with the same email at first sign-in, when the email is
+    /// verified and its domain is allowed. Off by default.
+    /// </summary>
+    public bool LinkByVerifiedEmail { get; set; }
+
+    /// <summary>
+    /// The email domains, separated by spaces or commas, that just-in-time users and linking by
+    /// email accept. Empty for any.
+    /// </summary>
+    public string? AllowedDomains { get; set; }
+
+    /// <summary>
+    /// <c>amr</c> values, separated by spaces or commas, of which a token must carry one (a
+    /// second factor, say). Empty for no requirement.
+    /// </summary>
+    public string? RequiredAmr { get; set; }
+
+    /// <summary>The <c>acr_values</c> to ask for, or empty.</summary>
+    public string? AcrValues { get; set; }
+
+    /// <summary>When the settings last changed, in UTC.</summary>
+    public DateTime Updated { get; set; }
 }
 
 /// <summary>What happened in a <see cref="SignInEvent"/>.</summary>
@@ -156,7 +263,31 @@ public enum SignInOutcome
     /// <summary>The password was set from the server (<c>reset-admin</c>) or by the recovery link.</summary>
     PasswordReset,
     /// <summary>Sessions were ended: by the user, an admin, a password change, or disabling the user.</summary>
-    SessionsEnded
+    SessionsEnded,
+    /// <summary>The identity provider's answer failed a check (signature, issuer, audience, expiry, nonce, state); the event's detail says which.</summary>
+    SsoFailed,
+    /// <summary>No Gears user is linked to the identity provider's account, and none could be created or matched.</summary>
+    NotLinked,
+    /// <summary>The identity provider's email belongs to another Gears user.</summary>
+    EmailTaken,
+    /// <summary>The identity provider sent no email.</summary>
+    NoEmail,
+    /// <summary>The email isn't verified, and linking by email or the allowed domains need it to be.</summary>
+    EmailNotVerified,
+    /// <summary>The email's domain isn't one the identity provider allows.</summary>
+    DomainNotAllowed,
+    /// <summary>The license has no room for a new user.</summary>
+    NoRoom,
+    /// <summary>The identity provider didn't say the user used a second factor the provider requires (<c>amr</c>).</summary>
+    MfaRequired,
+    /// <summary>Only break-glass admins may sign in with a password.</summary>
+    PasswordNotAllowed,
+    /// <summary>The account is linked to a different Gears user.</summary>
+    AlreadyLinked,
+    /// <summary>An identity provider's account was linked to the user.</summary>
+    Linked,
+    /// <summary>An identity provider's account was unlinked from the user.</summary>
+    Unlinked
 }
 
 /// <summary>A sign-in, a failed one, or a sign-out, kept for <c>SignInLog.Retention</c>.</summary>
@@ -173,11 +304,17 @@ public class SignInEvent : RecordBase, IGearsRecord
     /// <summary>The email given (or the user's), lower-case.</summary>
     public string Email { get; set; } = string.Empty;
 
-    /// <summary>How: <c>password</c>, <c>setup</c>, <c>recovery</c> or <c>server</c>.</summary>
+    /// <summary>How: <c>password</c>, <c>setup</c>, <c>recovery</c>, <c>server</c> or <c>sso</c>.</summary>
     public string Method { get; set; } = string.Empty;
+
+    /// <summary>The <see cref="IdentityProvider"/>'s id, for a sign-in through one.</summary>
+    public string? Provider { get; set; }
 
     /// <summary>What happened.</summary>
     public SignInOutcome Outcome { get; set; }
+
+    /// <summary>More about a failure, such as which check an identity provider's token failed.</summary>
+    public string? Detail { get; set; }
 
     /// <summary>The client's IP address, as Gears saw it (through trusted proxies).</summary>
     public string? Ip { get; set; }

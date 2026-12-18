@@ -26,10 +26,13 @@ const columns: TableColumn<User>[] = [
 const outcomeLabel: Record<SignInOutcome, string> = {
   Success: 'Signed in', WrongPassword: 'Wrong password', UnknownEmail: 'Unknown email', Disabled: 'Disabled user',
   NoPassword: 'No password', LockedOut: 'Locked out', SignedOut: 'Signed out', PasswordReset: 'Password reset',
-  SessionsEnded: 'Sessions ended'
+  SessionsEnded: 'Sessions ended', SsoFailed: 'Failed a check', NotLinked: 'Not linked', EmailTaken: 'Email taken', NoEmail: 'No email',
+  EmailNotVerified: 'Email not verified', DomainNotAllowed: 'Domain not allowed', NoRoom: 'No room in license', MfaRequired: 'Second factor missing',
+  PasswordNotAllowed: 'Password not allowed', AlreadyLinked: 'Already linked', Linked: 'Linked', Unlinked: 'Unlinked'
 }
+const quiet: SignInOutcome[] = ['SignedOut', 'PasswordReset', 'SessionsEnded', 'Linked', 'Unlinked']
 const outcomeColor = (outcome: SignInOutcome) =>
-  outcome === 'Success' ? 'success' : outcome === 'SignedOut' || outcome === 'PasswordReset' || outcome === 'SessionsEnded' ? 'neutral' : outcome === 'LockedOut' ? 'error' : 'warning'
+  outcome === 'Success' ? 'success' : quiet.includes(outcome) ? 'neutral' : outcome === 'LockedOut' || outcome === 'SsoFailed' ? 'error' : 'warning'
 const signInColumns: TableColumn<SignInEvent>[] = [
   { key: 'at', label: 'When' },
   { key: 'email', label: 'Email' },
@@ -174,7 +177,11 @@ function actions(user: User): DropdownItem[][] {
       </template>
       <TTable card :rows="signIns" :columns="signInColumns" empty="No sign-ins yet.">
         <template #at-cell="{ row }"><span class="text-nowrap">{{ formatDate(row.at) }}</span></template>
-        <template #outcome-cell="{ row }"><TBadge :color="outcomeColor(row.outcome)" :label="outcomeLabel[row.outcome]" /></template>
+        <template #outcome-cell="{ row }">
+          <TBadge :color="outcomeColor(row.outcome)" :label="outcomeLabel[row.outcome] ?? row.outcome" />
+          <div v-if="row.detail" class="text-secondary small text-truncate" style="max-width: 24rem" :title="row.detail">{{ row.detail }}</div>
+        </template>
+        <template #method-cell="{ row }">{{ row.provider ? `${row.method} · ${row.provider}` : row.method }}</template>
         <template #ip-cell="{ row }"><span class="text-secondary" :title="row.userAgent ?? undefined">{{ row.ip ?? '—' }}</span></template>
       </TTable>
     </TCard>

@@ -80,6 +80,7 @@ async function endOthers() {
       <template #device-cell="{ row }">
         <div class="d-flex align-items-center gap-2">
           <span class="fw-medium" :title="row.userAgent ?? undefined">{{ describeAgent(row.userAgent) }}</span>
+          <TBadge v-if="row.provider" :label="`Through ${row.provider}`" />
           <TBadge v-if="row.current" color="success" label="This browser" />
         </div>
       </template>

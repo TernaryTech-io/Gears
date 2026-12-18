@@ -23,14 +23,46 @@ export interface User {
 }
 
 export type SignInOutcome = 'Success' | 'WrongPassword' | 'UnknownEmail' | 'Disabled' | 'NoPassword' | 'LockedOut' | 'SignedOut' | 'PasswordReset' | 'SessionsEnded'
-/** A signed-in browser session; `current` is this one. */
+  | 'SsoFailed' | 'NotLinked' | 'EmailTaken' | 'NoEmail' | 'EmailNotVerified' | 'DomainNotAllowed' | 'NoRoom' | 'MfaRequired' | 'PasswordNotAllowed'
+  | 'AlreadyLinked' | 'Linked' | 'Unlinked'
+/** A signed-in browser session; `current` is this one; `provider` names the identity provider of an SSO sign-in. */
 export interface Session {
   id: string; created: string; lastSeen: string; absoluteExpiry: string; method: string; ip: string | null; userAgent: string | null; current: boolean
+  provider: string | null
 }
 /** An entry of the sign-in log. */
 export interface SignInEvent {
   at: string; userId: string | null; email: string; method: string; outcome: SignInOutcome; ip: string | null; userAgent: string | null
+  provider: string | null; detail: string | null
 }
+/** An identity provider's sign-in button. */
+export interface ProviderButton { slug: string; name: string }
+/** What the sign-in page offers. */
+export interface SignInChoices { providers: ProviderButton[]; passwordsForBreakGlassOnly: boolean }
+/** One of your links to an identity provider. */
+export interface LinkedLogin { providerId: string; name: string; slug: string | null; enabled: boolean; linked: string }
+/** Your ways to sign in. */
+export interface SignInMethods { hasPassword: boolean; breakGlass: boolean; links: LinkedLogin[]; available: ProviderButton[] }
+/** An identity provider as Settings › Sign-in shows it (never its secret). */
+export interface IdentityProvider {
+  id: string; name: string; slug: string; kind: 'Oidc'; enabled: boolean; issuer: string; clientId: string; hasSecret: boolean
+  scopes: string; emailClaim: string; nameClaim: string; groupsClaim: string; justInTime: boolean; linkByVerifiedEmail: boolean
+  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; redirectUri: string; links: number; updated: string
+}
+/** What Settings › Sign-in sends; an empty secret keeps the saved one. */
+export interface IdentityProviderInput {
+  name: string; slug: string; enabled: boolean; issuer: string; clientId: string; clientSecret: string | null
+  scopes: string | null; emailClaim: string | null; nameClaim: string | null; groupsClaim: string | null; justInTime: boolean; linkByVerifiedEmail: boolean
+  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null
+}
+/** What an issuer's discovery document says. */
+export interface Discovery {
+  ok: boolean; issuer: string | null; issuerMatches: boolean; authorizationEndpoint: string | null; tokenEndpoint: string | null
+  userInfoEndpoint: string | null; endSessionEndpoint: string | null; keys: number; algorithms: string[]; responseModes: string[]
+  pkce: boolean; backChannelLogout: boolean; frontChannelLogout: boolean; problems: string[]
+}
+/** The instance's sign-in settings. */
+export interface SignInSettings { passwordsForBreakGlassOnly: boolean; redirectBase: string }
 
 export interface Project {
   id: string
@@ -1648,6 +1680,22 @@ export const api = {
   userSessions: (userId: string) => request<Session[]>('GET', `/users/${userId}/sessions`),
   endUserSessions: (userId: string) => request<{ ended: number }>('DELETE', `/users/${userId}/sessions`),
   signIns: (userId?: string) => request<SignInEvent[]>('GET', `/users/sign-ins${userId ? `?user=${encodeURIComponent(userId)}` : ''}`),
+
+  // Identity providers (Authentication plan, AU3).
+  signInChoices: () => request<SignInChoices>('GET', '/auth/providers'),
+  /** The address a browser goes to, to sign in through a provider. */
+  ssoStartUrl: (slug: string, next?: string) => `/api/auth/sso/${encodeURIComponent(slug)}/start${next ? `?next=${encodeURIComponent(next)}` : ''}`,
+  /** The address to go to, to link a provider to your account (good for a few minutes). */
+  startLink: (slug: string) => request<{ url: string }>('POST', `/auth/sso/${encodeURIComponent(slug)}/link`),
+  signInMethods: () => request<SignInMethods>('GET', '/auth/logins'),
+  unlink: (providerId: string) => request<SignInMethods>('DELETE', `/auth/logins/${encodeURIComponent(providerId)}`),
+  identityProviders: () => request<IdentityProvider[]>('GET', '/identity-providers'),
+  createIdentityProvider: (input: IdentityProviderInput) => request<IdentityProvider>('POST', '/identity-providers', input),
+  updateIdentityProvider: (id: string, input: IdentityProviderInput) => request<IdentityProvider>('PUT', `/identity-providers/${id}`, input),
+  deleteIdentityProvider: (id: string) => request<void>('DELETE', `/identity-providers/${id}`),
+  discover: (issuer: string) => request<Discovery>('POST', '/identity-providers/discover', { issuer }),
+  signInSettings: () => request<SignInSettings>('GET', '/sign-in-settings'),
+  saveSignInSettings: (passwordsForBreakGlassOnly: boolean) => request<SignInSettings>('PUT', '/sign-in-settings', { passwordsForBreakGlassOnly }),
   resetPassword: (id: string) => request<{ temporaryPassword: string }>('POST', `/users/${id}/reset-password`),
 
   tokens: () => request<Token[]>('GET', '/tokens'),

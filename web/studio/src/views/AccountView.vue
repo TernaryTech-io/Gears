@@ -1,12 +1,13 @@
 <script setup lang="ts">
-// The signed-in user's own account: profile, password, sessions and access tokens. More to come
-// (linked sign-ins, preferences).
+// The signed-in user's own account: profile, password, sign-in methods (password and identity
+// providers), sessions and access tokens.
 import { ref } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText } from '../api'
 import StudioPage from '../components/StudioPage.vue'
 import TokensPanel from '../components/TokensPanel.vue'
 import SessionsPanel from '../components/SessionsPanel.vue'
+import SignInMethodsPanel from '../components/SignInMethodsPanel.vue'
 import { initials } from '../format'
 import { session } from '../session'
 import AiNotesCard from '../components/ai/AiNotesCard.vue'
@@ -32,7 +33,7 @@ async function saveName() {
 </script>
 
 <template>
-  <StudioPage title="Account" description="Your profile, password, sessions and access tokens.">
+  <StudioPage title="Account" description="Your profile, password, sign-in methods, sessions and access tokens.">
     <div class="row row-cards">
       <div class="col-lg-8">
         <TCard v-if="session.user" class="h-100">
@@ -61,12 +62,6 @@ async function saveName() {
                   <TBadge v-if="session.user.isAdmin" label="Instance admin" />
                 </div>
               </div>
-              <div class="datagrid-item">
-                <div class="datagrid-title">Sign-in</div>
-                <div class="datagrid-content">
-                  {{ [session.user.hasPassword ? 'Password' : null, ...session.user.externalLogins].filter(Boolean).join(', ') || 'None' }}
-                </div>
-              </div>
             </div>
           </div>
         </TCard>
@@ -81,6 +76,8 @@ async function saveName() {
         </TCard>
       </div>
     </div>
+
+    <SignInMethodsPanel />
 
     <AiNotesCard v-if="aiStatus?.available" />
 

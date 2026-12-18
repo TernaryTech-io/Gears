@@ -37,33 +37,106 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
     }
 
     /// <summary>The user linked to an external sign-in, or <see langword="null"/>.</summary>
-    public GearsUser? FindByExternalLogin(string provider, string subject)
+    /// <param name="provider">The <see cref="IdentityProvider"/>'s id.</param>
+    /// <param name="subject">The user's id at the provider.</param>
+    /// <param name="issuer">The issuer, which must match the link's when given.</param>
+    public GearsUser? FindByExternalLogin(string provider, string subject, string? issuer = null)
     {
-        var login = db.Find<UserLogin>(q => q.FirstOrDefault(l => l.Provider == provider && l.Subject == subject));
-        return login is null ? null : All().FirstOrDefault(u => u.Id == login.UserId);
+        var login = FindLogin(provider, subject);
+        return login is null || (issuer is not null && login.Issuer != issuer) ? null : All().FirstOrDefault(u => u.Id == login.UserId);
     }
 
+    private UserLogin? FindLogin(string provider, string subject)
+        => db.Find<UserLogin>(q => q.FirstOrDefault(l => l.Provider == provider && l.Subject == subject));
+
     /// <summary>
-    /// The identity providers a user has linked. Ternary account links left by earlier versions
-    /// are left out: Ternary accounts no longer sign in.
+    /// The names of the identity providers a user has linked (a provider's id when it's gone).
+    /// Ternary account links left by earlier versions are left out: Ternary accounts no longer
+    /// sign in.
     /// </summary>
     public IReadOnlyList<string> LoginsOf(Key userId)
-        => [.. db.Find<UserLogin>(q => q.ToList()).Where(l => l.UserId == userId && l.Provider != GearsUser.TernaryProvider).Select(l => l.Provider).Distinct()];
+    {
+        var names = db.Find<IdentityProvider>(q => q.ToList()).ToDictionary(p => p.Id.ToString(), p => p.Name);
+        return [.. LinksOf(userId).Select(l => names.GetValueOrDefault(l.Provider, l.Provider)).Distinct()];
+    }
+
+    /// <summary>The identity-provider links of a user, without Ternary account links from earlier versions.</summary>
+    public IReadOnlyList<UserLogin> LinksOf(Key userId)
+        => [.. db.Find<UserLogin>(q => q.Where(l => l.UserId == userId).ToList()).Where(l => l.Provider != GearsUser.TernaryProvider)];
 
     /// <summary>Links an external sign-in to a user.</summary>
-    /// <exception cref="GearsException">It's already linked to someone, or the user is a break-glass admin.</exception>
-    public void Link(Key userId, string provider, string subject)
+    /// <param name="userId">The user.</param>
+    /// <param name="provider">The <see cref="IdentityProvider"/>'s id.</param>
+    /// <param name="subject">The user's id at the provider.</param>
+    /// <param name="issuer">The issuer that vouched for the subject.</param>
+    /// <exception cref="GearsException">It's already linked to someone, the user already has a link to this provider, or the user is a break-glass admin.</exception>
+    public void Link(Key userId, string provider, string subject, string issuer = "")
     {
         if (Get(userId).BreakGlass)
             throw new GearsException(GearsError.Conflict, "A break-glass admin signs in only with a password, so it can't be linked to an identity provider.");
-        if (FindByExternalLogin(provider, subject) is { } existing)
+        if (FindLogin(provider, subject) is { } existing)
         {
-            if (existing.Id == userId)
+            if (existing.UserId == userId)
                 return;
             throw new GearsException(GearsError.Conflict, "That account is already linked to another user.");
         }
-        db.Insert(new UserLogin { UserId = userId, Provider = provider, Subject = subject });
+        if (LinksOf(userId).Any(l => l.Provider == provider))
+            throw new GearsException(GearsError.Conflict, "You're already linked to another account at this identity provider. Unlink it first.");
+        db.Insert(new UserLogin { UserId = userId, Provider = provider, Subject = subject, Issuer = issuer });
     }
+
+    /// <summary>Removes a user's link to an identity provider.</summary>
+    /// <exception cref="GearsException">There's no such link, or it's the user's only way to sign in.</exception>
+    public void Unlink(Key userId, string provider)
+    {
+        var user = Get(userId);
+        var links = LinksOf(userId);
+        var link = links.FirstOrDefault(l => l.Provider == provider) ?? throw new GearsException(GearsError.NotFound, "You aren't linked to that identity provider.");
+        if (user.PasswordHash is null && links.Count == 1)
+            throw new GearsException(GearsError.Conflict, "It's your only way to sign in. Set a password or link another identity provider first.");
+        db.Delete(link);
+    }
+
+    /// <summary>
+    /// Creates a user from an identity provider's sign-in (just-in-time), with no password. Like
+    /// any new user it's a viewer, so it needs room under the license's viewer cap.
+    /// </summary>
+    /// <exception cref="GearsException">A duplicate email, or no room in the license.</exception>
+    public GearsUser CreateFromProvider(string email, string name, string provider)
+    {
+        licenses.EnsureWritable();
+        licenses.EnsureSeatChange(SeatKind.None, SeatKind.None, newUser: true);
+        var user = Insert(email, name, null, isAdmin: false, mustChangePassword: false);
+        user.CreatedBy = provider;
+        return db.Update(user);
+    }
+
+    /// <summary>
+    /// Updates a user's email and name from what their identity provider says, at sign-in. Email
+    /// is a profile field: the link, not the email, says who someone is.
+    /// </summary>
+    /// <returns>The user, saved when anything changed.</returns>
+    /// <exception cref="GearsException"><see cref="GearsError.Conflict"/>: another user has the email.</exception>
+    public GearsUser UpdateProfile(GearsUser user, string? email, string? name)
+    {
+        var changed = false;
+        if (!string.IsNullOrWhiteSpace(email) && NormalizeEmail(email) is var normalized && normalized != user.Email)
+        {
+            if (FindByEmail(normalized) is not null)
+                throw new GearsException(GearsError.Conflict, $"Another user has the email {normalized}.");
+            user.Email = normalized;
+            changed = true;
+        }
+        if (!string.IsNullOrWhiteSpace(name) && name.Trim() != user.Name)
+        {
+            user.Name = name.Trim();
+            changed = true;
+        }
+        return changed ? db.Update(user) : user;
+    }
+
+    /// <summary>Whether only break-glass admins may sign in with a password (<see cref="GearsInstance.PasswordsForBreakGlassOnly"/>).</summary>
+    public bool PasswordsForBreakGlassOnly() => db.Find<GearsInstance>(q => q.FirstOrDefault())?.PasswordsForBreakGlassOnly == true;
 
     /// <summary>
     /// Creates a user. A new user is a viewer until given a project role, so it needs room under
@@ -189,7 +262,8 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
 
     /// <summary>
     /// Checks an email and password. The outcome is for the sign-in log only: callers tell the
-    /// person just that the email or password is wrong, whatever the reason.
+    /// person just that the email or password is wrong, whatever the reason, except for
+    /// <see cref="SignInOutcome.PasswordNotAllowed"/>, which comes only after the right password.
     /// </summary>
     /// <returns>The user when one has the email (even when the check fails), and the outcome.</returns>
     public (GearsUser? User, SignInOutcome Outcome) CheckPassword(string email, string password)
@@ -215,8 +289,10 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
         if (result == PasswordVerificationResult.SuccessRehashNeeded)
         {
             user.PasswordHash = hasher.HashPassword(user, password);
-            db.Update(user);
+            user = db.Update(user);
         }
+        if (!user.BreakGlass && PasswordsForBreakGlassOnly())
+            return (user, SignInOutcome.PasswordNotAllowed);
         return (user, SignInOutcome.Success);
     }
 

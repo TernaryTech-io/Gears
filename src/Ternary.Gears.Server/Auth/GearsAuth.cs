@@ -4,6 +4,8 @@ using System.Text.Encodings.Web;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Ternary.Data;
 using Ternary.Gears.Records;
@@ -32,6 +34,12 @@ public static class GearsAuth
     /// <summary>The cookie's name.</summary>
     public const string CookieName = "gears.session";
 
+    /// <summary>
+    /// Set in <see cref="HttpContext.Items"/> when a request signs someone in, so
+    /// <see cref="FreshSessionOnSignIn"/> ends the browser's old session.
+    /// </summary>
+    public const string SignedInItem = "gears:signed-in";
+
     /// <summary>The rate-limit policy of the sign-in, setup and recovery endpoints (<see cref="SignInOptions.RequestsPerMinute"/> an address).</summary>
     public const string SignInRateLimit = "sign-in";
 
@@ -47,6 +55,12 @@ public static class GearsAuth
         services.AddSingleton<GearsTicketStore>();
         services.AddOptions<CookieAuthenticationOptions>(Cookie)
             .PostConfigure<GearsTicketStore>((options, store) => options.SessionStore = store);
+        // Identity providers (AU3): one OpenID Connect scheme each, added at runtime.
+        services.AddSingleton<SsoStateCache>();
+        services.AddSingleton<IdentityProviderSchemes>();
+        services.AddSingleton<IConfigureOptions<OpenIdConnectOptions>, ConfigureIdentityProvider>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
+        services.AddHttpClient(IdentityProviderSchemes.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
         services.AddRateLimiter(limiter =>
         {
             limiter.AddPolicy(SignInRateLimit, context =>
@@ -143,14 +157,21 @@ public static class GearsAuth
     /// </summary>
     /// <param name="context">The request.</param>
     /// <param name="user">Who signed in.</param>
-    /// <param name="method">How: <c>password</c>, <c>setup</c> or <c>recovery</c>.</param>
-    public static async Task SignInAsync(HttpContext context, GearsUser user, string method)
+    /// <param name="method">How: <c>password</c>, <c>setup</c>, <c>recovery</c> or <c>sso</c>.</param>
+    /// <param name="claims">More claims for the session, such as the identity provider's.</param>
+    /// <param name="provider">The identity provider's id, for the log.</param>
+    /// <param name="detail">More for the log.</param>
+    public static async Task SignInAsync(HttpContext context, GearsUser user, string method, IEnumerable<Claim>? claims = null, string? provider = null, string? detail = null)
     {
         var services = context.RequestServices;
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
-        await context.SignInAsync(Cookie, Principal(user, method, Cookie, now));
+        var principal = Principal(user, method, Cookie, now);
+        if (claims is not null)
+            ((ClaimsIdentity)principal.Identity!).AddClaims(claims);
+        await context.SignInAsync(Cookie, principal);
+        context.Items[SignedInItem] = true;
         services.GetRequiredService<UserService>().SignedIn(user, now.UtcDateTime);
-        services.GetRequiredService<SignInLog>().Record(user, null, method, SignInOutcome.Success, context.ClientIp(), context.UserAgent());
+        services.GetRequiredService<SignInLog>().Record(user, null, method, SignInOutcome.Success, context.ClientIp(), context.UserAgent(), provider, detail);
     }
 
     /// <summary>The id of the session this request belongs to, or <see langword="null"/> (a token, or nobody signed in).</summary>
