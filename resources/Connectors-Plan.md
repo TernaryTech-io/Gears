@@ -668,7 +668,7 @@ Decided as recommended, the user, 2026-12-16:
 | C5 | Installed connectors | done, 2026-12-15 |
 | C6 | Google Drive | done, 2026-12-15, against the fake Drive; a real account runs the contract with `GEARS_GOOGLE_DRIVE`. Not yet published to nuget.org |
 | C8 | File servers | Done, 2026-12-15: SMB, SFTP and WebDAV, each shipped, with its exit test |
-| C9 | OneDrive and SharePoint | done, 2026-12-16, against the fake Graph; a real tenant runs the contract with `GEARS_MICROSOFT_365`. Not yet published to nuget.org |
+| C9 | OneDrive and SharePoint | done, 2026-12-16, against the fake Graph; a real tenant runs the contract with `GEARS_MICROSOFT_365`. A personal OneDrive works for real (2026-12-18, the OneDrive personal sign-in); SharePoint not yet tried for real. Not yet published to nuget.org |
 | C10 | Box | done, 2026-12-16, against the fake Box; a real enterprise runs the contract with `GEARS_BOX`. Not yet published to nuget.org |
 | C11 | Dropbox | done, 2026-12-16, against the fake Dropbox; a real account runs the contract with `GEARS_DROPBOX`. Not yet published to nuget.org |
 | C12 | OnBase, REST | waiting for the user's notes |
@@ -1189,3 +1189,6 @@ Decided as recommended, the user, 2026-12-16:
     - Pipelines: 325, with 33 skipped;
     - Core: 595, with only the known de-CH failure;
     - `Microsoft365ExitTests` passes.
+- **2026-12-18:** the user signed in to a real personal OneDrive with the OneDrive personal
+  sign-in, and set up its storage and an index pipeline. They report that everything works.
+  SharePoint and a work or school OneDrive are still untried against a real tenant.
