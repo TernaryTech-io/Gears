@@ -1,8 +1,10 @@
 # Ternary.Gears
 
-A self-hosted low-code builder for data-driven apps. The plan is
-[resources/Gears-Plan.md](resources/Gears-Plan.md); licensing comes from the Ternary platform
-([../resources/Ternary-Platform-Plan.md](../resources/Ternary-Platform-Plan.md)).
+A self-hosted low-code builder for data-driven apps. What's left to build is in
+[resources/Gears-Roadmap.md](resources/Gears-Roadmap.md), and what's built is in
+[resources/CHANGELOG.md](resources/CHANGELOG.md); the earlier plans are in
+[resources/archive/](resources/archive/). Licensing comes from the Ternary platform
+([resources/archive/Ternary-Platform-Plan.md](resources/archive/Ternary-Platform-Plan.md)).
 
 ## Layout
 
@@ -86,7 +88,7 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     may do, built as the environment moves to a commit. Members read it in the Studio. When a
     Builder publishes it (a switch kept in `.gears/api.json`, so it follows promotions), anyone
     can download it at `/docs/{environment}/{stub}/openapi.json` (or `.yaml`). See
-    `resources/Api-Documentation-Plan.md`.
+    `resources/archive/Api-Documentation-Plan.md`.
   - The proxy adds a per-start host key, and `GearsHost.cs` (a hosting startup, so `Program.cs`
     needn't call it) refuses requests without it. It also signs in the user the proxy names
     (`X-Gears-User`, `X-Gears-Role`), so `[Authorize]` endpoints work, with their User Groups in
@@ -157,7 +159,7 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   change reaches the Studio once it's published and the Studio's dependency is updated.
 - **Density:** what an app draws takes its spacing from Gears UI's density tokens (`--t-space-1…6`,
   `--t-gap`, `--t-control-*`, `--t-row-height`, `--t-cell-*`, `--t-item-*`, and the `t-p-3`,
-  `t-gap-2`, … classes), never fixed sizes (`resources/App-Design-Plan.md`). In `web/studio/`:
+  `t-gap-2`, … classes), never fixed sizes (`resources/archive/App-Design-Plan.md`). In `web/studio/`:
   - `npm run check:sizes` lists fixed paddings, margins and gaps, and Tabler spacing classes, in
     the app's components.
   - `npm run test:density` opens the kitchen sink (`/kitchen-sink` under `npm run dev`: every
