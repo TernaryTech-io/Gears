@@ -8,8 +8,8 @@
 
 services:
   gears:
-    build: .
-    #image: ternary-gears
+    # build: .
+    image: git.ternarytech.io/jacob.dahlke/gears:beta
     restart: unless-stopped
     ports:
       - "${GEARS_PORT:-8080}:8080"

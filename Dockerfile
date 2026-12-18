@@ -21,7 +21,8 @@ RUN npm run build
 # ---- The server, and the package feed for generated projects -----------------------------------
 FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS build
 WORKDIR /src
-COPY Directory.Build.props Directory.Packages.props nuget.config ./
+# THIRD-PARTY-NOTICES.md is published with the server (the SMB connector's LGPL notice among them).
+COPY Directory.Build.props Directory.Packages.props nuget.config THIRD-PARTY-NOTICES.md ./
 COPY src/ src/
 RUN dotnet publish src/Ternary.Gears.Server/Ternary.Gears.Server.csproj -c Release -o /app --nologo
 
