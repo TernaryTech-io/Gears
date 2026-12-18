@@ -10,6 +10,12 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-18
+- **Fixed: the Docker image's package feed.** Projects built in the image couldn't restore the
+  built-in connectors or Ternary.Data.Cosmos, Snowflake and DuckDb ("NU1101 … source(s): gears").
+  - The image and `build/pack-local.ps1` now pack and download from one list,
+    `build/package-feed.txt`.
+  - `build/check-feed.cs` fails the build if a listed package, or a `Ternary.*` package one depends
+    on, is missing from the feed.
 - **Sessions on the server (Authentication plan, AU2).**
   - The cookie carries only a session id, and the ticket is kept in the database.
   - Every sign-in starts a new session.
