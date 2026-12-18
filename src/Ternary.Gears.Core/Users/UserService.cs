@@ -60,6 +60,10 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
         return [.. LinksOf(userId).Select(l => names.GetValueOrDefault(l.Provider, l.Provider)).Distinct()];
     }
 
+    /// <summary>An identity provider's name by its id, or <see langword="null"/> for none (made by hand) or one that's gone.</summary>
+    public string? ProviderName(string? providerId)
+        => providerId is null ? null : db.Find<IdentityProvider>(q => q.ToList()).FirstOrDefault(p => p.Id.ToString() == providerId)?.Name;
+
     /// <summary>The identity-provider links of a user, without Ternary account links from earlier versions.</summary>
     public IReadOnlyList<UserLogin> LinksOf(Key userId)
         => [.. db.Find<UserLogin>(q => q.Where(l => l.UserId == userId).ToList()).Where(l => l.Provider != GearsUser.TernaryProvider)];
@@ -341,7 +345,11 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
         if (name is not null)
             user.Name = string.IsNullOrWhiteSpace(name) ? user.Email : name.Trim();
         if (isAdmin is { } admin)
+        {
+            // Set by hand: an identity provider's mapping no longer decides it.
             user.IsAdmin = admin;
+            user.AdminSource = null;
+        }
         if (disabled is { } off)
             user.Disabled = off;
         if (breakGlass is { } glass)

@@ -13,7 +13,9 @@ namespace Ternary.Gears.Users;
 /// <param name="EmailVerified">The provider's <c>email_verified</c>, or <see langword="null"/> when it didn't say.</param>
 /// <param name="Name">The display name, if sent.</param>
 /// <param name="Amr">How the user authenticated (<c>amr</c>), lower-case.</param>
-public sealed record ExternalIdentity(string Issuer, string Subject, string? Email, bool? EmailVerified, string? Name, IReadOnlyCollection<string> Amr);
+/// <param name="Groups">The provider's groups claim, as sent (for AU4's mappings).</param>
+public sealed record ExternalIdentity(string Issuer, string Subject, string? Email, bool? EmailVerified, string? Name, IReadOnlyCollection<string> Amr,
+    IReadOnlyCollection<string>? Groups = null);
 
 /// <summary>How an identity provider's sign-in or link ended.</summary>
 /// <param name="User">The user, when one matched (even when refused).</param>
@@ -29,12 +31,34 @@ public sealed record ExternalSignInResult(GearsUser? User, SignInOutcome Outcome
 /// Signs in, and links, the users an identity provider vouches for (Authentication plan, AU3).
 /// A user is matched by (provider, issuer, subject), never by email. Someone with no link gets
 /// in only by the provider's settings: linking by a verified email in an allowed domain, or
-/// just-in-time creation within the license.
+/// just-in-time creation within the license. Then the provider's group mappings bring the user's
+/// admin flag, project roles and User Groups in line with their groups (AU4).
 /// </summary>
-public sealed class ExternalSignIn(UserService users)
+public sealed class ExternalSignIn(UserService users, GroupMappingService mappings)
 {
-    /// <summary>Signs in the user <paramref name="identity"/> names, linking or creating them as the provider allows.</summary>
+    /// <summary>
+    /// Signs in the user <paramref name="identity"/> names, linking or creating them as the
+    /// provider allows, and syncs what the provider's mappings give them. Once a provider has
+    /// mappings, someone it created whose groups match none is refused, unless it allows them.
+    /// </summary>
     public ExternalSignInResult SignIn(IdentityProvider provider, ExternalIdentity identity)
+    {
+        var result = Match(provider, identity);
+        if (!result.Succeeded || result.User is null)
+            return result;
+        var sync = mappings.Apply(provider, result.User, identity.Groups ?? []);
+        if (!sync.Matched && !provider.AllowUnmapped && sync.User.CreatedBy == provider.Id.ToString() && mappings.AnyFor(provider.Id))
+            return new(sync.User, SignInOutcome.NoMapping, Join(GroupsDetail(identity), sync.Describe()));
+        return new(sync.User, result.Outcome, Join(result.Detail, sync.Describe()));
+    }
+
+    private static string? Join(string? first, string? second)
+        => first is null ? second : second is null ? first : $"{first} {second}";
+
+    private static string GroupsDetail(ExternalIdentity identity)
+        => $"Their groups ([{string.Join(", ", identity.Groups ?? [])}]) match none of the provider's mappings.";
+
+    private ExternalSignInResult Match(IdentityProvider provider, ExternalIdentity identity)
     {
         if (MissingFactor(provider, identity) is { } mfa)
             return mfa;
@@ -103,6 +127,9 @@ public sealed class ExternalSignIn(UserService users)
             if (!IdentityProviderService.AllowsDomain(provider, email))
                 return new(null, SignInOutcome.DomainNotAllowed);
         }
+        // Once a provider has mappings, they decide who it creates.
+        if (!provider.AllowUnmapped && mappings.AnyFor(provider.Id) && !mappings.Matches(provider.Id, identity.Groups ?? []))
+            return new(null, SignInOutcome.NoMapping, GroupsDetail(identity));
         GearsUser created;
         try
         {

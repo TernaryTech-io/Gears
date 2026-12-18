@@ -69,6 +69,11 @@ public sealed partial class GroupService(IDataSourceProvider<IGearsRecord, Key> 
         var members = db.Find<GearsGroupMember>(q => q.ToList()).Where(m => m.GroupId == group.Id).ToList();
         if (members.Count > 0)
             db.Delete<GearsGroupMember>(members);
+        // Identity providers' mappings to it (AU4).
+        var groupKey = group.Id.ToString();
+        var mappings = db.Find<GroupMapping>(q => q.Where(m => m.UserGroupId == groupKey).ToList()).ToList();
+        if (mappings.Count > 0)
+            db.Delete<GroupMapping>(mappings);
         db.Delete(group);
     }
 
@@ -81,8 +86,14 @@ public sealed partial class GroupService(IDataSourceProvider<IGearsRecord, Key> 
         if (!projects.ListMembers(caller, project.Id).Any(m => m.UserId == userId))
             throw new GearsException(GearsError.Validation, "Only the project's members can be in its groups: add them as a member first.");
         var members = db.Find<GearsGroupMember>(q => q.ToList()).Where(m => m.GroupId == group.Id).ToList();
-        if (!members.Any(m => m.UserId == userId))
+        if (members.FirstOrDefault(m => m.UserId == userId) is not { } member)
             members.Add(db.Insert(new GearsGroupMember { GroupId = group.Id, UserId = userId }));
+        else if (member.Source is not null)
+        {
+            // Added by hand: an identity provider's mapping no longer decides it.
+            member.Source = null;
+            db.Update(member);
+        }
         return View(group, members);
     }
 

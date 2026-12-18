@@ -234,15 +234,12 @@ From the [Authentication plan](Authentication-Plan.md) (2026-12-18), the
 **Changed 2026-12-18:** Gears signs people in itself, and the Ternary platform only licenses.
 "Sign in with Ternary" goes, and so does the earlier "link a Ternary account by email".
 
-- **Planned: authentication, AU4–AU8** ([Authentication plan](Authentication-Plan.md); AU1–AU3
-  were built on 2026-12-18; AU3's check with Pocket ID by hand is still to do):
+- **Planned: authentication, AU5–AU8** ([Authentication plan](Authentication-Plan.md); AU1–AU4
+  were built on 2026-12-18; the checks of AU3 and AU4 with Pocket ID by hand are still to do):
   - SAML 2.0;
-  - group and role mapping with JIT provisioning;
   - logout;
   - Google, GitHub and Entra;
   - CLI sign-in with SSO.
-  - An identity provider's group claim maps to a project role or a User Group per
-    environment (File Storage decision 7). Groups made in the Studio keep working beside them.
 - **Idea: SCIM provisioning and TOTP for password accounts** (AU9, AU10).
 - **Planned: app sign-in for people who aren't project members** (issue #6, AU11). Today only
   Studio users with a project role can open an app. It waits for SSO.

@@ -55,6 +55,12 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   - People link a provider from Account › Sign-in methods. A provider can also:
     - create users at their first sign-in (just in time);
     - link an existing user by a verified email, in the allowed domains.
+  - **Group mappings,** on a provider's edit card: a group in its groups claim gives instance
+    admin, a role on a project, or a User Group.
+    - At each sign-in, what the provider gave follows the person's groups.
+    - What was given by hand is never touched. Changing a provider's role by hand makes it yours.
+    - Once a provider has mappings, it creates and lets in only people it created who are in a
+      mapped group, unless it's set to let everyone in.
   - Settings › Sign-in can keep passwords for break-glass admins only.
   - Every refused sign-in, with its reason, is in the Users page's sign-in log.
   - A provider must be HTTPS. To try one at an `http://` address on your own machine, set

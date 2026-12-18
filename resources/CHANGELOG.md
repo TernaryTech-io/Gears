@@ -10,6 +10,13 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-18
+- **Group mappings for identity providers (Authentication plan, AU4).**
+  - A provider's group gives instance admin, a role on a project, or a User Group.
+  - At each sign-in, what the provider gave follows the person's groups. What's given by hand is
+    never touched.
+  - A role the license has no seat for is skipped, and the person signs in as a Viewer.
+  - Once a provider has mappings, it creates only people in a mapped group.
+  - Project › Members and Users show what came from a provider.
 - **Sign-in with OpenID Connect (Authentication plan, AU3).** In every edition.
   - **Administration › Sign-in** adds identity providers: the issuer (checked against its
     discovery document), a client id and secret, and the redirect URI to register.

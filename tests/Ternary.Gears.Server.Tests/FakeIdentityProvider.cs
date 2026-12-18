@@ -11,7 +11,8 @@ using Microsoft.IdentityModel.Tokens;
 namespace Ternary.Gears.Server.Tests;
 
 /// <summary>Who the fake identity provider says signed in.</summary>
-public sealed record FakeUser(string Subject, string? Email, bool? EmailVerified = true, string? Name = null, string[]? Amr = null, string? Sid = null);
+public sealed record FakeUser(string Subject, string? Email, bool? EmailVerified = true, string? Name = null, string[]? Amr = null, string? Sid = null,
+    string[]? Groups = null);
 
 /// <summary>How the fake identity provider spoils its next ID token, for the failure tests.</summary>
 public sealed record FakeTamper
@@ -134,6 +135,8 @@ public sealed class FakeIdentityProvider : IAsyncDisposable
             var claims = new Dictionary<string, object?> { ["sub"] = user.Subject, ["email"] = user.Email, ["name"] = user.Name };
             if (user.EmailVerified is { } verified)
                 claims["email_verified"] = verified;
+            if (user.Groups is { } groups)
+                claims["groups"] = groups;
             return Results.Json(claims.Where(c => c.Value is not null).ToDictionary());
         });
     }
@@ -170,6 +173,8 @@ public sealed class FakeIdentityProvider : IAsyncDisposable
             claims["amr"] = amr;
         if (grant.User.Sid is { } sid)
             claims["sid"] = sid;
+        if (grant.User.Groups is { } groups)
+            claims["groups"] = groups;
         var descriptor = new SecurityTokenDescriptor
         {
             Issuer = tamper.Issuer ?? Issuer,

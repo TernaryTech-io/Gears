@@ -22,17 +22,20 @@ namespace Ternary.Gears.Users;
 /// <param name="AllowedDomains">Email domains for just-in-time users and linking by email.</param>
 /// <param name="RequiredAmr"><c>amr</c> values of which a token must carry one.</param>
 /// <param name="AcrValues">The <c>acr_values</c> to ask for.</param>
+/// <param name="AllowUnmapped">Let in people it created whose groups match none of its mappings.</param>
 public sealed record IdentityProviderInput(
     string? Name, string? Slug, bool Enabled, string? Issuer, string? ClientId, string? ClientSecret,
     string? Scopes = null, string? EmailClaim = null, string? NameClaim = null, string? GroupsClaim = null,
-    bool JustInTime = false, bool LinkByVerifiedEmail = false, string? AllowedDomains = null, string? RequiredAmr = null, string? AcrValues = null);
+    bool JustInTime = false, bool LinkByVerifiedEmail = false, string? AllowedDomains = null, string? RequiredAmr = null, string? AcrValues = null,
+    bool AllowUnmapped = false);
 
 /// <summary>
 /// The instance's identity providers (Authentication plan, AU3): adding, changing and removing
 /// them, and the instance's "passwords for break-glass admins only" setting. The client secret is
 /// protected at rest and never shown again.
 /// </summary>
-public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRecord, Key> db, ISecretProtector protector, LicenseService licenses, TimeProvider clock)
+public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRecord, Key> db, ISecretProtector protector, LicenseService licenses, TimeProvider clock,
+    GroupMappingService mappings)
 {
     /// <summary>Raised after a provider is added, changed or removed, with its id, so its sign-in scheme follows.</summary>
     public event Action<Key>? Changed;
@@ -88,8 +91,9 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
     }
 
     /// <summary>
-    /// Removes a provider and every user's link to it. Users who had no other way in can't sign in
-    /// until an admin gives them a password, or they're linked again.
+    /// Removes a provider, every user's link to it and its group mappings. Users who had no other
+    /// way in can't sign in until an admin gives them a password, or they're linked again. What
+    /// its mappings gave stays, as if given by hand.
     /// </summary>
     /// <exception cref="GearsException">No such provider, or it's the last one while only break-glass admins have passwords.</exception>
     public void Delete(Key id)
@@ -102,6 +106,7 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
         var links = db.Find<UserLogin>(q => q.Where(l => l.Provider == key).ToList()).ToList();
         if (links.Count > 0)
             db.Delete<UserLogin>(links);
+        mappings.Forget(id);
         db.Delete(provider);
         Changed?.Invoke(id);
     }
@@ -224,6 +229,7 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
         provider.AllowedDomains = domains.Count == 0 ? null : string.Join(' ', domains);
         provider.RequiredAmr = Words(input.RequiredAmr) is { Count: > 0 } amr ? string.Join(' ', amr) : null;
         provider.AcrValues = string.IsNullOrWhiteSpace(input.AcrValues) ? null : input.AcrValues.Trim();
+        provider.AllowUnmapped = input.AllowUnmapped;
         provider.Updated = clock.GetUtcNow().UtcDateTime;
         return provider;
     }

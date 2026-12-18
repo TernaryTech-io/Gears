@@ -118,6 +118,12 @@ public class GearsUser : RecordBase, IGearsRecord
     public DateTime? LastSignIn { get; set; }
 
     /// <summary>
+    /// The <see cref="IdentityProvider"/> whose group mapping made the user an admin (AU4), which
+    /// takes it away when the group goes; <see langword="null"/> when it was given by hand.
+    /// </summary>
+    public string? AdminSource { get; set; }
+
+    /// <summary>
     /// The <see cref="IdentityProvider"/> whose sign-in created the user (just-in-time), or
     /// <see langword="null"/> for a user made by hand or at setup.
     /// </summary>
@@ -239,6 +245,12 @@ public class IdentityProvider : RecordBase, IGearsRecord
     /// <summary>The <c>acr_values</c> to ask for, or empty.</summary>
     public string? AcrValues { get; set; }
 
+    /// <summary>
+    /// Lets in people the provider created (just in time) whose groups match none of its mappings.
+    /// Off by default: once a provider has mappings, they decide who gets in (AU4).
+    /// </summary>
+    public bool AllowUnmapped { get; set; }
+
     /// <summary>When the settings last changed, in UTC.</summary>
     public DateTime Updated { get; set; }
 }
@@ -287,7 +299,9 @@ public enum SignInOutcome
     /// <summary>An identity provider's account was linked to the user.</summary>
     Linked,
     /// <summary>An identity provider's account was unlinked from the user.</summary>
-    Unlinked
+    Unlinked,
+    /// <summary>The user's groups match none of the provider's mappings, and the provider lets in only people who match one.</summary>
+    NoMapping
 }
 
 /// <summary>A sign-in, a failed one, or a sign-out, kept for <c>SignInLog.Retention</c>.</summary>
@@ -352,6 +366,13 @@ public class ProjectMember : RecordBase, IGearsRecord
 
     /// <summary>The role.</summary>
     public ProjectRole Role { get; set; }
+
+    /// <summary>
+    /// The <see cref="IdentityProvider"/> whose group mapping made the membership, which it then
+    /// keeps in step at each sign-in (AU4); <see langword="null"/> when made by hand, which no
+    /// provider touches.
+    /// </summary>
+    public string? Source { get; set; }
 }
 
 /// <summary>
@@ -390,6 +411,47 @@ public class GearsGroupMember : RecordBase, IGearsRecord
     /// <summary>The user.</summary>
     [DbIndex(GroupId = 1, Unique = true)]
     public Key UserId { get; set; } = Key.NewKey();
+
+    /// <summary>The <see cref="IdentityProvider"/> whose group mapping made it (AU4), or <see langword="null"/> when made by hand.</summary>
+    public string? Source { get; set; }
+}
+
+/// <summary>What a <see cref="GroupMapping"/> gives.</summary>
+public enum GroupMappingTarget
+{
+    /// <summary>Instance admin.</summary>
+    Admin,
+    /// <summary>A role on a project.</summary>
+    ProjectRole,
+    /// <summary>A User Group in one of a project's environments (and at least Viewer on the project).</summary>
+    UserGroup
+}
+
+/// <summary>
+/// A row of an identity provider's mapping table (Authentication plan, AU4): people whose groups
+/// claim holds <see cref="Group"/> get the target, kept in step at each sign-in.
+/// </summary>
+[DbTable("gears_group_mappings")]
+public class GroupMapping : RecordBase, IGearsRecord
+{
+    /// <summary>The <see cref="IdentityProvider"/>'s id.</summary>
+    [DbIndex]
+    public string Provider { get; set; } = string.Empty;
+
+    /// <summary>The group's value in the claim, matched exactly (case too): an id where the provider has ids.</summary>
+    public string Group { get; set; } = string.Empty;
+
+    /// <summary>What it gives.</summary>
+    public GroupMappingTarget Target { get; set; }
+
+    /// <summary>The project, for a role or a User Group.</summary>
+    public string? ProjectId { get; set; }
+
+    /// <summary>The role, for <see cref="GroupMappingTarget.ProjectRole"/>; otherwise unused.</summary>
+    public ProjectRole Role { get; set; }
+
+    /// <summary>The <see cref="GearsGroup"/>, for <see cref="GroupMappingTarget.UserGroup"/>.</summary>
+    public string? UserGroupId { get; set; }
 }
 
 /// <summary>A Gears project: one model library, its repository and environments.</summary>

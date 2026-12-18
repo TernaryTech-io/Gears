@@ -277,7 +277,9 @@ internal static class IdentityProviderEvents
             principal.FindFirstValue(provider.EmailClaim),
             bool.TryParse(verified, out var isVerified) ? isVerified : null,
             principal.FindFirstValue(provider.NameClaim),
-            [.. principal.FindAll("amr").Select(c => c.Value.ToLowerInvariant())]);
+            [.. principal.FindAll("amr").Select(c => c.Value.ToLowerInvariant())],
+            // Exact values, case and all: an id where the provider has ids (AU4).
+            [.. principal.FindAll(provider.GroupsClaim).Select(c => c.Value).Where(v => v.Length > 0).Distinct(StringComparer.Ordinal)]);
     }
 
     /// <summary>A path on this site to go to after signing in, or <see langword="null"/> for anything else.</summary>

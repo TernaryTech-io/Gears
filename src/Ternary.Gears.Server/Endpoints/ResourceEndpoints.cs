@@ -153,9 +153,11 @@ internal static class ResourceEndpoints
         projects.MapGet("/{id}/members", (string id, ProjectService projectService, UserService users, HttpContext context) =>
         {
             var everyone = users.List().ToDictionary(u => u.Id.ToString());
+            var providers = context.RequestServices.GetRequiredService<IdentityProviderService>().List().ToDictionary(p => p.Id.ToString(), p => p.Name);
             return Results.Ok(projectService.ListMembers(context.CurrentUser(), ParseKey(id, "project"))
                 .Where(m => everyone.ContainsKey(m.UserId.ToString()))
-                .Select(m => new MemberDto(m.UserId.ToString(), everyone[m.UserId.ToString()].Email, everyone[m.UserId.ToString()].Name, m.Role))
+                .Select(m => new MemberDto(m.UserId.ToString(), everyone[m.UserId.ToString()].Email, everyone[m.UserId.ToString()].Name, m.Role,
+                    m.Source is { } source ? providers.GetValueOrDefault(source) : null))
                 .OrderByDescending(m => m.Role).ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase));
         });
 

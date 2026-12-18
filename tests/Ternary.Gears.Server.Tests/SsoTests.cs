@@ -14,7 +14,7 @@ namespace Ternary.Gears.Server.Tests;
 /// Authentication plan AU3: signing in with an OpenID Connect identity provider (a fake one on a
 /// loopback port), linking, just-in-time users, and every check a token must pass.
 /// </summary>
-public class SsoTests
+public partial class SsoTests
 {
     private const string Slug = "pocket";
 

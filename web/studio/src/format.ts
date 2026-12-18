@@ -31,6 +31,7 @@ export function ssoProblem(code: string): string {
     MfaRequired: 'Sign in at the identity provider with a second factor, such as a passkey or a code.',
     Disabled: 'This account is disabled.',
     AlreadyLinked: 'That account is already linked to another Gears user, or you\'re already linked to another account at this identity provider.',
+    NoMapping: 'None of your groups at the identity provider gives access to Gears. Ask an admin.',
     Expired: 'The link request expired. Try again.'
   }
   return problems[code] ?? 'The sign-in didn\'t go through.'

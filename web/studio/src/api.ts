@@ -20,11 +20,13 @@ export interface User {
   /** Always signs in with a password, whatever else is set up; Gears keeps one enabled. */
   breakGlass: boolean
   lastSignIn: string | null
+  /** The identity provider whose group mapping made them admin, or null when given by hand. */
+  adminSource?: string | null
 }
 
 export type SignInOutcome = 'Success' | 'WrongPassword' | 'UnknownEmail' | 'Disabled' | 'NoPassword' | 'LockedOut' | 'SignedOut' | 'PasswordReset' | 'SessionsEnded'
   | 'SsoFailed' | 'NotLinked' | 'EmailTaken' | 'NoEmail' | 'EmailNotVerified' | 'DomainNotAllowed' | 'NoRoom' | 'MfaRequired' | 'PasswordNotAllowed'
-  | 'AlreadyLinked' | 'Linked' | 'Unlinked'
+  | 'AlreadyLinked' | 'Linked' | 'Unlinked' | 'NoMapping'
 /** A signed-in browser session; `current` is this one; `provider` names the identity provider of an SSO sign-in. */
 export interface Session {
   id: string; created: string; lastSeen: string; absoluteExpiry: string; method: string; ip: string | null; userAgent: string | null; current: boolean
@@ -47,13 +49,21 @@ export interface SignInMethods { hasPassword: boolean; breakGlass: boolean; link
 export interface IdentityProvider {
   id: string; name: string; slug: string; kind: 'Oidc'; enabled: boolean; issuer: string; clientId: string; hasSecret: boolean
   scopes: string; emailClaim: string; nameClaim: string; groupsClaim: string; justInTime: boolean; linkByVerifiedEmail: boolean
-  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; redirectUri: string; links: number; updated: string
+  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; allowUnmapped: boolean; redirectUri: string
+  links: number; mappings: number; updated: string
 }
+export type GroupMappingTarget = 'Admin' | 'ProjectRole' | 'UserGroup'
+/** A row of a provider's mapping table; the names are null when what it points at is gone. */
+export interface GroupMapping {
+  id: string; group: string; target: GroupMappingTarget; projectId: string | null; projectName: string | null; role: ProjectRole | null
+  userGroupId: string | null; userGroupName: string | null; environment: string | null
+}
+export interface GroupMappingInput { group: string; target: GroupMappingTarget; projectId?: string | null; role?: ProjectRole | null; userGroupId?: string | null }
 /** What Settings › Sign-in sends; an empty secret keeps the saved one. */
 export interface IdentityProviderInput {
   name: string; slug: string; enabled: boolean; issuer: string; clientId: string; clientSecret: string | null
   scopes: string | null; emailClaim: string | null; nameClaim: string | null; groupsClaim: string | null; justInTime: boolean; linkByVerifiedEmail: boolean
-  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null
+  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; allowUnmapped: boolean
 }
 /** What an issuer's discovery document says. */
 export interface Discovery {
@@ -75,7 +85,8 @@ export interface Project {
   created: string
 }
 
-export interface Member { userId: string; email: string; name: string; role: ProjectRole }
+/** A project member; `source` names the identity provider whose group mapping keeps the role, or is null when given by hand. */
+export interface Member { userId: string; email: string; name: string; role: ProjectRole; source?: string | null }
 /** A User Group in an environment: its name, what it's for, and its members' user ids. */
 export interface GroupView { id: string; name: string; description: string | null; members: string[] }
 
@@ -1693,6 +1704,9 @@ export const api = {
   createIdentityProvider: (input: IdentityProviderInput) => request<IdentityProvider>('POST', '/identity-providers', input),
   updateIdentityProvider: (id: string, input: IdentityProviderInput) => request<IdentityProvider>('PUT', `/identity-providers/${id}`, input),
   deleteIdentityProvider: (id: string) => request<void>('DELETE', `/identity-providers/${id}`),
+  groupMappings: (providerId: string) => request<GroupMapping[]>('GET', `/identity-providers/${providerId}/mappings`),
+  addGroupMapping: (providerId: string, input: GroupMappingInput) => request<GroupMapping[]>('POST', `/identity-providers/${providerId}/mappings`, input),
+  deleteGroupMapping: (providerId: string, id: string) => request<GroupMapping[]>('DELETE', `/identity-providers/${providerId}/mappings/${id}`),
   discover: (issuer: string) => request<Discovery>('POST', '/identity-providers/discover', { issuer }),
   signInSettings: () => request<SignInSettings>('GET', '/sign-in-settings'),
   saveSignInSettings: (passwordsForBreakGlassOnly: boolean) => request<SignInSettings>('PUT', '/sign-in-settings', { passwordsForBreakGlassOnly }),

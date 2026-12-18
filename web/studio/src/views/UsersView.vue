@@ -28,7 +28,8 @@ const outcomeLabel: Record<SignInOutcome, string> = {
   NoPassword: 'No password', LockedOut: 'Locked out', SignedOut: 'Signed out', PasswordReset: 'Password reset',
   SessionsEnded: 'Sessions ended', SsoFailed: 'Failed a check', NotLinked: 'Not linked', EmailTaken: 'Email taken', NoEmail: 'No email',
   EmailNotVerified: 'Email not verified', DomainNotAllowed: 'Domain not allowed', NoRoom: 'No room in license', MfaRequired: 'Second factor missing',
-  PasswordNotAllowed: 'Password not allowed', AlreadyLinked: 'Already linked', Linked: 'Linked', Unlinked: 'Unlinked'
+  PasswordNotAllowed: 'Password not allowed', AlreadyLinked: 'Already linked', Linked: 'Linked', Unlinked: 'Unlinked',
+  NoMapping: 'No mapped group'
 }
 const quiet: SignInOutcome[] = ['SignedOut', 'PasswordReset', 'SessionsEnded', 'Linked', 'Unlinked']
 const outcomeColor = (outcome: SignInOutcome) =>
@@ -143,7 +144,8 @@ function actions(user: User): DropdownItem[][] {
             <div class="min-w-0">
               <div class="d-flex align-items-center gap-1">
                 <span class="fw-medium">{{ row.name }}</span>
-                <TBadge v-if="row.isAdmin" label="Admin" />
+                <TBadge v-if="row.isAdmin" :label="row.adminSource ? `Admin from ${row.adminSource}` : 'Admin'"
+                  :title="row.adminSource ? `${row.adminSource}'s group mapping keeps this in step at each sign-in. Changing it here makes it yours.` : undefined" />
                 <TBadge v-if="row.breakGlass" color="warning" label="Break-glass"
                   title="Always signs in with a password, whatever else is set up. Gears keeps one enabled." />
                 <TBadge v-if="row.disabled" color="error" label="Disabled" />

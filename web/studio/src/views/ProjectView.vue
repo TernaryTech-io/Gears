@@ -242,6 +242,8 @@ async function destroy() {
             <div class="d-flex align-items-center gap-2">
               <TAvatar :text="initials(row.name)" size="sm" />
               <span class="fw-medium">{{ row.name }}</span>
+              <TBadge v-if="row.source" color="neutral" icon="link" :label="`From ${row.source}`"
+                :title="`${row.source}'s group mapping keeps this role in step at each sign-in. Changing it here makes it yours.`" />
             </div>
           </template>
           <template #email-cell="{ row }"><span class="text-secondary">{{ row.email }}</span></template>

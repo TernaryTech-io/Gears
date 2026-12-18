@@ -7,11 +7,12 @@ import { computed, onMounted, ref } from 'vue'
 import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
 import { api, errorText, type Discovery, type IdentityProvider, type IdentityProviderInput } from '../api'
 import StudioPage from '../components/StudioPage.vue'
+import GroupMappingsPanel from '../components/GroupMappingsPanel.vue'
 
 interface Form {
   name: string; slug: string; enabled: boolean; issuer: string; clientId: string; clientSecret: string; scopes: string
   emailClaim: string; nameClaim: string; groupsClaim: string; justInTime: boolean; linkByVerifiedEmail: boolean
-  allowedDomains: string; requiredAmr: string; acrValues: string
+  allowedDomains: string; requiredAmr: string; acrValues: string; allowUnmapped: boolean
 }
 
 const toast = useToast()
@@ -30,7 +31,7 @@ function blank(): Form {
   return {
     name: '', slug: '', enabled: true, issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email',
     emailClaim: 'email', nameClaim: 'name', groupsClaim: 'groups', justInTime: false, linkByVerifiedEmail: false,
-    allowedDomains: '', requiredAmr: '', acrValues: ''
+    allowedDomains: '', requiredAmr: '', acrValues: '', allowUnmapped: false
   }
 }
 
@@ -39,6 +40,7 @@ const columns: TableColumn<IdentityProvider>[] = [
   { key: 'issuer', label: 'Issuer' },
   { key: 'signIn', label: 'New people' },
   { key: 'links', label: 'Linked users', align: 'end' },
+  { key: 'mappings', label: 'Mappings', align: 'end' },
   { key: 'actions', label: '', align: 'end' }
 ]
 
@@ -65,7 +67,7 @@ function edit(p: IdentityProvider) {
   form.value = {
     name: p.name, slug: p.slug, enabled: p.enabled, issuer: p.issuer, clientId: p.clientId, clientSecret: '', scopes: p.scopes,
     emailClaim: p.emailClaim, nameClaim: p.nameClaim, groupsClaim: p.groupsClaim, justInTime: p.justInTime, linkByVerifiedEmail: p.linkByVerifiedEmail,
-    allowedDomains: p.allowedDomains ?? '', requiredAmr: p.requiredAmr ?? '', acrValues: p.acrValues ?? ''
+    allowedDomains: p.allowedDomains ?? '', requiredAmr: p.requiredAmr ?? '', acrValues: p.acrValues ?? '', allowUnmapped: p.allowUnmapped
   }
   formError.value = ''
   discovery.value = null
@@ -78,6 +80,8 @@ function nameChanged() {
 }
 const slugTouched = ref(false)
 
+/** The provider being edited, once it's saved (mappings need its id). */
+const saved = computed(() => editing.value !== null && editing.value !== 'new' ? editing.value : null)
 const hasSecret = computed(() => editing.value !== null && editing.value !== 'new' && editing.value.hasSecret)
 const redirectUri = computed(() => `${redirectBase.value}/api/auth/sso/${form.value.slug || '…'}/callback`)
 
@@ -87,7 +91,8 @@ function input(): IdentityProviderInput {
   return {
     name: f.name.trim(), slug: f.slug.trim(), enabled: f.enabled, issuer: f.issuer.trim(), clientId: f.clientId.trim(), clientSecret: text(f.clientSecret),
     scopes: text(f.scopes), emailClaim: text(f.emailClaim), nameClaim: text(f.nameClaim), groupsClaim: text(f.groupsClaim),
-    justInTime: f.justInTime, linkByVerifiedEmail: f.linkByVerifiedEmail, allowedDomains: text(f.allowedDomains), requiredAmr: text(f.requiredAmr), acrValues: text(f.acrValues)
+    justInTime: f.justInTime, linkByVerifiedEmail: f.linkByVerifiedEmail, allowedDomains: text(f.allowedDomains), requiredAmr: text(f.requiredAmr), acrValues: text(f.acrValues),
+    allowUnmapped: f.allowUnmapped
   }
 }
 
@@ -182,6 +187,7 @@ async function copy(text: string) {
           <span class="small">{{ [row.justInTime ? 'Created at first sign-in' : null, row.linkByVerifiedEmail ? 'Linked by verified email' : null].filter(Boolean).join(', ') || 'Linked by hand' }}</span>
         </template>
         <template #links-cell="{ row }">{{ row.links }}</template>
+        <template #mappings-cell="{ row }">{{ row.mappings }}</template>
         <template #actions-cell="{ row }">
           <div class="d-flex justify-content-end gap-1">
             <TButton size="sm" color="neutral" variant="ghost" icon="pencil" label="Edit" :aria-label="`Edit ${row.name}`" @click="edit(row)" />
@@ -229,6 +235,8 @@ async function copy(text: string) {
         </div>
 
         <TSwitch v-model="form.justInTime" label="Create a Gears user at someone's first sign-in" />
+        <TSwitch v-if="form.justInTime" v-model="form.allowUnmapped" label="Let in people it created whose groups match no mapping"
+          description="Off: once it has group mappings, only people in a mapped group are created and let in. People linked by hand always are." />
         <TSwitch v-model="form.linkByVerifiedEmail" label="Link an existing user with the same verified email" />
         <TFormField label="Allowed email domains"
           description="For new users and linking by email: example.com, example.org. Needed for linking by email, and for new users at providers anyone can join (Google, multi-tenant Entra). With domains, the email must be verified.">
@@ -256,6 +264,10 @@ async function copy(text: string) {
         </details>
 
         <TSwitch v-model="form.enabled" label="On: show it on the sign-in page" />
+
+        <GroupMappingsPanel v-if="saved" :key="saved.id" :provider-id="saved.id" :groups-claim="form.groupsClaim || 'groups'"
+          class="border-top pt-3" @changed="load" />
+        <p v-else class="text-secondary small mb-0">Save the provider to map its groups to roles, User Groups and admin.</p>
       </div>
       <div class="d-flex justify-content-end gap-2 mt-3">
         <TButton color="neutral" variant="ghost" label="Cancel" @click="editing = null" />

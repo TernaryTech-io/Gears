@@ -181,6 +181,11 @@ public sealed class ProjectService(
         var memberships = Members().Where(m => m.ProjectId == project.Id).ToList();
         if (memberships.Count > 0)
             db.Delete<ProjectMember>(memberships);
+        // Identity providers' mappings to it (AU4).
+        var projectKey = project.Id.ToString();
+        var mappings = db.Find<GroupMapping>(q => q.Where(m => m.ProjectId == projectKey).ToList()).ToList();
+        if (mappings.Count > 0)
+            db.Delete<GroupMapping>(mappings);
         // Its User Groups, in every environment, and their members.
         var groups = db.Find<GearsGroup>(q => q.ToList()).Where(g => g.ProjectId == project.Id).ToList();
         var inGroups = db.Find<GearsGroupMember>(q => q.ToList()).Where(m => groups.Any(g => g.Id == m.GroupId)).ToList();
@@ -197,7 +202,6 @@ public sealed class ProjectService(
         var specs = db.Find<GearsApiSpec>(q => q.ToList()).Where(k => k.ProjectId == project.Id).ToList();
         if (specs.Count > 0)
             db.Delete<GearsApiSpec>(specs);
-        var projectKey = project.Id.ToString();
         var shares = db.Find<GearsFileShare>(q => q.Where(s => s.ProjectId == projectKey).ToList()).ToList();
         if (shares.Count > 0)
             db.Delete<GearsFileShare>(shares);
@@ -247,6 +251,8 @@ public sealed class ProjectService(
         if (existing is null)
             return db.Insert(new ProjectMember { ProjectId = project.Id, UserId = userId, Role = role });
         existing.Role = role;
+        // Set by hand: an identity provider's mapping no longer decides it.
+        existing.Source = null;
         return db.Update(existing);
     }
 

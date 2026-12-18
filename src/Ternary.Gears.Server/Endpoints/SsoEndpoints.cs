@@ -26,7 +26,11 @@ public sealed record SignInMethodsDto(bool HasPassword, bool BreakGlass, IReadOn
 public sealed record IdentityProviderDto(
     string Id, string Name, string Slug, IdentityProviderKind Kind, bool Enabled, string Issuer, string ClientId, bool HasSecret,
     string Scopes, string EmailClaim, string NameClaim, string GroupsClaim, bool JustInTime, bool LinkByVerifiedEmail,
-    string? AllowedDomains, string? RequiredAmr, string? AcrValues, string RedirectUri, int Links, DateTime Updated);
+    string? AllowedDomains, string? RequiredAmr, string? AcrValues, bool AllowUnmapped, string RedirectUri, int Links, int Mappings, DateTime Updated);
+
+/// <summary>A row of a provider's mapping table, with the names of what it gives (null when it's gone).</summary>
+public sealed record GroupMappingDto(string Id, string Group, GroupMappingTarget Target, string? ProjectId, string? ProjectName, ProjectRole? Role,
+    string? UserGroupId, string? UserGroupName, string? Environment);
 
 /// <summary>What an issuer's discovery document says, and what Gears needs that it lacks.</summary>
 public sealed record DiscoveryDto(
@@ -126,6 +130,25 @@ internal static class SsoEndpoints
             providers.Delete(ParseId(id));
             return Results.NoContent();
         });
+        admin.MapGet("/{id}/mappings", (string id, IdentityProviderService providers, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            return Results.Ok(MappingsOf(providers.Get(ParseId(id)).Id, context));
+        });
+        admin.MapPost("/{id}/mappings", (string id, GroupMappingInput input, IdentityProviderService providers, GroupMappingService mappings, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            var provider = providers.Get(ParseId(id));
+            mappings.Add(provider.Id, input);
+            return Results.Ok(MappingsOf(provider.Id, context));
+        });
+        admin.MapDelete("/{id}/mappings/{mappingId}", (string id, string mappingId, IdentityProviderService providers, GroupMappingService mappings, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            var provider = providers.Get(ParseId(id));
+            mappings.Delete(provider.Id, Key.TryParse(mappingId, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such mapping."));
+            return Results.Ok(MappingsOf(provider.Id, context));
+        });
         admin.MapPost("/discover", async (DiscoverRequest request, IHttpClientFactory http, HttpContext context, CancellationToken token) =>
         {
             context.RequireAdmin();
@@ -173,7 +196,21 @@ internal static class SsoEndpoints
     private static IdentityProviderDto Dto(IdentityProvider p, IdentityProviderService providers, HttpContext context)
         => new(p.Id.ToString(), p.Name, p.Slug, p.Kind, p.Enabled, p.Issuer, p.ClientId, !string.IsNullOrEmpty(p.ClientSecret),
             p.Scopes, p.EmailClaim, p.NameClaim, p.GroupsClaim, p.JustInTime, p.LinkByVerifiedEmail, p.AllowedDomains, p.RequiredAmr, p.AcrValues,
-            PublicBase(context) + IdentityProviderSchemes.CallbackPath(p.Slug), providers.LinkCount(p.Id), Utc(p.Updated));
+            p.AllowUnmapped, PublicBase(context) + IdentityProviderSchemes.CallbackPath(p.Slug), providers.LinkCount(p.Id),
+            context.RequestServices.GetRequiredService<GroupMappingService>().List(p.Id).Count, Utc(p.Updated));
+
+    private static IReadOnlyList<GroupMappingDto> MappingsOf(Key providerId, HttpContext context)
+    {
+        var db = context.RequestServices.GetRequiredService<IDataSourceProvider<IGearsRecord, Key>>();
+        var projects = db.Find<GearsProject>(q => q.ToList()).ToDictionary(p => p.Id.ToString(), p => p.Name);
+        var groups = db.Find<GearsGroup>(q => q.ToList()).ToDictionary(g => g.Id.ToString());
+        return [.. context.RequestServices.GetRequiredService<GroupMappingService>().List(providerId).Select(m =>
+        {
+            var group = m.UserGroupId is { } g ? groups.GetValueOrDefault(g) : null;
+            return new GroupMappingDto(m.Id.ToString(), m.Group, m.Target, m.ProjectId, m.ProjectId is { } p ? projects.GetValueOrDefault(p) : null,
+                m.Target == GroupMappingTarget.ProjectRole ? m.Role : null, m.UserGroupId, group?.Name, group?.Environment);
+        })];
+    }
 
     /// <summary>Gears' public address: the configured one, or this request's.</summary>
     private static string PublicBase(HttpContext context)

@@ -7,13 +7,15 @@ namespace Ternary.Gears.Server.Endpoints;
 
 // What the API sends. Ids are the record keys as hex strings.
 
+/// <summary>A user; <paramref name="AdminSource"/> names the identity provider whose group mapping made them admin.</summary>
 public sealed record UserDto(string Id, string Email, string Name, bool IsAdmin, bool Disabled, bool MustChangePassword, bool HasPassword, string[] ExternalLogins, SeatKind Seat,
-    bool BreakGlass, DateTime? LastSignIn)
+    bool BreakGlass, DateTime? LastSignIn, string? AdminSource = null)
 {
     public static UserDto From(GearsUser user, Users.UserService users)
         => new(user.Id.ToString(), user.Email, user.Name, user.IsAdmin, user.Disabled, user.MustChangePassword,
             user.PasswordHash is not null, [.. users.LoginsOf(user.Id)], users.SeatOf(user),
-            user.BreakGlass, user.LastSignIn is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null);
+            user.BreakGlass, user.LastSignIn is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null,
+            user.IsAdmin ? users.ProviderName(user.AdminSource) : null);
 }
 
 public sealed record ProjectDto(string Id, string Name, string Slug, string? Description, string RootNamespace, DataSourceProvider Provider, ProjectRole Role, DateTime Created)
@@ -23,7 +25,8 @@ public sealed record ProjectDto(string Id, string Name, string Slug, string? Des
             access.Project.RootNamespace, access.Project.Provider, access.Role, access.Project.Version.CreatedAt);
 }
 
-public sealed record MemberDto(string UserId, string Email, string Name, ProjectRole Role);
+/// <summary>A project member; <paramref name="Source"/> names the identity provider whose group mapping keeps the role, or is null when it was given by hand.</summary>
+public sealed record MemberDto(string UserId, string Email, string Name, ProjectRole Role, string? Source = null);
 
 public sealed record TokenDto(string Id, string Name, string Prefix, DateTime Created, DateTime? Expires, DateTime? LastUsed)
 {

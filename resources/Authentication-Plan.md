@@ -347,9 +347,10 @@ renamed login still finds the same user.
    accounts", off by default. *Built that way in AU3 (2026-12-18), so it's easy to change if the
    user decides otherwise.*
 6. **Group sync:** *Recommended:* the identity provider decides only the memberships it made
-   (`Source`), and memberships made by hand stay.
+   (`Source`), and memberships made by hand stay. *Built that way in AU4 (2026-12-18).*
 7. **JIT users who match no mapping:** *Recommended: refused by default,* with a per-provider
-   setting to let them in with no projects.
+   setting to let them in with no projects. *Built that way in AU4 (2026-12-18):* the refusal
+   applies once the provider has mappings, and to the people it created.
 8. **Starting timeouts:** *Recommended:* 8 hours idle and 7 days absolute, as instance
    settings; 90 days for SSO users' tokens.
 9. **TOTP for break-glass accounts (AU10):** optional or required? *Recommended:* optional when
@@ -371,7 +372,7 @@ renamed login still finds the same user.
 | AU1 | Break-glass and sign-in basics | done, 2026-12-18 (see the log). Not yet tried behind a real proxy |
 | AU2 | Sessions on the server | done, 2026-12-18 (see the log). A real restart not tried by hand |
 | AU3 | OpenID Connect | built, 2026-12-18 (see the log). The exit check with Pocket ID by hand is still to do |
-| AU4 | Group and role mapping | planned |
+| AU4 | Group and role mapping | built, 2026-12-18 (see the log). The exit check with Pocket ID groups by hand is still to do |
 | AU5 | Logout | planned |
 | AU6 | SAML 2.0 | planned |
 | AU7 | More providers | planned |
@@ -559,3 +560,53 @@ renamed login still finds the same user.
     - With allowed domains, JIT needs `email_verified`. Without them (an organization's own
       provider), it doesn't.
     - Removing a provider removes its links. Turning it off keeps them.
+- 2026-12-18: **AU4 built.** Not yet tried with Pocket ID groups by hand (the exit check).
+  - **Records:**
+    - `GroupMapping` (`gears_group_mappings`): a provider, a group value, and a target. The
+      target is instance admin, a role on a project, or a User Group.
+    - `ProjectMember.Source` and `GearsGroupMember.Source`.
+    - `GearsUser.AdminSource`, so a mapping can take away the admin flag it gave.
+    - `IdentityProvider.AllowUnmapped`, and the `NoMapping` outcome.
+  - **`GroupMappingService.Apply`** runs at each sign-in through a provider, after the user is
+    matched:
+    - Groups are matched exactly, case and all.
+    - A project gets the highest role mapped. A User Group mapping makes the user at least a
+      Viewer on its project, because only members can be in a project's groups.
+    - What the provider gave (`Source` is its id) and no longer matches is removed. Leaving a
+      project removes the user from its groups.
+    - Memberships and admin rights given by hand are never touched. Changing a provider's
+      membership by hand (`SetMember`, `AddMember`, `Update` of the admin flag) clears its
+      `Source`, so it's the hand's from then on.
+    - A role the license has no seat for is skipped. A new member then gets Viewer, which takes no
+      seat, so User Group mappings still work. A project's last Owner and the last enabled admin
+      stay.
+    - What changed and what was skipped go in the sign-in event's detail.
+  - **Who gets in (decision 7):** once a provider has mappings, it creates only people in a
+    mapped group. Someone it created who now matches nothing loses what it gave, and is then
+    refused (`NoMapping`). People linked by hand or by email always get in. `AllowUnmapped`
+    lets everyone in.
+  - **Clean-up:**
+    - Deleting a project or a User Group deletes the mappings to it.
+    - Deleting a provider deletes its mappings, and keeps what they gave as if given by hand
+      (`Forget`), so nobody loses access by surprise.
+  - **API:** `GET`, `POST` and `DELETE /api/identity-providers/{id}/mappings[/{mappingId}]`.
+    - `MemberDto.Source` and `UserDto.AdminSource` name the provider.
+    - The provider's DTO counts its mappings.
+  - **Studio:**
+    - The provider's edit card has a Group mappings table and the "let in people whose groups
+      match no mapping" switch.
+    - Project › Members marks a provider's memberships ("From Pocket ID"), and Users marks an
+      admin by mapping.
+    - **Where the plan differed:** it put the membership sources on the Users page. They're on
+      each project's Members list instead, where memberships are shown and changed.
+  - **Tests (`SsoMappingTests`):**
+    - roles, User Groups and admin given and taken away;
+    - a hand-given role stays, and a provider's membership changed by hand stays;
+    - exact matching;
+    - an unmapped person refused, then let in with `AllowUnmapped`;
+    - a seat skipped, the user signing in as a Viewer in the User Group;
+    - the mapping API, and clean-up when a group or the provider goes.
+  - **Not done:**
+    - Groups as Entra object ids with its overage claim (AU7).
+    - Linking from the Account page applies no mappings until the next sign-in.
+
