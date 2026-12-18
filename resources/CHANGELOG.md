@@ -1,0 +1,375 @@
+# Gears changelog
+
+Everything the plans recorded as built, newest first, by the day it landed. Each entry names the
+plan it came from; the plans themselves are in [archive/](archive/). What's still to do is in
+[Gears-Roadmap.md](Gears-Roadmap.md).
+
+Gears has no released versions yet: packages are packed locally at 10.0.6
+(`build/pack-local.ps1`).
+
+## December 2026
+
+### 2026-12-18
+- **Connectors:** a personal OneDrive works against a real account, through the OneDrive
+  personal sign-in. (Connectors plan, C9)
+- **PR #8 merged:** C9–C11 and the fixes below reached `main`.
+
+### 2026-12-17
+- **OneDrive personal sign-in:** a new Microsoft credential, "OneDrive personal sign-in"
+  (`microsoft-personal`), with `consumers` in its addresses and no SharePoint scope. A personal
+  sign-in set to SharePoint says to choose OneDrive. The sign-in's test spots a guest sign-in
+  (`#EXT#`), and Graph's "SPO license" answer says how to fix the credential.
+- **Pickers:** a connector's own error comes back as the service's message, not "Something went
+  wrong on the server". This works on the server and in the Worker.
+- **Storage location form:** honors `[ShownWhen]`, as the pipeline inspector does, and shows
+  choices with a capital (OneDrive, SharePoint). Microsoft's Site and Library show for
+  SharePoint only, User for OneDrive only, and a library left over from SharePoint is ignored.
+- **Runs started by hand:** a pipeline with several entry nodes starts at its one Manual
+  trigger, so an index pipeline (a schedule plus Scan now) runs from the editor.
+
+### 2026-12-16
+- **C11 Dropbox** (installed connector):
+  - sign-in with PKCE and a lasting refresh token;
+  - the person's own space or the team space, and a folder by id or path;
+  - content-hash checks, single uploads up to 4 MB and 8 MB session chunks above;
+  - a change feed from cursors;
+  - a folder picker and a Share link node.
+- **C10 Box** (installed connector):
+  - the Client Credentials Grant (Core's new `TokenParameters` on OAuth 2 client credentials)
+    or a sign-in;
+  - `As-User`, SHA-1 checks, and upload sessions from 20 MB;
+  - the events change feed and `global/properties` metadata;
+  - a folder picker, and Share link and Set metadata nodes.
+- **C9 OneDrive and SharePoint** (installed connector):
+  - an Entra ID app (secret) and a sign-in;
+  - one storage kind for a SharePoint library or a OneDrive;
+  - site, library and folder pickers;
+  - Export as PDF, Share link and Set columns nodes.
+- **Exit tests:** `HandlerHost` forwards a body on any method. A sign-in can be connected
+  through Connect in an exit test (Dropbox's).
+- **Planned:** C9–C13 (OneDrive and SharePoint, Box, Dropbox, Hyland OnBase).
+
+### 2026-12-15
+- **C8 file servers, shipped like S3:**
+  - SMB (the Linux message for `\\server\share` paths);
+  - SFTP (host key pinning);
+  - WebDAV, which pins a self-signed certificate.
+- **C6 Google Drive** (installed connector): a service account and OAuth, Drive storage with the
+  changes feed, shared-drive and folder pickers, and nodes. Fixes came from trying it against
+  real Google.
+- **C5 installed connectors:** an admin installs a connector package from a feed. It loads into
+  a context of its own, and a project adds it. This added the Studio's Installed connectors page.
+- **C4 database connections:** a connector can resolve a Database Data Source's connection.
+  External Database connections are shown as details, for every database kind.
+- **Storages:**
+  - Index pipelines are made on purpose (Create Index Pipeline on a storage's setup);
+  - the File Explorer says when a drive isn't scanned, with Scan now.
+- **Node packages:** kept as `{Id}.{Version}.nupkg`, so projects restore them.
+
+### 2026-12-14
+- **C3 OAuth 2:** both OAuth 2 kinds, `/api/oauth/callback`, the Connect button, the token store,
+  and refresh on the server only.
+- **C2:** the `gears-connector` template, with `gears connectors new`.
+- **C1:** node projects became connectors (`[GearsConnector]`, `Ternary.Gears.Connectors`),
+  with providers and the node package structure changed to match.
+
+### 2026-12-13
+- Page data fixes.
+
+### 2026-12-07
+- **The Studio is installable** as a progressive web app: a manifest, icons, a service worker that
+  caches only the offline page, and an offline toast. (PWA plan, phase 1)
+
+### 2026-12-06
+- **Page data format 4** (page data plan, phases 3–4):
+  - on the test components, and on modules (data inputs the page gives them);
+  - container filters, the other data components, the docs and the AI builder;
+  - a handler sets a Record item's record, and forms check versions again;
+  - an exit test.
+- **Page Builder:**
+  - split panels take room from the canvas instead of running off it;
+  - the Hero component;
+  - a page can hide its header, so a full-width hero reaches the navigation.
+
+### 2026-12-05
+- **Page data format 4:**
+  - on the server: Model, Record and Query items, and child items;
+  - in the Studio: the runtime, and a builder that compiles;
+  - the Page Builder's setup modal and related items.
+- **Generated projects** are pinned to the Ternary.Data version Gears builds with.
+- **Studio:**
+  - one database connection form, and imports build Development;
+  - a fix for a discard loop (how unsaved changes were kept in the browser).
+
+### 2026-12-03
+- **Docker:** a container image for Gears, and package references read for a first release.
+
+### 2026-12-01
+- **Related records** (all 6 steps):
+  - a data item includes has-one relations, and has-many relations as lists;
+  - rows carry the included records in the page;
+  - `record('Model', key)` in the `{{ }}` language, on pages, and in workflows and pipelines.
+- **Studio:**
+  - Expand on `{{ }}` fields opens them in a dialog;
+  - Gears UI 0.18.0, where the app's top menu puts what doesn't fit under More.
+
+## November 2026
+
+### 2026-11-30
+- **Trigger models, step 9:** runs are checked against the trigger's model.
+
+### 2026-11-29
+- **Trigger models** (steps 1–8):
+  - Schema Builder's Event Triggers removed (Record changed covers it);
+  - Manual, Page action and Record changed triggers name their model, and Explorer action takes
+    one file type;
+  - what a trigger sends, and rule-based test data, saved with the flow;
+  - Execute step runs the source shown, and JSON shows the values only;
+  - a page action runs once per row, or once for all rows;
+  - completion, a live preview and Insert field for `{{ }}`.
+- **Project dashboard** (all 5 steps): the sidebar's two containers, each scrolling on its own;
+  opening a project lands on its dashboard, with Workers, Versions and recent changes.
+- **Converters:** steps in tabs, and cultures found by their name.
+- **Datasets:** values set by name (page selects and Import resolve them to keys).
+- **S3:** a whole read is a GET, and a part read uses the known size (no HEAD).
+
+### 2026-11-28
+- **Better AI builds** (all 7 steps):
+  - dataset filters by value, resolved per environment;
+  - design guidance and worked examples;
+  - design warnings;
+  - the turn log (Administration › AI);
+  - the database first, and planning as a Q&A;
+  - the staged build;
+  - the exit test.
+- **File viewer and share links** (all 7 steps):
+  - opening a file shows it in `TFileViewer`;
+  - share links (public or signed-in, with an expiry), and the project's public-links switch
+    and its list of links;
+  - the share page, and sharing from the viewer;
+  - the exit test.
+- **AI in the Studio:** a foldable scaffold page, and providers' full errors.
+- **Tables:** a row click reads its row, and breadcrumbs stay as saved.
+
+### 2026-11-27
+- **AI in the Studio** (all 8 steps):
+  - the install's AI provider (Messages and Chat Completions);
+  - a turn's draft, committed as one `AI:` commit, with the tools and the generated reference;
+  - the chat, with Ask AI in the Model Builder, App Builder and Automations;
+  - sample data;
+  - "What do you want to build?";
+  - what the AI remembers;
+  - the exit test.
+- **Page records** (all 6 steps):
+  - dates in the `{{ }}` language;
+  - one-record data items and the page's record;
+  - expression filters and When empty;
+  - query placeholders;
+  - suggestions in the expression field;
+  - the exit test.
+- **Project export and import** (all 7 steps): the export document and an import's plan, pieces
+  and their dependencies, Administration › Export and import, NuGet feeds and node packages by id,
+  and Keep both through a forced rename.
+- **Revisions Review 1:** S3 errors, pickers, model groups, breadcrumbs and trigger shapes.
+
+### 2026-11-26
+- **File Storage S8:**
+  - copy and move rules, and read-only catalog storages;
+  - the List files and Move nodes;
+  - the Gather and Zip nodes;
+  - copies and actions in the explorer;
+  - templates;
+  - the exit test.
+- **File Storage S7, steps 6–7:** the app's Files page and the explorer's exit test.
+
+### 2026-11-25
+- **File Storage S7, steps 1–5:**
+  - the File Explorer plan;
+  - the explorer's routes on the Gears server and in the app;
+  - the Studio's explorer.
+- **File Storage S6b, File Categories:**
+  - categories and their grants per environment, enforced on Gears' file routes, in the app's
+    catalog and in queries;
+  - classifying at upload;
+  - folder rules;
+  - the exit test.
+- **File Storage S6a, step 4–5:** model access per User Group, and the User Groups exit test.
+
+### 2026-11-24
+- **File Storage S6a, steps 1–3:** User Groups per environment, groups reach the app, and pages
+  (and the modules on them) limited to groups.
+- **File Storage S5, metadata and links:**
+  - File properties' links;
+  - file types;
+  - the Organize nodes;
+  - a record's files and the Record files component;
+  - Files in the Query Builder;
+  - the exit test.
+- **File Storage S4, scans:**
+  - scans in the catalog;
+  - the Storage nodes;
+  - file events through the catalog's outbox;
+  - the Index pipeline and the Studio's scans;
+  - the exit test.
+- **File Storage S3:** the S3 exit test.
+
+### 2026-11-23
+- **File Storage S1–S3:**
+  - Ternary.Data groundwork (the storage provider interface, the catalog, streaming);
+  - the integration SDK, and S3 hosted by Gears with credentials in the Studio (exit test on
+    RustFS);
+  - `.gears/storage.json`, the Storages page, and the server's and app's files through the
+    catalog.
+- **File Storage plan** written and decided.
+- **The app's address** opens its pages.
+- **Query Builder:** unfinished filters on pages, and the editor's SQL.
+
+### 2026-11-22
+- **Query joins** (steps 1–5):
+  - joins along relationships and manual joins, with the Join tab;
+  - MongoDB and LiteDB;
+  - joined saved queries on pages;
+  - the exit test.
+- **App footer and menu color** (steps 1–4):
+  - menu and footer colors in the theme;
+  - the footer document;
+  - the Page Builder's Footer, and the footer in the app.
+- **Saving and building** (project build plan, steps 2–6):
+  - `[ Save | Build | Discard ]` everywhere, and one Build that stops what runs and restores it;
+  - the Worker and node projects in the code, the build script, `gears build` and the feed check;
+  - several Workers per environment;
+  - the exit test.
+- **API settings** take effect when saved on Development, and editors keep drafts.
+- **Automation groups:** pipelines and workflows in collapsible, searchable groups.
+- **Studio:** the dataset editor and Query Builder in tabs.
+
+### 2026-11-21
+- **Automation A5:**
+  - pipeline runs in the Studio, read from the environment's database;
+  - Reviews and the Gate node;
+  - rerun and roll back;
+  - Analyze's profile;
+  - Schedule and Page action triggers;
+  - the exit test at 100,000 rows, with reruns ten times faster.
+- **Workers:** an old Worker moves off `Ternary.Gears.Runtime` when an app starts.
+- **Project build plan, step 1:** save without building.
+
+### 2026-11-20
+- **Node projects** (steps 1–5):
+  - the `gears-node` template, node package push and the generated Worker (generated outside
+    the repository);
+  - the palette with no build;
+  - Add to pipeline, and pipelines without default stages;
+  - the Code node, generated into the Worker.
+- **Automation A4, step 5:** Import by lineage, and the A4 exit test.
+
+### 2026-11-19
+- **Automation A7, workflows:**
+  - the canvas for both builders, Execute step on the server, and the node modal;
+  - workflows on the Gears server and the Workflows page;
+  - web hooks, Respond, and runs in every environment;
+  - File arrived and Record changed triggers;
+  - Set values, Branch, Script, HTTP request, mail servers, Email and Notify;
+  - the Import node and the A7 exit test.
+- **Automation A4, step 4:** the engine moved into `Ternary.Gears.Core`.
+- Legacy code removed.
+
+### 2026-11-18
+- **Automation A3–A4:**
+  - the pipeline canvas;
+  - shapes, the shared engine, and what a Worker reaches;
+  - standard nodes, with the Data Source and External Database nodes;
+  - the Conversion and Map nodes.
+
+### 2026-11-17
+- **Automation A1–A2:** the pipeline engine, and the Worker hosted by Gears.
+- **App Builder:** a larger script editor, and Documentation.
+
+### 2026-11-15
+- **App design** (phases 5–6): rows and columns, devices, and every component on the density's
+  scale; a gap between columns and Stretch; content capped and centred, with the navigation at
+  the edge.
+- **API documentation** (steps 1, 2 and 4): the API address by key, the OpenAPI document, and
+  the documentation page and Studio sections.
+- **Models** can be named like a framework type (`Task`).
+- Followed Ternary.Data's storage renames.
+
+### 2026-11-14
+- **App design** (phases 1–4): density tokens, the Page Builder's canvas drawing with the app's
+  components, sizing contracts and a container Height, and the grid's rows and gutter on the
+  density's scale.
+- **Database Data Sources** (steps 6b, 6c and 7): saving forms and tables to a database, with
+  Converters on writes; MongoDB and LiteDB, with embedded models.
+- **Releases,** app address names, and Studio builder fixes.
+
+### 2026-11-13
+- **Database Data Sources** (steps 1–6a): connection, Vault secret and test; reading tables and
+  views into models; the Model Builder for database models; live reads; generated code, with the
+  app reading and writing them.
+- **Imports** write labels in Title Case.
+
+### 2026-11-12
+- **Converters** (steps 1–4): the Conversions tab, and External Data Source reads converted.
+- **API Builder:** Api Endpoints enforced for keys; external sources read only.
+- **Files properties** and the Schema Builder menu.
+
+### 2026-11-11
+- **Page Builder:** data, events and state, forms, modules and scripts.
+- **Model Builder tools:** upload validation, the Form tab's validations, and New from file (CSV
+  and XLSX inference).
+- **API Builder:** Api Endpoints settings and Api Keys.
+- **Known gaps fixed:**
+  - single-sided has-many relations get a key and can be listed;
+  - apps end with Gears;
+  - versions written outside Ternary.Data;
+  - `nuget.config` follows the package feed;
+  - files a record lets go of are cleaned up.
+
+### 2026-11-07
+- **Vault:** secrets per environment, encrypted in the Project Database.
+- **Page Builder:** component types, storage and the builder; the View builder was removed.
+- Gears UI 0.3.1.
+
+### 2026-11-05
+- **File Storage:** Database Storage and Files pages, file endpoints, and data source files in the
+  file store.
+- **XLSX data sources.**
+
+### 2026-11-03
+- **External Data Sources (CSV),** dataset values and display values.
+
+### 2026-11-02
+- **Datasets:** the schema, values and dataset fields in the app.
+- **App Builder:** corner radius up to 2.5, with 1.5 as the default.
+- The Studio moved to `web/studio`, with Gears UI checked out at `web/gears.ui`.
+
+### 2026-11-01
+- **Studio enhancements:**
+  - navigation and the App Builder (Theme Designer, Navigation Builder, Page Sorter);
+  - named environments (up to five, promoted in order);
+  - categories removed;
+  - the Database section;
+  - the app runtime on Gears UI;
+  - summarizing queries.
+- Gears UI from npm (`@ternarytech-io/gears-ui` 0.2.x).
+
+## October 2026
+
+### 2026-10-31
+- **Phase 6, milestones 1–3:**
+  - environments and promote (a preview build and the migration SQL);
+  - app hosting behind a YARP proxy, with the log viewers;
+  - the view builder and the app runtime.
+- Error handling (`BuildResult`), and the Studio on Gears UI.
+
+### 2026-10-28
+- **Phases 1–4:**
+  - Ternary.Data and Ternary.Code groundwork, and the new Ternary.Data.Code;
+  - the Gears server, setup (guarded by a one-time code), members and the Studio shell;
+  - the model designer, generation into a git repository per project, migrations and the
+    Development database;
+  - the `gears` CLI and the code round trip (git bundles, read back from `Models/Generated`).
+- **Phase 5:** the Studio redesign, and the query page (the Data tab) with Ternary.Data.Query,
+  the Monaco `CodeEditor` and the Code tab.
+- **Phase 0:** the Ternary platform's scope and its frozen Gears contract; `DevLicensingClient`
+  stands in for the platform.
