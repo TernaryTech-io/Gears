@@ -35,6 +35,8 @@ public sealed class GearsApp(Edition edition = Edition.Community, Action<IServic
         builder.UseSetting("TernaryData:DataSources:Gears:ConnectionString", $"Data Source={Path.Combine(_folder, "gears.db")}");
         builder.UseSetting("TernaryData:DataSources:Gears:Mode", "NewDatabase");
         builder.UseSetting("Gears:Workspaces:PackageFeed", PackageFeed);
+        // Every test client shares one address; a test that limits it sets its own (SignInTests).
+        builder.UseSetting("Gears:SignIn:RequestsPerMinute", "10000");
         if (services is not null)
             builder.ConfigureServices(services);
     }
@@ -56,13 +58,16 @@ public sealed class GearsApp(Edition edition = Edition.Community, Action<IServic
 
     public string SetupCode => Services.GetRequiredService<SetupService>().SetupCode;
 
+    /// <summary>The first admin's password in <see cref="ActivateAsync"/>.</summary>
+    public const string AdminPassword = "correct horse battery";
+
     /// <summary>Activates through the dev stub; returns a client signed in as the first admin.</summary>
     public async Task<HttpClient> ActivateAsync()
     {
         var client = CreateClient();
         // Long requests (a rerun of 100,000 items) outlast HttpClient's default 100 seconds.
         client.Timeout = TimeSpan.FromMinutes(30);
-        var device = await Ok<JsonElement>(await client.PostAsJsonAsync("/api/setup/activate", new { setupCode = SetupCode, instanceName = "Test" }, Json));
+        var device = await Ok<JsonElement>(await client.PostAsJsonAsync("/api/setup/activate", new { setupCode = SetupCode, instanceName = "Test", email = "dev@ternary.local", name = "Dev Admin", password = AdminPassword }, Json));
         var poll = await Ok<JsonElement>(await client.PostAsJsonAsync("/api/setup/activate/complete",
             new { setupCode = SetupCode, deviceCode = device.GetProperty("deviceCode").GetString() }, Json));
         Assert.Equal("Approved", poll.GetProperty("status").GetString());

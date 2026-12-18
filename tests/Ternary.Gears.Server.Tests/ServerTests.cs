@@ -130,17 +130,35 @@ public class ServerTests
     }
 
     [Fact]
-    public async Task TernaryAccount_SignsInToALinkedUser()
+    public async Task TernaryAccounts_OnlyActivate_AndTheAdminSignsInWithThePassword()
     {
         using var app = new GearsApp();
         await app.ActivateAsync();
+
+        await app.LoginAsync("dev@ternary.local", AdminPassword);
+        Assert.Equal(404, (int)(await app.CreateClient().PostAsync("/api/auth/ternary/start", null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Recovery_SignsInAnAdminWhoHadNoPassword()
+    {
+        using var app = new GearsApp();
+        await app.ActivateAsync();
+        var setup = app.Services.GetRequiredService<Ternary.Gears.Setup.SetupService>();
+        var users = app.Services.GetRequiredService<Ternary.Gears.Users.UserService>();
+        var db = app.Services.GetRequiredService<Ternary.Data.IDataSourceProvider<Ternary.Gears.Records.IGearsRecord, Ternary.Data.Key>>();
+        var admin = users.FindByEmail("dev@ternary.local")!;
+        admin.PasswordHash = null;
+        db.Update(admin);
         var client = app.CreateClient();
+        Assert.True((await Ok<JsonElement>(await client.GetAsync("/api/setup"))).GetProperty("recovery").GetBoolean());
 
-        var device = await Ok<JsonElement>(await client.PostAsync("/api/auth/ternary/start", null));
-        var poll = await Ok<JsonElement>(await client.PostAsJsonAsync("/api/auth/ternary/complete", new { deviceCode = device.GetProperty("deviceCode").GetString() }, Json));
+        await Problem(await client.PostAsJsonAsync("/api/setup/recover", new { recoveryCode = "wrong", email = admin.Email, password = "a new passphrase" }, Json), 403, "forbidden");
+        await Ok<JsonElement>(await client.PostAsJsonAsync("/api/setup/recover", new { recoveryCode = setup.RecoveryCode, email = admin.Email, password = "a new passphrase" }, Json));
 
-        Assert.Equal("Approved", poll.GetProperty("status").GetString());
         Assert.True((await Ok<JsonElement>(await client.GetAsync("/api/auth/me"))).GetProperty("isAdmin").GetBoolean());
+        Assert.False((await Ok<JsonElement>(await client.GetAsync("/api/setup"))).GetProperty("recovery").GetBoolean());
+        await app.LoginAsync(admin.Email, "a new passphrase");
     }
 
     [Fact]

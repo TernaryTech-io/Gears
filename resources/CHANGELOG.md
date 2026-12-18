@@ -10,6 +10,23 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-18
+- **Sign-in (Authentication plan, AU1).** Gears signs people in itself, and the Ternary platform
+  only licenses.
+  - **Fixed:** a new user's temporary password left them on the sign-in page with "Change your
+    temporary password first".
+  - **Removed:** "Sign in with Ternary". A Ternary account only activates the license.
+  - **Setup** has three steps: Instance, Admin (email, name, password), Activate.
+  - **Break-glass admins:**
+    - the first admin is one, and Gears keeps one enabled;
+    - a recovery link appears in the server's log while no admin has a password;
+    - `reset-admin <email>` gives an admin a temporary password from the server.
+  - **Limits:**
+    - a lockout after 10 failed sign-ins for one email from one address;
+    - a rate limit of 30 a minute an address;
+    - 8 hours idle and 7 days absolute session timeouts.
+  - **Proxies:** `Gears:PublicUrl` and `Gears:TrustedProxies`. The cookie is `SameSite=Lax`, and
+    Secure behind an HTTPS public address.
+  - **Sign-in log:** on the Users page, kept 90 days.
 - **Connectors:** a personal OneDrive works against a real account, through the OneDrive
   personal sign-in. (Connectors plan, C9)
 - **PR #8 merged:** C9–C11 and the fixes below reached `main`.

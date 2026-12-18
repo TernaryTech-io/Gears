@@ -1,6 +1,8 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 using Ternary.Gears.Licensing;
+using Ternary.Gears.Records;
 using Ternary.Gears.Server.Auth;
 using Ternary.Gears.Setup;
 using Ternary.Gears.Users;
@@ -10,62 +12,88 @@ namespace Ternary.Gears.Server.Endpoints;
 internal static class SetupAndAuthEndpoints
 {
     /// <summary>
-    /// <c>/api/setup</c>: state, activation through a Ternary account (device flow), and offline
-    /// activation. Each call needs the setup code from the server's log.
+    /// <c>/api/setup</c>: state, activation through a Ternary account (device flow), offline
+    /// activation, and recovery for an instance whose admins have no password. Each call needs the
+    /// setup or recovery code from the server's log.
     /// </summary>
     public static RouteGroupBuilder MapSetupEndpoints(this RouteGroupBuilder api)
     {
         var setup = api.MapGroup("/setup").AllowAnonymous();
+        // Each code is 64 random bits, but guessing is slowed anyway; the state (GET) isn't limited.
+        var limited = setup.MapGroup("").RequireRateLimiting(GearsAuth.SignInRateLimit);
 
         setup.MapGet("", (SetupService service, IOptions<LicensingOptions> options) =>
-            Results.Ok(new { complete = service.IsComplete, mode = options.Value.Mode }));
+            Results.Ok(new { complete = service.IsComplete, mode = options.Value.Mode, recovery = service.NeedsRecovery }));
 
-        setup.MapPost("/activate", async (StartActivationRequest request, SetupService service, CancellationToken token) =>
-            Results.Ok(DeviceDto.From(await service.StartActivationAsync(request.SetupCode, request.InstanceName, token))));
+        limited.MapPost("/activate", async (StartActivationRequest request, SetupService service, CancellationToken token) =>
+            Results.Ok(DeviceDto.From(await service.StartActivationAsync(request.SetupCode, request.InstanceName,
+                request.Email ?? string.Empty, request.Name ?? string.Empty, request.Password ?? string.Empty, token))));
 
-        setup.MapPost("/activate/complete", async (CompleteActivationRequest request, SetupService service, HttpContext context, CancellationToken token) =>
+        limited.MapPost("/activate/complete", async (CompleteActivationRequest request, SetupService service, HttpContext context, CancellationToken token) =>
         {
             var (status, admin) = await service.CompleteActivationAsync(request.SetupCode, request.DeviceCode, token);
             if (admin is not null)
-                await GearsAuth.SignInAsync(context, admin, "ternary");
+                await GearsAuth.SignInAsync(context, admin, "setup");
             return Results.Ok(new PollDto(status, admin is null ? null : UserDto.From(admin, context.RequestServices.GetRequiredService<UserService>())));
         });
 
-        setup.MapPost("/offline", async (OfflineSetupRequest request, SetupService service, HttpContext context) =>
+        limited.MapPost("/offline", async (OfflineSetupRequest request, SetupService service, HttpContext context) =>
         {
             var admin = service.ActivateOffline(request.SetupCode, request.License, request.InstanceName, request.Email, request.Name, request.Password);
-            await GearsAuth.SignInAsync(context, admin, "password");
+            await GearsAuth.SignInAsync(context, admin, "setup");
+            return Results.Ok(UserDto.From(admin, context.RequestServices.GetRequiredService<UserService>()));
+        });
+
+        limited.MapPost("/recover", async (RecoverRequest request, SetupService service, HttpContext context) =>
+        {
+            var admin = service.Recover(request.RecoveryCode ?? string.Empty, request.Email ?? string.Empty, request.Password ?? string.Empty);
+            await GearsAuth.SignInAsync(context, admin, "recovery");
             return Results.Ok(UserDto.From(admin, context.RequestServices.GetRequiredService<UserService>()));
         });
         return api;
     }
 
-    /// <summary><c>/api/auth</c>: password and Ternary-account sign-in, sign-out, the current user, password changes.</summary>
+    /// <summary><c>/api/auth</c>: password sign-in, sign-out, the current user, password changes.</summary>
     public static RouteGroupBuilder MapAuthEndpoints(this RouteGroupBuilder api)
     {
         var auth = api.MapGroup("/auth");
 
-        auth.MapPost("/login", async (LoginRequest request, UserService users, HttpContext context) =>
+        auth.MapPost("/login", async (LoginRequest request, UserService users, SignInThrottle throttle, SignInLog log, HttpContext context) =>
         {
-            var user = users.VerifyPassword(request.Email ?? string.Empty, request.Password ?? string.Empty)
-                ?? throw new GearsException(GearsError.Unauthorized, "The email or password is wrong.");
-            await GearsAuth.SignInAsync(context, user, "password");
-            return Results.Ok(Me(context, user));
-        }).AllowAnonymous();
+            var email = request.Email ?? string.Empty;
+            var ip = context.ClientIp();
+            // A locked-out email isn't checked at all, so the right password doesn't get through either.
+            if (throttle.IsLockedOut(email, ip))
+            {
+                log.Record(null, email, "password", SignInOutcome.LockedOut, ip, context.UserAgent());
+                throw new GearsException(GearsError.Busy, "Too many failed sign-ins. Try again in a few minutes.");
+            }
+            var (user, outcome) = users.CheckPassword(email, request.Password ?? string.Empty);
+            if (outcome != SignInOutcome.Success)
+            {
+                log.Record(user, email, "password", outcome, ip, context.UserAgent());
+                throttle.Failed(email, ip);
+                throw new GearsException(GearsError.Unauthorized, "The email or password is wrong.");
+            }
+            throttle.Succeeded(email, ip);
+            await GearsAuth.SignInAsync(context, user!, "password");
+            return Results.Ok(Me(context, user!));
+        }).AllowAnonymous().RequireRateLimiting(GearsAuth.SignInRateLimit);
 
-        auth.MapPost("/ternary/start", async (TernarySignIn signIn, CancellationToken token) =>
-            Results.Ok(DeviceDto.From(await signIn.StartAsync(token)))).AllowAnonymous();
-
-        auth.MapPost("/ternary/complete", async (DeviceCodeRequest request, TernarySignIn signIn, HttpContext context, CancellationToken token) =>
+        auth.MapPost("/logout", async (HttpContext context, SignInLog log) =>
         {
-            var (status, user) = await signIn.CompleteAsync(request.DeviceCode, token);
-            if (user is not null)
-                await GearsAuth.SignInAsync(context, user, "ternary");
-            return Results.Ok(new PollDto(status, user is null ? null : Me(context, user)));
-        }).AllowAnonymous();
-
-        auth.MapPost("/logout", async (HttpContext context) =>
-        {
+            if (context.User.Identity?.IsAuthenticated == true)
+            {
+                try
+                {
+                    log.Record(context.CurrentUser(), null, context.User.FindFirstValue(GearsAuth.MethodClaim) ?? "password", SignInOutcome.SignedOut,
+                        context.ClientIp(), context.UserAgent());
+                }
+                catch (GearsException)
+                {
+                    // A cookie for a user who's gone: nothing to log.
+                }
+            }
             await context.SignOutAsync(GearsAuth.Cookie);
             return Results.NoContent();
         }).AllowAnonymous();

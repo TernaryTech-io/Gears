@@ -39,8 +39,19 @@ internal static class ResourceEndpoints
             var key = ParseKey(id, "user");
             if (key == admin.Id && (request.Disabled == true || request.IsAdmin == false))
                 throw new GearsException(GearsError.Conflict, "You can't disable yourself or remove your own admin rights.");
-            var user = service.Update(key, request.Name, request.IsAdmin, request.Disabled);
+            var user = service.Update(key, request.Name, request.IsAdmin, request.Disabled, request.BreakGlass);
             return Results.Ok(UserDto.From(user, service));
+        });
+
+        // The sign-in log, newest first: everyone's, or one user's.
+        users.MapGet("/sign-ins", (string? user, int? limit, SignInLog log, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            var events = log.Recent(user is null ? null : ParseKey(user, "user"), limit ?? 200);
+            return Results.Ok(events.Select(e => new
+            {
+                at = DateTime.SpecifyKind(e.At, DateTimeKind.Utc), userId = e.UserId.Length == 0 ? null : e.UserId, e.Email, e.Method, e.Outcome, e.Ip, e.UserAgent
+            }));
         });
 
         users.MapPost("/{id}/reset-password", (string id, UserService service, HttpContext context) =>

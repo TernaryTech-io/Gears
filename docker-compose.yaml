@@ -21,6 +21,10 @@ services:
       Gears__Licensing__DevEdition: ${GEARS_DEV_EDITION:-Enterprise}
       # The stub's signing key, kept with Gears' data so its licenses still verify after a restart.
       Gears__Licensing__DevKeyPath: /app/data/dev-license-key.pem
+      # Behind a reverse proxy that ends TLS: the address people use, and the proxy's network,
+      # so Gears sees HTTPS and each client's own address (see the README's Sign-in section).
+      # Gears__PublicUrl: https://gears.example.com
+      # Gears__TrustedProxies__0: 172.16.0.0/12
     volumes:
       # Data Protection keys, project repositories, environments and running apps: a folder on
       # this machine when GEARS_DATA_PATH is set, otherwise the gears-data volume.

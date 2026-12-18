@@ -7,11 +7,13 @@ namespace Ternary.Gears.Server.Endpoints;
 
 // What the API sends. Ids are the record keys as hex strings.
 
-public sealed record UserDto(string Id, string Email, string Name, bool IsAdmin, bool Disabled, bool MustChangePassword, bool HasPassword, string[] ExternalLogins, SeatKind Seat)
+public sealed record UserDto(string Id, string Email, string Name, bool IsAdmin, bool Disabled, bool MustChangePassword, bool HasPassword, string[] ExternalLogins, SeatKind Seat,
+    bool BreakGlass, DateTime? LastSignIn)
 {
     public static UserDto From(GearsUser user, Users.UserService users)
         => new(user.Id.ToString(), user.Email, user.Name, user.IsAdmin, user.Disabled, user.MustChangePassword,
-            user.PasswordHash is not null, [.. users.LoginsOf(user.Id)], users.SeatOf(user));
+            user.PasswordHash is not null, [.. users.LoginsOf(user.Id)], users.SeatOf(user),
+            user.BreakGlass, user.LastSignIn is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null);
 }
 
 public sealed record ProjectDto(string Id, string Name, string Slug, string? Description, string RootNamespace, DataSourceProvider Provider, ProjectRole Role, DateTime Created)
@@ -51,15 +53,15 @@ public sealed record PollDto(DeviceTokenStatus Status, UserDto? User);
 
 // What the API accepts.
 
-public sealed record StartActivationRequest(string SetupCode, string InstanceName);
+public sealed record StartActivationRequest(string SetupCode, string InstanceName, string? Email, string? Name, string? Password);
 public sealed record CompleteActivationRequest(string SetupCode, string DeviceCode);
 public sealed record OfflineSetupRequest(string SetupCode, string License, string InstanceName, string Email, string Name, string Password);
 public sealed record LoginRequest(string Email, string Password);
-public sealed record DeviceCodeRequest(string DeviceCode);
+public sealed record RecoverRequest(string? RecoveryCode, string? Email, string? Password);
 public sealed record ChangePasswordRequest(string? CurrentPassword, string NewPassword);
 public sealed record UpdateMeRequest(string Name);
 public sealed record CreateUserRequest(string Email, string Name, string? Password, bool IsAdmin);
-public sealed record UpdateUserRequest(string? Name, bool? IsAdmin, bool? Disabled);
+public sealed record UpdateUserRequest(string? Name, bool? IsAdmin, bool? Disabled, bool? BreakGlass);
 public sealed record CreateTokenRequest(string Name, int? ExpiresInDays);
 /// <param name="ConnectionString">The Development database's; needed unless the provider uses a file (SQLite, LiteDB).</param>
 public sealed record CreateProjectRequest(string Name, string? Description, DataSourceProvider? Provider, string? ConnectionString);

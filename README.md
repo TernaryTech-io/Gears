@@ -29,6 +29,34 @@ cd ../../src/Ternary.Gears.Server && dotnet run    # http://localhost:5180, Deve
 Rerun `pack-local.ps1` after changing Ternary.Data. New projects pick up the newest version in
 the feed; existing ones keep theirs (`Directory.Packages.props` in their repository).
 
+## Sign-in
+
+- **The first admin** is made in the setup wizard, always with a password. It's a
+  **break-glass admin**: it signs in with its password whatever other sign-in is set up, and
+  can't be linked to an identity provider. Gears keeps at least one enabled. The Users page marks
+  others, and lists every sign-in, failed sign-in and sign-out of the last 90 days.
+- **No admin can sign in?**
+  - An instance set up when Ternary accounts signed in may have admins with no password. While
+    none has one, the server's log has a one-time recovery link (`/recover?code=…`).
+  - A forgotten password: run `reset-admin` on the server. It prints a temporary password,
+    which must be changed at sign-in.
+
+    ```
+    dotnet run --project src/Ternary.Gears.Server -- reset-admin you@example.com
+    docker compose exec gears gears-entrypoint dotnet Ternary.Gears.Server.dll reset-admin you@example.com
+    ```
+- **Behind a reverse proxy,** set:
+  - `Gears:PublicUrl` (`Gears__PublicUrl`) to the address people use. When it's HTTPS, Gears
+    treats every request as HTTPS, always marks the cookie Secure, and sends HSTS.
+  - `Gears:TrustedProxies` (`Gears__TrustedProxies__0`, …) to the proxy's address or network
+    (`172.16.0.0/12` covers Docker's default networks). Without it, everyone seems to come from
+    the proxy's address, so they share the sign-in rate limit, and the log shows the proxy.
+- **Limits,** under `Gears:SignIn`:
+  - `IdleTimeout` (8 hours) and `AbsoluteTimeout` (7 days);
+  - `MaxFailures` (10) failed sign-ins in a row, for one email from one address, locks that
+    email out from there for `Lockout` (15 minutes), even for the right password;
+  - `RequestsPerMinute` (30) to the sign-in, setup and recovery endpoints from one address.
+
 ## Projects, models and builds
 
 - **The repository:** each project is a git repository under `data/repos/{slug}`, created from

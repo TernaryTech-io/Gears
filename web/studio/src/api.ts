@@ -17,6 +17,15 @@ export interface User {
   hasPassword: boolean
   externalLogins: string[]
   seat: SeatKind
+  /** Always signs in with a password, whatever else is set up; Gears keeps one enabled. */
+  breakGlass: boolean
+  lastSignIn: string | null
+}
+
+export type SignInOutcome = 'Success' | 'WrongPassword' | 'UnknownEmail' | 'Disabled' | 'NoPassword' | 'LockedOut' | 'SignedOut' | 'PasswordReset'
+/** An entry of the sign-in log. */
+export interface SignInEvent {
+  at: string; userId: string | null; email: string; method: string; outcome: SignInOutcome; ip: string | null; userAgent: string | null
 }
 
 export interface Project {
@@ -1611,15 +1620,15 @@ function onSource(dataSource?: string) {
 }
 
 export const api = {
-  setupState: () => request<{ complete: boolean; mode: 'Platform' | 'Dev' }>('GET', '/setup'),
-  startActivation: (setupCode: string, instanceName: string) => request<Device>('POST', '/setup/activate', { setupCode, instanceName }),
+  setupState: () => request<{ complete: boolean; mode: 'Platform' | 'Dev'; recovery: boolean }>('GET', '/setup'),
+  startActivation: (body: { setupCode: string; instanceName: string; email: string; name: string; password: string }) =>
+    request<Device>('POST', '/setup/activate', body),
   completeActivation: (setupCode: string, deviceCode: string) => request<Poll>('POST', '/setup/activate/complete', { setupCode, deviceCode }),
   offlineSetup: (body: { setupCode: string; license: string; instanceName: string; email: string; name: string; password: string }) =>
     request<User>('POST', '/setup/offline', body),
 
   login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
-  startTernarySignIn: () => request<Device>('POST', '/auth/ternary/start'),
-  completeTernarySignIn: (deviceCode: string) => request<Poll>('POST', '/auth/ternary/complete', { deviceCode }),
+  recover: (body: { recoveryCode: string; email: string; password: string }) => request<User>('POST', '/setup/recover', body),
   logout: () => request<void>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/auth/me'),
   changePassword: (currentPassword: string | null, newPassword: string) => request<void>('POST', '/auth/password', { currentPassword, newPassword }),
@@ -1628,7 +1637,8 @@ export const api = {
   users: () => request<User[]>('GET', '/users'),
   directory: () => request<DirectoryUser[]>('GET', '/users/directory'),
   createUser: (body: { email: string; name: string; password: string | null; isAdmin: boolean }) => request<User>('POST', '/users', body),
-  updateUser: (id: string, body: { name?: string; isAdmin?: boolean; disabled?: boolean }) => request<User>('PATCH', `/users/${id}`, body),
+  updateUser: (id: string, body: { name?: string; isAdmin?: boolean; disabled?: boolean; breakGlass?: boolean }) => request<User>('PATCH', `/users/${id}`, body),
+  signIns: (userId?: string) => request<SignInEvent[]>('GET', `/users/sign-ins${userId ? `?user=${encodeURIComponent(userId)}` : ''}`),
   resetPassword: (id: string) => request<{ temporaryPassword: string }>('POST', `/users/${id}/reset-password`),
 
   tokens: () => request<Token[]>('GET', '/tokens'),

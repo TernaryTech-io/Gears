@@ -55,7 +55,7 @@ public class UserLogin : RecordBase, IGearsRecord
     /// <summary>The user.</summary>
     public Key UserId { get; set; } = Key.NewKey();
 
-    /// <summary>The provider: <see cref="GearsUser.TernaryProvider"/>, or an SSO scheme name.</summary>
+    /// <summary>The identity provider (an SSO scheme), or <see cref="GearsUser.TernaryProvider"/> from earlier versions.</summary>
     [DbIndex(GroupId = 1, Unique = true)]
     public string Provider { get; set; } = string.Empty;
 
@@ -68,7 +68,10 @@ public class UserLogin : RecordBase, IGearsRecord
 [DbTable("gears_users")]
 public class GearsUser : RecordBase, IGearsRecord
 {
-    /// <summary>The <see cref="UserLogin.Provider"/> for Ternary platform accounts.</summary>
+    /// <summary>
+    /// The <see cref="UserLogin.Provider"/> earlier versions gave Ternary platform accounts. Ternary
+    /// accounts no longer sign in, and their links are ignored.
+    /// </summary>
     public const string TernaryProvider = "ternary";
 
     /// <summary>The sign-in email, stored lower-case.</summary>
@@ -89,6 +92,63 @@ public class GearsUser : RecordBase, IGearsRecord
 
     /// <summary>A disabled user can't sign in and takes no seat.</summary>
     public bool Disabled { get; set; }
+
+    /// <summary>
+    /// A break-glass admin: always signs in with a password, whatever other sign-in is set up, and
+    /// is never linked to an identity provider. Gears keeps at least one enabled.
+    /// </summary>
+    public bool BreakGlass { get; set; }
+
+    /// <summary>When the user last signed in, or <see langword="null"/> if never.</summary>
+    public DateTime? LastSignIn { get; set; }
+}
+
+/// <summary>What happened in a <see cref="SignInEvent"/>.</summary>
+public enum SignInOutcome
+{
+    /// <summary>Signed in.</summary>
+    Success,
+    /// <summary>The password was wrong.</summary>
+    WrongPassword,
+    /// <summary>No user has the email.</summary>
+    UnknownEmail,
+    /// <summary>The user is disabled.</summary>
+    Disabled,
+    /// <summary>The user has no password.</summary>
+    NoPassword,
+    /// <summary>Refused, after too many failures, without checking the password.</summary>
+    LockedOut,
+    /// <summary>Signed out.</summary>
+    SignedOut,
+    /// <summary>The password was set from the server (<c>reset-admin</c>) or by the recovery link.</summary>
+    PasswordReset
+}
+
+/// <summary>A sign-in, a failed one, or a sign-out, kept for <c>SignInLog.Retention</c>.</summary>
+[DbTable("gears_sign_in_events")]
+public class SignInEvent : RecordBase, IGearsRecord
+{
+    /// <summary>When, in UTC.</summary>
+    [DbIndex]
+    public DateTime At { get; set; }
+
+    /// <summary>The user's id, or empty when no user matched.</summary>
+    public string UserId { get; set; } = string.Empty;
+
+    /// <summary>The email given (or the user's), lower-case.</summary>
+    public string Email { get; set; } = string.Empty;
+
+    /// <summary>How: <c>password</c>, <c>setup</c>, <c>recovery</c> or <c>server</c>.</summary>
+    public string Method { get; set; } = string.Empty;
+
+    /// <summary>What happened.</summary>
+    public SignInOutcome Outcome { get; set; }
+
+    /// <summary>The client's IP address, as Gears saw it (through trusted proxies).</summary>
+    public string? Ip { get; set; }
+
+    /// <summary>The browser's user agent, shortened.</summary>
+    public string? UserAgent { get; set; }
 }
 
 /// <summary>A role on one project. Ordered from least to most access.</summary>

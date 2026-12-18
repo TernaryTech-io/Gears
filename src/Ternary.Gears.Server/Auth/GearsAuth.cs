@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.Extensions.Options;
@@ -21,15 +23,47 @@ public static class GearsAuth
     /// <summary>Personal access tokens (the CLI).</summary>
     public const string Token = "GearsToken";
 
-    /// <summary>The claim holding how the user signed in: <c>password</c>, <c>ternary</c> or <c>token</c>.</summary>
+    /// <summary>The claim holding how the user signed in: <c>password</c> or <c>token</c>.</summary>
     public const string MethodClaim = "gears:method";
+
+    /// <summary>The claim holding when the user signed in (Unix seconds), for the absolute timeout.</summary>
+    public const string SignedInClaim = "gears:signed-in";
 
     /// <summary>The cookie's name.</summary>
     public const string CookieName = "gears.session";
 
-    /// <summary>Registers both schemes and the selector; every endpoint needs a signed-in user by default.</summary>
-    public static IServiceCollection AddGearsAuth(this IServiceCollection services)
+    /// <summary>The rate-limit policy of the sign-in, setup and recovery endpoints (<see cref="SignInOptions.RequestsPerMinute"/> an address).</summary>
+    public const string SignInRateLimit = "sign-in";
+
+    /// <summary>
+    /// Registers both schemes and the selector, the sign-in throttle and rate limit; every endpoint
+    /// needs a signed-in user by default.
+    /// </summary>
+    public static IServiceCollection AddGearsAuth(this IServiceCollection services, IConfiguration configuration)
     {
+        services.Configure<SignInOptions>(configuration.GetSection(SignInOptions.Section));
+        services.AddSingleton<SignInThrottle>();
+        services.AddRateLimiter(limiter =>
+        {
+            limiter.AddPolicy(SignInRateLimit, context =>
+            {
+                var perMinute = context.RequestServices.GetRequiredService<IOptions<SignInOptions>>().Value.RequestsPerMinute;
+                return RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? string.Empty,
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = Math.Max(perMinute, 1), Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
+            });
+            limiter.OnRejected = (rejected, _) => new ValueTask(ErrorHandling.WriteAsync(rejected.HttpContext,
+                new GearsException(GearsError.Busy, "Too many sign-in attempts from here. Wait a minute and try again.")));
+        });
+
+        // Cookie settings that come from options: the idle timeout, and Secure when Gears' public address is HTTPS.
+        services.AddOptions<CookieAuthenticationOptions>(Cookie)
+            .PostConfigure<IOptions<SignInOptions>, IOptions<GearsServerOptions>>((options, signIn, server) =>
+            {
+                options.ExpireTimeSpan = signIn.Value.IdleTimeout;
+                if (server.Value.PublicUrl is { } url && url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+            });
+
         services.AddAuthentication(Default)
             .AddPolicyScheme(Default, "Cookie or access token", options =>
                 options.ForwardDefaultSelector = context =>
@@ -40,10 +74,13 @@ public static class GearsAuth
             {
                 options.Cookie.Name = CookieName;
                 options.Cookie.HttpOnly = true;
-                options.Cookie.SameSite = SameSiteMode.Strict;
+                // Lax, not Strict: after an identity provider sends someone back (a cross-site
+                // navigation), a Strict cookie isn't sent, and they'd look signed out. Lax still
+                // keeps it off cross-site POSTs, and the API takes only JSON.
+                options.Cookie.SameSite = SameSiteMode.Lax;
                 options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
-                options.ExpireTimeSpan = TimeSpan.FromHours(12);
                 options.SlidingExpiration = true;
+                options.Events.OnValidatePrincipal = RejectPastAbsoluteTimeout;
                 // An API answers with problem details, not redirects to a login page.
                 options.Events.OnRedirectToLogin = context => ErrorHandling.WriteAsync(context.HttpContext, new GearsException(GearsError.Unauthorized, "Sign in first."));
                 options.Events.OnRedirectToAccessDenied = context => ErrorHandling.WriteAsync(context.HttpContext, new GearsException(GearsError.Forbidden, "You don't have access to this."));
@@ -57,6 +94,22 @@ public static class GearsAuth
         return services;
     }
 
+    /// <summary>
+    /// Ends a cookie session <see cref="SignInOptions.AbsoluteTimeout"/> after its sign-in, however
+    /// active. A cookie from before the claim existed has no sign-in time and ends too.
+    /// </summary>
+    private static async Task RejectPastAbsoluteTimeout(CookieValidatePrincipalContext context)
+    {
+        var limit = context.HttpContext.RequestServices.GetRequiredService<IOptions<SignInOptions>>().Value.AbsoluteTimeout;
+        var now = context.HttpContext.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+        var claim = context.Principal?.FindFirstValue(SignedInClaim);
+        if (long.TryParse(claim, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
+            && now - DateTimeOffset.FromUnixTimeSeconds(seconds) < limit)
+            return;
+        context.RejectPrincipal();
+        await context.HttpContext.SignOutAsync(Cookie);
+    }
+
     /// <summary>The signed-in user, who must be an instance admin.</summary>
     /// <exception cref="GearsException"><see cref="GearsError.Unauthorized"/> or <see cref="GearsError.Forbidden"/>.</exception>
     public static GearsUser RequireAdmin(this HttpContext context)
@@ -66,7 +119,7 @@ public static class GearsAuth
     }
 
     /// <summary>A principal for <paramref name="user"/>.</summary>
-    public static ClaimsPrincipal Principal(GearsUser user, string method, string scheme)
+    public static ClaimsPrincipal Principal(GearsUser user, string method, string scheme, DateTimeOffset? signedIn = null)
     {
         List<Claim> claims =
         [
@@ -75,12 +128,33 @@ public static class GearsAuth
             new(ClaimTypes.Name, user.Name),
             new(MethodClaim, method)
         ];
+        if (signedIn is { } at)
+            claims.Add(new(SignedInClaim, at.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, scheme));
     }
 
-    /// <summary>Signs <paramref name="user"/> in with the cookie.</summary>
-    public static Task SignInAsync(HttpContext context, GearsUser user, string method)
-        => context.SignInAsync(Cookie, Principal(user, method, Cookie));
+    /// <summary>
+    /// Signs <paramref name="user"/> in with the cookie, notes the sign-in on the user, and logs it
+    /// (<see cref="SignInLog"/>).
+    /// </summary>
+    /// <param name="context">The request.</param>
+    /// <param name="user">Who signed in.</param>
+    /// <param name="method">How: <c>password</c>, <c>setup</c> or <c>recovery</c>.</param>
+    public static async Task SignInAsync(HttpContext context, GearsUser user, string method)
+    {
+        var services = context.RequestServices;
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await context.SignInAsync(Cookie, Principal(user, method, Cookie, now));
+        services.GetRequiredService<UserService>().SignedIn(user, now.UtcDateTime);
+        services.GetRequiredService<SignInLog>().Record(user, null, method, SignInOutcome.Success, context.ClientIp(), context.UserAgent());
+    }
+
+    /// <summary>The client's address, as Gears sees it (through trusted proxies).</summary>
+    public static string? ClientIp(this HttpContext context) => context.Connection.RemoteIpAddress?.ToString();
+
+    /// <summary>The browser's user agent.</summary>
+    public static string? UserAgent(this HttpContext context)
+        => context.Request.Headers.UserAgent.ToString() is { Length: > 0 } agent ? agent : null;
 
     /// <summary>
     /// The signed-in user, freshly loaded so a disabled user or a changed admin flag takes effect

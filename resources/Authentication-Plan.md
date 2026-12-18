@@ -99,25 +99,27 @@ Makes password sign-in work on every instance, and gets the server ready for SSO
 
 - **Setup always makes a password.** The Ternary path's Activate step only activates the
   license. A last step, for both paths, asks for the first admin's email, name and password.
-  That admin is marked `BreakGlass`. The offline path already asks for these.
-- **Remove "Sign in with Ternary"**: `TernarySignIn`, `/api/auth/ternary/*`, the button and
+  That admin is marked `BreakGlass`. (Done 2026-12-18, without the `BreakGlass` mark yet.)
+- **Remove "Sign in with Ternary"** (done 2026-12-18): `TernarySignIn`, `/api/auth/ternary/*`, the button and
   `DeviceSignIn` on `LoginView.vue`. The device flow stays for activation only. The CLI's
   `gears login` is unaffected, since it uses access tokens.
-- **Existing instances:** when an enabled admin has no password, the server logs a one-time link,
-  as for setup, to `/recover?code=…`, where the admin sets one.
+- **Existing instances** (done 2026-12-18): when no enabled admin has a password, the server
+  logs a one-time link, as for setup, to `/recover?code=…`, where an admin sets one.
 - **Recovery:** a server-side reset for a lost break-glass password. `gears-server reset-admin
   <email>` (run on the server, so whoever can run it already controls the instance) sets a
   temporary password that must be changed.
-- **Rate limits:** ASP.NET Core's rate limiter on `/api/auth/login` (per IP and per email), and a
-  short lockout after repeated failures. A locked-out attempt is told only "try again later".
+- **Rate limits:** ASP.NET Core's rate limiter on `/api/auth/login` and the setup and recovery
+  POSTs (per address), and a short lockout after repeated failures (per email *and* address, so
+  nobody elsewhere can lock a break-glass admin out). A locked-out attempt is told only "try again
+  later".
 - **Behind a proxy:** a `Gears:PublicUrl` setting and `UseForwardedHeaders` with configured
   known proxies. When the public URL is HTTPS, the cookie is `SecurePolicy.Always`, and HSTS is on.
 - **The cookie becomes `SameSite=Lax`.** Lax still keeps the cookie off cross-site POSTs, and
   the API takes JSON only, so this doesn't open a cross-site request forgery (CSRF) hole.
 - **Absolute timeout:** the cookie records when the user signed in, and `OnValidatePrincipal`
-  rejects it after the absolute limit. Both limits become instance settings: 8 hours idle and
-  7 days absolute to start.
-- **Sign-in audit:** every attempt is a `SignInEvent`. The Users page gets a Sign-ins tab.
+  rejects it after the absolute limit. 8 hours idle and 7 days absolute to start, as server
+  settings (`Gears:SignIn`) until the Settings › Sign-in page comes in AU3.
+- **Sign-in audit:** every attempt is a `SignInEvent`. The Users page gets a Sign-ins card.
 - **Break-glass rules:**
   - at least one enabled break-glass admin always exists (beside today's "at least one enabled
     admin");
@@ -329,15 +331,15 @@ renamed login still finds the same user.
 
 ## Decisions to make
 
-1. **Which editions get what?** The brief says SSO is paid, and Community is the free edition.
-   *Recommended:*
-   - OIDC (with Google, GitHub and Entra) in every paid edition;
-   - SAML and SCIM in Department and Enterprise;
-   - password sign-in and break-glass accounts in every edition, Community included.
+1. **Which editions get what?** *Decided by the user, 2026-12-18:*
+   - OIDC (with Google, GitHub and Entra) in **every edition**, Community included;
+   - SAML in **Department and Enterprise**;
+   - password sign-in and break-glass accounts in every edition.
+   - SCIM's edition is still open (*recommended:* Department and Enterprise, with SAML).
 2. ~~Is "basic sign-in doesn't work" the passwordless admin?~~ No. It was the temporary-password
    loop, fixed 2026-12-18 (see "What there is today").
-3. **Remove "Sign in with Ternary" completely?** *Recommended: yes.* The platform only
-   licenses, and the roadmap's "link a Ternary account by email" goes with it.
+3. **Remove "Sign in with Ternary" completely?** *Decided by the user, 2026-12-18: yes.* Done the
+   same day (see the log). The roadmap's "link a Ternary account by email" goes with it.
 4. **Where do providers live?** *Recommended: per instance,* with mappings that reach
    projects and environments. Per-environment providers would be more flexible, but would make
    the Studio's own sign-in ambiguous.
@@ -365,7 +367,7 @@ renamed login still finds the same user.
 
 | # | Phase | State |
 |---|---|---|
-| AU1 | Break-glass and sign-in basics | planned |
+| AU1 | Break-glass and sign-in basics | done, 2026-12-18 (see the log). Not yet tried behind a real proxy |
 | AU2 | Sessions on the server | planned |
 | AU3 | OpenID Connect | planned |
 | AU4 | Group and role mapping | planned |
@@ -384,3 +386,58 @@ renamed login still finds the same user.
 - 2026-12-18: The user's report (a new user's temporary password gives "Change your temporary
   password first" on the sign-in page, with no Change password screen) traced to
   `PasswordChangeGate` and the router's license load, and fixed. Decision 2 answered by it.
+- 2026-12-18: Decisions 1 (OIDC in every edition, SAML in Department and Enterprise) and 3
+  (remove Ternary sign-in) decided by the user. **AU1, first part, done:**
+  - **Removed:** `TernarySignIn`, `/api/auth/ternary/*`, and the button on the sign-in page.
+    Existing `ternary` links stay in `gears_user_logins` but `LoginsOf` leaves them out.
+  - **Setup:** the wizard has three steps: Instance, Admin (email, name, password), Activate.
+    `/api/setup/activate` takes the admin's details and hashes the password at once
+    (`UserService.HashNewPassword`). The Ternary account only activates, and the first admin
+    isn't linked to it.
+  - **Recovery:** while no enabled admin has a password, the server logs
+    `/recover?code=…` (`SetupService.RecoveryCode`). `/api/setup/recover` sets an enabled
+    admin's password and signs them in. `GET /api/setup` says `recovery`, and the sign-in page
+    then points to the log.
+  - **New users** in the Studio need a temporary password. The API still allows none, for SSO
+    users later.
+  - **Tests:** `Recovery_SetsAnAdminPassword_OnlyWhileNoAdminHasOne`,
+    `Recovery_SignsInAnAdminWhoHadNoPassword` and
+    `TernaryAccounts_OnlyActivate_AndTheAdminSignsInWithThePassword`.
+- 2026-12-18: **AU1 done.**
+  - **Break-glass:** `GearsUser.BreakGlass`.
+    - The first admin is one, and the recovery link and `reset-admin` make one.
+    - `UserService.Update` keeps one enabled. A break-glass user must be an admin with a
+      password and no identity-provider link, and `Link` refuses one.
+    - On start, `EnsureBreakGlass` marks every enabled admin with a password on an instance that
+      has none (instances from before).
+    - The Users page shows the mark, with "Make break-glass" and "Take break-glass off".
+  - **`reset-admin <email>`:** a command of the server (`Program.cs`, `GearsServer.ResetAdmin`).
+    It prints a temporary password, enables the admin, and makes them break-glass. Sessions
+    already signed in stay until AU2.
+  - **Lockout:** `SignInThrottle`, in memory: 10 failures in a row for one email from one
+    address lock it out there for 15 minutes, even for the right password. Unknown emails count
+    the same way.
+  - **Rate limit:** the `sign-in` policy, 30 requests a minute an address, on `/api/auth/login`
+    and the setup and recovery POSTs (not `GET /api/setup`). It answers 429 `busy`.
+  - **Proxy:**
+    - `Gears:TrustedProxies` (addresses or networks) feeds `UseForwardedHeaders`.
+    - An HTTPS `Gears:PublicUrl` makes every request HTTPS, the cookie always Secure, and turns
+      on HSTS.
+    - The setup and recovery links use `PublicUrl`.
+  - **Cookie:** `SameSite=Lax`. The idle timeout is `Gears:SignIn:IdleTimeout`.
+    `OnValidatePrincipal` ends a session at `AbsoluteTimeout`, from the `gears:signed-in`
+    claim. Cookies from before the claim end at once, so everyone signs in again once.
+  - **Sign-in log:** `SignInEvent` (`gears_sign_in_events`) and `SignInLog`.
+    - Logged: password sign-ins with why they failed, setup, recovery, `reset-admin` and
+      sign-outs.
+    - Kept 90 days, and pruned daily.
+    - `GET /api/users/sign-ins[?user=]` (admins), and a Sign-ins card on the Users page.
+    - `GearsUser.LastSignIn` shows in the Users list.
+  - **Docs:** the README's Sign-in section, and commented `Gears__PublicUrl` and
+    `Gears__TrustedProxies__0` in `docker-compose.yaml`.
+  - **Tests:** `SignInTests` (lockout, rate limit, the cookie behind an HTTPS public URL, the
+    absolute timeout, `reset-admin`, the log), and break-glass, migration, reset, outcome and log
+    tests in `GearsServiceTests`.
+  - **Not done:** trying it behind a real TLS proxy in Docker, which was one of the exit checks.
+    The forwarded-headers path isn't covered by a test, because the test server has no client
+    address.

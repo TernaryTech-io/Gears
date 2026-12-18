@@ -234,10 +234,9 @@ From the [Authentication plan](Authentication-Plan.md) (2026-12-18), the
 **Changed 2026-12-18:** Gears signs people in itself, and the Ternary platform only licenses.
 "Sign in with Ternary" goes, and so does the earlier "link a Ternary account by email".
 
-- **Planned: a break-glass admin** (AU1). Setup through a Ternary account makes the first admin
-  with no password. (The temporary-password sign-in bug was fixed on 2026-12-18.)
-- **Planned: authentication, AU1–AU8** ([Authentication plan](Authentication-Plan.md)):
-  - break-glass admin, sign-in basics and sessions on the server;
+- **Planned: authentication, AU2–AU8** ([Authentication plan](Authentication-Plan.md); AU1 was
+  built on 2026-12-18):
+  - sessions on the server;
   - OpenID Connect, then SAML 2.0;
   - group and role mapping with JIT provisioning;
   - logout;

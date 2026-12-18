@@ -63,7 +63,7 @@ async function saveName() {
               <div class="datagrid-item">
                 <div class="datagrid-title">Sign-in</div>
                 <div class="datagrid-content">
-                  {{ [session.user.hasPassword ? 'Password' : null, ...session.user.externalLogins.map(l => l === 'ternary' ? 'Ternary account' : l)].filter(Boolean).join(', ') }}
+                  {{ [session.user.hasPassword ? 'Password' : null, ...session.user.externalLogins].filter(Boolean).join(', ') || 'None' }}
                 </div>
               </div>
             </div>
@@ -74,7 +74,7 @@ async function saveName() {
       <div class="col-lg-4">
         <TCard title="Password" class="h-100">
           <div class="vstack gap-3 align-items-start">
-            <p class="text-secondary mb-0">{{ session.user?.hasPassword ? 'Change the password you sign in with.' : 'You sign in with your Ternary account. You can also set a password.' }}</p>
+            <p class="text-secondary mb-0">{{ session.user?.hasPassword ? 'Change the password you sign in with.' : 'You have no password yet. Set one to sign in with your email.' }}</p>
             <TButton color="neutral" icon="key" to="/change-password" :label="session.user?.hasPassword ? 'Change password' : 'Set a password'" />
           </div>
         </TCard>

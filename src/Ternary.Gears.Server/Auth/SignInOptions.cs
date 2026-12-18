@@ -1,0 +1,23 @@
+namespace Ternary.Gears.Server.Auth;
+
+/// <summary>Sign-in settings, section <c>Gears:SignIn</c>.</summary>
+public sealed class SignInOptions
+{
+    /// <summary>The configuration section.</summary>
+    public const string Section = "Gears:SignIn";
+
+    /// <summary>A session ends after this long without a request.</summary>
+    public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromHours(8);
+
+    /// <summary>A session ends this long after signing in, however active.</summary>
+    public TimeSpan AbsoluteTimeout { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>Failed password sign-ins in a row, for one email from one address, before it's locked out.</summary>
+    public int MaxFailures { get; set; } = 10;
+
+    /// <summary>How long a lockout lasts (and how long failures are remembered).</summary>
+    public TimeSpan Lockout { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>Requests a minute to the sign-in, setup and recovery endpoints, from one address.</summary>
+    public int RequestsPerMinute { get; set; } = 30;
+}

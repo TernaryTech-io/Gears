@@ -7,7 +7,11 @@ using Ternary.Gears.Records;
 
 namespace Ternary.Gears.Users;
 
-/// <summary>Users: creating them, passwords, sign-in and admin rights, within the license's seats.</summary>
+/// <summary>
+/// Users: creating them, passwords, sign-in and admin rights, within the license's seats. Keeps
+/// at least one enabled admin, and at least one enabled break-glass admin
+/// (<see cref="GearsUser.BreakGlass"/>).
+/// </summary>
 public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, LicenseService licenses, IPasswordHasher<GearsUser> hasher)
 {
     /// <summary>The shortest password accepted.</summary>
@@ -38,14 +42,19 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
         return login is null ? null : All().FirstOrDefault(u => u.Id == login.UserId);
     }
 
-    /// <summary>The providers a user has linked, e.g. <c>ternary</c>.</summary>
+    /// <summary>
+    /// The identity providers a user has linked. Ternary account links left by earlier versions
+    /// are left out: Ternary accounts no longer sign in.
+    /// </summary>
     public IReadOnlyList<string> LoginsOf(Key userId)
-        => [.. db.Find<UserLogin>(q => q.ToList()).Where(l => l.UserId == userId).Select(l => l.Provider).Distinct()];
+        => [.. db.Find<UserLogin>(q => q.ToList()).Where(l => l.UserId == userId && l.Provider != GearsUser.TernaryProvider).Select(l => l.Provider).Distinct()];
 
     /// <summary>Links an external sign-in to a user.</summary>
-    /// <exception cref="GearsException">It's already linked to someone.</exception>
+    /// <exception cref="GearsException">It's already linked to someone, or the user is a break-glass admin.</exception>
     public void Link(Key userId, string provider, string subject)
     {
+        if (Get(userId).BreakGlass)
+            throw new GearsException(GearsError.Conflict, "A break-glass admin signs in only with a password, so it can't be linked to an identity provider.");
         if (FindByExternalLogin(provider, subject) is { } existing)
         {
             if (existing.Id == userId)
@@ -69,19 +78,89 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
     {
         licenses.EnsureWritable();
         licenses.EnsureSeatChange(SeatKind.None, isAdmin ? SeatKind.Builder : SeatKind.None, newUser: true);
-        return Insert(email, name, password, isAdmin, mustChangePassword && password is not null);
+        return Insert(email, name, password is null ? null : HashNewPassword(password), isAdmin, mustChangePassword && password is not null);
     }
 
-    /// <summary>Creates the first admin during setup. The license allows at least one seat in every edition.</summary>
-    internal GearsUser CreateFirstAdmin(string email, string name, string? password, (string Provider, string Subject)? externalLogin)
+    /// <summary>
+    /// Creates the first admin during setup, with the password hashed by <see cref="HashNewPassword"/>.
+    /// The license allows at least one seat in every edition.
+    /// </summary>
+    internal GearsUser CreateFirstAdmin(string email, string name, string passwordHash)
+        => Insert(email, name, passwordHash, isAdmin: true, mustChangePassword: false, breakGlass: true);
+
+    /// <summary>Checks a new password and hashes it, so setup needn't hold the password itself while it waits.</summary>
+    /// <exception cref="GearsException">The password is too weak.</exception>
+    public string HashNewPassword(string password)
     {
-        var user = Insert(email, name, password, isAdmin: true, mustChangePassword: false);
-        if (externalLogin is { } login)
-            Link(user.Id, login.Provider, login.Subject);
-        return user;
+        ValidatePassword(password);
+        return hasher.HashPassword(new GearsUser(), password);
     }
 
-    private GearsUser Insert(string email, string name, string? password, bool isAdmin, bool mustChangePassword)
+    /// <summary>Whether an enabled admin has a password, so someone can always sign in to manage the instance.</summary>
+    public bool AnyAdminHasPassword() => All().Any(u => u.IsAdmin && !u.Disabled && u.PasswordHash is not null);
+
+    /// <summary>Sets a password for an enabled admin who has none (recovery, when no admin can sign in).</summary>
+    /// <exception cref="GearsException">No enabled admin with that email, or the password is too weak.</exception>
+    internal GearsUser SetRecoveryPassword(string email, string password)
+    {
+        var user = FindByEmail(email);
+        if (user is null || !user.IsAdmin || user.Disabled)
+            throw new GearsException(GearsError.Validation, "No enabled admin has that email.");
+        user.PasswordHash = HashNewPassword(password);
+        user.MustChangePassword = false;
+        user.BreakGlass = true;
+        return db.Update(user);
+    }
+
+    /// <summary>
+    /// Sets a temporary password for an admin from the server itself (<c>reset-admin</c>), for when
+    /// no admin can sign in. Whoever can run it already controls the instance, so it skips the
+    /// license check, enables the admin, and makes them a break-glass admin.
+    /// </summary>
+    /// <returns>The admin, and the temporary password to give them.</returns>
+    /// <exception cref="GearsException">No admin has that email.</exception>
+    public (GearsUser Admin, string TemporaryPassword) ResetFromServer(string email)
+    {
+        var user = FindByEmail(email);
+        if (user is null || !user.IsAdmin)
+            throw new GearsException(GearsError.NotFound, $"No admin has the email {email}.");
+        var temporary = NewTemporaryPassword();
+        user.PasswordHash = hasher.HashPassword(user, temporary);
+        user.MustChangePassword = true;
+        user.Disabled = false;
+        user.BreakGlass = true;
+        return (db.Update(user), temporary);
+    }
+
+    /// <summary>
+    /// For instances from before break-glass admins: when no user is one, every enabled admin with
+    /// a password becomes one, so nobody is locked out and the rule that one must exist holds.
+    /// Safe to call on every start.
+    /// </summary>
+    /// <returns>How many admins were marked.</returns>
+    public int EnsureBreakGlass()
+    {
+        var all = All();
+        if (all.Any(u => u.BreakGlass))
+            return 0;
+        var marked = 0;
+        foreach (var admin in all.Where(u => u.IsAdmin && !u.Disabled && u.PasswordHash is not null))
+        {
+            admin.BreakGlass = true;
+            db.Update(admin);
+            marked++;
+        }
+        return marked;
+    }
+
+    /// <summary>Notes a successful sign-in.</summary>
+    public void SignedIn(GearsUser user, DateTime at)
+    {
+        user.LastSignIn = at;
+        db.Update(user);
+    }
+
+    private GearsUser Insert(string email, string name, string? passwordHash, bool isAdmin, bool mustChangePassword, bool breakGlass = false)
     {
         var normalized = NormalizeEmail(email);
         if (FindByEmail(normalized) is not null)
@@ -91,35 +170,51 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
             Email = normalized,
             Name = string.IsNullOrWhiteSpace(name) ? normalized : name.Trim(),
             IsAdmin = isAdmin,
-            MustChangePassword = mustChangePassword
+            MustChangePassword = mustChangePassword,
+            PasswordHash = passwordHash,
+            BreakGlass = breakGlass
         };
-        if (password is not null)
-        {
-            ValidatePassword(password);
-            user.PasswordHash = hasher.HashPassword(user, password);
-        }
         return db.Insert(user);
     }
 
     /// <summary>The user with this email and password, or <see langword="null"/>. Disabled users can't sign in.</summary>
     public GearsUser? VerifyPassword(string email, string password)
     {
-        var user = FindByEmail(email);
+        var (user, outcome) = CheckPassword(email, password);
+        return outcome == SignInOutcome.Success ? user : null;
+    }
+
+    /// <summary>
+    /// Checks an email and password. The outcome is for the sign-in log only: callers tell the
+    /// person just that the email or password is wrong, whatever the reason.
+    /// </summary>
+    /// <returns>The user when one has the email (even when the check fails), and the outcome.</returns>
+    public (GearsUser? User, SignInOutcome Outcome) CheckPassword(string email, string password)
+    {
+        GearsUser? user;
+        try
+        {
+            user = FindByEmail(email);
+        }
+        catch (GearsException)
+        {
+            user = null; // not an email address
+        }
         if (user is null || user.Disabled || user.PasswordHash is null)
         {
             // Spend about the same time either way, so timing doesn't reveal which emails exist.
             hasher.HashPassword(new GearsUser(), password);
-            return null;
+            return (user, user is null ? SignInOutcome.UnknownEmail : user.Disabled ? SignInOutcome.Disabled : SignInOutcome.NoPassword);
         }
         var result = hasher.VerifyHashedPassword(user, user.PasswordHash, password);
         if (result == PasswordVerificationResult.Failed)
-            return null;
+            return (user, SignInOutcome.WrongPassword);
         if (result == PasswordVerificationResult.SuccessRehashNeeded)
         {
             user.PasswordHash = hasher.HashPassword(user, password);
             db.Update(user);
         }
-        return user;
+        return (user, SignInOutcome.Success);
     }
 
     /// <summary>Changes a user's own password. External-only users may set a first password without a current one.</summary>
@@ -142,16 +237,22 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
     {
         licenses.EnsureWritable();
         var user = Get(userId);
-        var temporary = Convert.ToBase64String(RandomNumberGenerator.GetBytes(12)).Replace('+', 'x').Replace('/', 'y');
+        var temporary = NewTemporaryPassword();
         user.PasswordHash = hasher.HashPassword(user, temporary);
         user.MustChangePassword = true;
         db.Update(user);
         return temporary;
     }
 
-    /// <summary>Updates a user's name, admin flag and disabled flag, within the seats and keeping one enabled admin.</summary>
-    /// <exception cref="GearsException">No free seat, or it would leave no enabled admin.</exception>
-    public GearsUser Update(Key userId, string? name, bool? isAdmin, bool? disabled)
+    /// <summary>
+    /// Updates a user's name and admin, disabled and break-glass flags, within the seats and
+    /// keeping one enabled admin and one enabled break-glass admin.
+    /// </summary>
+    /// <exception cref="GearsException">
+    /// No free seat; it would leave no enabled admin or break-glass admin; or a break-glass admin
+    /// who isn't an admin, has no password, or is linked to an identity provider.
+    /// </exception>
+    public GearsUser Update(Key userId, string? name, bool? isAdmin, bool? disabled, bool? breakGlass = null)
     {
         licenses.EnsureWritable();
         var user = Get(userId);
@@ -163,11 +264,26 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
             user.IsAdmin = admin;
         if (disabled is { } off)
             user.Disabled = off;
+        if (breakGlass is { } glass)
+            user.BreakGlass = glass;
+        if (user.BreakGlass)
+        {
+            if (!user.IsAdmin)
+                throw new GearsException(GearsError.Conflict, breakGlass == true
+                    ? "Only admins can be break-glass admins."
+                    : "A break-glass admin stays an admin. Take break-glass off first.");
+            if (user.PasswordHash is null)
+                throw new GearsException(GearsError.Conflict, "A break-glass admin needs a password. Reset it first.");
+            if (LoginsOf(user.Id).Count > 0)
+                throw new GearsException(GearsError.Conflict, "A break-glass admin signs in only with a password, and this user is linked to an identity provider.");
+        }
 
         var after = LicenseService.SeatOf(user, members);
         licenses.EnsureSeatChange(before, after);
         if ((!user.IsAdmin || user.Disabled) && !All().Any(u => u.Id != user.Id && u.IsAdmin && !u.Disabled))
             throw new GearsException(GearsError.Conflict, "Gears needs at least one enabled admin.");
+        if ((!user.BreakGlass || user.Disabled) && !All().Any(u => u.Id != user.Id && u.BreakGlass && u.IsAdmin && !u.Disabled))
+            throw new GearsException(GearsError.Conflict, "Gears needs at least one enabled break-glass admin, who can always sign in with a password.");
         return db.Update(user);
     }
 
@@ -198,6 +314,9 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
             throw new GearsException(GearsError.Validation, $"'{email}' isn't an email address.");
         return trimmed;
     }
+
+    private static string NewTemporaryPassword()
+        => Convert.ToBase64String(RandomNumberGenerator.GetBytes(12)).Replace('+', 'x').Replace('/', 'y');
 
     private List<GearsUser> All() => [.. db.Find<GearsUser>(q => q.ToList())];
 }
