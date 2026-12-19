@@ -56,8 +56,13 @@ public sealed record DiscoveryDto(
     bool BackChannelLogout, bool FrontChannelLogout, IReadOnlyList<string> Problems);
 
 public sealed record DiscoverRequest(string? Issuer);
-public sealed record SignInSettingsDto(bool PasswordsForBreakGlassOnly, string RedirectBase);
-public sealed record SignInSettingsRequest(bool PasswordsForBreakGlassOnly);
+/// <summary>The instance's sign-in settings.</summary>
+/// <param name="PasswordsForBreakGlassOnly">Only break-glass admins sign in with a password.</param>
+/// <param name="RedirectBase">Gears' public address, for the addresses to register at providers.</param>
+/// <param name="SsoTokenDays">How long access tokens last for identity-provider users (AU8).</param>
+public sealed record SignInSettingsDto(bool PasswordsForBreakGlassOnly, string RedirectBase, int SsoTokenDays);
+/// <summary>A change to the sign-in settings: what's left out stays.</summary>
+public sealed record SignInSettingsRequest(bool? PasswordsForBreakGlassOnly, int? SsoTokenDays = null);
 
 internal static class SsoEndpoints
 {
@@ -248,16 +253,19 @@ internal static class SsoEndpoints
             return Results.Ok(await DiscoverAsync(request.Issuer?.Trim() ?? string.Empty, http, IdentityProviderSchemes.AllowsHttp(context.RequestServices), token));
         });
 
-        api.MapGet("/sign-in-settings", (IdentityProviderService providers, HttpContext context) =>
+        api.MapGet("/sign-in-settings", (IdentityProviderService providers, AccessTokenService tokens, HttpContext context) =>
         {
             context.RequireAdmin();
-            return Results.Ok(new SignInSettingsDto(providers.PasswordsForBreakGlassOnly(), PublicBase(context)));
+            return Results.Ok(new SignInSettingsDto(providers.PasswordsForBreakGlassOnly(), PublicBase(context), tokens.SsoTokenDays()));
         }).RequireAuthorization();
-        api.MapPut("/sign-in-settings", (SignInSettingsRequest request, IdentityProviderService providers, HttpContext context) =>
+        api.MapPut("/sign-in-settings", (SignInSettingsRequest request, IdentityProviderService providers, AccessTokenService tokens, HttpContext context) =>
         {
             context.RequireAdmin();
-            providers.SetPasswordsForBreakGlassOnly(request.PasswordsForBreakGlassOnly);
-            return Results.Ok(new SignInSettingsDto(providers.PasswordsForBreakGlassOnly(), PublicBase(context)));
+            if (request.PasswordsForBreakGlassOnly is { } breakGlassOnly)
+                providers.SetPasswordsForBreakGlassOnly(breakGlassOnly);
+            if (request.SsoTokenDays is { } days)
+                tokens.SetSsoTokenDays(days);
+            return Results.Ok(new SignInSettingsDto(providers.PasswordsForBreakGlassOnly(), PublicBase(context), tokens.SsoTokenDays()));
         }).RequireAuthorization();
         return api;
     }

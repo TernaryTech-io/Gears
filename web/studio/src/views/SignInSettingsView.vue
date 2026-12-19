@@ -26,6 +26,8 @@ type Preset = 'oidc' | 'google' | 'entra' | 'github' | 'saml'
 const toast = useToast()
 const providers = ref<IdentityProvider[]>([])
 const breakGlassOnly = ref(false)
+const ssoTokenDays = ref(90)
+const savedTokenDays = ref(90)
 const redirectBase = ref('')
 const error = ref('')
 const editing = ref<IdentityProvider | 'new' | null>(null)
@@ -135,6 +137,7 @@ async function load() {
     const [list, settings] = await Promise.all([api.identityProviders(), api.signInSettings()])
     providers.value = list
     breakGlassOnly.value = settings.passwordsForBreakGlassOnly
+    ssoTokenDays.value = savedTokenDays.value = settings.ssoTokenDays
     redirectBase.value = settings.redirectBase
   } catch (e) {
     error.value = errorText(e, 'The sign-in settings couldn\'t be read.')
@@ -262,9 +265,21 @@ async function remove(p: IdentityProvider) {
 async function setBreakGlassOnly(on: boolean) {
   error.value = ''
   try {
-    breakGlassOnly.value = (await api.saveSignInSettings(on)).passwordsForBreakGlassOnly
+    breakGlassOnly.value = (await api.saveSignInSettings({ passwordsForBreakGlassOnly: on })).passwordsForBreakGlassOnly
   } catch (e) {
     breakGlassOnly.value = !on
+    error.value = errorText(e, 'The setting couldn\'t be saved.')
+  }
+}
+
+/** How long access tokens last for identity-provider users (AU8). */
+async function saveTokenDays() {
+  error.value = ''
+  try {
+    const settings = await api.saveSignInSettings({ passwordsForBreakGlassOnly: breakGlassOnly.value, ssoTokenDays: Number(ssoTokenDays.value) })
+    ssoTokenDays.value = savedTokenDays.value = settings.ssoTokenDays
+    toast.add({ title: 'Saved.', color: 'success', icon: 'check' })
+  } catch (e) {
     error.value = errorText(e, 'The setting couldn\'t be saved.')
   }
 }
@@ -284,6 +299,17 @@ async function copy(text: string) {
       <p class="text-secondary small mt-2 mb-0">
         Everyone else signs in through an identity provider. Break-glass admins always keep their password, so someone can sign in when a provider is down.
       </p>
+    </TCard>
+
+    <TCard title="Access tokens">
+      <TFormField label="Tokens for people who sign in through an identity provider last"
+        description="Their CLI tokens (gears login, or made on the Account page) stop working after this many days, so someone removed at the provider loses access in time. Older tokens stop too. Break-glass admins' tokens aren't limited.">
+        <div class="d-flex align-items-center gap-2">
+          <TInput v-model="ssoTokenDays" type="number" min="1" max="365" class="w-auto" aria-label="Days" />
+          <span>days</span>
+          <TButton variant="outline" label="Save" :disabled="Number(ssoTokenDays) === savedTokenDays" @click="saveTokenDays" />
+        </div>
+      </TFormField>
     </TCard>
 
     <TCard flush>

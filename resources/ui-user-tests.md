@@ -149,6 +149,30 @@ its value. After revoking, it's gone, and `gears login` with it fails.
 
 **Response:**
 
+### 2.9 `gears login` in the browser
+**Steps:** Sign out of the Studio. Run `gears login --server <the Studio's address>`. Sign in in
+the browser that opens (with a password, or through an identity provider), then **Allow**.
+Run `gears projects`.
+**Expected:** The browser asks you to sign in first, then shows "Sign in the Gears CLI" with
+this machine's name. After Allow, the tab says you can close it, the terminal says "Signed in",
+and `gears projects` lists your projects. The token is on your Account page, and the Users
+page's sign-in log shows "CLI signed in". **Refuse** instead: the terminal says the sign-in was
+refused.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 2.10 `gears login --device`
+**Steps:** Run `gears login --server <address> --device`. Open the address it shows, on any
+device, signed in. Enter the code, then **Allow**.
+**Expected:** The page shows the machine's name and a warning to allow only your own codes.
+After Allow, the terminal says "Signed in" within a few seconds. A made-up code is refused.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
 ---
 
 ## 3. Studio shell

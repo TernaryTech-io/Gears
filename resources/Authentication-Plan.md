@@ -32,7 +32,7 @@ The user's brief, 2026-12-18:
 | Setup | `SetupService`: a one-time setup code from the server's log, then activation by a Ternary account (device flow) or an offline license file | **Ternary activation creates the first admin with no password** (`SetupService.cs:78`) |
 | Ternary sign-in | `Server/Auth/TernarySignIn.cs`, "Sign in with Ternary" on `LoginView.vue` | to be removed |
 | External logins | `UserLogin { UserId, Provider, Subject }`, unique on (Provider, Subject); `UserService.Link`, `FindByExternalLogin` | done, used only for `ternary` |
-| Access tokens | `AccessTokenService`: `gears_…` personal tokens for the CLI, optional expiry | done; `gears login` takes a pasted token |
+| Access tokens | `AccessTokenService`: `gears_…` personal tokens for the CLI, optional expiry | done; `gears login` in the browser or with a device code since AU8 |
 | Apps | Gears' proxy forwards `X-Gears-User`, `X-Gears-Role` and `X-Gears-Groups`; `GearsHost.cs` makes them the request's user | done, so **SSO at the Gears level covers the apps too** |
 | User Groups | `GearsGroup` and `GearsGroupMember`, per project and environment (File Storage S6a) | done; made in the Studio only |
 | Editions | Community (free), Small Business, Department, Enterprise; `EditionLimits` gates projects, seats and viewers | **no feature gates yet** |
@@ -323,11 +323,66 @@ renamed login still finds the same user.
 - Left to decide here: whether an environment can let in any signed-in user of a provider,
   without a mapping (a "public to the organization" app).
 
+### AU12: Groups on the server (next)
+
+Asked for by the user on 2026-12-19, after trying AU4. Today User Groups belong to one
+environment of one project, and a provider's mappings reach into projects from Settings ›
+Sign-in. That split is confusing. Users and groups are managed on the server, in the admin
+section, and projects only map them. Decided the same day (decision 10).
+
+- **Server groups (`GearsGroup` without a project).** Name and description, unique on the server.
+  - Members are users. Each membership has a `Source`: given by hand, or by a provider (as AU4's
+    memberships have).
+  - Managed in Administration › Users, on a **Groups** tab next to the users. The user's page
+    shows their groups.
+  - SCIM (AU9) later pushes members into the same groups.
+- **Environments map group names.**
+  - Pages, model access and file grants keep naming groups as text in the project's repo
+    (`Finance`). That is unchanged, and so is what the app is told about a caller's groups.
+  - Each environment maps a name to one or more server groups. Development's `Finance` can be
+    "Finance testers", while Production's is "Finance".
+  - A name with no mapping uses the server group of the same name, if there is one.
+  - Set on the environment's Groups panel, which replaces today's per-environment groups. Names
+    the repo uses but nothing maps are flagged there.
+- **Projects give groups roles.**
+  - A project's Members page adds users or server groups, each with a role (Viewer, Editor,
+    Developer or Owner). A user's role is the highest of their own and their groups' roles.
+  - The list shows where each role comes from ("via Finance").
+  - Removing a group takes away only what it gave.
+- **Provider mappings get simpler.**
+  - Settings › Sign-in maps a provider's group to a server group or to instance admin, nothing
+    else. It offers "create a server group for it".
+  - At each sign-in, the provider's memberships of server groups follow its groups, as AU4's
+    did. Memberships given by hand stay.
+  - The ProjectRole and UserGroup targets go. Through groups, a provider group still reaches a
+    project role (provider → server group → project role).
+  - Just-in-time rules stay. "Only people in a mapped group" means: in a group that has a
+    mapping.
+- **Migration (automatic, on start):**
+  - Each per-environment group becomes a server group with its members, named as it was. When
+    names clash it takes a suffix ("Finance (Shop, Production)"). Its environment maps its name
+    to it.
+  - Each ProjectRole mapping becomes a server group ("{provider}: {group}"), which gets the role
+    on the project. Each UserGroup mapping points to its converted group.
+  - Memberships a provider gave keep their `Source`.
+- **Export and import:** a project carries its environments' group names, never members. Import
+  maps them to server groups of the same name, and lists those it couldn't map.
+- **Tests:**
+  - server groups and their sources;
+  - mapping names per environment, and the same-name default;
+  - roles through groups (highest wins, removal takes only its part);
+  - provider sync into server groups;
+  - the migration, from a database with today's groups and mappings;
+  - export and import by name;
+  - page, model and file access unchanged through the mapping.
+
 **Order:**
 - AU1 first, since it's what's broken.
 - AU2 before AU5.
 - AU3 before AU4, AU6, AU7 and AU8. AU4 and AU5 are independent of each other.
 - AU6 (SAML) after AU4, so it reuses the mappings.
+- AU12 next (asked for 2026-12-19), before AU9 (SCIM fills server groups) and AU11 (apps for
+  non-members reuse the groups).
 - AU9 to AU11 are later.
 
 ## Decisions to make
@@ -356,6 +411,12 @@ renamed login still finds the same user.
    settings; 90 days for SSO users' tokens.
 9. **TOTP for break-glass accounts (AU10):** optional or required? *Recommended:* optional when
    built, with a setting to require it.
+10. **Groups on the server (AU12).** *Decided by the user, 2026-12-19, all as recommended:*
+    - environments map group names to server groups, with the same name as the default;
+    - provider groups reach server groups only through explicit mappings, with "create a server
+      group for it";
+    - server groups can be given project roles, replacing the provider → project role mappings;
+    - today's per-environment groups and mappings are converted automatically.
 
 ## Testing
 
@@ -377,10 +438,11 @@ renamed login still finds the same user.
 | AU5 | Logout | built, 2026-12-18 (see the log). The exit check with Pocket ID by hand is still to do |
 | AU6 | SAML 2.0 | built, 2026-12-18 (see the log). The exit check with FusionAuth by hand is still to do |
 | AU7 | More providers | built, 2026-12-18 (see the log). The checks with Google, GitHub and Entra by hand are still to do |
-| AU8 | The CLI with SSO | planned |
+| AU8 | The CLI with SSO | built, 2026-12-19 (see the log). The exit check with a Pocket ID user by hand is still to do |
 | AU9 | SCIM provisioning | later |
 | AU10 | A second factor for passwords | later |
 | AU11 | App sign-in for non-members | later |
+| AU12 | Groups on the server | planned, next (decided 2026-12-19) |
 
 ## Log
 
@@ -827,3 +889,66 @@ renamed login still finds the same user.
     - Entra's front-channel logout is AU5's.
     - GitHub's redirect URI comes from the request, as for the other providers, so a proxy must
       forward the scheme and host (AU1's settings).
+- 2026-12-19: **AU8 built.** Not yet tried with a Pocket ID user by hand (the exit check).
+  - **Browser:** `gears login` listens on `http://127.0.0.1:{free port}/callback` and opens
+    `/cli/authorize` in the Studio. It sends the address, an S256 PKCE challenge, a state and the
+    machine's name.
+    - The page is behind the Studio's sign-in, so any method works, SSO included, with `next`
+      bringing the user back. It shows the machine's name, with Allow and Refuse.
+    - Allowing posts to `/api/cli/authorize`, which needs a Studio session (an access token is
+      refused: a token can't make tokens). That returns the loopback address with a one-time
+      code, or `error=access_denied` when refused.
+    - The address must be `http` at 127.0.0.1, [::1] or localhost, with a port and no user or
+      query.
+    - The code lasts 2 minutes and is bound to the user, the challenge and the address. Any try
+      spends it: a wrong verifier or address can't be followed by the right one.
+    - The CLI answers only a request with its own state. Another page can't hand it a code
+      (login CSRF).
+  - **Device code (RFC 8628's shape):** `gears login --device`, or when no browser opens (Linux
+    with no `DISPLAY` or `WAYLAND_DISPLAY`, over SSH).
+    - `POST /api/cli/device` (anonymous, rate-limited like sign-in) gives a device code, and an
+      eight-letter user code from 20 consonants (`BCDF-GHJK`).
+    - The code is entered, in any case and with any separator, at `/cli/device`, where someone
+      signed in to the Studio allows or refuses it. The page warns to allow only your own codes.
+    - The CLI polls `/api/cli/token` and gets `authorization_pending`, `slow_down` (when polling
+      faster than half the interval; it adds 5 seconds), `access_denied`, `expired_token` or
+      `invalid_grant`.
+    - A device code lasts 10 minutes and is polled every 5 seconds. At most 1000 are pending.
+  - **Codes are kept in memory, hashed.** A restart drops pending sign-ins, which then start
+    again. `CliCodeLifetime`, `CliDeviceLifetime` and `CliPollInterval` are in `Gears:SignIn`.
+  - **The token:** a personal access token named `gears CLI on {machine}`, listed on the
+    Account page. It's refused if the user was disabled or removed meanwhile. The sign-in log
+    records `CliSignedIn` with the method `cli` and "Browser" or "Device code".
+  - **Tokens for SSO users:** `GearsInstance.SsoTokenDays`, 90 by default, 1 to 365, on
+    Settings › Sign-in.
+    - An SSO user is one linked to an identity provider that still exists, and not a
+      break-glass admin.
+    - Their new tokens, from `gears login` or the Account page, expire by then at the latest.
+    - A token made earlier with a longer life, or before the user was linked, stops once it's
+      older than the limit. This is checked on use.
+    - `PUT /api/sign-in-settings` now leaves out what isn't sent.
+  - **CLI:** `-t` takes a token as before, and `--paste` asks for one. The credentials file
+    takes a `Location`, so tests don't write to `~/.gears`.
+  - **Tests (`CliSignInTests`):**
+    - the real CLI through a loopback listener, with a forged state ignored, and a refusal;
+    - addresses refused;
+    - a token's or an anonymous approval refused;
+    - verifier, address and replay checks;
+    - the device code end to end, with pending, slow-down, refusal, unknown codes and one
+      approval only;
+    - the SSO token limit, with a moved clock: the 90-day cap, the setting's range, and an
+      older token stopping at a lower limit while a break-glass admin's doesn't.
+  - **Framing:** `/cli/…` pages are sent with `X-Frame-Options: DENY` and
+    `frame-ancestors 'none'`. The pages also refuse to offer Allow inside a frame, since the
+    service worker may serve them from its cache. A framed device page could otherwise have
+    someone allow an attacker's code. The rest of the Studio still sends no anti-framing
+    header; that's older than AU8.
+  - **Not done:** a page in the Studio for pending device codes (the code is typed); refresh
+    tokens (the CLI signs in again when its token ends).
+  - **Found trying it (2026-12-19):** with `gears login --server http://localhost:5180` in
+    development, the browser opened 5180's own copy of the Studio. That copy was an old
+    `wwwroot` build, which still had "Sign in with Ternary" and no `/cli/` pages.
+    - Fixed: the server tells the CLI where the Studio is (`GET /api/cli`), from
+      `Gears:StudioUrl`. That's `http://localhost:5173` in `appsettings.Development.json`, and
+      otherwise the public address. The device code's address uses it too.
+    - An older server without it gets `{server}/cli/authorize`.

@@ -9,6 +9,18 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 
 ## December 2026
 
+### 2026-12-19
+- **`gears login` in the browser, or with a device code (Authentication plan, AU8).**
+  - The CLI opens the Studio's approval page, and gets its token back on a loopback address with
+    PKCE. Signing in there works by any method, SSO included.
+  - On a machine with no browser (`--device`, or when none opens), it shows a code to enter at
+    `/cli/device`. Pasting a token still works (`-t`, `--paste`).
+  - Tokens of people who sign in through an identity provider last 90 days at most, an instance
+    setting on Settings › Sign-in. Older tokens stop at the limit too.
+  - The sign-in log shows each CLI sign-in.
+  - The server tells the CLI where the Studio is (`Gears:StudioUrl`; `npm run dev`'s
+    `http://localhost:5173` in Development).
+
 ### 2026-12-18
 - **Google, Microsoft Entra ID and GitHub sign-in (Authentication plan, AU7).**
   - Presets for each in Settings › Sign-in.

@@ -26,7 +26,7 @@ export interface User {
 
 export type SignInOutcome = 'Success' | 'WrongPassword' | 'UnknownEmail' | 'Disabled' | 'NoPassword' | 'LockedOut' | 'SignedOut' | 'PasswordReset' | 'SessionsEnded'
   | 'SsoFailed' | 'NotLinked' | 'EmailTaken' | 'NoEmail' | 'EmailNotVerified' | 'DomainNotAllowed' | 'NoRoom' | 'MfaRequired' | 'PasswordNotAllowed'
-  | 'AlreadyLinked' | 'Linked' | 'Unlinked' | 'NoMapping' | 'SignedOutByProvider'
+  | 'AlreadyLinked' | 'Linked' | 'Unlinked' | 'NoMapping' | 'SignedOutByProvider' | 'CliSignedIn'
 /** A signed-in browser session; `current` is this one; `provider` names the identity provider of an SSO sign-in. */
 export interface Session {
   id: string; created: string; lastSeen: string; absoluteExpiry: string; method: string; ip: string | null; userAgent: string | null; current: boolean
@@ -98,7 +98,9 @@ export interface Discovery {
   pkce: boolean; backChannelLogout: boolean; frontChannelLogout: boolean; problems: string[]
 }
 /** The instance's sign-in settings. */
-export interface SignInSettings { passwordsForBreakGlassOnly: boolean; redirectBase: string }
+export interface SignInSettings { passwordsForBreakGlassOnly: boolean; redirectBase: string; ssoTokenDays: number }
+/** What gears login --device is waiting for (AU8). */
+export interface CliDeviceRequest { name: string; userCode: string }
 
 export interface Project {
   id: string
@@ -1738,7 +1740,12 @@ export const api = {
   /** Reads a SAML provider's metadata, from its address or as pasted. */
   samlMetadata: (source: { url?: string; xml?: string }) => request<SamlMetadata>('POST', '/identity-providers/saml-metadata', source),
   signInSettings: () => request<SignInSettings>('GET', '/sign-in-settings'),
-  saveSignInSettings: (passwordsForBreakGlassOnly: boolean) => request<SignInSettings>('PUT', '/sign-in-settings', { passwordsForBreakGlassOnly }),
+  saveSignInSettings: (settings: { passwordsForBreakGlassOnly: boolean; ssoTokenDays?: number }) => request<SignInSettings>('PUT', '/sign-in-settings', settings),
+  // gears login (AU8): approve the CLI in the browser, or a device code.
+  authorizeCli: (body: { redirectUri: string; codeChallenge: string; codeChallengeMethod: string; state: string | null; name: string | null; deny: boolean }) =>
+    request<{ redirect: string }>('POST', '/cli/authorize', body),
+  cliDevice: (code: string) => request<CliDeviceRequest>('GET', `/cli/device?code=${encodeURIComponent(code)}`),
+  decideCliDevice: (userCode: string, deny: boolean) => request<{ name: string; approved: boolean }>('POST', '/cli/device/approve', { userCode, deny }),
   resetPassword: (id: string) => request<{ temporaryPassword: string }>('POST', `/users/${id}/reset-password`),
 
   tokens: () => request<Token[]>('GET', '/tokens'),

@@ -48,6 +48,13 @@ public class GearsInstance : RecordBase, IGearsRecord
     /// (Authentication plan, AU3). Off by default.
     /// </summary>
     public bool PasswordsForBreakGlassOnly { get; set; }
+
+    /// <summary>
+    /// How long access tokens last, in days, for people who sign in through an identity provider
+    /// (Authentication plan, AU8), so someone removed there loses CLI access in time. 0 means
+    /// <see cref="Users.AccessTokenService.DefaultSsoTokenDays"/>.
+    /// </summary>
+    public int SsoTokenDays { get; set; }
 }
 
 /// <summary>
@@ -369,7 +376,9 @@ public enum SignInOutcome
     /// <summary>The user's groups match none of the provider's mappings, and the provider lets in only people who match one.</summary>
     NoMapping,
     /// <summary>The identity provider ended the session: its back- or front-channel logout (AU5).</summary>
-    SignedOutByProvider
+    SignedOutByProvider,
+    /// <summary><c>gears login</c> got an access token, approved in the browser or with a device code (AU8).</summary>
+    CliSignedIn
 }
 
 /// <summary>A sign-in, a failed one, or a sign-out, kept for <c>SignInLog.Retention</c>.</summary>

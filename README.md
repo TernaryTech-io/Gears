@@ -81,6 +81,10 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     - GitHub (github.com or Enterprise Server) identifies people by user id, and its groups are
       organizations and teams (`acme`, `acme/ops`, with `read:org`).
     - At providers anyone can join, new users need an allowed email domain or a mapped group.
+  - **`gears login`** opens the Studio in the browser. Sign in there by any method, and allow
+    the CLI. On a machine with no browser it shows a code to enter at `/cli/device` instead.
+    Tokens of people who sign in through an identity provider last 90 days (Settings ›
+    Sign-in), so someone removed there loses CLI access in time.
   - Settings › Sign-in can keep passwords for break-glass admins only.
   - Every refused sign-in, with its reason, is in the Users page's sign-in log.
   - A provider must be HTTPS. To try one at an `http://` address on your own machine, set
@@ -255,7 +259,7 @@ dotnet tool install -g Ternary.Gears.Cli --add-source artifacts/packages --prere
 ```
 
 ```
-gears login --server http://localhost:5180      # paste a token from the Studio's Account page
+gears login --server http://localhost:5180      # signs in in the browser; --device for a code, --paste for a token
 gears projects
 gears clone online-shop                         # your role on the project must be Developer or Owner
 cd online-shop

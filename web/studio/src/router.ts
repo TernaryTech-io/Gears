@@ -31,6 +31,9 @@ const router = createRouter({
     { path: '/license', name: 'license', component: () => import('./views/LicenseView.vue') },
     { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },
     { path: '/tokens', redirect: '/account' },
+    // gears login (AU8): approve the CLI after signing in, by any method.
+    { path: '/cli/authorize', name: 'cli-authorize', component: () => import('./views/CliAuthorizeView.vue'), meta: { bare: true } },
+    { path: '/cli/device', name: 'cli-device', component: () => import('./views/CliDeviceView.vue'), meta: { bare: true } },
     // An environment's API documentation: open to anyone (it shows only what's published, or a
     // member's view when signed in), so it neither asks for a sign-in nor sends anyone elsewhere.
     { path: '/docs/:environment/:stub', name: 'docs', component: () => import('./views/DocsView.vue'), props: true, meta: { open: true, bare: true } },

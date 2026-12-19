@@ -30,6 +30,13 @@ public sealed class GearsServerOptions
     public string? PublicUrl { get; set; }
 
     /// <summary>
+    /// Where the Studio is, when this server isn't what serves it: <c>npm run dev</c>'s
+    /// <c>http://localhost:5173</c> in Development. <c>gears login</c> opens its approval pages
+    /// there (AU8). Unset, the Studio is at the public address.
+    /// </summary>
+    public string? StudioUrl { get; set; }
+
+    /// <summary>
     /// The reverse proxies whose <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> Gears trusts:
     /// addresses (<c>10.0.0.5</c>) or networks (<c>172.16.0.0/12</c>, Docker's default range).
     /// Without them, the client's address is the proxy's, so the sign-in rate limit and log see
@@ -160,6 +167,17 @@ public static class GearsServer
 
         app.UseExceptionHandler(error => error.Run(ErrorHandling.WriteProblemAsync));
         app.UseStatusCodePages();
+        // The pages that approve the CLI (AU8) are never shown in another site's frame, where a
+        // click on Allow could be stolen (the pages check too, for a copy the service worker serves).
+        app.Use((context, next) =>
+        {
+            if (context.Request.Path.StartsWithSegments("/cli", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.Headers.XFrameOptions = "DENY";
+                context.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+            }
+            return next(context);
+        });
         app.UseDefaultFiles();
         // The Studio as an installable app: its manifest, and its service worker, which is never cached
         // (a browser checks it for updates; a stale one would stay in charge).
@@ -188,6 +206,7 @@ public static class GearsServer
         api.MapSsoEndpoints();
         api.MapUserEndpoints();
         api.MapTokenEndpoints();
+        api.MapCliEndpoints();
         api.MapProjectEndpoints();
         api.MapModelEndpoints();
         api.MapRepositoryEndpoints();

@@ -33,4 +33,13 @@ public sealed class SignInOptions
     /// the token (AU7). Changed only by tests.
     /// </summary>
     public string GraphUrl { get; set; } = "https://graph.microsoft.com";
+
+    /// <summary>How long the code <c>gears login</c> gets in the browser stays good (AU8).</summary>
+    public TimeSpan CliCodeLifetime { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>How long a device code from <c>gears login --device</c> waits for approval (AU8).</summary>
+    public TimeSpan CliDeviceLifetime { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>How often the CLI may ask whether a device code was approved (AU8).</summary>
+    public TimeSpan CliPollInterval { get; set; } = TimeSpan.FromSeconds(5);
 }

@@ -57,6 +57,8 @@ public static class GearsAuth
             .PostConfigure<GearsTicketStore>((options, store) => options.SessionStore = store);
         // Identity providers (AU3): one OpenID Connect scheme each, added at runtime.
         services.AddSingleton<SsoStateCache>();
+        // gears login in the browser, or with a device code (AU8).
+        services.AddSingleton<CliSignIn>();
         services.AddSingleton<IdentityProviderSchemes>();
         services.AddSingleton<IConfigureOptions<OpenIdConnectOptions>, ConfigureIdentityProvider>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
