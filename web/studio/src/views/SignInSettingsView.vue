@@ -28,6 +28,7 @@ const toast = useToast()
 const providers = ref<IdentityProvider[]>([])
 const breakGlassOnly = ref(false)
 const ssoTokenDays = ref(90)
+const requireSecondFactor = ref(false)
 const savedTokenDays = ref(90)
 const redirectBase = ref('')
 const error = ref('')
@@ -138,6 +139,7 @@ async function load() {
     const [list, settings] = await Promise.all([api.identityProviders(), api.signInSettings()])
     providers.value = list
     breakGlassOnly.value = settings.passwordsForBreakGlassOnly
+    requireSecondFactor.value = settings.requireSecondFactorForBreakGlass
     ssoTokenDays.value = savedTokenDays.value = settings.ssoTokenDays
     redirectBase.value = settings.redirectBase
   } catch (e) {
@@ -273,11 +275,24 @@ async function setBreakGlassOnly(on: boolean) {
   }
 }
 
+/** Break-glass admins sign in with an authenticator's code too (AU10). */
+async function setRequireSecondFactor(on: boolean) {
+  error.value = ''
+  try {
+    requireSecondFactor.value = (await api.saveSignInSettings({ requireSecondFactorForBreakGlass: on })).requireSecondFactorForBreakGlass
+    // You may be one: then the Studio asks you to set it up.
+    if (on) session.user = await api.me()
+  } catch (e) {
+    requireSecondFactor.value = !on
+    error.value = errorText(e, 'The setting couldn\'t be saved.')
+  }
+}
+
 /** How long access tokens last for identity-provider users (AU8). */
 async function saveTokenDays() {
   error.value = ''
   try {
-    const settings = await api.saveSignInSettings({ passwordsForBreakGlassOnly: breakGlassOnly.value, ssoTokenDays: Number(ssoTokenDays.value) })
+    const settings = await api.saveSignInSettings({ ssoTokenDays: Number(ssoTokenDays.value) })
     ssoTokenDays.value = savedTokenDays.value = settings.ssoTokenDays
     toast.add({ title: 'Saved.', color: 'success', icon: 'check' })
   } catch (e) {
@@ -292,13 +307,19 @@ async function copy(text: string) {
 </script>
 
 <template>
-  <StudioPage narrow title="Sign-in" description="How people sign in to the Studio: identity providers (OpenID Connect), and passwords. Multi-factor sign-in is set up at the identity provider.">
+  <StudioPage narrow title="Sign-in" description="How people sign in to the Studio: identity providers (OpenID Connect), and passwords. Multi-factor sign-in through a provider is set up there; passwords can ask for an authenticator code too.">
     <TAlert v-if="error" color="error" :title="error" />
 
     <TCard title="Passwords">
       <TSwitch :model-value="breakGlassOnly" label="Only break-glass admins sign in with a password" @update:model-value="setBreakGlassOnly" />
       <p class="text-secondary small mt-2 mb-0">
         Everyone else signs in through an identity provider. Break-glass admins always keep their password, so someone can sign in when a provider is down.
+      </p>
+      <TSwitch :model-value="requireSecondFactor" label="Break-glass admins need a second factor" class="mt-3" @update:model-value="setRequireSecondFactor"
+        data-testid="require-second-factor" />
+      <p class="text-secondary small mt-2 mb-0">
+        A code from an authenticator app, after the password. One without an authenticator sets it up at their next sign-in, before anything else.
+        Anyone else with a password can turn one on from Account.
       </p>
     </TCard>
 

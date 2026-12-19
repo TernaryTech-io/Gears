@@ -9,6 +9,7 @@ const router = createRouter({
     { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true, bare: true } },
     { path: '/recover', name: 'recover', component: () => import('./views/RecoverView.vue'), meta: { public: true, bare: true } },
     { path: '/change-password', name: 'change-password', component: () => import('./views/ChangePasswordView.vue'), meta: { bare: true } },
+    { path: '/second-factor', name: 'second-factor', component: () => import('./views/SecondFactorSetupView.vue'), meta: { bare: true } },
     { path: '/', redirect: '/projects' },
     { path: '/projects', name: 'projects', component: () => import('./views/ProjectsView.vue') },
     { path: '/projects/new', name: 'new-project', component: () => import('./views/NewProjectView.vue') },
@@ -62,6 +63,9 @@ router.beforeEach(async to => {
   // A temporary password allows nothing else, the license included: loading it here would be
   // refused, and the refusal's redirect would restart this navigation, endlessly.
   if (session.user.mustChangePassword) return to.name === 'change-password' ? true : { name: 'change-password' }
+  // Then a break-glass admin who must have a second factor (AU10) sets one up.
+  if (session.user.mustSetUpSecondFactor) return to.name === 'second-factor' ? true : { name: 'second-factor' }
+  if (to.name === 'second-factor') return { name: 'account' }
   if (to.meta.admin && !session.user.isAdmin) return { name: 'projects' }
   if (!session.license) await loadLicense()
   return true
@@ -73,6 +77,9 @@ hooks.onAuthError = error => {
     router.push({ name: 'setup' })
   } else if (error.code === 'password_change_required') {
     router.push({ name: 'change-password' })
+  } else if (error.code === 'second_factor_setup_required') {
+    if (session.user) session.user.mustSetUpSecondFactor = true
+    router.push({ name: 'second-factor' })
   } else if (error.code === 'unauthorized' && session.user && router.currentRoute.value.meta.public !== true && router.currentRoute.value.meta.open !== true) {
     // Only an expired session redirects here; when nobody is signed in, the guard sends them to
     // sign in (redirecting from here too would restart the guard's own navigation, endlessly).

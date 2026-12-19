@@ -312,11 +312,11 @@ renamed login still finds the same user.
   - FusionAuth only receives SCIM, so it can't provision Gears.
 - Decided the same day (decision 11).
 
-### AU10: A second factor for passwords (later)
+### AU10: A second factor for passwords
 
 - **TOTP for password accounts,** since break-glass accounts don't go through an identity
   provider: enrol from Account, with recovery codes. An instance setting can require it for
-  break-glass accounts.
+  break-glass accounts (decision 9).
 - Passkeys could come after TOTP.
 - SSO users' MFA stays with the identity provider, as the brief says. AU3's `amr` check lets an
   admin require it.
@@ -388,7 +388,7 @@ section, and projects only map them. Decided the same day (decision 10).
 - AU6 (SAML) after AU4, so it reuses the mappings.
 - AU12 (asked for and built 2026-12-19), before AU9 (SCIM fills server groups) and AU11 (apps for
   non-members reuse the groups).
-- AU9 built 2026-12-19; AU10 and AU11 are later.
+- AU9 and AU10 built 2026-12-19; AU11 is later.
 
 ## Decisions to make
 
@@ -414,8 +414,12 @@ section, and projects only map them. Decided the same day (decision 10).
    applies once the provider has mappings, and to the people it created.
 8. **Starting timeouts:** *Recommended:* 8 hours idle and 7 days absolute, as instance
    settings; 90 days for SSO users' tokens.
-9. **TOTP for break-glass accounts (AU10):** optional or required? *Recommended:* optional when
-   built, with a setting to require it.
+9. **TOTP for break-glass accounts (AU10):** *Decided by the user, 2026-12-19, all as
+   recommended:*
+   - optional for anyone with a password, in every edition, turned on from Account;
+   - an instance setting, off by default, requires it for break-glass admins;
+   - a break-glass admin it's required of who hasn't set it up does so at the next password
+     sign-in, before anything else (as with a temporary password).
 10. **Groups on the server (AU12).** *Decided by the user, 2026-12-19, all as recommended:*
     - environments map group names to server groups, with the same name as the default;
     - provider groups reach server groups only through explicit mappings, with "create a server
@@ -453,7 +457,7 @@ section, and projects only map them. Decided the same day (decision 10).
 | AU7 | More providers | built, 2026-12-18 (see the log). The checks with Google, GitHub and Entra by hand are still to do |
 | AU8 | The CLI with SSO | built, 2026-12-19 (see the log). The exit check with a Pocket ID user by hand is still to do |
 | AU9 | SCIM provisioning | built, 2026-12-19 (see the log). Trying it with Pocket ID and Entra by hand is still to do |
-| AU10 | A second factor for passwords | later |
+| AU10 | A second factor for passwords | built, 2026-12-19 (see the log). Trying it with an authenticator app by hand is still to do |
 | AU11 | App sign-in for non-members | later |
 | AU12 | Groups on the server | built, 2026-12-19 (see the log). Trying it in the Studio by hand is still to do |
 
@@ -1113,3 +1117,52 @@ section, and projects only map them. Decided the same day (decision 10).
   `attributes=`, which returns everything; and Entra's enterprise extension, which is accepted
   and passed over.
 
+### AU10: a second factor for passwords (built 2026-12-19)
+
+- **What it is:** TOTP (RFC 6238: HMAC-SHA1, 6 digits, 30 seconds), the kind any authenticator
+  app reads from a QR code, with 10 recovery codes. It's for password sign-in only: identity
+  providers keep their own multi-factor sign-in (AU3's `amr` check).
+- **Who** (decision 9): anyone with a password, in every edition, from Account. An instance
+  setting in Settings › Sign-in, off by default, requires it of break-glass admins.
+- **Setting it up** (`SecondFactorService`, `/api/auth/second-factor`):
+  - `start` makes a secret, kept protected (`ISecretProtector`) as pending, and returns it with
+    its `otpauth://` address. The issuer is "Gears (instance name)". Refused for someone with
+    no password, or who has one set up: turning it off comes first.
+  - `confirm` takes a code from the app, turns it on, returns the recovery codes this once, and
+    ends the user's other sessions.
+  - `recovery-codes` replaces them for a code. `disable` turns it off for the password, refused
+    while it's required of them.
+  - All of these refuse access tokens: only a Studio session changes a second factor.
+- **Signing in:** the right password for an account with one returns
+  `{ secondFactor: true, challenge }` and no session.
+  - `POST /api/auth/login/second-factor` takes the challenge and a code. A challenge lasts 5
+    minutes (`SignInOptions.SecondFactorLifetime`) and takes 5 wrong codes, then the password
+    is asked for again. Challenges are kept in memory, at most 1000.
+  - Wrong codes count as failed sign-ins (the lockout), and the right password alone doesn't
+    forgive earlier ones: only the right code does.
+  - A code works within a step either side of now, and once: one already used (or older) is
+    refused, so a code seen over a shoulder can't be replayed.
+  - A recovery code (`xxxxx-xxxxx`, typed in any case, with or without the dash) works once.
+    Only SHA-256 hashes are kept.
+  - The code step is a sign-in path for `FreshSessionOnSignIn`, so it starts a new session and
+    ends a cookie already in the browser.
+  - The log shows WrongCode and SecondFactorChanged. Successes say whether it was the
+    authenticator or a recovery code, and how many are left.
+- **Required, without one:** after a temporary password's change, every other request answers
+  403 `second_factor_setup_required` until it's set up. The Studio sends them to
+  `/second-factor`, a setup page in the sign-in frame, with "Sign out" as the way out.
+- **Lost:** an admin uses "Reset second factor" on Users (`POST /api/users/{id}/reset-second-factor`).
+  On the server, `reset-admin` takes it away too. If it's required of them, they
+  set it up again at their next sign-in.
+- **Studio:**
+  - The sign-in page asks for the code after the password.
+  - Account has a Second factor card: set up (QR code drawn with `uqr`, the key to type,
+    a code), recovery codes to copy or download, new codes, turning it off.
+  - Users shows a 2FA badge and "Reset second factor". The sign-in settings have the switch.
+- **Tests:**
+  - `SecondFactorServiceTests` (Core): RFC 6238's test vectors, and the server reset.
+  - `SecondFactorTests` (Server): set up, the code step, replay, wrong codes and the challenge's
+    5, recovery codes, new codes, tokens refused, turning off, a fresh session; the setting,
+    the gate, set up before anything else, an admin's reset.
+- **Not done:** passkeys (later, perhaps); the code step for `gears login`, which signs in
+  through the browser anyway (AU8).

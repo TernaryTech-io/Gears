@@ -80,6 +80,17 @@ internal static class ResourceEndpoints
             context.RequireAdmin();
             return Results.Ok(new { temporaryPassword = service.ResetPassword(ParseKey(id, "user")) });
         });
+
+        // For someone who lost their authenticator and recovery codes (AU10): their second factor
+        // goes, and they set one up again if it's required of them.
+        users.MapPost("/{id}/reset-second-factor", (string id, UserService service, SecondFactorService factors, SignInLog log, HttpContext context) =>
+        {
+            context.RequireAdmin();
+            var user = factors.Disable(service.Get(ParseKey(id, "user")), byAdmin: true);
+            log.Record(user, null, "admin", SignInOutcome.SecondFactorChanged, context.ClientIp(), context.UserAgent(),
+                detail: $"Second factor reset by {context.CurrentUser().Email}.");
+            return Results.Ok(UserDto.From(user, service));
+        });
         return api;
     }
 

@@ -58,7 +58,8 @@ internal static class SetupAndAuthEndpoints
     {
         var auth = api.MapGroup("/auth");
 
-        auth.MapPost("/login", async (LoginRequest request, UserService users, SignInThrottle throttle, SignInLog log, HttpContext context) =>
+        auth.MapPost("/login", async (LoginRequest request, UserService users, SignInThrottle throttle, SignInLog log, SecondFactorChallenges challenges,
+            HttpContext context) =>
         {
             var email = request.Email ?? string.Empty;
             var ip = context.ClientIp();
@@ -82,10 +83,96 @@ internal static class SetupAndAuthEndpoints
                 throttle.Failed(email, ip);
                 throw new GearsException(GearsError.Unauthorized, "The email or password is wrong.");
             }
+            // With a second factor (AU10), the right password gives a challenge to send its code
+            // with; failures aren't forgiven until the code is right.
+            if (user!.TotpSecret is not null)
+                return Results.Ok(new SecondFactorChallengeDto(true, challenges.Create(user.Id, user.Email)));
             throttle.Succeeded(email, ip);
-            await GearsAuth.SignInAsync(context, user!, "password");
-            return Results.Ok(Me(context, user!));
+            await GearsAuth.SignInAsync(context, user, "password");
+            return Results.Ok(Me(context, user));
         }).AllowAnonymous().RequireRateLimiting(GearsAuth.SignInRateLimit);
+
+        // The second factor's code (AU10): the authenticator's, or a recovery code.
+        auth.MapPost("/login/second-factor", async (SecondFactorLoginRequest request, UserService users, SecondFactorService factors,
+            SecondFactorChallenges challenges, SignInThrottle throttle, SignInLog log, HttpContext context) =>
+        {
+            var ip = context.ClientIp();
+            if (challenges.Find(request.Challenge) is not { } pending)
+                throw new GearsException(GearsError.Unauthorized, "The sign-in expired. Enter your password again.");
+            if (throttle.IsLockedOut(pending.Email, ip))
+            {
+                challenges.Done(request.Challenge!);
+                log.Record(null, pending.Email, "password", SignInOutcome.LockedOut, ip, context.UserAgent());
+                throw new GearsException(GearsError.Busy, "Too many failed sign-ins. Try again in a few minutes.");
+            }
+            GearsUser user;
+            try
+            {
+                user = users.Get(pending.UserId);
+            }
+            catch (GearsException)
+            {
+                challenges.Done(request.Challenge!);
+                throw new GearsException(GearsError.Unauthorized, "The sign-in expired. Enter your password again.");
+            }
+            if (user.Disabled)
+            {
+                challenges.Done(request.Challenge!);
+                log.Record(user, null, "password", SignInOutcome.Disabled, ip, context.UserAgent());
+                throw new GearsException(GearsError.Unauthorized, "The email or password is wrong.");
+            }
+            var (ok, recovery) = factors.Verify(user, request.Code);
+            if (!ok)
+            {
+                throttle.Failed(pending.Email, ip);
+                log.Record(user, null, "password", SignInOutcome.WrongCode, ip, context.UserAgent());
+                var again = challenges.Failed(request.Challenge!);
+                throw new GearsException(GearsError.Unauthorized, again ? "That code isn't right." : "That code isn't right. Enter your password again.");
+            }
+            challenges.Done(request.Challenge!);
+            throttle.Succeeded(pending.Email, ip);
+            user = users.Get(user.Id);
+            await GearsAuth.SignInAsync(context, user, "password",
+                detail: recovery ? $"With a recovery code ({factors.Status(user).RecoveryCodesLeft} left)." : "With an authenticator code.");
+            return Results.Ok(Me(context, user));
+        }).AllowAnonymous().RequireRateLimiting(GearsAuth.SignInRateLimit);
+
+        // Your second factor (AU10), from Account. Changing it needs a signed-in session, not an
+        // access token: a leaked token mustn't swap someone's authenticator.
+        var factor = auth.MapGroup("/second-factor").RequireAuthorization();
+        factor.MapGet("", (SecondFactorService factors, HttpContext context) => Results.Ok(factors.Status(context.CurrentUser())));
+        factor.MapPost("/start", (SecondFactorService factors, LicenseService licenses, HttpContext context) =>
+        {
+            var user = SessionUser(context);
+            if (user.TotpSecret is not null)
+                throw new GearsException(GearsError.Conflict, "You have an authenticator. Turn it off first to set up another.");
+            return Results.Ok(factors.Start(user, licenses.Instance()?.Name is { Length: > 0 } name ? $"Gears ({name})" : "Gears"));
+        });
+        factor.MapPost("/confirm", (SecondFactorCodeRequest request, SecondFactorService factors, SignInLog log, HttpContext context) =>
+        {
+            var user = SessionUser(context);
+            if (user.TotpSecret is not null)
+                throw new GearsException(GearsError.Conflict, "You have an authenticator. Turn it off first to set up another.");
+            var codes = factors.Confirm(user, request.Code, context.CurrentSessionId());
+            log.Record(user, null, "password", SignInOutcome.SecondFactorChanged, context.ClientIp(), context.UserAgent(), detail: "Set up an authenticator.");
+            return Results.Ok(new RecoveryCodesDto(codes));
+        });
+        factor.MapPost("/recovery-codes", (SecondFactorCodeRequest request, SecondFactorService factors, SignInLog log, HttpContext context) =>
+        {
+            var user = SessionUser(context);
+            var codes = factors.RenewRecoveryCodes(user, request.Code);
+            log.Record(user, null, "password", SignInOutcome.SecondFactorChanged, context.ClientIp(), context.UserAgent(), detail: "New recovery codes.");
+            return Results.Ok(new RecoveryCodesDto(codes));
+        });
+        factor.MapPost("/disable", (SecondFactorDisableRequest request, UserService users, SecondFactorService factors, SignInLog log, HttpContext context) =>
+        {
+            var user = SessionUser(context);
+            if (user.PasswordHash is null || users.VerifyPassword(user.Email, request.Password ?? string.Empty) is null)
+                throw new GearsException(GearsError.Validation, "That password isn't right.");
+            factors.Disable(users.Get(user.Id));
+            log.Record(user, null, "password", SignInOutcome.SecondFactorChanged, context.ClientIp(), context.UserAgent(), detail: "Turned the second factor off.");
+            return Results.Ok(factors.Status(users.Get(user.Id)));
+        });
 
         // Through an identity provider set to sign out there too, the answer names its sign-out
         // page, for the Studio to go to (AU5).
@@ -155,6 +242,12 @@ internal static class SetupAndAuthEndpoints
         }).RequireAuthorization();
         return api;
     }
+
+    /// <summary>The signed-in user, from a Studio session: an access token can't change a second factor.</summary>
+    private static GearsUser SessionUser(HttpContext context)
+        => context.User.FindFirstValue(GearsAuth.MethodClaim) == "token"
+            ? throw new GearsException(GearsError.Forbidden, "Change your second factor from the Studio, not with an access token.")
+            : context.CurrentUser();
 
     private static UserDto Me(HttpContext context, Records.GearsUser user)
         => UserDto.From(user, context.RequestServices.GetRequiredService<UserService>());

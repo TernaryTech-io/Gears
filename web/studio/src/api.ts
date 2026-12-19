@@ -24,11 +24,23 @@ export interface User {
   adminSource?: string | null
   /** The identity provider that turned them off over SCIM (and can turn them on), or null when off by hand. */
   disabledBy?: string | null
+  /** Signs in with a password and an authenticator's code (AU10). */
+  secondFactor?: boolean
+  /** A break-glass admin this instance requires a second factor of, without one: they set it up before anything else. */
+  mustSetUpSecondFactor?: boolean
 }
+
+/** The right password for an account with a second factor: send its code with `challenge` (AU10). */
+export interface SecondFactorChallenge { secondFactor: true; challenge: string }
+/** Your second factor (AU10): `canUse` when you have a password; `required` when you're a break-glass admin and this instance requires one. */
+export interface SecondFactorStatus { enabled: boolean; enabledAt: string | null; recoveryCodesLeft: number; required: boolean; canUse: boolean }
+/** A new authenticator's secret, and the otpauth:// address its QR code holds. */
+export interface SecondFactorSetup { secret: string; uri: string }
 
 export type SignInOutcome = 'Success' | 'WrongPassword' | 'UnknownEmail' | 'Disabled' | 'NoPassword' | 'LockedOut' | 'SignedOut' | 'PasswordReset' | 'SessionsEnded'
   | 'SsoFailed' | 'NotLinked' | 'EmailTaken' | 'NoEmail' | 'EmailNotVerified' | 'DomainNotAllowed' | 'NoRoom' | 'MfaRequired' | 'PasswordNotAllowed'
   | 'AlreadyLinked' | 'Linked' | 'Unlinked' | 'NoMapping' | 'SignedOutByProvider' | 'CliSignedIn' | 'Provisioned' | 'Deprovisioned'
+  | 'WrongCode' | 'SecondFactorChanged'
 /** A signed-in browser session; `current` is this one; `provider` names the identity provider of an SSO sign-in. */
 export interface Session {
   id: string; created: string; lastSeen: string; absoluteExpiry: string; method: string; ip: string | null; userAgent: string | null; current: boolean
@@ -106,7 +118,7 @@ export interface Discovery {
   pkce: boolean; backChannelLogout: boolean; frontChannelLogout: boolean; problems: string[]
 }
 /** The instance's sign-in settings. */
-export interface SignInSettings { passwordsForBreakGlassOnly: boolean; redirectBase: string; ssoTokenDays: number }
+export interface SignInSettings { passwordsForBreakGlassOnly: boolean; redirectBase: string; ssoTokenDays: number; requireSecondFactorForBreakGlass: boolean }
 /** What gears login --device is waiting for (AU8). */
 export interface CliDeviceRequest { name: string; userCode: string }
 
@@ -1730,7 +1742,14 @@ export const api = {
   offlineSetup: (body: { setupCode: string; license: string; instanceName: string; email: string; name: string; password: string }) =>
     request<User>('POST', '/setup/offline', body),
 
-  login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
+  /** A user, or with a second factor a challenge for its code. */
+  login: (email: string, password: string) => request<User | SecondFactorChallenge>('POST', '/auth/login', { email, password }),
+  loginWithCode: (challenge: string, code: string) => request<User>('POST', '/auth/login/second-factor', { challenge, code }),
+  secondFactor: () => request<SecondFactorStatus>('GET', '/auth/second-factor'),
+  startSecondFactor: () => request<SecondFactorSetup>('POST', '/auth/second-factor/start'),
+  confirmSecondFactor: (code: string) => request<{ recoveryCodes: string[] }>('POST', '/auth/second-factor/confirm', { code }),
+  renewRecoveryCodes: (code: string) => request<{ recoveryCodes: string[] }>('POST', '/auth/second-factor/recovery-codes', { code }),
+  disableSecondFactor: (password: string) => request<SecondFactorStatus>('POST', '/auth/second-factor/disable', { password }),
   recover: (body: { recoveryCode: string; email: string; password: string }) => request<User>('POST', '/setup/recover', body),
   /** Signs out; through an identity provider set to sign out there too, `redirect` is its sign-out page. */
   logout: () => request<{ redirect: string } | undefined>('POST', '/auth/logout'),
@@ -1786,13 +1805,15 @@ export const api = {
   /** Reads a SAML provider's metadata, from its address or as pasted. */
   samlMetadata: (source: { url?: string; xml?: string }) => request<SamlMetadata>('POST', '/identity-providers/saml-metadata', source),
   signInSettings: () => request<SignInSettings>('GET', '/sign-in-settings'),
-  saveSignInSettings: (settings: { passwordsForBreakGlassOnly: boolean; ssoTokenDays?: number }) => request<SignInSettings>('PUT', '/sign-in-settings', settings),
+  saveSignInSettings: (settings: { passwordsForBreakGlassOnly?: boolean; ssoTokenDays?: number; requireSecondFactorForBreakGlass?: boolean }) =>
+    request<SignInSettings>('PUT', '/sign-in-settings', settings),
   // gears login (AU8): approve the CLI in the browser, or a device code.
   authorizeCli: (body: { redirectUri: string; codeChallenge: string; codeChallengeMethod: string; state: string | null; name: string | null; deny: boolean }) =>
     request<{ redirect: string }>('POST', '/cli/authorize', body),
   cliDevice: (code: string) => request<CliDeviceRequest>('GET', `/cli/device?code=${encodeURIComponent(code)}`),
   decideCliDevice: (userCode: string, deny: boolean) => request<{ name: string; approved: boolean }>('POST', '/cli/device/approve', { userCode, deny }),
   resetPassword: (id: string) => request<{ temporaryPassword: string }>('POST', `/users/${id}/reset-password`),
+  resetSecondFactor: (id: string) => request<User>('POST', `/users/${id}/reset-second-factor`),
 
   tokens: () => request<Token[]>('GET', '/tokens'),
   createToken: (name: string, expiresInDays: number | null) => request<{ token: string; record: Token }>('POST', '/tokens', { name, expiresInDays }),

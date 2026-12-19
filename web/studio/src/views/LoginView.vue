@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Sign in: a button for each identity provider an admin turned on (Settings › Sign-in), and the
 // password form. When passwords are for break-glass admins only, the form waits behind "Sign in
-// with a password". A refused identity-provider sign-in comes back here with ?sso=<reason>.
+// with a password". A refused identity-provider sign-in comes back here with ?sso=<reason>. With
+// a second factor (AU10), the right password asks next for the authenticator's code.
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, errorText, type ProviderButton } from '../api'
@@ -21,6 +22,9 @@ const providers = ref<ProviderButton[]>([])
 const breakGlassOnly = ref(false)
 const showPassword = ref(true)
 const leaving = ref('')
+// The second factor's step: the challenge the right password gave, and the code for it.
+const challenge = ref('')
+const code = ref('')
 
 const next = computed(() => typeof route.query.next === 'string' && route.query.next.startsWith('/') && !route.query.next.startsWith('//') ? route.query.next : '/projects')
 const ssoError = computed(() => typeof route.query.sso === 'string' ? ssoProblem(route.query.sso) : '')
@@ -42,6 +46,10 @@ async function signedIn() {
     await router.push({ name: 'change-password' })
     return
   }
+  if (session.user?.mustSetUpSecondFactor) {
+    await router.push({ name: 'second-factor' })
+    return
+  }
   await loadLicense()
   await router.push(next.value)
 }
@@ -50,13 +58,43 @@ async function login() {
   error.value = ''
   busy.value = true
   try {
-    session.user = await api.login(email.value, password.value)
+    const answer = await api.login(email.value, password.value)
+    if ('challenge' in answer) {
+      challenge.value = answer.challenge
+      code.value = ''
+      return
+    }
+    session.user = answer
     await signedIn()
   } catch (e) {
     error.value = errorText(e, 'Sign-in failed.')
   } finally {
     busy.value = false
   }
+}
+
+async function loginWithCode() {
+  error.value = ''
+  busy.value = true
+  try {
+    session.user = await api.loginWithCode(challenge.value, code.value.trim())
+    await signedIn()
+  } catch (e) {
+    error.value = errorText(e, 'That code isn\'t right.')
+    // Too many wrong codes, or too slow: the password again.
+    if (/password again/.test(error.value)) {
+      challenge.value = ''
+      password.value = ''
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+function back() {
+  challenge.value = ''
+  password.value = ''
+  error.value = ''
 }
 
 /** Off to the identity provider, which sends the browser back to Gears. */
@@ -67,7 +105,17 @@ function sso(provider: ProviderButton) {
 </script>
 
 <template>
-  <AuthCard title="Sign in" subtitle="Welcome back. Sign in to design and build your apps.">
+  <AuthCard v-if="challenge" title="Enter your code" subtitle="Open your authenticator app for the code for Gears. A recovery code works too.">
+    <form class="vstack gap-3" @submit.prevent="loginWithCode">
+      <TAlert v-if="error" color="error" :title="error" class="mb-0" />
+      <TFormField label="Code" required>
+        <TInput v-model="code" autocomplete="one-time-code" maxlength="11" required autofocus data-testid="login-code" />
+      </TFormField>
+      <TButton type="submit" block :loading="busy" label="Sign in" />
+      <TButton block variant="ghost" color="neutral" label="Back" @click="back" />
+    </form>
+  </AuthCard>
+  <AuthCard v-else title="Sign in" subtitle="Welcome back. Sign in to design and build your apps.">
     <div class="vstack gap-3">
       <TAlert v-if="recovery" color="warning" title="No admin has a password yet."
         description="Open the recovery link from the server's log to set one." class="mb-0" />

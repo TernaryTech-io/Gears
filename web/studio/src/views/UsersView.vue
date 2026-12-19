@@ -37,9 +37,9 @@ const outcomeLabel: Record<SignInOutcome, string> = {
   EmailNotVerified: 'Email not verified', DomainNotAllowed: 'Domain not allowed', NoRoom: 'No room in license', MfaRequired: 'Second factor missing',
   PasswordNotAllowed: 'Password not allowed', AlreadyLinked: 'Already linked', Linked: 'Linked', Unlinked: 'Unlinked',
   NoMapping: 'No mapped group', SignedOutByProvider: 'Signed out by provider', CliSignedIn: 'CLI signed in',
-  Provisioned: 'Provisioned', Deprovisioned: 'Deprovisioned'
+  Provisioned: 'Provisioned', Deprovisioned: 'Deprovisioned', WrongCode: 'Wrong code', SecondFactorChanged: 'Second factor changed'
 }
-const quiet: SignInOutcome[] = ['SignedOut', 'PasswordReset', 'SessionsEnded', 'Linked', 'Unlinked', 'SignedOutByProvider', 'CliSignedIn', 'Provisioned', 'Deprovisioned']
+const quiet: SignInOutcome[] = ['SignedOut', 'PasswordReset', 'SessionsEnded', 'Linked', 'Unlinked', 'SignedOutByProvider', 'CliSignedIn', 'Provisioned', 'Deprovisioned', 'SecondFactorChanged']
 const outcomeColor = (outcome: SignInOutcome) =>
   outcome === 'Success' ? 'success' : quiet.includes(outcome) ? 'neutral' : outcome === 'LockedOut' || outcome === 'SsoFailed' ? 'error' : 'warning'
 const signInColumns: TableColumn<SignInEvent>[] = [
@@ -110,7 +110,16 @@ function actions(user: User): DropdownItem[][] {
         const { temporaryPassword } = await api.resetPassword(user.id)
         notice.value = `Temporary password for ${user.email}: ${temporaryPassword}. Share it securely; they must change it at sign-in.`
       })
-    }
+    },
+    ...(user.secondFactor
+      ? [{
+          label: 'Reset second factor', icon: 'device-mobile-off',
+          onSelect: () => run(async () => {
+            await api.resetSecondFactor(user.id)
+            notice.value = `${user.email} signs in with a password alone until they set up an authenticator again.`
+          })
+        }]
+      : [])
   ], [
     {
       label: 'Sign out everywhere', icon: 'logout',
@@ -161,6 +170,8 @@ function actions(user: User): DropdownItem[][] {
                   :title="row.adminSource ? `${row.adminSource}'s group mapping keeps this in step at each sign-in. Changing it here makes it yours.` : undefined" />
                 <TBadge v-if="row.breakGlass" color="warning" label="Break-glass"
                   title="Always signs in with a password, whatever else is set up. Gears keeps one enabled." />
+                <TBadge v-if="row.secondFactor" color="neutral" variant="outline" label="2FA"
+                  title="Signs in with a password and a code from an authenticator app." />
                 <TBadge v-if="row.disabled" color="error" :label="row.disabledBy ? `Turned off by ${row.disabledBy}` : 'Disabled'"
                   :title="row.disabledBy ? `${row.disabledBy} turned them off over SCIM, and can turn them on. Enabling them here makes it yours.` : undefined" />
               </div>

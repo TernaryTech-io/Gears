@@ -10,6 +10,14 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-19
+- **A second factor for passwords (Authentication plan, AU10).** Every edition.
+  - Anyone with a password can add an authenticator app from Account: a QR code, then a code
+    from the app. Ten recovery codes are shown once.
+  - Signing in with a password then asks for the app's code, or a recovery code. Each code
+    works once, and wrong codes count toward the lockout.
+  - Settings › Sign-in can require it of break-glass admins, who then set it up before
+    anything else.
+  - An admin resets a lost one from Users; `reset-admin` on the server does too.
 - **Provisioning over SCIM (Authentication plan, AU9).** Department and Enterprise.
   - Identity providers such as Pocket ID and Entra ID send users and groups to
     `/scim/v2`, each with its own token from Settings › Sign-in.

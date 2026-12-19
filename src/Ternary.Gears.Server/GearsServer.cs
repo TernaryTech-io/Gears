@@ -281,6 +281,8 @@ internal sealed class SetupGate(RequestDelegate next, SetupService setup)
 /// <summary>
 /// A user with a temporary password can only change it, sign out, see who they are, or sign in
 /// again (as themselves or someone else: a sign-in must never be refused for the cookie it replaces).
+/// Then a break-glass admin this instance requires a second factor of, who has none, can only set
+/// one up (AU10).
 /// </summary>
 internal sealed class PasswordChangeGate(RequestDelegate next)
 {
@@ -295,9 +297,16 @@ internal sealed class PasswordChangeGate(RequestDelegate next)
         {
             try
             {
-                if (context.CurrentUser().MustChangePassword)
+                var user = context.CurrentUser();
+                if (user.MustChangePassword)
                 {
                     await ErrorHandling.WriteAsync(context, new GearsException(GearsError.Forbidden, "Change your temporary password first."), "password_change_required");
+                    return;
+                }
+                if (!path.StartsWithSegments("/api/auth/second-factor") && context.RequestServices.GetRequiredService<Users.UserService>().MustSetUpSecondFactor(user))
+                {
+                    await ErrorHandling.WriteAsync(context, new GearsException(GearsError.Forbidden,
+                        "Set up a second factor first: break-glass admins need one here."), "second_factor_setup_required");
                     return;
                 }
             }

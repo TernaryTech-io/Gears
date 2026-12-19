@@ -9,13 +9,15 @@ namespace Ternary.Gears.Server.Endpoints;
 
 /// <summary>A user; <paramref name="AdminSource"/> names the identity provider whose group mapping made them admin.</summary>
 public sealed record UserDto(string Id, string Email, string Name, bool IsAdmin, bool Disabled, bool MustChangePassword, bool HasPassword, string[] ExternalLogins, SeatKind Seat,
-    bool BreakGlass, DateTime? LastSignIn, string? AdminSource = null, string? DisabledBy = null)
+    bool BreakGlass, DateTime? LastSignIn, string? AdminSource = null, string? DisabledBy = null, bool SecondFactor = false,
+    bool MustSetUpSecondFactor = false)
 {
     public static UserDto From(GearsUser user, Users.UserService users)
         => new(user.Id.ToString(), user.Email, user.Name, user.IsAdmin, user.Disabled, user.MustChangePassword,
             user.PasswordHash is not null, [.. users.LoginsOf(user.Id)], users.SeatOf(user),
             user.BreakGlass, user.LastSignIn is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null,
-            user.IsAdmin ? users.ProviderName(user.AdminSource) : null, user.Disabled ? users.ProviderName(user.DisabledBy) : null);
+            user.IsAdmin ? users.ProviderName(user.AdminSource) : null, user.Disabled ? users.ProviderName(user.DisabledBy) : null,
+            user.TotpSecret is not null, users.MustSetUpSecondFactor(user));
 }
 
 public sealed record ProjectDto(string Id, string Name, string Slug, string? Description, string RootNamespace, DataSourceProvider Provider, ProjectRole Role, DateTime Created)
@@ -25,7 +27,6 @@ public sealed record ProjectDto(string Id, string Name, string Slug, string? Des
             access.Project.RootNamespace, access.Project.Provider, access.Role, access.Project.Version.CreatedAt);
 }
 
-/// <summary>A project member; <paramref name="Source"/> names the identity provider whose group mapping keeps the role, or is null when it was given by hand.</summary>
 /// <summary>Someone on a project: their highest role, the one given them by hand, and the groups that give one (AU12).</summary>
 public sealed record MemberDto(string UserId, string Email, string Name, ProjectRole Role, ProjectRole? Direct = null, IReadOnlyList<MemberVia>? Via = null);
 
@@ -75,6 +76,21 @@ public sealed record OfflineSetupRequest(string SetupCode, string License, strin
 public sealed record LoginRequest(string Email, string Password);
 public sealed record RecoverRequest(string? RecoveryCode, string? Email, string? Password);
 public sealed record ChangePasswordRequest(string? CurrentPassword, string NewPassword);
+
+/// <summary>The right password, for an account with a second factor: the challenge to send its code with (AU10).</summary>
+public sealed record SecondFactorChallengeDto(bool SecondFactor, string Challenge);
+
+/// <summary>A second factor's code for a sign-in's challenge: the authenticator's, or a recovery code.</summary>
+public sealed record SecondFactorLoginRequest(string? Challenge, string? Code);
+
+/// <summary>A code from the authenticator.</summary>
+public sealed record SecondFactorCodeRequest(string? Code);
+
+/// <summary>Your password, to turn your second factor off.</summary>
+public sealed record SecondFactorDisableRequest(string? Password);
+
+/// <summary>Recovery codes, shown this once.</summary>
+public sealed record RecoveryCodesDto(IReadOnlyList<string> RecoveryCodes);
 public sealed record UpdateMeRequest(string Name);
 public sealed record CreateUserRequest(string Email, string Name, string? Password, bool IsAdmin);
 public sealed record UpdateUserRequest(string? Name, bool? IsAdmin, bool? Disabled, bool? BreakGlass);

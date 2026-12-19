@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The signed-in user's own account: profile, password, sign-in methods (password and identity
-// providers), sessions and access tokens.
+// providers), second factor, sessions and access tokens.
 import { ref } from 'vue'
 import { useToast } from '@ternarytech-io/gears-ui'
 import { api, errorText } from '../api'
@@ -8,6 +8,7 @@ import StudioPage from '../components/StudioPage.vue'
 import TokensPanel from '../components/TokensPanel.vue'
 import SessionsPanel from '../components/SessionsPanel.vue'
 import SignInMethodsPanel from '../components/SignInMethodsPanel.vue'
+import SecondFactorPanel from '../components/SecondFactorPanel.vue'
 import { initials } from '../format'
 import { session } from '../session'
 import AiNotesCard from '../components/ai/AiNotesCard.vue'
@@ -33,7 +34,7 @@ async function saveName() {
 </script>
 
 <template>
-  <StudioPage title="Account" description="Your profile, password, sign-in methods, sessions and access tokens.">
+  <StudioPage title="Account" description="Your profile, password, sign-in methods, second factor, sessions and access tokens.">
     <div class="row row-cards">
       <div class="col-lg-8">
         <TCard v-if="session.user" class="h-100">
@@ -78,6 +79,8 @@ async function saveName() {
     </div>
 
     <SignInMethodsPanel />
+
+    <SecondFactorPanel />
 
     <AiNotesCard v-if="aiStatus?.available" />
 

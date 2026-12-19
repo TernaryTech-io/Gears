@@ -55,6 +55,12 @@ public class GearsInstance : RecordBase, IGearsRecord
     /// <see cref="Users.AccessTokenService.DefaultSsoTokenDays"/>.
     /// </summary>
     public int SsoTokenDays { get; set; }
+
+    /// <summary>
+    /// Break-glass admins need a second factor (an authenticator code) to sign in with their
+    /// password (AU10, decision 9). Off by default; one without it sets it up at the next sign-in.
+    /// </summary>
+    public bool RequireSecondFactorForBreakGlass { get; set; }
 }
 
 /// <summary>
@@ -147,6 +153,24 @@ public class GearsUser : RecordBase, IGearsRecord
     /// them on again; <see langword="null"/> when disabled by hand, which only an admin undoes.
     /// </summary>
     public string? DisabledBy { get; set; }
+
+    /// <summary>
+    /// The authenticator's TOTP secret, protected (AU10): a password sign-in needs a code from it
+    /// too. <see langword="null"/> without a second factor.
+    /// </summary>
+    public string? TotpSecret { get; set; }
+
+    /// <summary>A secret being set up, protected, until a code from it confirms it.</summary>
+    public string? TotpPendingSecret { get; set; }
+
+    /// <summary>The last time step whose code was used, so each code works once.</summary>
+    public long TotpLastStep { get; set; }
+
+    /// <summary>The unused recovery codes' SHA-256 hashes, separated by spaces.</summary>
+    public string? TotpRecoveryCodes { get; set; }
+
+    /// <summary>When the second factor was set up, in UTC.</summary>
+    public DateTime? TotpEnabledAt { get; set; }
 }
 
 /// <summary>
@@ -438,7 +462,11 @@ public enum SignInOutcome
     /// <summary>An identity provider created, changed or turned on a user over SCIM (AU9).</summary>
     Provisioned,
     /// <summary>An identity provider turned a user off, or removed them, over SCIM (AU9).</summary>
-    Deprovisioned
+    Deprovisioned,
+    /// <summary>The password was right, but the second factor's code wasn't (AU10).</summary>
+    WrongCode,
+    /// <summary>A second factor was set up, turned off, reset by an admin, or given new recovery codes (AU10).</summary>
+    SecondFactorChanged
 }
 
 /// <summary>A sign-in, a failed one, or a sign-out, kept for <c>SignInLog.Retention</c>.</summary>

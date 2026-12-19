@@ -42,4 +42,7 @@ public sealed class SignInOptions
 
     /// <summary>How often the CLI may ask whether a device code was approved (AU8).</summary>
     public TimeSpan CliPollInterval { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long the right password waits for the second factor's code (AU10).</summary>
+    public TimeSpan SecondFactorLifetime { get; set; } = TimeSpan.FromMinutes(5);
 }

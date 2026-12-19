@@ -18,7 +18,7 @@ internal sealed class FreshSessionOnSignIn(RequestDelegate next, IOptionsMonitor
     /// <summary>The claim the cookie handler puts the session id in (its private <c>SessionIdClaim</c>).</summary>
     private const string SessionIdClaim = "Microsoft.AspNetCore.Authentication.Cookies-SessionId";
 
-    private static readonly string[] SignInPaths = ["/api/auth/login", "/api/setup/activate/complete", "/api/setup/offline", "/api/setup/recover"];
+    private static readonly string[] SignInPaths = ["/api/auth/login", "/api/auth/login/second-factor", "/api/setup/activate/complete", "/api/setup/offline", "/api/setup/recover"];
 
     public async Task InvokeAsync(HttpContext context)
     {

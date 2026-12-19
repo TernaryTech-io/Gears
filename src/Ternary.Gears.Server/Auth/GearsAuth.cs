@@ -59,6 +59,7 @@ public static class GearsAuth
         services.AddSingleton<SsoStateCache>();
         // gears login in the browser, or with a device code (AU8).
         services.AddSingleton<CliSignIn>();
+        services.AddSingleton<SecondFactorChallenges>();
         services.AddSingleton<IdentityProviderSchemes>();
         services.AddSingleton<IConfigureOptions<OpenIdConnectOptions>, ConfigureIdentityProvider>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());

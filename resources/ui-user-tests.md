@@ -194,6 +194,37 @@ enter the address and the token, then **Sync now**.
 
 **Response:**
 
+### 2.12 A second factor (authenticator app)
+**Steps:** As a user with a password, open Account → Second factor → **Set up an authenticator**.
+Scan the QR code with an authenticator app (or type the key), enter its code, and save the
+recovery codes. Sign out and sign in again with the password. Then try a code already used, a
+recovery code, **New recovery codes**, and **Turn off**.
+**Expected:**
+- The app shows "Gears (instance name)" and the email. After the code, the card says On, with
+  10 recovery codes left. Other browsers signed in as the user are signed out.
+- After the password, the sign-in page asks for a code; the app's code signs in. A code used
+  once is refused. A recovery code signs in once (9 left), and Users' sign-in log says so.
+- New recovery codes need a code from the app; the old ones stop working.
+- Turning it off needs the password; then the password alone signs in.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
+### 2.13 A second factor required of break-glass admins
+**Steps:** As the break-glass admin without a second factor, open Settings › Sign-in and turn on
+**Break-glass admins need a second factor**. Then, as another admin, use Users → **Reset second
+factor** on them.
+**Expected:**
+- At once, "Set up a second factor" opens, and no other page opens until it's done (or **Sign
+  out**). After setting up, the Studio opens as usual, and Account won't turn it off.
+- Users shows a 2FA badge on them. After the reset, their password alone signs them in, and the
+  setup page opens again before anything else.
+- [ ] Pass
+- [ ] Fail
+
+**Response:**
+
 ## 3. Studio shell
 
 ### 3.1 Light and dark themes

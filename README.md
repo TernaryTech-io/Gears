@@ -39,12 +39,16 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
   - An instance set up when Ternary accounts signed in may have admins with no password. While
     none has one, the server's log has a one-time recovery link (`/recover?code=…`).
   - A forgotten password: run `reset-admin` on the server. It prints a temporary password,
-    which must be changed at sign-in.
+    which must be changed at sign-in. It also takes away a lost second factor.
 
     ```
     dotnet run --project src/Ternary.Gears.Server -- reset-admin you@example.com
     docker compose exec gears gears-entrypoint dotnet Ternary.Gears.Server.dll reset-admin you@example.com
     ```
+- **A second factor for passwords:** anyone with a password can add an authenticator app
+  (TOTP) from Account, with ten recovery codes. Settings › Sign-in can require it of
+  break-glass admins. An admin resets a lost one from Users. People who sign in through an
+  identity provider use its own multi-factor sign-in.
 - **Identity providers** (OpenID Connect, every edition): add them in Settings › Sign-in.
   - Each one needs:
     - its issuer (**Check** reads its discovery document);

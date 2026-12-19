@@ -221,6 +221,11 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
         user.MustChangePassword = true;
         user.Disabled = false;
         user.BreakGlass = true;
+        // A lost authenticator is as likely as a lost password (AU10): set up again at sign-in if required.
+        user.TotpSecret = null;
+        user.TotpPendingSecret = null;
+        user.TotpRecoveryCodes = null;
+        user.TotpEnabledAt = null;
         var saved = db.Update(user);
         sessions.EndAll(user.Id);
         return (saved, temporary);
@@ -414,6 +419,13 @@ public sealed class UserService(IDataSourceProvider<IGearsRecord, Key> db, Licen
         var user = Get(userId);
         return user.Disabled && user.DisabledBy == provider ? Update(userId, null, null, disabled: false) : user;
     }
+
+    /// <summary>
+    /// Whether the user must set up a second factor before doing anything else (AU10): a
+    /// break-glass admin without one, where this instance requires it.
+    /// </summary>
+    public bool MustSetUpSecondFactor(GearsUser user)
+        => user.BreakGlass && user.TotpSecret is null && db.Find<GearsInstance>(q => q.FirstOrDefault())?.RequireSecondFactorForBreakGlass == true;
 
     /// <summary>Changes a user's own display name.</summary>
     public GearsUser Rename(Key userId, string name)
