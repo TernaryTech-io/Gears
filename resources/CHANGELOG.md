@@ -10,6 +10,12 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-18
+- **Logout with identity providers (Authentication plan, AU5).**
+  - Signing out of Gears can go on to the provider's sign-out page.
+  - The provider's back-channel logout (OpenID Connect Back-Channel Logout 1.0) ends the Gears
+    sessions it names, after the token is checked as strictly as an ID token. Front-channel logout
+    is taken too, as best effort.
+  - The sign-in log shows sessions the provider ended.
 - **Group mappings for identity providers (Authentication plan, AU4).**
   - A provider's group gives instance admin, a role on a project, or a User Group.
   - At each sign-in, what the provider gave follows the person's groups. What's given by hand is

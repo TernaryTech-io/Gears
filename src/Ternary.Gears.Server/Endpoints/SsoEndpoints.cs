@@ -26,7 +26,8 @@ public sealed record SignInMethodsDto(bool HasPassword, bool BreakGlass, IReadOn
 public sealed record IdentityProviderDto(
     string Id, string Name, string Slug, IdentityProviderKind Kind, bool Enabled, string Issuer, string ClientId, bool HasSecret,
     string Scopes, string EmailClaim, string NameClaim, string GroupsClaim, bool JustInTime, bool LinkByVerifiedEmail,
-    string? AllowedDomains, string? RequiredAmr, string? AcrValues, bool AllowUnmapped, string RedirectUri, int Links, int Mappings, DateTime Updated);
+    string? AllowedDomains, string? RequiredAmr, string? AcrValues, bool AllowUnmapped, bool SignOutAtProvider, string RedirectUri,
+    string PostLogoutRedirectUri, string BackChannelLogoutUri, string FrontChannelLogoutUri, int Links, int Mappings, DateTime Updated);
 
 /// <summary>A row of a provider's mapping table, with the names of what it gives (null when it's gone).</summary>
 public sealed record GroupMappingDto(string Id, string Group, GroupMappingTarget Target, string? ProjectId, string? ProjectName, ProjectRole? Role,
@@ -96,6 +97,50 @@ internal static class SsoEndpoints
             var token = protection.CreateProtector(LinkPurpose).ToTimeLimitedDataProtector().Protect(user.Id.ToString(), LinkLifetime);
             return Results.Ok(new { url = $"/api/auth/sso/{Uri.EscapeDataString(provider.Slug)}/start?link={Uri.EscapeDataString(token)}" });
         }).RequireAuthorization();
+
+        // Back-channel logout (AU5): the provider's server posts a logout token. Answers as the
+        // specification says: 200, or 400 with an OAuth error. Refusals go to the server's log,
+        // not the sign-in log, which anyone could fill from here.
+        api.MapPost("/auth/sso/{slug}/backchannel", async (string slug, IdentityProviderService providers, HttpContext context, ILogger<IdentityProviderSchemes> logger) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (providers.FindBySlug(slug) is not { } provider)
+                return Results.NotFound();
+            var form = context.Request.HasFormContentType ? await context.Request.ReadFormAsync(context.RequestAborted) : null;
+            var token = form?["logout_token"].ToString();
+            if (string.IsNullOrEmpty(token))
+                return Results.BadRequest(new { error = "invalid_request", error_description = "No logout_token." });
+            var (request, problem) = await ProviderLogout.CheckAsync(provider, token, context.RequestServices, context.RequestAborted);
+            if (request is null)
+            {
+                logger.LogWarning("A back-channel logout from {Provider} was refused: {Problem}", provider.Name, problem);
+                return Results.BadRequest(new { error = "invalid_request", error_description = problem });
+            }
+            ProviderLogout.End(provider, request, "Back-channel", context);
+            return Results.Ok();
+        }).AllowAnonymous().DisableAntiforgery();
+
+        // Front-channel logout (AU5): the provider loads this in a hidden frame. Best effort: the
+        // sid it names, or else this browser's session through it, if the cookie came along.
+        api.MapGet("/auth/sso/{slug}/frontchannel", async (string slug, string? iss, string? sid, IdentityProviderService providers, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-cache, no-store";
+            context.Response.Headers.Pragma = "no-cache";
+            if (providers.FindBySlug(slug) is not { } provider)
+                return Results.NotFound();
+            // Entra sends the sid without the issuer, so the issuer is checked only when it's there.
+            if (!string.IsNullOrEmpty(iss) && !SameIssuer(iss, provider, context))
+                return Results.BadRequest();
+            var current = context.CurrentSessionId() is { } id ? context.RequestServices.GetRequiredService<SessionService>().Find(id) : null;
+            var mine = current is not null && current.Provider == provider.Id.ToString();
+            if (!string.IsNullOrEmpty(sid))
+                ProviderLogout.End(provider, new LogoutRequest(sid, null), "Front-channel", context);
+            else if (mine)
+                ProviderLogout.End(provider, new LogoutRequest(current!.ProviderSessionId, current.ProviderSubject), "Front-channel", context);
+            if (mine && context.RequestServices.GetRequiredService<SessionService>().Find(current!.Id) is null)
+                await context.SignOutAsync(GearsAuth.Cookie);
+            return Results.Content("<!DOCTYPE html><title>Signed out</title>", "text/html");
+        }).AllowAnonymous();
 
         api.MapGet("/auth/logins", (UserService users, IdentityProviderService providers, HttpContext context) =>
             Results.Ok(MethodsOf(context.CurrentUser(), users, providers))).RequireAuthorization();
@@ -169,6 +214,12 @@ internal static class SsoEndpoints
         return api;
     }
 
+    private static bool SameIssuer(string iss, IdentityProvider provider, HttpContext context)
+    {
+        var configured = IdentityProviderSchemes.OptionsOf(provider, context.RequestServices).Configuration?.Issuer;
+        return new[] { provider.Issuer, configured }.Any(i => i is not null && string.Equals(i.TrimEnd('/'), iss.TrimEnd('/'), StringComparison.Ordinal));
+    }
+
     private static IdentityProvider EnabledProvider(IdentityProviderService providers, string slug)
         => providers.FindBySlug(slug) is { Enabled: true } provider
             ? provider
@@ -196,7 +247,9 @@ internal static class SsoEndpoints
     private static IdentityProviderDto Dto(IdentityProvider p, IdentityProviderService providers, HttpContext context)
         => new(p.Id.ToString(), p.Name, p.Slug, p.Kind, p.Enabled, p.Issuer, p.ClientId, !string.IsNullOrEmpty(p.ClientSecret),
             p.Scopes, p.EmailClaim, p.NameClaim, p.GroupsClaim, p.JustInTime, p.LinkByVerifiedEmail, p.AllowedDomains, p.RequiredAmr, p.AcrValues,
-            p.AllowUnmapped, PublicBase(context) + IdentityProviderSchemes.CallbackPath(p.Slug), providers.LinkCount(p.Id),
+            p.AllowUnmapped, p.SignOutAtProvider, PublicBase(context) + IdentityProviderSchemes.CallbackPath(p.Slug),
+            PublicBase(context) + IdentityProviderSchemes.PostLogoutPath, PublicBase(context) + IdentityProviderSchemes.BackChannelPath(p.Slug),
+            PublicBase(context) + IdentityProviderSchemes.FrontChannelPath(p.Slug), providers.LinkCount(p.Id),
             context.RequestServices.GetRequiredService<GroupMappingService>().List(p.Id).Count, Utc(p.Updated));
 
     private static IReadOnlyList<GroupMappingDto> MappingsOf(Key providerId, HttpContext context)
@@ -212,11 +265,7 @@ internal static class SsoEndpoints
         })];
     }
 
-    /// <summary>Gears' public address: the configured one, or this request's.</summary>
-    private static string PublicBase(HttpContext context)
-        => context.RequestServices.GetRequiredService<IOptions<GearsServerOptions>>().Value.PublicUrl is { Length: > 0 } configured
-            ? configured.TrimEnd('/')
-            : $"{context.Request.Scheme}://{context.Request.Host}{context.Request.PathBase}";
+    private static string PublicBase(HttpContext context) => IdentityProviderSchemes.PublicBase(context);
 
     /// <summary>Reads the issuer's discovery document and keys, and lists what Gears needs that's missing.</summary>
     private static async Task<DiscoveryDto> DiscoverAsync(string issuer, IHttpClientFactory http, bool allowHttp, CancellationToken token)

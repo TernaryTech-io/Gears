@@ -26,7 +26,7 @@ export interface User {
 
 export type SignInOutcome = 'Success' | 'WrongPassword' | 'UnknownEmail' | 'Disabled' | 'NoPassword' | 'LockedOut' | 'SignedOut' | 'PasswordReset' | 'SessionsEnded'
   | 'SsoFailed' | 'NotLinked' | 'EmailTaken' | 'NoEmail' | 'EmailNotVerified' | 'DomainNotAllowed' | 'NoRoom' | 'MfaRequired' | 'PasswordNotAllowed'
-  | 'AlreadyLinked' | 'Linked' | 'Unlinked' | 'NoMapping'
+  | 'AlreadyLinked' | 'Linked' | 'Unlinked' | 'NoMapping' | 'SignedOutByProvider'
 /** A signed-in browser session; `current` is this one; `provider` names the identity provider of an SSO sign-in. */
 export interface Session {
   id: string; created: string; lastSeen: string; absoluteExpiry: string; method: string; ip: string | null; userAgent: string | null; current: boolean
@@ -49,7 +49,8 @@ export interface SignInMethods { hasPassword: boolean; breakGlass: boolean; link
 export interface IdentityProvider {
   id: string; name: string; slug: string; kind: 'Oidc'; enabled: boolean; issuer: string; clientId: string; hasSecret: boolean
   scopes: string; emailClaim: string; nameClaim: string; groupsClaim: string; justInTime: boolean; linkByVerifiedEmail: boolean
-  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; allowUnmapped: boolean; redirectUri: string
+  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; allowUnmapped: boolean; signOutAtProvider: boolean
+  redirectUri: string; postLogoutRedirectUri: string; backChannelLogoutUri: string; frontChannelLogoutUri: string
   links: number; mappings: number; updated: string
 }
 export type GroupMappingTarget = 'Admin' | 'ProjectRole' | 'UserGroup'
@@ -63,7 +64,7 @@ export interface GroupMappingInput { group: string; target: GroupMappingTarget; 
 export interface IdentityProviderInput {
   name: string; slug: string; enabled: boolean; issuer: string; clientId: string; clientSecret: string | null
   scopes: string | null; emailClaim: string | null; nameClaim: string | null; groupsClaim: string | null; justInTime: boolean; linkByVerifiedEmail: boolean
-  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; allowUnmapped: boolean
+  allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; allowUnmapped: boolean; signOutAtProvider: boolean
 }
 /** What an issuer's discovery document says. */
 export interface Discovery {
@@ -1676,7 +1677,8 @@ export const api = {
 
   login: (email: string, password: string) => request<User>('POST', '/auth/login', { email, password }),
   recover: (body: { recoveryCode: string; email: string; password: string }) => request<User>('POST', '/setup/recover', body),
-  logout: () => request<void>('POST', '/auth/logout'),
+  /** Signs out; through an identity provider set to sign out there too, `redirect` is its sign-out page. */
+  logout: () => request<{ redirect: string } | undefined>('POST', '/auth/logout'),
   me: () => request<User>('GET', '/auth/me'),
   changePassword: (currentPassword: string | null, newPassword: string) => request<void>('POST', '/auth/password', { currentPassword, newPassword }),
   updateMe: (name: string) => request<User>('PATCH', '/auth/me', { name }),

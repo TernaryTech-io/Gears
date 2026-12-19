@@ -61,6 +61,11 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     - What was given by hand is never touched. Changing a provider's role by hand makes it yours.
     - Once a provider has mappings, it creates and lets in only people it created who are in a
       mapped group, unless it's set to let everyone in.
+  - **Logout:**
+    - A provider can be set to sign people out there too when they sign out of Gears.
+    - Its back-channel logout ends the Gears sessions it names, and its front-channel logout is
+      taken as best effort.
+    - The provider's edit card lists the logout URIs to register at the provider.
   - Settings › Sign-in can keep passwords for break-glass admins only.
   - Every refused sign-in, with its reason, is in the Users page's sign-in log.
   - A provider must be HTTPS. To try one at an `http://` address on your own machine, set

@@ -45,6 +45,25 @@ public sealed class IdentityProviderSchemes
     /// <summary>The path the provider sends people back to.</summary>
     public static string CallbackPath(string slug) => $"/api/auth/sso/{slug}/callback";
 
+    /// <summary>The path of the provider's back-channel logout (AU5).</summary>
+    public static string BackChannelPath(string slug) => $"/api/auth/sso/{slug}/backchannel";
+
+    /// <summary>The path of the provider's front-channel logout (AU5).</summary>
+    public static string FrontChannelPath(string slug) => $"/api/auth/sso/{slug}/frontchannel";
+
+    /// <summary>Where a provider's sign-out page sends people back to (AU5).</summary>
+    public const string PostLogoutPath = "/login";
+
+    /// <summary>Gears' public address: the configured one, or this request's.</summary>
+    public static string PublicBase(HttpContext context)
+        => context.RequestServices.GetRequiredService<IOptions<GearsServerOptions>>().Value.PublicUrl is { Length: > 0 } configured
+            ? configured.TrimEnd('/')
+            : $"{context.Request.Scheme}://{context.Request.Host}{context.Request.PathBase}";
+
+    /// <summary>The OpenID Connect settings of a provider's scheme, with its configuration manager.</summary>
+    public static OpenIdConnectOptions OptionsOf(IdentityProvider provider, IServiceProvider services)
+        => services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(SchemeOf(provider.Id));
+
     /// <summary>Whether identity providers at <c>http://</c> addresses are accepted: in Development, or when <see cref="SignInOptions.AllowHttpIdentityProviders"/> says.</summary>
     public static bool AllowsHttp(IServiceProvider services)
         => services.GetRequiredService<IHostEnvironment>().IsDevelopment()
@@ -167,6 +186,15 @@ internal static class IdentityProviderEvents
     /// <summary>The claim holding the identity provider's session id (<c>sid</c>).</summary>
     public const string ProviderSessionClaim = "gears:provider-sid";
 
+    /// <summary>
+    /// The claim carrying the sign-in's ID token to the ticket store, which keeps it protected
+    /// on the session and takes it out of the ticket (AU5).
+    /// </summary>
+    public const string ProviderIdTokenClaim = "gears:provider-id-token";
+
+    private const string IdTokenItem = "gears:id-token";
+    private const string SessionIdItem = "gears:sid";
+
     public static async Task RedirectToProviderAsync(RedirectContext context)
     {
         var services = context.HttpContext.RequestServices;
@@ -206,7 +234,20 @@ internal static class IdentityProviderEvents
     {
         var token = context.SecurityToken;
         if (token is null || string.IsNullOrEmpty(token.RawSignature) || !ConfigureIdentityProvider.Algorithms.Contains(token.Header.Alg))
+        {
             context.Fail($"Signature: the ID token isn't signed with an accepted algorithm (alg: {token?.Header.Alg ?? "unknown"}).");
+            return Task.CompletedTask;
+        }
+        // For logout (AU5): the token itself, as the hint when signing out at the provider, and
+        // its session id, which the provider's logout names. Read from the token, as the user
+        // info doesn't carry the sid.
+        if (context.Properties is { } properties)
+        {
+            if ((context.TokenEndpointResponse?.IdToken ?? context.ProtocolMessage?.IdToken) is { Length: > 0 } idToken)
+                properties.Items[IdTokenItem] = idToken;
+            if (token.Claims.FirstOrDefault(c => c.Type == "sid")?.Value is { Length: > 0 } sid)
+                properties.Items[SessionIdItem] = sid;
+        }
         return Task.CompletedTask;
     }
 
@@ -245,8 +286,11 @@ internal static class IdentityProviderEvents
             return;
         }
         List<Claim> claims = [new(ProviderClaim, providerId), new(ProviderSubjectClaim, identity.Subject)];
-        if (principal.FindFirstValue("sid") is { Length: > 0 } sid)
+        string? Item(string name) => context.Properties?.Items.TryGetValue(name, out var value) == true ? value : null;
+        if ((Item(SessionIdItem) ?? principal.FindFirstValue("sid")) is { Length: > 0 } sid)
             claims.Add(new(ProviderSessionClaim, sid));
+        if (Item(IdTokenItem) is { Length: > 0 } idToken)
+            claims.Add(new(ProviderIdTokenClaim, idToken));
         await GearsAuth.SignInAsync(http, result.User!, "sso", claims, providerId, result.Detail);
         // The handler moves the properties' redirect address here before this event.
         http.Response.Redirect(LocalPath(context.ReturnUri) ?? "/projects");

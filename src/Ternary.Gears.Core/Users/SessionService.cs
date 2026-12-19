@@ -36,6 +36,24 @@ public sealed class SessionService(IDataSourceProvider<IGearsRecord, Key> db, Ti
         return ended.Count;
     }
 
+    /// <summary>
+    /// Ends the sessions an identity provider's logout names (AU5): those with its session id, or,
+    /// when it sends none, all of its subject's sessions through it. With both, both must match.
+    /// </summary>
+    /// <returns>The sessions ended.</returns>
+    public IReadOnlyList<GearsSession> EndForProvider(string providerId, string? sessionId, string? subject)
+    {
+        if (string.IsNullOrEmpty(sessionId) && string.IsNullOrEmpty(subject))
+            return [];
+        var ended = db.Find<GearsSession>(q => q.Where(s => s.Provider == providerId).ToList())
+            .Where(s => (string.IsNullOrEmpty(sessionId) || s.ProviderSessionId == sessionId)
+                && (string.IsNullOrEmpty(subject) || s.ProviderSubject == subject))
+            .ToList();
+        if (ended.Count > 0)
+            db.Delete<GearsSession>(ended);
+        return ended;
+    }
+
     /// <summary>Deletes sessions past their absolute expiry, or idle longer than <paramref name="idle"/>.</summary>
     /// <returns>How many were deleted.</returns>
     public int Prune(TimeSpan idle)

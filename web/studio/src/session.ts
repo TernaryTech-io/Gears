@@ -33,10 +33,19 @@ export async function loadLicense(): Promise<void> {
   }
 }
 
+/**
+ * Signs out. Through an identity provider set to sign out there too, goes on to its sign-out page,
+ * which sends the browser back to the sign-in page; the promise then never settles, so the caller
+ * doesn't move on meanwhile.
+ */
 export async function signOut(): Promise<void> {
-  await api.logout().catch(() => {})
+  const answer = await api.logout().catch(() => undefined)
   session.user = null
   session.license = null
+  if (answer?.redirect) {
+    window.location.assign(answer.redirect)
+    await new Promise<never>(() => {})
+  }
 }
 
 // The selected environment is remembered per project in this browser.

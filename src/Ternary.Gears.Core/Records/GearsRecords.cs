@@ -153,6 +153,12 @@ public class GearsSession : RecordBase, IGearsRecord
     /// <summary>The identity provider's session id (<c>sid</c>), when it sent one, for its logout (AU5).</summary>
     public string? ProviderSessionId { get; set; }
 
+    /// <summary>
+    /// The ID token of the sign-in, protected with Data Protection: the <c>id_token_hint</c> when
+    /// signing out at the provider too (AU5). Nothing else uses it.
+    /// </summary>
+    public string? ProviderIdToken { get; set; }
+
     /// <summary>When they signed in, in UTC.</summary>
     public DateTime Created { get; set; }
 
@@ -251,6 +257,12 @@ public class IdentityProvider : RecordBase, IGearsRecord
     /// </summary>
     public bool AllowUnmapped { get; set; }
 
+    /// <summary>
+    /// Signing out of Gears goes on to the provider's sign-out page (its <c>end_session_endpoint</c>),
+    /// so its session ends too (AU5).
+    /// </summary>
+    public bool SignOutAtProvider { get; set; }
+
     /// <summary>When the settings last changed, in UTC.</summary>
     public DateTime Updated { get; set; }
 }
@@ -301,7 +313,9 @@ public enum SignInOutcome
     /// <summary>An identity provider's account was unlinked from the user.</summary>
     Unlinked,
     /// <summary>The user's groups match none of the provider's mappings, and the provider lets in only people who match one.</summary>
-    NoMapping
+    NoMapping,
+    /// <summary>The identity provider ended the session: its back- or front-channel logout (AU5).</summary>
+    SignedOutByProvider
 }
 
 /// <summary>A sign-in, a failed one, or a sign-out, kept for <c>SignInLog.Retention</c>.</summary>

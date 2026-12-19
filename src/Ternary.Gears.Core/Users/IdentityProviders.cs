@@ -23,11 +23,12 @@ namespace Ternary.Gears.Users;
 /// <param name="RequiredAmr"><c>amr</c> values of which a token must carry one.</param>
 /// <param name="AcrValues">The <c>acr_values</c> to ask for.</param>
 /// <param name="AllowUnmapped">Let in people it created whose groups match none of its mappings.</param>
+/// <param name="SignOutAtProvider">Signing out of Gears signs out at the provider too.</param>
 public sealed record IdentityProviderInput(
     string? Name, string? Slug, bool Enabled, string? Issuer, string? ClientId, string? ClientSecret,
     string? Scopes = null, string? EmailClaim = null, string? NameClaim = null, string? GroupsClaim = null,
     bool JustInTime = false, bool LinkByVerifiedEmail = false, string? AllowedDomains = null, string? RequiredAmr = null, string? AcrValues = null,
-    bool AllowUnmapped = false);
+    bool AllowUnmapped = false, bool SignOutAtProvider = false);
 
 /// <summary>
 /// The instance's identity providers (Authentication plan, AU3): adding, changing and removing
@@ -230,6 +231,7 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
         provider.RequiredAmr = Words(input.RequiredAmr) is { Count: > 0 } amr ? string.Join(' ', amr) : null;
         provider.AcrValues = string.IsNullOrWhiteSpace(input.AcrValues) ? null : input.AcrValues.Trim();
         provider.AllowUnmapped = input.AllowUnmapped;
+        provider.SignOutAtProvider = input.SignOutAtProvider;
         provider.Updated = clock.GetUtcNow().UtcDateTime;
         return provider;
     }

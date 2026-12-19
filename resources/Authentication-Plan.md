@@ -373,7 +373,7 @@ renamed login still finds the same user.
 | AU2 | Sessions on the server | done, 2026-12-18 (see the log). A real restart not tried by hand |
 | AU3 | OpenID Connect | built, 2026-12-18 (see the log). The exit check with Pocket ID by hand is still to do |
 | AU4 | Group and role mapping | built, 2026-12-18 (see the log). The exit check with Pocket ID groups by hand is still to do |
-| AU5 | Logout | planned |
+| AU5 | Logout | built, 2026-12-18 (see the log). The exit check with Pocket ID by hand is still to do |
 | AU6 | SAML 2.0 | planned |
 | AU7 | More providers | planned |
 | AU8 | The CLI with SSO | planned |
@@ -609,4 +609,62 @@ renamed login still finds the same user.
   - **Not done:**
     - Groups as Entra object ids with its overage claim (AU7).
     - Linking from the Account page applies no mappings until the next sign-in.
+- 2026-12-18: **AU5 built.** Not yet tried with Pocket ID by hand (the exit check).
+  - **Signing out at the provider:** `IdentityProvider.SignOutAtProvider`.
+    - When it's on, `POST /api/auth/logout` still ends Gears' session, then answers with the
+      provider's `end_session_endpoint`, carrying `id_token_hint`, `client_id`, and
+      `post_logout_redirect_uri` (`{public address}/login`). The Studio goes there.
+    - When it's off, or the provider has no sign-out page or can't be reached, the answer is 204
+      as before.
+    - The setting is on for a provider added in the Studio, and off for existing providers and
+      through the API, so turning it on is a choice. AU7's Google and GitHub presets will turn it
+      off.
+  - **The ID token for the hint:**
+    - It's kept on the session (`GearsSession.ProviderIdToken`), protected with its own Data
+      Protection purpose.
+    - It's taken out of the ticket, so requests never carry it.
+    - The `sid` is now read from the ID token itself, because the user info doesn't carry it.
+  - **Back-channel logout:** `POST /api/auth/sso/{slug}/backchannel` takes a `logout_token`.
+    - It's checked against the provider's keys, read again once if the key is unknown. It must:
+      - be signed with an RS, PS or ES algorithm (never `none` or an HMAC);
+      - carry the issuer, and the client id as audience;
+      - not be expired (when it has `exp`);
+      - have an `iat` within 10 minutes, with 2 minutes' skew;
+      - have a `typ` of `logout+jwt` or `JWT`, when it has one;
+      - hold the back-channel logout event in `events`, and no `nonce`;
+      - name a `sid` or `sub`;
+      - have a `jti` not seen before, kept in the replay cache.
+    - It ends the sessions through this provider with that `sid`, or the `sub`'s sessions when
+      there's no `sid`. With both, both must match.
+    - Answers: 200, or 400 with `invalid_request` and the reason, and `Cache-Control: no-store`.
+    - Refusals go to the server's log, not the sign-in log, because anyone can post here.
+  - **Front-channel logout:** `GET /api/auth/sso/{slug}/frontchannel?iss=&sid=`.
+    - It ends the sessions with that `sid`. With no `sid`, it ends this browser's session if that
+      session is through this provider.
+    - `iss` is checked only when present, because Entra sends `sid` alone.
+    - It answers with an empty page that isn't cached. Gears sets no frame headers, so the
+      provider's hidden frame can load it.
+  - **The log:** each ended session's user gets a `SignedOutByProvider` entry, naming the channel
+    and the count.
+  - **Studio:** the provider's edit card has a Logout section with the switch, and the
+    post-logout redirect, back-channel and front-channel URIs to register at the provider.
+  - **Which providers support what,** checked at the start of the phase. The discovery check on
+    the provider's page shows it for any provider: "logout: back-channel, front-channel,
+    sign-out page".
+    - **Pocket ID:** a sign-out page (`/api/oidc/end-session`). Back-channel logout wasn't
+      confirmed from its documentation. If its discovery check doesn't list it, the exit check's
+      first half can't pass with Pocket ID: sessions there end only when Gears signs out first.
+    - **Entra:** a sign-out page and front-channel logout, with `sid` and no `iss`. No
+      back-channel logout.
+    - **FusionAuth:** to be checked with the user's instance.
+    - **Google:** no logout to the relying party. **GitHub:** not OpenID Connect (AU7).
+  - **Tests (`SsoLogoutTests`):**
+    - Back-channel: every check refused (three bad signatures, issuer, audience, an old `iat`,
+      `nonce`, no events, the wrong `typ`, no `sid` or `sub`, no `jti`), a replay, the named
+      session ended alone, and a subject's sessions ended.
+    - Front-channel: by `sid`, by the cookie, the issuer check, and a password session left alone.
+    - Signing out with the setting off and on, checking the hint and that the stored token is
+      protected.
+  - **Not done:** the Studio doesn't tell the person that the provider's sign-out page is next.
+    It just goes there.
 

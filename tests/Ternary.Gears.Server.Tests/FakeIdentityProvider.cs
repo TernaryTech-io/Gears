@@ -26,6 +26,23 @@ public sealed record FakeTamper
     public string Signing { get; init; } = "rs256";
 }
 
+/// <summary>A back-channel logout token the fake identity provider signs, spoiled as the failure tests say.</summary>
+public sealed record FakeLogout
+{
+    public string? Subject { get; init; }
+    public string? Sid { get; init; }
+    public string? Jti { get; init; } = Guid.NewGuid().ToString("N");
+    public bool Events { get; init; } = true;
+    public bool Nonce { get; init; }
+    public TimeSpan IssuedAgo { get; init; }
+    public string Typ { get; init; } = "logout+jwt";
+    public string? Issuer { get; init; }
+    public string? Audience { get; init; }
+
+    /// <summary>As <see cref="FakeTamper.Signing"/>.</summary>
+    public string Signing { get; init; } = "rs256";
+}
+
 /// <summary>
 /// An OpenID Connect provider for tests, on a loopback port: discovery, keys, an authorize
 /// endpoint that answers with JSON (the test plays the browser), a token endpoint that checks
@@ -194,6 +211,42 @@ public sealed class FakeIdentityProvider : IAsyncDisposable
         };
         var handler = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false };
         return handler.CreateToken(descriptor);
+    }
+
+    /// <summary>A back-channel logout token, as the provider would post it.</summary>
+    public string LogoutToken(FakeLogout logout)
+    {
+        var issued = DateTime.UtcNow - logout.IssuedAgo;
+        var claims = new Dictionary<string, object>();
+        if (logout.Subject is { } sub)
+            claims["sub"] = sub;
+        if (logout.Sid is { } sid)
+            claims["sid"] = sid;
+        if (logout.Jti is { } jti)
+            claims["jti"] = jti;
+        if (logout.Events)
+            claims["events"] = new Dictionary<string, object> { ["http://schemas.openid.net/event/backchannel-logout"] = new Dictionary<string, object>() };
+        if (logout.Nonce)
+            claims["nonce"] = "a nonce";
+        var descriptor = new SecurityTokenDescriptor
+        {
+            Issuer = logout.Issuer ?? Issuer,
+            Audience = logout.Audience ?? ClientId,
+            IssuedAt = issued,
+            // Not yet expired, however old: the iat check is what an old token meets.
+            Expires = DateTime.UtcNow.AddMinutes(2),
+            TokenType = logout.Typ,
+            Claims = claims,
+            SigningCredentials = logout.Signing switch
+            {
+                "rs256" => new SigningCredentials(_key, SecurityAlgorithms.RsaSha256),
+                "other-key" => new SigningCredentials(_otherKey, SecurityAlgorithms.RsaSha256),
+                "hs256-public" => new SigningCredentials(
+                    new SymmetricSecurityKey(_key.Rsa.ExportSubjectPublicKeyInfo()) { KeyId = _key.KeyId }, SecurityAlgorithms.HmacSha256),
+                _ => null
+            }
+        };
+        return new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(descriptor);
     }
 
     public async ValueTask DisposeAsync() => await _app.DisposeAsync();

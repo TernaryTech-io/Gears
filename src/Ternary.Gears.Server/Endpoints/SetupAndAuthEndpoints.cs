@@ -87,8 +87,13 @@ internal static class SetupAndAuthEndpoints
             return Results.Ok(Me(context, user!));
         }).AllowAnonymous().RequireRateLimiting(GearsAuth.SignInRateLimit);
 
-        auth.MapPost("/logout", async (HttpContext context, SignInLog log) =>
+        // Through an identity provider set to sign out there too, the answer names its sign-out
+        // page, for the Studio to go to (AU5).
+        auth.MapPost("/logout", async (HttpContext context, SignInLog log, SessionService sessions) =>
         {
+            string? redirect = null;
+            if (context.CurrentSessionId() is { } sessionId && sessions.Find(sessionId) is { } session)
+                redirect = await ProviderLogout.SignOutAddressAsync(context, session);
             if (context.User.Identity?.IsAuthenticated == true)
             {
                 try
@@ -102,7 +107,7 @@ internal static class SetupAndAuthEndpoints
                 }
             }
             await context.SignOutAsync(GearsAuth.Cookie);
-            return Results.NoContent();
+            return redirect is null ? Results.NoContent() : Results.Ok(new { redirect });
         }).AllowAnonymous();
 
         auth.MapGet("/me", (HttpContext context) => Results.Ok(Me(context, context.CurrentUser()))).RequireAuthorization();

@@ -29,9 +29,9 @@ const outcomeLabel: Record<SignInOutcome, string> = {
   SessionsEnded: 'Sessions ended', SsoFailed: 'Failed a check', NotLinked: 'Not linked', EmailTaken: 'Email taken', NoEmail: 'No email',
   EmailNotVerified: 'Email not verified', DomainNotAllowed: 'Domain not allowed', NoRoom: 'No room in license', MfaRequired: 'Second factor missing',
   PasswordNotAllowed: 'Password not allowed', AlreadyLinked: 'Already linked', Linked: 'Linked', Unlinked: 'Unlinked',
-  NoMapping: 'No mapped group'
+  NoMapping: 'No mapped group', SignedOutByProvider: 'Signed out by provider'
 }
-const quiet: SignInOutcome[] = ['SignedOut', 'PasswordReset', 'SessionsEnded', 'Linked', 'Unlinked']
+const quiet: SignInOutcome[] = ['SignedOut', 'PasswordReset', 'SessionsEnded', 'Linked', 'Unlinked', 'SignedOutByProvider']
 const outcomeColor = (outcome: SignInOutcome) =>
   outcome === 'Success' ? 'success' : quiet.includes(outcome) ? 'neutral' : outcome === 'LockedOut' || outcome === 'SsoFailed' ? 'error' : 'warning'
 const signInColumns: TableColumn<SignInEvent>[] = [

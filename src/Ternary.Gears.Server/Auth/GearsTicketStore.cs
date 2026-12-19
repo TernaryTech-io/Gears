@@ -32,6 +32,22 @@ public sealed class GearsTicketStore(
     private static readonly TimeSpan SeenEvery = TimeSpan.FromMinutes(1);
     private const int MaxUserAgent = 256;
     private readonly IDataProtector _protector = protection.CreateProtector("Ternary.Gears.Sessions");
+    private readonly IDataProtector _idTokens = protection.CreateProtector("Ternary.Gears.Sessions.IdToken");
+
+    /// <summary>The ID token a session's sign-in brought, for <c>id_token_hint</c>, or <see langword="null"/>.</summary>
+    public string? IdTokenOf(GearsSession session)
+    {
+        if (string.IsNullOrEmpty(session.ProviderIdToken))
+            return null;
+        try
+        {
+            return _idTokens.Unprotect(session.ProviderIdToken);
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            return null;
+        }
+    }
 
     public Task<string> StoreAsync(AuthenticationTicket ticket) => StoreAsync(ticket, null!, CancellationToken.None);
 
@@ -46,6 +62,15 @@ public sealed class GearsTicketStore(
         var signedIn = long.TryParse(principal.FindFirstValue(GearsAuth.SignedInClaim), NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
             ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime
             : now;
+        // The provider's ID token is kept apart, protected, and not in the ticket that every
+        // request reads.
+        var identity = principal.Identity as ClaimsIdentity;
+        string? idToken = null;
+        if (identity?.FindFirst(IdentityProviderEvents.ProviderIdTokenClaim) is { } idTokenClaim)
+        {
+            idToken = idTokenClaim.Value;
+            identity.RemoveClaim(idTokenClaim);
+        }
         var session = db.Insert(new GearsSession
         {
             UserId = userId,
@@ -53,6 +78,7 @@ public sealed class GearsTicketStore(
             Provider = principal.FindFirstValue(IdentityProviderEvents.ProviderClaim),
             ProviderSubject = principal.FindFirstValue(IdentityProviderEvents.ProviderSubjectClaim),
             ProviderSessionId = principal.FindFirstValue(IdentityProviderEvents.ProviderSessionClaim),
+            ProviderIdToken = idToken is null ? null : _idTokens.Protect(idToken),
             Created = now,
             LastSeen = now,
             AbsoluteExpiry = signedIn + options.CurrentValue.AbsoluteTimeout,
@@ -60,7 +86,7 @@ public sealed class GearsTicketStore(
             UserAgent = Shorten(httpContext?.UserAgent())
         });
         // The ticket names its session, so the signed-in user's requests know which one is theirs.
-        (principal.Identity as ClaimsIdentity)?.AddClaim(new Claim(SessionClaim, session.Id.ToString()));
+        identity?.AddClaim(new Claim(SessionClaim, session.Id.ToString()));
         session.Ticket = Protect(ticket);
         db.Update(session);
         return Task.FromResult(session.Id.ToString());

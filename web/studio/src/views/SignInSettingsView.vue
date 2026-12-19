@@ -12,7 +12,7 @@ import GroupMappingsPanel from '../components/GroupMappingsPanel.vue'
 interface Form {
   name: string; slug: string; enabled: boolean; issuer: string; clientId: string; clientSecret: string; scopes: string
   emailClaim: string; nameClaim: string; groupsClaim: string; justInTime: boolean; linkByVerifiedEmail: boolean
-  allowedDomains: string; requiredAmr: string; acrValues: string; allowUnmapped: boolean
+  allowedDomains: string; requiredAmr: string; acrValues: string; allowUnmapped: boolean; signOutAtProvider: boolean
 }
 
 const toast = useToast()
@@ -31,7 +31,9 @@ function blank(): Form {
   return {
     name: '', slug: '', enabled: true, issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email',
     emailClaim: 'email', nameClaim: 'name', groupsClaim: 'groups', justInTime: false, linkByVerifiedEmail: false,
-    allowedDomains: '', requiredAmr: '', acrValues: '', allowUnmapped: false
+    allowedDomains: '', requiredAmr: '', acrValues: '', allowUnmapped: false,
+    // On for an organization's own provider; Google and GitHub sign people out of everything.
+    signOutAtProvider: true
   }
 }
 
@@ -67,7 +69,8 @@ function edit(p: IdentityProvider) {
   form.value = {
     name: p.name, slug: p.slug, enabled: p.enabled, issuer: p.issuer, clientId: p.clientId, clientSecret: '', scopes: p.scopes,
     emailClaim: p.emailClaim, nameClaim: p.nameClaim, groupsClaim: p.groupsClaim, justInTime: p.justInTime, linkByVerifiedEmail: p.linkByVerifiedEmail,
-    allowedDomains: p.allowedDomains ?? '', requiredAmr: p.requiredAmr ?? '', acrValues: p.acrValues ?? '', allowUnmapped: p.allowUnmapped
+    allowedDomains: p.allowedDomains ?? '', requiredAmr: p.requiredAmr ?? '', acrValues: p.acrValues ?? '', allowUnmapped: p.allowUnmapped,
+    signOutAtProvider: p.signOutAtProvider
   }
   formError.value = ''
   discovery.value = null
@@ -84,6 +87,12 @@ const slugTouched = ref(false)
 const saved = computed(() => editing.value !== null && editing.value !== 'new' ? editing.value : null)
 const hasSecret = computed(() => editing.value !== null && editing.value !== 'new' && editing.value.hasSecret)
 const redirectUri = computed(() => `${redirectBase.value}/api/auth/sso/${form.value.slug || '…'}/callback`)
+// What to register at the provider for logout (AU5).
+const logoutUris = computed(() => [
+  { label: 'Post-logout redirect URI', value: `${redirectBase.value}/login`, description: 'Where its sign-out page sends people back to.' },
+  { label: 'Back-channel logout URI', value: `${redirectBase.value}/api/auth/sso/${form.value.slug || '…'}/backchannel`, description: 'Its server posts here when someone signs out there. The one to rely on.' },
+  { label: 'Front-channel logout URI', value: `${redirectBase.value}/api/auth/sso/${form.value.slug || '…'}/frontchannel`, description: 'For providers without back-channel logout (Entra). Best effort: browsers often block it.' }
+])
 
 function input(): IdentityProviderInput {
   const f = form.value
@@ -92,7 +101,7 @@ function input(): IdentityProviderInput {
     name: f.name.trim(), slug: f.slug.trim(), enabled: f.enabled, issuer: f.issuer.trim(), clientId: f.clientId.trim(), clientSecret: text(f.clientSecret),
     scopes: text(f.scopes), emailClaim: text(f.emailClaim), nameClaim: text(f.nameClaim), groupsClaim: text(f.groupsClaim),
     justInTime: f.justInTime, linkByVerifiedEmail: f.linkByVerifiedEmail, allowedDomains: text(f.allowedDomains), requiredAmr: text(f.requiredAmr), acrValues: text(f.acrValues),
-    allowUnmapped: f.allowUnmapped
+    allowUnmapped: f.allowUnmapped, signOutAtProvider: f.signOutAtProvider
   }
 }
 
@@ -233,6 +242,20 @@ async function copy(text: string) {
             <TInput v-model="form.clientSecret" type="password" autocomplete="off" :placeholder="hasSecret ? '••••••••' : ''" aria-label="Client secret" />
           </TFormField>
         </div>
+
+        <details>
+          <summary class="text-secondary">Logout</summary>
+          <div class="vstack gap-3 mt-3">
+            <TSwitch v-model="form.signOutAtProvider" label="Signing out of Gears signs out at the provider too"
+              description="Goes on to its sign-out page. Turn it off for providers people use for more than Gears, such as Google." />
+            <TFormField v-for="uri in logoutUris" :key="uri.label" :label="uri.label" :description="uri.description" class="mb-0">
+              <div class="d-flex gap-2">
+                <TInput :model-value="uri.value" readonly class="font-monospace flex-fill" :aria-label="uri.label" />
+                <TButton variant="outline" color="neutral" icon="copy" label="Copy" :disabled="!form.slug" @click="copy(uri.value)" />
+              </div>
+            </TFormField>
+          </div>
+        </details>
 
         <TSwitch v-model="form.justInTime" label="Create a Gears user at someone's first sign-in" />
         <TSwitch v-if="form.justInTime" v-model="form.allowUnmapped" label="Let in people it created whose groups match no mapping"
