@@ -177,6 +177,24 @@ public partial class SsoTests
     }
 
     [Fact]
+    public async Task AProviderRefusingTheRequestBeforeSignIn_SendsThemBack_WithItsReasonInTheLog()
+    {
+        using var app = NewApp();
+        await using var idp = await FakeIdentityProvider.StartAsync();
+        var admin = await app.ActivateAsync();
+        idp.ParRefusal = "The redirect_uri is not registered for this client.";
+        await AddProviderAsync(admin, idp, b => b["justInTime"] = true);
+
+        var browser = new Browser(app);
+        var start = await browser.SendAsync(HttpMethod.Get, $"/api/auth/sso/{Slug}/start");
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, start.StatusCode);
+        Assert.Equal($"/login?sso=SsoFailed&provider={Slug}", start.Headers.Location!.OriginalString);
+        Assert.False(browser.SignedIn);
+        var logged = Events(app).Last(e => e.Outcome == SignInOutcome.SsoFailed);
+        Assert.Contains("redirect_uri is not registered", logged.Detail);
+    }
+
+    [Fact]
     public async Task EveryFailedCheck_IsRefused_WithTheReasonInTheLog()
     {
         using var app = NewApp();

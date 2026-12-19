@@ -482,7 +482,8 @@ internal static class IdentityProviderEvents
         (["IDX21323", "IDX21321", "IDX21322", "IDX21324", "IDX21325", "IDX21326", "IDX21327", "IDX21328", "IDX21329", "IDX21349", "IDX21350"], "Nonce"),
         (["IDX10504", "IDX10503", "IDX10511", "IDX10500", "IDX10501", "IDX10508", "IDX14100", "IDX10517", "IDX10520", "IDX10696", "IDX10697", "IDX14102"], "Signature"),
         (["Correlation failed", "oauth state was missing or invalid"], "State"),
-        (["access_denied"], "Denied at the identity provider")
+        (["access_denied"], "Denied at the identity provider"),
+        (["IDX20803", "IDX20804", "IDX20807"], "Discovery")
     ];
 }
 

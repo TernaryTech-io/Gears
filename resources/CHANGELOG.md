@@ -10,6 +10,14 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-19
+- **Fixes to sign-in.**
+  - A server with a database from before AU9 didn't start: the SCIM token's column was
+    indexed, and creating the database makes indexes before it adds new columns. It isn't
+    indexed now.
+  - A provider refusing the sign-in request before the browser goes there (Pocket ID's pushed
+    authorization requests, for a redirect URI it doesn't know), or a discovery document that
+    can't be read, was an error page. It's now the login page's sign-in failure, with the
+    provider's reason in the sign-in log.
 - **Apps for people who aren't on the project (Authentication plan, AU11; issue #6).** Every
   edition.
   - A project's Owners give an environment's app to users or Gears groups (Members › App

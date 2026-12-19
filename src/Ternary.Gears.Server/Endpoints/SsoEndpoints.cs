@@ -91,7 +91,7 @@ internal static class SsoEndpoints
         // A browser navigation: to the provider, which sends the person back to the callback
         // (handled by the provider's scheme). With link, a token from POST …/link, for the
         // signed-in user it names.
-        api.MapGet("/auth/sso/{slug}/start", (string slug, string? next, string? link, IdentityProviderService providers,
+        api.MapGet("/auth/sso/{slug}/start", async (string slug, string? next, string? link, IdentityProviderService providers,
             IDataProtectionProvider protection, HttpContext context) =>
         {
             var provider = EnabledProvider(providers, slug);
@@ -116,9 +116,22 @@ internal static class SsoEndpoints
                 properties.Items[IdentityProviderEvents.LinkItem] = userId;
                 linkUser = userId;
             }
-            return provider.Kind == IdentityProviderKind.Saml
-                ? SamlSignIn.Start(context, provider, properties.RedirectUri, linkUser)
-                : Results.Challenge(properties, [IdentityProviderSchemes.SchemeOf(provider.Id)]);
+            if (provider.Kind == IdentityProviderKind.Saml)
+                return SamlSignIn.Start(context, provider, properties.RedirectUri, linkUser);
+            // The handler can call the provider before sending the browser there: its discovery
+            // document, and a pushed authorization request where the provider offers one (Pocket
+            // ID does), which it refuses for a redirect URI it doesn't know. Those fail here, not
+            // at the callback: the same way back, with the provider's reason in the log.
+            try
+            {
+                await context.ChallengeAsync(IdentityProviderSchemes.SchemeOf(provider.Id), properties);
+            }
+            catch (Exception e) when (e is not OperationCanceledException && !context.Response.HasStarted)
+            {
+                context.Response.Clear();
+                IdentityProviderEvents.Fail(context, provider, linkUser is not null, IdentityProviderEvents.Describe(e));
+            }
+            return Results.Empty;
         }).AllowAnonymous().RequireRateLimiting(GearsAuth.SignInRateLimit);
 
         // JSON, so another site can't start it: the address to go to, good for a few minutes.

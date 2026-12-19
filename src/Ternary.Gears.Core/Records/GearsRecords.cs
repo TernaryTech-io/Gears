@@ -366,8 +366,10 @@ public class IdentityProvider : RecordBase, IGearsRecord
     /// <summary>
     /// The SHA-256 of the bearer token the provider provisions with over SCIM (AU9), or
     /// <see langword="null"/> when it doesn't. The token itself is shown once, when made.
+    /// Not indexed: an instance has a handful of providers, and an index on a column added to a
+    /// table older Gears made stops the server starting (creating the database makes indexes
+    /// before <c>UpdateTables</c> adds the column).
     /// </summary>
-    [DbIndex]
     public string? ScimTokenHash { get; set; }
 
     /// <summary>When the SCIM token was made, in UTC.</summary>

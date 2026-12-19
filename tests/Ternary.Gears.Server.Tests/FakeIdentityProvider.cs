@@ -88,6 +88,12 @@ public sealed class FakeIdentityProvider : IAsyncDisposable
     /// </summary>
     public bool MultiTenant { get; set; }
 
+    /// <summary>
+    /// When set, discovery offers a pushed authorization request endpoint (as Pocket ID does),
+    /// and it refuses every request with this <c>error_description</c>.
+    /// </summary>
+    public string? ParRefusal { get; set; }
+
     /// <summary>Graph answers 403, as without GroupMember.Read.All.</summary>
     public bool GraphRefuses { get; set; }
 
@@ -113,7 +119,15 @@ public sealed class FakeIdentityProvider : IAsyncDisposable
 
     private void Map(WebApplication app)
     {
-        IResult Discovery() => Results.Json(new Dictionary<string, object>
+        IResult Discovery()
+        {
+            var document = DiscoveryDocument();
+            if (ParRefusal is not null)
+                document["pushed_authorization_request_endpoint"] = BaseUrl + "/par";
+            return Results.Json(document);
+        }
+        app.MapPost("/par", () => Results.BadRequest(new { error = "invalid_request", error_description = ParRefusal }));
+        Dictionary<string, object> DiscoveryDocument() => new()
         {
             ["issuer"] = MultiTenant ? BaseUrl + "/{tenantid}/v2.0" : BaseUrl,
             ["authorization_endpoint"] = BaseUrl + "/authorize",
@@ -128,7 +142,7 @@ public sealed class FakeIdentityProvider : IAsyncDisposable
             ["code_challenge_methods_supported"] = new[] { "S256" },
             ["token_endpoint_auth_methods_supported"] = new[] { "client_secret_basic", "client_secret_post" },
             ["backchannel_logout_supported"] = true
-        });
+        };
         app.MapGet("/.well-known/openid-configuration", Discovery);
         app.MapGet("/organizations/v2.0/.well-known/openid-configuration", Discovery);
 
