@@ -46,12 +46,28 @@ export interface LinkedLogin { providerId: string; name: string; slug: string | 
 /** Your ways to sign in. */
 export interface SignInMethods { hasPassword: boolean; breakGlass: boolean; links: LinkedLogin[]; available: ProviderButton[] }
 /** An identity provider as Settings › Sign-in shows it (never its secret). */
+export type IdentityProviderKind = 'Oidc' | 'Saml'
+/** A certificate, as Settings › Sign-in describes it. */
+export interface SamlCertificate { subject: string; notAfter: string; thumbprint: string }
+/** A SAML provider's own settings, and what to register at it. */
+export interface SamlProvider {
+  metadataUrl: string | null; ssoUrl: string | null; sloUrl: string | null; certificates: string; certificateDetails: SamlCertificate[]
+  subjectAttribute: string | null; trustEmails: boolean; metadataUri: string; singleLogoutUri: string; defaultEntityId: string
+}
+/** What a provider's SAML metadata says. */
+export interface SamlMetadata {
+  ok: boolean; entityId: string | null; ssoUrl: string | null; sloUrl: string | null; certificates: string; certificateDetails: SamlCertificate[]
+  wantsSignedRequests: boolean; problems: string[]
+}
 export interface IdentityProvider {
-  id: string; name: string; slug: string; kind: 'Oidc'; enabled: boolean; issuer: string; clientId: string; hasSecret: boolean
+  id: string; name: string; slug: string; kind: IdentityProviderKind; enabled: boolean; issuer: string; clientId: string; hasSecret: boolean
   scopes: string; emailClaim: string; nameClaim: string; groupsClaim: string; justInTime: boolean; linkByVerifiedEmail: boolean
   allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; allowUnmapped: boolean; signOutAtProvider: boolean
   redirectUri: string; postLogoutRedirectUri: string; backChannelLogoutUri: string; frontChannelLogoutUri: string
   links: number; mappings: number; updated: string
+  /** Whether the license's edition includes its kind (SAML: Department and Enterprise). */
+  included: boolean
+  saml: SamlProvider | null
 }
 export type GroupMappingTarget = 'Admin' | 'ProjectRole' | 'UserGroup'
 /** A row of a provider's mapping table; the names are null when what it points at is gone. */
@@ -65,6 +81,9 @@ export interface IdentityProviderInput {
   name: string; slug: string; enabled: boolean; issuer: string; clientId: string; clientSecret: string | null
   scopes: string | null; emailClaim: string | null; nameClaim: string | null; groupsClaim: string | null; justInTime: boolean; linkByVerifiedEmail: boolean
   allowedDomains: string | null; requiredAmr: string | null; acrValues: string | null; allowUnmapped: boolean; signOutAtProvider: boolean
+  kind?: IdentityProviderKind
+  samlMetadataUrl?: string | null; samlSsoUrl?: string | null; samlSloUrl?: string | null; samlCertificates?: string | null
+  subjectAttribute?: string | null; trustEmails?: boolean
 }
 /** What an issuer's discovery document says. */
 export interface Discovery {
@@ -1710,6 +1729,8 @@ export const api = {
   addGroupMapping: (providerId: string, input: GroupMappingInput) => request<GroupMapping[]>('POST', `/identity-providers/${providerId}/mappings`, input),
   deleteGroupMapping: (providerId: string, id: string) => request<GroupMapping[]>('DELETE', `/identity-providers/${providerId}/mappings/${id}`),
   discover: (issuer: string) => request<Discovery>('POST', '/identity-providers/discover', { issuer }),
+  /** Reads a SAML provider's metadata, from its address or as pasted. */
+  samlMetadata: (source: { url?: string; xml?: string }) => request<SamlMetadata>('POST', '/identity-providers/saml-metadata', source),
   signInSettings: () => request<SignInSettings>('GET', '/sign-in-settings'),
   saveSignInSettings: (passwordsForBreakGlassOnly: boolean) => request<SignInSettings>('PUT', '/sign-in-settings', { passwordsForBreakGlassOnly }),
   resetPassword: (id: string) => request<{ temporaryPassword: string }>('POST', `/users/${id}/reset-password`),

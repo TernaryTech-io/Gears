@@ -182,7 +182,9 @@ public class GearsSession : RecordBase, IGearsRecord
 public enum IdentityProviderKind
 {
     /// <summary>OpenID Connect (AU3).</summary>
-    Oidc
+    Oidc,
+    /// <summary>SAML 2.0 (AU6): Department and Enterprise.</summary>
+    Saml
 }
 
 /// <summary>
@@ -206,10 +208,13 @@ public class IdentityProvider : RecordBase, IGearsRecord
     /// <summary>Whether people can sign in with it.</summary>
     public bool Enabled { get; set; }
 
-    /// <summary>The issuer, whose <c>/.well-known/openid-configuration</c> describes the provider.</summary>
+    /// <summary>
+    /// The issuer, whose <c>/.well-known/openid-configuration</c> describes the provider; for SAML,
+    /// the provider's entity id.
+    /// </summary>
     public string Issuer { get; set; } = string.Empty;
 
-    /// <summary>The client id Gears is registered under.</summary>
+    /// <summary>The client id Gears is registered under; for SAML, Gears' own entity id at the provider.</summary>
     public string ClientId { get; set; } = string.Empty;
 
     /// <summary>The client secret, protected (see <c>ISecretProtector</c>).</summary>
@@ -218,14 +223,41 @@ public class IdentityProvider : RecordBase, IGearsRecord
     /// <summary>The scopes asked for, separated by spaces.</summary>
     public string Scopes { get; set; } = "openid profile email";
 
-    /// <summary>The claim holding the email.</summary>
+    /// <summary>The claim holding the email; for SAML, the attribute's name.</summary>
     public string EmailClaim { get; set; } = "email";
 
-    /// <summary>The claim holding the display name.</summary>
+    /// <summary>The claim holding the display name; for SAML, the attribute's name.</summary>
     public string NameClaim { get; set; } = "name";
 
-    /// <summary>The claim holding the user's groups (for AU4's mappings).</summary>
+    /// <summary>The claim holding the user's groups (for AU4's mappings); for SAML, the attribute's name.</summary>
     public string GroupsClaim { get; set; } = "groups";
+
+    /// <summary>SAML (AU6): where the provider's metadata was read from, to read it again.</summary>
+    public string? SamlMetadataUrl { get; set; }
+
+    /// <summary>SAML: the provider's single sign-on address (HTTP-Redirect binding).</summary>
+    public string? SamlSsoUrl { get; set; }
+
+    /// <summary>SAML: the provider's single logout address (HTTP-Redirect binding), if it has one.</summary>
+    public string? SamlSloUrl { get; set; }
+
+    /// <summary>SAML: the provider's signing certificates, base64 DER, one a line. Only these are trusted.</summary>
+    public string? SamlCertificates { get; set; }
+
+    /// <summary>
+    /// SAML: Gears' own certificate for this provider (PKCS #12, base64, protected): it signs Gears'
+    /// requests and decrypts encrypted assertions. Made when the provider is added.
+    /// </summary>
+    public string? SamlSpCertificate { get; set; }
+
+    /// <summary>SAML: the attribute that holds the user's immutable id, or empty for the persistent NameID.</summary>
+    public string? SubjectAttribute { get; set; }
+
+    /// <summary>
+    /// SAML: the provider vouches for its users' emails, so they count as verified (SAML has no
+    /// <c>email_verified</c>). Off by default.
+    /// </summary>
+    public bool TrustEmails { get; set; }
 
     /// <summary>Creates a Gears user at first sign-in (just-in-time), within the license's viewer cap.</summary>
     public bool JustInTime { get; set; }

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.RegularExpressions;
 using Ternary.Data;
 using Ternary.Gears.Licensing;
@@ -23,12 +25,20 @@ namespace Ternary.Gears.Users;
 /// <param name="RequiredAmr"><c>amr</c> values of which a token must carry one.</param>
 /// <param name="AcrValues">The <c>acr_values</c> to ask for.</param>
 /// <param name="AllowUnmapped">Let in people it created whose groups match none of its mappings.</param>
-/// <param name="SignOutAtProvider">Signing out of Gears signs out at the provider too.</param>
+/// <param name="SignOutAtProvider">Signing out of Gears signs out at the provider too (for SAML, single logout).</param>
+/// <param name="Kind">What it speaks; only when it's added.</param>
+/// <param name="SamlMetadataUrl">SAML: where its metadata was read from.</param>
+/// <param name="SamlSsoUrl">SAML: its single sign-on address.</param>
+/// <param name="SamlSloUrl">SAML: its single logout address.</param>
+/// <param name="SamlCertificates">SAML: its signing certificates, base64 or PEM, one a line.</param>
+/// <param name="SubjectAttribute">SAML: the attribute holding the user's immutable id, or empty for the NameID.</param>
+/// <param name="TrustEmails">SAML: count its emails as verified.</param>
 public sealed record IdentityProviderInput(
     string? Name, string? Slug, bool Enabled, string? Issuer, string? ClientId, string? ClientSecret,
     string? Scopes = null, string? EmailClaim = null, string? NameClaim = null, string? GroupsClaim = null,
     bool JustInTime = false, bool LinkByVerifiedEmail = false, string? AllowedDomains = null, string? RequiredAmr = null, string? AcrValues = null,
-    bool AllowUnmapped = false, bool SignOutAtProvider = false);
+    bool AllowUnmapped = false, bool SignOutAtProvider = false, IdentityProviderKind? Kind = null, string? SamlMetadataUrl = null, string? SamlSsoUrl = null,
+    string? SamlSloUrl = null, string? SamlCertificates = null, string? SubjectAttribute = null, bool TrustEmails = false);
 
 /// <summary>
 /// The instance's identity providers (Authentication plan, AU3): adding, changing and removing
@@ -45,8 +55,12 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
     public IReadOnlyList<IdentityProvider> List()
         => [.. db.Find<IdentityProvider>(q => q.ToList()).OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)];
 
-    /// <summary>The enabled providers, by name.</summary>
-    public IReadOnlyList<IdentityProvider> Enabled() => [.. List().Where(p => p.Enabled)];
+    /// <summary>The enabled providers the edition includes, by name: SAML ones only with Department and Enterprise.</summary>
+    public IReadOnlyList<IdentityProvider> Enabled() => [.. List().Where(p => p.Enabled && Included(p))];
+
+    /// <summary>Whether the license's edition includes the provider's kind.</summary>
+    public bool Included(IdentityProvider provider)
+        => provider.Kind != IdentityProviderKind.Saml || EditionFeatures.For(licenses.Status().Claims?.Edition ?? Edition.Community).Saml;
 
     /// <summary>A provider by id, or <see langword="null"/>.</summary>
     public IdentityProvider? Find(Key id) => db.Find<IdentityProvider>(q => q.FirstOrDefault(p => p.Id == id));
@@ -62,6 +76,15 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
     /// <exception cref="GearsException"><see cref="GearsError.NotFound"/>.</exception>
     public IdentityProvider Get(Key id) => Find(id) ?? throw new GearsException(GearsError.NotFound, "No such identity provider.");
 
+    /// <summary>A SAML provider's own certificate for Gears (PKCS #12), or <see langword="null"/>.</summary>
+    public byte[]? SamlSpCertificateOf(IdentityProvider provider)
+        => provider.SamlSpCertificate is { Length: > 0 } stored ? Convert.FromBase64String(protector.Unprotect(stored)) : null;
+
+    /// <summary>A SAML provider's signing certificates, as they're stored.</summary>
+    public static IReadOnlyList<X509Certificate2> SamlCertificatesOf(IdentityProvider provider)
+        => [.. (provider.SamlCertificates ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(c => X509CertificateLoader.LoadCertificate(Convert.FromBase64String(c)))];
+
     /// <summary>The provider's client secret, or <see langword="null"/>.</summary>
     public string? ClientSecretOf(IdentityProvider provider)
         => provider.ClientSecret is { Length: > 0 } secret ? protector.Unprotect(secret) : null;
@@ -72,7 +95,8 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
     /// <exception cref="GearsException">The settings aren't valid, or the license is read-only.</exception>
     public IdentityProvider Create(IdentityProviderInput input, bool allowHttp = false)
     {
-        var saved = db.Insert(Apply(new IdentityProvider { Kind = IdentityProviderKind.Oidc }, input, allowHttp, isNew: true));
+        var provider = new IdentityProvider { Kind = input.Kind ?? IdentityProviderKind.Oidc };
+        var saved = db.Insert(Apply(provider, input, allowHttp, isNew: true));
         Changed?.Invoke(saved.Id);
         return saved;
     }
@@ -176,8 +200,13 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
     {
         licenses.EnsureWritable();
         var edition = licenses.Status().Claims?.Edition ?? Edition.Community;
-        if (!EditionFeatures.For(edition).Oidc)
+        if (input.Kind is { } kind && kind != provider.Kind)
+            throw new GearsException(GearsError.Validation, "A provider's kind can't change: add another.");
+        var saml = provider.Kind == IdentityProviderKind.Saml;
+        if (!saml && !EditionFeatures.For(edition).Oidc)
             throw new GearsException(GearsError.Forbidden, "This edition doesn't include sign-in with OpenID Connect.");
+        if (saml && !EditionFeatures.For(edition).Saml)
+            throw new GearsException(GearsError.Forbidden, "Sign-in with SAML 2.0 comes with the Department and Enterprise editions.");
 
         List<string> problems = [];
         var name = input.Name?.Trim() ?? string.Empty;
@@ -189,26 +218,46 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
         else if (FindBySlug(slug) is { } other && other.Id != provider.Id)
             problems.Add($"Another identity provider has the slug {slug}.");
         var issuer = input.Issuer?.Trim() ?? string.Empty;
-        if (!Uri.TryCreate(issuer, UriKind.Absolute, out var issuerUri) || issuerUri.Scheme is not ("https" or "http")
-            || !string.IsNullOrEmpty(issuerUri.Query) || !string.IsNullOrEmpty(issuerUri.Fragment))
-            problems.Add("The issuer is the provider's https address, such as https://id.example.com.");
-        else if (issuerUri.Scheme == "http" && !allowHttp)
-            problems.Add("The issuer must be an https address.");
         var clientId = input.ClientId?.Trim() ?? string.Empty;
-        if (clientId.Length == 0)
-            problems.Add("Enter the client id the provider gave Gears.");
         var secret = input.ClientSecret?.Trim();
-        var hasSecret = !string.IsNullOrEmpty(secret) || (!isNew && !string.IsNullOrEmpty(provider.ClientSecret));
-        if (input.Enabled && !hasSecret)
-            problems.Add("Enter the client secret: Gears signs in as a confidential client.");
         var scopes = Words(string.IsNullOrWhiteSpace(input.Scopes) ? "openid profile email" : input.Scopes);
-        if (!scopes.Contains("openid"))
-            problems.Add("The scopes must include openid.");
+        SamlSettings? samlSettings = null;
+        if (saml)
+        {
+            if (issuer.Length is 0 or > 1024)
+                problems.Add("Enter the provider's entity id, from its metadata.");
+            if (clientId.Length is 0 or > 1024)
+                problems.Add("Enter Gears' entity id at the provider.");
+            samlSettings = ReadSaml(input, allowHttp, problems);
+            if (!string.IsNullOrWhiteSpace(input.RequiredAmr) || !string.IsNullOrWhiteSpace(input.AcrValues))
+                problems.Add("A second factor (amr, acr_values) is for OpenID Connect providers: a SAML provider asks for it on its side.");
+        }
+        else
+        {
+            if (!Uri.TryCreate(issuer, UriKind.Absolute, out var issuerUri) || issuerUri.Scheme is not ("https" or "http")
+                || !string.IsNullOrEmpty(issuerUri.Query) || !string.IsNullOrEmpty(issuerUri.Fragment))
+                problems.Add("The issuer is the provider's https address, such as https://id.example.com.");
+            else if (issuerUri.Scheme == "http" && !allowHttp)
+                problems.Add("The issuer must be an https address.");
+            if (clientId.Length == 0)
+                problems.Add("Enter the client id the provider gave Gears.");
+            var hasSecret = !string.IsNullOrEmpty(secret) || (!isNew && !string.IsNullOrEmpty(provider.ClientSecret));
+            if (input.Enabled && !hasSecret)
+                problems.Add("Enter the client secret: Gears signs in as a confidential client.");
+            if (!scopes.Contains("openid"))
+                problems.Add("The scopes must include openid.");
+            if (input.TrustEmails || !string.IsNullOrWhiteSpace(input.SubjectAttribute))
+                problems.Add("Trusting emails and a subject attribute are for SAML providers: OpenID Connect has email_verified and sub.");
+        }
         var domains = Words(input.AllowedDomains);
         if (domains.FirstOrDefault(d => !DomainPattern().IsMatch(d)) is { } bad)
             problems.Add($"{bad} isn't an email domain (such as example.com).");
         if (input.LinkByVerifiedEmail && domains.Count == 0)
             problems.Add("Linking by email needs the email domains it trusts.");
+        if (saml && input.LinkByVerifiedEmail && !input.TrustEmails)
+            problems.Add("Linking by email needs the provider's emails trusted as verified: SAML doesn't say whether they are.");
+        if (saml && input.JustInTime && domains.Count > 0 && !input.TrustEmails)
+            problems.Add("Email domains for new users need the provider's emails trusted as verified: SAML doesn't say whether they are.");
         if (input.JustInTime && domains.Count == 0 && IsOpenToAnyone(issuer))
             problems.Add("Anyone can have an account at this provider: list the email domains that may create users.");
         if (problems.Count > 0)
@@ -219,8 +268,19 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
         provider.Enabled = input.Enabled;
         provider.Issuer = issuer;
         provider.ClientId = clientId;
-        if (!string.IsNullOrEmpty(secret))
+        if (!saml && !string.IsNullOrEmpty(secret))
             provider.ClientSecret = protector.Protect(secret);
+        if (samlSettings is { } s)
+        {
+            provider.SamlMetadataUrl = s.MetadataUrl;
+            provider.SamlSsoUrl = s.SsoUrl;
+            provider.SamlSloUrl = s.SloUrl;
+            provider.SamlCertificates = s.Certificates;
+            provider.SubjectAttribute = s.SubjectAttribute;
+            provider.TrustEmails = input.TrustEmails;
+            // Gears' own key pair for this provider, made once.
+            provider.SamlSpCertificate ??= protector.Protect(Convert.ToBase64String(NewSpCertificate(slug)));
+        }
         provider.Scopes = string.Join(' ', scopes);
         provider.EmailClaim = Claim(input.EmailClaim, "email");
         provider.NameClaim = Claim(input.NameClaim, "name");
@@ -237,6 +297,78 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
     }
 
     private static string Claim(string? value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
+
+    private sealed record SamlSettings(string? MetadataUrl, string SsoUrl, string? SloUrl, string Certificates, string? SubjectAttribute);
+
+    /// <summary>A SAML provider's addresses and certificates, checked; the problems go in <paramref name="problems"/>.</summary>
+    private static SamlSettings? ReadSaml(IdentityProviderInput input, bool allowHttp, List<string> problems)
+    {
+        string? Address(string? value, string what, bool required)
+        {
+            var text = value?.Trim() ?? string.Empty;
+            if (text.Length == 0)
+            {
+                if (required)
+                    problems.Add($"Enter the provider's {what}, from its metadata.");
+                return null;
+            }
+            if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http") || (uri.Scheme == "http" && !allowHttp))
+            {
+                problems.Add($"The {what} must be an https address.");
+                return null;
+            }
+            return text;
+        }
+        var metadata = Address(input.SamlMetadataUrl, "metadata address", false);
+        var sso = Address(input.SamlSsoUrl, "single sign-on address", true);
+        var slo = Address(input.SamlSloUrl, "single logout address", false);
+        List<string> certificates = [];
+        foreach (var block in SplitCertificates(input.SamlCertificates))
+        {
+            try
+            {
+                using var certificate = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(block));
+                certificates.Add(Convert.ToBase64String(certificate.RawData));
+            }
+            catch (Exception e) when (e is FormatException or CryptographicException)
+            {
+                problems.Add("A signing certificate couldn't be read: paste each in base64 or PEM.");
+            }
+        }
+        if (certificates.Count == 0)
+            problems.Add("Enter the provider's signing certificate, from its metadata: Gears trusts only the certificates given here.");
+        if (input.SignOutAtProvider && slo is null)
+            problems.Add("Single logout needs the provider's single logout address.");
+        var subject = string.IsNullOrWhiteSpace(input.SubjectAttribute) ? null : input.SubjectAttribute.Trim();
+        return sso is null ? null : new SamlSettings(metadata, sso, slo, string.Join('\n', certificates.Distinct()), subject);
+    }
+
+    /// <summary>Certificates pasted as PEM blocks, or as base64 one a line.</summary>
+    private static IEnumerable<string> SplitCertificates(string? text)
+    {
+        var value = text ?? string.Empty;
+        if (value.Contains("-----BEGIN", StringComparison.Ordinal))
+            return PemPattern().Matches(value).Select(m => WhiteSpacePattern().Replace(m.Groups[1].Value, string.Empty));
+        return value.Split(['\n', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(c => WhiteSpacePattern().Replace(c, string.Empty)).Where(c => c.Length > 0);
+    }
+
+    /// <summary>A self-signed RSA certificate for Gears at a SAML provider, good for ten years (PKCS #12, no password).</summary>
+    private byte[] NewSpCertificate(string slug)
+    {
+        using var rsa = RSA.Create(3072);
+        var request = new CertificateRequest($"CN=Gears SAML ({slug})", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, critical: true));
+        var now = clock.GetUtcNow();
+        using var certificate = request.CreateSelfSigned(now.AddDays(-1), now.AddYears(10));
+        return certificate.Export(X509ContentType.Pkcs12);
+    }
+
+    [GeneratedRegex(@"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", RegexOptions.Singleline)]
+    private static partial Regex PemPattern();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex WhiteSpacePattern();
 
     [GeneratedRegex("^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")]
     private static partial Regex SlugPattern();

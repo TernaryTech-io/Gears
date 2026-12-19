@@ -239,7 +239,8 @@ out of Gears with "sign out at provider" on ends the Pocket ID session.
 ### AU6: SAML 2.0
 
 - **A SAML library,** chosen at the start of the phase after a licence check (ITfoxtec.Identity.Saml2
-  or Sustainsys.Saml2). Its notice goes in `THIRD-PARTY-NOTICES.md`.
+  or Sustainsys.Saml2). Its notice goes in `THIRD-PARTY-NOTICES.md`. *Chosen 2026-12-18:
+  ITfoxtec.Identity.Saml2 (see the log).*
 - **Setup:**
   - the identity provider is set up from its metadata URL or XML;
   - Gears publishes service-provider metadata at `/api/auth/sso/{slug}/metadata`;
@@ -374,7 +375,7 @@ renamed login still finds the same user.
 | AU3 | OpenID Connect | built, 2026-12-18 (see the log). The exit check with Pocket ID by hand is still to do |
 | AU4 | Group and role mapping | built, 2026-12-18 (see the log). The exit check with Pocket ID groups by hand is still to do |
 | AU5 | Logout | built, 2026-12-18 (see the log). The exit check with Pocket ID by hand is still to do |
-| AU6 | SAML 2.0 | planned |
+| AU6 | SAML 2.0 | built, 2026-12-18 (see the log). The exit check with FusionAuth by hand is still to do |
 | AU7 | More providers | planned |
 | AU8 | The CLI with SSO | planned |
 | AU9 | SCIM provisioning | later |
@@ -667,4 +668,100 @@ renamed login still finds the same user.
       protected.
   - **Not done:** the Studio doesn't tell the person that the provider's sign-out page is next.
     It just goes there.
+- 2026-12-18: **AU6 built.** Not yet tried with FusionAuth by hand (the exit check).
+  - **The library: ITfoxtec.Identity.Saml2 4.23.1** (BSD 3-Clause; its notice is in
+    `THIRD-PARTY-NOTICES.md`).
+    - It's maintained, targets .NET 10, and OSV lists no advisories for it.
+    - Sustainsys.Saml2 has three advisories: token replay, issuer validation and subject
+      confirmation. Aggregators also list a 2026 signature flaw in its HTTP-Redirect binding. Its
+      v3 isn't out.
+    - ITfoxtec works below the handler level. That fits Gears' own sign-in flow, and it plays the
+      identity provider in the tests.
+    - It needs IdentityModel 8.23, so the whole family moved from 8.21 to 8.23.0 (Core's pin
+      too), and the local feed was repacked.
+  - **Records:**
+    - `IdentityProviderKind.Saml`. `Issuer` is the provider's entity id, and `ClientId` is
+      Gears' entity id at the provider; empty means Gears' metadata address.
+    - New fields:
+      - `SamlMetadataUrl`, `SamlSsoUrl`, `SamlSloUrl`;
+      - `SamlCertificates`: the provider's signing certificates, pinned;
+      - `SamlSpCertificate`: Gears' own RSA 3072 key pair for the provider, self-signed for ten
+        years, protected;
+      - `SubjectAttribute`, `TrustEmails`.
+  - **Editions:** SAML is for Department and Enterprise.
+    - Adding or changing a SAML provider is refused in other editions.
+    - `Enabled()` leaves out SAML providers when the edition lacks SAML, so they drop off the
+      sign-in page and their answers are refused.
+    - Settings › Sign-in marks such a provider "Not in this edition".
+  - **Setup:**
+    - `POST /api/identity-providers/saml-metadata` reads the provider's metadata, from its
+      address or pasted, and fills in the entity id, single sign-on and logout addresses, and
+      certificates. It needs single sign-on by HTTP-Redirect.
+    - Gears publishes its metadata at `/api/auth/sso/{slug}/metadata`: its certificate for
+      signing and encryption, the ACS (HTTP-POST), a persistent NameID, and single logout when
+      it's on.
+  - **Sign-in:**
+    - `/start` sends a signed `AuthnRequest` by HTTP-Redirect, asking for a persistent NameID.
+    - The request is remembered in a time-limited, protected `gears.saml.{slug}` cookie that
+      lasts 10 minutes. It's `SameSite=None; Secure` over HTTPS, and `Lax` over plain http.
+    - The answer comes back to `/acs`, which the fresh-session guard covers.
+  - **The checks:**
+    - **Shape, before the library:** one Response, exactly one assertion (plain or
+      encrypted), and signatures only on the response or that assertion, each naming its own
+      element. This guards against signature wrapping.
+    - **The library:** the signature, against the pinned certificates only (no chain, nothing
+      from the message); SHA-256 and up (SHA-1 refused); the issuer; the audience; the
+      conditions' times; decryption.
+    - **Then Gears:**
+      - a signature present on the response or the assertion;
+      - `InResponseTo` against this browser's request;
+      - `Destination` and the bearer confirmation's `Recipient`, both the ACS;
+      - the confirmation not expired;
+      - the request id and the assertion id each used once.
+  - **Identity:**
+    - The subject is the persistent (or unspecified) NameID, or the configured attribute. Email
+      and transient NameIDs are refused.
+    - Email, name and groups come from the named attributes. Mapping and just-in-time sign-in
+      are AU3's and AU4's.
+    - An email counts as verified only with `TrustEmails`, because SAML doesn't say. Linking by
+      email, and email domains for new users, need it.
+  - **Not offered:** sign-in started at the provider (IdP-initiated). An answer without this
+    browser's request is refused ("State"). The plan had it off by default; it isn't built.
+  - **Single logout:** the provider's "sign out at provider" setting (`SignOutAtProvider`), off
+    by default for SAML.
+    - Signing out of Gears sends a signed `LogoutRequest` with the NameID and `SessionIndex`.
+      Both are kept on the session: the NameID protected in `ProviderIdToken`, the
+      `SessionIndex` in `ProviderSessionId`.
+    - `/slo` takes the provider's answer and returns to `/login`.
+    - It also takes the provider's own `LogoutRequest`, which must be signed. That ends the
+      sessions with its `SessionIndex`, or the NameID's sessions when there's none, and is
+      answered.
+  - **Studio:** "SAML 2.0" next to "OpenID Connect" on Settings › Sign-in. The SAML form has:
+    - the metadata's address, with Read, or the metadata pasted;
+    - the entity id, single sign-on address and certificates;
+    - Gears' entity id, metadata, ACS and single logout addresses, to copy;
+    - the single logout switch, and the "count its emails as verified" switch;
+    - attribute names, and the subject attribute.
+  - **Tests (`SsoSamlTests`, with `FakeSamlIdentityProvider` built on the library's identity
+    provider side):**
+    - Sign-in: Gears' request is signed and asks for a persistent NameID; just-in-time sign-in
+      with a mapped group; an encrypted, assertion-signed answer.
+    - Refusals:
+      - unsigned, another certificate, SHA-1, an answer changed after signing;
+      - wrong audience, issuer, recipient, destination or `InResponseTo`;
+      - expired;
+      - the provider's refusal;
+      - an email NameID;
+      - two kinds of signature wrapping;
+      - a replay;
+      - an answer posted into a browser that didn't ask.
+    - Editions and the checks on settings, PEM certificates, linking by a trusted email, and the
+      kind not changing.
+    - Single logout both ways, with an unsigned logout request refused.
+  - **Not done:**
+    - Gears' certificate for a provider is never renewed. It lasts ten years. Renewing it would
+      need the new certificate registered at the provider.
+    - Metadata isn't read again on its own, and metadata signatures aren't checked. The admin
+      reads it over HTTPS.
+    - The Artifact binding isn't offered.
 

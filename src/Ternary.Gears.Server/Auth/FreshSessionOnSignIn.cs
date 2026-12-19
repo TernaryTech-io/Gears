@@ -37,13 +37,13 @@ internal sealed class FreshSessionOnSignIn(RequestDelegate next, IOptionsMonitor
             await store.RemoveAsync(oldSession, context, CancellationToken.None);
     }
 
-    /// <summary>A sign-in endpoint (POST), or an identity provider's callback (<c>/api/auth/sso/{slug}/callback</c>, by POST or GET).</summary>
+    /// <summary>A sign-in endpoint (POST), an identity provider's callback (<c>/api/auth/sso/{slug}/callback</c>, by POST or GET), or a SAML provider's assertion consumer service (<c>…/acs</c>, by POST).</summary>
     private static bool IsSignIn(HttpRequest request)
     {
         if (HttpMethods.IsPost(request.Method) && SignInPaths.Any(p => request.Path.Equals(p, StringComparison.OrdinalIgnoreCase)))
             return true;
         var segments = (request.Path.Value ?? string.Empty).ToLowerInvariant().Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return (HttpMethods.IsPost(request.Method) || HttpMethods.IsGet(request.Method))
-            && segments is ["api", "auth", "sso", _, "callback"];
+        return ((HttpMethods.IsPost(request.Method) || HttpMethods.IsGet(request.Method)) && segments is ["api", "auth", "sso", _, "callback"])
+            || (HttpMethods.IsPost(request.Method) && segments is ["api", "auth", "sso", _, "acs"]);
     }
 }

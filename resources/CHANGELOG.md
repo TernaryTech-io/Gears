@@ -10,6 +10,15 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-18
+- **Sign-in with SAML 2.0 identity providers (Authentication plan, AU6), for Department and
+  Enterprise.**
+  - Set a provider up from its metadata, and give it Gears' metadata.
+  - Answers must be signed, with SHA-256 or better, by the provider's own certificates. They're
+    checked against signature wrapping, and for audience, issuer, recipient, destination,
+    expiry, the request this browser sent, and replays.
+  - Encrypted assertions are taken. Single logout works both ways when it's on.
+  - Group mappings and just-in-time users work as for OpenID Connect.
+  - New library: ITfoxtec.Identity.Saml2 (BSD 3-Clause). IdentityModel moves to 8.23.0.
 - **Logout with identity providers (Authentication plan, AU5).**
   - Signing out of Gears can go on to the provider's sign-out page.
   - The provider's back-channel logout (OpenID Connect Back-Channel Logout 1.0) ends the Gears

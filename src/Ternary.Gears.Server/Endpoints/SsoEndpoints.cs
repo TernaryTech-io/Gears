@@ -27,7 +27,23 @@ public sealed record IdentityProviderDto(
     string Id, string Name, string Slug, IdentityProviderKind Kind, bool Enabled, string Issuer, string ClientId, bool HasSecret,
     string Scopes, string EmailClaim, string NameClaim, string GroupsClaim, bool JustInTime, bool LinkByVerifiedEmail,
     string? AllowedDomains, string? RequiredAmr, string? AcrValues, bool AllowUnmapped, bool SignOutAtProvider, string RedirectUri,
-    string PostLogoutRedirectUri, string BackChannelLogoutUri, string FrontChannelLogoutUri, int Links, int Mappings, DateTime Updated);
+    string PostLogoutRedirectUri, string BackChannelLogoutUri, string FrontChannelLogoutUri, int Links, int Mappings, DateTime Updated,
+    bool Included, SamlProviderDto? Saml);
+
+/// <summary>A SAML provider's own settings, and what to register at it (AU6).</summary>
+public sealed record SamlProviderDto(
+    string? MetadataUrl, string? SsoUrl, string? SloUrl, string Certificates, IReadOnlyList<SamlCertificateDto> CertificateDetails,
+    string? SubjectAttribute, bool TrustEmails, string MetadataUri, string SingleLogoutUri, string DefaultEntityId);
+
+/// <summary>A certificate, as Settings › Sign-in describes it.</summary>
+public sealed record SamlCertificateDto(string Subject, DateTime NotAfter, string Thumbprint);
+
+/// <summary>What a provider's SAML metadata says, and what Gears needs that it lacks.</summary>
+public sealed record SamlMetadataDto(
+    bool Ok, string? EntityId, string? SsoUrl, string? SloUrl, string Certificates, IReadOnlyList<SamlCertificateDto> CertificateDetails,
+    bool WantsSignedRequests, IReadOnlyList<string> Problems);
+
+public sealed record SamlMetadataRequest(string? Url, string? Xml);
 
 /// <summary>A row of a provider's mapping table, with the names of what it gives (null when it's gone).</summary>
 public sealed record GroupMappingDto(string Id, string Group, GroupMappingTarget Target, string? ProjectId, string? ProjectName, ProjectRole? Role,
@@ -66,6 +82,7 @@ internal static class SsoEndpoints
         {
             var provider = EnabledProvider(providers, slug);
             var properties = new AuthenticationProperties { RedirectUri = IdentityProviderEvents.LocalPath(next) ?? "/projects" };
+            string? linkUser = null;
             if (link is not null)
             {
                 string userId;
@@ -83,8 +100,11 @@ internal static class SsoEndpoints
                     return Results.Redirect("/account?link=Expired");
                 properties.RedirectUri = "/account";
                 properties.Items[IdentityProviderEvents.LinkItem] = userId;
+                linkUser = userId;
             }
-            return Results.Challenge(properties, [IdentityProviderSchemes.SchemeOf(provider.Id)]);
+            return provider.Kind == IdentityProviderKind.Saml
+                ? SamlSignIn.Start(context, provider, properties.RedirectUri, linkUser)
+                : Results.Challenge(properties, [IdentityProviderSchemes.SchemeOf(provider.Id)]);
         }).AllowAnonymous().RequireRateLimiting(GearsAuth.SignInRateLimit);
 
         // JSON, so another site can't start it: the address to go to, good for a few minutes.
@@ -104,7 +124,7 @@ internal static class SsoEndpoints
         api.MapPost("/auth/sso/{slug}/backchannel", async (string slug, IdentityProviderService providers, HttpContext context, ILogger<IdentityProviderSchemes> logger) =>
         {
             context.Response.Headers.CacheControl = "no-store";
-            if (providers.FindBySlug(slug) is not { } provider)
+            if (providers.FindBySlug(slug) is not { Kind: IdentityProviderKind.Oidc } provider)
                 return Results.NotFound();
             var form = context.Request.HasFormContentType ? await context.Request.ReadFormAsync(context.RequestAborted) : null;
             var token = form?["logout_token"].ToString();
@@ -126,7 +146,7 @@ internal static class SsoEndpoints
         {
             context.Response.Headers.CacheControl = "no-cache, no-store";
             context.Response.Headers.Pragma = "no-cache";
-            if (providers.FindBySlug(slug) is not { } provider)
+            if (providers.FindBySlug(slug) is not { Kind: IdentityProviderKind.Oidc } provider)
                 return Results.NotFound();
             // Entra sends the sid without the issuer, so the issuer is checked only when it's there.
             if (!string.IsNullOrEmpty(iss) && !SameIssuer(iss, provider, context))
@@ -141,6 +161,27 @@ internal static class SsoEndpoints
                 await context.SignOutAsync(GearsAuth.Cookie);
             return Results.Content("<!DOCTYPE html><title>Signed out</title>", "text/html");
         }).AllowAnonymous();
+
+        // SAML (AU6): the assertion consumer service, Gears' metadata, and single logout.
+        api.MapPost("/auth/sso/{slug}/acs", async (string slug, IdentityProviderService providers, HttpContext context) =>
+        {
+            if (providers.FindBySlug(slug) is not { Kind: IdentityProviderKind.Saml } provider || !providers.Enabled().Any(p => p.Id == provider.Id))
+            {
+                IdentityProviderEvents.Fail(context, null, false, $"No SAML provider {slug} is turned on.");
+                return;
+            }
+            await SamlSignIn.AcsAsync(context, provider);
+        }).AllowAnonymous().DisableAntiforgery().RequireRateLimiting(GearsAuth.SignInRateLimit);
+
+        api.MapGet("/auth/sso/{slug}/metadata", (string slug, IdentityProviderService providers, HttpContext context) =>
+            providers.FindBySlug(slug) is { Kind: IdentityProviderKind.Saml } provider
+                ? Results.Content(SamlSignIn.Metadata(context, provider), "application/samlmetadata+xml")
+                : Results.NotFound()).AllowAnonymous();
+
+        api.MapMethods("/auth/sso/{slug}/slo", ["GET", "POST"], async (string slug, IdentityProviderService providers, HttpContext context) =>
+            providers.FindBySlug(slug) is { Kind: IdentityProviderKind.Saml } provider
+                ? await SamlSignIn.SingleLogoutAsync(context, provider)
+                : Results.NotFound()).AllowAnonymous().DisableAntiforgery();
 
         api.MapGet("/auth/logins", (UserService users, IdentityProviderService providers, HttpContext context) =>
             Results.Ok(MethodsOf(context.CurrentUser(), users, providers))).RequireAuthorization();
@@ -162,12 +203,14 @@ internal static class SsoEndpoints
         admin.MapPost("", (IdentityProviderInput input, IdentityProviderService providers, HttpContext context) =>
         {
             context.RequireAdmin();
-            return Results.Ok(Dto(providers.Create(input, IdentityProviderSchemes.AllowsHttp(context.RequestServices)), providers, context));
+            return Results.Ok(Dto(providers.Create(WithEntityId(input, context), IdentityProviderSchemes.AllowsHttp(context.RequestServices)), providers, context));
         });
         admin.MapPut("/{id}", (string id, IdentityProviderInput input, IdentityProviderService providers, HttpContext context) =>
         {
             context.RequireAdmin();
-            return Results.Ok(Dto(providers.Update(ParseId(id), input, IdentityProviderSchemes.AllowsHttp(context.RequestServices)), providers, context));
+            var existing = providers.Get(ParseId(id));
+            return Results.Ok(Dto(providers.Update(existing.Id, WithEntityId(input with { Kind = input.Kind ?? existing.Kind }, context),
+                IdentityProviderSchemes.AllowsHttp(context.RequestServices)), providers, context));
         });
         admin.MapDelete("/{id}", (string id, IdentityProviderService providers, HttpContext context) =>
         {
@@ -193,6 +236,11 @@ internal static class SsoEndpoints
             var provider = providers.Get(ParseId(id));
             mappings.Delete(provider.Id, Key.TryParse(mappingId, out var key) ? key : throw new GearsException(GearsError.NotFound, "No such mapping."));
             return Results.Ok(MappingsOf(provider.Id, context));
+        });
+        admin.MapPost("/saml-metadata", async (SamlMetadataRequest request, IHttpClientFactory http, HttpContext context, CancellationToken token) =>
+        {
+            context.RequireAdmin();
+            return Results.Ok(await ReadSamlMetadataAsync(request, http, IdentityProviderSchemes.AllowsHttp(context.RequestServices), token));
         });
         admin.MapPost("/discover", async (DiscoverRequest request, IHttpClientFactory http, HttpContext context, CancellationToken token) =>
         {
@@ -245,12 +293,80 @@ internal static class SsoEndpoints
     private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
     private static IdentityProviderDto Dto(IdentityProvider p, IdentityProviderService providers, HttpContext context)
-        => new(p.Id.ToString(), p.Name, p.Slug, p.Kind, p.Enabled, p.Issuer, p.ClientId, !string.IsNullOrEmpty(p.ClientSecret),
+    {
+        var saml = p.Kind == IdentityProviderKind.Saml;
+        var publicBase = PublicBase(context);
+        return new(p.Id.ToString(), p.Name, p.Slug, p.Kind, p.Enabled, p.Issuer, p.ClientId, !string.IsNullOrEmpty(p.ClientSecret),
             p.Scopes, p.EmailClaim, p.NameClaim, p.GroupsClaim, p.JustInTime, p.LinkByVerifiedEmail, p.AllowedDomains, p.RequiredAmr, p.AcrValues,
-            p.AllowUnmapped, p.SignOutAtProvider, PublicBase(context) + IdentityProviderSchemes.CallbackPath(p.Slug),
-            PublicBase(context) + IdentityProviderSchemes.PostLogoutPath, PublicBase(context) + IdentityProviderSchemes.BackChannelPath(p.Slug),
-            PublicBase(context) + IdentityProviderSchemes.FrontChannelPath(p.Slug), providers.LinkCount(p.Id),
-            context.RequestServices.GetRequiredService<GroupMappingService>().List(p.Id).Count, Utc(p.Updated));
+            p.AllowUnmapped, p.SignOutAtProvider, publicBase + (saml ? SamlSignIn.AcsPath(p.Slug) : IdentityProviderSchemes.CallbackPath(p.Slug)),
+            publicBase + IdentityProviderSchemes.PostLogoutPath, publicBase + IdentityProviderSchemes.BackChannelPath(p.Slug),
+            publicBase + IdentityProviderSchemes.FrontChannelPath(p.Slug), providers.LinkCount(p.Id),
+            context.RequestServices.GetRequiredService<GroupMappingService>().List(p.Id).Count, Utc(p.Updated), providers.Included(p),
+            saml
+                ? new SamlProviderDto(p.SamlMetadataUrl, p.SamlSsoUrl, p.SamlSloUrl, p.SamlCertificates ?? string.Empty,
+                    Details(IdentityProviderService.SamlCertificatesOf(p)), p.SubjectAttribute, p.TrustEmails, publicBase + SamlSignIn.MetadataPath(p.Slug),
+                    publicBase + SamlSignIn.SloPath(p.Slug), publicBase + SamlSignIn.MetadataPath(p.Slug))
+                : null);
+    }
+
+    /// <summary>A SAML provider's input with Gears' entity id filled in, when it's left empty: Gears' metadata address.</summary>
+    private static IdentityProviderInput WithEntityId(IdentityProviderInput input, HttpContext context)
+        => input.Kind == IdentityProviderKind.Saml && string.IsNullOrWhiteSpace(input.ClientId) && !string.IsNullOrWhiteSpace(input.Slug)
+            ? input with { ClientId = PublicBase(context) + SamlSignIn.MetadataPath(input.Slug.Trim().ToLowerInvariant()) }
+            : input;
+
+    private static IReadOnlyList<SamlCertificateDto> Details(IEnumerable<System.Security.Cryptography.X509Certificates.X509Certificate2> certificates)
+        => [.. certificates.Select(c => new SamlCertificateDto(c.Subject, c.NotAfter.ToUniversalTime(), c.Thumbprint))];
+
+    /// <summary>Reads a SAML provider's metadata, from its address or as pasted, for Settings › Sign-in to fill in.</summary>
+    private static async Task<SamlMetadataDto> ReadSamlMetadataAsync(SamlMetadataRequest request, IHttpClientFactory http, bool allowHttp, CancellationToken token)
+    {
+        static SamlMetadataDto Failed(string problem) => new(false, null, null, null, string.Empty, [], false, [problem]);
+        var xml = request.Xml?.Trim();
+        if (string.IsNullOrEmpty(xml))
+        {
+            var url = request.Url?.Trim() ?? string.Empty;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http"))
+                return Failed("Enter the metadata's address, or paste the metadata.");
+            if (uri.Scheme == "http" && !allowHttp)
+                return Failed("The metadata's address must be https.");
+            try
+            {
+                using var response = await http.CreateClient(IdentityProviderSchemes.HttpClientName).GetAsync(uri, token);
+                response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength > 1_000_000)
+                    return Failed("The metadata is larger than 1 MB.");
+                xml = await response.Content.ReadAsStringAsync(token);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return Failed($"The metadata couldn't be read: {e.Message}");
+            }
+        }
+        ITfoxtec.Identity.Saml2.Schemas.Metadata.EntityDescriptor entity;
+        try
+        {
+            entity = new ITfoxtec.Identity.Saml2.Schemas.Metadata.EntityDescriptor().ReadIdPSsoDescriptor(xml);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return Failed($"That isn't a SAML identity provider's metadata: {e.Message}");
+        }
+        var idp = entity.IdPSsoDescriptor;
+        if (idp is null)
+            return Failed("The metadata describes no identity provider (IDPSSODescriptor).");
+        List<string> problems = [];
+        var redirect = ITfoxtec.Identity.Saml2.Schemas.ProtocolBindings.HttpRedirect;
+        var sso = idp.SingleSignOnServices?.FirstOrDefault(s => s.Binding == redirect)?.Location?.OriginalString;
+        if (sso is null)
+            problems.Add("It offers no single sign-on by HTTP-Redirect, which Gears sends its requests by.");
+        var slo = idp.SingleLogoutServices?.FirstOrDefault(s => s.Binding == redirect)?.Location?.OriginalString;
+        var certificates = idp.SigningCertificates?.ToList() ?? [];
+        if (certificates.Count == 0)
+            problems.Add("It lists no signing certificate.");
+        return new SamlMetadataDto(problems.Count == 0, entity.EntityId, sso, slo, string.Join('\n', certificates.Select(c => Convert.ToBase64String(c.RawData)).Distinct()),
+            Details(certificates), idp.WantAuthnRequestsSigned == true, problems);
+    }
 
     private static IReadOnlyList<GroupMappingDto> MappingsOf(Key providerId, HttpContext context)
     {

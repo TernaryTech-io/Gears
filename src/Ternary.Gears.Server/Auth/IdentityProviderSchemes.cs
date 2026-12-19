@@ -255,16 +255,38 @@ internal static class IdentityProviderEvents
     {
         context.HandleResponse();
         var http = context.HttpContext;
-        var services = http.RequestServices;
-        var log = services.GetRequiredService<SignInLog>();
         var linking = context.Properties?.Items.TryGetValue(LinkItem, out var linkUser) == true ? linkUser : null;
-        if (IdentityProviderSchemes.ProviderOf(context.Scheme.Name, services) is not { } provider || context.Principal is not { } principal)
+        if (IdentityProviderSchemes.ProviderOf(context.Scheme.Name, http.RequestServices) is not { } provider || context.Principal is not { } principal)
         {
-            log.Record(null, null, "sso", SignInOutcome.SsoFailed, http.ClientIp(), http.UserAgent(), null, "The identity provider was removed during the sign-in.");
-            http.Response.Redirect(linking is null ? "/login?sso=SsoFailed" : "/account?link=SsoFailed");
+            Fail(http, null, linking is not null, "The identity provider was removed during the sign-in.");
             return;
         }
-        var identity = IdentityOf(provider, principal);
+        List<Claim> claims = [];
+        string? Item(string name) => context.Properties?.Items.TryGetValue(name, out var value) == true ? value : null;
+        if ((Item(SessionIdItem) ?? principal.FindFirstValue("sid")) is { Length: > 0 } sid)
+            claims.Add(new(ProviderSessionClaim, sid));
+        if (Item(IdTokenItem) is { Length: > 0 } idToken)
+            claims.Add(new(ProviderIdTokenClaim, idToken));
+        // The handler moves the properties' redirect address to ReturnUri before this event.
+        await CompleteAsync(http, provider, IdentityOf(provider, principal), linking, context.ReturnUri, claims);
+    }
+
+    /// <summary>
+    /// The end of a sign-in through any provider, once its answer is checked: links the provider
+    /// to the user who asked, or signs the user in by Gears' rules (<see cref="ExternalSignIn"/>),
+    /// logging a refusal with its reason, and sends the browser on.
+    /// </summary>
+    /// <param name="http">The request.</param>
+    /// <param name="provider">The provider.</param>
+    /// <param name="identity">Who the provider says it is.</param>
+    /// <param name="linking">The id of the signed-in user who asked to link the provider, or <see langword="null"/> for a sign-in.</param>
+    /// <param name="returnUri">Where to go after signing in.</param>
+    /// <param name="sessionClaims">More claims for the session, for the provider's logout.</param>
+    public static async Task CompleteAsync(HttpContext http, IdentityProvider provider, ExternalIdentity identity, string? linking, string? returnUri,
+        IEnumerable<Claim> sessionClaims)
+    {
+        var services = http.RequestServices;
+        var log = services.GetRequiredService<SignInLog>();
         var providerId = provider.Id.ToString();
         var people = services.GetRequiredService<ExternalSignIn>();
 
@@ -285,27 +307,26 @@ internal static class IdentityProviderEvents
             http.Response.Redirect($"/login?sso={result.Outcome}&provider={Uri.EscapeDataString(provider.Slug)}");
             return;
         }
-        List<Claim> claims = [new(ProviderClaim, providerId), new(ProviderSubjectClaim, identity.Subject)];
-        string? Item(string name) => context.Properties?.Items.TryGetValue(name, out var value) == true ? value : null;
-        if ((Item(SessionIdItem) ?? principal.FindFirstValue("sid")) is { Length: > 0 } sid)
-            claims.Add(new(ProviderSessionClaim, sid));
-        if (Item(IdTokenItem) is { Length: > 0 } idToken)
-            claims.Add(new(ProviderIdTokenClaim, idToken));
+        List<Claim> claims = [new(ProviderClaim, providerId), new(ProviderSubjectClaim, identity.Subject), .. sessionClaims];
         await GearsAuth.SignInAsync(http, result.User!, "sso", claims, providerId, result.Detail);
-        // The handler moves the properties' redirect address here before this event.
-        http.Response.Redirect(LocalPath(context.ReturnUri) ?? "/projects");
+        http.Response.Redirect(LocalPath(returnUri) ?? "/projects");
+    }
+
+    /// <summary>Logs a sign-in (or link) that failed a check, and sends the browser back with it.</summary>
+    public static void Fail(HttpContext http, IdentityProvider? provider, bool linking, string detail)
+    {
+        http.RequestServices.GetRequiredService<SignInLog>().Record(null, null, "sso", SignInOutcome.SsoFailed, http.ClientIp(), http.UserAgent(),
+            provider?.Id.ToString(), detail);
+        var slug = provider is null ? string.Empty : "&provider=" + Uri.EscapeDataString(provider.Slug);
+        http.Response.Redirect((linking ? "/account?link=SsoFailed" : "/login?sso=SsoFailed") + slug);
     }
 
     public static Task RemoteFailureAsync(RemoteFailureContext context)
     {
         context.HandleResponse();
         var http = context.HttpContext;
-        var provider = IdentityProviderSchemes.ProviderOf(context.Scheme.Name, http.RequestServices);
-        http.RequestServices.GetRequiredService<SignInLog>().Record(null, null, "sso", SignInOutcome.SsoFailed, http.ClientIp(), http.UserAgent(),
-            provider?.Id.ToString(), Describe(context.Failure));
-        var linking = context.Properties?.Items.ContainsKey(LinkItem) == true;
-        var slug = provider is null ? string.Empty : "&provider=" + Uri.EscapeDataString(provider.Slug);
-        http.Response.Redirect((linking ? "/account?link=SsoFailed" : "/login?sso=SsoFailed") + slug);
+        Fail(http, IdentityProviderSchemes.ProviderOf(context.Scheme.Name, http.RequestServices), context.Properties?.Items.ContainsKey(LinkItem) == true,
+            Describe(context.Failure));
         return Task.CompletedTask;
     }
 

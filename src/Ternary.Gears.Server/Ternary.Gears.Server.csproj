@@ -23,6 +23,7 @@
     <PackageReference Include="Yarp.ReverseProxy" />
     <!-- Sign-in with OpenID Connect identity providers, one scheme each, added at runtime (Auth/IdentityProviderSchemes.cs). -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+    <PackageReference Include="ITfoxtec.Identity.Saml2" />
   </ItemGroup>
 
   <ItemGroup>

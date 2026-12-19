@@ -1,11 +1,14 @@
 <script setup lang="ts">
 // Administration › Sign-in (Authentication plan, AU3): the identity providers people sign in to
-// the Studio with, and whether passwords are for break-glass admins only. A provider is set up
-// from its issuer (checked against its discovery document), the client id and secret Gears is
-// registered under there, and the redirect URI shown here. The secret is never shown again.
+// the Studio with, and whether passwords are for break-glass admins only. An OpenID Connect
+// provider is set up from its issuer (checked against its discovery document), the client id and
+// secret Gears is registered under there, and the redirect URI shown here; the secret is never
+// shown again. A SAML provider (AU6, Department and Enterprise) is set up from its metadata, and
+// Gears' own metadata is registered there.
 import { computed, onMounted, ref } from 'vue'
 import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
-import { api, errorText, type Discovery, type IdentityProvider, type IdentityProviderInput } from '../api'
+import { api, errorText, type Discovery, type IdentityProvider, type IdentityProviderInput, type IdentityProviderKind, type SamlMetadata } from '../api'
+import { session } from '../session'
 import StudioPage from '../components/StudioPage.vue'
 import GroupMappingsPanel from '../components/GroupMappingsPanel.vue'
 
@@ -13,6 +16,8 @@ interface Form {
   name: string; slug: string; enabled: boolean; issuer: string; clientId: string; clientSecret: string; scopes: string
   emailClaim: string; nameClaim: string; groupsClaim: string; justInTime: boolean; linkByVerifiedEmail: boolean
   allowedDomains: string; requiredAmr: string; acrValues: string; allowUnmapped: boolean; signOutAtProvider: boolean
+  kind: IdentityProviderKind
+  samlMetadataUrl: string; samlSsoUrl: string; samlSloUrl: string; samlCertificates: string; subjectAttribute: string; trustEmails: boolean
 }
 
 const toast = useToast()
@@ -21,19 +26,51 @@ const breakGlassOnly = ref(false)
 const redirectBase = ref('')
 const error = ref('')
 const editing = ref<IdentityProvider | 'new' | null>(null)
-const form = ref<Form>(blank())
+const form = ref<Form>(blank('Oidc'))
 const formError = ref('')
 const busy = ref(false)
 const checking = ref(false)
 const discovery = ref<Discovery | null>(null)
 
-function blank(): Form {
+function blank(kind: IdentityProviderKind): Form {
   return {
     name: '', slug: '', enabled: true, issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email',
     emailClaim: 'email', nameClaim: 'name', groupsClaim: 'groups', justInTime: false, linkByVerifiedEmail: false,
     allowedDomains: '', requiredAmr: '', acrValues: '', allowUnmapped: false,
-    // On for an organization's own provider; Google and GitHub sign people out of everything.
-    signOutAtProvider: true
+    // On for an organization's own OpenID Connect provider; Google and GitHub sign people out of
+    // everything. SAML's single logout is off until it's set up at the provider too.
+    signOutAtProvider: kind === 'Oidc',
+    kind, samlMetadataUrl: '', samlSsoUrl: '', samlSloUrl: '', samlCertificates: '', subjectAttribute: '', trustEmails: false
+  }
+}
+
+/** SAML comes with the Department and Enterprise editions. */
+const samlIncluded = computed(() => ['department', 'enterprise'].includes((session.license?.edition ?? '').toLowerCase()))
+const isSaml = computed(() => form.value.kind === 'Saml')
+const metadataXml = ref('')
+const reading = ref(false)
+const metadata = ref<SamlMetadata | null>(null)
+
+/** Reads the provider's metadata, from its address or as pasted, and fills in what it says. */
+async function readMetadata(pasted: boolean) {
+  reading.value = true
+  metadata.value = null
+  formError.value = ''
+  try {
+    const read = await api.samlMetadata(pasted ? { xml: metadataXml.value } : { url: form.value.samlMetadataUrl.trim() })
+    metadata.value = read
+    if (read.ok) {
+      const f = form.value
+      f.issuer = read.entityId ?? f.issuer
+      f.samlSsoUrl = read.ssoUrl ?? f.samlSsoUrl
+      f.samlSloUrl = read.sloUrl ?? ''
+      f.samlCertificates = read.certificates
+      if (pasted) f.samlMetadataUrl = ''
+    }
+  } catch (e) {
+    formError.value = errorText(e, 'The metadata couldn\'t be read.')
+  } finally {
+    reading.value = false
   }
 }
 
@@ -58,11 +95,13 @@ async function load() {
 }
 onMounted(load)
 
-function add() {
+function add(kind: IdentityProviderKind) {
   editing.value = 'new'
-  form.value = blank()
+  form.value = blank(kind)
   formError.value = ''
   discovery.value = null
+  metadata.value = null
+  metadataXml.value = ''
 }
 function edit(p: IdentityProvider) {
   editing.value = p
@@ -70,10 +109,14 @@ function edit(p: IdentityProvider) {
     name: p.name, slug: p.slug, enabled: p.enabled, issuer: p.issuer, clientId: p.clientId, clientSecret: '', scopes: p.scopes,
     emailClaim: p.emailClaim, nameClaim: p.nameClaim, groupsClaim: p.groupsClaim, justInTime: p.justInTime, linkByVerifiedEmail: p.linkByVerifiedEmail,
     allowedDomains: p.allowedDomains ?? '', requiredAmr: p.requiredAmr ?? '', acrValues: p.acrValues ?? '', allowUnmapped: p.allowUnmapped,
-    signOutAtProvider: p.signOutAtProvider
+    signOutAtProvider: p.signOutAtProvider,
+    kind: p.kind, samlMetadataUrl: p.saml?.metadataUrl ?? '', samlSsoUrl: p.saml?.ssoUrl ?? '', samlSloUrl: p.saml?.sloUrl ?? '',
+    samlCertificates: p.saml?.certificates ?? '', subjectAttribute: p.saml?.subjectAttribute ?? '', trustEmails: p.saml?.trustEmails ?? false
   }
   formError.value = ''
   discovery.value = null
+  metadata.value = null
+  metadataXml.value = ''
 }
 
 /** A slug from the name, until one's typed. */
@@ -101,9 +144,28 @@ function input(): IdentityProviderInput {
     name: f.name.trim(), slug: f.slug.trim(), enabled: f.enabled, issuer: f.issuer.trim(), clientId: f.clientId.trim(), clientSecret: text(f.clientSecret),
     scopes: text(f.scopes), emailClaim: text(f.emailClaim), nameClaim: text(f.nameClaim), groupsClaim: text(f.groupsClaim),
     justInTime: f.justInTime, linkByVerifiedEmail: f.linkByVerifiedEmail, allowedDomains: text(f.allowedDomains), requiredAmr: text(f.requiredAmr), acrValues: text(f.acrValues),
-    allowUnmapped: f.allowUnmapped, signOutAtProvider: f.signOutAtProvider
+    allowUnmapped: f.allowUnmapped, signOutAtProvider: f.signOutAtProvider, kind: f.kind,
+    ...(f.kind === 'Saml'
+      ? {
+          samlMetadataUrl: text(f.samlMetadataUrl), samlSsoUrl: text(f.samlSsoUrl), samlSloUrl: text(f.samlSloUrl),
+          samlCertificates: text(f.samlCertificates), subjectAttribute: text(f.subjectAttribute), trustEmails: f.trustEmails,
+          clientSecret: null, scopes: null, requiredAmr: null, acrValues: null
+        }
+      : {})
   }
 }
+
+// What a SAML provider is told about Gears: its entity id (by default its metadata's address),
+// where answers go, its metadata, and its single logout.
+const samlUris = computed(() => {
+  const slug = form.value.slug || '…'
+  return [
+    { label: 'Gears\' metadata', value: `${redirectBase.value}/api/auth/sso/${slug}/metadata`, description: 'Give the provider this address, or the file at it: it has everything below, and Gears\' certificate.' },
+    { label: 'Assertion consumer service (ACS)', value: `${redirectBase.value}/api/auth/sso/${slug}/acs`, description: 'Where the provider posts its answers (HTTP-POST).' },
+    ...(form.value.signOutAtProvider ? [{ label: 'Single logout', value: `${redirectBase.value}/api/auth/sso/${slug}/slo`, description: 'Where its logout requests and answers go (HTTP-Redirect).' }] : [])
+  ]
+})
+const defaultEntityId = computed(() => `${redirectBase.value}/api/auth/sso/${form.value.slug || '…'}/metadata`)
 
 async function save() {
   busy.value = true
@@ -180,7 +242,11 @@ async function copy(text: string) {
             <h3 class="card-title">Identity providers</h3>
             <p class="card-subtitle mb-0">Each one is a button on the sign-in page. People link one from their Account page, or an admin lets it create users.</p>
           </div>
-          <TButton icon="plus" label="Add a provider" :disabled="editing !== null" @click="add" />
+          <div class="d-flex gap-2">
+            <TButton icon="plus" label="OpenID Connect" :disabled="editing !== null" @click="add('Oidc')" />
+            <TButton icon="plus" variant="outline" label="SAML 2.0" :disabled="editing !== null || !samlIncluded"
+              :title="samlIncluded ? undefined : 'SAML comes with the Department and Enterprise editions.'" @click="add('Saml')" />
+          </div>
         </div>
       </template>
       <TTable card :rows="providers" :columns="columns" empty="No identity providers yet.">
@@ -188,6 +254,8 @@ async function copy(text: string) {
           <div class="d-flex align-items-center gap-2">
             <span class="fw-medium">{{ row.name }}</span>
             <TBadge :color="row.enabled ? 'success' : 'neutral'" :label="row.enabled ? 'On' : 'Off'" />
+            <TBadge v-if="row.kind === 'Saml'" color="neutral" variant="soft" label="SAML" />
+            <TBadge v-if="!row.included" color="warning" label="Not in this edition" />
           </div>
           <div class="text-secondary small font-monospace">{{ row.slug }}</div>
         </template>
@@ -206,7 +274,7 @@ async function copy(text: string) {
       </TTable>
     </TCard>
 
-    <TCard v-if="editing" :title="editing === 'new' ? 'Add an OpenID Connect provider' : `Edit ${editing.name}`">
+    <TCard v-if="editing" :title="editing === 'new' ? (isSaml ? 'Add a SAML 2.0 provider' : 'Add an OpenID Connect provider') : `Edit ${editing.name}`">
       <TAlert v-if="formError" color="error" :title="formError" class="mb-3" style="white-space: pre-line" />
       <div class="vstack gap-3">
         <div class="d-flex gap-3">
@@ -218,6 +286,57 @@ async function copy(text: string) {
           </TFormField>
         </div>
 
+        <template v-if="isSaml">
+          <TFormField label="The provider's metadata" description="Its address (FusionAuth: Tenants › SAML, or the application's SAML tab), to fill in what follows.">
+            <div class="d-flex gap-2">
+              <TInput v-model="form.samlMetadataUrl" class="font-monospace flex-fill" placeholder="https://auth.example.com/samlv2/metadata/…" aria-label="Metadata address" />
+              <TButton variant="outline" icon="download" label="Read" :loading="reading" :disabled="!form.samlMetadataUrl.trim()" @click="readMetadata(false)" />
+            </div>
+          </TFormField>
+          <details>
+            <summary class="text-secondary">Or paste the metadata</summary>
+            <div class="vstack gap-2 mt-2">
+              <TTextarea v-model="metadataXml" :rows="5" class="font-monospace small" aria-label="Metadata XML" />
+              <div><TButton variant="outline" icon="file-import" label="Read" :loading="reading" :disabled="!metadataXml.trim()" @click="readMetadata(true)" /></div>
+            </div>
+          </details>
+          <TAlert v-if="metadata?.ok" color="success" icon="check" title="The metadata has what Gears needs."
+            :description="`${metadata.certificateDetails.length} signing certificate${metadata.certificateDetails.length === 1 ? '' : 's'}; ${metadata.sloUrl ? 'single logout offered' : 'no single logout'}.`" />
+          <TAlert v-else-if="metadata" color="error" title="The metadata isn't ready for Gears." :description="metadata.problems.join(' ')" />
+
+          <TFormField label="The provider's entity id" required>
+            <TInput v-model="form.issuer" class="font-monospace" aria-label="Entity id" />
+          </TFormField>
+          <TFormField label="Single sign-on address" description="HTTP-Redirect: Gears sends its signed requests here." required>
+            <TInput v-model="form.samlSsoUrl" class="font-monospace" aria-label="Single sign-on address" />
+          </TFormField>
+          <TFormField label="Signing certificates" description="Base64 or PEM. Gears trusts only these: when the provider changes its certificate, read its metadata again." required>
+            <TTextarea v-model="form.samlCertificates" :rows="3" class="font-monospace small" aria-label="Signing certificates" />
+          </TFormField>
+          <ul v-if="saved?.saml?.certificateDetails.length && form.samlCertificates === saved.saml.certificates" class="small text-secondary mb-0">
+            <li v-for="c in saved.saml.certificateDetails" :key="c.thumbprint">{{ c.subject }}, until {{ new Date(c.notAfter).toLocaleDateString() }}</li>
+          </ul>
+
+          <TFormField label="Gears' entity id" :description="`What the provider knows Gears by. Empty for ${defaultEntityId}.`">
+            <TInput v-model="form.clientId" class="font-monospace" :placeholder="defaultEntityId" aria-label="Gears' entity id" />
+          </TFormField>
+          <TFormField v-for="uri in samlUris" :key="uri.label" :label="uri.label" :description="uri.description" class="mb-0">
+            <div class="d-flex gap-2">
+              <TInput :model-value="uri.value" readonly class="font-monospace flex-fill" :aria-label="uri.label" />
+              <TButton variant="outline" color="neutral" icon="copy" label="Copy" :disabled="!form.slug" @click="copy(uri.value)" />
+            </div>
+          </TFormField>
+
+          <TSwitch v-model="form.signOutAtProvider" label="Single logout"
+            description="Signing out of Gears signs out at the provider, and the provider's signed logout requests end Gears sessions. Register the single logout address there too." />
+          <TFormField v-if="form.signOutAtProvider" label="The provider's single logout address" description="HTTP-Redirect." required>
+            <TInput v-model="form.samlSloUrl" class="font-monospace" aria-label="The provider's single logout address" />
+          </TFormField>
+          <TSwitch v-model="form.trustEmails" label="Count its emails as verified"
+            description="SAML doesn't say whether an email is the user's. Turn this on only if the provider checks them: linking by email and email domains need it." />
+        </template>
+
+        <template v-else>
         <TFormField label="Issuer" description="The provider's address, as its discovery document names it (Pocket ID: its URL; Entra: https://login.microsoftonline.com/{tenant}/v2.0)." required>
           <div class="d-flex gap-2">
             <TInput v-model="form.issuer" class="font-monospace flex-fill" placeholder="https://id.example.com" aria-label="Issuer" />
@@ -256,6 +375,7 @@ async function copy(text: string) {
             </TFormField>
           </div>
         </details>
+        </template>
 
         <TSwitch v-model="form.justInTime" label="Create a Gears user at someone's first sign-in" />
         <TSwitch v-if="form.justInTime" v-model="form.allowUnmapped" label="Let in people it created whose groups match no mapping"
@@ -267,22 +387,28 @@ async function copy(text: string) {
         </TFormField>
 
         <details>
-          <summary class="text-secondary">Claims, scopes and a second factor</summary>
+          <summary class="text-secondary">{{ isSaml ? 'Attributes' : 'Claims, scopes and a second factor' }}</summary>
           <div class="vstack gap-3 mt-3">
-            <TFormField label="Scopes" class="mb-0">
+            <TFormField v-if="!isSaml" label="Scopes" class="mb-0">
               <TInput v-model="form.scopes" class="font-monospace" aria-label="Scopes" />
             </TFormField>
             <div class="d-flex gap-3">
-              <TFormField label="Email claim" class="flex-fill mb-0"><TInput v-model="form.emailClaim" class="font-monospace" aria-label="Email claim" /></TFormField>
-              <TFormField label="Name claim" class="flex-fill mb-0"><TInput v-model="form.nameClaim" class="font-monospace" aria-label="Name claim" /></TFormField>
-              <TFormField label="Groups claim" class="flex-fill mb-0"><TInput v-model="form.groupsClaim" class="font-monospace" aria-label="Groups claim" /></TFormField>
+              <TFormField :label="isSaml ? 'Email attribute' : 'Email claim'" class="flex-fill mb-0"><TInput v-model="form.emailClaim" class="font-monospace" aria-label="Email claim" /></TFormField>
+              <TFormField :label="isSaml ? 'Name attribute' : 'Name claim'" class="flex-fill mb-0"><TInput v-model="form.nameClaim" class="font-monospace" aria-label="Name claim" /></TFormField>
+              <TFormField :label="isSaml ? 'Groups attribute' : 'Groups claim'" class="flex-fill mb-0"><TInput v-model="form.groupsClaim" class="font-monospace" aria-label="Groups claim" /></TFormField>
             </div>
+            <TFormField v-if="isSaml" label="Subject attribute"
+              description="The attribute holding the user's immutable id. Empty for the persistent NameID (FusionAuth: the user's id). Never an email." class="mb-0">
+              <TInput v-model="form.subjectAttribute" class="font-monospace" aria-label="Subject attribute" />
+            </TFormField>
+            <template v-if="!isSaml">
             <TFormField label="Require a second factor (amr)" description="A token must carry one of these amr values, such as mfa, otp or hwk. Empty for no requirement." class="mb-0">
               <TInput v-model="form.requiredAmr" class="font-monospace" aria-label="Required amr values" />
             </TFormField>
             <TFormField label="acr_values" description="Asked of the provider at sign-in, if it needs one for a second factor." class="mb-0">
               <TInput v-model="form.acrValues" class="font-monospace" aria-label="acr_values" />
             </TFormField>
+            </template>
           </div>
         </details>
 

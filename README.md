@@ -66,6 +66,13 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
     - Its back-channel logout ends the Gears sessions it names, and its front-channel logout is
       taken as best effort.
     - The provider's edit card lists the logout URIs to register at the provider.
+  - **SAML 2.0 providers** (Department and Enterprise): **SAML 2.0** on Settings › Sign-in.
+    - Read the provider's metadata from its address, or paste it.
+    - Register Gears' metadata (`/api/auth/sso/{slug}/metadata`) at the provider.
+    - Gears signs its requests. It takes only signed answers, from the provider's own
+      certificates, and identifies people by a persistent NameID or an attribute you name, never
+      an email.
+    - Single logout can be turned on per provider.
   - Settings › Sign-in can keep passwords for break-glass admins only.
   - Every refused sign-in, with its reason, is in the Users page's sign-in log.
   - A provider must be HTTPS. To try one at an `http://` address on your own machine, set
