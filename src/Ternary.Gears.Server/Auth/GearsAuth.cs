@@ -60,6 +60,11 @@ public static class GearsAuth
         services.AddSingleton<IdentityProviderSchemes>();
         services.AddSingleton<IConfigureOptions<OpenIdConnectOptions>, ConfigureIdentityProvider>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
+        // GitHub (AU7): OAuth 2, one scheme each, added at runtime too.
+        services.AddSingleton<IConfigureOptions<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions>, ConfigureGitHub>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions>,
+            Microsoft.Extensions.DependencyInjection.OAuthPostConfigureOptions<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions,
+                Microsoft.AspNetCore.Authentication.OAuth.OAuthHandler<Microsoft.AspNetCore.Authentication.OAuth.OAuthOptions>>>());
         services.AddHttpClient(IdentityProviderSchemes.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
         services.AddRateLimiter(limiter =>
         {

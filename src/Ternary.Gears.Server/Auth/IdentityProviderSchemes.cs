@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OAuth;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -28,13 +29,16 @@ public sealed class IdentityProviderSchemes
 
     private readonly IAuthenticationSchemeProvider _schemes;
     private readonly IOptionsMonitorCache<OpenIdConnectOptions> _cache;
+    private readonly IOptionsMonitorCache<OAuthOptions> _oauthCache;
     private readonly IdentityProviderService _providers;
     private readonly Lock _gate = new();
 
-    public IdentityProviderSchemes(IAuthenticationSchemeProvider schemes, IOptionsMonitorCache<OpenIdConnectOptions> cache, IdentityProviderService providers)
+    public IdentityProviderSchemes(IAuthenticationSchemeProvider schemes, IOptionsMonitorCache<OpenIdConnectOptions> cache,
+        IOptionsMonitorCache<OAuthOptions> oauthCache, IdentityProviderService providers)
     {
         _schemes = schemes;
         _cache = cache;
+        _oauthCache = oauthCache;
         _providers = providers;
         providers.Changed += _ => Sync();
     }
@@ -74,18 +78,22 @@ public sealed class IdentityProviderSchemes
     {
         lock (_gate)
         {
-            var enabled = _providers.Enabled().Where(p => p.Kind == IdentityProviderKind.Oidc).ToDictionary(p => SchemeOf(p.Id));
+            var enabled = _providers.Enabled().Where(p => p.Kind is IdentityProviderKind.Oidc or IdentityProviderKind.GitHub).ToDictionary(p => SchemeOf(p.Id));
             var current = _schemes.GetAllSchemesAsync().GetAwaiter().GetResult().Where(s => s.Name.StartsWith(Prefix, StringComparison.Ordinal)).ToList();
             foreach (var scheme in current)
             {
                 _cache.TryRemove(scheme.Name);
-                if (!enabled.TryGetValue(scheme.Name, out var provider) || scheme.DisplayName != provider.Name)
+                _oauthCache.TryRemove(scheme.Name);
+                if (!enabled.TryGetValue(scheme.Name, out var provider) || scheme.DisplayName != provider.Name || scheme.HandlerType != HandlerOf(provider))
                     _schemes.RemoveScheme(scheme.Name);
             }
             foreach (var (name, provider) in enabled)
-                _schemes.TryAddScheme(new AuthenticationScheme(name, provider.Name, typeof(OpenIdConnectHandler)));
+                _schemes.TryAddScheme(new AuthenticationScheme(name, provider.Name, HandlerOf(provider)));
         }
     }
+
+    private static Type HandlerOf(IdentityProvider provider)
+        => provider.Kind == IdentityProviderKind.GitHub ? typeof(OAuthHandler<OAuthOptions>) : typeof(OpenIdConnectHandler);
 
     /// <summary>The provider a scheme belongs to, or <see langword="null"/>.</summary>
     public static IdentityProvider? ProviderOf(string scheme, IServiceProvider services)
@@ -102,6 +110,31 @@ public sealed class IdentityProviderSchemes
 /// </summary>
 internal sealed class ConfigureIdentityProvider(IServiceProvider services) : IConfigureNamedOptions<OpenIdConnectOptions>
 {
+    /// <summary>
+    /// An Entra multi-tenant token's issuer: the configured issuer with the token's tenant in the
+    /// place of <c>organizations</c> (or <c>common</c>), from a tenant on the provider's list.
+    /// </summary>
+    internal static string EntraIssuer(string issuer, SecurityToken token, string configured, IReadOnlyList<string> allowed)
+    {
+        var tenant = token switch
+        {
+            Microsoft.IdentityModel.JsonWebTokens.JsonWebToken jwt when jwt.TryGetPayloadValue<string>("tid", out var t) => t,
+            System.IdentityModel.Tokens.Jwt.JwtSecurityToken old => old.Claims.FirstOrDefault(c => c.Type == "tid")?.Value,
+            _ => null
+        };
+        if (string.IsNullOrEmpty(tenant))
+            throw new SecurityTokenInvalidIssuerException("Issuer: the token names no tenant (tid).");
+        if (!allowed.Contains(tenant.ToLowerInvariant()))
+            throw new SecurityTokenInvalidIssuerException($"Issuer: tenant {tenant} isn't one of the provider's allowed tenants.");
+        var uri = new Uri(configured);
+        var segments = uri.AbsolutePath.Trim('/').Split('/');
+        segments[0] = tenant;
+        var expected = $"{uri.GetLeftPart(UriPartial.Authority)}/{string.Join('/', segments)}";
+        if (!string.Equals(expected.TrimEnd('/'), issuer.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            throw new SecurityTokenInvalidIssuerException($"Issuer: {issuer} isn't tenant {tenant}'s issuer ({expected}).");
+        return issuer;
+    }
+
     /// <summary>The signing algorithms accepted: asymmetric only, so never <c>none</c>, nor an HMAC keyed with a public key.</summary>
     public static readonly string[] Algorithms =
     [
@@ -141,7 +174,7 @@ internal sealed class ConfigureIdentityProvider(IServiceProvider services) : ICo
         // Keep the issuer (to record the link under it) and take the provider's own claims from
         // the user info too.
         options.ClaimActions.Remove("iss");
-        foreach (var claim in new[] { provider.EmailClaim, provider.NameClaim, "email_verified" })
+        foreach (var claim in new[] { provider.EmailClaim, provider.NameClaim, "email_verified", "hd" })
             options.ClaimActions.MapUniqueJsonKey(claim, claim);
         options.ClaimActions.MapJsonKey(provider.GroupsClaim, provider.GroupsClaim);
 
@@ -154,6 +187,14 @@ internal sealed class ConfigureIdentityProvider(IServiceProvider services) : ICo
         validation.ValidateLifetime = true;
         validation.ClockSkew = TimeSpan.FromMinutes(2);
         validation.NameClaimType = provider.NameClaim;
+        // Entra's multi-tenant endpoints name their issuer with {tenantid} in it: the token's
+        // tenant fills it in, and must be one the provider allows (AU7).
+        if (provider.Vendor == IdentityProviderVendor.Entra && IdentityProviderService.IsEntraMultiTenant(provider.Issuer))
+        {
+            var allowed = IdentityProviderService.Words(provider.AllowedTenants);
+            var configured = provider.Issuer;
+            validation.IssuerValidator = (issuer, token, _) => EntraIssuer(issuer, token, configured, allowed);
+        }
 
         options.Events = new OpenIdConnectEvents
         {
@@ -248,7 +289,57 @@ internal static class IdentityProviderEvents
             if (token.Claims.FirstOrDefault(c => c.Type == "sid")?.Value is { Length: > 0 } sid)
                 properties.Items[SessionIdItem] = sid;
         }
-        return Task.CompletedTask;
+        return EntraGroupsAsync(context, token);
+    }
+
+    /// <summary>
+    /// Past 200 groups (or 150 in some tokens), Entra leaves the groups out of the token and names
+    /// Graph instead (<c>_claim_names</c>). Gears reads them from Graph then, with the access token,
+    /// which needs <c>GroupMember.Read.All</c>. If that fails and the provider has mappings, the
+    /// sign-in is refused: without the groups, the mappings would take away what they gave.
+    /// </summary>
+    private static async Task EntraGroupsAsync(TokenValidatedContext context, System.IdentityModel.Tokens.Jwt.JwtSecurityToken token)
+    {
+        var services = context.HttpContext.RequestServices;
+        if (IdentityProviderSchemes.ProviderOf(context.Scheme.Name, services) is not { Vendor: IdentityProviderVendor.Entra } provider
+            || token.Claims.FirstOrDefault(c => c.Type == "_claim_names")?.Value is not { } names
+            || !names.Contains("\"groups\"", StringComparison.Ordinal)
+            || context.Principal?.Identity is not ClaimsIdentity identity)
+            return;
+        var graph = services.GetRequiredService<IOptionsMonitor<SignInOptions>>().CurrentValue.GraphUrl.TrimEnd('/');
+        var groups = new List<string>();
+        string? problem = null;
+        if (context.TokenEndpointResponse?.AccessToken is not { Length: > 0 } accessToken)
+            problem = "there's no access token to read Graph with";
+        else
+        {
+            var http = services.GetRequiredService<IHttpClientFactory>().CreateClient(IdentityProviderSchemes.HttpClientName);
+            string? next = $"{graph}/v1.0/me/transitiveMemberOf/microsoft.graph.group?$select=id&$top=999";
+            for (var page = 0; next is not null && page < 50; page++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, next);
+                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+                using var response = await http.SendAsync(request, context.HttpContext.RequestAborted);
+                if (!response.IsSuccessStatusCode)
+                {
+                    problem = $"Graph answered {(int)response.StatusCode} (the app needs GroupMember.Read.All, with admin consent)";
+                    break;
+                }
+                using var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(context.HttpContext.RequestAborted));
+                foreach (var group in body.RootElement.GetProperty("value").EnumerateArray())
+                    if (group.TryGetProperty("id", out var id) && id.GetString() is { Length: > 0 } value)
+                        groups.Add(value);
+                next = body.RootElement.TryGetProperty("@odata.nextLink", out var link) ? link.GetString() : null;
+            }
+        }
+        if (problem is null)
+        {
+            foreach (var group in groups.Distinct(StringComparer.Ordinal))
+                identity.AddClaim(new Claim(provider.GroupsClaim, group));
+            return;
+        }
+        if (services.GetRequiredService<GroupMappingService>().AnyFor(provider.Id))
+            context.Fail($"Groups: Entra left the groups out of the token (too many), and {problem}. Give the app GroupMember.Read.All, or have Entra send only the groups assigned to the application.");
     }
 
     public static async Task TicketReceivedAsync(TicketReceivedContext context)
@@ -336,15 +427,28 @@ internal static class IdentityProviderEvents
         var subject = principal.FindFirst("sub");
         var issuer = principal.FindFirstValue("iss") ?? subject?.Issuer ?? provider.Issuer;
         var verified = principal.FindFirstValue("email_verified");
+        bool? emailVerified = bool.TryParse(verified, out var isVerified) ? isVerified : null;
+        var id = subject?.Value ?? string.Empty;
+        if (provider.Vendor == IdentityProviderVendor.Entra)
+        {
+            // Entra's sub differs per app; the object id is the user's across the tenant (and
+            // the issuer names the tenant). Entra says an email's domain is the tenant's own with
+            // xms_edov, as it has no email_verified.
+            if (principal.FindFirstValue("oid") is { Length: > 0 } oid)
+                id = oid;
+            if (emailVerified is null && bool.TryParse(principal.FindFirstValue("xms_edov"), out var domainVerified))
+                emailVerified = domainVerified ? true : null;
+        }
         return new ExternalIdentity(
             issuer,
-            subject?.Value ?? string.Empty,
+            id,
             principal.FindFirstValue(provider.EmailClaim),
-            bool.TryParse(verified, out var isVerified) ? isVerified : null,
+            emailVerified,
             principal.FindFirstValue(provider.NameClaim),
             [.. principal.FindAll("amr").Select(c => c.Value.ToLowerInvariant())],
             // Exact values, case and all: an id where the provider has ids (AU4).
-            [.. principal.FindAll(provider.GroupsClaim).Select(c => c.Value).Where(v => v.Length > 0).Distinct(StringComparer.Ordinal)]);
+            [.. principal.FindAll(provider.GroupsClaim).Select(c => c.Value).Where(v => v.Length > 0).Distinct(StringComparer.Ordinal)],
+            principal.FindFirstValue("hd"));
     }
 
     /// <summary>A path on this site to go to after signing in, or <see langword="null"/> for anything else.</summary>

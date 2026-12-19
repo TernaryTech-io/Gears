@@ -376,7 +376,7 @@ renamed login still finds the same user.
 | AU4 | Group and role mapping | built, 2026-12-18 (see the log). The exit check with Pocket ID groups by hand is still to do |
 | AU5 | Logout | built, 2026-12-18 (see the log). The exit check with Pocket ID by hand is still to do |
 | AU6 | SAML 2.0 | built, 2026-12-18 (see the log). The exit check with FusionAuth by hand is still to do |
-| AU7 | More providers | planned |
+| AU7 | More providers | built, 2026-12-18 (see the log). The checks with Google, GitHub and Entra by hand are still to do |
 | AU8 | The CLI with SSO | planned |
 | AU9 | SCIM provisioning | later |
 | AU10 | A second factor for passwords | later |
@@ -764,4 +764,66 @@ renamed login still finds the same user.
     - Metadata isn't read again on its own, and metadata signatures aren't checked. The admin
       reads it over HTTPS.
     - The Artifact binding isn't offered.
-
+- 2026-12-18: **AU7 built.** Not yet tried with Google, GitHub or Entra by hand (the exit check).
+  - **Records:** a `GitHub` kind, and on OpenID Connect providers a `Vendor` (Generic, Google,
+    Entra) and `AllowedTenants`. The vendor is told from the issuer unless the API names it.
+  - **Providers anyone can join:** Google, GitHub, and Entra for any tenant with no allowed
+    tenants.
+    - Just-in-time users there need allowed email domains or a mapped group. Saving refuses
+      just-in-time with neither only when "let in unmapped" is on. Without it, people outside
+      the mapped groups are refused anyway.
+  - **Google:**
+    - The groups claim is `hd` (the Workspace domain) by default, so mappings are by domain, as
+      recommended.
+    - Allowed domains are checked against `hd`, not the email's domain: a Gmail address with a
+      Workspace domain's name isn't let in. A personal account (no `hd`) is refused when domains
+      are set.
+    - The preset turns signing out at the provider off.
+  - **Microsoft Entra ID:**
+    - The subject is `oid`, which is a GUID unique across tenants. `tid` is checked by the
+      issuer, and `xms_edov` counts as a verified email.
+    - A multi-tenant issuer (`organizations` or `common`) gets its own issuer check. The token's
+      `tid` must be on the allowed list, and the issuer must be the configured one with that
+      tenant in place of `organizations`. An enabled multi-tenant provider needs allowed tenants,
+      which must be GUIDs. Other providers can't have them.
+    - Discovery's issuer with `{tenantid}` in it counts as matching.
+    - Past the groups limit (`_claim_names` naming `groups`), the groups are read from Microsoft
+      Graph (`/me/transitiveMemberOf/microsoft.graph.group`, all pages) with the access token.
+      That needs `GroupMember.Read.All` (delegated). If Graph refuses, the sign-in fails when the
+      provider has mappings, and goes on without groups when it hasn't. `Gears:SignIn:GraphUrl`
+      is for national clouds and the tests.
+  - **GitHub:** OAuth 2 with PKCE, through ASP.NET's OAuth handler, added at runtime as the OIDC
+    schemes are.
+    - The subject is the numeric id from `/user` (`iss` is GitHub's address). A renamed login
+      still finds the user.
+    - The email is the primary verified one from `/user/emails`, or else the first verified.
+    - Groups are organizations (`acme`) and teams (`acme/ops`), from `/user/orgs` and
+      `/user/teams`, with up to 10 pages each. If GitHub refuses them (no `read:org`, or the
+      organization hasn't granted the app access), the sign-in fails when the provider has
+      mappings.
+    - The scopes must include `user:email`; the default is `read:user user:email read:org`.
+      Claim names are fixed, and amr/acr and signing out at the provider are refused.
+    - GitHub Enterprise Server: its address as the issuer. The API is `{address}/api/v3`.
+    - A refusal in `OnCreatingTicket` is thrown, because the OAuth handler ignores a failed
+      result there, and so it reaches `RemoteFailure` like the others.
+  - **Studio:** an "Add a provider" menu on Settings › Sign-in with OpenID Connect, Google,
+    Microsoft Entra ID, GitHub and SAML 2.0 (SAML only in its editions).
+    - The presets fill in the issuer, name, slug and defaults.
+    - Entra for any tenant shows the allowed tenants. Each vendor gets a note on what to set up
+      there.
+    - GitHub hides discovery, logout, the claims and the second factor.
+    - The list badges Google, Entra ID and GitHub providers.
+  - **Tests:**
+    - Core: the settings rules, and who's let in at providers anyone can join.
+    - Server (`SsoProvidersTests`, with the fake provider's multi-tenant and Graph modes, and
+      `FakeGitHub`):
+      - Google by domain, with a Gmail address refused;
+      - Entra by object id in an allowed tenant, another tenant refused, and groups past the
+        limit read from Graph, with Graph refusing failing the sign-in;
+      - GitHub by id after a rename, with organizations and teams mapped and their refusal
+        failing the sign-in.
+  - **Not done:**
+    - Google groups through the Cloud Identity API.
+    - Entra's front-channel logout is AU5's.
+    - GitHub's redirect URI comes from the request, as for the other providers, so a proxy must
+      forward the scheme and host (AU1's settings).

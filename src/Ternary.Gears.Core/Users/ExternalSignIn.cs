@@ -14,8 +14,9 @@ namespace Ternary.Gears.Users;
 /// <param name="Name">The display name, if sent.</param>
 /// <param name="Amr">How the user authenticated (<c>amr</c>), lower-case.</param>
 /// <param name="Groups">The provider's groups claim, as sent (for AU4's mappings).</param>
+/// <param name="HostedDomain">Google's Workspace domain (<c>hd</c>), which checks the allowed domains there (AU7).</param>
 public sealed record ExternalIdentity(string Issuer, string Subject, string? Email, bool? EmailVerified, string? Name, IReadOnlyCollection<string> Amr,
-    IReadOnlyCollection<string>? Groups = null);
+    IReadOnlyCollection<string>? Groups = null, string? HostedDomain = null);
 
 /// <summary>How an identity provider's sign-in or link ended.</summary>
 /// <param name="User">The user, when one matched (even when refused).</param>
@@ -47,13 +48,35 @@ public sealed class ExternalSignIn(UserService users, GroupMappingService mappin
         if (!result.Succeeded || result.User is null)
             return result;
         var sync = mappings.Apply(provider, result.User, identity.Groups ?? []);
-        if (!sync.Matched && !provider.AllowUnmapped && sync.User.CreatedBy == provider.Id.ToString() && mappings.AnyFor(provider.Id))
+        if (!sync.Matched && !provider.AllowUnmapped && sync.User.CreatedBy == provider.Id.ToString()
+            && (mappings.AnyFor(provider.Id) || OnlyMappedMayJoin(provider)))
             return new(sync.User, SignInOutcome.NoMapping, Join(GroupsDetail(identity), sync.Describe()));
         return new(sync.User, result.Outcome, Join(result.Detail, sync.Describe()));
     }
 
     private static string? Join(string? first, string? second)
         => first is null ? second : second is null ? first : $"{first} {second}";
+
+    /// <summary>
+    /// A provider anyone can join, with no allowed domains: only people in a mapped group get in
+    /// as users it made, even before it has mappings (AU7).
+    /// </summary>
+    private static bool OnlyMappedMayJoin(IdentityProvider provider)
+        => IdentityProviderService.IsOpenToAnyone(provider) && IdentityProviderService.DomainsOf(provider).Count == 0;
+
+    /// <summary>Whether the provider allows the email's domain; at Google, the Workspace domain's (<c>hd</c>), which Google vouches for.</summary>
+    private static bool DomainAllowed(IdentityProvider provider, ExternalIdentity identity, string email)
+    {
+        if (provider.Vendor != IdentityProviderVendor.Google)
+            return IdentityProviderService.AllowsDomain(provider, email);
+        var domains = IdentityProviderService.DomainsOf(provider);
+        return domains.Count == 0 || (identity.HostedDomain is { Length: > 0 } hd && domains.Contains(hd.ToLowerInvariant()));
+    }
+
+    private static string? DomainDetail(IdentityProvider provider, ExternalIdentity identity)
+        => provider.Vendor == IdentityProviderVendor.Google
+            ? identity.HostedDomain is { Length: > 0 } hd ? $"Its Google Workspace domain is {hd}." : "It isn't a Google Workspace account (no hd claim)."
+            : null;
 
     private static string GroupsDetail(ExternalIdentity identity)
         => $"Their groups ([{string.Join(", ", identity.Groups ?? [])}]) match none of the provider's mappings.";
@@ -100,8 +123,8 @@ public sealed class ExternalSignIn(UserService users, GroupMappingService mappin
         {
             if (identity.EmailVerified != true)
                 return new(existing, SignInOutcome.EmailNotVerified, identity.EmailVerified is null ? "The token has no email_verified claim." : "email_verified is false.");
-            if (!IdentityProviderService.AllowsDomain(provider, email))
-                return new(existing, SignInOutcome.DomainNotAllowed);
+            if (!DomainAllowed(provider, identity, email))
+                return new(existing, SignInOutcome.DomainNotAllowed, DomainDetail(provider, identity));
             if (existing.Disabled)
                 return new(existing, SignInOutcome.Disabled);
             if (existing.BreakGlass)
@@ -124,11 +147,12 @@ public sealed class ExternalSignIn(UserService users, GroupMappingService mappin
         {
             if (identity.EmailVerified != true)
                 return new(null, SignInOutcome.EmailNotVerified, identity.EmailVerified is null ? "The token has no email_verified claim." : "email_verified is false.");
-            if (!IdentityProviderService.AllowsDomain(provider, email))
-                return new(null, SignInOutcome.DomainNotAllowed);
+            if (!DomainAllowed(provider, identity, email))
+                return new(null, SignInOutcome.DomainNotAllowed, DomainDetail(provider, identity));
         }
-        // Once a provider has mappings, they decide who it creates.
-        if (!provider.AllowUnmapped && mappings.AnyFor(provider.Id) && !mappings.Matches(provider.Id, identity.Groups ?? []))
+        // Once a provider has mappings, they decide who it creates; at a provider anyone can
+        // join, with no domains, they do from the start.
+        if (!provider.AllowUnmapped && (mappings.AnyFor(provider.Id) || OnlyMappedMayJoin(provider)) && !mappings.Matches(provider.Id, identity.Groups ?? []))
             return new(null, SignInOutcome.NoMapping, GroupsDetail(identity));
         GearsUser created;
         try

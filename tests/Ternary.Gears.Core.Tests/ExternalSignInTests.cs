@@ -27,10 +27,24 @@ public class ExternalSignInTests
         Invalid(() => providers.Create(Input() with { Scopes = "profile email" })); // no openid
         Invalid(() => providers.Create(Input(linkByEmail: true))); // linking by email needs domains
         Invalid(() => providers.Create(Input(domains: "not a domain")));
-        // Anyone can have a Google account: just-in-time users there need allowed domains.
-        Invalid(() => providers.Create(Input("https://accounts.google.com", justInTime: true)));
+        // Anyone can have a Google account: just-in-time users there need allowed domains, or a
+        // mapped group (AU7), so not with everyone let in.
+        Invalid(() => providers.Create(Input("https://accounts.google.com", justInTime: true) with { AllowUnmapped = true }));
+        // A multi-tenant Entra issuer needs its tenants, as GUIDs.
         Invalid(() => providers.Create(Input("https://login.microsoftonline.com/common/v2.0", justInTime: true)));
+        Invalid(() => providers.Create(Input("https://login.microsoftonline.com/organizations/v2.0") with { AllowedTenants = "contoso" }));
+        Invalid(() => providers.Create(Input() with { AllowedTenants = Guid.NewGuid().ToString() })); // tenants only for multi-tenant Entra
         Assert.False(IdentityProviderService.IsOpenToAnyone("https://login.microsoftonline.com/0b6e7c1e-1f2a-4c3b-9d8e-123456789abc/v2.0"));
+        // GitHub: its scopes need user:email, and it has no sign-out for other sites.
+        Invalid(() => providers.Create(Input("") with { Kind = IdentityProviderKind.GitHub, Slug = "github", Scopes = "read:user" }));
+        Invalid(() => providers.Create(Input("") with { Kind = IdentityProviderKind.GitHub, Slug = "github", SignOutAtProvider = true }));
+
+        var google = providers.Create(Input("https://accounts.google.com", justInTime: true) with { Slug = "google" });
+        Assert.Equal((IdentityProviderVendor.Google, "hd"), (google.Vendor, google.GroupsClaim));
+        var gitHub = providers.Create(Input("") with { Kind = IdentityProviderKind.GitHub, Slug = "github", Scopes = null });
+        Assert.Equal((IdentityProviderVendor.Generic, IdentityProviderService.GitHubDotCom, "read:user user:email read:org"), (gitHub.Vendor, gitHub.Issuer, gitHub.Scopes));
+        providers.Delete(google.Id);
+        providers.Delete(gitHub.Id);
 
         var provider = providers.Create(Input("http://localhost:1411", justInTime: true, domains: "Example.com, example.org"), allowHttp: true);
         Assert.Equal("example.com example.org", provider.AllowedDomains);
@@ -85,5 +99,34 @@ public class ExternalSignInTests
         // Removing the provider removes its links.
         providers.Delete(provider.Id);
         Assert.Empty(host.Users.LinksOf(pat.Id));
+    }
+
+    [Fact]
+    public async Task ProvidersAnyoneCanJoin_LetInOnlyTheirDomainsOrMappedGroups()
+    {
+        using var host = new GearsHost(Edition.Enterprise);
+        await host.ActivateAsync();
+        var providers = host.Services.GetRequiredService<IdentityProviderService>();
+        var signIn = host.Services.GetRequiredService<ExternalSignIn>();
+        var mappings = host.Services.GetRequiredService<GroupMappingService>();
+
+        // Google: the Workspace domain (hd) decides, not the email's domain, which a personal
+        // Google account can have too.
+        var google = providers.Create(Input("https://accounts.google.com", justInTime: true, domains: "example.com") with { Name = "Google", Slug = "google" });
+        var personal = signIn.SignIn(google, new ExternalIdentity("https://accounts.google.com", "g-1", "pat@example.com", true, "Pat", []));
+        Assert.Equal((SignInOutcome.DomainNotAllowed, "It isn't a Google Workspace account (no hd claim)."), (personal.Outcome, personal.Detail));
+        Assert.Equal(SignInOutcome.DomainNotAllowed,
+            signIn.SignIn(google, new ExternalIdentity("https://accounts.google.com", "g-2", "pat@example.com", true, "Pat", [], ["other.com"], "other.com")).Outcome);
+        Assert.Equal(SignInOutcome.Success,
+            signIn.SignIn(google, new ExternalIdentity("https://accounts.google.com", "g-3", "pat@example.com", true, "Pat", [], ["example.com"], "example.com")).Outcome);
+
+        // GitHub with no domains: only people in a mapped group, even before it has mappings.
+        var gitHub = providers.Create(Input("") with { Kind = IdentityProviderKind.GitHub, Name = "GitHub", Slug = "github", Scopes = null, JustInTime = true });
+        var lee = new ExternalIdentity(IdentityProviderService.GitHubDotCom, "4242", "lee@elsewhere.com", true, "Lee", [], ["acme", "acme/builders"]);
+        Assert.Equal(SignInOutcome.NoMapping, signIn.SignIn(gitHub, lee).Outcome);
+        mappings.Add(gitHub.Id, new GroupMappingInput("acme", GroupMappingTarget.Admin));
+        var signedIn = signIn.SignIn(gitHub, lee);
+        Assert.Equal(SignInOutcome.Success, signedIn.Outcome);
+        Assert.True(signedIn.User!.IsAdmin);
     }
 }

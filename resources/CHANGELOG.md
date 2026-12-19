@@ -10,6 +10,14 @@ Gears has no released versions yet: packages are packed locally at 10.0.6
 ## December 2026
 
 ### 2026-12-18
+- **Google, Microsoft Entra ID and GitHub sign-in (Authentication plan, AU7).**
+  - Presets for each in Settings › Sign-in.
+  - Google: Workspace domains (`hd`) as groups and for allowed domains.
+  - Entra: people known by object id; multi-tenant providers limited to the tenants listed;
+    groups past Entra's limit read from Microsoft Graph.
+  - GitHub (and GitHub Enterprise Server): OAuth with PKCE, people known by their numeric id,
+    organizations and teams as groups.
+  - At providers anyone can join, just-in-time users need an allowed domain or a mapped group.
 - **Sign-in with SAML 2.0 identity providers (Authentication plan, AU6), for Department and
   Enterprise.**
   - Set a provider up from its metadata, and give it Gears' metadata.

@@ -73,6 +73,14 @@ the feed; existing ones keep theirs (`Directory.Packages.props` in their reposit
       certificates, and identifies people by a persistent NameID or an attribute you name, never
       an email.
     - Single logout can be turned on per provider.
+  - **Google, Microsoft Entra ID and GitHub** have presets in **Add a provider**.
+    - Google's groups are the Workspace domain (`hd`).
+    - Entra identifies people by object id. A provider for any tenant takes only the tenants you
+      list, and groups past Entra's limit are read from Microsoft Graph
+      (`GroupMember.Read.All`).
+    - GitHub (github.com or Enterprise Server) identifies people by user id, and its groups are
+      organizations and teams (`acme`, `acme/ops`, with `read:org`).
+    - At providers anyone can join, new users need an allowed email domain or a mapped group.
   - Settings › Sign-in can keep passwords for break-glass admins only.
   - Every refused sign-in, with its reason, is in the Users page's sign-in log.
   - A provider must be HTTPS. To try one at an `http://` address on your own machine, set

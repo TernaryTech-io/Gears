@@ -33,12 +33,15 @@ namespace Ternary.Gears.Users;
 /// <param name="SamlCertificates">SAML: its signing certificates, base64 or PEM, one a line.</param>
 /// <param name="SubjectAttribute">SAML: the attribute holding the user's immutable id, or empty for the NameID.</param>
 /// <param name="TrustEmails">SAML: count its emails as verified.</param>
+/// <param name="Vendor">Whose OpenID Connect provider it is; empty to tell from the issuer.</param>
+/// <param name="AllowedTenants">Entra: the tenant ids that may sign in, for a multi-tenant issuer.</param>
 public sealed record IdentityProviderInput(
     string? Name, string? Slug, bool Enabled, string? Issuer, string? ClientId, string? ClientSecret,
     string? Scopes = null, string? EmailClaim = null, string? NameClaim = null, string? GroupsClaim = null,
     bool JustInTime = false, bool LinkByVerifiedEmail = false, string? AllowedDomains = null, string? RequiredAmr = null, string? AcrValues = null,
     bool AllowUnmapped = false, bool SignOutAtProvider = false, IdentityProviderKind? Kind = null, string? SamlMetadataUrl = null, string? SamlSsoUrl = null,
-    string? SamlSloUrl = null, string? SamlCertificates = null, string? SubjectAttribute = null, bool TrustEmails = false);
+    string? SamlSloUrl = null, string? SamlCertificates = null, string? SubjectAttribute = null, bool TrustEmails = false,
+    IdentityProviderVendor? Vendor = null, string? AllowedTenants = null);
 
 /// <summary>
 /// The instance's identity providers (Authentication plan, AU3): adding, changing and removing
@@ -158,6 +161,32 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
         db.Update(instance);
     }
 
+    /// <summary>GitHub's own address, for a GitHub provider with no GitHub Enterprise Server address.</summary>
+    public const string GitHubDotCom = "https://github.com";
+
+    /// <summary>
+    /// Whether anyone can have an account at the provider: GitHub, Google, or Entra's
+    /// multi-tenant endpoints with no allowed tenants. Just-in-time users there need allowed
+    /// domains, or a mapped group.
+    /// </summary>
+    public static bool IsOpenToAnyone(IdentityProvider provider)
+        => provider.Kind == IdentityProviderKind.GitHub
+            || provider.Vendor == IdentityProviderVendor.Google
+            || (IsEntraMultiTenant(provider.Issuer) && Words(provider.AllowedTenants).Count == 0)
+            || (provider.Vendor == IdentityProviderVendor.Generic && IsOpenToAnyone(provider.Issuer));
+
+    /// <summary>Whether the issuer is one of Entra's multi-tenant endpoints: <c>common</c>, <c>organizations</c> or <c>consumers</c> in the place of a tenant.</summary>
+    public static bool IsEntraMultiTenant(string issuer)
+        => Uri.TryCreate(issuer, UriKind.Absolute, out var uri)
+            && uri.AbsolutePath.Trim('/').Split('/')[0].ToLowerInvariant() is "common" or "organizations" or "consumers";
+
+    /// <summary>The vendor an issuer's address names: Google's or Microsoft's sign-in, or any other.</summary>
+    public static IdentityProviderVendor VendorOf(string issuer)
+        => !Uri.TryCreate(issuer, UriKind.Absolute, out var uri) ? IdentityProviderVendor.Generic
+            : uri.Host.Equals("accounts.google.com", StringComparison.OrdinalIgnoreCase) ? IdentityProviderVendor.Google
+            : uri.Host.Equals("login.microsoftonline.com", StringComparison.OrdinalIgnoreCase) ? IdentityProviderVendor.Entra
+            : IdentityProviderVendor.Generic;
+
     /// <summary>
     /// Whether the issuer lets anyone have an account (Google, Microsoft's multi-tenant
     /// endpoints), so just-in-time users need allowed domains.
@@ -203,6 +232,7 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
         if (input.Kind is { } kind && kind != provider.Kind)
             throw new GearsException(GearsError.Validation, "A provider's kind can't change: add another.");
         var saml = provider.Kind == IdentityProviderKind.Saml;
+        var gitHub = provider.Kind == IdentityProviderKind.GitHub;
         if (!saml && !EditionFeatures.For(edition).Oidc)
             throw new GearsException(GearsError.Forbidden, "This edition doesn't include sign-in with OpenID Connect.");
         if (saml && !EditionFeatures.For(edition).Saml)
@@ -218,9 +248,13 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
         else if (FindBySlug(slug) is { } other && other.Id != provider.Id)
             problems.Add($"Another identity provider has the slug {slug}.");
         var issuer = input.Issuer?.Trim() ?? string.Empty;
+        if (gitHub && issuer.Length == 0)
+            issuer = GitHubDotCom;
         var clientId = input.ClientId?.Trim() ?? string.Empty;
         var secret = input.ClientSecret?.Trim();
-        var scopes = Words(string.IsNullOrWhiteSpace(input.Scopes) ? "openid profile email" : input.Scopes);
+        var scopes = Words(string.IsNullOrWhiteSpace(input.Scopes) ? (gitHub ? "read:user user:email read:org" : "openid profile email") : input.Scopes);
+        var vendor = gitHub || saml ? IdentityProviderVendor.Generic : input.Vendor ?? VendorOf(issuer);
+        var tenants = Words(input.AllowedTenants);
         SamlSettings? samlSettings = null;
         if (saml)
         {
@@ -244,8 +278,20 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
             var hasSecret = !string.IsNullOrEmpty(secret) || (!isNew && !string.IsNullOrEmpty(provider.ClientSecret));
             if (input.Enabled && !hasSecret)
                 problems.Add("Enter the client secret: Gears signs in as a confidential client.");
-            if (!scopes.Contains("openid"))
+            if (!gitHub && !scopes.Contains("openid"))
                 problems.Add("The scopes must include openid.");
+            if (gitHub && !scopes.Contains("user:email"))
+                problems.Add("GitHub's scopes must include user:email, for the user's verified email.");
+            if (gitHub && (!string.IsNullOrWhiteSpace(input.RequiredAmr) || !string.IsNullOrWhiteSpace(input.AcrValues)))
+                problems.Add("GitHub doesn't say how someone signed in: a second factor is required in the GitHub organization's settings.");
+            if (gitHub && input.SignOutAtProvider)
+                problems.Add("GitHub has no sign-out for other sites.");
+            if (vendor == IdentityProviderVendor.Entra && IsEntraMultiTenant(issuer) && tenants.Count == 0 && input.Enabled)
+                problems.Add("A multi-tenant Entra issuer lets in every Microsoft tenant: list the tenant ids that may sign in.");
+            if (tenants.FirstOrDefault(t => !Guid.TryParse(t, out _)) is { } badTenant)
+                problems.Add($"{badTenant} isn't a tenant id (a GUID, from Entra's overview page).");
+            if (tenants.Count > 0 && !(vendor == IdentityProviderVendor.Entra && IsEntraMultiTenant(issuer)))
+                problems.Add("Allowed tenants are for a multi-tenant Entra issuer (organizations or common).");
             if (input.TrustEmails || !string.IsNullOrWhiteSpace(input.SubjectAttribute))
                 problems.Add("Trusting emails and a subject attribute are for SAML providers: OpenID Connect has email_verified and sub.");
         }
@@ -258,13 +304,17 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
             problems.Add("Linking by email needs the provider's emails trusted as verified: SAML doesn't say whether they are.");
         if (saml && input.JustInTime && domains.Count > 0 && !input.TrustEmails)
             problems.Add("Email domains for new users need the provider's emails trusted as verified: SAML doesn't say whether they are.");
-        if (input.JustInTime && domains.Count == 0 && IsOpenToAnyone(issuer))
-            problems.Add("Anyone can have an account at this provider: list the email domains that may create users.");
+        var open = gitHub || vendor == IdentityProviderVendor.Google || (IsEntraMultiTenant(issuer) && tenants.Count == 0)
+            || (vendor == IdentityProviderVendor.Generic && !saml && IsOpenToAnyone(issuer));
+        if (input.JustInTime && domains.Count == 0 && open && input.AllowUnmapped)
+            problems.Add("Anyone can have an account at this provider: list the email domains that may create users, or let in only people whose groups match a mapping.");
         if (problems.Count > 0)
             throw new GearsException(GearsError.Validation, string.Join('\n', problems));
 
         provider.Name = name;
         provider.Slug = slug;
+        provider.Vendor = vendor;
+        provider.AllowedTenants = tenants.Count == 0 ? null : string.Join(' ', tenants);
         provider.Enabled = input.Enabled;
         provider.Issuer = issuer;
         provider.ClientId = clientId;
@@ -282,9 +332,10 @@ public sealed partial class IdentityProviderService(IDataSourceProvider<IGearsRe
             provider.SamlSpCertificate ??= protector.Protect(Convert.ToBase64String(NewSpCertificate(slug)));
         }
         provider.Scopes = string.Join(' ', scopes);
-        provider.EmailClaim = Claim(input.EmailClaim, "email");
-        provider.NameClaim = Claim(input.NameClaim, "name");
-        provider.GroupsClaim = Claim(input.GroupsClaim, "groups");
+        // GitHub's are Gears' own, from its API; Google's groups are its Workspace domain.
+        provider.EmailClaim = gitHub ? "email" : Claim(input.EmailClaim, "email");
+        provider.NameClaim = gitHub ? "name" : Claim(input.NameClaim, "name");
+        provider.GroupsClaim = gitHub ? "groups" : Claim(input.GroupsClaim, vendor == IdentityProviderVendor.Google ? "hd" : "groups");
         provider.JustInTime = input.JustInTime;
         provider.LinkByVerifiedEmail = input.LinkByVerifiedEmail;
         provider.AllowedDomains = domains.Count == 0 ? null : string.Join(' ', domains);

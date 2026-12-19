@@ -27,4 +27,10 @@ public sealed class SignInOptions
     /// the Development environment.
     /// </summary>
     public bool AllowHttpIdentityProviders { get; set; }
+
+    /// <summary>
+    /// Microsoft Graph's address, where Entra users' groups are read when Entra leaves them out of
+    /// the token (AU7). Changed only by tests.
+    /// </summary>
+    public string GraphUrl { get; set; } = "https://graph.microsoft.com";
 }

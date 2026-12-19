@@ -46,7 +46,9 @@ export interface LinkedLogin { providerId: string; name: string; slug: string | 
 /** Your ways to sign in. */
 export interface SignInMethods { hasPassword: boolean; breakGlass: boolean; links: LinkedLogin[]; available: ProviderButton[] }
 /** An identity provider as Settings › Sign-in shows it (never its secret). */
-export type IdentityProviderKind = 'Oidc' | 'Saml'
+export type IdentityProviderKind = 'Oidc' | 'Saml' | 'GitHub'
+/** Whose OpenID Connect provider it is: Google and Entra get their own handling (AU7). */
+export type IdentityProviderVendor = 'Generic' | 'Google' | 'Entra'
 /** A certificate, as Settings › Sign-in describes it. */
 export interface SamlCertificate { subject: string; notAfter: string; thumbprint: string }
 /** A SAML provider's own settings, and what to register at it. */
@@ -68,6 +70,9 @@ export interface IdentityProvider {
   /** Whether the license's edition includes its kind (SAML: Department and Enterprise). */
   included: boolean
   saml: SamlProvider | null
+  vendor: IdentityProviderVendor
+  /** Entra, multi-tenant: the tenant ids that may sign in. */
+  allowedTenants: string | null
 }
 export type GroupMappingTarget = 'Admin' | 'ProjectRole' | 'UserGroup'
 /** A row of a provider's mapping table; the names are null when what it points at is gone. */
@@ -84,6 +89,7 @@ export interface IdentityProviderInput {
   kind?: IdentityProviderKind
   samlMetadataUrl?: string | null; samlSsoUrl?: string | null; samlSloUrl?: string | null; samlCertificates?: string | null
   subjectAttribute?: string | null; trustEmails?: boolean
+  vendor?: IdentityProviderVendor | null; allowedTenants?: string | null
 }
 /** What an issuer's discovery document says. */
 export interface Discovery {

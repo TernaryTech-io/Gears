@@ -4,10 +4,11 @@
 // provider is set up from its issuer (checked against its discovery document), the client id and
 // secret Gears is registered under there, and the redirect URI shown here; the secret is never
 // shown again. A SAML provider (AU6, Department and Enterprise) is set up from its metadata, and
-// Gears' own metadata is registered there.
+// Gears' own metadata is registered there. Google, Microsoft Entra ID and GitHub (AU7) start from
+// presets: Google and Entra are OpenID Connect providers with their own rules, and GitHub is OAuth.
 import { computed, onMounted, ref } from 'vue'
-import { useToast, type TableColumn } from '@ternarytech-io/gears-ui'
-import { api, errorText, type Discovery, type IdentityProvider, type IdentityProviderInput, type IdentityProviderKind, type SamlMetadata } from '../api'
+import { useToast, type DropdownItem, type TableColumn } from '@ternarytech-io/gears-ui'
+import { api, errorText, type Discovery, type IdentityProvider, type IdentityProviderInput, type IdentityProviderKind, type IdentityProviderVendor, type SamlMetadata } from '../api'
 import { session } from '../session'
 import StudioPage from '../components/StudioPage.vue'
 import GroupMappingsPanel from '../components/GroupMappingsPanel.vue'
@@ -18,7 +19,9 @@ interface Form {
   allowedDomains: string; requiredAmr: string; acrValues: string; allowUnmapped: boolean; signOutAtProvider: boolean
   kind: IdentityProviderKind
   samlMetadataUrl: string; samlSsoUrl: string; samlSloUrl: string; samlCertificates: string; subjectAttribute: string; trustEmails: boolean
+  vendor: IdentityProviderVendor; allowedTenants: string
 }
+type Preset = 'oidc' | 'google' | 'entra' | 'github' | 'saml'
 
 const toast = useToast()
 const providers = ref<IdentityProvider[]>([])
@@ -26,23 +29,67 @@ const breakGlassOnly = ref(false)
 const redirectBase = ref('')
 const error = ref('')
 const editing = ref<IdentityProvider | 'new' | null>(null)
-const form = ref<Form>(blank('Oidc'))
+const form = ref<Form>(blank('oidc'))
 const formError = ref('')
 const busy = ref(false)
 const checking = ref(false)
 const discovery = ref<Discovery | null>(null)
 
-function blank(kind: IdentityProviderKind): Form {
-  return {
+function blank(preset: Preset): Form {
+  const kind: IdentityProviderKind = preset === 'saml' ? 'Saml' : preset === 'github' ? 'GitHub' : 'Oidc'
+  const form: Form = {
     name: '', slug: '', enabled: true, issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email',
     emailClaim: 'email', nameClaim: 'name', groupsClaim: 'groups', justInTime: false, linkByVerifiedEmail: false,
     allowedDomains: '', requiredAmr: '', acrValues: '', allowUnmapped: false,
     // On for an organization's own OpenID Connect provider; Google and GitHub sign people out of
     // everything. SAML's single logout is off until it's set up at the provider too.
-    signOutAtProvider: kind === 'Oidc',
-    kind, samlMetadataUrl: '', samlSsoUrl: '', samlSloUrl: '', samlCertificates: '', subjectAttribute: '', trustEmails: false
+    signOutAtProvider: preset === 'oidc' || preset === 'entra',
+    kind, samlMetadataUrl: '', samlSsoUrl: '', samlSloUrl: '', samlCertificates: '', subjectAttribute: '', trustEmails: false,
+    vendor: 'Generic', allowedTenants: ''
+  }
+  if (preset === 'google')
+    Object.assign(form, { name: 'Google', slug: 'google', issuer: 'https://accounts.google.com', vendor: 'Google', groupsClaim: 'hd' })
+  else if (preset === 'entra')
+    Object.assign(form, { name: 'Microsoft', slug: 'entra', issuer: 'https://login.microsoftonline.com/{tenant}/v2.0', vendor: 'Entra' })
+  else if (preset === 'github')
+    Object.assign(form, { name: 'GitHub', slug: 'github', issuer: 'https://github.com', scopes: 'read:user user:email read:org' })
+  return form
+}
+
+/** Google's and Entra's issuers say whose provider it is; otherwise it stays what it was. */
+function vendorOf(issuer: string, was: IdentityProviderVendor): IdentityProviderVendor {
+  try {
+    const host = new URL(issuer).host.toLowerCase()
+    return host === 'accounts.google.com' ? 'Google' : host === 'login.microsoftonline.com' ? 'Entra' : was
+  } catch {
+    return was
   }
 }
+/** An Entra issuer anyone's tenant signs in to: organizations or common. */
+const entraMultiTenant = computed(() => form.value.kind === 'Oidc' && vendorOf(form.value.issuer, form.value.vendor) === 'Entra'
+  && /^\/(organizations|common)\//i.test((() => { try { return new URL(form.value.issuer).pathname } catch { return '' } })()))
+const isGitHub = computed(() => form.value.kind === 'GitHub')
+const isGoogle = computed(() => form.value.kind === 'Oidc' && vendorOf(form.value.issuer, form.value.vendor) === 'Google')
+
+const addItems = computed<DropdownItem[][]>(() => [
+  [
+    { label: 'OpenID Connect', description: 'Pocket ID, Keycloak, Okta, Auth0 and others', icon: 'id', onSelect: () => add('oidc') },
+    { label: 'Google', description: 'Google accounts and Workspace', icon: 'brand-google', onSelect: () => add('google') },
+    { label: 'Microsoft Entra ID', description: 'Work and school accounts', icon: 'brand-windows', onSelect: () => add('entra') },
+    { label: 'GitHub', description: 'github.com or GitHub Enterprise Server', icon: 'brand-github', onSelect: () => add('github') }
+  ],
+  [
+    { label: 'SAML 2.0', icon: 'certificate', disabled: !samlIncluded.value, onSelect: () => add('saml'),
+      description: samlIncluded.value ? 'FusionAuth, ADFS, Shibboleth and others' : 'Comes with the Department and Enterprise editions' }
+  ]
+])
+const formTitle = computed(() => {
+  if (editing.value !== 'new') return `Edit ${editing.value?.name ?? ''}`
+  if (isSaml.value) return 'Add a SAML 2.0 provider'
+  if (isGitHub.value) return 'Add GitHub'
+  const vendor = vendorOf(form.value.issuer, form.value.vendor)
+  return vendor === 'Google' ? 'Add Google' : vendor === 'Entra' ? 'Add Microsoft Entra ID' : 'Add an OpenID Connect provider'
+})
 
 /** SAML comes with the Department and Enterprise editions. */
 const samlIncluded = computed(() => ['department', 'enterprise'].includes((session.license?.edition ?? '').toLowerCase()))
@@ -95,9 +142,10 @@ async function load() {
 }
 onMounted(load)
 
-function add(kind: IdentityProviderKind) {
+function add(preset: Preset) {
   editing.value = 'new'
-  form.value = blank(kind)
+  form.value = blank(preset)
+  slugTouched.value = false
   formError.value = ''
   discovery.value = null
   metadata.value = null
@@ -111,7 +159,8 @@ function edit(p: IdentityProvider) {
     allowedDomains: p.allowedDomains ?? '', requiredAmr: p.requiredAmr ?? '', acrValues: p.acrValues ?? '', allowUnmapped: p.allowUnmapped,
     signOutAtProvider: p.signOutAtProvider,
     kind: p.kind, samlMetadataUrl: p.saml?.metadataUrl ?? '', samlSsoUrl: p.saml?.ssoUrl ?? '', samlSloUrl: p.saml?.sloUrl ?? '',
-    samlCertificates: p.saml?.certificates ?? '', subjectAttribute: p.saml?.subjectAttribute ?? '', trustEmails: p.saml?.trustEmails ?? false
+    samlCertificates: p.saml?.certificates ?? '', subjectAttribute: p.saml?.subjectAttribute ?? '', trustEmails: p.saml?.trustEmails ?? false,
+    vendor: p.vendor ?? 'Generic', allowedTenants: p.allowedTenants ?? ''
   }
   formError.value = ''
   discovery.value = null
@@ -145,6 +194,8 @@ function input(): IdentityProviderInput {
     scopes: text(f.scopes), emailClaim: text(f.emailClaim), nameClaim: text(f.nameClaim), groupsClaim: text(f.groupsClaim),
     justInTime: f.justInTime, linkByVerifiedEmail: f.linkByVerifiedEmail, allowedDomains: text(f.allowedDomains), requiredAmr: text(f.requiredAmr), acrValues: text(f.acrValues),
     allowUnmapped: f.allowUnmapped, signOutAtProvider: f.signOutAtProvider, kind: f.kind,
+    vendor: f.kind === 'Oidc' ? vendorOf(f.issuer, f.vendor) : null, allowedTenants: entraMultiTenant.value ? text(f.allowedTenants) : null,
+    ...(f.kind === 'GitHub' ? { requiredAmr: null, acrValues: null, signOutAtProvider: false, emailClaim: null, nameClaim: null, groupsClaim: null } : {}),
     ...(f.kind === 'Saml'
       ? {
           samlMetadataUrl: text(f.samlMetadataUrl), samlSsoUrl: text(f.samlSsoUrl), samlSloUrl: text(f.samlSloUrl),
@@ -243,9 +294,7 @@ async function copy(text: string) {
             <p class="card-subtitle mb-0">Each one is a button on the sign-in page. People link one from their Account page, or an admin lets it create users.</p>
           </div>
           <div class="d-flex gap-2">
-            <TButton icon="plus" label="OpenID Connect" :disabled="editing !== null" @click="add('Oidc')" />
-            <TButton icon="plus" variant="outline" label="SAML 2.0" :disabled="editing !== null || !samlIncluded"
-              :title="samlIncluded ? undefined : 'SAML comes with the Department and Enterprise editions.'" @click="add('Saml')" />
+            <TDropdown v-if="editing === null" :items="addItems" align="end" icon="plus" label="Add a provider" color="primary" />
           </div>
         </div>
       </template>
@@ -255,6 +304,8 @@ async function copy(text: string) {
             <span class="fw-medium">{{ row.name }}</span>
             <TBadge :color="row.enabled ? 'success' : 'neutral'" :label="row.enabled ? 'On' : 'Off'" />
             <TBadge v-if="row.kind === 'Saml'" color="neutral" variant="soft" label="SAML" />
+            <TBadge v-else-if="row.kind === 'GitHub'" color="neutral" variant="soft" label="GitHub" />
+            <TBadge v-else-if="row.vendor !== 'Generic'" color="neutral" variant="soft" :label="row.vendor === 'Entra' ? 'Entra ID' : row.vendor" />
             <TBadge v-if="!row.included" color="warning" label="Not in this edition" />
           </div>
           <div class="text-secondary small font-monospace">{{ row.slug }}</div>
@@ -274,7 +325,7 @@ async function copy(text: string) {
       </TTable>
     </TCard>
 
-    <TCard v-if="editing" :title="editing === 'new' ? (isSaml ? 'Add a SAML 2.0 provider' : 'Add an OpenID Connect provider') : `Edit ${editing.name}`">
+    <TCard v-if="editing" :title="formTitle">
       <TAlert v-if="formError" color="error" :title="formError" class="mb-3" style="white-space: pre-line" />
       <div class="vstack gap-3">
         <div class="d-flex gap-3">
@@ -337,7 +388,14 @@ async function copy(text: string) {
         </template>
 
         <template v-else>
-        <TFormField label="Issuer" description="The provider's address, as its discovery document names it (Pocket ID: its URL; Entra: https://login.microsoftonline.com/{tenant}/v2.0)." required>
+        <TFormField v-if="isGitHub" label="GitHub's address" required
+          description="https://github.com, or your GitHub Enterprise Server. Register an OAuth app there (Settings › Developer settings › OAuth Apps) with the redirect URI below.">
+          <TInput v-model="form.issuer" class="font-monospace" placeholder="https://github.com" aria-label="GitHub's address" />
+        </TFormField>
+        <template v-else>
+        <TFormField label="Issuer" required
+          :description="isGoogle ? 'Register Gears in the Google Cloud console (APIs & Services › Credentials › OAuth client ID, a web application).'
+            : 'The provider\'s address, as its discovery document names it (Pocket ID: its URL; Entra: https://login.microsoftonline.com/{tenant id}/v2.0, or organizations for any tenant).'">
           <div class="d-flex gap-2">
             <TInput v-model="form.issuer" class="font-monospace flex-fill" placeholder="https://id.example.com" aria-label="Issuer" />
             <TButton variant="outline" icon="plug-connected" label="Check" :loading="checking" :disabled="!form.issuer.trim()" @click="check" />
@@ -346,6 +404,18 @@ async function copy(text: string) {
         <TAlert v-if="discovery?.ok" color="success" icon="check" title="The provider answers, and offers what Gears needs."
           :description="`${discovery.keys} signing key${discovery.keys === 1 ? '' : 's'}; ${discovery.pkce ? 'PKCE' : 'no PKCE'}; logout: ${[discovery.backChannelLogout ? 'back-channel' : null, discovery.frontChannelLogout ? 'front-channel' : null, discovery.endSessionEndpoint ? 'sign-out page' : null].filter(Boolean).join(', ') || 'none'}.`" />
         <TAlert v-else-if="discovery" color="error" title="The provider isn't ready for Gears." :description="discovery.problems.join(' ')" />
+        <TFormField v-if="entraMultiTenant" label="Allowed tenants" required
+          description="The directory (tenant) ids whose people may sign in, separated by spaces. Tokens from any other tenant are refused.">
+          <TInput v-model="form.allowedTenants" class="font-monospace" placeholder="00000000-0000-0000-0000-000000000000" aria-label="Allowed tenants" />
+        </TFormField>
+        <TAlert v-if="form.vendor === 'Entra' || vendorOf(form.issuer, form.vendor) === 'Entra'" color="info" icon="info-circle"
+          title="Entra: people are known by their object id."
+          description="For groups, add the groups claim in the app's Token configuration (group ids). Past 200 groups Gears reads them from Microsoft Graph, which needs the GroupMember.Read.All permission." />
+        <TAlert v-if="isGoogle" color="info" icon="info-circle" title="Google: the groups are the Workspace domain."
+          description="Google sends no groups. Map the Workspace domain (the hd claim, such as example.com) to roles; personal Gmail accounts have none." />
+        </template>
+        <TAlert v-if="isGitHub" color="info" icon="info-circle" title="GitHub: people are known by their user id."
+          description="Their groups are their organizations (acme) and teams (acme/ops). The read:org scope is needed for them, and an organization may need to grant the app access." />
 
         <TFormField label="Redirect URI" description="Register this at the provider, for the client below.">
           <div class="d-flex gap-2">
@@ -362,7 +432,7 @@ async function copy(text: string) {
           </TFormField>
         </div>
 
-        <details>
+        <details v-if="!isGitHub">
           <summary class="text-secondary">Logout</summary>
           <div class="vstack gap-3 mt-3">
             <TSwitch v-model="form.signOutAtProvider" label="Signing out of Gears signs out at the provider too"
@@ -382,17 +452,17 @@ async function copy(text: string) {
           description="Off: once it has group mappings, only people in a mapped group are created and let in. People linked by hand always are." />
         <TSwitch v-model="form.linkByVerifiedEmail" label="Link an existing user with the same verified email" />
         <TFormField label="Allowed email domains"
-          description="For new users and linking by email: example.com, example.org. Needed for linking by email, and for new users at providers anyone can join (Google, multi-tenant Entra). With domains, the email must be verified.">
+          description="For new users and linking by email: example.com, example.org. Needed for linking by email. At providers anyone can join (Google, GitHub, Entra for any tenant), new users need a domain here or a mapped group. With domains, the email must be verified (Google: the Workspace domain).">
           <TInput v-model="form.allowedDomains" placeholder="example.com" aria-label="Allowed email domains" />
         </TFormField>
 
         <details>
-          <summary class="text-secondary">{{ isSaml ? 'Attributes' : 'Claims, scopes and a second factor' }}</summary>
+          <summary class="text-secondary">{{ isSaml ? 'Attributes' : isGitHub ? 'Scopes' : 'Claims, scopes and a second factor' }}</summary>
           <div class="vstack gap-3 mt-3">
             <TFormField v-if="!isSaml" label="Scopes" class="mb-0">
               <TInput v-model="form.scopes" class="font-monospace" aria-label="Scopes" />
             </TFormField>
-            <div class="d-flex gap-3">
+            <div v-if="!isGitHub" class="d-flex gap-3">
               <TFormField :label="isSaml ? 'Email attribute' : 'Email claim'" class="flex-fill mb-0"><TInput v-model="form.emailClaim" class="font-monospace" aria-label="Email claim" /></TFormField>
               <TFormField :label="isSaml ? 'Name attribute' : 'Name claim'" class="flex-fill mb-0"><TInput v-model="form.nameClaim" class="font-monospace" aria-label="Name claim" /></TFormField>
               <TFormField :label="isSaml ? 'Groups attribute' : 'Groups claim'" class="flex-fill mb-0"><TInput v-model="form.groupsClaim" class="font-monospace" aria-label="Groups claim" /></TFormField>
@@ -401,7 +471,7 @@ async function copy(text: string) {
               description="The attribute holding the user's immutable id. Empty for the persistent NameID (FusionAuth: the user's id). Never an email." class="mb-0">
               <TInput v-model="form.subjectAttribute" class="font-monospace" aria-label="Subject attribute" />
             </TFormField>
-            <template v-if="!isSaml">
+            <template v-if="!isSaml && !isGitHub">
             <TFormField label="Require a second factor (amr)" description="A token must carry one of these amr values, such as mfa, otp or hwk. Empty for no requirement." class="mb-0">
               <TInput v-model="form.requiredAmr" class="font-monospace" aria-label="Required amr values" />
             </TFormField>

@@ -11,8 +11,13 @@ using Microsoft.IdentityModel.Tokens;
 namespace Ternary.Gears.Server.Tests;
 
 /// <summary>Who the fake identity provider says signed in.</summary>
+/// <remarks>
+/// Google and Entra's extras (AU7): <paramref name="Hd"/>, Google's Workspace domain;
+/// <paramref name="Tid"/> and <paramref name="Oid"/>, Entra's tenant and object ids; with
+/// <paramref name="GroupsOverage"/>, the groups are left out of the token for Graph to give.
+/// </remarks>
 public sealed record FakeUser(string Subject, string? Email, bool? EmailVerified = true, string? Name = null, string[]? Amr = null, string? Sid = null,
-    string[]? Groups = null);
+    string[]? Groups = null, string? Hd = null, string? Tid = null, string? Oid = null, bool GroupsOverage = false);
 
 /// <summary>How the fake identity provider spoils its next ID token, for the failure tests.</summary>
 public sealed record FakeTamper
@@ -74,7 +79,22 @@ public sealed class FakeIdentityProvider : IAsyncDisposable
     /// <summary>The token requests' failures, for asserts.</summary>
     public ConcurrentQueue<string> TokenErrors { get; } = new();
 
-    public string Issuer { get; private set; } = string.Empty;
+    /// <summary>The address it's on.</summary>
+    public string BaseUrl { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// Entra's multi-tenant endpoint: the issuer to configure is <c>…/organizations/v2.0</c>,
+    /// discovery names <c>…/{tenantid}/v2.0</c>, and each token's issuer has its tenant in.
+    /// </summary>
+    public bool MultiTenant { get; set; }
+
+    /// <summary>Graph answers 403, as without GroupMember.Read.All.</summary>
+    public bool GraphRefuses { get; set; }
+
+    /// <summary>The issuer to configure Gears with.</summary>
+    public string Issuer => MultiTenant ? BaseUrl + "/organizations/v2.0" : BaseUrl;
+
+    private string TokenIssuer(FakeUser user) => MultiTenant ? $"{BaseUrl}/{user.Tid}/v2.0" : BaseUrl;
 
     private FakeIdentityProvider(WebApplication app) => _app = app;
 
@@ -87,20 +107,20 @@ public sealed class FakeIdentityProvider : IAsyncDisposable
         var idp = new FakeIdentityProvider(app);
         idp.Map(app);
         await app.StartAsync();
-        idp.Issuer = app.Urls.First().TrimEnd('/');
+        idp.BaseUrl = app.Urls.First().TrimEnd('/');
         return idp;
     }
 
     private void Map(WebApplication app)
     {
-        app.MapGet("/.well-known/openid-configuration", () => Results.Json(new Dictionary<string, object>
+        IResult Discovery() => Results.Json(new Dictionary<string, object>
         {
-            ["issuer"] = Issuer,
-            ["authorization_endpoint"] = Issuer + "/authorize",
-            ["token_endpoint"] = Issuer + "/token",
-            ["userinfo_endpoint"] = Issuer + "/userinfo",
-            ["end_session_endpoint"] = Issuer + "/logout",
-            ["jwks_uri"] = Issuer + "/jwks",
+            ["issuer"] = MultiTenant ? BaseUrl + "/{tenantid}/v2.0" : BaseUrl,
+            ["authorization_endpoint"] = BaseUrl + "/authorize",
+            ["token_endpoint"] = BaseUrl + "/token",
+            ["userinfo_endpoint"] = BaseUrl + "/userinfo",
+            ["end_session_endpoint"] = BaseUrl + "/logout",
+            ["jwks_uri"] = BaseUrl + "/jwks",
             ["response_types_supported"] = new[] { "code" },
             ["response_modes_supported"] = ResponseModes,
             ["subject_types_supported"] = new[] { "public" },
@@ -108,7 +128,24 @@ public sealed class FakeIdentityProvider : IAsyncDisposable
             ["code_challenge_methods_supported"] = new[] { "S256" },
             ["token_endpoint_auth_methods_supported"] = new[] { "client_secret_basic", "client_secret_post" },
             ["backchannel_logout_supported"] = true
-        }));
+        });
+        app.MapGet("/.well-known/openid-configuration", Discovery);
+        app.MapGet("/organizations/v2.0/.well-known/openid-configuration", Discovery);
+
+        // Graph's group memberships for Entra's groups overage, in pages of two.
+        app.MapGet("/graph/v1.0/me/transitiveMemberOf/microsoft.graph.group", (HttpRequest request) =>
+        {
+            var header = request.Headers.Authorization.ToString();
+            if (GraphRefuses || !header.StartsWith("Bearer ", StringComparison.Ordinal) || !_accessTokens.TryGetValue(header[7..], out var user))
+                return Results.StatusCode(403);
+            var page = int.TryParse(request.Query["page"], out var p) ? p : 0;
+            var groups = user.Groups ?? [];
+            var value = groups.Skip(page * 2).Take(2).Select(g => new { id = g }).ToArray();
+            var body = new Dictionary<string, object> { ["value"] = value };
+            if ((page + 1) * 2 < groups.Length)
+                body["@odata.nextLink"] = $"{BaseUrl}/graph/v1.0/me/transitiveMemberOf/microsoft.graph.group?page={page + 1}";
+            return Results.Json(body);
+        });
 
         app.MapGet("/jwks", () =>
         {
@@ -152,8 +189,10 @@ public sealed class FakeIdentityProvider : IAsyncDisposable
             var claims = new Dictionary<string, object?> { ["sub"] = user.Subject, ["email"] = user.Email, ["name"] = user.Name };
             if (user.EmailVerified is { } verified)
                 claims["email_verified"] = verified;
-            if (user.Groups is { } groups)
+            if (user.Groups is { } groups && !user.GroupsOverage)
                 claims["groups"] = groups;
+            if (user.Hd is { } hd)
+                claims["hd"] = hd;
             return Results.Json(claims.Where(c => c.Value is not null).ToDictionary());
         });
     }
@@ -190,11 +229,22 @@ public sealed class FakeIdentityProvider : IAsyncDisposable
             claims["amr"] = amr;
         if (grant.User.Sid is { } sid)
             claims["sid"] = sid;
-        if (grant.User.Groups is { } groups)
+        if (grant.User.Groups is { } groups && !grant.User.GroupsOverage)
             claims["groups"] = groups;
+        if (grant.User.GroupsOverage)
+        {
+            claims["_claim_names"] = new Dictionary<string, object> { ["groups"] = "src1" };
+            claims["_claim_sources"] = new Dictionary<string, object> { ["src1"] = new Dictionary<string, object> { ["endpoint"] = BaseUrl + "/graph" } };
+        }
+        if (grant.User.Hd is { } hd)
+            claims["hd"] = hd;
+        if (grant.User.Tid is { } tid)
+            claims["tid"] = tid;
+        if (grant.User.Oid is { } oid)
+            claims["oid"] = oid;
         var descriptor = new SecurityTokenDescriptor
         {
-            Issuer = tamper.Issuer ?? Issuer,
+            Issuer = tamper.Issuer ?? TokenIssuer(grant.User),
             Audience = tamper.Audience ?? ClientId,
             IssuedAt = tamper.Expired ? now.AddHours(-2) : now,
             NotBefore = tamper.Expired ? now.AddHours(-2) : now,

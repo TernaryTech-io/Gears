@@ -37,6 +37,8 @@ public static class ProviderLogout
         if (session.Provider is not { } id || !Key.TryParse(id, out var key)
             || services.GetRequiredService<IdentityProviderService>().Find(key) is not { Enabled: true, SignOutAtProvider: true } provider)
             return null;
+        if (provider.Kind == IdentityProviderKind.GitHub)
+            return null;
         if (provider.Kind == IdentityProviderKind.Saml)
         {
             try

@@ -28,7 +28,7 @@ public sealed record IdentityProviderDto(
     string Scopes, string EmailClaim, string NameClaim, string GroupsClaim, bool JustInTime, bool LinkByVerifiedEmail,
     string? AllowedDomains, string? RequiredAmr, string? AcrValues, bool AllowUnmapped, bool SignOutAtProvider, string RedirectUri,
     string PostLogoutRedirectUri, string BackChannelLogoutUri, string FrontChannelLogoutUri, int Links, int Mappings, DateTime Updated,
-    bool Included, SamlProviderDto? Saml);
+    bool Included, SamlProviderDto? Saml, IdentityProviderVendor Vendor, string? AllowedTenants);
 
 /// <summary>A SAML provider's own settings, and what to register at it (AU6).</summary>
 public sealed record SamlProviderDto(
@@ -306,7 +306,8 @@ internal static class SsoEndpoints
                 ? new SamlProviderDto(p.SamlMetadataUrl, p.SamlSsoUrl, p.SamlSloUrl, p.SamlCertificates ?? string.Empty,
                     Details(IdentityProviderService.SamlCertificatesOf(p)), p.SubjectAttribute, p.TrustEmails, publicBase + SamlSignIn.MetadataPath(p.Slug),
                     publicBase + SamlSignIn.SloPath(p.Slug), publicBase + SamlSignIn.MetadataPath(p.Slug))
-                : null);
+                : null,
+            p.Vendor, p.AllowedTenants);
     }
 
     /// <summary>A SAML provider's input with Gears' entity id filled in, when it's left empty: Gears' metadata address.</summary>
@@ -402,7 +403,9 @@ internal static class SsoEndpoints
         }
 
         List<string> problems = [];
-        var matches = string.Equals(configuration.Issuer?.TrimEnd('/'), issuer.TrimEnd('/'), StringComparison.Ordinal);
+        var matches = string.Equals(configuration.Issuer?.TrimEnd('/'), issuer.TrimEnd('/'), StringComparison.Ordinal)
+            // Entra's multi-tenant endpoints name a template: each token's tenant fills it in (AU7).
+            || (IdentityProviderService.IsEntraMultiTenant(issuer) && configuration.Issuer?.Contains("{tenantid}", StringComparison.OrdinalIgnoreCase) == true);
         if (!matches)
             problems.Add($"The document's issuer is {configuration.Issuer}, not the address entered. Use {configuration.Issuer}.");
         if (string.IsNullOrEmpty(configuration.AuthorizationEndpoint) || string.IsNullOrEmpty(configuration.TokenEndpoint))

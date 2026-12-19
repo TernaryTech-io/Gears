@@ -184,7 +184,20 @@ public enum IdentityProviderKind
     /// <summary>OpenID Connect (AU3).</summary>
     Oidc,
     /// <summary>SAML 2.0 (AU6): Department and Enterprise.</summary>
-    Saml
+    Saml,
+    /// <summary>GitHub's OAuth 2 sign-in, with github.com or GitHub Enterprise Server (AU7).</summary>
+    GitHub
+}
+
+/// <summary>Whose OpenID Connect provider it is, for that provider's own rules (AU7).</summary>
+public enum IdentityProviderVendor
+{
+    /// <summary>Any provider (Pocket ID, FusionAuth, Keycloak…).</summary>
+    Generic,
+    /// <summary>Google: the Workspace domain (<c>hd</c>) checks the allowed domains and is the group mappings match.</summary>
+    Google,
+    /// <summary>Microsoft Entra ID: the user is the tenant's object id (<c>oid</c>), tenants are checked, and groups past Entra's limit are read from Graph.</summary>
+    Entra
 }
 
 /// <summary>
@@ -204,6 +217,15 @@ public class IdentityProvider : RecordBase, IGearsRecord
 
     /// <summary>What it speaks.</summary>
     public IdentityProviderKind Kind { get; set; }
+
+    /// <summary>Whose OpenID Connect provider it is (AU7); found from the issuer unless set.</summary>
+    public IdentityProviderVendor Vendor { get; set; }
+
+    /// <summary>
+    /// Entra (AU7): the tenant ids that may sign in, separated by spaces; needed with a multi-tenant
+    /// issuer (<c>organizations</c> or <c>common</c>).
+    /// </summary>
+    public string? AllowedTenants { get; set; }
 
     /// <summary>Whether people can sign in with it.</summary>
     public bool Enabled { get; set; }
